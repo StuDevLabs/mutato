@@ -187,7 +187,8 @@ public static partial class Orchestrator
         var suites = suitePlans.Select((p, k) => new SuiteRun(p, builds[k].Tests, suiteBases[k], targets,
             Enumerable.Range(0, targets.Count).Where(i => p.SuiteTargets is not { } reached
                 || reached.Contains(targets[i].Project, PathCanon.Comparer)).ToList(),
-            names[k], k, suitePlans.Count) { BuiltFingerprint = builtFingerprints[k] }).ToList();
+            names[k], k, suitePlans.Count)
+        { BuiltFingerprint = builtFingerprints[k] }).ToList();
         try
         {
             foreach (var s in suites)

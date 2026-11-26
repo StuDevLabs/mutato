@@ -176,7 +176,7 @@ public class PrecompileTests
     /// would): a Release suite, a Release package and a Debug library. The first run compiles the two Release
     /// assemblies and leaves the Debug one to the JIT; a rebuild that changes nothing takes both from the cache; one
     /// that changes the suite compiles only the suite. The suite's test code reads the same to the run history
-    /// afterwards, and every replaced file keeps its timestamp.
+    /// afterwards, and every replaced file is dated older than its build, so the next build copies the IL back.
     /// </summary>
     [Test]
     public async Task Release_assemblies_are_precompiled_in_place_and_come_from_the_cache_until_they_change()
@@ -205,7 +205,6 @@ public class PrecompileTests
         await File.WriteAllTextAsync(Path.Combine(output, "Suite.Tests.runtimeconfig.json"),
             $$"""{ "runtimeOptions": { "tfm": "net{{major}}.0", "framework": { "name": "Microsoft.NETCore.App", "version": "{{major}}.0.0" } } }""");
         var testCodeBefore = TestCodeFingerprint.TryOpen(suite, null, TextWriter.Null)!.Of("OpsTests.Adds");
-        var stampBefore = File.GetLastWriteTimeUtc(suite);
 
         var first = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot);
         if (first.Off is { } why && why.StartsWith("crossgen2 couldn't be downloaded", StringComparison.Ordinal))
@@ -220,7 +219,9 @@ public class PrecompileTests
         await Assert.That(Precompile.Inspect(suite)).IsEqualTo(Precompile.AssemblyCode.Native);
         await Assert.That(Precompile.Inspect(package)).IsEqualTo(Precompile.AssemblyCode.Native);
         await Assert.That(Precompile.Inspect(debugLib)).IsEqualTo(Precompile.AssemblyCode.Debug);
-        await Assert.That(File.GetLastWriteTimeUtc(suite)).IsEqualTo(stampBefore);
+        await Assert.That(File.GetLastWriteTimeUtc(suite)).IsEqualTo(Precompile.ReplacedStamp);
+        await Assert.That(File.GetLastWriteTimeUtc(package)).IsEqualTo(Precompile.ReplacedStamp);
+        await Assert.That(File.GetLastWriteTimeUtc(debugLib)).IsNotEqualTo(Precompile.ReplacedStamp);
         await Assert.That(TestCodeFingerprint.TryOpen(suite, null, TextWriter.Null)!.Of("OpsTests.Adds"))
             .IsEqualTo(testCodeBefore);
 

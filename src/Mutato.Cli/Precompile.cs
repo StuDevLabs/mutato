@@ -245,16 +245,19 @@ internal static class Precompile
     /// <para>By renaming it over the file, never writing through it: a build can leave a hard link into the NuGet
     /// packages folder in the output, and writing through that would change the package for every project on the
     /// machine.</para>
-    /// <para>With the file's own timestamp: the next build's copy has to see what it left there. A copy that skips
-    /// unchanged files sees another size and copies the IL back; one that copies only a newer source (a package's
-    /// content item, PreserveNewest) would see a newer file and never update it again, not even for a new version of
-    /// the package.</para></summary>
+    /// <para>Dated long ago, older than any source: the next build has to copy the IL back over it. A copy that skips
+    /// unchanged files sees another size and time; one that copies only a newer source (a package's content item,
+    /// PreserveNewest, such as xunit's test adapter) sees a newer source. With the file's own date the second kind
+    /// would leave the image there, and the next run's build, which the remembered recheck fingerprints before
+    /// precompiling, would differ from this one's.</para></summary>
     private static void Replace(string dll, string image)
     {
-        var stamp = File.GetLastWriteTimeUtc(dll);
-        File.SetLastWriteTimeUtc(image, stamp);
+        File.SetLastWriteTimeUtc(image, ReplacedStamp);
         File.Move(image, dll, overwrite: true);
     }
+
+    /// <summary>The date a precompiled file in the output folder carries (<see cref="Replace"/>).</summary>
+    internal static readonly DateTime ReplacedStamp = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     /// <summary>A file step that may fail on a file someone else holds or removed: the assembly it was for stays as it
     /// was, IL the JIT compiles, and the run goes on.</summary>
