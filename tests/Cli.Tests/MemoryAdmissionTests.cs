@@ -268,29 +268,37 @@ public class MemoryAdmissionTests
     {
         // Fluid at 14 GB: 2 planned lanes at 3.4 GB. The cold phase starts first; before any lane is up, two cold
         // runs fit the limit, and the lanes would then take the run to 17 GB.
-        var none = MemoryProjection.Project(500 * Mb, [ColdRun(300, 300)], 3400 * Mb, 3400 * Mb, lanes: 2,
+        var none = MemoryProjection.Project(500 * Mb, [ColdRun(300, 300)], 3400 * Mb, 3400 * Mb, unstartedLanes: 2,
             laneBytes: 3400 * Mb);
-        var oneUp = MemoryProjection.Project(500 * Mb, [ColdRun(300, 300), Lane(400)], 3400 * Mb, 3400 * Mb, lanes: 2,
-            laneBytes: 3400 * Mb);
-        var allUp = MemoryProjection.Project(500 * Mb, [Lane(400), Lane(400), Lane(400)], 0, 1200 * Mb, lanes: 2,
-            laneBytes: 3400 * Mb);
+        // A fresh worker trying a known killer runs beside the lanes, not instead of one: both reserves stay.
+        var freshWorker = MemoryProjection.Project(500 * Mb, [ColdRun(300, 300), Lane(400)], 3400 * Mb, 3400 * Mb,
+            unstartedLanes: 2, laneBytes: 3400 * Mb);
+        // Once a lane is up it counts as the process it is, at the floor here.
+        var oneUp = MemoryProjection.Project(500 * Mb, [ColdRun(300, 300), Lane(400)], 3400 * Mb, 3400 * Mb,
+            unstartedLanes: 1, laneBytes: 3400 * Mb);
 
         await Assert.That(none).IsEqualTo((500 + 3400 + 3400 + 2 * 3400) * Mb);
+        await Assert.That(freshWorker).IsEqualTo(none + 3400 * Mb);
         await Assert.That(oneUp).IsEqualTo(none);
-        // Once they are up they count as they are: a third warm process (a fresh worker) adds no planned lane.
-        await Assert.That(allUp).IsEqualTo((500 + 3 * 400 + 1200) * Mb);
     }
 
     [Test]
-    public async Task Planned_lanes_stop_counting_once_the_warm_sweep_ends()
+    public async Task Lanes_stop_being_held_room_for_once_started_or_the_sweep_ends()
     {
         var meter = new ProcessCpuMeter();
         var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 3400 * Mb, null);
-        var gate = ColdAdmission.ForMachine(meter, plan.Lanes, plan);
+        var started = 0;
+        var gate = ColdAdmission.ForMachine(meter, plan.Lanes, plan, () => started);
 
-        await Assert.That(gate.ExpectedLanes).IsEqualTo(2);
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(2);
+        started = 1;
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(1);
+        // A lane the sweep grew past the plan reserves nothing more.
+        started = 3;
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(0);
+        started = 0;
         gate.WarmFinished();
-        await Assert.That(gate.ExpectedLanes).IsEqualTo(0);
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(0);
     }
 
     [Test]
@@ -303,6 +311,33 @@ public class MemoryAdmissionTests
 
         self.Refresh();
         await Assert.That(meter.LargestColdBytes).IsGreaterThanOrEqualTo(self.WorkingSet64 / 2);
+    }
+
+    /// <summary>The cold-peak watcher, admission and a lane's <c>Usage()</c> read the same <c>Process</c> from
+    /// different threads, and <c>Refresh()</c> drops what another's getter has just made sure of.</summary>
+    [Test]
+    public async Task Reads_of_one_process_from_several_threads_do_not_throw()
+    {
+        var meter = new ProcessCpuMeter();
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        meter.Track(self, cold: true);
+
+        var until = DateTime.UtcNow + TimeSpan.FromSeconds(1);
+        var readers = Enumerable.Range(0, 4).Select(i => Task.Run(() =>
+        {
+            while (DateTime.UtcNow < until)
+            {
+                _ = i % 2 == 0 ? meter.ProjectedBytes(0, Mb) : (long)meter.SampleCores();
+                ProcessCpuMeter.Read(self, () =>
+                {
+                    self.Refresh();
+                    return self.WorkingSet64;
+                });
+            }
+        })).ToArray();
+
+        await Task.WhenAll(readers);
+        await Assert.That(meter.LargestColdBytes).IsGreaterThan(0);
     }
 
     [Test]

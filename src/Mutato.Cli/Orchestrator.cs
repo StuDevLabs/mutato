@@ -695,7 +695,7 @@ public static class Orchestrator
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
-        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers, memory);
+        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers, memory, () => sweep.LanesStarted);
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
             coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit);
         var coldPhase = RunTrace.Phase(run, "cold");
@@ -2620,6 +2620,11 @@ public static class Orchestrator
         // All zero on a healthy run — which is what the CI guard (#302) asserts.
         public int DriftRecycles, BurstRecycles, TimeoutRequeues;
 
+        /// <summary>Lanes that have started a worker, for cold admission to stop holding room for them (#609).</summary>
+        public int LanesStarted => Volatile.Read(ref lanesStarted);
+
+        private int lanesStarted;
+
         /// <summary>Lane workers replaced for holding more than <see cref="LaneCeilingBytes"/> (#609).</summary>
         public int MemoryRecycles;
 
@@ -3425,6 +3430,8 @@ public static class Orchestrator
                 laneSpawnFailed = true;
                 return;
             }
+
+            Interlocked.Increment(ref lanesStarted);
 
             // One drift watch per WORKER PROCESS: what it accumulates is that process's
             // history, so every respawn — crash or recycle — starts a fresh one rather than

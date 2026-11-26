@@ -61,6 +61,7 @@ internal sealed class ColdAdmission
     private readonly Func<long> projectedBytes;
     private readonly int memoryFreeRuns;
     private readonly int plannedLanes;
+    private readonly Func<int>? lanesStarted;
     private readonly Func<Task> pause;
     // Admissions go through one at a time, so a burst of waiting runs can't all read the same idle
     // sample and start together.
@@ -78,11 +79,14 @@ internal sealed class ColdAdmission
     /// <param name="limitBytes">Projected memory above which even those runs wait; with no limit they don't look at
     /// memory.</param>
     /// <param name="plannedLanes">The warm lanes the sweep runs, until <see cref="WarmFinished"/>
-    /// (<see cref="ExpectedLanes"/>).</param>
+    /// (<see cref="UnstartedLanes"/>).</param>
+    /// <param name="lanesStarted">How many of them have started a worker.</param>
     public ColdAdmission(double budgetCores, Func<double> coresInUse, long budgetBytes, Func<long> projectedBytes,
-        int memoryFreeRuns, Func<Task> pause, long limitBytes = long.MaxValue, int plannedLanes = 0)
+        int memoryFreeRuns, Func<Task> pause, long limitBytes = long.MaxValue, int plannedLanes = 0,
+        Func<int>? lanesStarted = null)
     {
         this.plannedLanes = plannedLanes;
+        this.lanesStarted = lanesStarted;
         this.budgetCores = budgetCores;
         this.coresInUse = coresInUse;
         this.budgetBytes = budgetBytes;
@@ -94,7 +98,9 @@ internal sealed class ColdAdmission
 
     /// <param name="memory">What the coverage pass measured. Without a cold run's size the projection falls back to
     /// the largest process times the count, and the runs up to one per lane go without looking at memory.</param>
-    public static ColdAdmission ForMachine(ProcessCpuMeter meter, int lanes, MemoryPlan memory)
+    /// <param name="lanesStarted">How many of the sweep's lanes have started a worker; null when none will.</param>
+    public static ColdAdmission ForMachine(ProcessCpuMeter meter, int lanes, MemoryPlan memory,
+        Func<int>? lanesStarted = null)
     {
         if (memory.ColdBytes <= 0)
         {
@@ -114,16 +120,18 @@ internal sealed class ColdAdmission
             MachineShare * Environment.ProcessorCount,
             meter.SampleCores,
             memory.BudgetBytes,
-            () => meter.ProjectedBytes(memory.WarmFloor, memory.ColdBytes, gate!.ExpectedLanes, memory.LaneBytes),
+            () => meter.ProjectedBytes(memory.WarmFloor, memory.ColdBytes, gate!.UnstartedLanes, memory.LaneBytes),
             lanes,
             () => Task.Delay(DefaultInterval),
             memory.LimitBytes,
-            lanes);
+            lanes,
+            lanesStarted);
         return gate;
     }
 
-    /// <summary>The warm lanes a projection makes room for: the sweep's, until it ends.</summary>
-    public int ExpectedLanes => warmFinished ? 0 : plannedLanes;
+    /// <summary>The sweep's lanes a projection makes room for: those that haven't started a worker yet, until the
+    /// sweep ends. A lane that has started counts as the process it is.</summary>
+    public int UnstartedLanes => warmFinished ? 0 : Math.Max(0, plannedLanes - (lanesStarted?.Invoke() ?? 0));
 
     /// <summary>The warm sweep and any audit are done: no warm budget is left for cold runs to disturb.</summary>
     public void WarmFinished() => warmFinished = true;
@@ -287,10 +295,10 @@ internal sealed class ProcessCpuMeter
     /// <summary>
     /// The memory the run would use with one more cold run, as <see cref="MemoryProjection"/> counts it: this process,
     /// each lane at what it holds or <paramref name="warmFloor"/>, each cold run at the largest of <paramref
-    /// name="coldBytes"/> and what any cold run has held, and each of <paramref name="lanes"/> not yet running at
-    /// <paramref name="laneBytes"/>.
+    /// name="coldBytes"/> and what any cold run has held, and each of <paramref name="unstartedLanes"/> at <paramref
+    /// name="laneBytes"/>.
     /// </summary>
-    public long ProjectedBytes(long warmFloor, long coldBytes, int lanes = 0, long laneBytes = 0)
+    public long ProjectedBytes(long warmFloor, long coldBytes, int unstartedLanes = 0, long laneBytes = 0)
     {
         var readings = new List<(bool Cold, long Current, long Peak)>();
         foreach (var process in seen.Keys)
@@ -307,7 +315,7 @@ internal sealed class ProcessCpuMeter
         }
 
         return MemoryProjection.Project(Environment.WorkingSet, readings, warmFloor,
-            Math.Max(coldBytes, LargestColdBytes), lanes, laneBytes);
+            Math.Max(coldBytes, LargestColdBytes), unstartedLanes, laneBytes);
     }
 
     /// <summary>
@@ -333,18 +341,27 @@ internal sealed class ProcessCpuMeter
 
     private static long? TryWorkingSet(Process process) => TryWorkingSet(process, peak: false)?.Current;
 
+    /// <summary>
+    /// What <paramref name="process"/> holds now, and the most it has held. Every read of a tracked process goes
+    /// through <see cref="Read{T}"/>: <c>Refresh()</c> drops the cached state a property getter has just made sure of,
+    /// so a refresh on one thread (the cold-peak watcher, a lane's <c>Usage()</c>) between another's check and read
+    /// would throw from the getter.
+    /// </summary>
     private static (long Current, long Peak)? TryWorkingSet(Process process, bool peak)
     {
         try
         {
-            if (process.HasExited)
+            return Read(process, () =>
             {
-                return null;
-            }
+                if (process.HasExited)
+                {
+                    return ((long, long)?)null;
+                }
 
-            process.Refresh();
-            var current = process.WorkingSet64;
-            return (current, peak ? Math.Max(current, process.PeakWorkingSet64) : current);
+                process.Refresh();
+                var current = process.WorkingSet64;
+                return (current, peak ? Math.Max(current, process.PeakWorkingSet64) : current);
+            });
         }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
             or NotSupportedException)
@@ -358,13 +375,23 @@ internal sealed class ProcessCpuMeter
     {
         try
         {
-            return process.HasExited ? null : process.TotalProcessorTime;
+            return Read(process, () => process.HasExited ? (TimeSpan?)null : process.TotalProcessorTime);
         }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
             or NotSupportedException)
         {
             // Exited or disposed between the check and the read.
             return null;
+        }
+    }
+
+    /// <summary>Reads <paramref name="process"/> under its own lock, which every reader of a run's test process takes
+    /// (<see cref="Worker.Usage"/> too), so no <c>Refresh()</c> lands inside another thread's read.</summary>
+    internal static T Read<T>(Process process, Func<T> read)
+    {
+        lock (process)
+        {
+            return read();
         }
     }
 }

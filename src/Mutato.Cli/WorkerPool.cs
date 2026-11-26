@@ -392,13 +392,17 @@ public sealed class Worker
     {
         try
         {
-            if (process.HasExited)
+            // Under the process's read lock: the run's meter reads the same process from the admission path.
+            return ProcessCpuMeter.Read(process, () =>
             {
-                return null;
-            }
+                if (process.HasExited)
+                {
+                    return ((TimeSpan, long, long)?)null;
+                }
 
-            process.Refresh();
-            return (process.TotalProcessorTime, process.PeakWorkingSet64, process.WorkingSet64);
+                process.Refresh();
+                return (process.TotalProcessorTime, process.PeakWorkingSet64, process.WorkingSet64);
+            });
         }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
             or NotSupportedException)
