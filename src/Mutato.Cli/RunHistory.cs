@@ -340,7 +340,11 @@ internal sealed class RunHistory
         // goes on it all the same, or a later run whose pass misses the mutant would route it warm.
         foreach (var (k, mark) in reusedMarks ?? new Dictionary<ulong, uint>())
         {
-            if (!observed.ContainsKey(k) && next.Entries.TryGetValue(k, out var kept) && kept.FirstTouch != mark)
+            // Only on an entry this run's engine, host and setup wrote: another worktree may have written the entry since
+            // this run read it, and a mark found under one setup says nothing about another.
+            if (!observed.ContainsKey(k) && next.Entries.TryGetValue(k, out var kept) && kept.FirstTouch != mark
+                && kept.Source is { } src && src.Engine == source.Engine && src.Host == source.Host
+                && src.Setup == source.Setup)
             {
                 next.Entries[k] = kept with { FirstTouch = mark };
             }
@@ -498,6 +502,12 @@ internal sealed class RunHistory
             : failed == 0 && !cancelled ? (underRan ? FreshReadEnd.Unvouched : FreshReadEnd.Passed)
                 : failed > 0 && !cancelled && killerNamed ? FreshReadEnd.NamedKill
                     : FreshReadEnd.Unvouched;
+
+    /// <summary>Whether a warm timeout is withdrawn and re-run once later in the sweep (#320): yes, the first time,
+    /// unless a fresh read's timeout went on to a cold full-suite run (#611), which decides it; a warm rerun as well would
+    /// write a second verdict over the cold one's.</summary>
+    public static bool RequeuesTimeout(bool cancelled, bool deferredCold, bool requeuedBefore) =>
+        cancelled && !deferredCold && !requeuedBefore;
 
     /// <summary>The route and covering key the history records a verdict under: as the run planned, unless a fresh read
     /// sent it on to a cold full-suite run (#611), which the whole suite decided, so it is a cold verdict, reusable only

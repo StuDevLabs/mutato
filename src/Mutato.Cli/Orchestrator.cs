@@ -3853,7 +3853,7 @@ public static class Orchestrator
                 }
                 if (!auditPass)
                 {
-                    ui.WarmFinished(lane, m, status, r.Cancelled, hardKill: false);
+                    ui.WarmFinished(lane, m, status, r.Cancelled && !killRecheckToCold, hardKill: false);
                 }
 
                 MeasureLane(worker, lane);
@@ -3878,7 +3878,10 @@ public static class Orchestrator
                     //
                     // ONCE, so a genuine hang costs one confirmation rerun and never a loop —
                     // it re-times-out wherever it lands next and keeps its Killed.
-                    if (requeuedOnce.TryAdd(m.Id, 0))
+                    // Not a fresh read's timeout sent on to a cold run (#611): that run decides it, and a warm rerun
+                    // as well would race it for the verdict.
+                    if (RunHistory.RequeuesTimeout(r.Cancelled, killRecheckToCold, requeuedOnce.ContainsKey(m.Id))
+                        && requeuedOnce.TryAdd(m.Id, 0))
                     {
                         Interlocked.Increment(ref TimeoutRequeues);
                         // The requeue WITHDRAWS this mutant's timeout verdict, so the timeout it

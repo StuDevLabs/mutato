@@ -324,4 +324,48 @@ public class FirstTouchMarkTests
         await Assert.That(next.Entries.ContainsKey(9)).IsFalse();
         await Assert.That(RunHistory.MarkedFirstTouch(next.Entries[1], key, Host, Setup)).IsTrue();
     }
+
+    [Test]
+    public async Task A_reused_mark_goes_only_on_an_entry_from_this_runs_engine_host_and_setup()
+    {
+        var key = RunHistory.FirstTouchKey(Suite, "hash-of-M");
+        // Another worktree's run, under another setup or host, wrote entries 2 and 3 after this run read the file; 4 has no
+        // source at all.
+        var before = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>
+        {
+            [1] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4),
+        }, Source, RunHistory.Today - 1);
+        before = before.Next(new Dictionary<ulong, HistoryEntry>
+        {
+            [2] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4),
+        }, Source with { Setup = Setup + ";selection=x" }, RunHistory.Today - 1);
+        before = before.Next(new Dictionary<ulong, HistoryEntry>
+        {
+            [3] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4),
+        }, Source with { Host = "nunit" }, RunHistory.Today - 1);
+        before.Entries[4] = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4,
+            SeenDay: RunHistory.Today - 1);
+
+        var next = before.Next(new Dictionary<ulong, HistoryEntry>(), Source, RunHistory.Today,
+            reusedMarks: new Dictionary<ulong, uint> { [1] = key, [2] = key, [3] = key, [4] = key });
+        await Assert.That(next.Entries[1].FirstTouch).IsEqualTo(key);
+        await Assert.That(next.Entries[2]).IsEqualTo(before.Entries[2]);
+        await Assert.That(next.Entries[3]).IsEqualTo(before.Entries[3]);
+        await Assert.That(next.Entries[4]).IsEqualTo(before.Entries[4]);
+    }
+
+    [Test]
+    public async Task A_fresh_reads_timeout_sent_cold_is_not_also_requeued_warm()
+    {
+        // A warm timeout is re-run once later in the sweep.
+        await Assert.That(RunHistory.RequeuesTimeout(cancelled: true, deferredCold: false, requeuedBefore: false))
+            .IsTrue();
+        await Assert.That(RunHistory.RequeuesTimeout(cancelled: true, deferredCold: false, requeuedBefore: true))
+            .IsFalse();
+        // A fresh read's timeout went on to a cold run, which decides it; a warm rerun as well would race it.
+        await Assert.That(RunHistory.RequeuesTimeout(cancelled: true, deferredCold: true, requeuedBefore: false))
+            .IsFalse();
+        await Assert.That(RunHistory.RequeuesTimeout(cancelled: false, deferredCold: false, requeuedBefore: false))
+            .IsFalse();
+    }
 }
