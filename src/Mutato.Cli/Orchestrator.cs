@@ -209,6 +209,11 @@ public static partial class Orchestrator
         }
         foreach (var s in suites)
         {
+            // A suite the selection leaves nothing in takes no part (ADR 0002), so its cold runner needn't honour it.
+            if (s.SkipIfUnselected(ui))
+            {
+                continue;
+            }
             if (s.SelectionProblem() is { } coldProblem)
             {
                 Console.Error.WriteLine(coldProblem);
@@ -246,14 +251,14 @@ public static partial class Orchestrator
         var scored = new List<SuiteRun>();
         foreach (var s in suites)
         {
+            if (s.Skipped is not null)
+            {
+                continue;
+            }
             var coverStart = sw.Elapsed;
             if (several)
             {
                 ui.SuiteCovering(s.Name, s.Index, suites.Count);
-            }
-            if (s.SkipIfUnselected(ui))
-            {
-                continue;
             }
             if (await s.CoverAsync(ui, run, abort) is { } stopped)
             {
@@ -428,7 +433,11 @@ public static partial class Orchestrator
             RecheckSkippedS: scored.Sum(
                 s => s.Baseline.RecheckSkipped && !s.FirstTouch.Ran ? s.Baseline.SuiteWallMs / 1000 : 0),
             TargetOf: targets.Count > 1 ? m => targets[TargetIndexOf(targets, m.Id)].TargetFileName : null,
-            FirstTouches: several ? scored.Select(s => s.FirstTouch).ToList() : null));
+            FirstTouches: several ? scored.Select(s => s.FirstTouch).ToList() : null,
+            Timings: several
+                ? swept.Select(
+                    s => new SuiteTiming(s.Name, s.WarmCovered, s.Ledger, s.Sweep.Stats(), s.Coverage.Map)).ToList()
+                : null));
         if (targets.Count > 1)
         {
             ReportTargets(ui, targets, outcome);
@@ -4788,7 +4797,13 @@ public static partial class Orchestrator
         Func<Mutant, string>? TargetOf = null,
         // Every suite's first-touch scan, in a run with several (ADR 0002); null for a run's only suite, whose scan is
         // FirstTouch.
-        IReadOnlyList<FirstTouchScan>? FirstTouches = null);
+        IReadOnlyList<FirstTouchScan>? FirstTouches = null,
+        // Each suite's warm sweep for the MUTATE_TIMING dump, in a run with several; null for a run's only suite.
+        IReadOnlyList<SuiteTiming>? Timings = null);
+
+    /// <summary>One suite's warm sweep as the timing dump reads it: its own ledger, budgets and covering tests.</summary>
+    private sealed record SuiteTiming(string Suite, IReadOnlyList<Mutant> WarmCovered, VerdictLedger Ledger,
+        SweepStats Stats, IReadOnlyDictionary<int, string[]> CovMap);
 
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
@@ -4987,7 +5002,22 @@ public static partial class Orchestrator
             }
         }
         // Per-mutant timing dump (warm phase) for tail/variance analysis.
-        if (Environment.GetEnvironmentVariable("MUTATE_TIMING") is { Length: > 0 } timingFile)
+        if (Environment.GetEnvironmentVariable("MUTATE_TIMING") is
+            {
+                Length: > 0
+            } suitesTimingFile && ctx.Timings is { } suites)
+        {
+            // A row per suite and mutant, each with what that suite's sweep budgeted, took and decided (ADR 0002).
+            File.WriteAllLines(suitesTimingFile, suites
+                .SelectMany(st => st.WarmCovered.Select(m => (st, m, v: st.Ledger[m.Id])))
+                .OrderByDescending(x => x.v.Millis)
+                .Select(x => $"{x.st.Suite}\t{x.m.Id}\t{x.m.Location}\t{x.m.Operator}\t"
+                    + $"{x.st.CovMap.GetValueOrDefault(x.m.Id)?.Length ?? 0}\t{x.st.Stats.BudgetOf.GetValueOrDefault(x.m.Id)}\t"
+                    + $"{x.v.Millis}\t{x.v.Status}\t{(x.st.Stats.HardKills.Any(h => h.M.Id == x.m.Id) ? "HARD" : "")}")
+                .Prepend("suite\tid\tlocation\toperator\tcovering\tbudgetMs\telapsedMs\tstatus\thardKill"));
+            ui.Report($"  timing TSV: {suitesTimingFile}");
+        }
+        else if (Environment.GetEnvironmentVariable("MUTATE_TIMING") is { Length: > 0 } timingFile)
         {
             var hardIds = sweep.HardKills.Select(h => h.M.Id).ToHashSet();
             File.WriteAllLines(timingFile, ctx.WarmCovered

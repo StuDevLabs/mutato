@@ -1237,14 +1237,32 @@ public static partial class Orchestrator
             RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(b.Tests)!, b.TargetFileName));
 
         var (first, tf) = (builds[0], Loaded(builds[0]));
+        var mvid = Mvid(Path.Combine(Path.GetDirectoryName(first.Tests)!, first.TargetFileName));
         for (var k = 1; k < builds.Count; k++)
         {
+            // Two test projects building one assembly path: the later build overwrote the earlier one's tests.
+            if (Enumerable.Range(0, k).FirstOrDefault(j => PathCanon.Comparer.Equals(PathCanon.Full(builds[j].Tests),
+                    PathCanon.Full(builds[k].Tests)), -1) is var same and >= 0)
+            {
+                return $"{Path.GetFileName(plans[same].TestsProject)} and {Path.GetFileName(plans[k].TestsProject)} both "
+                    + $"build {builds[k].Tests}: the later build replaced the earlier one's tests. Give them their own "
+                    + "output paths, or run them apart";
+            }
             var other = Loaded(builds[k]);
             if (!string.Equals(other, tf, StringComparison.OrdinalIgnoreCase))
             {
                 return $"{Path.GetFileName(plans[0].TestsProject)} loads {first.TargetFileName} built for {tf}, but "
                     + $"{Path.GetFileName(plans[k].TestsProject)} loads it built for {other}: a run scores one build of its "
                     + "target. Pass --tf for a framework both load, or run the test projects apart";
+            }
+            // The same build of the target, not only the same catalog: each suite loads MSBuild's copy of one compile.
+            if (mvid is not null
+                && Mvid(Path.Combine(Path.GetDirectoryName(builds[k].Tests)!, builds[k].TargetFileName)) is { } other2
+                && other2 != mvid)
+            {
+                return $"{Path.GetFileName(plans[k].TestsProject)} loads another build of {first.TargetFileName} than "
+                    + $"{Path.GetFileName(plans[0].TestsProject)}: one run scores one build of its target. Rerun, or run "
+                    + "the test projects apart";
             }
             if (!SameCatalog(first.Catalog, builds[k].Catalog))
             {
@@ -1254,6 +1272,22 @@ public static partial class Orchestrator
             }
         }
         return null;
+    }
+
+    /// <summary>An assembly's module version id, which a recompile changes; null when it can't be read.</summary>
+    private static Guid? Mvid(string dll)
+    {
+        try
+        {
+            using var pe = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(dll));
+            var md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
+            return md.GetGuid(md.GetModuleDefinition().Mvid);
+        }
+        catch (Exception e) when (e is IOException or BadImageFormatException or InvalidOperationException
+            or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static bool SameCatalog(IReadOnlyList<Mutant> a, IReadOnlyList<Mutant> b) =>
