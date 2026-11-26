@@ -355,15 +355,10 @@ public static class InitCommand
             return true;
         }
 
-        // Stryker's mutate globs are relative to its one project's folder: with several targets they anchor on the
-        // target its project names, and otherwise aren't mapped (StrykerImport.MapMutate).
-        var anchor = targets.Count == 1
-            ? targets[0]
-            : options.TryGetProperty("project", out var named) && named.ValueKind == JsonValueKind.String
-                && targets.Where(t => string.Equals(Path.GetFileName(named.GetString()!.Replace('\\', '/')),
-                    Path.GetFileName(t), StringComparison.OrdinalIgnoreCase)).ToList() is [var one]
-                ? one
-                : null;
+        // Stryker's mutate globs are relative to its one project's folder, and mutato's files scopes every target of a
+        // run: with several targets, globs anchored on one would leave the others with no mutants at all. So they're
+        // mapped only for a single target, and otherwise left for the user to set (StrykerImport.MapMutate).
+        var anchor = targets.Count == 1 ? targets[0] : null;
         var projectDir = anchor is null
             ? null
             : Path.GetRelativePath(cwd, Path.GetDirectoryName(anchor)!).Replace('\\', '/');

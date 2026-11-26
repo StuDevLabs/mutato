@@ -358,15 +358,16 @@ public static class StrykerImport
     {
         if (projectDir is null)
         {
-            // Several targets, none of them Stryker's project: anything but "everything" (mutato's default too) would
-            // need a guess at which folder the globs were written against.
+            // Several targets: the globs were written against one project's folder, and files would apply them to every
+            // target of the run, leaving the others with nothing to mutate. Anything but "everything" (mutato's default
+            // too) is left for the user to set.
             var narrowing = patterns.Select(p => p.Replace('\\', '/').Trim())
                 .Where(p => !p.StartsWith('!') && p is not ("**/*" or "**/*.cs" or "**" or "./**/*" or "./**/*.cs"))
                 .ToList();
             if (narrowing.Count > 0)
             {
                 dropped.Add(new("mutate", "its globs are relative to one project's folder, and init set up several "
-                    + "targets without Stryker's project among them — set files by hand"));
+                    + "targets, which files would scope alike — set files by hand"));
                 return;
             }
             projectDir = "";

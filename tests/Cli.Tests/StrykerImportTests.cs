@@ -173,8 +173,8 @@ public class StrykerImportTests
         await Assert.That(DroppedKeys(ancestor)).IsEquivalentTo(["mutate \"Retry/*.cs\""]);
     }
 
-    /// <summary>Several targets, none of them the Stryker project (#633): the globs are relative to one project's
-    /// folder, so they aren't mapped at all; "everything" needs no folder and says nothing.</summary>
+    /// <summary>Several targets (#633): the globs are relative to one project's folder and files would scope every
+    /// target alike, so they aren't mapped at all; "everything" needs no folder and says nothing.</summary>
     [Test]
     public async Task Without_one_project_to_anchor_on_the_mutate_globs_are_not_mapped()
     {

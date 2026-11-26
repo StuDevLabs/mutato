@@ -279,7 +279,10 @@ public class InitSelectionTests : IDisposable
     }
 
     [Test]
-    public async Task With_several_targets_the_stryker_globs_anchor_on_its_project_or_are_not_mapped()
+    /// <summary>Stryker's globs are relative to its one project's folder, and files scopes every target of a run: with
+    /// several targets, globs anchored on one would leave the others with no mutants, so they aren't mapped at all.
+    /// </summary>
+    public async Task With_several_targets_the_stryker_globs_are_not_mapped()
     {
         TwoSuitesRepo();
 
@@ -296,7 +299,7 @@ public class InitSelectionTests : IDisposable
 
         await Assert.That(
             Init("""{ "stryker-config": { "project": "Bar.csproj", "mutate": ["Retry/*.cs"] } }""")).IsEqualTo(0);
-        await Assert.That(MutationConfig.Load(null, _root, out _).Files).IsEqualTo("src/Bar/Retry/*.cs");
+        await Assert.That(MutationConfig.Load(null, _root, out _).Files).IsNull();
 
         await Assert.That(Init("""{ "stryker-config": { "mutate": ["Retry/*.cs"] } }""")).IsEqualTo(0);
         await Assert.That(MutationConfig.Load(null, _root, out _).Files).IsNull();
