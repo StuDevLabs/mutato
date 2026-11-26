@@ -217,7 +217,11 @@ public sealed class LiveRunUi : RunUi
             _recheckGlyph.Value = Fg(Live, "⠋");
             _recheckRow.Value = Dim("running the suite a second time in the same process");
             // A pass forced past --no-recheck says why (a suite quirk); keep that where progress won't overwrite it.
-            if (!line.Contains("--no-recheck skips it", StringComparison.Ordinal))
+            if (_liveFailed)
+            {
+                Console.WriteLine(line);
+            }
+            else if (!line.Contains("--no-recheck skips it", StringComparison.Ordinal))
             {
                 AddNote(_prepNoteList, line);
                 RebuildNotes(_prepNotes, _prepNoteList);
@@ -263,6 +267,13 @@ public sealed class LiveRunUi : RunUi
 
         Post(() =>
         {
+            if (!_sweepStarted && _liveFailed)
+            {
+                // The region failed after the check above: no prepare card will draw this note, so print it.
+                Console.WriteLine(line);
+                return;
+            }
+
             if (!_sweepStarted)
             {
                 // The recheck's verdict reads best on the recheck's own row.
@@ -354,14 +365,17 @@ public sealed class LiveRunUi : RunUi
         _locationWidth = Math.Clamp(flexible - _operatorWidth - 2, 12, LocationWidth);
         // A lane per row while there is room; a short terminal folds the rest into one row, since an inline region
         // taller than the window cannot be redrawn in place.
-        int room = Math.Max(4, WindowHeight() - 18);
+        // Four tiles abreast while each keeps 12 columns (its label and border); two by two on a narrower card,
+        // which takes three more rows from the lanes.
+        bool abreast = (_width - 4 - 3) / 4 >= 12;
+        int room = Math.Max(4, WindowHeight() - (abreast ? 18 : 21));
         _lanesShown = workers <= room ? workers : room - 1;
         _laneRows = Enumerable.Range(0, _lanesShown + 1).Select(_ => new State<string?>("")).ToArray();
 
         string[] names = ["killed", "survived", "timeout", "no-cover"];
         string[] colors = [Kill, Surv, Gold, NoCov];
-        int tileWidth = Math.Max(12, (_width - 4 - 3) / 4);
-        var tiles = new HStack { Spacing = 1 };
+        int tileWidth = abreast ? (_width - 4 - 3) / 4 : (_width - 4 - 1) / 2;
+        var tileRows = new[] { new HStack { Spacing = 1 }, new HStack { Spacing = 1 } };
         for (int i = 0; i < 4; i++)
         {
             var tile = new Group
@@ -373,8 +387,10 @@ public sealed class LiveRunUi : RunUi
             {
                 BorderCellStyle = Style.None.WithForeground(ColorOf(Chrome)),
             });
-            tiles.Children.Add(tile.MinWidth(tileWidth).MaxWidth(tileWidth));
+            tileRows[abreast || i < 2 ? 0 : 1].Children.Add(tile.MinWidth(tileWidth).MaxWidth(tileWidth));
         }
+
+        Visual tiles = abreast ? tileRows[0] : new VStack(tileRows[0], tileRows[1]);
 
         var table = new VStack(
             new TextBlock(""),

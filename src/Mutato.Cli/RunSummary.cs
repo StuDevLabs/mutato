@@ -52,14 +52,6 @@ public static class SummaryRenderer
         {
             yield return Row(color, label, body);
         }
-        // #614: on a slow suite the default skips the second pass, and with it the first-touch scan (#611), which
-        // is where false survivors come from. Said once during the run, it scrolled away; here it sits by the score
-        // it qualifies, with the flag that answers it. Only when something survived: a kill is no false survivor.
-        if (s.RecheckSkippedS > 0 && s.Survived > 0)
-        {
-            yield return $"  {Label(color, "recheck")}   {C(color, Gold, $"skipped (coverage pass {s.RecheckSkippedS:F0}s)")} — mutants that only run on first "
-                       + $"touch may be among the {s.Survived:N0} survivors{C(color, "dim", $"; --recheck checks, for ~{s.RecheckSkippedS:F0}s more")}";
-        }
         yield return "";
         double omax = Math.Max(s.Killed, Math.Max(s.Survived, s.NoCoverage));
         yield return $"  {Label(color, "mutants")}   {C(color, Green, "✓ killed")}    {s.Killed,5}  {Scaled(color, Green, s.Killed, omax, 24, pad: true)}{C(color, "dim", TimeoutNote(s))}";
@@ -122,6 +114,14 @@ public static class SummaryRenderer
                            color,
                            "dim",
                            $"— {lost:N0} lost to compile-error recovery{reverts}; every count below is drawn from the {100.0 * s.CandidatesKept / s.CandidatesCollected:F1}% that survived"));
+        }
+        // #614: on a slow suite the default skips the second pass, and with it the first-touch scan (#611), which
+        // is where false survivors come from. Said once during the run, it scrolled away; here it sits by the score
+        // it qualifies, with the flag that answers it. Only when something survived: a kill is no false survivor.
+        if (s.RecheckSkippedS > 0 && s.Survived > 0)
+        {
+            yield return ("recheck", $"{C(color, Gold, $"skipped (coverage pass {s.RecheckSkippedS:F0}s)")} — mutants that only run on first "
+                       + $"touch may be among the {s.Survived:N0} survivors{C(color, "dim", $"; --recheck checks, for ~{s.RecheckSkippedS:F0}s more")}");
         }
     }
 
