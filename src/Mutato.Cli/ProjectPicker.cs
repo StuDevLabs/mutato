@@ -403,8 +403,8 @@ public static class ProjectPicker
         var rows = lists.SuitesFor(universe);
         var checkedSuites = suites.ToHashSet(PathCanon.Comparer);
 
-        err.WriteLine(
-            "could not settle which projects to mutate and which tests to run with. The suggestion, as a command:");
+        err.WriteLine("could not settle which projects to mutate and which tests to run with. The suggestion, as a "
+            + (OperatingSystem.IsWindows() ? "PowerShell command" : "command") + ":");
         err.WriteLine();
         err.WriteLine($"  {CommandFor(root, targets, suites, flags)}");
         err.WriteLine();
@@ -449,7 +449,8 @@ public static class ProjectPicker
     static void PrintShortlist(string root, IReadOnlyList<ProjectDiscovery.Candidate> candidates, string flags,
         TextWriter err)
     {
-        err.WriteLine("could not auto-select a project/test pair. Most likely, best first:");
+        err.WriteLine("could not auto-select a project/test pair. Most likely, best first"
+            + (OperatingSystem.IsWindows() ? " (PowerShell commands)" : "") + ":");
         err.WriteLine();
         foreach (var c in candidates.Take(Window))
         {
@@ -748,6 +749,8 @@ public static class ProjectPicker
     /// POSIX shell a <c>'</c> inside is written <c>'\''</c>; on Windows the quoting is PowerShell's, the default shell
     /// there, whose single quotes expand nothing (every single-quote delimiter inside doubled, the typographic ones
     /// too), where its double quotes would still run <c>$(…)</c>.</summary>
+    // On Windows the commands are quoted for PowerShell, and the line before them says so: cmd.exe takes no single quote
+    // for quoting.
     internal static string Quote(string path) => Quote(path, OperatingSystem.IsWindows());
 
     internal static string Quote(string path, bool windows) =>
