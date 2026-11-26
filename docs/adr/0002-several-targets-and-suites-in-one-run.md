@@ -14,7 +14,8 @@ A run has a set of **targets** and a set of **suites**. A suite **reaches** a ta
 `ProjectReference` closure. The mapping is derived, never declared: a suite tests every target of the run that
 it reaches, and a target is tested by every suite of the run that reaches it. A target no suite reaches, or a
 suite that reaches no target, is a configuration error named before anything builds. Reach is read from the
-project files (the closure `ProjectDiscovery` already walks), not from an MSBuild evaluation.
+project files (the closure `ProjectDiscovery` already walks), not from an MSBuild evaluation; a reference with
+`ReferenceOutputAssembly="false"` loads nothing into the suite, so reach doesn't follow it, in init's lists or in a run.
 
 Reach is transitive on purpose. A suite that reaches a target only through a sibling still covers its code, and
 coverage decides which mutants it runs, so a suite that never executes a target's code costs one coverage pass

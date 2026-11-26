@@ -20,7 +20,9 @@ _Avoid_: test assembly (that is the suite's build output, `--tests`)
 
 **Reach**:
 A suite reaches a target when the target is in the suite's `ProjectReference` closure. A suite tests every
-target of its run that it reaches; nothing declares the pairing (ADR 0002).
+target of its run that it reaches; nothing declares the pairing (ADR 0002). A reference marked
+`ReferenceOutputAssembly="false"` is no part of that closure: it orders the build, and the suite never loads
+what it builds.
 
 ### Scoring
 

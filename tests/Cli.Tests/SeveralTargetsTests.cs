@@ -198,6 +198,23 @@ public class SeveralTargetsTests : IDisposable
         }
     }
 
+    /// <summary>A reference with ReferenceOutputAssembly="false" orders the build and loads nothing, so a suite reaches no
+    /// target through it, as init's lists read it too; a build of the suite still builds it.</summary>
+    [Test]
+    public async Task A_reference_that_takes_no_output_is_not_reach()
+    {
+        var core = Project("src/Core/Core.csproj");
+        var adapter = Write("src/Adapter/Adapter.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><ProjectReference Include=\"../Core/Core.csproj\">"
+            + "<ReferenceOutputAssembly>false</ReferenceOutputAssembly></ProjectReference></ItemGroup></Project>");
+        var tests = Project("test/Core.Tests/Core.Tests.csproj", "../../src/Adapter/Adapter.csproj");
+
+        await Assert.That(ProjectDiscovery.ReferenceClosure([tests]).Contains(core)).IsFalse();
+        await Assert.That(ProjectDiscovery.ReferenceClosure([tests], built: true).Contains(core)).IsTrue();
+        await Assert.That(ReachProblem([core, adapter], tests)).IsNotNull();
+        await Assert.That(ReachProblem([adapter], tests)).IsNull();
+    }
+
     [Test]
     public async Task Recovery_over_several_targets_is_kept_of_all_collected()
     {

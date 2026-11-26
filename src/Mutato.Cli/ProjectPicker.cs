@@ -55,10 +55,11 @@ public static class ProjectPicker
     /// pair or a flag — and is ignored when no candidate satisfies it. <paramref name="takeTop"/>
     /// (<c>--yes</c>) answers what's left with its top-ranked pair instead of a prompt or a printed
     /// shortlist. Returns null when there is nothing to choose from or the user cancelled (a reason
-    /// is written to <paramref name="err"/> first).
+    /// is written to <paramref name="err"/> first). <paramref name="flags"/>: init's other options, appended to each
+    /// printed command.
     /// </summary>
     public static Choice? Resolve(string root, string? project, string? testsProject, bool plain, TextWriter err,
-        Func<ProjectDiscovery.Pair, bool>? hint = null, bool takeTop = false)
+        Func<ProjectDiscovery.Pair, bool>? hint = null, bool takeTop = false, string flags = "")
     {
         var analysis = ProjectDiscovery.Analyze(root);
         if (analysis.Error is { } error)
@@ -66,19 +67,33 @@ public static class ProjectPicker
             err.WriteLine(error);
             return null;
         }
-        if (analysis.Auto is { } auto)
-        {
-            return new Choice(auto, Prompted: false);
-        }
 
         // A flag the user already passed is a constraint, not a suggestion: only offer pairs that
         // honour it. (Both flags set means Resolve was never called.)
         var pinnedProject = project is null ? null : Path.GetFullPath(project);
         var pinnedTests = testsProject is null ? null : Path.GetFullPath(testsProject);
-        var candidates = analysis.Candidates
-            .Where(c => pinnedProject is null || SamePath(c.Pair.Project, pinnedProject))
-            .Where(c => pinnedTests is null || SamePath(c.Pair.TestsProject, pinnedTests))
-            .ToList();
+
+        bool Honours(ProjectDiscovery.Pair pair) =>
+            (pinnedProject is null || SamePath(pair.Project, pinnedProject))
+            && (pinnedTests is null || SamePath(pair.TestsProject, pinnedTests));
+
+        if (analysis.Auto is { } auto)
+        {
+            if (Honours(auto))
+            {
+                return new Choice(auto, Prompted: false);
+            }
+            // The one pair discovery settles on disagrees with a flag: taking its other half would set up a test
+            // project that can't test the project given, or the reverse.
+            err.WriteLine(pinnedProject is not null
+                ? $"no test project references {Path.GetFileName(pinnedProject)}, directly or through another project, "
+                + "and discovery pairs no test project with it by name: pass --tests-project for it"
+                : $"{Path.GetFileName(pinnedTests)} references no other project, and discovery pairs no project with "
+                + "it by name: pass --project for it");
+            return null;
+        }
+
+        var candidates = analysis.Candidates.Where(c => Honours(c.Pair)).ToList();
 
         if (candidates.Count == 0)
         {
@@ -106,7 +121,7 @@ public static class ProjectPicker
         // needs a keyboard on the other end, which redirected stdin (a script, a heredoc) is not.
         if (RunUi.IsPlain(plain) || Console.IsInputRedirected)
         {
-            PrintShortlist(root, candidates, err);
+            PrintShortlist(root, candidates, flags, err);
             return null;
         }
 
@@ -119,7 +134,7 @@ public static class ProjectPicker
         {
             // The terminal refused live rendering (odd PTY, size probe failure, …). The printed
             // shortlist is a complete answer, so degrade to it rather than fail with a stack trace.
-            PrintShortlist(root, candidates, err);
+            PrintShortlist(root, candidates, flags, err);
             return null;
         }
 
@@ -177,6 +192,17 @@ public static class ProjectPicker
         var givenSuites = suites?.Select(p => Path.GetFullPath(p, root)).Distinct(PathCanon.Comparer).ToList();
         var lists = ProjectDiscovery.InitLists(root, givenSuites);
 
+        // The pair shortlist, for one pair: it matches by name, where the lists go by references.
+        Selection? FromPairs() =>
+            Resolve(root, givenTargets?.SingleOrDefault(), givenSuites?.SingleOrDefault(), plain, err,
+                PairHint(hint), yes, flags) is { } c
+                ? new Selection([c.Pair.Project], [c.Pair.TestsProject],
+                    c.Prompted
+                        ? How.Prompted
+                        : c.Hinted ? How.Hinted : c.TookTop is null ? How.Settled : How.TookDefaults,
+                    c.TookTop)
+                : null;
+
         var unreached = givenTargets?.Where(t => !lists.Targets.Contains(t, PathCanon.Comparer)).ToList() ?? [];
         var idle = givenSuites?.Where(s => !lists.Suites.Any(f => PathCanon.Comparer.Equals(f.Path, s))).ToList() ?? [];
         if (lists.Targets.Count == 0 || unreached.Count > 0 || idle.Count > 0)
@@ -184,14 +210,7 @@ public static class ProjectPicker
             // A suite that consumes its target as a package reaches nothing: the pair shortlist matches by name.
             if (givenTargets is not { Count: > 1 } && givenSuites is not { Count: > 1 })
             {
-                return Resolve(root, givenTargets?.SingleOrDefault(), givenSuites?.SingleOrDefault(), plain, err,
-                        PairHint(hint), yes) is { } c
-                    ? new Selection([c.Pair.Project], [c.Pair.TestsProject],
-                        c.Prompted
-                            ? How.Prompted
-                            : c.Hinted ? How.Hinted : c.TookTop is null ? How.Settled : How.TookDefaults,
-                        c.TookTop)
-                    : null;
+                return FromPairs();
             }
             err.WriteLine(idle.Count > 0
                 ? $"{Names(idle)} {(idle.Count == 1 ? "references" : "reference")} no other project: a test project can't test a target it doesn't reach"
@@ -204,8 +223,11 @@ public static class ProjectPicker
         var targets0 = givenTargets ?? lists.DefaultTargets;
         var targetsSettled = givenTargets is not null || lists.Targets.Count == 1;
         var hinted = false;
+        // A hinted target set is taken only when every test project named on the command line reaches one of it;
+        // otherwise the defaults, which cover each of them, stay.
         if (givenTargets is null && hint?.Project is { } strykerProject
-            && lists.Targets.Where(t => NameIs(strykerProject, t)).ToList() is { Count: > 0 } named)
+            && lists.Targets.Where(t => NameIs(strykerProject, t)).ToList() is { Count: > 0 } named
+            && IdleSuite(lists, givenSuites, named) is null)
         {
             targets0 = named;
             hinted = !targetsSettled && named.Count == 1;
@@ -232,13 +254,20 @@ public static class ProjectPicker
         var suitesSettled = SuitesSettled(targets0, out var suitesHinted);
         var settled = targetsSettled && suitesSettled;
         hinted |= settled && suitesHinted;
-        // The pair discovery settles on its own, with nothing more to offer by default, still asks nothing.
-        if (!settled && targets0 is [var onlyTarget] && suites0 is [var onlySuite]
+        var unpinned1x1 = givenTargets is null && givenSuites is null && !hinted && lists.Targets.Count == 1
+            && lists.SuitesFor(targets0).Count == 1;
+        var agrees = (!settled || unpinned1x1) && targets0 is [var onlyTarget] && suites0 is [var onlySuite]
             && ProjectDiscovery.Analyze(root).Auto is { } auto
-            && SamePath(auto.Project, onlyTarget) && SamePath(auto.TestsProject, onlySuite))
+            && SamePath(auto.Project, onlyTarget) && SamePath(auto.TestsProject, onlySuite);
+        // One target and one suite by reference alone, with nothing pinning them, is not the whole story when
+        // discovery doesn't pair them: a suite that takes the target as a package is offered by name, which only the
+        // pair shortlist can do.
+        if (unpinned1x1 && !agrees)
         {
-            settled = true;
+            return FromPairs();
         }
+        // The pair discovery settles on its own, with nothing more to offer by default, still asks nothing.
+        settled |= agrees;
 
         if (settled)
         {
@@ -310,10 +339,7 @@ public static class ProjectPicker
             {
                 return "check at least one project to mutate";
             }
-            // A test project named on the command line has to reach something checked, or the run refuses it.
-            var picked = chosen.Select(i => lists.Targets[i]).ToHashSet(PathCanon.Comparer);
-            return givenSuites?.FirstOrDefault(s => !lists.Suites.Single(f => PathCanon.Comparer.Equals(f.Path, s))
-                    .Reaches.Any(picked.Contains)) is { } idle
+            return IdleSuite(lists, givenSuites, [.. chosen.Select(i => lists.Targets[i])]) is { } idle
                 ? $"{Name(idle)} (--tests-project) reaches none of the checked projects"
                 : null;
         });
@@ -350,10 +376,19 @@ public static class ProjectPicker
         });
         return MultiSelect.Show(select,
             "which test projects should run?",
-            $"{offered.Count} reach {(targets.Count == 1 ? Name(targets[0]) : $"the {targets.Count} projects")} — checked: those named for or referencing one",
+            $"{offered.Count} reach {(targets.Count == 1 ? AnsiMarkup.Escape(Name(targets[0])) : $"the {targets.Count} projects")} — checked: those named for or referencing one",
             "tests ") is { } checkedRows
             ? ProjectDiscovery.Lists.InSweepOrder(targets, checkedRows.Select(i => offered[i].Path))
             : null;
+    }
+
+    // A test project named on the command line that reaches none of <paramref name="targets"/>, which the run refuses.
+    static string? IdleSuite(ProjectDiscovery.Lists lists, IReadOnlyList<string>? givenSuites,
+        IReadOnlyList<string> targets)
+    {
+        var picked = targets.ToHashSet(PathCanon.Comparer);
+        return givenSuites?.FirstOrDefault(s => !lists.Suites.Single(f => PathCanon.Comparer.Equals(f.Path, s))
+            .Reaches.Any(picked.Contains));
     }
 
     static IEnumerable<int> Indexes(IReadOnlyList<string> all, IReadOnlyList<string> wanted) =>
@@ -411,13 +446,14 @@ public static class ProjectPicker
     static string Names(IEnumerable<string> paths) => string.Join(", ", paths.Select(Path.GetFileName));
 
     // No keyboard to prompt with: print the same ranked shortlist as copy-paste command lines.
-    static void PrintShortlist(string root, IReadOnlyList<ProjectDiscovery.Candidate> candidates, TextWriter err)
+    static void PrintShortlist(string root, IReadOnlyList<ProjectDiscovery.Candidate> candidates, string flags,
+        TextWriter err)
     {
         err.WriteLine("could not auto-select a project/test pair. Most likely, best first:");
         err.WriteLine();
         foreach (var c in candidates.Take(Window))
         {
-            err.WriteLine($"  {CommandFor(root, c.Pair)}");
+            err.WriteLine($"  {CommandFor(root, c.Pair)}{flags}");
             err.WriteLine($"      {c.Reason}");
         }
         if (candidates.Count > Window)
@@ -529,6 +565,12 @@ public static class ProjectPicker
         var done = false;
         body.KeyDown((_, e) =>
         {
+            // Keys queued behind an enter or esc reach here before the loop sees done: the first decision stands.
+            if (done)
+            {
+                e.Handled = true;
+                return;
+            }
             switch (e.Key)
             {
                 case TerminalKey.Up:
@@ -701,5 +743,17 @@ public static class ProjectPicker
     static bool SamePath(string a, string b) =>
         string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
 
-    internal static string Quote(string path) => path.Contains(' ') ? $"\"{path}\"" : path;
+    /// <summary><paramref name="path"/> as one literal argument in a command printed to paste: as it is when it holds
+    /// nothing a shell reads, else single-quoted for a POSIX shell (a <c>'</c> inside as <c>'\''</c>), so a project
+    /// named <c>$(…)</c> or with a backtick runs nothing; double-quoted on Windows, where a path can't hold a
+    /// <c>"</c>.</summary>
+    internal static string Quote(string path) => Quote(path, OperatingSystem.IsWindows());
+
+    internal static string Quote(string path, bool windows) =>
+        path.Length > 0 && path.All(
+            c => char.IsAsciiLetterOrDigit(c) || (windows ? @"_.-\/:" : "_.-/:@%+=,").Contains(c))
+            ? path
+            : windows
+                ? $"\"{path}\""
+                : $"'{path.Replace("'", @"'\''")}'";
 }

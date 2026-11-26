@@ -314,6 +314,31 @@ public static class InitCommand
         return true;
     }
 
+    /// <summary>
+    /// The report for a Stryker config's test-projects (<paramref name="strykerSuites"/>, relative to
+    /// <paramref name="cwd"/>), which init never imports over its own <paramref name="suites"/>: each one init left out,
+    /// by path, so a dropped suite is visible; or, with none left out, the key alone.
+    /// </summary>
+    internal static IReadOnlyList<StrykerImport.Dropped> SuitesNotImported(IReadOnlyList<string> strykerSuites,
+        IReadOnlyList<string> suites, string cwd, bool testsGiven, bool shapedDefaults)
+    {
+        var leftOut = strykerSuites
+            .Where(s => !suites.Contains(Path.GetFullPath(s, cwd), PathCanon.Comparer))
+            .ToList();
+        if (leftOut.Count == 0)
+        {
+            return [new("test-projects", testsGiven
+                ? "--tests-project given to init wins"
+                : shapedDefaults
+                    ? "init chose the test projects above, with these checked by default"
+                    : "init chose the test projects above")];
+        }
+        var why = testsGiven
+            ? "not among the --tests-project given to init, which wins"
+            : "not among the test projects init chose above";
+        return [.. leftOut.Select(s => new StrykerImport.Dropped($"test-projects {s}", why))];
+    }
+
     // Report a found Stryker config and, when the mode (or the user, at the prompt) says so,
     // map it. Always prints what was or wasn't done. `imported` is the config keys to write, or
     // null. Returns false only when the user hit Ctrl-C at the prompt.
@@ -367,18 +392,15 @@ public static class InitCommand
             options,
             projectDir == "." ? "" : projectDir,
             configDir == "." ? "" : configDir);
-        if (mapping.Config.TestsProject is not null)
+        if (mapping.Config.TestsProject is { } strykerSuites)
         {
             // The test projects are init's choice above; the Stryker list was only its default, or lost to a flag.
             mapping.Config.TestsProject = null;
             mapping = mapping with
             {
                 Imported = [.. mapping.Imported.Where(i => !i.StartsWith("tests-project ", StringComparison.Ordinal))],
-                NotImported = [.. mapping.NotImported, new("test-projects", testsGiven
-                    ? "--tests-project given to init wins"
-                    : shapedDefaults
-                        ? "init chose the test projects above, with these checked by default"
-                        : "init chose the test projects above")],
+                NotImported = [.. mapping.NotImported, .. SuitesNotImported(strykerSuites, suites, cwd, testsGiven,
+                    shapedDefaults)],
             };
         }
         if (mapping.Imported.Count == 0)

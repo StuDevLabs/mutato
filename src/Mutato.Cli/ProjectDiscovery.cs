@@ -434,7 +434,7 @@ public static class ProjectDiscovery
     /// </summary>
     public static Lists InitLists(string root, IReadOnlyList<string>? suites = null)
     {
-        var isTestCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var isTestCache = new Dictionary<string, bool>(PathCanon.Comparer);
 
         bool IsTest(string p) => isTestCache.TryGetValue(p, out var v) ? v : isTestCache[p] = IsTestProject(p);
 
@@ -491,7 +491,7 @@ public static class ProjectDiscovery
         {
             var reached = from.SelectMany(s => s.Reaches).ToHashSet(PathCanon.Comparer);
             var nonTests = suites is null ? projects.Where(p => !IsTest(p)).ToList() : [.. reached];
-            var refs = from.ToDictionary(s => s.Path, s => s.Direct.ToList(), StringComparer.OrdinalIgnoreCase);
+            var refs = from.ToDictionary(s => s.Path, s => s.Direct.ToList(), PathCanon.Comparer);
             return Rank([.. from.Select(s => s.Path)], nonTests, refs)
                 .FirstOrDefault(c => reached.Contains(c.Pair.Project))?.Pair.Project ?? from[0].Reaches[0];
         }
@@ -550,8 +550,11 @@ public static class ProjectDiscovery
     }
 
     // Every project reachable through ProjectReferences from <paramref name="roots"/>, roots
-    // included. Test projects are walked like any other: the callers filter by role.
-    internal static HashSet<string> ReferenceClosure(IEnumerable<string> roots)
+    // included. Test projects are walked like any other: the callers filter by role. A reference with
+    // ReferenceOutputAssembly="false" is a build-order edge, not reach: the referencing project never
+    // loads that project's output, so a suite can't test it through one. <paramref name="built"/> walks
+    // those too, for the projects a build of the roots builds.
+    internal static HashSet<string> ReferenceClosure(IEnumerable<string> roots, bool built = false)
     {
         // As the platform compares paths: on Linux two references that differ in case are two projects.
         var seen = new HashSet<string>(PathCanon.Comparer);
@@ -560,7 +563,7 @@ public static class ProjectDiscovery
         {
             if (seen.Add(p))
             {
-                foreach (var r in ProjectRefs(p))
+                foreach (var r in ProjectRefs(p, built))
                 {
                     pending.Push(r);
                 }
@@ -645,7 +648,9 @@ public static class ProjectDiscovery
             .Select(kv => kv[1].Trim())
             .FirstOrDefault(t => t.Length > 0);
 
-    static IEnumerable<string> ProjectRefs(string csproj)
+    // The projects <paramref name="csproj"/> references, less those whose output it doesn't take
+    // (ReferenceOutputAssembly="false", as an attribute or a metadata element) unless <paramref name="all"/>.
+    static IEnumerable<string> ProjectRefs(string csproj, bool all = false)
     {
         XDocument doc;
         try
@@ -659,11 +664,16 @@ public static class ProjectDiscovery
         var dir = Path.GetDirectoryName(csproj)!;
         foreach (var e in doc.Descendants().Where(e => e.Name.LocalName == "ProjectReference"))
         {
-            if ((string?)e.Attribute("Include") is { } inc)
+            if ((string?)e.Attribute("Include") is { } inc && (all || TakesOutput(e)))
             {
                 yield return Path.GetFullPath(Path.Combine(dir, inc.Replace('\\', Path.DirectorySeparatorChar)));
             }
         }
+
+        static bool TakesOutput(XElement reference) =>
+            ((string?)reference.Attribute("ReferenceOutputAssembly")
+                ?? (string?)reference.Elements().FirstOrDefault(c => c.Name.LocalName == "ReferenceOutputAssembly"))?.Trim()
+                .Equals("false", StringComparison.OrdinalIgnoreCase) != true;
     }
 
     // Build output (and npm's tree, which can be vast) never holds a project the user means.

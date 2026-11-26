@@ -171,8 +171,9 @@ mutato                                    # score + HTML/JSON
    some suite is named for checked (else the top-ranked pair's); then the suites that reach the
    chosen ones, with those named for or directly referencing one checked. Space toggles, `a`/`n`
    check all/none while no filter is typed (`/` opens a filter that starts with either letter),
-   enter accepts. A one-entry list, a Stryker `project` naming one target, or defaults equal to
-   the pair `Analyze` auto-picks ask nothing. `--yes` takes the defaults; without a terminal they
+   enter accepts. A one-entry list, or defaults equal to the pair `Analyze` auto-picks, ask
+   nothing; a Stryker `project` naming one target skips only the first checklist, so several
+   suites that still qualify are asked for (or printed, exit 1, without a terminal). `--yes` takes the defaults; without a terminal they
    are printed as one pasteable `mutato init --project … --tests-project …` plus the suite →
    target table, exit 1. The pair shortlist above remains the fallback for repos whose suites
    reach no project (a target consumed as a package).

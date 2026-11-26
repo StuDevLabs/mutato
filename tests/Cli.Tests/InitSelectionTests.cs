@@ -44,6 +44,19 @@ public class InitSelectionTests : IDisposable
 
     private static string Names(IEnumerable<ProjectDiscovery.Suite> suites) => Names(suites.Select(s => s.Path));
 
+    /// <summary>A relative path as the printed commands and tables show it: with the platform's separators (the JSON
+    /// config keeps forward slashes).</summary>
+    private static string Native(string relPath) => Path.Combine(relPath.Split('/'));
+
+    /// <summary>As <see cref="Project"/>, with ReferenceOutputAssembly="false" on every reference: a build-order edge
+    /// that never puts the referenced project's output in front of the referencing one.</summary>
+    private string BuildOrderOnly(string relDir, string name, params string[] refs)
+    {
+        var p = Project(relDir, name, refs);
+        File.WriteAllText(p, File.ReadAllText(p).Replace("\" />", "\" ReferenceOutputAssembly=\"false\" />"));
+        return p;
+    }
+
     // --- List 1 and list 2 defaults ---------------------------------------------------------------
 
     /// <summary>The plain shape: Foo.Tests is named for Foo, and reaches Foo.Abstractions only through it.</summary>
@@ -133,6 +146,40 @@ public class InitSelectionTests : IDisposable
         await Assert.That(Names(lists.DefaultTargets)).IsEqualTo("Bar");
     }
 
+    /// <summary>A reference with ReferenceOutputAssembly="false" orders the build and loads nothing: Core.Tests reaches
+    /// Core only through such an edge from Adapter, so it can't test Core, and Core isn't offered.</summary>
+    [Test]
+    public async Task A_reference_that_takes_no_output_is_not_reach()
+    {
+        var core = Project("src/Core", "Core");
+        var adapter = BuildOrderOnly("src/Adapter", "Adapter", core);
+        Project("test/Core.Tests", "Core.Tests", adapter);
+
+        var lists = ProjectDiscovery.InitLists(_root);
+
+        await Assert.That(Names(lists.Targets)).IsEqualTo("Adapter");
+        await Assert.That(lists.Suites.Single().Reaches).IsEquivalentTo([adapter]);
+    }
+
+    /// <summary>Where paths are case-sensitive, two suites whose paths differ only in case are two suites, and ranking
+    /// them for the default target keeps them apart.</summary>
+    [Test]
+    public async Task Suites_whose_paths_differ_only_in_case_are_two_where_paths_are_case_sensitive()
+    {
+        if (PathCanon.Comparer.Equals("a", "A"))
+        {
+            return;
+        }
+        var core = Project("src/Core", "Core");
+        Project("test/Alpha.Tests", "Alpha.Tests", core);
+        Project("test/Alpha.Tests", "alpha.tests", core);
+
+        var lists = ProjectDiscovery.InitLists(_root);
+
+        await Assert.That(lists.Suites.Count).IsEqualTo(2);
+        await Assert.That(lists.DefaultTargets).IsEquivalentTo([core]);
+    }
+
     // --- --yes, no terminal, Stryker --------------------------------------------------------------
 
     /// <summary>A target two suites test, and a second target one of them reaches: a real choice.</summary>
@@ -156,12 +203,12 @@ public class InitSelectionTests : IDisposable
         await Assert.That(picked).IsNull();
         var text = err.ToString();
         await Assert.That(text).Contains(
-            "  mutato init --project src/Foo/Foo.csproj --tests-project test/Foo.Tests/Foo.Tests.csproj "
-            + "--tests-project test/Foo.IntegrationTests/Foo.IntegrationTests.csproj --hooks");
+            $"  mutato init --project {Native("src/Foo/Foo.csproj")} --tests-project {Native("test/Foo.Tests/Foo.Tests.csproj")} "
+            + $"--tests-project {Native("test/Foo.IntegrationTests/Foo.IntegrationTests.csproj")} --hooks");
         // The table to edit it from: what each suite reaches, defaults starred, and the target left out.
         await Assert.That(text).Contains("Foo.IntegrationTests*, Foo.Tests*");
         await Assert.That(text).Contains("Bar, Foo*");
-        await Assert.That(text).Contains("    src/Bar/Bar.csproj");
+        await Assert.That(text).Contains("    " + Native("src/Bar/Bar.csproj"));
     }
 
     [Test]
@@ -215,6 +262,102 @@ public class InitSelectionTests : IDisposable
         await Assert.That(err.ToString()).Contains("references Lonely.csproj");
     }
 
+    /// <summary>A flag stays a constraint when the pair shortlist answers: the pair discovery settles on is taken only
+    /// when it agrees with the flag, as it does for a suite that consumes its target as a package.</summary>
+    [Test]
+    public async Task The_pair_fallback_honours_an_explicit_project()
+    {
+        var core = Project("src/Core", "Core");
+        Project("src/Other", "Other");
+        var coreTests = Project("test/Core.Tests", "Core.Tests", core);
+        var err = new StringWriter();
+
+        await Assert.That(
+            ProjectPicker.ResolveSets(_root, ["src/Other/Other.csproj"], null, plain: true, err)).IsNull();
+        await Assert.That(err.ToString()).Contains("Other.csproj");
+
+        // Core.Tests takes Core as a package: no reference, and the pair by name honours the flag.
+        File.WriteAllText(
+            coreTests,
+            File.ReadAllText(coreTests).Replace("<ProjectReference Include=", "<None Include="));
+        File.Delete(Path.Combine(_root, "src", "Other", "Other.csproj"));
+        var picked = ProjectPicker.ResolveSets(_root, null, ["test/Core.Tests/Core.Tests.csproj"], plain: true,
+            new StringWriter());
+        await Assert.That((picked!.Targets.Single(), picked.Suites.Single())).IsEqualTo((core, coreTests));
+    }
+
+    /// <summary>A Stryker project naming one of the targets doesn't narrow the first list past a --tests-project that
+    /// reaches only another: the defaults, which cover every given suite, stay.</summary>
+    [Test]
+    public async Task A_stryker_project_never_leaves_a_given_suite_with_nothing_to_test()
+    {
+        var a = Project("src/A", "A");
+        var b = Project("src/B", "B");
+        Project("test/A.Tests", "A.Tests", a);
+        Project("test/B.Tests", "B.Tests", b);
+
+        var picked = ProjectPicker.ResolveSets(_root, null,
+            ["test/A.Tests/A.Tests.csproj", "test/B.Tests/B.Tests.csproj"], plain: true, new StringWriter(),
+            new ProjectPicker.StrykerHint("A.csproj", []), yes: true);
+
+        await Assert.That(picked!.Targets).IsEquivalentTo([a, b]);
+        await Assert.That(picked.How).IsEqualTo(ProjectPicker.How.TookDefaults);
+    }
+
+    /// <summary>One target and one suite by reference, where discovery doesn't pair them: Core.Tests takes Core as a
+    /// package, so only the pair shortlist offers it. That shortlist is asked (or printed, with init's options), not
+    /// skipped.</summary>
+    [Test]
+    public async Task One_target_and_one_suite_discovery_does_not_pair_are_offered_as_pairs()
+    {
+        Project("src/Core", "Core");
+        Project("test/Core.Tests", "Core.Tests");
+        Project("test/Smoke.Tests", "Smoke.Tests", Path.Combine(_root, "src", "Core", "Core.csproj"));
+        var err = new StringWriter();
+
+        await Assert.That(ProjectPicker.ResolveSets(_root, null, null, plain: true, err, flags: " --hooks")).IsNull();
+
+        var text = err.ToString();
+        await Assert.That(text).Contains(
+            $"--project {Native("src/Core/Core.csproj")} --tests-project {Native("test/Core.Tests/Core.Tests.csproj")} --hooks");
+        await Assert.That(text).Contains(
+            $"--project {Native("src/Core/Core.csproj")} --tests-project {Native("test/Smoke.Tests/Smoke.Tests.csproj")} --hooks");
+    }
+
+    /// <summary>The printed command is pasted into a shell: a path a shell would read anything into is one literal
+    /// argument, and a plain one is left as it is.</summary>
+    [Test]
+    public async Task A_printed_path_is_one_literal_shell_argument()
+    {
+        await Assert.That(ProjectPicker.Quote("src/Foo/Foo.csproj", windows: false)).IsEqualTo("src/Foo/Foo.csproj");
+        await Assert.That(ProjectPicker.Quote("My Repo/Foo.csproj", windows: false)).IsEqualTo("'My Repo/Foo.csproj'");
+        await Assert.That(ProjectPicker.Quote("$(rm -rf ~)/`id`.csproj", windows: false))
+            .IsEqualTo("'$(rm -rf ~)/`id`.csproj'");
+        await Assert.That(ProjectPicker.Quote("it's/A.csproj", windows: false)).IsEqualTo("'it'\\''s/A.csproj'");
+        await Assert.That(ProjectPicker.Quote(@"src\Foo\Foo.csproj", windows: true)).IsEqualTo(@"src\Foo\Foo.csproj");
+        await Assert.That(ProjectPicker.Quote(@"My Repo\a&b.csproj", windows: true)).IsEqualTo(
+            "\"My Repo\\a&b.csproj\"");
+    }
+
+    /// <summary>A Stryker config's test-projects are never imported over init's own choice; each one init left out is
+    /// named in the report, so a dropped suite is visible.</summary>
+    [Test]
+    public async Task Each_stryker_test_project_init_leaves_out_is_named()
+    {
+        var kept = Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj");
+
+        var dropped = InitCommand.SuitesNotImported(
+            ["test/Foo.Tests/Foo.Tests.csproj", "test/Foo.Slow.Tests/Foo.Slow.Tests.csproj"], [kept], _root,
+            testsGiven: false, shapedDefaults: true);
+        await Assert.That(dropped.Select(d => d.Key)).IsEquivalentTo([
+            "test-projects test/Foo.Slow.Tests/Foo.Slow.Tests.csproj"
+        ]);
+
+        var none = InitCommand.SuitesNotImported(["test/Foo.Tests/Foo.Tests.csproj"], [kept], _root, testsGiven: true,
+            shapedDefaults: false);
+        await Assert.That(none.Select(d => d.Key)).IsEquivalentTo(["test-projects"]);
+    }
+
     /// <summary>The issue's Stryker case: several test-projects that all reach the target are the second list's
     /// default, taken under --yes and printed without a terminal.</summary>
     [Test]
@@ -231,8 +374,8 @@ public class InitSelectionTests : IDisposable
         var err = new StringWriter();
         await Assert.That(ProjectPicker.ResolveSets(_root, null, null, plain: true, err, hint)).IsNull();
         await Assert.That(err.ToString()).Contains(
-            "mutato init --project src/Foo/Foo.csproj --tests-project test/Foo.Tests/Foo.Tests.csproj "
-            + "--tests-project test/Foo.Web.Tests/Foo.Web.Tests.csproj");
+            $"mutato init --project {Native("src/Foo/Foo.csproj")} --tests-project {Native("test/Foo.Tests/Foo.Tests.csproj")} "
+            + $"--tests-project {Native("test/Foo.Web.Tests/Foo.Web.Tests.csproj")}");
 
         var picked = ProjectPicker.ResolveSets(_root, null, null, plain: true, new StringWriter(), hint, yes: true);
         await Assert.That(string.Join(", ", picked!.Suites)).IsEqualTo($"{fooTests}, {webTests}");

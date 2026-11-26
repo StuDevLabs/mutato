@@ -255,6 +255,12 @@ internal sealed class MultiSelect
         var done = false;
         body.KeyDown((_, e) =>
         {
+            // Keys queued behind an enter or esc reach here before the loop sees done: the first decision stands.
+            if (done)
+            {
+                e.Handled = true;
+                return;
+            }
             switch (e.Key)
             {
                 case TerminalKey.Up:
