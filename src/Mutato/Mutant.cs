@@ -115,6 +115,24 @@ public sealed class Mutant
         get; init;
     }
 
+    /// <summary>This mutant under another id: a target's catalog numbers its mutants from 1, and a run with several
+    /// targets moves each target's ids up by its base (ADR 0002). Everything else is the same.</summary>
+    public Mutant WithId(int id) => new()
+    {
+        Id = id,
+        DeclaringType = DeclaringType,
+        MethodName = MethodName,
+        Operator = Operator,
+        Symbol = Symbol,
+        Replacement = Replacement,
+        IsData = IsData,
+        IsStaticInit = IsStaticInit,
+        IsLazyInit = IsLazyInit,
+        MemberHash = MemberHash,
+        Idiom = Idiom,
+        Source = Source,
+    };
+
     /// <summary>Whether a warm lane cannot execute this mutant, so only a cold one-shot can judge it.</summary>
     public bool RunsOncePerProcess => MethodName == ".cctor" || IsStaticInit || IsLazyInit;
 

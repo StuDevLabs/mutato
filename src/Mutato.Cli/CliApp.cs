@@ -16,8 +16,10 @@ public static class CliApp
         {
             Description = "config file (default: .mutato/config.json, else the legacy ./mutation-config.json); CLI flags override its values"
         };
-        var project = new Option<string?>("--project", "--source-project")
-        { Description = "project to mutate (config / auto-discovered if omitted)" };
+        var project = new Option<string[]>("--project", "--source-project")
+        {
+            Description = "project to mutate (config / auto-discovered if omitted). Repeatable: every target the tests project reaches is mutated and scored in one run"
+        };
         var tests = new Option<string?>("--tests")
         { Description = "test assembly (.dll) that exercises the target" };
         var testsProject = new Option<string?>("--tests-project")
@@ -255,7 +257,7 @@ public static class CliApp
 
             var opts = new MutateOptions(
                 Config: pr.GetValue(config),
-                Project: pr.GetValue(project),
+                Project: pr.GetValue(project) is { Length: > 0 } projects ? projects : null,
                 Tests: pr.GetValue(tests),
                 TestsProject: pr.GetValue(testsProject),
                 Tf: pr.GetValue(tf),

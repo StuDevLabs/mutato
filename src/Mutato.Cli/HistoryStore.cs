@@ -74,6 +74,17 @@ internal static class HistoryStore
         return Path.Combine(CacheRoot(), "history", repoDir, $"{name}-{ShortHash(projectId)}.bin");
     }
 
+    /// <summary>How a run's setup names its test project (<see cref="RunHistory.SetupOf"/>): its path within the
+    /// checkout, so every worktree agrees, and every target of a run names it alike (ADR 0002); its full path outside
+    /// git, where there are no worktrees to agree.</summary>
+    public static string SuiteId(string testsProject)
+    {
+        var full = PathCanon.Full(testsProject);
+        return FindCheckout(Path.GetDirectoryName(full)!) is { } checkout
+            ? Path.GetRelativePath(checkout.Root, full).Replace('\\', '/')
+            : full.Replace('\\', '/');
+    }
+
     /// <summary>HEAD's commit hash for the checkout holding <paramref name="dir"/>, or empty: outside git, on an unborn
     /// branch, or when HEAD can't be read. Read straight from the git directory, as cheap as reading two small files.
     /// </summary>

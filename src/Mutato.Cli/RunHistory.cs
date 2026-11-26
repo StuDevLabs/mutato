@@ -161,6 +161,33 @@ internal sealed class RunHistory
         get; init;
     }
 
+    /// <summary>Several targets' histories read as one run's (ADR 0002): every entry, since each target keys its own
+    /// mutants (by path within its own directory, a key two targets share is as rare as a hash collision, and the first
+    /// file keeps it), every recheck and memory record, and the first file's run count, whose rotation decides which
+    /// verdicts are re-checked. One file is itself.</summary>
+    public static RunHistory Union(IReadOnlyList<RunHistory> files)
+    {
+        if (files.Count == 1)
+        {
+            return files[0];
+        }
+
+        var union = new RunHistory
+        {
+            Runs = files[0].Runs,
+            Rechecks = files.SelectMany(f => f.Rechecks).ToList(),
+            Memory = files.SelectMany(f => f.Memory).ToList(),
+        };
+        foreach (var file in files)
+        {
+            foreach (var (key, entry) in file.Entries)
+            {
+                union.Entries.TryAdd(key, entry);
+            }
+        }
+        return union;
+    }
+
     /// <summary>Today as <see cref="HistoryEntry.SeenDay"/> counts it: whole days since 1970-01-01, UTC.</summary>
     public static int Today => (int)(DateTime.UtcNow - DateTime.UnixEpoch).TotalDays;
 
@@ -573,7 +600,8 @@ internal sealed class RunHistory
         && src.Setup == setup
         && (route == HistoryRoute.Warm || src.Suite == suite);
 
-    /// <summary>The test project (relative to the target's directory, so every worktree agrees), the target framework
+    /// <summary>The test project (as <see cref="HistoryStore.SuiteId"/> names it: within the checkout, so every worktree
+    /// and every target of a run agrees), the target framework
     /// the tests ran against, the configuration and the test selection (#548), as one string a verdict is reused only
     /// under (#521). A run without a selection spells it as it always did, so its history carries over.</summary>
     public static string SetupOf(string testsProject, string targetFramework, string configuration,

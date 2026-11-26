@@ -13,8 +13,11 @@
       "description": "This file's JSON Schema, for editor completion and validation."
     },
     "project": {
-      "type": "string",
-      "description": "Project to mutate (the code under test). Auto-discovered if omitted."
+      "description": "Project to mutate (the code under test), or several: every one the tests project reaches is mutated and scored in one run. Auto-discovered if omitted.",
+      "anyOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+      ]
     },
     "tests-project": {
       "type": "string",
