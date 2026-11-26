@@ -6,6 +6,22 @@ worker processes (or cold one-shots) and reports which survived.
 
 ## Language
 
+### Run setup
+
+**Target**:
+A project under mutation: its compilation goes through csc-mutato or fsc-mutato and its mutants are what a run
+scores. A run has one or more (`project`, ADR 0002).
+_Avoid_: source project (the `--source-project` alias), project under test
+
+**Suite**:
+A test project a run builds and runs against its targets (`tests-project`). A run has one or more, scored one
+after another; a mutant an earlier suite killed is not run by a later one (ADR 0002).
+_Avoid_: test assembly (that is the suite's build output, `--tests`)
+
+**Reach**:
+A suite reaches a target when the target is in the suite's `ProjectReference` closure. A suite tests every
+target of its run that it reaches; nothing declares the pairing (ADR 0002).
+
 ### Scoring
 
 **Verdict**:
