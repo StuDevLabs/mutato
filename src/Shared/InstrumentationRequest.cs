@@ -271,8 +271,21 @@ internal sealed record InstrumentationRequest
         ".since",
         path => File.WriteAllLines(path, files));
 
-    /// <summary>The target list as JSON, beside the first target's catalog as the since list is (<c>.targets</c>).</summary>
-    string WriteTargets(IReadOnlyList<InstrumentationTarget> targets) => WriteSidecar(".targets", path =>
+    /// <summary>The target list as JSON, beside the first target's catalog as the since list is (<c>.targets</c>), read
+    /// back before the build starts. A compile the list doesn't name passes through, so a list the wrappers couldn't
+    /// read would build every target plain and record nothing; the CLI reading it back as written is what lets it be
+    /// sure they can.</summary>
+    string WriteTargets(IReadOnlyList<InstrumentationTarget> targets)
+    {
+        var path = WriteTargetsFile(targets);
+        if (!ReadTargets(path).SequenceEqual(targets))
+        {
+            throw new IOException($"the build's target list ({path}) did not read back as written");
+        }
+        return path;
+    }
+
+    string WriteTargetsFile(IReadOnlyList<InstrumentationTarget> targets) => WriteSidecar(".targets", path =>
     {
         using var stream = File.Create(path);
         using var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
