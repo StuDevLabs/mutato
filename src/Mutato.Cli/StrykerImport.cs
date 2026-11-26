@@ -464,7 +464,7 @@ public static class StrykerImport
                 : from.StartsWith('/') ? "/"
                     : "";
         var segments = new List<string>();
-        foreach (var segment in (from[root.Length..] + "/" + portable).Split(
+        foreach (var segment in ((from.Length > root.Length ? from[root.Length..] : "") + "/" + portable).Split(
             '/',
             StringSplitOptions.RemoveEmptyEntries))
         {

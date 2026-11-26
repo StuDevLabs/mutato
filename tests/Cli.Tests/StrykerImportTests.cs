@@ -238,6 +238,11 @@ public class StrykerImportTests
         // A UNC root is its server and share: a parent segment stops there.
         await Assert.That(StrykerImport.Rooted("//server/share/config", "../../Tests/Tests.csproj"))
             .IsEqualTo("//server/share/Tests/Tests.csproj");
+        // The share itself, with or without its trailing slash.
+        await Assert.That(StrykerImport.Rooted("//server/share", "Tests/Tests.csproj"))
+            .IsEqualTo("//server/share/Tests/Tests.csproj");
+        await Assert.That(StrykerImport.Rooted("//server/share/", "../Tests/Tests.csproj"))
+            .IsEqualTo("//server/share/Tests/Tests.csproj");
         await Assert.That(StrykerImport.Rooted(@"D:\repo\config", @"..\Tests\Tests.csproj"))
             .IsEqualTo("D:/repo/Tests/Tests.csproj");
         await Assert.That(StrykerImport.Rooted("/elsewhere", "../../T.csproj")).IsEqualTo("/T.csproj");
