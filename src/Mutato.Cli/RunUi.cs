@@ -70,6 +70,14 @@ public abstract class RunUi : IAsyncDisposable
         cases <= 0 || cases == passed ? $"{passed} tests" : $"{cases} tests, {passed} passing results";
     /// <summary>Occasional informational line (budget guard armed, …).</summary>
     public abstract void Note(string line);
+    /// <summary>A run with several suites (ADR 0002) starts <paramref name="suite"/>'s coverage pass, the
+    /// <paramref name="index"/>th of <paramref name="count"/>: what follows, up to the next suite, is its.</summary>
+    public virtual void SuiteCovering(string suite, int index, int count) =>
+        Note($"  suite     : {index + 1}/{count} {suite} — coverage pass");
+    /// <summary>A run with several suites starts <paramref name="suite"/>'s sweep. Its
+    /// <see cref="SweepStarted"/> follows, and counts from zero: each suite's sweep is its own.</summary>
+    public virtual void SuiteSweeping(string suite, int index, int count) =>
+        Note($"  suite     : {index + 1}/{count} {suite} — sweep");
     /// <summary>The coverage pass is done and the second unmutated pass (the recheck) starts; its progress
     /// arrives through <see cref="BaselineProgress"/> like the first pass's. <paramref name="line"/> is what a
     /// line-oriented UI prints for it.</summary>
@@ -149,7 +157,8 @@ public sealed class PlainRunUi : RunUi
 
     public override void BaselineStarted()
     {
-        _baselineSw.Start();
+        // Restarted: a run with several suites has a coverage pass for each (ADR 0002).
+        _baselineSw.Restart();
         _baselineLastBeat = Environment.TickCount64; // first beat after a full 5s, not instantly
     }
 
@@ -180,7 +189,11 @@ public sealed class PlainRunUi : RunUi
         _warmTotal = warmCovered;
         _coldTotal = coldCount;
         _coldHardKillMs = coldHardKillMs;
-        _sweepSw.Start();
+        // From zero: a run with several suites sweeps each in turn (ADR 0002), and a heartbeat counts its own.
+        _done = _coopTimeouts = _hardKills = _respawns = _coldDone = 0;
+        _warmDone = false;
+        _coldInFlight.Clear();
+        _sweepSw.Restart();
         _heartbeat = new CancellationTokenSource();
         var ct = _heartbeat.Token;
         _heartbeatTask = Task.Run(async () =>

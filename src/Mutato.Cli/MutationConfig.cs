@@ -21,8 +21,8 @@ public sealed class MutationConfig
     /// The version is the config FORMAT's, not mutato's: a new key goes into v1 in place;
     /// only a breaking change (a key removed or renamed, a type narrowed or changed) starts v2 —
     /// this constant moves to it, and v1 stays published for repos whose committed config still
-    /// links it. A type widened so that every v1 config stays valid (<c>project</c> taking an
-    /// array too, ADR 0002) stays in v1.</summary>
+    /// links it. A type widened so that every v1 config stays valid (<c>project</c> and
+    /// <c>tests-project</c> taking an array too, ADR 0002) stays in v1.</summary>
     public const string SchemaUrl = "https://mutato.dev/schema/v1/config.json";
 
     /// <summary>The `$schema` key: for editors only, ignored by the loader.</summary>
@@ -38,7 +38,10 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    public string? TestsProject
+    /// <summary>The suites: one test project, or several, scored one after another in this order (ADR 0002). Written
+    /// back as a plain string when there is one.</summary>
+    [JsonConverter(typeof(StringOrArrayConverter))]
+    public string[]? TestsProject
     {
         get; set;
     }
@@ -312,7 +315,12 @@ public sealed class MutationConfig
         cfg.Project = cfg.Project?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is { Length: > 0 } projects
             ? projects
             : null;
-        cfg.TestsProject = Abs(cfg.TestsProject, dir);
+        cfg.TestsProject = cfg.TestsProject?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is
+        {
+            Length: > 0
+        } suites
+            ? suites
+            : null;
         cfg.Tests = Abs(cfg.Tests, dir);
         cfg.Json = Abs(cfg.Json, dir);
         cfg.Html = Abs(cfg.Html, dir);

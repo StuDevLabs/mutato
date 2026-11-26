@@ -16,13 +16,73 @@ public static partial class Orchestrator
     /// </summary>
     private sealed class SuiteRun : IDisposable
     {
-        public SuiteRun(RunPlan plan, string tests, IdBases? idBases, IReadOnlyList<BuiltTarget> targets)
+        public SuiteRun(RunPlan plan, string tests, IdBases? idBases, IReadOnlyList<BuiltTarget> targets,
+            string name = "", int index = 0, int count = 1)
         {
             Plan = plan;
             Tests = tests;
             TestDir = Path.GetDirectoryName(tests)!;
             IdBases = idBases;
             Targets = targets;
+            Name = name;
+            Index = index;
+            Count = count;
+        }
+
+        /// <summary>The suite as the run's reports name it (<see cref="SuiteVerdicts.Names"/>).</summary>
+        public string Name
+        {
+            get;
+        }
+        /// <summary>Its place in the run's order, which is the order the suites sweep in.</summary>
+        public int Index
+        {
+            get;
+        }
+        /// <summary>How many suites the run has: with more than one, a type-initialization mutant goes to this suite's
+        /// cold phase only if its coverage pass saw it run (ADR 0002).</summary>
+        public int Count
+        {
+            get;
+        }
+        private bool Several => Count > 1;
+
+        /// <summary>Why the test selection left this suite nothing to run, which takes it out of the run (ADR 0002);
+        /// null for a suite that runs.</summary>
+        public string? Skipped
+        {
+            get; private set;
+        }
+        /// <summary>The mutants an earlier suite killed, which this one doesn't run.</summary>
+        public HashSet<int> KilledBefore
+        {
+            get; private set;
+        } = [];
+        /// <summary>Whether the sweep ran (an aborted run stops before later suites).</summary>
+        public bool Swept
+        {
+            get; private set;
+        }
+        /// <summary>The mutants this suite's sweep would run as routed, before anything is reused or dropped: what a
+        /// survivor's history entry records as decided by it.</summary>
+        public HashSet<int> Runs
+        {
+            get; private set;
+        } = [];
+        /// <summary>The coverage pass and routing, then the sweep, in wall time, for the summary's line per suite.
+        /// </summary>
+        public TimeSpan CoverWall
+        {
+            get; set;
+        }
+        public TimeSpan SweepWall
+        {
+            get; private set;
+        }
+        /// <summary>The run's clock when the sweep started.</summary>
+        public TimeSpan SweepStart
+        {
+            get; private set;
         }
 
         /// <summary>The run's plan as this suite runs it: its own tests project, and the lanes its memory allows.</summary>
@@ -260,6 +320,13 @@ public static partial class Orchestrator
                         : Coverage.Names.NameOf(u) + "\0" + CodeOf(k, Coverage.Names.NameOf(u))), m.MemberHash);
         }
 
+        /// <summary>How this suite decides a mutant, as the run history keys it.</summary>
+        public SuiteDecision DecisionOf(Mutant m) =>
+            new(CoveringOf(m), RouteOf.GetValueOrDefault(m.Id), SuiteOf(m), SetupOf(m), HistoryHost);
+
+        /// <summary>Whether this suite has a say on <paramref name="m"/>: no earlier suite killed it.</summary>
+        public bool Considers(Mutant m) => !KilledBefore.Contains(m.Id);
+
         /// <summary>A warm mutant's covering key had it gone cold (#611): a first-touch mutant left warm past the reroute
         /// budget is matched on its first-touch mark, since its covering tests move between runs.</summary>
         public static uint ColdCoveringOf(Mutant m) => RunHistory.Covering(ColdCovering, m.MemberHash);
@@ -374,8 +441,9 @@ public static partial class Orchestrator
         }
 
         /// <summary>The coverage pass (one worker): baseline + which tests cover each mutant, and the gates a baseline
-        /// must pass before anything is scored against it. Null when the run goes on; otherwise the exit code it ends
-        /// with, after saying why (and, under --baseline-only, after saying what the baseline found).</summary>
+        /// must pass before anything is scored against it. Null when the run goes on (under --baseline-only, to
+        /// <see cref="ReportBaselineOnly"/>; for a suite the selection leaves nothing, <see cref="Skipped"/>); otherwise
+        /// the exit code it ends with, after saying why.</summary>
         public async Task<int?> CoverAsync(RunUi ui, Activity? run, AbortSignal abort)
         {
             // A red baseline stays red on every host. Retrying it on another host would only hide a test
@@ -419,19 +487,14 @@ public static partial class Orchestrator
             // whole job is "would a real run be trustworthy?", and the answer here is no.
             if (baseline.Passed == 0 && baseline.Failed == 0)
             {
-                await ui.StopAsync();
-                Console.Error.WriteLine(
-                    $"baseline ran NO tests (host: {EffHost}, test selection: {Plan.Selection?.Describe() ?? "<none>"}) — aborting; "
-                    + "a suite that did not run cannot green a baseline.");
-                Console.Error.WriteLine(
-                    "check that the host can discover this suite (try --host mtp, or --host vstest) and that any --test-class "
-                    + "and --exclude-test-class leave a class with tests; --baseline-only re-checks without mutating.");
-                // Turn that "check…" into an answer: ask the suite's own runner, over server mode,
-                // whether IT can see any tests. Discovery only, and it binds no platform type, so it
-                // separates "mutato's host did not bind this suite" from "this suite has no tests" —
-                // the one distinction the empty baseline cannot make on its own.
-                await ReportServerModeProbeAsync(Tests, TestDir, Refusal.EmptyBaseline, abort.Token, Plan.Selection);
-                return 1;
+                // One suite of several that the selection leaves nothing in is passed by, and said (ADR 0002); a
+                // selection that leaves nothing in any is refused once every suite has had its pass.
+                if (Several && Plan.Selection is { } selection)
+                {
+                    Skip(ui, $"{selection.Describe()} leaves it no test to run (or its host found none)");
+                    return null;
+                }
+                return await RefuseEmptyBaselineAsync(ui, abort);
             }
 
             // A red baseline poisons every verdict downstream (a mutant "killed" by a test that
@@ -440,7 +503,7 @@ public static partial class Orchestrator
             {
                 await ui.StopAsync();
                 Console.Error.WriteLine(
-                    $"baseline NOT green: {baseline.Passed} passed, {baseline.Failed} failed — aborting, mutation verdicts against a failing suite are meaningless.");
+                    $"baseline NOT green{(Several ? $" in {Name}" : "")}: {baseline.Passed} passed, {baseline.Failed} failed — aborting, mutation verdicts against a failing suite are meaningless.");
                 if (File.Exists(baseline.CovFile + ".fail"))
                 {
                     Console.Error.WriteLine("first failures:");
@@ -457,26 +520,84 @@ public static partial class Orchestrator
                 }
                 return 1;
             }
-
-            if (Plan.BaselineOnly)
-            {
-                await ui.StopAsync();
-                if (File.Exists(baseline.CovFile + ".fail"))
-                {
-                    Console.WriteLine("  first baseline failures (instrumentation is not behaviour-preserving here):");
-                    foreach (var l in File.ReadLines(baseline.CovFile + ".fail").Take(15))
-                    {
-                        Console.WriteLine("    " + l);
-                    }
-                }
-                if (baseline.Failed != 0 && ConfigurationHint(Plan.Bt.Configuration) is { } hint)
-                {
-                    Console.WriteLine("  " + hint);
-                }
-                // 1, not 2: a red baseline is "no trustworthy result", and 2 means only "below break".
-                return baseline.Failed == 0 ? ExitCodes.Completed : ExitCodes.NoResult;
-            }
             return null;
+        }
+
+        /// <summary>Before its coverage pass, in a run with several suites and a test selection: a suite with no class
+        /// the selection matches has nothing to run, and is passed by (ADR 0002). One whose matching classes hold no test
+        /// is found by its pass.</summary>
+        public bool SkipIfUnselected(RunUi ui)
+        {
+            if (!Several || Plan.Selection is not { } selection)
+            {
+                return false;
+            }
+
+            IReadOnlyList<string> classes;
+            try
+            {
+                classes = TestSelection.CandidateClasses(Tests);
+            }
+            catch (Exception e) when (e is IOException or BadImageFormatException or InvalidOperationException
+                or UnauthorizedAccessException)
+            {
+                return false;
+            }
+            if (classes.Any(selection.Matches))
+            {
+                return false;
+            }
+
+            Skip(ui, $"{selection.Describe()} matches no class in it");
+            return true;
+        }
+
+        /// <summary>This suite takes no further part in the run, which says why.</summary>
+        private void Skip(RunUi ui, string why)
+        {
+            Skipped = why;
+            ui.Note($"  suite     : {Name} skipped — {why}");
+        }
+
+        /// <summary>A baseline that ran no tests, refused: the run stops with 1.</summary>
+        public async Task<int> RefuseEmptyBaselineAsync(RunUi ui, AbortSignal abort)
+        {
+            await ui.StopAsync();
+            Console.Error.WriteLine(
+                $"baseline ran NO tests (host: {EffHost}, test selection: {Plan.Selection?.Describe() ?? "<none>"}) — aborting; "
+                + "a suite that did not run cannot green a baseline.");
+            Console.Error.WriteLine(
+                "check that the host can discover this suite (try --host mtp, or --host vstest) and that any --test-class "
+                + "and --exclude-test-class leave a class with tests; --baseline-only re-checks without mutating.");
+            // Turn that "check…" into an answer: ask the suite's own runner, over server mode,
+            // whether IT can see any tests. Discovery only, and it binds no platform type, so it
+            // separates "mutato's host did not bind this suite" from "this suite has no tests" —
+            // the one distinction the empty baseline cannot make on its own.
+            await ReportServerModeProbeAsync(Tests, TestDir, Refusal.EmptyBaseline, abort.Token, Plan.Selection);
+            return 1;
+        }
+
+        /// <summary>--baseline-only, once every suite has had its pass and the UI has stopped: what this suite's baseline
+        /// found, and the exit code it asks for.</summary>
+        public int ReportBaselineOnly()
+        {
+            var baseline = Baseline;
+            if (File.Exists(baseline.CovFile + ".fail"))
+            {
+                Console.WriteLine(Several
+                    ? $"  first baseline failures in {Name} (instrumentation is not behaviour-preserving here):"
+                    : "  first baseline failures (instrumentation is not behaviour-preserving here):");
+                foreach (var l in File.ReadLines(baseline.CovFile + ".fail").Take(15))
+                {
+                    Console.WriteLine("    " + l);
+                }
+            }
+            if (baseline.Failed != 0 && ConfigurationHint(Plan.Bt.Configuration) is { } hint)
+            {
+                Console.WriteLine("  " + hint);
+            }
+            // 1, not 2: a red baseline is "no trustworthy result", and 2 means only "below break".
+            return baseline.Failed == 0 ? ExitCodes.Completed : ExitCodes.NoResult;
         }
 
         /// <summary>What the coverage pass decides before anything runs: the lanes memory allows, which mutants go
@@ -533,8 +654,10 @@ public static partial class Orchestrator
             // NoCoverage: a green cold run would call it a survivor though the site never ran.
             // Initialization during discovery still counts: coverage records it under "*".
             // A lazy static initialization (#569) is routed the same way, by syntax, and owes the same coverage.
+            // In a run with several suites a .cctor body owes it too (ADR 0002): a suite whose tests never load the type
+            // would pay a full-suite cold run for it and score a survivor it never ran.
             var unrunHelpers = cold.Where(
-                m => (m.IsStaticInit || m.IsLazyInit) && !coverage.Map.ContainsKey(m.Id)).ToList();
+                m => (Several || m.IsStaticInit || m.IsLazyInit) && !coverage.Map.ContainsKey(m.Id)).ToList();
             if (unrunHelpers.Count > 0)
             {
                 var back = unrunHelpers.ToHashSet();
@@ -660,21 +783,48 @@ public static partial class Orchestrator
             {
                 RouteOf[m.Id] = HistoryRoute.Cold;
             }
+            Runs = WarmCovered.Concat(cold).Select(m => m.Id).ToHashSet();
         }
+
+        /// <summary>Before the sweep: an earlier suite killed these, so this one doesn't run them (ADR 0002).</summary>
+        public void DropKilled(IReadOnlySet<int> killed)
+        {
+            KilledBefore = killed.ToHashSet();
+            if (KilledBefore.Count == 0)
+            {
+                return;
+            }
+
+            WarmCovered.RemoveAll(m => KilledBefore.Contains(m.Id));
+            Cold.RemoveAll(m => KilledBefore.Contains(m.Id));
+            WarmFirst.RemoveAll(m => KilledBefore.Contains(m.Id));
+            OffFlow.RemoveAll(m => KilledBefore.Contains(m.Id));
+        }
+
+        /// <summary>The mutants this suite killed, which no later suite runs.</summary>
+        public IEnumerable<int> Kills(IReadOnlyList<Mutant> catalog) =>
+            catalog.Where(m => Considers(m) && SuiteVerdicts.IsKill(Ledger.StatusOf(m.Id))).Select(m => m.Id);
 
         /// <summary>The suite's sweep: reuse from the history, then the warm sweep, the cold phase beside it, the isolation
         /// audit and the snapshot recheck, all into <see cref="Ledger"/>. <paramref name="last"/> stops the run's clock
         /// before the UI's sweep ends, as the run's only sweep always has.</summary>
-        public async Task SweepAsync(RunUi ui, Activity? run, AbortSignal abort, Stopwatch sw, bool last)
+        /// <param name="survivorDecision">How the run decides a mutant, for a survivor's entry to be checked against:
+        /// every suite's decision that would run it, as one (<see cref="RunHistory.Decided"/>). A kill's is its own
+        /// suite's alone.</param>
+        public async Task SweepAsync(RunUi ui, Activity? run, AbortSignal abort, Stopwatch sw, bool last,
+            Func<Mutant, SuiteDecision> survivorDecision)
         {
+            SweepStart = sw.Elapsed;
+            Swept = true;
             var (plan, baseline, coverage, history, ledger) = (Plan, Baseline, Coverage, History, Ledger);
             var (warmCovered, cold, warmFirst, offFlow) = (WarmCovered, Cold, WarmFirst, OffFlow);
             var (coldBudget, firstTouch, routeOf, warmFirstRouted) = (ColdBudget, FirstTouch, RouteOf, WarmFirstRouted);
             var (pool, effHost, tests, testDir, historyHost) = (Pool, EffHost, Tests, TestDir, HistoryHost);
 
             var reuse = history is not null && plan.Reuse
-                ? ReuseFromHistory(history, warmCovered, cold, routeOf, CoveringOf, historyHost, SuiteOf, plan.TimeoutSec,
-                    SetupOf, ledger, ui)
+                ? ReuseFromHistory(history, warmCovered, cold,
+                    (m, e) => e.Verdict == HistoryVerdict.Survived ? survivorDecision(m) : DecisionOf(m), plan.TimeoutSec,
+                    ledger, ui)
                 : null;
             Reuse = reuse;
             if (reuse is { Reused.Count: > 0 })
@@ -696,6 +846,7 @@ public static partial class Orchestrator
                             routeOf[m.Id],
                             historyHost,
                             SuiteOf(m),
+                            SetupOf(m),
                             SetupOf(m)))
                     .Select(m => m.Id).ToHashSet()
                 : [];
@@ -705,7 +856,8 @@ public static partial class Orchestrator
             var survivedLastRun = history is not null
                 ? warmCovered.Where(m => !readTwice.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
                         && history.File.Entries.TryGetValue(key, out var e)
-                        && RunHistory.SurvivedLastRun(e, CoveringOf(m), routeOf[m.Id], historyHost, SetupOf(m)))
+                        && survivorDecision(m) is var d
+                        && RunHistory.SurvivedLastRun(e, d.Covering, d.Route, d.Host, d.Setup))
                     .Select(m => m.Id).ToHashSet()
                 : [];
 
@@ -1043,6 +1195,7 @@ public static partial class Orchestrator
                 sw.Stop();
             }
             await ui.SweepDone();
+            SweepWall = sw.Elapsed - SweepStart;
         }
 
         /// <summary>The suite's verdicts, frozen. A warm-first mutant that passed warm went on to a cold full-suite run,
@@ -1050,11 +1203,17 @@ public static partial class Orchestrator
         /// came from.</summary>
         public RunOutcome Outcome(IReadOnlyList<Mutant> catalog) => Ledger.Snapshot(catalog) with
         {
-            FirstTouchLeftWarm = FirstTouch.LeftWarm
-                .Where(id => !ColdOutcome.Ran.ContainsKey(id)
-                    && !(Reuse?.Reused.Contains(id) == true && RouteOf.GetValueOrDefault(id) == HistoryRoute.WarmFirst))
-                .ToHashSet(),
+            FirstTouchLeftWarm = LeftWarm(),
         };
+
+        /// <summary>The first-touch mutants this suite's sweep left in a warm lane (#567), less any a cold run went on to
+        /// decide.</summary>
+        public HashSet<int> LeftWarm() => Swept
+            ? FirstTouch.LeftWarm
+                .Where(id => !KilledBefore.Contains(id) && !ColdOutcome.Ran.ContainsKey(id)
+                    && !(Reuse?.Reused.Contains(id) == true && RouteOf.GetValueOrDefault(id) == HistoryRoute.WarmFirst))
+                .ToHashSet()
+            : [];
 
         /// <summary>What the history records of the run this suite's verdicts came from: target <paramref name="k"/>'s
         /// suite fingerprint and setup.</summary>
@@ -1063,4 +1222,189 @@ public static partial class Orchestrator
 
         public void Dispose() => Pool?.Dispose();
     }
+
+    /// <summary>Why the suites' builds can't make one run (ADR 0002); null when they can. Every suite must load the same
+    /// build of the target, one catalog compiled for one framework, since its mutants are scored once. Scoring each
+    /// framework apart is #584's.</summary>
+    private static string? SuitesBuildProblem(IReadOnlyList<RunPlan> plans, IReadOnlyList<BuildOutput> builds)
+    {
+        if (builds.Count < 2)
+        {
+            return null;
+        }
+
+        string Loaded(BuildOutput b) =>
+            RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(b.Tests)!, b.TargetFileName));
+
+        var (first, tf) = (builds[0], Loaded(builds[0]));
+        for (var k = 1; k < builds.Count; k++)
+        {
+            var other = Loaded(builds[k]);
+            if (!string.Equals(other, tf, StringComparison.OrdinalIgnoreCase))
+            {
+                return $"{Path.GetFileName(plans[0].TestsProject)} loads {first.TargetFileName} built for {tf}, but "
+                    + $"{Path.GetFileName(plans[k].TestsProject)} loads it built for {other}: a run scores one build of its "
+                    + "target. Pass --tf for a framework both load, or run the test projects apart";
+            }
+            if (!SameCatalog(first.Catalog, builds[k].Catalog))
+            {
+                return $"{Path.GetFileName(plans[k].TestsProject)}'s build left {first.TargetFileName} with another mutant "
+                    + $"catalog than {Path.GetFileName(plans[0].TestsProject)}'s ({builds[k].Catalog.Count} mutants, not "
+                    + $"{first.Catalog.Count}): its ids would name other mutants. Rerun";
+            }
+        }
+        return null;
+    }
+
+    private static bool SameCatalog(IReadOnlyList<Mutant> a, IReadOnlyList<Mutant> b) =>
+        a.Count == b.Count && a.Zip(b).All(p => p.First.Id == p.Second.Id && p.First.Operator == p.Second.Operator
+            && p.First.Location == p.Second.Location && p.First.Replacement == p.Second.Replacement);
+
+    /// <summary>The run's verdicts over several suites (ADR 0002): each mutant's merged from the suites that had a say
+    /// on it (<see cref="SuiteVerdicts.Merge"/>), a kill naming its suite.</summary>
+    private static RunOutcome MergedOutcome(IReadOnlyList<SuiteRun> suites, IReadOnlyList<Mutant> catalog)
+    {
+        var verdicts = new Dictionary<int, Verdict>();
+        foreach (var m in catalog)
+        {
+            verdicts[m.Id] = SuiteVerdicts.Merge(
+                suites.Where(s => s.Considers(m)).Select(s => (s.Name, s.Ledger[m.Id])).ToList(),
+                named: true);
+        }
+        return RunOutcome.From(catalog, verdicts) with
+        {
+            FirstTouchLeftWarm = suites.SelectMany(s => s.LeftWarm()).ToHashSet(),
+        };
+    }
+
+    /// <summary>Each mutant's covering tests over every suite, each named with its suite (ADR 0002): two test assemblies
+    /// can share a test id.</summary>
+    private static Dictionary<int, string[]> MergedCoverage(IReadOnlyList<SuiteRun> suites)
+    {
+        var merged = new Dictionary<int, string[]>();
+        foreach (var s in suites)
+        {
+            foreach (var (id, uids) in s.Coverage.Map)
+            {
+                merged[id] = [
+                    .. merged.GetValueOrDefault(id) ?? [],
+                    .. uids.Select(u => SuiteVerdicts.Named(s.Name, u))
+                ];
+            }
+        }
+        return merged;
+    }
+
+    /// <summary>What the run observed of each mutant over several suites, for the history (ADR 0002), and the suite whose
+    /// view of it the entry records. A kill is its killing suite's. A survivor is every suite's that ran it: its covering
+    /// key is theirs as one (<see cref="RunHistory.Decided"/>) and it names each of their setups, so it is reused only
+    /// under the same set. A mutant a suite took from the history isn't observed, so its entry carries over.</summary>
+    private static (Dictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> Observed, Dictionary<ulong, SuiteRun> DecidedBy) MergeObserved(IReadOnlyList<SuiteRun> suites,
+        IReadOnlyList<Dictionary<ulong, (Mutant Mutant, HistoryEntry Entry)>> observed, RunOutcome outcome)
+    {
+        var merged = new Dictionary<ulong, (Mutant, HistoryEntry)>();
+        var decidedBy = new Dictionary<ulong, SuiteRun>();
+        foreach (var key in observed.SelectMany(o => o.Keys).Distinct())
+        {
+            var m = observed.First(o => o.ContainsKey(key))[key].Mutant;
+            var status = outcome.StatusOf(m);
+            if (SuiteVerdicts.IsKill(status))
+            {
+                // The first suite to kill it is the only one: no later suite ran it.
+                var k = Enumerable.Range(0, suites.Count).FirstOrDefault(
+                    i => suites[i].Considers(m) && SuiteVerdicts.IsKill(suites[i].Ledger.StatusOf(m.Id)), -1);
+                if (k < 0 || !observed[k].TryGetValue(key, out var kill))
+                {
+                    continue;
+                }
+                merged[key] = (m, kill.Entry with { Source = suites[k].SourceFor(0) });
+                decidedBy[key] = suites[k];
+            }
+            else if (status == MutantStatus.Survived)
+            {
+                var by = Enumerable.Range(0, suites.Count)
+                    .Where(i => suites[i].Considers(m) && suites[i].Ledger.StatusOf(m.Id) == MutantStatus.Survived)
+                    .ToList();
+                if (by.Count == 0 || by.Any(i => !observed[i].ContainsKey(key)))
+                {
+                    continue;
+                }
+                var first = by.MinBy(i => suites[i].SetupOf(m), StringComparer.Ordinal);
+                var entry = observed[first][key].Entry;
+                if (by.Count > 1)
+                {
+                    SuiteDecision Observed(int i)
+                    {
+                        var seen = observed[i][key].Entry;
+                        return new SuiteDecision(seen.Covering ?? 0, seen.Route, suites[i].SuiteOf(m),
+                            suites[i].SetupOf(m), suites[i].HistoryHost);
+                    }
+
+                    var decided = RunHistory.Decided(by.Select(Observed).ToList());
+                    entry = entry with
+                    {
+                        Covering = decided.Covering,
+                        Sources = by.Select(i => suites[i].SourceFor(0)).OrderBy(
+                                src => src.Setup,
+                                StringComparer.Ordinal)
+                            .ToList(),
+                    };
+                }
+                merged[key] = (m, entry with { Source = suites[first].SourceFor(0) });
+                decidedBy[key] = suites[first];
+            }
+        }
+        return (merged, decidedBy);
+    }
+
+    /// <summary>A line per suite of a run with several (ADR 0002): the mutants it decided, and its wall time, its
+    /// coverage pass and its sweep. The run has one score; these say where it comes from.</summary>
+    private static void ReportSuites(RunUi ui, IReadOnlyList<SuiteRun> suites, IReadOnlyList<Mutant> catalog)
+    {
+        var width = suites.Max(s => s.Name.Length);
+        foreach (var s in suites)
+        {
+            var head = $"  suite     {s.Name.PadRight(width)}  ";
+            if (s.Skipped is { } why)
+            {
+                ui.Report(head + $"skipped: {why}");
+                continue;
+            }
+            if (!s.Swept)
+            {
+                ui.Report(head + "not swept: the run stopped before it");
+                continue;
+            }
+
+            int killed = 0, survived = 0, pending = 0;
+            foreach (var m in catalog.Where(m => !m.IsData && s.Considers(m) && s.Runs.Contains(m.Id)))
+            {
+                switch (s.Ledger.StatusOf(m.Id))
+                {
+                    case MutantStatus.Killed or MutantStatus.Timeout:
+                        killed++;
+                        break;
+                    case MutantStatus.Survived:
+                        survived++;
+                        break;
+                    case MutantStatus.Pending:
+                        pending++;
+                        break;
+                }
+            }
+            ui.Report(head + $"{killed + survived + pending} mutants decided · {killed} killed · {survived} survived"
+                + (pending > 0 ? $" · {pending} pending" : "")
+                + $" · {(s.CoverWall + s.SweepWall).TotalSeconds:F1}s");
+        }
+    }
+
+    /// <summary>The isolation audits of several suites as the run's one finding.</summary>
+    private static IsolationAudit? CombinedAudit(IReadOnlyList<IsolationAudit?> audits) =>
+        audits.OfType<IsolationAudit>().ToList() switch
+        {
+            [] => null,
+            [var only] => only,
+            var all => new IsolationAudit(all.Sum(a => a.Sampled), all.SelectMany(a => a.Divergences).ToList(),
+                all.SelectMany(a => a.Flaky).ToList()),
+        };
 }

@@ -35,6 +35,22 @@ both scores either way, and when more than 10% of mutants have no covering test
 it names the files they are in. Unknown keys print a warning rather than
 failing the run.
 
+### Several test projects
+
+`tests-project` also takes an array, and `--tests-project` can be given more
+than once (a flag replaces the config's list). Every test project must reference
+the project under mutation, directly or through another project. Each one's
+suite runs once unmutated first, and all of them must pass before any mutant
+runs. Then each test project runs the mutants in the order given, skipping any
+that an earlier one killed. A mutant counts as killed if any test project killed
+it, and as survived only if it survived every test project that covers it. The
+summary prints a line for each test project under the one score, and the
+reports prefix each covering or killing test with its test project's name.
+
+```json
+"tests-project": ["test/Lib.Tests/Lib.Tests.csproj", "test/Lib.Integration.Tests/Lib.Integration.Tests.csproj"]
+```
+
 ### Leaving code out
 
 A type, member or local function marked `[ExcludeFromCodeCoverage]` gets no
@@ -123,7 +139,7 @@ what to do about it:
 | Flag | Purpose |
 | --- | --- |
 | `--project <csproj>` | The project to mutate (code under test). |
-| `--tests-project <csproj>` | The test project to build and run. |
+| `--tests-project <csproj>` | The test project to build and run. Repeat it to run several against one project, in that order. |
 | `--tests <dll>` | Use a prebuilt test assembly and skip the build. |
 | `--filter <prefix>` | Restrict mutation to a type or namespace prefix. |
 | `--test-class <classes>` | Run only these test classes. See [Choosing the tests](#choosing-the-tests). |

@@ -22,9 +22,9 @@ public static class CliApp
         };
         var tests = new Option<string?>("--tests")
         { Description = "test assembly (.dll) that exercises the target" };
-        var testsProject = new Option<string?>("--tests-project")
+        var testsProject = new Option<string[]>("--tests-project")
         {
-            Description = "single-pass build: build the test project through csc-mutato (target instrumented, rest passthrough+incremental) and locate the test assembly from it — no separate instrument build"
+            Description = "single-pass build: build the test project through csc-mutato (target instrumented, rest passthrough+incremental) and locate the test assembly from it — no separate instrument build. Repeatable: each suite is scored in turn, and a mutant one kills is not run by the next"
         };
         var tf = new Option<string?>("--tf")
         { Description = "target framework to build (default: auto-detect, matched to the test assembly's runtime)" };
@@ -259,7 +259,7 @@ public static class CliApp
                 Config: pr.GetValue(config),
                 Project: pr.GetValue(project) is { Length: > 0 } projects ? projects : null,
                 Tests: pr.GetValue(tests),
-                TestsProject: pr.GetValue(testsProject),
+                TestsProject: pr.GetValue(testsProject) is { Length: > 0 } suites ? suites : null,
                 Tf: pr.GetValue(tf),
                 Configuration: pr.GetValue(configuration),
                 Target: pr.GetValue(target),

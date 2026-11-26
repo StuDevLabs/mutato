@@ -95,11 +95,28 @@ public static partial class Orchestrator
             timeline.Parent = buildPhase;
         }
 
-        if (BuildAndInstrument(plan) is not { } build)
+        // One plan per suite, in the run's order (ADR 0002); a run's only suite runs the run's own. Each builds in turn
+        // through the wrapper: the target compiles once, in the first, and a later suite finds it up to date.
+        List<RunPlan> suitePlans = plan.TestsProjects is { Count: > 1 } several
+            ? several.Select(t => plan with { TestsProject = t }).ToList()
+            : [plan];
+        var builds = new List<BuildOutput>();
+        for (var k = 0; k < suitePlans.Count; k++)
+        {
+            if (BuildAndInstrument(suitePlans[k], k) is not { } built)
+            {
+                buildPhase?.Stop();
+                return 1;
+            }
+            builds.Add(built);
+        }
+        if (SuitesBuildProblem(suitePlans, builds) is { } mismatch)
         {
             buildPhase?.Stop();
+            SetupLog.Refuse(mismatch);
             return 1;
         }
+        var build = builds[0];
 
         buildPhase?.SetTag("mutants", build.Catalog.Count);
         buildPhase?.SetTag("reused", RunTrace.Build is { AnyInstrumented: false });
@@ -109,7 +126,7 @@ public static partial class Orchestrator
             Console.Error.WriteLine("aborted (Ctrl-C) — nothing was mutated or scored.");
             return 130;
         }
-        var (catalog, tests, targetFileName, recovery, idBases, builtTargets) = build;
+        var (catalog, _, targetFileName, recovery, _, builtTargets) = build;
         // The run's targets in its order, each with its id base (ADR 0002); a run's only target owns every id.
         IReadOnlyList<BuiltTarget> targets = builtTargets ?? [
             new BuiltTarget(plan.Project, targetFileName, 0, catalog.Count)
@@ -141,12 +158,39 @@ public static partial class Orchestrator
 
         var tBuild = sw.Elapsed;
 
-        using var suite = new SuiteRun(plan, tests, idBases, targets);
-        if (!await suite.SettleHostAsync(catalog, abort.Token))
+        var names = suitePlans.Count == 1
+            ? [Path.GetFileNameWithoutExtension(build.Tests)]
+            : SuiteVerdicts.Names(suitePlans.Select(p => p.TestsProject!).ToList());
+        var suites = suitePlans.Select((p, k) => new SuiteRun(p, builds[k].Tests, builds[k].IdBases, targets, names[k],
+            k, suitePlans.Count)).ToList();
+        try
         {
-            return 1;
+            foreach (var s in suites)
+            {
+                if (!await s.SettleHostAsync(catalog, abort.Token))
+                {
+                    return 1;
+                }
+            }
+            return await ScoreAsync(plan, run, abort, sw, suites, catalog, keyCatalog, targets, displayName, recovery,
+                tBuild);
         }
+        finally
+        {
+            foreach (var s in suites)
+            {
+                s.Dispose();
+            }
+        }
+    }
 
+    /// <summary>Everything after the build: each suite's coverage pass, then each suite's sweep, then the report and
+    /// the run history (ADR 0002). A run with one suite is the run as it always was.</summary>
+    private static async Task<int> ScoreAsync(RunPlan plan, Activity? run, AbortSignal abort, Stopwatch sw,
+        IReadOnlyList<SuiteRun> suites, IReadOnlyList<Mutant> catalog, IReadOnlyList<Mutant> keyCatalog,
+        IReadOnlyList<BuiltTarget> targets, string displayName, InstrumentationRecovery? recovery, TimeSpan tBuild)
+    {
+        var several = suites.Count > 1;
         // Presentation boundary (E31): plain lines when piped/--plain, an inline live
         // dashboard on an interactive terminal. Build/instrument output above stayed
         // plain on purpose — it scrolls; the live region spans baseline → sweep.
@@ -159,14 +203,22 @@ public static partial class Orchestrator
         ui.CatalogReady(displayName, catalog.Count, catalog.Count(m => m.Source is not null),
             scopeLabel, catalog.Count - coldCount, coldCount, plan.Workers);
 
-        suite.TakeSnapshots();
-        if (suite.SelectionProblem() is { } coldProblem)
+        foreach (var s in suites)
         {
-            Console.Error.WriteLine(coldProblem);
-            return 1;
+            s.TakeSnapshots();
         }
-
-        suite.OpenPool(run, ui);
+        foreach (var s in suites)
+        {
+            if (s.SelectionProblem() is { } coldProblem)
+            {
+                Console.Error.WriteLine(coldProblem);
+                return 1;
+            }
+        }
+        foreach (var s in suites)
+        {
+            s.OpenPool(run, ui);
+        }
 
         // The run history (#501), read before the baseline: the second unmutated pass can take its answer from it
         // (#549).
@@ -184,26 +236,93 @@ public static partial class Orchestrator
                 historyFiles,
                 historyKeys!.ToDictionary(kv => kv.Value, kv => TargetIndexOf(targets, kv.Key)))
             : null;
-        suite.PrepareHistory(historyFile);
-
-        // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
-        if (await suite.CoverAsync(ui, run, abort) is { } stopped)
+        foreach (var s in suites)
         {
-            return stopped;
+            s.PrepareHistory(historyFile);
         }
-        suite.Route(ui, catalog, historyFile, historyKeys, sw);
-        var tCoverage = suite.TCoverage;
 
-        await suite.SweepAsync(ui, run, abort, sw, last: true);
-        var (tWarm, tAudit) = (suite.TWarm, suite.TAudit);
+        // 2. Coverage, suite by suite: every suite's baseline must be green before any mutant runs (ADR 0002), and each
+        // routes its mutants from its own pass. --baseline-only stops once every suite has had its pass.
+        var scored = new List<SuiteRun>();
+        foreach (var s in suites)
+        {
+            var coverStart = sw.Elapsed;
+            if (several)
+            {
+                ui.SuiteCovering(s.Name, s.Index, suites.Count);
+            }
+            if (s.SkipIfUnselected(ui))
+            {
+                continue;
+            }
+            if (await s.CoverAsync(ui, run, abort) is { } stopped)
+            {
+                return stopped;
+            }
+            if (s.Skipped is not null)
+            {
+                continue;
+            }
+            if (!plan.BaselineOnly)
+            {
+                s.Route(ui, catalog, historyFile, historyKeys, sw);
+            }
+            s.CoverWall = sw.Elapsed - coverStart;
+            scored.Add(s);
+        }
+        if (scored.Count == 0)
+        {
+            // The selection left every suite nothing to run: refused as one suite's empty baseline is.
+            return await suites[^1].RefuseEmptyBaselineAsync(ui, abort);
+        }
+        if (plan.BaselineOnly)
+        {
+            await ui.StopAsync();
+            var code = ExitCodes.Completed;
+            foreach (var s in scored)
+            {
+                code = Math.Max(code, s.ReportBaselineOnly());
+            }
+            return code;
+        }
+        var tCoverage = several ? tBuild + Sum(scored.Select(s => s.CoverWall)) : scored[0].TCoverage;
+
+        // How the run decides a mutant, for a survivor's history entry: every suite that would run it, as one.
+        SuiteDecision SurvivorDecision(Mutant m) =>
+            RunHistory.Decided(scored.Where(s => s.Runs.Contains(m.Id)).Select(s => s.DecisionOf(m)).ToList());
+
+        // 3–4. Sweeps, suite by suite in the run's order, each with the full lanes and its own memory: a mutant an
+        // earlier suite killed is not run again.
+        var killed = new HashSet<int>();
+        for (var k = 0; k < scored.Count; k++)
+        {
+            var s = scored[k];
+            if (k > 0 && abort.Aborted)
+            {
+                break;
+            }
+            if (several)
+            {
+                ui.SuiteSweeping(s.Name, s.Index, suites.Count);
+            }
+            s.DropKilled(killed);
+            await s.SweepAsync(ui, run, abort, sw, last: k == scored.Count - 1, SurvivorDecision);
+            killed.UnionWith(s.Kills(catalog));
+        }
+        sw.Stop();
+        var swept = scored.Where(s => s.Swept).ToList();
+        var first = scored[0];
+        var (tWarm, tAudit) = several
+            ? (tCoverage + Sum(swept.Select(s => s.TWarm - s.SweepStart)), Sum(swept.Select(s => s.TAudit)))
+            : (first.TWarm, first.TAudit);
 
         // 5. Report. An aborted run still reports (and writes the HTML/JSON for) whatever
         // was scored before the Ctrl-C — partial results beat no results.
         using var reportPhase = RunTrace.Phase(run, "report");
-        var outcome = suite.Outcome(catalog);
-        var (sweep, coldOutcome, reuse, history) = (suite.Sweep, suite.ColdOutcome, suite.Reuse, suite.History);
-        var cold = suite.Cold;
-        var stats = sweep.Stats();
+        var outcome = several ? MergedOutcome(scored, catalog) : first.Outcome(catalog);
+        var stats = swept.Select(s => s.Sweep.Stats()).Aggregate(SweepStats.Plus);
+        var coldOutcome = ColdPhaseOutcome.Combine(swept.Select(s => s.ColdOutcome).ToList());
+        var coldRuns = swept.Sum(s => s.Cold.Count + s.Sweep.ColdConfirmations + s.Sweep.KillRechecksToCold);
         if (run is not null)
         {
             run.SetTag("scored", outcome.Scored);
@@ -219,84 +338,118 @@ public static partial class Orchestrator
             run.SetTag("requeues", stats.Recycles.Requeued);
             run.SetTag("drift_recycles", stats.Recycles.Drift);
             run.SetTag("burst_recycles", stats.Recycles.Burst);
-            run.SetTag("cold_runs", cold.Count + sweep.ColdConfirmations + sweep.KillRechecksToCold);
-            run.SetTag("lanes_max", sweep.LanesMax);
+            run.SetTag("cold_runs", coldRuns);
+            run.SetTag("lanes_max", stats.LanesMax);
             run.SetTag("cold_stalled", coldOutcome.Stalled);
             run.SetTag("cold_deadline", coldOutcome.Deadline);
             run.SetTag("cold_bail_rechecks", coldOutcome.BailRechecks);
             run.SetTag("cold_count_confirmed", coldOutcome.CountConfirmed);
-            run.SetTag("known_kills", sweep.KnownKills);
-            run.SetTag("known_kill_misses", sweep.KnownKillMisses);
-            run.SetTag("probe_kills", sweep.ProbeKills);
-            run.SetTag("probe_misses", sweep.ProbeMisses);
-            run.SetTag("probe_shelved", sweep.ProbeShelved);
-            run.SetTag("untrusted_killers", sweep.KnownKillersUntrusted);
+            run.SetTag("known_kills", swept.Sum(s => s.Sweep.KnownKills));
+            run.SetTag("known_kill_misses", swept.Sum(s => s.Sweep.KnownKillMisses));
+            run.SetTag("probe_kills", swept.Sum(s => s.Sweep.ProbeKills));
+            run.SetTag("probe_misses", swept.Sum(s => s.Sweep.ProbeMisses));
+            run.SetTag("probe_shelved", swept.Sum(s => s.Sweep.ProbeShelved));
+            run.SetTag("untrusted_killers", swept.Sum(s => s.Sweep.KnownKillersUntrusted));
+            if (several)
+            {
+                run.SetTag("suites", scored.Count);
+            }
         }
 
         // The re-checked slice against what the history said of it (#502): each disagreement is a reuse that would have
         // been wrong, and the history counts it as a flip, so that mutant isn't reused again.
+        var reuses = swept.Select(s => s.Reuse).OfType<ReuseOutcome>().ToList();
         ReuseSummary? reuseSummary = null;
-        if (reuse is not null)
+        if (reuses.Count > 0)
         {
-            var disagreed = reuse.Rechecked.Count(kv => outcome.Verdicts.GetValueOrDefault(kv.Key).Status is var s
+            // A survivor reused by one suite is reused by every suite that runs it: counted once.
+            var rechecked = reuses.SelectMany(r => r.Rechecked).DistinctBy(kv => kv.Key).ToList();
+            var disagreed = rechecked.Count(kv => outcome.Verdicts.GetValueOrDefault(kv.Key).Status is var s
                 && s != MutantStatus.Pending
                 && (s == MutantStatus.Survived) != (kv.Value == HistoryVerdict.Survived));
-            reuseSummary = new ReuseSummary(
-                reuse.Survivors,
-                reuse.Kills,
-                reuse.Hangs,
-                reuse.Rechecked.Count,
-                disagreed);
-            if (reuse.Rechecked.Count > 0)
+            var reused = reuses.SelectMany(r => r.Reused).ToHashSet();
+            reuseSummary = several
+                ? new ReuseSummary(
+                    reused.Count(id => outcome.Verdicts.GetValueOrDefault(id).Status == MutantStatus.Survived),
+                    reused.Count(
+                        id => outcome.Verdicts.GetValueOrDefault(id) is { Status: MutantStatus.Killed, Inferred: false }),
+                    reused.Count(
+                        id => outcome.Verdicts.GetValueOrDefault(id) is { Status: MutantStatus.Killed, Inferred: true }),
+                    rechecked.Count,
+                    disagreed)
+                : new ReuseSummary(reuses[0].Survivors, reuses[0].Kills, reuses[0].Hangs, rechecked.Count, disagreed);
+            if (rechecked.Count > 0)
             {
-                ui.Note($"  history   : re-checked {reuse.Rechecked.Count} reusable verdict(s) this run: "
+                ui.Note($"  history   : re-checked {rechecked.Count} reusable verdict(s) this run: "
                     + (disagreed == 0
                         ? "all agreed with the history"
                         : $"{disagreed} disagreed, and won't be reused again"));
             }
-            run?.SetTag("reuse_rechecked", reuse.Rechecked.Count);
+            run?.SetTag("reuse_rechecked", rechecked.Count);
             run?.SetTag("reuse_disagreed", disagreed);
         }
 
-        var historySource = history is null ? null : suite.SourceFor(0);
-        var observedVerdicts = history is null
+        var history = first.History;
+        var historySource = history is null ? null : first.SourceFor(0);
+        // What each suite observed, then what the run observed: a kill is its killing suite's, a survivor every suite's
+        // that ran it (ADR 0002).
+        var observedBySuite = history is null
             ? null
-            : ObserveVerdicts(history, catalog, outcome, suite.Coverage.Names, suite.RouteOf, suite.CoveringOf,
-                sweep.KnownKillerMissed,
-                reuse?.Reused ?? [],
-                suite.FirstTouchMarkOf,
-                sweep.KillRecheckCold.Keys.ToHashSet(),
-                SuiteRun.ColdCoveringOf);
+            : swept.Select(s => ObserveVerdicts(s.History!, catalog.Where(s.Considers).ToList(), s.Outcome(catalog),
+                s.Coverage.Names, s.RouteOf, s.CoveringOf, s.Sweep.KnownKillerMissed, s.Reuse?.Reused ?? [],
+                s.FirstTouchMarkOf, s.Sweep.KillRecheckCold.Keys.ToHashSet(), SuiteRun.ColdCoveringOf)).ToList();
+        var (observedVerdicts, decidedBy) = observedBySuite is null
+            ? (null, null)
+            : several
+                ? MergeObserved(swept, observedBySuite, outcome)
+                : (observedBySuite[0], observedBySuite[0].ToDictionary(kv => kv.Key, _ => first));
         if (history is not null)
         {
             NoteChangedVerdicts(ui, history, observedVerdicts!, historySource!);
         }
 
         var exitCode = Report(ui, outcome, new ReportContext(
-            suite.Plan, suite.Coverage.Map, stats, suite.WarmCovered,
-            cold.Count + sweep.ColdConfirmations + sweep.KillRechecksToCold,
+            several ? plan with { Workers = scored.Max(s => s.Plan.Workers) } : first.Plan,
+            several ? MergedCoverage(scored) : first.Coverage.Map,
+            stats, swept.SelectMany(s => s.WarmCovered).ToList(),
+            coldRuns,
             displayName,
             new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
-            Aborted: abort.Aborted, Audit: suite.Audit, FirstTouch: suite.FirstTouch, Cold: coldOutcome,
-            Recovery: recovery, Binds: suite.Pool.Binds, AuditRecycles: suite.AuditRecycles, WarmFirst: suite.WarmFirst,
-            OffFlow: suite.OffFlow, Reuse: reuseSummary, Linked: suite.Linked,
-            RecheckSkippedS: suite.Baseline.RecheckSkipped && !suite.FirstTouch.Ran
-                ? suite.Baseline.SuiteWallMs / 1000
-                : 0,
-            TargetOf: targets.Count > 1 ? m => targets[TargetIndexOf(targets, m.Id)].TargetFileName : null));
+            Aborted: abort.Aborted, Audit: CombinedAudit(swept.Select(s => s.Audit).ToList()), FirstTouch: first.FirstTouch,
+            Cold: coldOutcome, Recovery: recovery,
+            Binds: scored.Select(s => s.Pool.Binds).Aggregate((a, b) => new BindRecurrence(a.Workers + b.Workers,
+                b.WorstCount > a.WorstCount ? b.WorstName : a.WorstName, Math.Max(a.WorstCount, b.WorstCount))),
+            AuditRecycles: swept.Select(s => s.AuditRecycles).Aggregate(default(WarmRecycles), (a, b) => a.Plus(b)),
+            WarmFirst: swept.SelectMany(s => s.WarmFirst).ToList(),
+            OffFlow: swept.SelectMany(s => s.OffFlow).ToList(), Reuse: reuseSummary,
+            Linked: scored.Select(s => s.Linked).OfType<string>().Distinct().ToList() is { Count: > 0 } linked
+                ? string.Join(" ", linked)
+                : null,
+            RecheckSkippedS: scored.Sum(
+                s => s.Baseline.RecheckSkipped && !s.FirstTouch.Ran ? s.Baseline.SuiteWallMs / 1000 : 0),
+            TargetOf: targets.Count > 1 ? m => targets[TargetIndexOf(targets, m.Id)].TargetFileName : null,
+            FirstTouches: several ? scored.Select(s => s.FirstTouch).ToList() : null));
         if (targets.Count > 1)
         {
             ReportTargets(ui, targets, outcome);
         }
+        if (several)
+        {
+            ReportSuites(ui, suites, catalog);
+        }
         if (history is not null)
         {
-            var recheckObserved = ObserveRecheck(suite.TestBuild, suite.FirstTouch, suite.RecheckUnanswered,
-                history.Keys, suite.HistoryHost, suite.HistorySetup);
-            var memoryObserved = MemoryRecord.Observe(suite.HistorySetup, sweep.Memory, suite.MemoryRemembered,
-                suite.Baseline.FirstPassPeakBytes, suite.Pool.Cpu.LargestColdBytes, RunHistory.Today);
+            var bySuite = scored.Select(s => (
+                Recheck: ObserveRecheck(s.TestBuild, s.FirstTouch, s.RecheckUnanswered, history.Keys, s.HistoryHost,
+                    s.HistorySetup),
+                // A suite an aborted run never swept measured no lanes, and leaves its memory record as it was.
+                Memory: s.Swept
+                    ? MemoryRecord.Observe(s.HistorySetup, s.Sweep.Memory, s.MemoryRemembered,
+                        s.Baseline.FirstPassPeakBytes, s.Pool.Cpu.LargestColdBytes, RunHistory.Today)
+                    : null)).ToList();
             // Each target's observations into its own file, in the run's order, which is path order, so two runs never
-            // wait on each other's locks in opposite orders (ADR 0002). What the run learned of its suite (the second
-            // unmutated pass, the memory it measured) goes into every one of them.
+            // wait on each other's locks in opposite orders (ADR 0002). What the run learned of each suite (the second
+            // unmutated pass, the memory it measured) goes into every one of them, under that suite's setup.
             for (var k = 0; k < targets.Count; k++)
             {
                 var owned = catalog.Where(m => TargetIndexOf(targets, m.Id) == k).Select(m => m.Id).ToHashSet();
@@ -304,20 +457,26 @@ public static partial class Orchestrator
                     .ToDictionary(kv => kv.Key, kv => kv.Value);
                 SaveHistory(ui, history with { Path = plan.HistoryPaths![k] },
                     ownedObserved,
-                    suite.SourceFor(k),
-                    recheckObserved,
-                    ownedObserved.ToDictionary(kv => kv.Key, kv => suite.FirstTouchKeyOf(kv.Value.Mutant)),
-                    // A reused verdict isn't observed, but a first-touch mark this run found for it is kept all the same.
-                    catalog.Where(m => owned.Contains(m.Id) && reuse?.Reused.Contains(m.Id) == true
+                    first.SourceFor(k),
+                    bySuite[0].Recheck,
+                    ownedObserved.ToDictionary(kv => kv.Key, kv => decidedBy![kv.Key].FirstTouchKeyOf(kv.Value.Mutant)),
+                    // A reused verdict isn't observed, but a first-touch mark this run found for it is kept all the same,
+                    // on an entry the first suite wrote.
+                    catalog.Where(m => owned.Contains(m.Id) && first.Reuse?.Reused.Contains(m.Id) == true
                             && history.Keys.ContainsKey(m.Id))
-                        .Select(m => (Key: history.Keys[m.Id], Mark: suite.FirstTouchMarkOf(m)))
+                        .Select(m => (Key: history.Keys[m.Id], Mark: first.FirstTouchMarkOf(m)))
                         .Where(x => x.Mark is not null)
                         .ToDictionary(x => x.Key, x => x.Mark!.Value),
-                    memoryObserved);
+                    bySuite[0].Memory!,
+                    several ? bySuite.Skip(1).Select(x => (x.Recheck, x.Memory)).ToList() : null);
             }
         }
         return exitCode;
     }
+
+    private static TimeSpan Sum(IEnumerable<TimeSpan> spans) =>
+        spans.Aggregate(TimeSpan.Zero, (a, b) => a + b);
+
     /// <summary>Every mutant's history key, each target's keyed against its own directory (ADR 0002), less any key two
     /// targets share: a linked file at the same depth in both gives its mutants one key, and the entry under it can't
     /// say which target's verdict it is.</summary>
@@ -463,10 +622,10 @@ public static partial class Orchestrator
 
     /// <summary>Takes from the history every verdict <see cref="RunHistory.CanReuse"/> allows, and leaves the rest to be
     /// run: those not reusable, and the slice whose <see cref="RunHistory.RecheckTurn"/> it is, which runs as usual and
-    /// is compared with the history when the run ends.</summary>
+    /// is compared with the history when the run ends. <paramref name="decisionOf"/> is how this run decides a mutant,
+    /// for its entry to be checked against: a survivor's entry by every suite that would run it (ADR 0002).</summary>
     private static ReuseOutcome ReuseFromHistory(LoadedHistory history, List<Mutant> warmCovered, List<Mutant> cold,
-        IReadOnlyDictionary<int, HistoryRoute> routeOf, Func<Mutant, uint> coveringOf, string host,
-        Func<Mutant, uint> suiteOf, int timeoutSec, Func<Mutant, string> setupOf, VerdictLedger ledger, RunUi ui)
+        Func<Mutant, HistoryEntry, SuiteDecision> decisionOf, int timeoutSec, VerdictLedger ledger, RunUi ui)
     {
         var reused = new HashSet<int>();
         var rechecked = new Dictionary<int, HistoryVerdict>();
@@ -474,8 +633,12 @@ public static partial class Orchestrator
         var today = RunHistory.Today;
         foreach (var m in warmCovered.Concat(cold))
         {
-            if (!history.Keys.TryGetValue(m.Id, out var key) || !history.File.Entries.TryGetValue(key, out var e)
-                || !history.File.CanReuse(e, coveringOf(m), routeOf[m.Id], host, suiteOf(m), timeoutSec, setupOf(m)))
+            if (!history.Keys.TryGetValue(m.Id, out var key) || !history.File.Entries.TryGetValue(key, out var e))
+            {
+                continue;
+            }
+            var d = decisionOf(m, e);
+            if (!history.File.CanReuse(e, d.Covering, d.Route, d.Host, d.Suite, timeoutSec, d.Setup, d.Setups))
             {
                 continue;
             }
@@ -691,7 +854,7 @@ public static partial class Orchestrator
     {
         var changed = observed
             .Where(kv => history.File.Entries.TryGetValue(kv.Key, out var before)
-                && RunHistory.IsFlip(before, kv.Value.Entry with { Source = source }))
+                && RunHistory.IsFlip(before, kv.Value.Entry with { Source = kv.Value.Entry.Source ?? source }))
             .Select(kv => kv.Value)
             .OrderBy(x => x.Mutant.Location, StringComparer.Ordinal)
             .ToList();
@@ -723,12 +886,13 @@ public static partial class Orchestrator
     private static void SaveHistory(RunUi ui, LoadedHistory history,
         IReadOnlyDictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> observed, HistorySource source,
         RecheckObservation? recheck, IReadOnlyDictionary<ulong, uint> firstTouchKeys,
-        IReadOnlyDictionary<ulong, uint> reusedMarks, MemoryRecord memory)
+        IReadOnlyDictionary<ulong, uint> reusedMarks, MemoryRecord memory,
+        IReadOnlyList<(RecheckObservation? Recheck, MemoryRecord? Memory)>? otherSuites = null)
     {
         try
         {
             if (HistoryStore.Save(history.Path, observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), source,
-                    Console.Error, recheck, firstTouchKeys, reusedMarks, memory) is { } next)
+                    Console.Error, recheck, firstTouchKeys, reusedMarks, memory, otherSuites) is { } next)
             {
                 // Through the UI's report tail, so an interactive run files it with the run's other notes.
                 ui.Report($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
@@ -1074,6 +1238,10 @@ public static partial class Orchestrator
     /// (ADR 0002).</param>
     /// <param name="HistoryPaths">Each target's run history file, beside <see cref="Projects"/>; null under
     /// --no-history.</param>
+    /// <param name="TestsProject">The suite this plan builds and runs: the run's only one, or, in a suite's own plan
+    /// (<see cref="SuiteRun.Plan"/>), that suite.</param>
+    /// <param name="TestsProjects">The run's suites in config order, the order they are scored in (ADR 0002); null on
+    /// the two-step path (--tests).</param>
     private sealed record RunPlan(
         MutationConfig Config,
         BuildTooling Bt,
@@ -1082,6 +1250,7 @@ public static partial class Orchestrator
         IReadOnlyList<string>? HistoryPaths,
         string? Tests,
         string? TestsProject,
+        IReadOnlyList<string>? TestsProjects,
         string? Target,
         string? Tf,
         string? Filter,
@@ -1178,7 +1347,9 @@ public static partial class Orchestrator
         var projects = opts.Project ?? config.Project;
         var project = projects?.FirstOrDefault();
         var tests = opts.Tests ?? config.Tests;
-        var testsProject = opts.TestsProject ?? config.TestsProject;
+        // The suites, in the order given: they are scored in it (ADR 0002). A flag replaces the config's list.
+        IReadOnlyList<string>? testsProjects = opts.TestsProject ?? config.TestsProject;
+        var testsProject = testsProjects?.FirstOrDefault();
 
         // Zero-config first run: nothing specified anywhere → discover a target/test pair.
         if (project is null && tests is null && testsProject is null)
@@ -1188,6 +1359,7 @@ public static partial class Orchestrator
                 project = pair.Project;
                 projects = [project];
                 testsProject = pair.TestsProject;
+                testsProjects = [testsProject];
                 SetupLog.Fact(SetupFact.Discovered,
                     $"  discovered: {Path.GetRelativePath(cwd, project)}  " +
                     $"(tests: {Path.GetRelativePath(cwd, testsProject)})",
@@ -1195,15 +1367,21 @@ public static partial class Orchestrator
             }
         }
         // --tests-project alone (e.g. the hooks package's /t:Mutate target): the target is
-        // the test project's single non-test ProjectReference.
+        // the test project's single non-test ProjectReference. Several suites each derive theirs, and must agree.
         else if (project is null && testsProject is not null
-            && ProjectDiscovery.TargetForTests(Path.GetFullPath(testsProject)) is { } derived)
+            && DerivedTarget(testsProjects!) is { } derived)
         {
-            project = derived;
+            if (derived.Problem is { } disagree)
+            {
+                SetupLog.Refuse(disagree);
+                return null;
+            }
+            project = derived.Target;
             projects = [project];
+            var from = string.Join(", ", testsProjects!.Select(Path.GetFileName));
             SetupLog.Fact(SetupFact.Discovered,
-                $"  target: {Path.GetRelativePath(cwd, project)} (from {Path.GetFileName(testsProject)})",
-                $"target found from {Path.GetFileName(testsProject)}");
+                $"  target: {Path.GetRelativePath(cwd, project)} (from {from})",
+                $"target found from {from}");
         }
 
         if (project is null || (tests is null && testsProject is null))
@@ -1228,6 +1406,12 @@ public static partial class Orchestrator
         }
         project = targets[0];
         // Before BuildTooling, which writes into the first target's obj/mutato: nothing is touched for a run refused here.
+        var suites = testsProjects?.Select(PathCanon.Full).Distinct(PathCanon.Comparer).ToList();
+        if (suites is { Count: > 1 } && SeveralSuitesProblem(targets, suites, tests, opts.Target) is { } suitesProblem)
+        {
+            SetupLog.Refuse(suitesProblem);
+            return null;
+        }
         if (targets.Count > 1 && (SeveralTargetsProblem(targets, tests,
                     testsProject is null ? null : PathCanon.Full(testsProject), opts.Target)
                 ?? SharedHistoryProblem(targets, opts.NoHistory ? null : opts.History ?? config.History)) is { } problem)
@@ -1308,6 +1492,7 @@ public static partial class Orchestrator
                 opts.History is { } h ? Path.GetFullPath(h) : config.History)).ToList(),
             Tests: tests,
             TestsProject: testsProject,
+            TestsProjects: testsProject is null ? null : suites is { Count: > 1 } ? suites : [testsProject],
             Target: opts.Target,
             Tf: opts.Tf ?? config.Tf,
             Filter: opts.Filter ?? config.Filter,
@@ -1397,6 +1582,61 @@ public static partial class Orchestrator
         return null;
     }
 
+    /// <summary>
+    /// Why a run can't take these several suites, before anything builds (ADR 0002); null when it can. Each is built
+    /// through the wrapper (a prebuilt --tests and the two-step path stay single-suite) and must reach the run's target:
+    /// a suite that doesn't would never load it, and every mutant would score no coverage there. Several targets and
+    /// several suites in one run are #632's.
+    /// </summary>
+    internal static string? SeveralSuitesProblem(IReadOnlyList<string> targets, IReadOnlyList<string> suites,
+        string? tests, string? target)
+    {
+        if (targets.Count > 1)
+        {
+            return "a run takes several targets or several test projects, not both yet (#632): pass one --project with "
+                + "several --tests-project, or several --project with one --tests-project";
+        }
+        if (tests is not null || target is not null)
+        {
+            return "several test projects are built one after another through --tests-project; --tests and --target take "
+                + "one";
+        }
+        if (suites.FirstOrDefault(s => !File.Exists(s)) is { } missing)
+        {
+            return $"tests project not found: {missing}";
+        }
+
+        var unreached = suites.Where(s => !ProjectDiscovery.ReferenceClosure([s]).Select(PathCanon.Full)
+            .Contains(targets[0], PathCanon.Comparer)).ToList();
+        return unreached.Count > 0
+            ? $"{string.Join(", ", unreached.Select(Path.GetFileName))} {(unreached.Count == 1 ? "doesn't" : "don't")} "
+                + $"reference {Path.GetFileName(targets[0])}, directly or through another project: a suite can't test a "
+                + "target it doesn't reach"
+            : null;
+    }
+
+    /// <summary>The target the suites name, given none (ADR 0002): each suite's own
+    /// (<see cref="ProjectDiscovery.TargetForTests"/>), which several must agree on, since a run takes several suites of
+    /// one target (#632 takes several of each). Null when a suite derives none, which the run then refuses as having no
+    /// project; a <c>Problem</c> when two derive different ones.</summary>
+    private static (string Target, string? Problem)? DerivedTarget(IReadOnlyList<string> testsProjects)
+    {
+        var derived = testsProjects.Select(
+                t => (Tests: t, Target: ProjectDiscovery.TargetForTests(Path.GetFullPath(t))))
+            .ToList();
+        if (derived.Any(d => d.Target is null))
+        {
+            return null;
+        }
+
+        var distinct = derived.Select(d => PathCanon.Full(d.Target!)).Distinct(PathCanon.Comparer).Count();
+        return (derived[0].Target!, distinct == 1
+            ? null
+            : "the test projects test different targets ("
+                + string.Join(", ", derived.Select(d => $"{Path.GetFileName(d.Tests)} → {Path.GetFileName(d.Target)}"))
+                + "): name the one to mutate with --project; several targets and several test projects in one run are #632's");
+    }
+
     /// <summary>Why several targets can't each take a file named after <paramref name="explicitHistory"/> (--history,
     /// or the config's): two of them share a project name, so <see cref="HistoryPathFor"/> would give both one file.
     /// Null when they can, or when the history is in its default place, which is unique per project.</summary>
@@ -1446,9 +1686,11 @@ public static partial class Orchestrator
     // the optional Mutato.Testing library and flow MutationTesting.CancellationToken /
     // call MutationTesting.DeclareOperationSize (or MutationTimeGuard.Wrap for
     // TimeProviders) from your own test adapters — inert under a normal test run.
-    private static BuildOutput? BuildAndInstrument(RunPlan plan) =>
+    /// <param name="suite">Which of the run's suites <paramref name="plan"/> builds (ADR 0002): the first draws the
+    /// run's identity card, a later one says its build in a line.</param>
+    private static BuildOutput? BuildAndInstrument(RunPlan plan, int suite = 0) =>
         plan.TestsProject is not null && plan.Target is null
-            ? BuildSinglePass(plan)
+            ? BuildSinglePass(plan, suite)
             : BuildTwoStep(plan);
 
     // SINGLE PASS (--tests-project, no --target override): build the TEST project
@@ -1459,7 +1701,7 @@ public static partial class Orchestrator
     // step lands it in the test dir — no second build, no dll swap. The target's
     // compile is forced by deleting its obj-level assembly (everything else stays
     // incremental; dependents skip when the deterministic ref assembly is unchanged).
-    private static BuildOutput? BuildSinglePass(RunPlan plan)
+    private static BuildOutput? BuildSinglePass(RunPlan plan, int suite = 0)
     {
         var (bt, testsProject) = (plan.Bt, plan.TestsProject!);
         var testsTfms = bt.DetectTfms(testsProject);
@@ -1489,11 +1731,19 @@ public static partial class Orchestrator
         ForgetFormerTargets(bt, testsProject, plan.Projects);
 
         var display = DisplayName(targets.Select(t => t.TargetFileName).ToList());
-        SetupLog.BuildStarting(
-            $"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented "
+        var starting = $"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented "
             + string.Join(", ", targets.Select(t => $"{t.TargetFileName} ({t.Tf})"))
-            + $" via {string.Join(" + ", targets.Select(t => BuildTooling.WrapperNameFor(t.Project)).Distinct())} …",
-            Identity(plan, display, targets[0].Tf, Path.GetFileName(testsProject), testsTf));
+            + $" via {string.Join(" + ", targets.Select(t => BuildTooling.WrapperNameFor(t.Project)).Distinct())} …";
+        if (suite == 0)
+        {
+            SetupLog.BuildStarting(starting, Identity(plan, display, targets[0].Tf,
+                DisplayName((plan.TestsProjects ?? [testsProject]).Select(Path.GetFileName).ToList()!), testsTf));
+        }
+        else
+        {
+            // One identity card per run: a later suite's build is a line under it (ADR 0002).
+            SetupLog.Line(starting);
+        }
         var tsw = Stopwatch.StartNew();
         foreach (var t in targets)
         {
@@ -1543,12 +1793,21 @@ public static partial class Orchestrator
         var recovery = InstrumentationRecovery.Combine(targets.Select(t => t.Recovery).ToList());
         var upToDate = targets.All(t => t.UpToDate);
         var wrappers = string.Join(" + ", targets.Select(t => BuildTooling.WrapperNameFor(t.Project)).Distinct());
-        SetupLog.Fact(SetupFact.Build, upToDate
+        var builtLine = upToDate
             ? $"  build up-to-date in {tsw.Elapsed.TotalSeconds:F1}s — reused instrumented {display} + mutant catalog -> {Path.GetFileName(tests)}"
-            : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}",
-            upToDate
-                ? $"up to date · reused instrumented {RunCards.Esc(display)} and its mutant catalog [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]"
-                : $"built + instrumented {RunCards.Esc(display)} via {wrappers} [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]");
+            : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}";
+        if (suite > 0)
+        {
+            // The prepare card's build row is the first suite's; a later suite's build is a line, like its start.
+            SetupLog.Line(builtLine);
+        }
+        else
+        {
+            SetupLog.Fact(SetupFact.Build, builtLine,
+                upToDate
+                    ? $"up to date · reused instrumented {RunCards.Esc(display)} and its mutant catalog [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]"
+                    : $"built + instrumented {RunCards.Esc(display)} via {wrappers} [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]");
+        }
         tests = Path.GetFullPath(tests);
         if (!File.Exists(tests))
         {
@@ -3973,6 +4232,37 @@ public static partial class Orchestrator
         public void CountCountConfirmed() => Interlocked.Increment(ref countConfirmed);
         /// <summary>Every mutant this phase ran, by id: a cold run decides its verdict (#567).</summary>
         public readonly ConcurrentDictionary<int, bool> Ran = new();
+
+        /// <summary>Several suites' cold phases as the run's (ADR 0002); one is itself.</summary>
+        public static ColdPhaseOutcome Combine(IReadOnlyList<ColdPhaseOutcome> phases)
+        {
+            if (phases.Count == 1)
+            {
+                return phases[0];
+            }
+
+            var all = new ColdPhaseOutcome();
+            foreach (var p in phases)
+            {
+                all.stalled += p.stalled;
+                all.deadline += p.deadline;
+                all.bailRechecks += p.bailRechecks;
+                all.countConfirmed += p.countConfirmed;
+                foreach (var (why, n) in p.BailRecheckReasons)
+                {
+                    all.BailRecheckReasons.AddOrUpdate(why, n, (_, had) => had + n);
+                }
+                foreach (var kill in p.SnapshotKills)
+                {
+                    all.SnapshotKills.Add(kill);
+                }
+                foreach (var (id, ran) in p.Ran)
+                {
+                    all.Ran[id] = ran;
+                }
+            }
+            return all;
+        }
     }
 
     // The cold phase: .cctor mutants each in a fresh test process (the warm hosts can't
@@ -4449,7 +4739,19 @@ public static partial class Orchestrator
     private sealed record SweepStats(
         long WarmMs, int TimeoutKilled, int CrashKilled, int Respawns, int Requeued, int UnderRanKilled,
         IReadOnlyList<(Mutant M, int Ceiling)> HardKills, IReadOnlyDictionary<int, int> BudgetOf,
-        WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks, int OffFlowRechecks, int LanesMax);
+        WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks, int OffFlowRechecks, int LanesMax)
+    {
+        /// <summary>Two suites' sweeps as the run's (ADR 0002): counts add, the widest sweep's lanes stand.</summary>
+        public static SweepStats Plus(SweepStats a, SweepStats b) => new(
+            a.WarmMs + b.WarmMs, a.TimeoutKilled + b.TimeoutKilled, a.CrashKilled + b.CrashKilled,
+            a.Respawns + b.Respawns, a.Requeued + b.Requeued, a.UnderRanKilled + b.UnderRanKilled,
+            [.. a.HardKills, .. b.HardKills],
+            a.BudgetOf.Concat(b.BudgetOf.Where(kv => !a.BudgetOf.ContainsKey(kv.Key)))
+                .ToDictionary(kv => kv.Key, kv => kv.Value),
+            a.Recycles.Plus(b.Recycles), a.ColdConfirmations + b.ColdConfirmations,
+            a.WarmFirstRechecks + b.WarmFirstRechecks, a.OffFlowRechecks + b.OffFlowRechecks,
+            Math.Max(a.LanesMax, b.LanesMax));
+    }
 
     /// <summary>The presentation-time extras the report tail needs BESIDES the outcome — plan
     /// flags, phase timings, sweep mechanics, trust findings. The verdicts themselves are only
@@ -4483,7 +4785,10 @@ public static partial class Orchestrator
         // The coverage pass's seconds when the default recheck skipped itself for them, else 0 (#614).
         double RecheckSkippedS = 0,
         // Which target a mutant belongs to, in a run with several (ADR 0002); null for a run's only target.
-        Func<Mutant, string>? TargetOf = null);
+        Func<Mutant, string>? TargetOf = null,
+        // Every suite's first-touch scan, in a run with several (ADR 0002); null for a run's only suite, whose scan is
+        // FirstTouch.
+        IReadOnlyList<FirstTouchScan>? FirstTouches = null);
 
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
@@ -4507,6 +4812,13 @@ public static partial class Orchestrator
         var htmlPath = plan.NoHtml
             ? null
             : plan.Html ?? MutatoDir.DefaultHtmlReportPath(Directory.GetCurrentDirectory());
+        // Every suite's scan (ADR 0002): the suite is idempotent only if each that ran its second pass is, and the trust
+        // banner speaks for the scan that has the most to say.
+        var scans = ctx.FirstTouches ?? [ctx.FirstTouch];
+        var ranScans = scans.Where(f => f.Ran && !f.Unsupported).ToList();
+        var trustScan = ranScans.FirstOrDefault(f => !f.Idempotent)
+            ?? scans.FirstOrDefault(f => f.Remembered is not null)
+            ?? scans[0];
         ui.Summary(new RunSummary(
             Scored: outcome.Scored, Killed: outcome.Killed, TimeoutCoop: sweep.TimeoutKilled, TimeoutHard: sweep.CrashKilled,
             Survived: outcome.Survived, NoCoverage: outcome.NoCoverage,
@@ -4524,8 +4836,8 @@ public static partial class Orchestrator
             DataKilled: outcome.DataKilled, DataDenom: outcome.DataDenom,
             AuditS: t.Audit.TotalSeconds, AuditSampled: ctx.Audit?.Sampled ?? 0, AuditDiverged: ctx.Audit?.Divergences.Count ?? 0,
             AuditFlaky: ctx.Audit?.Flaky.Count ?? 0,
-            SuiteIdempotent: ctx.FirstTouch.Ran && !ctx.FirstTouch.Unsupported ? ctx.FirstTouch.Idempotent : null,
-            FirstTouchFound: ctx.FirstTouch.Found, FirstTouchRerouted: ctx.FirstTouch.Rerouted,
+            SuiteIdempotent: ranScans.Count > 0 ? ranScans.All(f => f.Idempotent) : null,
+            FirstTouchFound: scans.Sum(f => f.Found), FirstTouchRerouted: scans.Sum(f => f.Rerouted),
             CandidatesCollected: ctx.Recovery?.Collected ?? 0, CandidatesKept: ctx.Recovery?.Kept ?? 0,
             CandidateFilesReverted: ctx.Recovery?.RevertedFiles ?? 0,
             HtmlPath: htmlPath is { } h
@@ -4710,7 +5022,7 @@ public static partial class Orchestrator
             }
             // The summary's report row is the on-screen pointer; just write the file.
             WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap,
-                TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery,
+                TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
                     ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm,
                     ctx.Linked),
                 plan.ThresholdBasis,

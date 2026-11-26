@@ -20,8 +20,11 @@
       ]
     },
     "tests-project": {
-      "type": "string",
-      "description": "Test project to build and run against the mutated target."
+      "description": "Test project to build and run against the mutated target, or several: each is scored in turn, in this order, and a mutant one kills is not run by the next.",
+      "anyOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+      ]
     },
     "tests": {
       "type": "string",

@@ -119,4 +119,8 @@ message Entry {
   // (RunHistory.FirstTouchKey, the mutant's member and the whole suite by name and code). Which test fills a cache
   // first can change between runs, so a later pass can miss it; the mark keeps it first-touch until the key moves.
   optional fixed32 first_touch = 13;
+  // Every run setup that decided the verdict, when more than one did (ADR 0002: a survivor of several suites), each a
+  // 1-based index into HistoryFile.sources, sorted by setup. `source` is the first of them, so a reader that knows only
+  // `source` reads the entry as that suite's, and its covering key then matches nothing that suite alone would decide.
+  repeated uint32 sources = 14;
 }
