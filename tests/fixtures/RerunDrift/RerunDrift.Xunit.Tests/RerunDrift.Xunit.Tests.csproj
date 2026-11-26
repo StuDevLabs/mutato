@@ -14,8 +14,8 @@
          makes the vstest host selectable, and it then runs the suite green while recording
          zero coverage (xunit.runner.visualstudio does not drive a v3 assembly in the
          worker's own process). The v2 suite carries the vstest measurement instead. -->
-    <PackageReference Include="xunit.v3.core.mtp-v2" Version="3.2.2" />
-    <PackageReference Include="xunit.v3.assert" Version="3.2.2" />
+    <PackageReference Include="xunit.v3.core.mtp-v2" Version="4.0.3" />
+    <PackageReference Include="xunit.v3.assert" Version="4.0.3" />
   </ItemGroup>
 
   <ItemGroup>

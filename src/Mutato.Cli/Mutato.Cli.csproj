@@ -171,11 +171,11 @@
   <!-- xUnit v3 in-process host API. At runtime the TEST project's own framework
        DLLs are used (resolved from its output dir); these are for the API only. -->
   <ItemGroup>
-    <PackageReference Include="xunit.v3.runner.utility" Version="3.2.2" />
+    <PackageReference Include="xunit.v3.runner.utility" Version="4.0.3" />
     <!-- ExcludeAssets build: we want the types (InProcessFrontController etc.), not
          xUnit's MSBuild targets that auto-generate a test entry point. -->
-    <PackageReference Include="xunit.v3.core" Version="3.2.2" ExcludeAssets="build;buildTransitive" />
-    <PackageReference Include="xunit.v3.runner.common" Version="3.2.2" />
+    <PackageReference Include="xunit.v3.core" Version="4.0.3" ExcludeAssets="build;buildTransitive" />
+    <PackageReference Include="xunit.v3.runner.common" Version="4.0.3" />
   </ItemGroup>
 
   <ItemGroup>

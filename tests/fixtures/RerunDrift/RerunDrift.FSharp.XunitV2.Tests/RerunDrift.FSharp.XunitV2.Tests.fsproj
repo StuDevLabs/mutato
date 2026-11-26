@@ -11,7 +11,7 @@
          vstest host loads and re-enters in its OWN process once per RUN. -->
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
     <!-- Same pin as the library's, and for the same reason: it is THIS assembly the symbol
          reader reflects over from the Default context, so it is this assembly's FSharp.Core
          reference that has to be the one mutato's TPA cannot satisfy. -->
