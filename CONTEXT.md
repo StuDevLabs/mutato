@@ -107,6 +107,9 @@ loaded from elsewhere (a shared framework other than the one mutato runs on) isn
 every mutant instrumented in that build, and `--filter`, `--files` and `--since` change what is instrumented, so they
 change the fingerprint too. Taken only by the default recheck, after two clean passes in a row under that build, never once one has failed, and the pass still
 runs one run in five. Named as such in the run's notes and on the trust banner.
+Each mutant a pass found first-touch only also gets a **first-touch mark** in the run history (#611), kept against its
+own member and the whole suite by name and code: a run's first-touch set is its pass's answer plus every mark that
+still holds, since which test fills a cache first, and so what the pass sees, can change between runs.
 _Avoid_: skipped recheck (that is the default standing down on a slow coverage pass)
 
 **Known killer**:
@@ -134,7 +137,10 @@ no busy machine has come near, or crashed the worker on its own, as a stack over
 killed under its current covering tests is reused; and a rotating twentieth of what could be reused is re-run each run as a check. Named as such
 in its status reason and on the trust banner, because it was not observed in the run that reports it.
 A kill of a mutant that survived last run is read a second time in a fresh worker, so a lane's leftovers aren't
-recorded as a flip.
+recorded as a flip. A survivor of a mutant last run saw killed under the same code and tests is read
+again in a fresh worker too (#611), so a cache a lane filled first doesn't turn a kill into a false survivor. Its kill
+stands only if the failing test passes with no mutant active, in that worker or alone twice in a new one (the clean
+replay's vet); otherwise a cold full-suite run decides, and the history keeps that as a cold verdict.
 A run that reuses verdicts last run over 30 days ago suggests a periodic full run (`--no-reuse`), since reuse can't see
 package versions or files the tests read.
 _Avoid_: cached verdict

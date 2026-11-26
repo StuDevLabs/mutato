@@ -99,7 +99,7 @@ public class RunHistoryTests
                 [2] = new(HistoryVerdict.Survived, Route: HistoryRoute.WarmFirst, Covering: 7, Streak: 4, Flips: 2,
                     Source: elsewhere, SeenDay: 20_001),
                 [3] = new(HistoryVerdict.Hung, Route: HistoryRoute.Cold, Covering: 9, Streak: 15, Source: Here,
-                    SeenDay: 20_002, HangOverrun: 7),
+                    SeenDay: 20_002, HangOverrun: 7, FirstTouch: 0xF1257),
                 [ulong.MaxValue] = new(HistoryVerdict.Killed, Killer: 0, SeenDay: 20_003),
             };
             var history = new RunHistory { Runs = 3 };
