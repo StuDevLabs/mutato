@@ -103,6 +103,13 @@ public static partial class Orchestrator
         var builds = new List<BuildOutput>();
         for (var k = 0; k < suitePlans.Count; k++)
         {
+            // A Ctrl-C a finished build survived starts no further one.
+            if (k > 0 && abort.Aborted)
+            {
+                buildPhase?.Stop();
+                Console.Error.WriteLine("aborted (Ctrl-C) — nothing was mutated or scored.");
+                return 130;
+            }
             if (BuildAndInstrument(suitePlans[k], k) is not { } built)
             {
                 buildPhase?.Stop();
