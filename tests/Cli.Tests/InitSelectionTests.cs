@@ -359,6 +359,12 @@ public class InitSelectionTests : IDisposable
         await Assert.That(ProjectPicker.Quote(@"src\$(hostname)\Foo.csproj", windows: true))
             .IsEqualTo(@"'src\$(hostname)\Foo.csproj'");
         await Assert.That(ProjectPicker.Quote(@"it's\A.csproj", windows: true)).IsEqualTo(@"'it''s\A.csproj'");
+        // PowerShell also closes a single-quoted string on U+2018 to U+201B: each is doubled too.
+        foreach (var q in new[] { '\u2018', '\u2019', '\u201A', '\u201B' })
+        {
+            await Assert.That(ProjectPicker.Quote($@"src\{q}; hostname; #\Foo.csproj", windows: true))
+                .IsEqualTo($@"'src\{q}{q}; hostname; #\Foo.csproj'");
+        }
     }
 
     /// <summary>A Stryker config's test-projects are never imported over init's own choice; each one init left out is

@@ -746,8 +746,8 @@ public static class ProjectPicker
     /// <summary><paramref name="path"/> as one literal argument in a command printed to paste: as it is when it holds
     /// nothing a shell reads, else single-quoted, so a project named <c>$(…)</c> or with a backtick runs nothing. For a
     /// POSIX shell a <c>'</c> inside is written <c>'\''</c>; on Windows the quoting is PowerShell's, the default shell
-    /// there, whose single quotes expand nothing (a <c>'</c> inside doubled), where its double quotes would still run
-    /// <c>$(…)</c>.</summary>
+    /// there, whose single quotes expand nothing (every single-quote delimiter inside doubled, the typographic ones
+    /// too), where its double quotes would still run <c>$(…)</c>.</summary>
     internal static string Quote(string path) => Quote(path, OperatingSystem.IsWindows());
 
     internal static string Quote(string path, bool windows) =>
@@ -755,6 +755,22 @@ public static class ProjectPicker
             c => char.IsAsciiLetterOrDigit(c) || (windows ? @"_.-\/:" : "_.-/:@%+=,").Contains(c))
             ? path
             : windows
-                ? $"'{path.Replace("'", "''")}'"
+                ? $"'{PowerShellLiteral(path)}'"
                 : $"'{path.Replace("'", @"'\''")}'";
+
+    // Inside PowerShell single quotes every single-quote delimiter is written twice: ASCII ' and the typographic ones,
+    // U+2018 to U+201B, which PowerShell's tokenizer also takes for quotes.
+    static string PowerShellLiteral(string path)
+    {
+        var literal = new System.Text.StringBuilder(path.Length + 2);
+        foreach (var c in path)
+        {
+            literal.Append(c);
+            if (c is '\'' or '\u2018' or '\u2019' or '\u201A' or '\u201B')
+            {
+                literal.Append(c);
+            }
+        }
+        return literal.ToString();
+    }
 }
