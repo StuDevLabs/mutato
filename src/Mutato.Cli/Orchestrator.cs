@@ -2076,11 +2076,14 @@ public static class Orchestrator
                 noIncremental: false);
             compiles = BuildTooling.TakeCompiles(catFile);
         }
-        if (compiles.Count == 0 && ObjAssembliesOfEveryTfm(objDll, tf, targetTfms).Any(cache.CompiledSinceStamp))
+        if (compiles.Count == 0 && !RewrittenSince(catFile, catBefore)
+            && ObjAssembliesOfEveryTfm(objDll, tf, targetTfms).Any(cache.CompiledSinceStamp))
         {
-            // The target compiled and the wrapper recorded nothing: it passed the compile through (an unreadable target
-            // list), so the assembly is plain and the catalog the stamp vouches for describes the sources before. Every
-            // framework's assembly, not only --tf's: the catalog may describe the one the tests load (#522's fallback).
+            // The target compiled, the wrapper recorded nothing and the catalog wasn't rewritten: it passed the compile
+            // through (an unreadable target list), so the assembly is plain and the catalog the stamp vouches for
+            // describes the sources before. A rewritten catalog is an instrumented compile: fsc-mutato keeps no compile
+            // ledger. Every framework's assembly, not only --tf's: the catalog may describe the one the tests load (#522's
+            // fallback).
             SetupLog.Refuse($"{targetFileName} compiled without being instrumented, so its mutant catalog describes an "
                 + "earlier build; rerun");
             cache.Invalidate();
@@ -2180,6 +2183,11 @@ public static class Orchestrator
         catalog.Length > 0 && loaded.Length > 0 && !string.Equals(catalog, loaded, StringComparison.OrdinalIgnoreCase)
             ? (catalog, loaded)
             : null;
+
+    /// <summary>Whether the build wrote <paramref name="catFile"/>, last written at <paramref name="before"/> when it
+    /// started (default: absent).</summary>
+    static bool RewrittenSince(string catFile, DateTime before) =>
+        File.Exists(catFile) && File.GetLastWriteTimeUtc(catFile) != before;
 
     static bool HasCatalog(string catFile) => File.Exists(catFile) && new FileInfo(catFile).Length > 0;
 

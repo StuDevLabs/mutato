@@ -752,6 +752,9 @@ public sealed class BuildTooling
         // The await guard is default-on, so the request carries only its opt-out: one inherited
         // from the caller's shell would turn the weave off under a stamp that says it is on.
         psi.Environment.Remove(InstrumentationRequest.NoAwaitGuardKey);
+        // The target list wins over the single-target keys in the wrappers, so one inherited from the caller's shell
+        // would decide what a two-step build instruments and where its catalog goes. Only the request sets it.
+        psi.Environment.Remove(InstrumentationRequest.TargetsKey);
         foreach (var (k, v) in extraEnv)
         {
             psi.Environment[k] = v;
