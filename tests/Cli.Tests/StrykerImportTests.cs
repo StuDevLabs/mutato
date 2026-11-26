@@ -235,6 +235,9 @@ public class StrykerImportTests
         // A config on a share or another drive, which a relative path from the init root can't reach, stays rooted there.
         await Assert.That(StrykerImport.Rooted("//server/share/config", "Tests/Tests.csproj"))
             .IsEqualTo("//server/share/config/Tests/Tests.csproj");
+        // A UNC root is its server and share: a parent segment stops there.
+        await Assert.That(StrykerImport.Rooted("//server/share/config", "../../Tests/Tests.csproj"))
+            .IsEqualTo("//server/share/Tests/Tests.csproj");
         await Assert.That(StrykerImport.Rooted(@"D:\repo\config", @"..\Tests\Tests.csproj"))
             .IsEqualTo("D:/repo/Tests/Tests.csproj");
         await Assert.That(StrykerImport.Rooted("/elsewhere", "../../T.csproj")).IsEqualTo("/T.csproj");

@@ -459,7 +459,7 @@ public static class StrykerImport
         }
 
         var from = dir.Replace('\\', '/');
-        var root = from.StartsWith("//", StringComparison.Ordinal) ? "//"
+        var root = from.StartsWith("//", StringComparison.Ordinal) ? UncRoot(from)
             : from.Length > 1 && from[1] == ':' ? from[..2] + "/"
                 : from.StartsWith('/') ? "/"
                     : "";
@@ -485,6 +485,13 @@ public static class StrykerImport
             segments.Add(segment);
         }
         return root + string.Join('/', segments);
+    }
+
+    // A UNC path's root is its server and share (//server/share/): nothing above the share is a directory.
+    static string UncRoot(string path)
+    {
+        var parts = path[2..].Split('/', 3);
+        return parts.Length >= 2 ? $"//{parts[0]}/{parts[1]}/" : $"//{parts[0]}/";
     }
 
     static bool NameMatches(string name, string project) =>
