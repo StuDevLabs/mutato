@@ -228,17 +228,24 @@ public static class Orchestrator
         var historyFile = plan.HistoryPaths is { } readPaths && !plan.BaselineOnly
             ? RunHistory.Union(readPaths.Select(path => ReadHistory(path, ui)).ToList())
             : null;
-        // Each target's mutants keyed against its own directory, as a run of that target alone keys them.
-        var historyKeys = historyFile is not null
-            ? targets.Select((t, k) => MutantKeys.For(keyCatalog.Where(m => TargetIndexOf(targets, m.Id) == k),
-                    Path.GetDirectoryName(t.Project)!))
-                .SelectMany(keys => keys).ToDictionary(kv => kv.Key, kv => kv.Value)
-            : null;
-        var historySetup = RunHistory.SetupOf(
-            plan.TestsProject is { } setupProject ? HistoryStore.SuiteId(setupProject) : Path.GetFileName(tests),
-            RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, targetFileName)),
+        // Each target's mutants keyed against its own directory, as a run of that target alone keys them. A key two
+        // targets share (a linked file at the same depth in both) can't say which target's verdict it holds, so those
+        // mutants take no part in the history this run.
+        var historyKeys = historyFile is not null ? KeysByTarget(keyCatalog, targets) : null;
+        // Each target's setup names the framework its own assembly was built for, as a run of it alone does; the suite,
+        // the configuration and the selection are the run's.
+        var suiteId = plan.TestsProject is { } setupProject
+            ? HistoryStore.SuiteId(setupProject)
+            : Path.GetFileName(tests);
+        var setups = targets.Select(t => RunHistory.SetupOf(
+            suiteId,
+            RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, t.TargetFileName)),
             plan.Bt.Configuration,
-            plan.Selection);
+            plan.Selection)).ToArray();
+        // The suite-wide records (the second unmutated pass, the memory measured) go by the first target's.
+        var historySetup = setups[0];
+
+        string SetupOf(Mutant m) => setups[TargetIndexOf(targets, m.Id)];
         // Before any worker starts, so nothing this run writes beside the tests is in it.
         var testBuild = historyFile is not null && plan.Recheck != RecheckMode.Off
             ? RecheckMemory.BuildFingerprint(testDir)
@@ -435,18 +442,27 @@ public static class Orchestrator
         // What decides each covered mutant, for the history to record and for reuse to compare: its route, and its
         // covering tests by name and by their code.
         var historyHost = baseline.WorkerHost ?? effHost;
-        var testCode = history is not null
-            ? FingerprintTestCode(tests, targets.Select(t => t.TargetFileName).ToList(), coverage, ui,
-                plan.TestsProject is { } testsProject ? Path.GetDirectoryName(Path.GetFullPath(testsProject)) : null)
+        // One per target: a target's own code is left out of what its tests reach, since its mutants are keyed by their
+        // own member, but every other target's is in, so an edit to one target re-runs the reused verdicts of another
+        // whose tests reach it, as a run of that other target alone would.
+        var testCodes = history is not null
+            ? targets.Select((t, k) => FingerprintTestCode(tests, [t.TargetFileName], coverage, k == 0 ? ui : null,
+                plan.TestsProject is { } testsProject ? Path.GetDirectoryName(Path.GetFullPath(testsProject)) : null))
+                .ToArray()
             : null;
         // Test code that can't be read matches nothing, so nothing is reused.
         var unreadable = Guid.NewGuid().ToString("N");
-        var allCode = testCode?.All ?? unreadable;
 
-        string CodeOf(string name) => testCode?.Of(name) ?? unreadable;
+        string AllCodeOf(int k) => testCodes?[k]?.All ?? unreadable;
 
-        var suiteNames = RunHistory.Fingerprint(coverage.CaseMs.Keys.Concat(coverage.Names.Uids).Distinct()
-            .Select(coverage.Names.NameOf).Append(CoverageMap.Sentinel + "\0" + allCode));
+        string CodeOf(int k, string name) => testCodes?[k]?.Of(name) ?? unreadable;
+
+        var suiteNamesOf = targets.Select((_, k) => RunHistory.Fingerprint(coverage.CaseMs.Keys
+            .Concat(coverage.Names.Uids).Distinct()
+            .Select(coverage.Names.NameOf).Append(CoverageMap.Sentinel + "\0" + AllCodeOf(k)))).ToArray();
+        var suiteNames = suiteNamesOf[0];
+
+        uint SuiteOf(Mutant m) => suiteNamesOf[TargetIndexOf(targets, m.Id)];
 
         // 2b. First-touch-only reroute (#170). Diff the two unmutated coverage passes: a mutant
         // covered in pass 1 and absent in pass 2 lives in code that executes ONCE per process —
@@ -466,13 +482,13 @@ public static class Orchestrator
             rememberedFirstTouch = historyKeys.Where(kv => keyed.Contains(kv.Value)).Select(kv => kv.Key).ToHashSet();
         }
         // The mutants an earlier run's pass found first-touch only, under the same member and suite (#611).
-        uint FirstTouchKeyOf(Mutant m) => RunHistory.FirstTouchKey(suiteNames, m.MemberHash);
+        uint FirstTouchKeyOf(Mutant m) => RunHistory.FirstTouchKey(SuiteOf(m), m.MemberHash);
 
         var markedFirstTouch = history is null
             ? new HashSet<int>()
             : catalog.Where(m => history.Keys.TryGetValue(m.Id, out var key)
                     && history.File.Entries.TryGetValue(key, out var e)
-                    && RunHistory.MarkedFirstTouch(e, FirstTouchKeyOf(m), historyHost, historySetup))
+                    && RunHistory.MarkedFirstTouch(e, FirstTouchKeyOf(m), historyHost, SetupOf(m)))
                 .Select(m => m.Id).ToHashSet();
         var firstTouch = new FirstTouchScan(
             recheckView,
@@ -533,16 +549,20 @@ public static class Orchestrator
         string[] coldCovering = [CoverageMap.Sentinel + "\0cold"];
 
         // Either way, the mutant's own member is part of what decided it (RunHistory.Covering).
-        uint CoveringOf(Mutant m) => RunHistory.Covering(routeOf.GetValueOrDefault(m.Id) == HistoryRoute.Cold
-            ? coldCovering
-            : (coverage.Map.GetValueOrDefault(m.Id) ?? [])
-                .Select(u => u == CoverageMap.Sentinel
-                    ? u + "\0" + allCode
-                    : coverage.Names.NameOf(u) + "\0" + CodeOf(coverage.Names.NameOf(u))), m.MemberHash);
+        uint CoveringOf(Mutant m)
+        {
+            var k = TargetIndexOf(targets, m.Id);
+            return RunHistory.Covering(routeOf.GetValueOrDefault(m.Id) == HistoryRoute.Cold
+                ? coldCovering
+                : (coverage.Map.GetValueOrDefault(m.Id) ?? [])
+                    .Select(u => u == CoverageMap.Sentinel
+                        ? u + "\0" + AllCodeOf(k)
+                        : coverage.Names.NameOf(u) + "\0" + CodeOf(k, coverage.Names.NameOf(u))), m.MemberHash);
+        }
 
         var reuse = history is not null && plan.Reuse
-            ? ReuseFromHistory(history, warmCovered, cold, routeOf, CoveringOf, historyHost, suiteNames, plan.TimeoutSec,
-                historySetup, ledger, ui)
+            ? ReuseFromHistory(history, warmCovered, cold, routeOf, CoveringOf, historyHost, SuiteOf, plan.TimeoutSec,
+                SetupOf, ledger, ui)
             : null;
         if (reuse is { Reused.Count: > 0 })
         {
@@ -557,7 +577,7 @@ public static class Orchestrator
         var killsSeenBefore = history is not null && plan.Reuse
             ? warmCovered.Where(m => history.Keys.TryGetValue(m.Id, out var key)
                     && history.File.Entries.TryGetValue(key, out var e) && !history.File.RecheckTurn(key, e)
-                    && history.File.CanTrustKill(e, CoveringOf(m), routeOf[m.Id], historyHost, suiteNames, historySetup))
+                    && history.File.CanTrustKill(e, CoveringOf(m), routeOf[m.Id], historyHost, SuiteOf(m), SetupOf(m)))
                 .Select(m => m.Id).ToHashSet()
             : [];
         var trustedKills = killsSeenBefore.Where(readTwice.Contains).ToHashSet();
@@ -566,7 +586,7 @@ public static class Orchestrator
         var survivedLastRun = history is not null
             ? warmCovered.Where(m => !readTwice.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
                     && history.File.Entries.TryGetValue(key, out var e)
-                    && RunHistory.SurvivedLastRun(e, CoveringOf(m), routeOf[m.Id], historyHost, historySetup))
+                    && RunHistory.SurvivedLastRun(e, CoveringOf(m), routeOf[m.Id], historyHost, SetupOf(m)))
                 .Select(m => m.Id).ToHashSet()
             : [];
 
@@ -578,8 +598,8 @@ public static class Orchestrator
         var killedLastRun = history is not null
             ? warmCovered.Where(m => !warmFirstRouted.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
                     && history.File.Entries.TryGetValue(key, out var e)
-                    && RunHistory.KilledLastRun(e, CoveringOf(m), routeOf[m.Id], ColdCoveringOf(m), suiteNames,
-                        historyHost, historySetup,
+                    && RunHistory.KilledLastRun(e, CoveringOf(m), routeOf[m.Id], ColdCoveringOf(m), SuiteOf(m),
+                        historyHost, SetupOf(m),
                         firstTouch.AllFirstTouch.Contains(m.Id) || markedFirstTouch.Contains(m.Id)
                             ? FirstTouchKeyOf(m)
                             : null))
@@ -1013,7 +1033,7 @@ public static class Orchestrator
                 SaveHistory(ui, history with { Path = plan.HistoryPaths![k] },
                     observedVerdicts!.Where(kv => owned.Contains(kv.Value.Mutant.Id))
                         .ToDictionary(kv => kv.Key, kv => kv.Value),
-                    historySource!,
+                    historySource! with { Suite = suiteNamesOf[k], Setup = setups[k] },
                     recheckObserved,
                     FirstTouchKeyOf,
                     // A reused verdict isn't observed, but a first-touch mark this run found for it is kept all the same.
@@ -1026,6 +1046,26 @@ public static class Orchestrator
             }
         }
         return exitCode;
+    }
+
+    /// <summary>Every mutant's history key, each target's keyed against its own directory (ADR 0002), less any key two
+    /// targets share: a linked file at the same depth in both gives its mutants one key, and the entry under it can't
+    /// say which target's verdict it is.</summary>
+    internal static Dictionary<int, ulong> KeysByTarget(
+        IReadOnlyList<Mutant> catalog,
+        IReadOnlyList<BuiltTarget> targets)
+    {
+        var byTarget = targets.Select((t, k) => MutantKeys.For(catalog.Where(m => TargetIndexOf(targets, m.Id) == k),
+            Path.GetDirectoryName(t.Project)!)).ToList();
+        if (byTarget.Count == 1)
+        {
+            return byTarget[0];
+        }
+
+        var shared = byTarget.SelectMany(keys => keys.Values.Distinct()).GroupBy(key => key)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        return byTarget.SelectMany(keys => keys).Where(kv => !shared.Contains(kv.Value))
+            .ToDictionary(kv => kv.Key, kv => kv.Value);
     }
 
     /// <summary>A line per target of a run with several (ADR 0002): the run's score covers them all, and these say where
@@ -1080,16 +1120,18 @@ public static class Orchestrator
 
     /// <summary>Hashes every covering test's code once (#502), so a reused verdict dies with an edit to a test and not
     /// only with a rename. Null when the test assembly can't be read.</summary>
+    /// <param name="ui">Where to say what the hashing found; null to say nothing (a run with several targets hashes
+    /// once per target and says it once).</param>
     private static TestCodeFingerprint? FingerprintTestCode(string tests, IReadOnlyList<string> targetFileNames,
         CoverageData coverage,
-        RunUi ui, string? testsProjectDir)
+        RunUi? ui, string? testsProjectDir)
     {
         var sw = Stopwatch.StartNew();
         var diag = new StringWriter();
         var code = TestCodeFingerprint.TryOpen(tests, targetFileNames, diag, testsProjectDir);
         if (diag.ToString().TrimEnd() is { Length: > 0 } problem)
         {
-            ui.Note(problem);
+            ui?.Note(problem);
         }
         if (code is null)
         {
@@ -1101,7 +1143,7 @@ public static class Orchestrator
         {
             code.Of(name);
         }
-        ui.Note($"  history   : test code hashed in {sw.Elapsed.TotalSeconds:F1}s — {code.ByOwnCode:N0} test(s) by their own code, "
+        ui?.Note($"  history   : test code hashed in {sw.Elapsed.TotalSeconds:F1}s — {code.ByOwnCode:N0} test(s) by their own code, "
             + $"{code.ByAllCode:N0} by all the test code (a name not tied to one method)"
             + (code.Unreadable > 0
                 ? $"; {code.Unreadable:N0} method(s) couldn't be read and are compared by their raw bytes"
@@ -1153,8 +1195,8 @@ public static class Orchestrator
     /// run: those not reusable, and the slice whose <see cref="RunHistory.RecheckTurn"/> it is, which runs as usual and
     /// is compared with the history when the run ends.</summary>
     private static ReuseOutcome ReuseFromHistory(LoadedHistory history, List<Mutant> warmCovered, List<Mutant> cold,
-        IReadOnlyDictionary<int, HistoryRoute> routeOf, Func<Mutant, uint> coveringOf, string host, uint suite,
-        int timeoutSec, string setup, VerdictLedger ledger, RunUi ui)
+        IReadOnlyDictionary<int, HistoryRoute> routeOf, Func<Mutant, uint> coveringOf, string host,
+        Func<Mutant, uint> suiteOf, int timeoutSec, Func<Mutant, string> setupOf, VerdictLedger ledger, RunUi ui)
     {
         var reused = new HashSet<int>();
         var rechecked = new Dictionary<int, HistoryVerdict>();
@@ -1163,7 +1205,7 @@ public static class Orchestrator
         foreach (var m in warmCovered.Concat(cold))
         {
             if (!history.Keys.TryGetValue(m.Id, out var key) || !history.File.Entries.TryGetValue(key, out var e)
-                || !history.File.CanReuse(e, coveringOf(m), routeOf[m.Id], host, suite, timeoutSec, setup))
+                || !history.File.CanReuse(e, coveringOf(m), routeOf[m.Id], host, suiteOf(m), timeoutSec, setupOf(m)))
             {
                 continue;
             }
@@ -1905,8 +1947,11 @@ public static class Orchestrator
 
         // Canonical (symlink-resolved) paths only from here down — see PathCanon.Full. Sorted by path, so a target's
         // place in the run, and with it its id base, doesn't move between runs of the same set (ADR 0002).
-        var targets = projects!.Select(PathCanon.Full).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Order(StringComparer.Ordinal).ToList();
+        var targets = projects!
+            .Select(PathCanon.Full)
+            .Distinct(PathCanon.Comparer)
+            .Order(StringComparer.Ordinal)
+            .ToList();
         foreach (var t in targets.Where(t => !File.Exists(t)))
         {
             SetupLog.Refuse($"project not found: {t}");
@@ -1914,8 +1959,9 @@ public static class Orchestrator
         }
         project = targets[0];
         // Before BuildTooling, which writes into the first target's obj/mutato: nothing is touched for a run refused here.
-        if (targets.Count > 1 && SeveralTargetsProblem(targets, tests,
-                testsProject is null ? null : PathCanon.Full(testsProject), opts.Target) is { } problem)
+        if (targets.Count > 1 && (SeveralTargetsProblem(targets, tests,
+                    testsProject is null ? null : PathCanon.Full(testsProject), opts.Target)
+                ?? SharedHistoryProblem(targets, opts.NoHistory ? null : opts.History ?? config.History)) is { } problem)
         {
             SetupLog.Refuse(problem);
             return null;
@@ -2066,8 +2112,10 @@ public static class Orchestrator
             return "several targets are built in one pass through --tests-project; --tests and --target take one target";
         }
 
-        var reached = ProjectDiscovery.ReferenceClosure([testsProject]).Select(PathCanon.Full)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var reached = ProjectDiscovery
+            .ReferenceClosure([testsProject])
+            .Select(PathCanon.Full)
+            .ToHashSet(PathCanon.Comparer);
         if (targets.Where(t => !reached.Contains(t)).ToList() is { Count: > 0 } unreached)
         {
             return $"{Path.GetFileName(testsProject)} doesn't reference "
@@ -2075,15 +2123,21 @@ public static class Orchestrator
                 + ", directly or through another project: its tests can't load a target it doesn't reach";
         }
 
-        if (targets.GroupBy(t => Path.GetFileNameWithoutExtension(t), StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault(g => g.Count() > 1) is { } same)
-        {
-            return $"two targets are both named {same.Key} ({string.Join(", ", same)}): the build tells its targets "
-                + "apart by file name";
-        }
-
+        // Two targets whose outputs share a name are refused once the build has evaluated them (BuildSinglePass): a
+        // project's file name needn't be its assembly's.
         return null;
     }
+
+    /// <summary>Why several targets can't each take a file named after <paramref name="explicitHistory"/> (--history,
+    /// or the config's): two of them share a project name, so <see cref="HistoryPathFor"/> would give both one file.
+    /// Null when they can, or when the history is in its default place, which is unique per project.</summary>
+    internal static string? SharedHistoryProblem(IReadOnlyList<string> targets, string? explicitHistory) =>
+        explicitHistory is not null
+        && targets.GroupBy(t => Path.GetFileNameWithoutExtension(t), PathCanon.Comparer)
+            .FirstOrDefault(g => g.Count() > 1) is { } same
+            ? $"two targets are both named {same.Key}, so they'd share one --history file "
+                + $"({explicitHistory}.{same.Key}.bin); leave --history out, and each keeps its own in the user's cache"
+            : null;
 
     /// <summary>A target's run history file: <paramref name="explicitPath"/> (--history, or the config's) as it is for
     /// a run's only target, and as <c>&lt;file&gt;.&lt;target&gt;.bin</c> for each of several, since every target keeps
@@ -2102,11 +2156,11 @@ public static class Orchestrator
 
     /// <summary>One target of a run as built: its project, the file the tests load, its id base and its mutant count.
     /// </summary>
-    private sealed record BuiltTarget(string Project, string TargetFileName, int Base, int Count);
+    internal sealed record BuiltTarget(string Project, string TargetFileName, int Base, int Count);
 
     /// <summary>Which of <paramref name="targets"/> (in the run's order) a global mutant id belongs to: the last whose base
     /// is below it, since each target's ids follow the one before's (ADR 0002).</summary>
-    private static int TargetIndexOf(IReadOnlyList<BuiltTarget> targets, int mutantId)
+    internal static int TargetIndexOf(IReadOnlyList<BuiltTarget> targets, int mutantId)
     {
         var k = 0;
         while (k + 1 < targets.Count && targets[k + 1].Base < mutantId)
@@ -2203,7 +2257,6 @@ public static class Orchestrator
         }
 
         var catalogs = new List<IReadOnlyList<Mutant>>();
-        InstrumentationRecovery? recovery = null;
         foreach (var t in targets)
         {
             if (t.Finish(compiles[t], testDir, plan.Tf) is not { } catalog)
@@ -2211,8 +2264,9 @@ public static class Orchestrator
                 return null;
             }
             catalogs.Add(catalog);
-            recovery ??= t.Recovery;
         }
+        // What instrumentation kept of what it collected, over every target.
+        var recovery = InstrumentationRecovery.Combine(targets.Select(t => t.Recovery).ToList());
         var upToDate = targets.All(t => t.UpToDate);
         var wrappers = string.Join(" + ", targets.Select(t => BuildTooling.WrapperNameFor(t.Project)).Distinct());
         SetupLog.Fact(SetupFact.Build, upToDate
@@ -2492,7 +2546,7 @@ public static class Orchestrator
     /// </summary>
     static void ForgetFormerTargets(BuildTooling bt, string testsProject, IReadOnlyCollection<string> targets)
     {
-        var keep = targets.Append(testsProject).Select(PathCanon.Full).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var keep = targets.Append(testsProject).Select(PathCanon.Full).ToHashSet(PathCanon.Comparer);
         foreach (var project in ProjectDiscovery.ReferenceClosure([testsProject]).Select(PathCanon.Full))
         {
             var stamp = InstrumentCache.StampPath(

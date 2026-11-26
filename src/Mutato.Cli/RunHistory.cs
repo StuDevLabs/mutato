@@ -161,10 +161,13 @@ internal sealed class RunHistory
         get; init;
     }
 
-    /// <summary>Several targets' histories read as one run's (ADR 0002): every entry, since each target keys its own
-    /// mutants (by path within its own directory, a key two targets share is as rare as a hash collision, and the first
-    /// file keeps it), every recheck and memory record, and the first file's run count, whose rotation decides which
-    /// verdicts are re-checked. One file is itself.</summary>
+    /// <summary>Several targets' histories read as one run's (ADR 0002): every entry, every recheck and memory record,
+    /// and the largest of their run counts, whose rotation decides which verdicts are re-checked. Each file's entries are
+    /// moved onto that count (their <see cref="HistoryEntry.SeenRun"/> shifted up by the difference), so how many runs ago
+    /// each was last seen, which the re-check backstop reads, is what its own file says. Saving reads each file afresh,
+    /// so what is written back counts from that file's own runs. A key two files share (a
+    /// linked file at the same depth in both targets) is the first file's here; a run with several targets leaves such
+    /// mutants out of the history, since neither file's entry is surely its own. One file is itself.</summary>
     public static RunHistory Union(IReadOnlyList<RunHistory> files)
     {
         if (files.Count == 1)
@@ -172,17 +175,19 @@ internal sealed class RunHistory
             return files[0];
         }
 
+        var runs = files.Max(f => f.Runs);
         var union = new RunHistory
         {
-            Runs = files[0].Runs,
+            Runs = runs,
             Rechecks = files.SelectMany(f => f.Rechecks).ToList(),
             Memory = files.SelectMany(f => f.Memory).ToList(),
         };
         foreach (var file in files)
         {
+            var shift = runs - file.Runs;
             foreach (var (key, entry) in file.Entries)
             {
-                union.Entries.TryAdd(key, entry);
+                union.Entries.TryAdd(key, shift == 0 ? entry : entry with { SeenRun = entry.SeenRun + shift });
             }
         }
         return union;

@@ -1,3 +1,4 @@
+using Mutato;
 using Mutato.Cli;
 
 namespace Cli.Tests;
@@ -88,14 +89,85 @@ public class SeveralTargetsTests : IDisposable
             .Contains("--tests-project");
     }
 
+    /// <summary>Two projects named alike can build assemblies named apart, so the name only matters where it names a
+    /// file: an explicit --history, which each target's file is named after. Same-named outputs are refused once the build
+    /// has evaluated them.</summary>
     [Test]
-    public async Task Two_targets_with_one_file_name_are_refused()
+    public async Task Two_targets_with_one_project_name_share_only_an_explicit_history()
     {
         var a = Project("a/Lib/Lib.csproj");
         var b = Project("b/Lib/Lib.csproj");
         var tests = Project("Tests/Tests.csproj", "../a/Lib/Lib.csproj", "../b/Lib/Lib.csproj");
 
-        await Assert.That(Orchestrator.SeveralTargetsProblem([a, b], null, tests, null)).Contains("both named Lib");
+        await Assert.That(Orchestrator.SeveralTargetsProblem([a, b], null, tests, null)).IsNull();
+        await Assert.That(Orchestrator.SharedHistoryProblem([a, b], Path.Combine(_root, "h"))).Contains(
+            "both named Lib");
+        await Assert.That(Orchestrator.SharedHistoryProblem([a, b], null)).IsNull();
+    }
+
+    [Test]
+    public async Task A_joined_history_keeps_how_long_ago_each_files_entries_were_seen()
+    {
+        var first = new RunHistory { Runs = 3 };
+        first.Entries[1] = new HistoryEntry(HistoryVerdict.Survived, SeenRun: 2);
+        var later = new RunHistory { Runs = 50 };
+        later.Entries[2] = new HistoryEntry(HistoryVerdict.Survived, SeenRun: 49);
+        later.Entries[3] = new HistoryEntry(HistoryVerdict.Survived, SeenRun: 5);
+
+        var union = RunHistory.Union([first, later]);
+
+        // Each entry as many runs ago as its own file says: 1, 1 and 45. The last is past the two-rotation backstop, so
+        // it is re-checked whatever its slice, as a run of its target alone would.
+        await Assert.That(union.Runs).IsEqualTo(50u);
+        await Assert.That(union.Runs - union.Entries[1].SeenRun).IsEqualTo(1u);
+        await Assert.That(union.Runs - union.Entries[2].SeenRun).IsEqualTo(1u);
+        await Assert.That(union.Runs - union.Entries[3].SeenRun).IsEqualTo(45u);
+        await Assert.That(union.RecheckTurn(1, union.Entries[3])).IsTrue();
+    }
+
+    [Test]
+    public async Task Recovery_over_several_targets_is_kept_of_all_collected()
+    {
+        var a = new InstrumentationRecovery("ok", "", 100, 90, []);
+        var b = new InstrumentationRecovery("ok", "", 100, 10, []);
+
+        var both = InstrumentationRecovery.Combine([a, null, b])!;
+
+        await Assert.That((both.Collected, both.Kept)).IsEqualTo((200, 100));
+        await Assert.That(InstrumentationRecovery.Combine([null, a])).IsSameReferenceAs(a);
+        await Assert.That(InstrumentationRecovery.Combine([null])).IsNull();
+    }
+
+    /// <summary>A linked file at the same depth in two targets gives their mutants one history key, and the entry under
+    /// it can't say whose verdict it is: those mutants take no part in the history of a run with both.</summary>
+    [Test]
+    public async Task A_key_two_targets_share_is_left_out_of_the_history()
+    {
+        var shared = Write("shared/Shared.cs", "class S { int F() => 1 + 2; }\n");
+        var own = Write("A/Own.cs", "class O { int G() => 3 - 4; }\n");
+
+        Mutant At(int id, string file) => new()
+        {
+            Id = id,
+            DeclaringType = "S",
+            MethodName = "F",
+            Operator = "Arithmetic",
+            Symbol = "+ -> -",
+            Replacement = "-",
+            Source = new SourceInfo(file, 1, 1, 1, 10, File.ReadAllText(file)),
+        };
+
+        var catalog = new[] { At(1, shared), At(2, own), At(3, shared) };
+        var targets = new List<Orchestrator.BuiltTarget>
+        {
+            new(Path.Combine(_root, "A", "A.csproj"), "A.dll", 0, 2),
+            new(Path.Combine(_root, "B", "B.csproj"), "B.dll", 2, 1),
+        };
+
+        var keys = Orchestrator.KeysByTarget(catalog, targets);
+
+        await Assert.That(keys.Keys.Order().ToList()).IsEquivalentTo(new List<int> { 2 });
+        await Assert.That(Orchestrator.KeysByTarget(catalog.Take(2).ToList(), targets[..1]).Count).IsEqualTo(2);
     }
 
     [Test]
@@ -117,7 +189,7 @@ public class SeveralTargetsTests : IDisposable
     }
 
     [Test]
-    public async Task Histories_read_as_one_keep_every_entry_and_the_first_files_run_count()
+    public async Task Histories_read_as_one_keep_every_entry_and_the_largest_run_count()
     {
         var a = new RunHistory { Runs = 7 };
         a.Entries[1] = new HistoryEntry(HistoryVerdict.Killed);

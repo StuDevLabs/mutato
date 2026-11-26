@@ -41,6 +41,25 @@ public sealed record InstrumentationRecovery(
 
     public static string PathFor(string catalogPath) => catalogPath + ".recovery";
 
+    /// <summary>Several targets' records as one run's (ADR 0002): their candidates and survivors summed and their files
+    /// together, so the run's figure is kept of all collected. Null when no target has a record; one record is itself.
+    /// </summary>
+    public static InstrumentationRecovery? Combine(IReadOnlyList<InstrumentationRecovery?> records)
+    {
+        var present = records.OfType<InstrumentationRecovery>().ToList();
+        return present.Count switch
+        {
+            0 => null,
+            1 => present[0],
+            _ => present[0] with
+            {
+                Collected = present.Sum(r => r.Collected),
+                Kept = present.Sum(r => r.Kept),
+                Files = [.. present.SelectMany(r => r.Files)],
+            },
+        };
+    }
+
     public static InstrumentationRecovery? Load(string catalogPath)
     {
         var path = PathFor(catalogPath);
