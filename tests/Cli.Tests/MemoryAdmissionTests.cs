@@ -287,18 +287,74 @@ public class MemoryAdmissionTests
     {
         var meter = new ProcessCpuMeter();
         var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 3400 * Mb, null);
-        var started = 0;
-        var gate = ColdAdmission.ForMachine(meter, plan.Lanes, plan, () => started);
+        var lanes = new LaneCount(0, 0);
+        var gate = ColdAdmission.ForMachine(meter, plan.Lanes, plan, () => lanes);
 
         await Assert.That(gate.UnstartedLanes).IsEqualTo(2);
-        started = 1;
+        lanes = new(1, 0);
         await Assert.That(gate.UnstartedLanes).IsEqualTo(1);
         // A lane the sweep grew past the plan reserves nothing more.
-        started = 3;
+        lanes = new(3, 0);
         await Assert.That(gate.UnstartedLanes).IsEqualTo(0);
-        started = 0;
+        lanes = new(0, 0);
         gate.WarmFinished();
         await Assert.That(gate.UnstartedLanes).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments(0, 0, 2)]
+    [Arguments(2, 1, 1)]
+    [Arguments(3, 1, 1)] // grown to three, one recycled: that lane keeps its room
+    [Arguments(3, 2, 2)]
+    [Arguments(2, 2, 2)]
+    public async Task A_lane_between_workers_keeps_its_room_however_many_the_sweep_grew_to(int started, int between,
+        int unstarted)
+    {
+        // Two lanes planned. The count was the planned lanes less those with a worker, so with three started and one
+        // recycled it read 2 - 2 = 0 and the recycled lane went unreserved.
+        var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 3400 * Mb, null);
+        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan, () => new(started, between));
+
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(unstarted);
+    }
+
+    [Test]
+    public async Task Between_the_sweep_and_the_audit_every_planned_lane_keeps_its_room()
+    {
+        // The orchestrator hands the gate no sweep between the scoring sweep's end and the audit's start, then the
+        // audit's, whose lanes have started nothing yet.
+        var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 3400 * Mb, null);
+        LaneCount? lanes = new LaneCount(2, 0);
+        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan,
+            () => lanes ?? new LaneCount(0, 0));
+
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(0);
+        lanes = null;
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(2);
+        lanes = new LaneCount(0, 0);
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(2);
+        lanes = new LaneCount(2, 0);
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task An_admitted_cold_run_counts_before_its_process_is_tracked()
+    {
+        // One 6000 MB lane and 6000 MB cold runs under a 14 GB limit. The first run is admitted and hasn't started its
+        // process. Read from the tracked processes alone, the second would project at one cold run and go, and the two
+        // with the lane would need about 18 GB.
+        var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 6000 * Mb, null);
+        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan, () => new(plan.Lanes, 0));
+
+        await gate.AdmitAsync(CancellationToken.None);
+        var second = gate.AdmitAsync(CancellationToken.None);
+        await Task.WhenAny(second, Task.Delay(TimeSpan.FromMilliseconds(600)));
+
+        await Assert.That(plan.Lanes).IsEqualTo(1);
+        await Assert.That(second.IsCompleted).IsFalse();
+        gate.Finished();
+        await second.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(gate.Active).IsEqualTo(1);
     }
 
     [Test]
@@ -309,18 +365,18 @@ public class MemoryAdmissionTests
         // the replacement grows.
         var meter = new ProcessCpuMeter();
         var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 3500 * Mb, null);
-        var withWorker = 2;
-        var gate = ColdAdmission.ForMachine(meter, plan.Lanes, plan, () => withWorker);
+        var between = 0;
+        var gate = ColdAdmission.ForMachine(meter, plan.Lanes, plan, () => new(2, between));
         var live = new[] { Lane(3500), ColdRun(3500, 3500) };
 
-        withWorker = 1;
+        between = 1;
         var projected = MemoryProjection.Project(500 * Mb, live, plan.WarmFloor, 3500 * Mb, gate.UnstartedLanes,
             plan.LaneBytes);
 
         await Assert.That(gate.UnstartedLanes).IsEqualTo(1);
         await Assert.That(projected).IsEqualTo(14_500 * Mb);
         await Assert.That(projected).IsGreaterThan(plan.LimitBytes);
-        withWorker = 2;
+        between = 0;
         await Assert.That(gate.UnstartedLanes).IsEqualTo(0);
     }
 

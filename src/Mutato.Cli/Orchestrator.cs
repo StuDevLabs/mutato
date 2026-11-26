@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Mutato;
 
@@ -695,7 +696,11 @@ public static class Orchestrator
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
-        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers, memory, () => sweep.LanesWithWorker);
+        // The sweep whose lanes cold admission makes room for: this one, then the audit's (#609). None between them,
+        // which reserves every planned lane until the audit's start.
+        var laneSweep = new StrongBox<WarmSweep?>(sweep);
+        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers, memory,
+            () => laneSweep.Value?.Lanes ?? new LaneCount(0, 0));
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
             coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit);
         var coldPhase = RunTrace.Phase(run, "cold");
@@ -782,6 +787,7 @@ public static class Orchestrator
         {
             coldQueue.Writer.Complete();
             warmPhase?.Stop();
+            laneSweep.Value = null;
         }
         var tWarm = sw.Elapsed;
         // The class that grew the lanes (#609), now measured; the history keeps it for the next run's sizing.
@@ -809,7 +815,8 @@ public static class Orchestrator
             ledger,
             abort.Token,
             run,
-            memory.LaneCeilingBytes);
+            memory.LaneCeilingBytes,
+            laneSweep);
         var tAudit = sw.Elapsed - tWarm;
 
         coldAdmission.WarmFinished();
@@ -1399,7 +1406,7 @@ public static class Orchestrator
     private static async Task<(IsolationAudit? Audit, WarmRecycles Recycles)> RunIsolationAuditAsync(
         WorkerPool pool, RunUi ui, CoverageData coverage,
         List<Mutant> warmCovered, RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort,
-        Activity? run, long laneCeilingBytes = 0)
+        Activity? run, long laneCeilingBytes = 0, StrongBox<WarmSweep?>? laneSweep = null)
     {
         if (plan.AuditPercent <= 0 || warmCovered.Count == 0 || abort.IsCancellationRequested)
         {
@@ -1430,6 +1437,11 @@ public static class Orchestrator
         auditSweep.TracePhase = phase;
         // Its lanes share the memory with the cold runs still going, as the sweep's did (#609).
         auditSweep.LaneCeilingBytes = laneCeilingBytes;
+        if (laneSweep is not null)
+        {
+            laneSweep.Value = auditSweep;
+        }
+
         await auditSweep.RunAsync(plan.Workers);
         return (IsolationAudit.Compare(sample, ledger, auditLedger), auditSweep.Stats().Recycles);
     }
@@ -2611,7 +2623,7 @@ public static class Orchestrator
         // All zero on a healthy run — which is what the CI guard (#302) asserts.
         public int DriftRecycles, BurstRecycles, TimeoutRequeues;
 
-        // Lanes that have started a worker (#609); with lanesBetweenWorkers, what LanesWithWorker reads.
+        // Lanes that have started a worker (#609); with lanesBetweenWorkers, what Lanes reads.
         private int lanesStarted;
 
         /// <summary>Lane workers replaced for holding more than <see cref="LaneCeilingBytes"/> (#609).</summary>
@@ -3409,9 +3421,9 @@ public static class Orchestrator
         /// their room until it is, since the killed worker has dropped out of its readings.</summary>
         private int lanesBetweenWorkers;
 
-        /// <summary>Lanes that hold a worker now, or held one and have ended: what cold admission stops reserving
-        /// room for.</summary>
-        public int LanesWithWorker => Volatile.Read(ref lanesStarted) - Volatile.Read(ref lanesBetweenWorkers);
+        /// <summary>Lanes that have started a worker, and those of them between a retired worker and its
+        /// replacement: what cold admission reserves room for.</summary>
+        public LaneCount Lanes => new(Volatile.Read(ref lanesStarted), Volatile.Read(ref lanesBetweenWorkers));
 
         /// <summary>One lane's time between a retired worker and its replacement.</summary>
         private sealed class LaneGap(WarmSweep sweep)

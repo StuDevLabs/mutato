@@ -64,7 +64,7 @@ internal sealed class ColdAdmission
     private readonly Func<long> projectedBytes;
     private readonly int memoryFreeRuns;
     private readonly int plannedLanes;
-    private readonly Func<int>? lanesWithWorker;
+    private readonly Func<LaneCount>? lanes;
     private readonly Func<Task> pause;
     // Admissions go through one at a time, so a burst of waiting runs can't all read the same idle
     // sample and start together.
@@ -83,13 +83,13 @@ internal sealed class ColdAdmission
     /// memory.</param>
     /// <param name="plannedLanes">The warm lanes the sweep runs, until <see cref="WarmFinished"/>
     /// (<see cref="UnstartedLanes"/>).</param>
-    /// <param name="lanesWithWorker">How many of them hold a worker.</param>
+    /// <param name="lanes">How many lanes have started a worker, and how many are between workers.</param>
     public ColdAdmission(double budgetCores, Func<double> coresInUse, long budgetBytes, Func<long> projectedBytes,
         int memoryFreeRuns, Func<Task> pause, long limitBytes = long.MaxValue, int plannedLanes = 0,
-        Func<int>? lanesWithWorker = null)
+        Func<LaneCount>? lanes = null)
     {
         this.plannedLanes = plannedLanes;
-        this.lanesWithWorker = lanesWithWorker;
+        this.lanes = lanes;
         this.budgetCores = budgetCores;
         this.coresInUse = coresInUse;
         this.budgetBytes = budgetBytes;
@@ -101,10 +101,10 @@ internal sealed class ColdAdmission
 
     /// <param name="memory">What the coverage pass measured. Without a cold run's size the projection falls back to
     /// the largest process times the count, and the runs up to one per lane go without looking at memory.</param>
-    /// <param name="lanesWithWorker">How many of the sweep's lanes hold a worker, or held one and have ended; a lane
-    /// between a retired worker and its replacement doesn't. Null when none will.</param>
+    /// <param name="laneCount">The lanes of the sweep running now: how many have started a worker, and how many are
+    /// between a retired worker and its replacement. Null when none will.</param>
     public static ColdAdmission ForMachine(ProcessCpuMeter meter, int lanes, MemoryPlan memory,
-        Func<int>? lanesWithWorker = null)
+        Func<LaneCount>? laneCount = null)
     {
         if (memory.ColdBytes <= 0)
         {
@@ -125,19 +125,22 @@ internal sealed class ColdAdmission
             meter.SampleCores,
             memory.BudgetBytes,
             () => meter.ProjectedBytes(memory.WarmFloor, memory.ColdBytes, () => gate!.UnstartedLanes,
-                memory.LaneBytes),
+                memory.LaneBytes, () => gate!.Active),
             lanes,
             () => Task.Delay(DefaultInterval),
             memory.LimitBytes,
             lanes,
-            lanesWithWorker);
+            laneCount);
         return gate;
     }
 
     /// <summary>The sweep's lanes a projection makes room for: those without a worker, because they haven't started
     /// one yet or are between a retired one and its replacement, until the sweep ends. A lane with a worker counts as
-    /// the process it is.</summary>
-    public int UnstartedLanes => warmFinished ? 0 : Math.Max(0, plannedLanes - (lanesWithWorker?.Invoke() ?? 0));
+    /// the process it is, and so does one that has ended. A lane grown past the plan reserves nothing until it
+    /// starts, since growth only adds one that fits, but keeps its room between workers like any other.</summary>
+    public int UnstartedLanes => warmFinished ? 0
+        : lanes?.Invoke() is { } now ? Math.Max(0, plannedLanes - now.Started) + now.BetweenWorkers
+            : plannedLanes;
 
     /// <summary>The warm sweep and any audit are done: no warm budget is left for cold runs to disturb.</summary>
     public void WarmFinished() => warmFinished = true;
@@ -215,6 +218,10 @@ internal sealed class ColdAdmission
         return free && limitBytes == long.MaxValue || projectedBytes() < (free ? limitBytes : budgetBytes);
     }
 }
+
+/// <summary>A sweep's lanes as cold admission reserves for them: how many have started a worker, and how many of
+/// those are between a retired worker and its replacement.</summary>
+internal readonly record struct LaneCount(int Started, int BetweenWorkers);
 
 /// <summary>Where one cold run's admission spent its time: behind other runs waiting their turn, and over
 /// the CPU or memory budget.</summary>
@@ -320,9 +327,14 @@ internal sealed class ProcessCpuMeter
     /// name="laneBytes"/>.
     /// </summary>
     /// <remarks>The lanes are read on both sides of the process readings and the larger taken: a lane that retires
-    /// or starts its replacement while they are read would otherwise drop out of both.</remarks>
-    public long ProjectedBytes(long warmFloor, long coldBytes, Func<int>? unstartedLanes = null, long laneBytes = 0)
+    /// or starts its replacement while they are read would otherwise drop out of both. Likewise each of <paramref
+    /// name="admittedCold"/> without a live tracked process counts at <paramref name="coldBytes"/>: a run is admitted
+    /// before its process starts, and between its bailing pass and the confirmation it holds no process at all.
+    /// </remarks>
+    public long ProjectedBytes(long warmFloor, long coldBytes, Func<int>? unstartedLanes = null, long laneBytes = 0,
+        Func<int>? admittedCold = null)
     {
+        var admittedBefore = admittedCold?.Invoke() ?? 0;
         var lanesBefore = unstartedLanes?.Invoke() ?? 0;
         var readings = new List<(bool Cold, long Current, long Peak)>();
         foreach (var process in seen.Keys)
@@ -336,6 +348,12 @@ internal sealed class ProcessCpuMeter
                     RaiseLargestCold(bytes.Peak);
                 }
             }
+        }
+
+        var untracked = Math.Max(admittedBefore, admittedCold?.Invoke() ?? 0) - readings.Count(r => r.Cold);
+        for (var i = 0; i < untracked; i++)
+        {
+            readings.Add((true, 0, 0));
         }
 
         return MemoryProjection.Project(Environment.WorkingSet, readings, warmFloor,
