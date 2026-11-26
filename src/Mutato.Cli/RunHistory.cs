@@ -179,7 +179,9 @@ internal sealed class RunHistory
         var union = new RunHistory
         {
             Runs = runs,
-            Rechecks = files.SelectMany(f => f.Rechecks).ToList(),
+            // A recheck record's age is counted in its file's runs too.
+            Rechecks = files.SelectMany(f => f.Rechecks.Select(r => r with { SeenRun = r.SeenRun + (runs - f.Runs) }))
+                .ToList(),
             Memory = files.SelectMany(f => f.Memory).ToList(),
         };
         foreach (var file in files)

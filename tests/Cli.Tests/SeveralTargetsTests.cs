@@ -125,6 +125,24 @@ public class SeveralTargetsTests : IDisposable
         await Assert.That(union.RecheckTurn(1, union.Entries[3])).IsTrue();
     }
 
+    /// <summary>A failed second pass marks the build for good, whichever target's history holds it: the targets' files
+    /// read as one take no remembered answer while any of them says the pass failed under this build.</summary>
+    [Test]
+    public async Task A_failed_recheck_in_any_targets_history_blocks_the_remembered_answer()
+    {
+        RecheckRecord Record(bool failed) => new(7, "engine", "host", "setup", CleanStreak: 3, Failed: failed,
+            SeenRun: 4, SeenDay: RunHistory.Today, FirstTouch: []);
+
+        var clean = new RunHistory { Runs = 5, Rechecks = [Record(failed: false)] };
+        var failed = new RunHistory { Runs = 5, Rechecks = [Record(failed: true)] };
+
+        await Assert.That(RecheckMemory.Skippable(clean, 7, "engine", "host", "setup", RunHistory.Today)).IsNotNull();
+        await Assert.That(RecheckMemory.Skippable(RunHistory.Union([clean, failed]), 7, "engine", "host", "setup",
+            RunHistory.Today)).IsNull();
+        await Assert.That(RecheckMemory.Skippable(RunHistory.Union([failed, clean]), 7, "engine", "host", "setup",
+            RunHistory.Today)).IsNull();
+    }
+
     [Test]
     public async Task Recovery_over_several_targets_is_kept_of_all_collected()
     {

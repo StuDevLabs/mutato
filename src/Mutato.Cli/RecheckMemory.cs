@@ -75,11 +75,14 @@ internal static class RecheckMemory
 
     /// <summary>The record a run can take instead of running the pass, or null: same build, engine, host and setup,
     /// never failed, clean <see cref="CleanStreakToSkip"/> times in a row, and run within the last <see cref="RunEvery"/>
-    /// history runs and <see cref="RunHistory.RefreshDays"/> days.</summary>
+    /// history runs and <see cref="RunHistory.RefreshDays"/> days. Histories read as one (several targets, ADR 0002) can
+    /// hold a record of the build from each: a failure in any of them marks the build for good, and otherwise the one
+    /// run most recently decides.</summary>
     public static RecheckRecord? Skippable(RunHistory history, ulong build, string engine, string host, string setup,
         int today) =>
-        history.Rechecks.FirstOrDefault(r => r.SameKey(build, engine, host, setup)) is { } r
-        && !r.Failed
+        history.Rechecks.Where(r => r.SameKey(build, engine, host, setup)).ToList() is { Count: > 0 } same
+        && !same.Exists(r => r.Failed)
+        && same.MaxBy(r => r.SeenRun) is { } r
         && r.CleanStreak >= CleanStreakToSkip
         && (long)history.Runs - r.SeenRun < RunEvery
         && today - r.SeenDay <= RunHistory.RefreshDays

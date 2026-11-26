@@ -250,16 +250,19 @@ public static class Orchestrator
         var testBuild = historyFile is not null && plan.Recheck != RecheckMode.Off
             ? RecheckMemory.BuildFingerprint(testDir)
             : null;
-        // Only the default recheck takes the history's answer: --recheck asks for the pass itself. The file is read
-        // again when the answer would be taken, so a failed pass another run saved since the start still counts.
+        // Only the default recheck takes the history's answer: --recheck asks for the pass itself. The files are read
+        // again when the answer would be taken, every target's as at the start, so a failed pass another run saved since
+        // the start still counts.
         Func<string?, RecheckRecord?>? rememberedRecheck = testBuild is { } builtTests && plan.Reuse
-            && plan.Recheck == RecheckMode.Auto && plan.HistoryPath is { } recheckPath
+            && plan.Recheck == RecheckMode.Auto && plan.HistoryPaths is { } recheckPaths
             ? host =>
             {
                 RecheckRecord? Taken(RunHistory h) => RecheckMemory.Skippable(h, builtTests, RunHistory.EngineVersion,
                     host ?? effHost, historySetup, RunHistory.Today);
 
-                return Taken(historyFile!) is null ? null : Taken(RunHistory.Load(recheckPath, TextWriter.Null));
+                return Taken(historyFile!) is null
+                    ? null
+                    : Taken(RunHistory.Union(recheckPaths.Select(p => RunHistory.Load(p, TextWriter.Null)).ToList()));
             }
         : null;
 
