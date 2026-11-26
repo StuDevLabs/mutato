@@ -213,6 +213,18 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
     public override SyntaxNode? VisitBinaryExpression(BinaryExpressionSyntax node)
     {
+        // A long || chain of constant ranges is a data table (#613, RangeTables.cs). A directive
+        // inside it would leave the collapse unemitted (Schemata), so that chain mutates per term.
+        if (AsRangeTable(node) is { } table && ExprMutable(node) && !HasInnerDirective(node))
+        {
+            return EmitRangeTable(node, table, () => (ExpressionSyntax)MutateBinary(node));
+        }
+
+        return MutateBinary(node);
+    }
+
+    private SyntaxNode MutateBinary(BinaryExpressionSyntax node)
+    {
         var rewritten = (BinaryExpressionSyntax)base.VisitBinaryExpression(node)!;
         if (TypeTestFlip(node, rewritten) is { } typeTest)
         {
@@ -501,6 +513,15 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private SyntaxNode EmitDataTable(ExpressionSyntax node, int count,
         Func<ExpressionSyntax> reduce, Func<ExpressionSyntax> baseVisit)
     {
+        var sym = $"data table ({count} entries) -> (1 entry)";
+        return EmitCollapsed(node, baseVisit, new() { (reduce(), sym, sym) });
+    }
+
+    // The collapse mutants of a table (a collection here, a range chain in RangeTables.cs), around
+    // either the untouched table or, under --data-detail, its Data-tagged per-element mutants.
+    private SyntaxNode EmitCollapsed(ExpressionSyntax node, Func<ExpressionSyntax> baseVisit,
+        List<(ExpressionSyntax mut, string sym, string repl)> collapse)
+    {
         ExpressionSyntax original;
         if (_dataDetail)
         {
@@ -522,8 +543,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             original = node;
         }
 
-        var sym = $"data table ({count} entries) -> (1 entry)";
-        return Schemata(node, original, "DataTable", new() { (reduce(), sym, sym) });
+        return Schemata(node, original, "DataTable", collapse);
     }
 
     // A single static-data-table entry counts as immutable DATA when it is a literal, a

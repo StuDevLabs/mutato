@@ -1,0 +1,4 @@
+mutato: 11091 mutants (11091 source-mapped) in all types — 11031 warm, 60 cold(.cctor), 8 workers
+  score     89.0% covered · nice and tight · 84.9% of all mutants (511 no-cover)
+  mutants   ✓ killed     9416  ████████████████████████ (16 by timeout)
+            ✗ survived   1164  ███

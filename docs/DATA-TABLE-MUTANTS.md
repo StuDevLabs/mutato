@@ -162,6 +162,39 @@ an `IReadOnlyList<int>` local, a `ReadOnlySpan<char>` local, and a static
 `Dictionary<string, Schema>` `{ [k] = new(...) }` lookup table each collapse to one HOM, while a
 bare `var`-typed `string[]` local and a sub-threshold static table keep mutating element-by-element.
 
+## Range tables: a table spelled as a `||` chain (#613)
+
+A lookup table is not always a collection. Markdig's `CharHelper.IsRightToLeft` and
+`IsLeftToRight` are RFC 3454's bidi tables generated as code, one long chain each:
+
+```csharp
+return c >= 0x0005D0 && c <= 0x0005EA ||
+       c >= 0x0005F0 && c <= 0x0005F4 ||
+       … ||
+       c == 0x0005BE || c == 0x0005C0 || …;
+```
+
+With 23 and 293 ranges they made 2,050 per-term mutants, 1,962 of them among Markdig's 3,124
+survivors (63%), every one a flip of one range edge or one `&&`/`||`. They are collapsed like a collection
+table (`RangeTables.cs`): a `||` chain whose every term is a range (`x >= C1 && x <= C2`, any of
+the `>`/`<`/`C <= x` spellings, one lower and one upper bound) or a point (`x == C`), with
+compile-time-constant bounds, all on one plain operand (a name, a member of one, an element at a
+constant index), and more than `DataTableMinElements` ranges, gets two `DataTable` mutants instead
+of its per-term ones:
+
+| Symbol | Replacement | Killed when a test… |
+|---|---|---|
+| `range table (23 ranges, 11 values) -> (1 entry)` | the first term | checks a member past the first entry |
+| `range table (23 ranges, 11 values) -> true` | `true` | checks a non-member |
+
+Two mutants rather than A3's one, because the killed per-term mutants on the corpus went both
+ways: a chain read false for its members (`|| -> &&`) or true for non-members (`&& -> ||`,
+`<= -> >`, `== -> !=`). None was an edge flip: inside the three tables found (11, 23 and 293
+ranges) 0 of 651 `>= -> >`/`<= -> <` mutants were killed, against 32 edge kills in the 14 small
+chains (2-3 ranges: ASCII letter, digit and hex classes) that stay per-term.
+`--data-detail` restores the per-term mutants, tagged `Data`. The threshold and the evidence:
+[`wayfinder/RANGE-TABLES.md`](wayfinder/RANGE-TABLES.md).
+
 ## Helpers that build a static table (static-init-only routing)
 
 The detection above is syntactic: a literal is cold when it sits *inside* a static initializer

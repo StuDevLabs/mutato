@@ -1,0 +1,9 @@
+Catalog A/B, base origin/main 4a42a5c (A) vs the PR edad4a6 (B), instrument + baseline only (spot.sh)
+shouldly: A 2866 mutants, B 2803; file x category cells that differ: 3
+    shouldly/src/Shouldly/DifferenceHighlighting/GraphemeClusterHelper.cs Comparison: 98 -> 54
+    shouldly/src/Shouldly/DifferenceHighlighting/GraphemeClusterHelper.cs DataTable: 0 -> 2
+    shouldly/src/Shouldly/DifferenceHighlighting/GraphemeClusterHelper.cs Logical: 46 -> 25
+    IsRtlChar:233 range table (11 ranges) -> (1 entry)
+    IsRtlChar:233 range table (11 ranges) -> true
+yamldotnet: A 4317 mutants, B 4317; file x category cells that differ: 0
+scriban: A 8109 mutants, B 8109; file x category cells that differ: 0

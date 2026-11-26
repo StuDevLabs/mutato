@@ -1,0 +1,28 @@
+before: 13137 mutants, {'Killed': 9504, 'NoCoverage': 511, 'Survived': 3122}
+after: 11091 mutants, {'Killed': 9416, 'NoCoverage': 511, 'Survived': 1164}
+
+before, inside the two tables: 2052 mutants
+     23  Comparison  Killed     
+   1241  Comparison  Survived   
+     11  Equality    Killed     
+     67  Equality    Survived   
+     54  Logical     Killed     
+    654  Logical     Survived   
+      1  Return      Killed     
+      1  Return      Survived   
+
+after, inside the two tables: 6 mutants
+      1  DataTable   Killed     range table (23 ranges, 11 values) -> (1 entry)
+      1  DataTable   Killed     range table (23 ranges, 11 values) -> true
+      1  DataTable   Survived   range table (293 ranges, 67 values) -> (1 entry)
+      1  DataTable   Survived   range table (293 ranges, 67 values) -> true
+      1  Return      Killed     
+      1  Return      Survived   
+
+outside the tables, Killed: before 9415, after 9413
+outside the tables, Survived: before 1159, after 1161
+outside the tables, NoCoverage: before 511, after 511
+outside the tables, Timeout: before 0, after 0
+files whose counts differ outside the tables: 2
+   src/Markdig/Parsers/InlineProcessor.cs Killed 72 70
+   src/Markdig/Parsers/InlineProcessor.cs Survived 22 24
