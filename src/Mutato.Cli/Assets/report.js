@@ -131,11 +131,13 @@
   function renderTree() {
     const q = filter.toLowerCase();
     let html = `<button class="f sum${sel === null ? " on" : ""}" data-f="-1"><div class="row"><span class="n"><i class="ic sum-ic"></i> Summary</span></div></button>`;
-    let dir = null;
+    let dir = null, tgt = null;
     R.files.forEach((f, fi) => {
       const c = fc[fi];
       if (survOnly && !c.s) return;
-      if (q && !f.path.toLowerCase().includes(q)) return;
+      if (q && !f.path.toLowerCase().includes(q) && !(f.target || "").toLowerCase().includes(q)) return;
+      // A run with several targets (ADR 0002): each target's files under its name.
+      if (f.target && f.target !== tgt) { html += `<div class="tgt">${esc(f.target)}</div>`; tgt = f.target; dir = null; }
       const d = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "";
       if (d !== dir) { if (d) html += `<div class="dir">${esc(d)}</div>`; dir = d; }
       html += `<button class="f${sel === fi ? " on" : ""}" data-f="${fi}">
@@ -162,7 +164,7 @@
       ${hero}
       <table><tr><th>File</th><th></th><th class="r">Score</th><th class="r">Killed</th><th class="r">Survived</th><th class="r">No cover</th><th class="r">Mutants</th></tr>
       ${rows.map(({ f, fi, c }) => `<tr class="click" data-f="${fi}">
-        <td><span class="fp">${esc(f.path)}</span></td>
+        <td><span class="fp">${f.target ? `${esc(f.target)} · ` : ""}${esc(f.path)}</span></td>
         <td>${meter(c, 5)}</td>
         <td class="r">${scoreTxt(c)}</td>
         <td class="r">${c.k}</td><td class="r${c.s ? " s" : ""}">${c.s}</td>
@@ -227,7 +229,7 @@
     const f = R.files[fi], c = fc[fi];
     document.getElementById("main").innerHTML = `
       <div class="filehead">
-        <div class="grow"><h2>${esc(f.path.split("/").pop())}</h2><div class="path">${esc(f.path)}</div></div>
+        <div class="grow"><h2>${esc(f.path.split("/").pop())}</h2><div class="path">${f.target ? `${esc(f.target)} · ` : ""}${esc(f.path)}</div></div>
         <span class="stat">
           <span style="color:var(--${c.score >= 80 ? "killed" : c.score >= 60 ? "nocov" : "survived"})">${scoreTxt(c)}</span>
           <span class="k Killed">${icon()}${c.k}</span>

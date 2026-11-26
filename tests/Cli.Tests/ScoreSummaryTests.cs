@@ -285,6 +285,37 @@ public class ScoreSummaryTests
         await Assert.That(doc.RootElement.GetProperty("files")[0].GetProperty("mutants").GetArrayLength()).IsEqualTo(1);
     }
 
+    /// <summary>A run with several targets (ADR 0002) lists each target's files under it, and a source file compiled
+    /// into both (a linked file) once per target, each with only that target's mutants.</summary>
+    [Test]
+    public async Task The_html_payload_lists_each_targets_files_under_it()
+    {
+        var linked = Path.Combine(dir, "Shared.cs");
+        var own = Path.Combine(dir, "Own.cs");
+        File.WriteAllLines(linked, [.. Enumerable.Range(1, 5).Select(_ => "        return this;")]);
+        File.WriteAllLines(own, [.. Enumerable.Range(1, 5).Select(_ => "        return this;")]);
+        var o = Survivors(Sourced(1, linked, 2), Sourced(2, own, 3), Sourced(3, linked, 2));
+
+        using var doc = Payload(HtmlReport.Render(o, "A.dll + 1", targetOf: m => m.Id < 3 ? "A.dll" : "B.dll"));
+        using var single = Payload(HtmlReport.Render(o, "A.dll"));
+
+        var files = doc.RootElement.GetProperty("files").EnumerateArray()
+            .Select(f => (Target: f.GetProperty("target").GetString(), Path: f.GetProperty("path").GetString(),
+                Ids: string.Join(
+                    ",",
+                    f.GetProperty("mutants").EnumerateArray().Select(m => m.GetProperty("id").ToString()))))
+            .ToList();
+        await Assert.That(files).IsEquivalentTo(new List<(string?, string?, string)>
+        {
+            ("A.dll", "Own.cs", "2"),
+            ("A.dll", "Shared.cs", "1"),
+            ("B.dll", "Shared.cs", "3"),
+        });
+        // A run's only target writes no target at all, so its report reads as it always has.
+        await Assert.That(single.RootElement.GetProperty("files").EnumerateArray()
+            .Any(f => f.TryGetProperty("target", out _))).IsFalse();
+    }
+
     private static JsonDocument Payload(string html)
     {
         const string marker = "window.REPORT=";

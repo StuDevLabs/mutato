@@ -437,7 +437,7 @@ public static class InitCommand
             }
         }
         cfg.Schema = MutationConfig.SchemaUrl;
-        cfg.Project = Portable(project);
+        cfg.Project = Portable(project) is { } portable ? [portable] : null;
         cfg.TestsProject = Portable(testsProject);
         cfg.Tests = Portable(cfg.Tests);
         cfg.Json = Portable(cfg.Json);

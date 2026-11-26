@@ -19,9 +19,10 @@ public sealed class MutationConfig
     /// Besides completion and validation it carries VS Code's <c>allowComments</c> and
     /// <c>allowTrailingCommas</c>, so the JSONC the loader accepts isn't flagged as an error.
     /// The version is the config FORMAT's, not mutato's: a new key goes into v1 in place;
-    /// only a breaking change (a key removed or renamed, a type changed) starts v2 — this
-    /// constant moves to it, and v1 stays published for repos whose committed config still
-    /// links it.</summary>
+    /// only a breaking change (a key removed or renamed, a type narrowed or changed) starts v2 —
+    /// this constant moves to it, and v1 stays published for repos whose committed config still
+    /// links it. A type widened so that every v1 config stays valid (<c>project</c> taking an
+    /// array too, ADR 0002) stays in v1.</summary>
     public const string SchemaUrl = "https://mutato.dev/schema/v1/config.json";
 
     /// <summary>The `$schema` key: for editors only, ignored by the loader.</summary>
@@ -30,7 +31,10 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    public string? Project
+    /// <summary>The targets: one path, or several (ADR 0002). Written back as a plain string when there is one, so a
+    /// config with one target reads as it always has.</summary>
+    [JsonConverter(typeof(StringOrArrayConverter))]
+    public string[]? Project
     {
         get; set;
     }
@@ -305,7 +309,9 @@ public sealed class MutationConfig
         {
             dir = Path.GetDirectoryName(dir) is { Length: > 0 } parent ? parent : dir;
         }
-        cfg.Project = Abs(cfg.Project, dir);
+        cfg.Project = cfg.Project?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is { Length: > 0 } projects
+            ? projects
+            : null;
         cfg.TestsProject = Abs(cfg.TestsProject, dir);
         cfg.Tests = Abs(cfg.Tests, dir);
         cfg.Json = Abs(cfg.Json, dir);
@@ -372,3 +378,46 @@ internal sealed partial class ConfigJsonContext : JsonSerializerContext;
     AllowTrailingCommas = true)]
 [JsonSerializable(typeof(MutationConfig))]
 internal sealed partial class LegacyConfigJsonContext : JsonSerializerContext;
+
+/// <summary>A key that takes one string or an array of them (ADR 0002): read as an array either way, written as a plain
+/// string when it holds one, so every config written before the array existed reads, and writes, as it did.</summary>
+internal sealed class StringOrArrayConverter : JsonConverter<string[]>
+{
+    public override string[] Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            return [reader.GetString()!];
+        }
+
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            throw new JsonException("expected a string or an array of strings");
+        }
+
+        var values = new List<string>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            values.Add(reader.TokenType == JsonTokenType.String
+                ? reader.GetString()!
+                : throw new JsonException("expected a string or an array of strings"));
+        }
+        return [.. values];
+    }
+
+    public override void Write(Utf8JsonWriter writer, string[] value, JsonSerializerOptions options)
+    {
+        if (value.Length == 1)
+        {
+            writer.WriteStringValue(value[0]);
+            return;
+        }
+
+        writer.WriteStartArray();
+        foreach (var v in value)
+        {
+            writer.WriteStringValue(v);
+        }
+        writer.WriteEndArray();
+    }
+}

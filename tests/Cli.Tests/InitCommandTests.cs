@@ -57,7 +57,7 @@ public class InitCommandTests : IDisposable
         await Assert.That(exit).IsEqualTo(0);
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
-        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
+        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
         await Assert.That(cfg.TestsProject).IsEqualTo(Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj"));
 
         var gitignore = await File.ReadAllTextAsync(Path.Combine(_root, ".mutato", ".gitignore"));
@@ -351,7 +351,7 @@ public class InitCommandTests : IDisposable
         await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root)).IsEqualTo(0);
 
         var cfg = MutationConfig.Load(null, _root, out _);
-        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Bar", "Bar.csproj"));
+        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Bar", "Bar.csproj")]);
         await Assert.That(cfg.TestsProject).IsEqualTo(tests);
     }
 
@@ -378,7 +378,7 @@ public class InitCommandTests : IDisposable
         await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root, yes: true)).IsEqualTo(0);
 
         var cfg = MutationConfig.Load(null, _root, out _);
-        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
+        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
         await Assert.That(cfg.TestsProject).IsEqualTo(tests);
     }
 }

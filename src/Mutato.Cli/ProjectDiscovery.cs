@@ -338,7 +338,8 @@ public static class ProjectDiscovery
     // included. Test projects are walked like any other: the callers filter by role.
     internal static HashSet<string> ReferenceClosure(IEnumerable<string> roots)
     {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // As the platform compares paths: on Linux two references that differ in case are two projects.
+        var seen = new HashSet<string>(PathCanon.Comparer);
         var pending = new Stack<string>(roots);
         while (pending.TryPop(out var p))
         {

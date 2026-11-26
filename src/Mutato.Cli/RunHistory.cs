@@ -161,6 +161,45 @@ internal sealed class RunHistory
         get; init;
     }
 
+    /// <summary>Several targets' histories read as one run's (ADR 0002): every entry, every recheck and memory record,
+    /// and the largest of their run counts, whose rotation decides which verdicts are re-checked. Each file's entries are
+    /// moved onto that count (their <see cref="HistoryEntry.SeenRun"/> shifted up by the difference), so how many runs ago
+    /// each was last seen, which the re-check backstop reads, is what its own file says. Saving reads each file afresh,
+    /// so what is written back counts from that file's own runs. A key two files share (a
+    /// linked file at the same depth in both targets) goes by <paramref name="owner"/>: a key one of the run's mutants
+    /// has is read only from that mutant's target's file (the index in <paramref name="files"/>), and from no other,
+    /// even when its own file has no entry; any other key is the first file's. One file is itself.</summary>
+    public static RunHistory Union(IReadOnlyList<RunHistory> files, IReadOnlyDictionary<ulong, int>? owner = null)
+    {
+        if (files.Count == 1)
+        {
+            return files[0];
+        }
+
+        var runs = files.Max(f => f.Runs);
+        var union = new RunHistory
+        {
+            Runs = runs,
+            // A recheck record's age is counted in its file's runs too.
+            Rechecks = files.SelectMany(f => f.Rechecks.Select(r => r with { SeenRun = r.SeenRun + (runs - f.Runs) }))
+                .ToList(),
+            Memory = files.SelectMany(f => f.Memory).ToList(),
+        };
+        for (var k = 0; k < files.Count; k++)
+        {
+            var shift = runs - files[k].Runs;
+            foreach (var (key, entry) in files[k].Entries)
+            {
+                if (owner is not null && owner.TryGetValue(key, out var own) && own != k)
+                {
+                    continue;
+                }
+                union.Entries.TryAdd(key, shift == 0 ? entry : entry with { SeenRun = entry.SeenRun + shift });
+            }
+        }
+        return union;
+    }
+
     /// <summary>Today as <see cref="HistoryEntry.SeenDay"/> counts it: whole days since 1970-01-01, UTC.</summary>
     public static int Today => (int)(DateTime.UtcNow - DateTime.UnixEpoch).TotalDays;
 
@@ -573,7 +612,8 @@ internal sealed class RunHistory
         && src.Setup == setup
         && (route == HistoryRoute.Warm || src.Suite == suite);
 
-    /// <summary>The test project (relative to the target's directory, so every worktree agrees), the target framework
+    /// <summary>The test project (as <see cref="HistoryStore.SuiteId"/> names it: within the checkout, so every worktree
+    /// and every target of a run agrees), the target framework
     /// the tests ran against, the configuration and the test selection (#548), as one string a verdict is reused only
     /// under (#521). A run without a selection spells it as it always did, so its history carries over.</summary>
     public static string SetupOf(string testsProject, string targetFramework, string configuration,

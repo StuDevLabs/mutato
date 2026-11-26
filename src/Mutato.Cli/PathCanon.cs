@@ -2,6 +2,12 @@ namespace Mutato.Cli;
 
 internal static class PathCanon
 {
+    /// <summary>How this platform compares paths: case-insensitively on Windows and macOS, exactly elsewhere, where
+    /// <c>src/Core/Lib.csproj</c> and <c>src/core/lib.csproj</c> are two files.</summary>
+    public static readonly StringComparer Comparer = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+        ? StringComparer.OrdinalIgnoreCase
+        : StringComparer.Ordinal;
+
     // NuGet keys the restore graph by project full path. Hand `dotnet build` an entry
     // project whose path still contains a symlinked directory (macOS: /tmp -> /private/tmp,
     // TMPDIR under /var -> /private/var) and the graph splits identity: the entry project

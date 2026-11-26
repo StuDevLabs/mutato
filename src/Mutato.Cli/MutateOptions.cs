@@ -5,7 +5,8 @@ namespace Mutato.Cli;
 // config file (CLI always wins) and applies defaults.
 public sealed record MutateOptions(
     string? Config,
-    string? Project,
+    /// <summary>The targets (--project, repeatable; ADR 0002); null when none was given.</summary>
+    string[]? Project,
     string? Tests,
     string? TestsProject,
     string? Tf,

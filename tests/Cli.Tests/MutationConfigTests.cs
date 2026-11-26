@@ -74,7 +74,7 @@ public class MutationConfigTests : IDisposable
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
 
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
-        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
+        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
         await Assert.That(cfg.TestsProject).IsEqualTo(Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj"));
         await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
         await Assert.That(cfg.TestClass).IsEqualTo("Foo.Tests.BarTests");
@@ -131,7 +131,7 @@ public class MutationConfigTests : IDisposable
 
         var cfg = MutationConfig.Load(null, _root, out _);
 
-        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
+        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
         await Assert.That(cfg.Html).IsEqualTo(Path.Combine(_root, ".mutato", "reports", "my.html"));
         await Assert.That(cfg.Json).IsEqualTo(Path.Combine(_root, ".mutato", "reports", "my.json"));
     }
@@ -153,7 +153,7 @@ public class MutationConfigTests : IDisposable
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom, diag);
 
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, "mutation-config.json"));
-        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
+        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
         await Assert.That(cfg.Workers).IsEqualTo(2);
         await Assert
             .That(diag.ToString())

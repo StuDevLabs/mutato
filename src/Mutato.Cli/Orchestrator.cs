@@ -109,7 +109,12 @@ public static class Orchestrator
             Console.Error.WriteLine("aborted (Ctrl-C) — nothing was mutated or scored.");
             return 130;
         }
-        var (catalog, tests, targetFileName, recovery, idBases) = build;
+        var (catalog, tests, targetFileName, recovery, idBases, builtTargets) = build;
+        // The run's targets in its order, each with its id base (ADR 0002); a run's only target owns every id.
+        IReadOnlyList<BuiltTarget> targets = builtTargets ?? [
+            new BuiltTarget(plan.Project, targetFileName, 0, catalog.Count)
+        ];
+        var displayName = DisplayName(targets.Select(t => t.TargetFileName).ToList());
         // The run history keys mutants from the whole build: --since below drops mutants by line, and a key's
         // ordinal counts identical mutants in the same member, so a scoped catalog would renumber them.
         var keyCatalog = catalog;
@@ -182,7 +187,7 @@ public static class Orchestrator
         ui.AbortRequested = abort.RequestAbort;
         abort.Token.Register(() => ui.Note("  aborting (Ctrl-C) — finishing in-flight mutants; press again to kill"));
         var scopeLabel = ScopeLabel(plan);
-        ui.CatalogReady(targetFileName, catalog.Count, catalog.Count(m => m.Source is not null),
+        ui.CatalogReady(displayName, catalog.Count, catalog.Count(m => m.Source is not null),
             scopeLabel, warm.Count, cold.Count, plan.Workers);
 
         // Before anything runs, so a run's leftovers can be told from files the user already had.
@@ -219,33 +224,51 @@ public static class Orchestrator
 
         // The run history (#501), read before the baseline: the second unmutated pass can take its answer from it
         // (#549).
-        var historyFile = plan.HistoryPath is { } readPath && !plan.BaselineOnly ? ReadHistory(readPath, ui) : null;
-        var historyKeys = historyFile is not null
-            ? MutantKeys.For(keyCatalog, Path.GetDirectoryName(plan.Project)!)
+        // One file per target (ADR 0002). Each target's mutants are keyed against its own directory, as a run of that
+        // target alone keys them, and a run with several reads the files as one in which each mutant's entry is its own
+        // target's: another target's file can hold the same key (a linked file, from another branch's catalog), and
+        // that entry isn't this mutant's. A key two targets' current mutants share can't say whose verdict it holds,
+        // so those mutants take no part in the history this run.
+        var historyFiles = plan.HistoryPaths is { } readPaths && !plan.BaselineOnly
+            ? readPaths.Select(path => ReadHistory(path, ui)).ToList()
             : null;
-        var historySetup = RunHistory.SetupOf(
-            plan.TestsProject is { } setupProject
-                ? Path.GetRelativePath(
-                    Path.GetDirectoryName(Path.GetFullPath(plan.Project))!,
-                    Path.GetFullPath(setupProject))
-                : Path.GetFileName(tests),
-            RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, targetFileName)),
+        var historyKeys = historyFiles is not null ? KeysByTarget(keyCatalog, targets) : null;
+        var historyFile = historyFiles is not null
+            ? RunHistory.Union(
+                historyFiles,
+                historyKeys!.ToDictionary(kv => kv.Value, kv => TargetIndexOf(targets, kv.Key)))
+            : null;
+        // Each target's setup names the framework its own assembly was built for, as a run of it alone does; the suite,
+        // the configuration and the selection are the run's.
+        var suiteId = plan.TestsProject is { } setupProject
+            ? HistoryStore.SuiteId(setupProject)
+            : Path.GetFileName(tests);
+        var setups = targets.Select(t => RunHistory.SetupOf(
+            suiteId,
+            RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, t.TargetFileName)),
             plan.Bt.Configuration,
-            plan.Selection);
+            plan.Selection)).ToArray();
+        // The suite-wide records (the second unmutated pass, the memory measured) go by the first target's.
+        var historySetup = setups[0];
+
+        string SetupOf(Mutant m) => setups[TargetIndexOf(targets, m.Id)];
         // Before any worker starts, so nothing this run writes beside the tests is in it.
         var testBuild = historyFile is not null && plan.Recheck != RecheckMode.Off
             ? RecheckMemory.BuildFingerprint(testDir)
             : null;
-        // Only the default recheck takes the history's answer: --recheck asks for the pass itself. The file is read
-        // again when the answer would be taken, so a failed pass another run saved since the start still counts.
+        // Only the default recheck takes the history's answer: --recheck asks for the pass itself. The files are read
+        // again when the answer would be taken, every target's as at the start, so a failed pass another run saved since
+        // the start still counts.
         Func<string?, RecheckRecord?>? rememberedRecheck = testBuild is { } builtTests && plan.Reuse
-            && plan.Recheck == RecheckMode.Auto && plan.HistoryPath is { } recheckPath
+            && plan.Recheck == RecheckMode.Auto && plan.HistoryPaths is { } recheckPaths
             ? host =>
             {
                 RecheckRecord? Taken(RunHistory h) => RecheckMemory.Skippable(h, builtTests, RunHistory.EngineVersion,
                     host ?? effHost, historySetup, RunHistory.Today);
 
-                return Taken(historyFile!) is null ? null : Taken(RunHistory.Load(recheckPath, TextWriter.Null));
+                return Taken(historyFile!) is null
+                    ? null
+                    : Taken(RunHistory.Union(recheckPaths.Select(p => RunHistory.Load(p, TextWriter.Null)).ToList()));
             }
         : null;
 
@@ -428,18 +451,27 @@ public static class Orchestrator
         // What decides each covered mutant, for the history to record and for reuse to compare: its route, and its
         // covering tests by name and by their code.
         var historyHost = baseline.WorkerHost ?? effHost;
-        var testCode = history is not null
-            ? FingerprintTestCode(tests, targetFileName, coverage, ui,
-                plan.TestsProject is { } testsProject ? Path.GetDirectoryName(Path.GetFullPath(testsProject)) : null)
+        // One per target: a target's own code is left out of what its tests reach, since its mutants are keyed by their
+        // own member, but every other target's is in, so an edit to one target re-runs the reused verdicts of another
+        // whose tests reach it, as a run of that other target alone would.
+        var testCodes = history is not null
+            ? targets.Select((t, k) => FingerprintTestCode(tests, [t.TargetFileName], coverage, k == 0 ? ui : null,
+                plan.TestsProject is { } testsProject ? Path.GetDirectoryName(Path.GetFullPath(testsProject)) : null))
+                .ToArray()
             : null;
         // Test code that can't be read matches nothing, so nothing is reused.
         var unreadable = Guid.NewGuid().ToString("N");
-        var allCode = testCode?.All ?? unreadable;
 
-        string CodeOf(string name) => testCode?.Of(name) ?? unreadable;
+        string AllCodeOf(int k) => testCodes?[k]?.All ?? unreadable;
 
-        var suiteNames = RunHistory.Fingerprint(coverage.CaseMs.Keys.Concat(coverage.Names.Uids).Distinct()
-            .Select(coverage.Names.NameOf).Append(CoverageMap.Sentinel + "\0" + allCode));
+        string CodeOf(int k, string name) => testCodes?[k]?.Of(name) ?? unreadable;
+
+        var suiteNamesOf = targets.Select((_, k) => RunHistory.Fingerprint(coverage.CaseMs.Keys
+            .Concat(coverage.Names.Uids).Distinct()
+            .Select(coverage.Names.NameOf).Append(CoverageMap.Sentinel + "\0" + AllCodeOf(k)))).ToArray();
+        var suiteNames = suiteNamesOf[0];
+
+        uint SuiteOf(Mutant m) => suiteNamesOf[TargetIndexOf(targets, m.Id)];
 
         // 2b. First-touch-only reroute (#170). Diff the two unmutated coverage passes: a mutant
         // covered in pass 1 and absent in pass 2 lives in code that executes ONCE per process —
@@ -459,13 +491,13 @@ public static class Orchestrator
             rememberedFirstTouch = historyKeys.Where(kv => keyed.Contains(kv.Value)).Select(kv => kv.Key).ToHashSet();
         }
         // The mutants an earlier run's pass found first-touch only, under the same member and suite (#611).
-        uint FirstTouchKeyOf(Mutant m) => RunHistory.FirstTouchKey(suiteNames, m.MemberHash);
+        uint FirstTouchKeyOf(Mutant m) => RunHistory.FirstTouchKey(SuiteOf(m), m.MemberHash);
 
         var markedFirstTouch = history is null
             ? new HashSet<int>()
             : catalog.Where(m => history.Keys.TryGetValue(m.Id, out var key)
                     && history.File.Entries.TryGetValue(key, out var e)
-                    && RunHistory.MarkedFirstTouch(e, FirstTouchKeyOf(m), historyHost, historySetup))
+                    && RunHistory.MarkedFirstTouch(e, FirstTouchKeyOf(m), historyHost, SetupOf(m)))
                 .Select(m => m.Id).ToHashSet();
         var firstTouch = new FirstTouchScan(
             recheckView,
@@ -526,16 +558,20 @@ public static class Orchestrator
         string[] coldCovering = [CoverageMap.Sentinel + "\0cold"];
 
         // Either way, the mutant's own member is part of what decided it (RunHistory.Covering).
-        uint CoveringOf(Mutant m) => RunHistory.Covering(routeOf.GetValueOrDefault(m.Id) == HistoryRoute.Cold
-            ? coldCovering
-            : (coverage.Map.GetValueOrDefault(m.Id) ?? [])
-                .Select(u => u == CoverageMap.Sentinel
-                    ? u + "\0" + allCode
-                    : coverage.Names.NameOf(u) + "\0" + CodeOf(coverage.Names.NameOf(u))), m.MemberHash);
+        uint CoveringOf(Mutant m)
+        {
+            var k = TargetIndexOf(targets, m.Id);
+            return RunHistory.Covering(routeOf.GetValueOrDefault(m.Id) == HistoryRoute.Cold
+                ? coldCovering
+                : (coverage.Map.GetValueOrDefault(m.Id) ?? [])
+                    .Select(u => u == CoverageMap.Sentinel
+                        ? u + "\0" + AllCodeOf(k)
+                        : coverage.Names.NameOf(u) + "\0" + CodeOf(k, coverage.Names.NameOf(u))), m.MemberHash);
+        }
 
         var reuse = history is not null && plan.Reuse
-            ? ReuseFromHistory(history, warmCovered, cold, routeOf, CoveringOf, historyHost, suiteNames, plan.TimeoutSec,
-                historySetup, ledger, ui)
+            ? ReuseFromHistory(history, warmCovered, cold, routeOf, CoveringOf, historyHost, SuiteOf, plan.TimeoutSec,
+                SetupOf, ledger, ui)
             : null;
         if (reuse is { Reused.Count: > 0 })
         {
@@ -550,7 +586,7 @@ public static class Orchestrator
         var killsSeenBefore = history is not null && plan.Reuse
             ? warmCovered.Where(m => history.Keys.TryGetValue(m.Id, out var key)
                     && history.File.Entries.TryGetValue(key, out var e) && !history.File.RecheckTurn(key, e)
-                    && history.File.CanTrustKill(e, CoveringOf(m), routeOf[m.Id], historyHost, suiteNames, historySetup))
+                    && history.File.CanTrustKill(e, CoveringOf(m), routeOf[m.Id], historyHost, SuiteOf(m), SetupOf(m)))
                 .Select(m => m.Id).ToHashSet()
             : [];
         var trustedKills = killsSeenBefore.Where(readTwice.Contains).ToHashSet();
@@ -559,7 +595,7 @@ public static class Orchestrator
         var survivedLastRun = history is not null
             ? warmCovered.Where(m => !readTwice.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
                     && history.File.Entries.TryGetValue(key, out var e)
-                    && RunHistory.SurvivedLastRun(e, CoveringOf(m), routeOf[m.Id], historyHost, historySetup))
+                    && RunHistory.SurvivedLastRun(e, CoveringOf(m), routeOf[m.Id], historyHost, SetupOf(m)))
                 .Select(m => m.Id).ToHashSet()
             : [];
 
@@ -571,8 +607,8 @@ public static class Orchestrator
         var killedLastRun = history is not null
             ? warmCovered.Where(m => !warmFirstRouted.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
                     && history.File.Entries.TryGetValue(key, out var e)
-                    && RunHistory.KilledLastRun(e, CoveringOf(m), routeOf[m.Id], ColdCoveringOf(m), suiteNames,
-                        historyHost, historySetup,
+                    && RunHistory.KilledLastRun(e, CoveringOf(m), routeOf[m.Id], ColdCoveringOf(m), SuiteOf(m),
+                        historyHost, SetupOf(m),
                         firstTouch.AllFirstTouch.Contains(m.Id) || markedFirstTouch.Contains(m.Id)
                             ? FirstTouchKeyOf(m)
                             : null))
@@ -980,26 +1016,81 @@ public static class Orchestrator
 
         var exitCode = Report(ui, outcome, new ReportContext(
             plan, coverage.Map, stats, warmCovered, cold.Count + sweep.ColdConfirmations + sweep.KillRechecksToCold,
-            targetFileName,
+            displayName,
             new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
             Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome,
             Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles, WarmFirst: warmFirst,
             OffFlow: offFlow, Reuse: reuseSummary, Linked: linked,
-            RecheckSkippedS: baseline.RecheckSkipped && !firstTouch.Ran ? baseline.SuiteWallMs / 1000 : 0));
+            RecheckSkippedS: baseline.RecheckSkipped && !firstTouch.Ran ? baseline.SuiteWallMs / 1000 : 0,
+            TargetOf: targets.Count > 1 ? m => targets[TargetIndexOf(targets, m.Id)].TargetFileName : null));
+        if (targets.Count > 1)
+        {
+            ReportTargets(ui, targets, outcome);
+        }
         if (history is not null)
         {
-            SaveHistory(ui, history, observedVerdicts!, historySource!,
-                ObserveRecheck(testBuild, firstTouch, recheckUnanswered, history.Keys, historyHost, historySetup),
-                FirstTouchKeyOf,
-                // A reused verdict isn't observed, but a first-touch mark this run found for it is kept all the same.
-                catalog.Where(m => reuse?.Reused.Contains(m.Id) == true && history.Keys.ContainsKey(m.Id))
-                    .Select(m => (Key: history.Keys[m.Id], Mark: FirstTouchMarkOf(m)))
-                    .Where(x => x.Mark is not null)
-                    .ToDictionary(x => x.Key, x => x.Mark!.Value),
-                MemoryRecord.Observe(historySetup, sweep.Memory, memoryRemembered, baseline.FirstPassPeakBytes,
-                    pool.Cpu.LargestColdBytes, RunHistory.Today));
+            var recheckObserved = ObserveRecheck(testBuild, firstTouch, recheckUnanswered, history.Keys, historyHost,
+                historySetup);
+            var memoryObserved = MemoryRecord.Observe(historySetup, sweep.Memory, memoryRemembered,
+                baseline.FirstPassPeakBytes, pool.Cpu.LargestColdBytes, RunHistory.Today);
+            // Each target's observations into its own file, in the run's order, which is path order, so two runs never
+            // wait on each other's locks in opposite orders (ADR 0002). What the run learned of its suite (the second
+            // unmutated pass, the memory it measured) goes into every one of them.
+            for (var k = 0; k < targets.Count; k++)
+            {
+                var owned = catalog.Where(m => TargetIndexOf(targets, m.Id) == k).Select(m => m.Id).ToHashSet();
+                SaveHistory(ui, history with { Path = plan.HistoryPaths![k] },
+                    observedVerdicts!.Where(kv => owned.Contains(kv.Value.Mutant.Id))
+                        .ToDictionary(kv => kv.Key, kv => kv.Value),
+                    historySource! with { Suite = suiteNamesOf[k], Setup = setups[k] },
+                    recheckObserved,
+                    FirstTouchKeyOf,
+                    // A reused verdict isn't observed, but a first-touch mark this run found for it is kept all the same.
+                    catalog.Where(m => owned.Contains(m.Id) && reuse?.Reused.Contains(m.Id) == true
+                            && history.Keys.ContainsKey(m.Id))
+                        .Select(m => (Key: history.Keys[m.Id], Mark: FirstTouchMarkOf(m)))
+                        .Where(x => x.Mark is not null)
+                        .ToDictionary(x => x.Key, x => x.Mark!.Value),
+                    memoryObserved);
+            }
         }
         return exitCode;
+    }
+
+    /// <summary>Every mutant's history key, each target's keyed against its own directory (ADR 0002), less any key two
+    /// targets share: a linked file at the same depth in both gives its mutants one key, and the entry under it can't
+    /// say which target's verdict it is.</summary>
+    internal static Dictionary<int, ulong> KeysByTarget(
+        IReadOnlyList<Mutant> catalog,
+        IReadOnlyList<BuiltTarget> targets)
+    {
+        var byTarget = targets.Select((t, k) => MutantKeys.For(catalog.Where(m => TargetIndexOf(targets, m.Id) == k),
+            Path.GetDirectoryName(t.Project)!)).ToList();
+        if (byTarget.Count == 1)
+        {
+            return byTarget[0];
+        }
+
+        var shared = byTarget.SelectMany(keys => keys.Values.Distinct()).GroupBy(key => key)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        return byTarget.SelectMany(keys => keys).Where(kv => !shared.Contains(kv.Value))
+            .ToDictionary(kv => kv.Key, kv => kv.Value);
+    }
+
+    /// <summary>A line per target of a run with several (ADR 0002): the run's score covers them all, and these say where
+    /// it comes from.</summary>
+    private static void ReportTargets(RunUi ui, IReadOnlyList<BuiltTarget> targets, RunOutcome outcome)
+    {
+        var width = targets.Max(t => t.TargetFileName.Length);
+        for (var k = 0; k < targets.Count; k++)
+        {
+            var mine = outcome.Catalog.Where(m => TargetIndexOf(targets, m.Id) == k).ToList();
+            var o = RunOutcome.From(mine, outcome.Verdicts);
+            ui.Report($"  target    {targets[k].TargetFileName.PadRight(width)}  {o.Scored} mutants · {o.Killed} killed · "
+                + $"{o.Survived} survived · {o.NoCoverage} no-cover"
+                + (o.Pending > 0 ? $" · {o.Pending} pending" : "")
+                + (o.Killed + o.Survived > 0 ? $" · {o.Score:F1}% covered" : ""));
+        }
     }
 
     /// <summary>How many fresh-worker starts a cold run has to cost before a known killer is tried alone (#501).
@@ -1038,15 +1129,18 @@ public static class Orchestrator
 
     /// <summary>Hashes every covering test's code once (#502), so a reused verdict dies with an edit to a test and not
     /// only with a rename. Null when the test assembly can't be read.</summary>
-    private static TestCodeFingerprint? FingerprintTestCode(string tests, string targetFileName, CoverageData coverage,
-        RunUi ui, string? testsProjectDir)
+    /// <param name="ui">Where to say what the hashing found; null to say nothing (a run with several targets hashes
+    /// once per target and says it once).</param>
+    private static TestCodeFingerprint? FingerprintTestCode(string tests, IReadOnlyList<string> targetFileNames,
+        CoverageData coverage,
+        RunUi? ui, string? testsProjectDir)
     {
         var sw = Stopwatch.StartNew();
         var diag = new StringWriter();
-        var code = TestCodeFingerprint.TryOpen(tests, targetFileName, diag, testsProjectDir);
+        var code = TestCodeFingerprint.TryOpen(tests, targetFileNames, diag, testsProjectDir);
         if (diag.ToString().TrimEnd() is { Length: > 0 } problem)
         {
-            ui.Note(problem);
+            ui?.Note(problem);
         }
         if (code is null)
         {
@@ -1058,7 +1152,7 @@ public static class Orchestrator
         {
             code.Of(name);
         }
-        ui.Note($"  history   : test code hashed in {sw.Elapsed.TotalSeconds:F1}s — {code.ByOwnCode:N0} test(s) by their own code, "
+        ui?.Note($"  history   : test code hashed in {sw.Elapsed.TotalSeconds:F1}s — {code.ByOwnCode:N0} test(s) by their own code, "
             + $"{code.ByAllCode:N0} by all the test code (a name not tied to one method)"
             + (code.Unreadable > 0
                 ? $"; {code.Unreadable:N0} method(s) couldn't be read and are compared by their raw bytes"
@@ -1110,8 +1204,8 @@ public static class Orchestrator
     /// run: those not reusable, and the slice whose <see cref="RunHistory.RecheckTurn"/> it is, which runs as usual and
     /// is compared with the history when the run ends.</summary>
     private static ReuseOutcome ReuseFromHistory(LoadedHistory history, List<Mutant> warmCovered, List<Mutant> cold,
-        IReadOnlyDictionary<int, HistoryRoute> routeOf, Func<Mutant, uint> coveringOf, string host, uint suite,
-        int timeoutSec, string setup, VerdictLedger ledger, RunUi ui)
+        IReadOnlyDictionary<int, HistoryRoute> routeOf, Func<Mutant, uint> coveringOf, string host,
+        Func<Mutant, uint> suiteOf, int timeoutSec, Func<Mutant, string> setupOf, VerdictLedger ledger, RunUi ui)
     {
         var reused = new HashSet<int>();
         var rechecked = new Dictionary<int, HistoryVerdict>();
@@ -1120,7 +1214,7 @@ public static class Orchestrator
         foreach (var m in warmCovered.Concat(cold))
         {
             if (!history.Keys.TryGetValue(m.Id, out var key) || !history.File.Entries.TryGetValue(key, out var e)
-                || !history.File.CanReuse(e, coveringOf(m), routeOf[m.Id], host, suite, timeoutSec, setup))
+                || !history.File.CanReuse(e, coveringOf(m), routeOf[m.Id], host, suiteOf(m), timeoutSec, setupOf(m)))
             {
                 continue;
             }
@@ -1714,10 +1808,18 @@ public static class Orchestrator
     /// <summary>Everything a run needs, resolved once up front: CLI flags merged over
     /// config-file values (CLI always wins), paths canonicalized, defaults applied.
     /// Host is null when unset or "auto" — the worker then auto-detects.</summary>
+    /// <param name="Project">The first of <see cref="Projects"/>: the run's only target, or the one whose directory
+    /// anchors what needs one place (the build's working directory, --since).</param>
+    /// <param name="Projects">The run's targets, sorted by path, so their order and ids don't move between runs
+    /// (ADR 0002).</param>
+    /// <param name="HistoryPaths">Each target's run history file, beside <see cref="Projects"/>; null under
+    /// --no-history.</param>
     private sealed record RunPlan(
         MutationConfig Config,
         BuildTooling Bt,
         string Project,
+        IReadOnlyList<string> Projects,
+        IReadOnlyList<string>? HistoryPaths,
         string? Tests,
         string? TestsProject,
         string? Target,
@@ -1753,7 +1855,7 @@ public static class Orchestrator
         int? ThresholdBreak,
         /// <summary>The score the verdict and the gate read (#575): --threshold-basis, else thresholds.basis.</summary>
         ScoreBasis ThresholdBasis,
-        /// <summary>The run history file (#501), or null under --no-history.</summary>
+        /// <summary>The first target's run history file (#501), or null under --no-history.</summary>
         string? HistoryPath,
         /// <summary>Take survivors from the history when their code and covering tests are unchanged (#502).</summary>
         bool Reuse,
@@ -1812,7 +1914,9 @@ public static class Orchestrator
             return null;
         }
 
-        var project = opts.Project ?? config.Project;
+        // A flag replaces the config's list, as a flag replaces any config value (ADR 0002).
+        var projects = opts.Project ?? config.Project;
+        var project = projects?.FirstOrDefault();
         var tests = opts.Tests ?? config.Tests;
         var testsProject = opts.TestsProject ?? config.TestsProject;
 
@@ -1822,6 +1926,7 @@ public static class Orchestrator
             if (ProjectDiscovery.Discover(cwd, Console.Error) is { } pair)
             {
                 project = pair.Project;
+                projects = [project];
                 testsProject = pair.TestsProject;
                 SetupLog.Fact(SetupFact.Discovered,
                     $"  discovered: {Path.GetRelativePath(cwd, project)}  " +
@@ -1835,6 +1940,7 @@ public static class Orchestrator
             && ProjectDiscovery.TargetForTests(Path.GetFullPath(testsProject)) is { } derived)
         {
             project = derived;
+            projects = [project];
             SetupLog.Fact(SetupFact.Discovered,
                 $"  target: {Path.GetRelativePath(cwd, project)} (from {Path.GetFileName(testsProject)})",
                 $"target found from {Path.GetFileName(testsProject)}");
@@ -1848,11 +1954,25 @@ public static class Orchestrator
             return null;
         }
 
-        // Canonical (symlink-resolved) paths only from here down — see PathCanon.Full.
-        project = PathCanon.Full(project);
-        if (!File.Exists(project))
+        // Canonical (symlink-resolved) paths only from here down — see PathCanon.Full. Sorted by path, so a target's
+        // place in the run, and with it its id base, doesn't move between runs of the same set (ADR 0002).
+        var targets = projects!
+            .Select(PathCanon.Full)
+            .Distinct(PathCanon.Comparer)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        foreach (var t in targets.Where(t => !File.Exists(t)))
         {
-            SetupLog.Refuse($"project not found: {project}");
+            SetupLog.Refuse($"project not found: {t}");
+            return null;
+        }
+        project = targets[0];
+        // Before BuildTooling, which writes into the first target's obj/mutato: nothing is touched for a run refused here.
+        if (targets.Count > 1 && (SeveralTargetsProblem(targets, tests,
+                    testsProject is null ? null : PathCanon.Full(testsProject), opts.Target)
+                ?? SharedHistoryProblem(targets, opts.NoHistory ? null : opts.History ?? config.History)) is { } problem)
+        {
+            SetupLog.Refuse(problem);
             return null;
         }
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
@@ -1923,6 +2043,9 @@ public static class Orchestrator
             Config: config,
             Bt: bt,
             Project: project,
+            Projects: targets,
+            HistoryPaths: opts.NoHistory ? null : targets.Select(t => HistoryPathFor(t, targets.Count,
+                opts.History is { } h ? Path.GetFullPath(h) : config.History)).ToList(),
             Tests: tests,
             TestsProject: testsProject,
             Target: opts.Target,
@@ -1962,8 +2085,7 @@ public static class Orchestrator
             ThresholdBasis: thresholdBasis,
             // In the user's cache by default, shared by every worktree of the clone (HistoryStore).
             HistoryPath: opts.NoHistory ? null
-                : opts.History is { } h ? Path.GetFullPath(h)
-                    : config.History ?? HistoryStore.DefaultPath(project),
+                : HistoryPathFor(project, targets.Count, opts.History is { } h ? Path.GetFullPath(h) : config.History),
             Reuse: !opts.NoReuse && (config.Reuse ?? true),
             AwaitGuard: !opts.NoAwaitGuard && (config.AwaitGuard ?? true));
 
@@ -1971,19 +2093,91 @@ public static class Orchestrator
         // builds — the alternative is a run that reports success while the flag silently
         // did nothing (docs/REALWORLD-FANTOMAS.md: --files printed 883 mutants in a file
         // fsc-mutato never read the key for).
-        foreach (var flag in plan.Request(onlyAssembly: "").UnhonouredBy(InstrumentationRequest.FrontEndFor(project)))
+        foreach (var target in targets.DistinctBy(InstrumentationRequest.FrontEndFor))
         {
-            SetupLog.Line(
-                $"  ! {flag} is not implemented by {BuildTooling.WrapperNameFor(project)} — the flag will have no effect on this run");
+            foreach (var flag in plan.Request(onlyAssembly: "").UnhonouredBy(
+                InstrumentationRequest.FrontEndFor(target)))
+            {
+                SetupLog.Line(
+                    $"  ! {flag} is not implemented by {BuildTooling.WrapperNameFor(target)} — the flag will have no effect on "
+                    + (targets.Count > 1 ? $"{Path.GetFileName(target)}" : "this run"));
+            }
         }
 
         return plan;
     }
 
+    /// <summary>
+    /// Why a run can't take these several targets, before anything builds (ADR 0002); null when it can. They need one
+    /// suite to build them all, through the wrapper (the two-step path stays single-target), and that suite must reach
+    /// each of them: a target it doesn't reach would never be loaded, so every mutant in it would score no coverage.
+    /// Two targets with the same file name would answer to one entry in the build's target list.
+    /// </summary>
+    internal static string? SeveralTargetsProblem(IReadOnlyList<string> targets, string? tests, string? testsProject,
+        string? target)
+    {
+        if (testsProject is null || tests is not null || target is not null)
+        {
+            return "several targets are built in one pass through --tests-project; --tests and --target take one target";
+        }
+
+        var reached = ProjectDiscovery
+            .ReferenceClosure([testsProject])
+            .Select(PathCanon.Full)
+            .ToHashSet(PathCanon.Comparer);
+        if (targets.Where(t => !reached.Contains(t)).ToList() is { Count: > 0 } unreached)
+        {
+            return $"{Path.GetFileName(testsProject)} doesn't reference "
+                + string.Join(", ", unreached.Select(Path.GetFileName))
+                + ", directly or through another project: its tests can't load a target it doesn't reach";
+        }
+
+        // Two targets whose outputs share a name are refused once the build has evaluated them (BuildSinglePass): a
+        // project's file name needn't be its assembly's.
+        return null;
+    }
+
+    /// <summary>Why several targets can't each take a file named after <paramref name="explicitHistory"/> (--history,
+    /// or the config's): two of them share a project name, so <see cref="HistoryPathFor"/> would give both one file.
+    /// Null when they can, or when the history is in its default place, which is unique per project.</summary>
+    internal static string? SharedHistoryProblem(IReadOnlyList<string> targets, string? explicitHistory) =>
+        explicitHistory is not null
+        && targets.GroupBy(t => Path.GetFileNameWithoutExtension(t), PathCanon.Comparer)
+            .FirstOrDefault(g => g.Count() > 1) is { } same
+            ? $"two targets are both named {same.Key}, so they'd share one --history file "
+                + $"({explicitHistory}.{same.Key}.bin); leave --history out, and each keeps its own in the user's cache"
+            : null;
+
+    /// <summary>A target's run history file: <paramref name="explicitPath"/> (--history, or the config's) as it is for
+    /// a run's only target, and as <c>&lt;file&gt;.&lt;target&gt;.bin</c> for each of several, since every target keeps
+    /// its own (ADR 0002); otherwise the default in the user's cache, shared by every worktree of the clone.</summary>
+    internal static string HistoryPathFor(string project, int targetCount, string? explicitPath) =>
+        explicitPath is null ? HistoryStore.DefaultPath(project)
+            : targetCount == 1 ? explicitPath
+                : $"{explicitPath}.{Path.GetFileNameWithoutExtension(project)}.bin";
+
     /// <param name="IdBases">The id base of the instrumented target the tests load, by its assembly name (ADR 0002);
     /// null when that assembly couldn't be read.</param>
+    /// <param name="Targets">Each target with its id base and how many mutants it has, in the run's order (ADR 0002):
+    /// target <c>k</c>'s mutants are the <c>Count</c> ids after its <c>Base</c>.</param>
     private sealed record BuildOutput(IReadOnlyList<Mutant> Catalog, string Tests, string TargetFileName,
-        InstrumentationRecovery? Recovery = null, IdBases? IdBases = null);
+        InstrumentationRecovery? Recovery = null, IdBases? IdBases = null, IReadOnlyList<BuiltTarget>? Targets = null);
+
+    /// <summary>One target of a run as built: its project, the file the tests load, its id base and its mutant count.
+    /// </summary>
+    internal sealed record BuiltTarget(string Project, string TargetFileName, int Base, int Count);
+
+    /// <summary>Which of <paramref name="targets"/> (in the run's order) a global mutant id belongs to: the last whose base
+    /// is below it, since each target's ids follow the one before's (ADR 0002).</summary>
+    internal static int TargetIndexOf(IReadOnlyList<BuiltTarget> targets, int mutantId)
+    {
+        var k = 0;
+        while (k + 1 < targets.Count && targets[k + 1].Base < mutantId)
+        {
+            k++;
+        }
+        return k;
+    }
 
     static IdBases? BasesFor(string loadedTarget) =>
         IdBases.AssemblyNameOf(loadedTarget) is { } name ? IdBases.Single(name) : null;
@@ -2007,149 +2201,322 @@ public static class Orchestrator
     // incremental; dependents skip when the deterministic ref assembly is unchanged).
     private static BuildOutput? BuildSinglePass(RunPlan plan)
     {
-        var (bt, project, testsProject) = (plan.Bt, plan.Project, plan.TestsProject!);
-        var (testsTfms, targetTfms) = (bt.DetectTfms(testsProject), bt.DetectTfms(project));
-        SayNewerThanHost(plan, testsTfms, targetTfms);
+        var (bt, testsProject) = (plan.Bt, plan.TestsProject!);
+        var testsTfms = bt.DetectTfms(testsProject);
         var testsTf = TfmPolicy.Pick(testsTfms, null);
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath"); // resolvable pre-build
-        var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
-        var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned, testsTf);
-        var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory",
-            "TargetFrameworkMoniker");
-        var targetFileName = props[0];
-        if (targetFileName.Length == 0)
+        var targets = new List<SinglePassTarget>();
+        foreach (var project in plan.Projects)
         {
-            SetupLog.Refuse($"could not resolve TargetFileName for {project} ({tf})");
+            if (SinglePassTarget.Prepare(plan, project, testsProject, testsTfms, testsTf, tests) is not { } target)
+            {
+                return null;
+            }
+            targets.Add(target);
+        }
+        if (targets.GroupBy(t => t.TargetFileName, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1)
+            is { } same)
+        {
+            SetupLog.Refuse($"{string.Join(" and ", same.Select(t => Path.GetFileName(t.Project)))} both build "
+                + $"{same.Key}: the build tells its targets apart by file name");
             return null;
         }
-        // MSBuild path properties can mix separators (e.g. "obj\Debug/net10.0/") — normalize.
-        var objDll = Path.Combine(props[2], props[1].Replace('\\', Path.DirectorySeparatorChar), targetFileName);
-        // Stamp matches (engine + mutation flags unchanged since the persisted catalog was
-        // written) -> leave the target's compile to MSBuild's own up-to-date check: an
-        // unchanged target skips Csc and this run reuses the instrumented obj assembly and
-        // the catalog; a source edit recompiles through the wrapper, which rewrites both.
-        // Stamp differs -> force the target's Csc by deleting its obj assembly, as always.
-        // Instrument only the compile for tf (#605): the tests' graph can compile the target again for another
-        // framework, and that compile would overwrite the catalog. Keyed on the moniker each compile carries.
-        var request = plan.Request(targetFileName, props[3]);
-        var cache = bt.CreateCache(project, tf, request, objDll);
-        if (!cache.CanReuse)
+        // Only now, once the run is known to go ahead: a refused run leaves every cache and obj assembly as it was.
+        foreach (var t in targets)
         {
-            cache.Invalidate();
-            // Force the target's Csc this run, in every TFM: the tests' build compiles the target TFM they reference,
-            // which needn't be the one --tf names (#522: after --tf net10.0 runs, --tf net8.0 deleted a net8.0
-            // assembly that never existed, net10.0 stayed up to date, and no catalog was written).
-            var forced = ForceTargetCompile(objDll, tf, targetTfms);
-            if (forced == 0 && UpToDateSkipPlausible(objDll, tf))
+            t.ForceIfStale();
+        }
+        ForgetFormerTargets(bt, testsProject, plan.Projects);
+
+        var display = DisplayName(targets.Select(t => t.TargetFileName).ToList());
+        SetupLog.BuildStarting(
+            $"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented "
+            + string.Join(", ", targets.Select(t => $"{t.TargetFileName} ({t.Tf})"))
+            + $" via {string.Join(" + ", targets.Select(t => BuildTooling.WrapperNameFor(t.Project)).Distinct())} …",
+            Identity(plan, display, targets[0].Tf, Path.GetFileName(testsProject), testsTf));
+        var tsw = Stopwatch.StartNew();
+        foreach (var t in targets)
+        {
+            t.CatalogBefore = File.Exists(t.CatalogPath) ? File.GetLastWriteTimeUtc(t.CatalogPath) : default;
+            TargetCompiles.Reset(t.CatalogPath);
+        }
+        bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false);
+        // The assembly the tests load is each target's copy in their output directory; its framework decides which
+        // compile the catalog has to come from.
+        var testDir = Path.GetDirectoryName(tests)!;
+        var compiles = targets.ToDictionary(t => t, t => BuildTooling.TakeCompiles(t.CatalogPath));
+        var rebuild = new List<SinglePassTarget>();
+        foreach (var t in targets)
+        {
+            if (TargetCompiles.RebuildFor(compiles[t], RunHistory.TargetFrameworkOf(t.LoadedIn(testDir)),
+                    HasCatalog(t.CatalogPath)) is { } built)
             {
+                // The filter passed through the compile the tests load: an explicit --tf naming a framework they don't
+                // load (#522's shape), or a source edit after such a run, while the reused stamp still names the --tf.
+                // Instrument the build the tests load, and let the mismatch line below name it.
                 SetupLog.Line(
-                    $"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
+                    $"  the tests' build compiles {t.TargetFileName} for {built}, not {t.Tf}: instrumenting that build");
+                t.Request = t.Request with { OnlyTargetFramework = built };
+                ForceTargetCompile(t.ObjDll, t.Tf, t.Tfms);
+                rebuild.Add(t);
+            }
+        }
+        if (rebuild.Count > 0)
+        {
+            bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false);
+            foreach (var t in rebuild)
+            {
+                compiles[t] = BuildTooling.TakeCompiles(t.CatalogPath);
             }
         }
 
-        ForgetFormerTargets(bt, testsProject, [project]);
-
-        SetupLog.BuildStarting(
-            $"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented {targetFileName} ({tf}) via {BuildTooling.WrapperNameFor(project)} …",
-            Identity(plan, targetFileName, tf, Path.GetFileName(testsProject), testsTf));
-        var tsw = Stopwatch.StartNew();
-        var catFile = cache.CatalogPath;
-        var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
-        request = request with { CatalogPath = catFile };
-        TargetCompiles.Reset(catFile);
-        bt.BuildViaWrapper(testsProject, testsTf, TargetList((project, request)).ToEnvironment(), noIncremental: false);
-        // The assembly the tests load is the target's copy in their output directory; its framework decides
-        // which compile the catalog has to come from.
-        var loadedDll = Path.Combine(Path.GetDirectoryName(tests)!, targetFileName);
-        var compiles = BuildTooling.TakeCompiles(catFile);
-        if (TargetCompiles.RebuildFor(compiles, RunHistory.TargetFrameworkOf(loadedDll), HasCatalog(catFile)) is
-            { } built)
+        var catalogs = new List<IReadOnlyList<Mutant>>();
+        foreach (var t in targets)
         {
-            // The filter passed through the compile the tests load: an explicit --tf naming a framework they don't
-            // load (#522's shape), or a source edit after such a run, while the reused stamp still names the --tf.
-            // Instrument the build the tests load, and let the mismatch line below name it.
-            SetupLog.Line(
-                $"  the tests' build compiles {targetFileName} for {built}, not {tf}: instrumenting that build");
-            request = request with { OnlyTargetFramework = built };
-            ForceTargetCompile(objDll, tf, targetTfms);
-            bt.BuildViaWrapper(testsProject, testsTf, TargetList((project, request)).ToEnvironment(),
-                noIncremental: false);
-            compiles = BuildTooling.TakeCompiles(catFile);
+            if (t.Finish(compiles[t], testDir, plan.Tf) is not { } catalog)
+            {
+                return null;
+            }
+            catalogs.Add(catalog);
         }
-        if (compiles.Count == 0 && !RewrittenSince(catFile, catBefore)
-            && ObjAssembliesOfEveryTfm(objDll, tf, targetTfms).Any(cache.CompiledSinceStamp))
-        {
-            // The target compiled, the wrapper recorded nothing and the catalog wasn't rewritten: it passed the compile
-            // through (an unreadable target list), so the assembly is plain and the catalog the stamp vouches for
-            // describes the sources before. A rewritten catalog is an instrumented compile: fsc-mutato keeps no compile
-            // ledger. Every framework's assembly, not only --tf's: the catalog may describe the one the tests load (#522's
-            // fallback).
-            SetupLog.Refuse($"{targetFileName} compiled without being instrumented, so its mutant catalog describes an "
-                + "earlier build; rerun");
-            cache.Invalidate();
-            return null;
-        }
-        if (BuildTooling.SayCompeting(compiles, targetFileName))
-        {
-            // The compiles overwrote the catalog a committed stamp may still vouch for: an unchanged next run would
-            // reuse it without compiling, and with no ledger to catch it.
-            cache.Invalidate();
-            return null;
-        }
-        BuildTooling.ReportSkippedGenerated(catFile, cache.Persisted);
-        var recovery = BuildTooling.ReportRecovery(catFile, cache.Persisted);
-        if (recovery is { Bailed: true } bailed)
-        {
-            // A bail leaves no catalog, which used to be indistinguishable from a compile
-            // MSBuild skipped as up-to-date — the message below, and wrong. The recovery
-            // record is what tells the two apart (#238).
-            BuildTooling.SayBailed(bailed);
-            return null;
-        }
-        if (!HasCatalog(catFile))
-        {
-            SetupLog.Refuse("single-pass build produced no mutant catalog — the target's compile was " +
-                                    "skipped as up-to-date (obj assembly not deletable?); rerun or use --tests <dll>");
-            return null;
-        }
-        // The last word on #605, reused catalogs included: the catalog must describe the build the tests load.
-        if (CatalogFrameworkMismatch(
-                TargetCompiles.CatalogFramework(catFile),
-                RunHistory.TargetFrameworkOf(loadedDll)) is
-            { } mismatch)
-        {
-            SetupLog.Refuse($"the mutant catalog describes {targetFileName} built for {mismatch.Catalog}, but the tests "
-                + $"load it built for {mismatch.Loaded}: its verdicts would land on the wrong mutants. Rerun, or pass "
-                + "--tf for the framework the tests load");
-            cache.Invalidate();
-            return null;
-        }
-        var catalog = BuildTooling.LoadCatalog(catFile);
-        cache.Commit();
-        if (TfMismatch(tf, RunHistory.TargetFrameworkOf(loadedDll)) is { } loaded)
-        {
-            SetupLog.Line($"  ! the tests load {targetFileName} built for {loaded}, not {tf}: that build is what "
-                + "was instrumented and tested; pick the tests' framework, or a test project that targets it, to change it");
-        }
-        var upToDate = cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == catBefore;
+        // What instrumentation kept of what it collected, over every target.
+        var recovery = InstrumentationRecovery.Combine(targets.Select(t => t.Recovery).ToList());
+        var upToDate = targets.All(t => t.UpToDate);
+        var wrappers = string.Join(" + ", targets.Select(t => BuildTooling.WrapperNameFor(t.Project)).Distinct());
         SetupLog.Fact(SetupFact.Build, upToDate
-            ? $"  build up-to-date in {tsw.Elapsed.TotalSeconds:F1}s — reused instrumented {targetFileName} + mutant catalog -> {Path.GetFileName(tests)}"
+            ? $"  build up-to-date in {tsw.Elapsed.TotalSeconds:F1}s — reused instrumented {display} + mutant catalog -> {Path.GetFileName(tests)}"
             : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}",
             upToDate
-                ? $"up to date · reused instrumented {RunCards.Esc(targetFileName)} and its mutant catalog [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]"
-                : $"built + instrumented {RunCards.Esc(targetFileName)} via {BuildTooling.WrapperNameFor(project)} [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]");
+                ? $"up to date · reused instrumented {RunCards.Esc(display)} and its mutant catalog [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]"
+                : $"built + instrumented {RunCards.Esc(display)} via {wrappers} [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]");
         tests = Path.GetFullPath(tests);
         if (!File.Exists(tests))
         {
             SetupLog.Refuse($"tests not found: {tests}");
             return null;
         }
-        return new BuildOutput(catalog, tests, targetFileName, recovery, BasesFor(loadedDll));
+
+        if (targets.Count == 1)
+        {
+            return new BuildOutput(catalogs[0], tests, targets[0].TargetFileName, recovery,
+                BasesFor(targets[0].LoadedIn(testDir)),
+                [new BuiltTarget(targets[0].Project, targets[0].TargetFileName, 0, catalogs[0].Count)]);
+        }
+        return Joined(targets, catalogs, tests, testDir, recovery);
+    }
+
+    /// <summary>Several targets' catalogs as the run's one (ADR 0002): each target's ids moved up by its base, the bases
+    /// packed end to end in the run's order, and the assembly names the runtime looks its base up by. Null, after saying
+    /// why, when two targets' assemblies share a name or one can't be read: their ids couldn't be kept apart.</summary>
+    private static BuildOutput? Joined(List<SinglePassTarget> targets, List<IReadOnlyList<Mutant>> catalogs,
+        string tests, string testDir, InstrumentationRecovery? recovery)
+    {
+        var names = new List<string>();
+        foreach (var t in targets)
+        {
+            if (IdBases.AssemblyNameOf(t.LoadedIn(testDir)) is not { } name)
+            {
+                SetupLog.Refuse(
+                    $"could not read the assembly name of {t.LoadedIn(testDir)}, which its id base is keyed by");
+                return null;
+            }
+            names.Add(name);
+        }
+        if (names.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } same)
+        {
+            SetupLog.Refuse($"two targets build an assembly named {same.Key}: the tests could load only one of them");
+            return null;
+        }
+
+        var bases = IdBases.Assign(
+            names.Select((n, k) => (n, catalogs[k].Count == 0 ? 0 : catalogs[k].Max(m => m.Id))));
+        var joined = new List<Mutant>();
+        var built = new List<BuiltTarget>();
+        for (var k = 0; k < targets.Count; k++)
+        {
+            var idBase = bases.Entries[k].Base;
+            joined.AddRange(idBase == 0 ? catalogs[k] : catalogs[k].Select(m => m.WithId(m.Id + idBase)));
+            built.Add(new BuiltTarget(targets[k].Project, targets[k].TargetFileName, idBase, catalogs[k].Count));
+        }
+        return new BuildOutput(joined, tests, targets[0].TargetFileName, recovery, bases, built);
+    }
+
+    /// <summary>The targets as the run names them: the only one, or the first and how many more.</summary>
+    internal static string DisplayName(IReadOnlyList<string> targetFileNames) =>
+        targetFileNames.Count == 1 ? targetFileNames[0] : $"{targetFileNames[0]} + {targetFileNames.Count - 1}";
+
+    /// <summary>One target of a single-pass build: what its instrument cache and compile need before the build, and the
+    /// checks its catalog must pass after it.</summary>
+    private sealed class SinglePassTarget
+    {
+        public required string Project
+        {
+            get; init;
+        }
+        public required string Tf
+        {
+            get; init;
+        }
+        public required string[] Tfms
+        {
+            get; init;
+        }
+        public required string TargetFileName
+        {
+            get; init;
+        }
+        public required string ObjDll
+        {
+            get; init;
+        }
+        public required InstrumentCache Cache
+        {
+            get; init;
+        }
+        public required InstrumentationRequest Request
+        {
+            get; set;
+        }
+        public DateTime CatalogBefore
+        {
+            get; set;
+        }
+        public InstrumentationRecovery? Recovery
+        {
+            get; private set;
+        }
+        public bool UpToDate
+        {
+            get; private set;
+        }
+
+        public string CatalogPath => Cache.CatalogPath;
+
+        public string LoadedIn(string testDir) => Path.Combine(testDir, TargetFileName);
+
+        // Stamp matches (engine + mutation flags unchanged since the persisted catalog was written) -> leave the
+        // target's compile to MSBuild's own up-to-date check: an unchanged target skips Csc and this run reuses the
+        // instrumented obj assembly and the catalog; a source edit recompiles through the wrapper, which rewrites both.
+        // Stamp differs -> force the target's Csc by deleting its obj assembly, as always. Instrument only the compile
+        // for tf (#605): the tests' graph can compile the target again for another framework, and that compile would
+        // overwrite the catalog. Keyed on the moniker each compile carries.
+        public static SinglePassTarget? Prepare(RunPlan plan, string project, string testsProject, string[] testsTfms,
+            string testsTf, string tests)
+        {
+            var bt = plan.Bt;
+            var targetTfms = bt.DetectTfms(project);
+            SayNewerThanHost(plan, testsTfms, targetTfms);
+            var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
+            var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned, testsTf);
+            var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory",
+                "TargetFrameworkMoniker");
+            var targetFileName = props[0];
+            if (targetFileName.Length == 0)
+            {
+                SetupLog.Refuse($"could not resolve TargetFileName for {project} ({tf})");
+                return null;
+            }
+            // MSBuild path properties can mix separators (e.g. "obj\Debug/net10.0/") — normalize.
+            var objDll = Path.Combine(props[2], props[1].Replace('\\', Path.DirectorySeparatorChar), targetFileName);
+            var request = plan.Request(targetFileName, props[3]);
+            var cache = bt.CreateCache(project, tf, request, objDll);
+            return new SinglePassTarget
+            {
+                Project = project,
+                Tf = tf,
+                Tfms = targetTfms,
+                TargetFileName = targetFileName,
+                ObjDll = objDll,
+                Cache = cache,
+                Request = request with { CatalogPath = cache.CatalogPath },
+            };
+        }
+
+        /// <summary>Before the build, once every target is prepared and none refused: a stale cache is invalidated and the
+        /// target's compile forced, in every TFM, since the tests' build compiles the TFM they reference, which needn't
+        /// be the one --tf names (#522: after --tf net10.0 runs, --tf net8.0 deleted a net8.0 assembly that never
+        /// existed, net10.0 stayed up to date, and no catalog was written).</summary>
+        public void ForceIfStale()
+        {
+            if (Cache.CanReuse)
+            {
+                return;
+            }
+
+            Cache.Invalidate();
+            var forced = ForceTargetCompile(ObjDll, Tf, Tfms);
+            if (forced == 0 && UpToDateSkipPlausible(ObjDll, Tf))
+            {
+                SetupLog.Line(
+                    $"  ! target obj assembly not found ({ObjDll}) — an up-to-date target may skip instrumentation");
+            }
+        }
+
+        /// <summary>The target's catalog once the build is done, or null after saying why it can't be trusted.</summary>
+        public IReadOnlyList<Mutant>? Finish(IReadOnlyList<TargetCompile> compiles, string testDir, string? explicitTf)
+        {
+            var catFile = CatalogPath;
+            if (compiles.Count == 0 && !RewrittenSince(catFile, CatalogBefore)
+                && ObjAssembliesOfEveryTfm(ObjDll, Tf, Tfms).Any(Cache.CompiledSinceStamp))
+            {
+                // The target compiled, the wrapper recorded nothing and the catalog wasn't rewritten: it passed the
+                // compile through (an unreadable target list), so the assembly is plain and the catalog the stamp vouches
+                // for describes the sources before. A rewritten catalog is an instrumented compile: fsc-mutato keeps no
+                // compile ledger. Every framework's assembly, not only --tf's: the catalog may describe the one the tests
+                // load (#522's fallback).
+                SetupLog.Refuse($"{TargetFileName} compiled without being instrumented, so its mutant catalog describes "
+                    + "an earlier build; rerun");
+                Cache.Invalidate();
+                return null;
+            }
+            if (BuildTooling.SayCompeting(compiles, TargetFileName))
+            {
+                // The compiles overwrote the catalog a committed stamp may still vouch for: an unchanged next run would
+                // reuse it without compiling, and with no ledger to catch it.
+                Cache.Invalidate();
+                return null;
+            }
+            BuildTooling.ReportSkippedGenerated(catFile, Cache.Persisted);
+            Recovery = BuildTooling.ReportRecovery(catFile, Cache.Persisted);
+            if (Recovery is { Bailed: true } bailed)
+            {
+                // A bail leaves no catalog, which used to be indistinguishable from a compile
+                // MSBuild skipped as up-to-date — the message below, and wrong. The recovery
+                // record is what tells the two apart (#238).
+                BuildTooling.SayBailed(bailed);
+                return null;
+            }
+            if (!HasCatalog(catFile))
+            {
+                SetupLog.Refuse($"single-pass build produced no mutant catalog for {TargetFileName} — the target's "
+                    + "compile was skipped as up-to-date (obj assembly not deletable?); rerun or use --tests <dll>");
+                return null;
+            }
+            // The last word on #605, reused catalogs included: the catalog must describe the build the tests load.
+            var loaded = RunHistory.TargetFrameworkOf(LoadedIn(testDir));
+            if (CatalogFrameworkMismatch(TargetCompiles.CatalogFramework(catFile), loaded) is { } mismatch)
+            {
+                SetupLog.Refuse($"the mutant catalog describes {TargetFileName} built for {mismatch.Catalog}, but the "
+                    + $"tests load it built for {mismatch.Loaded}: its verdicts would land on the wrong mutants. Rerun, "
+                    + "or pass --tf for the framework the tests load");
+                Cache.Invalidate();
+                return null;
+            }
+            var catalog = BuildTooling.LoadCatalog(catFile);
+            Cache.Commit();
+            if (TfMismatch(Tf, loaded) is { } other)
+            {
+                SetupLog.Line($"  ! the tests load {TargetFileName} built for {other}, not {Tf}: that build is what "
+                    + "was instrumented and tested; pick the tests' framework, or a test project that targets it, to change it");
+            }
+            UpToDate = Cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == CatalogBefore;
+            return catalog;
+        }
     }
 
     /// <summary>The single-pass build's request: the run's targets as a list (ADR 0002), each from its own request, so
     /// every compile looks itself up by its output file name. A single target is a list of one.</summary>
-    static InstrumentationRequest TargetList(params (string Project, InstrumentationRequest Request)[] targets) =>
+    static InstrumentationRequest TargetList(IReadOnlyList<SinglePassTarget> targets) =>
         targets[0].Request with
         {
             CatalogPath = "",
@@ -2199,7 +2566,7 @@ public static class Orchestrator
     /// </summary>
     static void ForgetFormerTargets(BuildTooling bt, string testsProject, IReadOnlyCollection<string> targets)
     {
-        var keep = targets.Append(testsProject).Select(PathCanon.Full).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var keep = targets.Append(testsProject).Select(PathCanon.Full).ToHashSet(PathCanon.Comparer);
         foreach (var project in ProjectDiscovery.ReferenceClosure([testsProject]).Select(PathCanon.Full))
         {
             var stamp = InstrumentCache.StampPath(
@@ -2418,7 +2785,8 @@ public static class Orchestrator
         {
             return null; // bailed to pass-through; BuildTooling already said why
         }
-        return new BuildOutput(instrumented.Catalog, tests, targetFileName, instrumented.Recovery, BasesFor(target));
+        return new BuildOutput(instrumented.Catalog, tests, targetFileName, instrumented.Recovery, BasesFor(target),
+            [new BuiltTarget(plan.Project, targetFileName, 0, instrumented.Catalog.Count)]);
     }
 
     /// <param name="SuiteWallMs">Measured wall time of the first (coverage) pass — one whole suite
@@ -4853,7 +5221,9 @@ public static class Orchestrator
         // The target files the tests compile their own copy of, as one sentence (#572).
         string? Linked = null,
         // The coverage pass's seconds when the default recheck skipped itself for them, else 0 (#614).
-        double RecheckSkippedS = 0);
+        double RecheckSkippedS = 0,
+        // Which target a mutant belongs to, in a run with several (ADR 0002); null for a run's only target.
+        Func<Mutant, string>? TargetOf = null);
 
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
@@ -5083,7 +5453,8 @@ public static class Orchestrator
                 TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery,
                     ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm,
                     ctx.Linked),
-                plan.ThresholdBasis));
+                plan.ThresholdBasis,
+                ctx.TargetOf));
         }
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak, plan.ThresholdBasis);
     }

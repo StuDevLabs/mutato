@@ -23,22 +23,26 @@ public static class HtmlReport
         string title,
         IReadOnlyDictionary<int, string[]>? coveredBy = null,
         IReadOnlyList<string>? trustNotes = null,
-        ScoreBasis basis = ScoreBasis.Covered)
+        ScoreBasis basis = ScoreBasis.Covered,
+        Func<Mutant, string>? targetOf = null)
     {
         // CompileError mutants are engine artifacts (backstop-reverted), not test
         // gaps — same exclusion as the console report and the old HTML.
+        // A run with several targets (ADR 0002) lists each target's files under it: a source file compiled into two
+        // (a linked file) appears under each, with that target's own mutants.
         var reportable = outcome.Catalog
             .Where(m => m.Source is not null && outcome.StatusOf(m) != MutantStatus.CompileError)
-            .GroupBy(m => m.Source!.File)
-            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .GroupBy(m => (Target: targetOf?.Invoke(m), m.Source!.File))
+            .OrderBy(g => g.Key.Target, StringComparer.Ordinal)
+            .ThenBy(g => g.Key.File, StringComparer.Ordinal)
             .ToList();
 
         var sources = new Dictionary<string, string>();
-        foreach (var g in reportable)
+        foreach (var file in reportable.Select(g => g.Key.File).Distinct())
         {
-            if (File.Exists(g.Key))
+            if (File.Exists(file))
             {
-                sources[g.Key] = File.ReadAllText(g.Key).Replace("\r\n", "\n");
+                sources[file] = File.ReadAllText(file).Replace("\r\n", "\n");
             }
         }
 
@@ -81,12 +85,12 @@ public static class HtmlReport
             w.WriteStartArray("files");
             foreach (var g in reportable)
             {
-                if (!sources.TryGetValue(g.Key, out var text))
+                if (!sources.TryGetValue(g.Key.File, out var text))
                 {
                     continue;
                 }
 
-                WriteFile(w, Rel(g.Key, root), text, [.. g], outcome, coveredBy);
+                WriteFile(w, Rel(g.Key.File, root), text, [.. g], outcome, coveredBy, g.Key.Target);
             }
             w.WriteEndArray();
             w.WriteEndObject();
@@ -116,7 +120,7 @@ public static class HtmlReport
 
     private static void WriteFile(
         Utf8JsonWriter w, string relPath, string text, List<Mutant> fileMutants,
-        RunOutcome outcome, IReadOnlyDictionary<int, string[]>? coveredBy)
+        RunOutcome outcome, IReadOnlyDictionary<int, string[]>? coveredBy, string? target = null)
     {
         var lineStarts = LineStarts(text);
         var hl = Classify(text);
@@ -130,6 +134,10 @@ public static class HtmlReport
 
         w.WriteStartObject();
         w.WriteString("path", relPath);
+        if (target is not null)
+        {
+            w.WriteString("target", target);
+        }
         w.WriteStartArray("lines");
         foreach (var line in RenderLines(text, hl, spans))
         {
