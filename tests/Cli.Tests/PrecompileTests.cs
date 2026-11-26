@@ -128,6 +128,40 @@ public class PrecompileTests
     }
 
     [Test]
+    [Arguments("""{ "runtimeOptions": null }""")]
+    [Arguments("""[ "runtimeOptions" ]""")]
+    [Arguments("""{ "runtimeOptions": { "framework": "Microsoft.NETCore.App" } }""")]
+    [Arguments("""{ "runtimeOptions": { "frameworks": [ 1, { "name": 2, "version": "10.0.0" } ] } }""")]
+    [Arguments("""{ "runtimeOptions": { "framework": { "name": "Microsoft.NETCore.App", "version": 10 } } }""")]
+    public async Task A_runtimeconfig_of_another_shape_names_no_framework(string json)
+    {
+        var file = Path.Combine(TempDir(), "odd.runtimeconfig.json");
+        await File.WriteAllTextAsync(file, json);
+        await Assert.That(Precompile.Frameworks(file)).IsEmpty();
+    }
+
+    [Test]
+    [Arguments((ushort)0x8664, Architecture.X64)]
+    [Arguments((ushort)(0xAA64 ^ 0x7B79), Architecture.Arm64)]
+    [Arguments((ushort)(0x8664 ^ 0x4644), Architecture.X64)]
+    [Arguments((ushort)(0xAA64 ^ 0x4644), Architecture.Arm64)]
+    [Arguments((ushort)(0x014C ^ 0x7B79), Architecture.X86)]
+    public async Task A_readytorun_machine_field_names_its_architecture_on_any_os(ushort machine, Architecture arch) =>
+        await Assert.That(Precompile.MachineArchitecture(machine)).IsEqualTo(arch);
+
+    /// <summary>The images are for the runtime the suite loads, read from its CoreLib: here, the one running this
+    /// test. A file that isn't a ReadyToRun image names none.</summary>
+    [Test]
+    public async Task The_target_architecture_is_the_suite_runtimes_own()
+    {
+        var coreLib = typeof(object).Assembly.Location;
+        await Assert.That(Precompile.RuntimeArchitecture(coreLib)).IsEqualTo(RuntimeInformation.ProcessArchitecture);
+        var notOne = Path.Combine(TempDir(), "IlOnly.dll");
+        File.Copy(typeof(PrecompileTests).Assembly.Location, notOne);
+        await Assert.That(Precompile.RuntimeArchitecture(notOne)).IsNull();
+    }
+
+    [Test]
     public async Task The_newest_installed_patch_of_the_major_is_used()
     {
         var root = TempDir();
@@ -207,10 +241,11 @@ public class PrecompileTests
         var testCodeBefore = TestCodeFingerprint.TryOpen(suite, null, TextWriter.Null)!.Of("OpsTests.Adds");
 
         var first = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot);
-        if (first.Off is { } why && why.StartsWith("crossgen2 couldn't be downloaded", StringComparison.Ordinal))
+        if (first.Off is { } why && why.Contains("NU1301", StringComparison.Ordinal))
         {
-            // No crossgen2 here and no way to download one (offline): nothing more this test can show.
-            return;
+            // No crossgen2 here and no package source reachable (offline). Any other download failure fails the
+            // test below: a broken restore project must not pass as an offline machine.
+            Skip.Test($"crossgen2 can't be had here: {why}");
         }
         await Assert.That(first.Off).IsNull();
         await Assert.That(first.Compiled).IsEqualTo(2);

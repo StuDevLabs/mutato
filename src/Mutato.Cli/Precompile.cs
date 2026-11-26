@@ -73,10 +73,6 @@ internal static class Precompile
         CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        if (Crossgen2Rid(RuntimeInformation.OSArchitecture, RuntimeInformation.RuntimeIdentifier) is not { } rid)
-        {
-            return PrecompileOutcome.Skipped($"no crossgen2 for {RuntimeInformation.RuntimeIdentifier}", sw.Elapsed);
-        }
         var testDir = Path.GetDirectoryName(Path.GetFullPath(testDll))!;
         if (Frameworks(Path.ChangeExtension(testDll, ".runtimeconfig.json")) is not { Count: > 0 } wanted)
         {
@@ -105,6 +101,20 @@ internal static class Precompile
         if (coreVersion is null)
         {
             return PrecompileOutcome.Skipped("the tests don't run on Microsoft.NETCore.App", sw.Elapsed);
+        }
+        // The images are for the runtime the suite's processes load, which is not always this process's or the
+        // machine's: an x64 runtime under emulation on Arm64 can't load Arm64 code.
+        var coreLib = Path.Combine(frameworkDirs[wanted.FindIndex(w => w.Name == CoreFramework)],
+            "System.Private.CoreLib.dll");
+        if (RuntimeArchitecture(coreLib) is not { } runtimeArch)
+        {
+            return PrecompileOutcome.Skipped($"can't tell which architecture {coreLib} is for", sw.Elapsed);
+        }
+        if (Crossgen2Rid(runtimeArch, RuntimeInformation.RuntimeIdentifier) is not { } rid)
+        {
+            return PrecompileOutcome.Skipped(
+                $"no crossgen2 for {runtimeArch.ToString().ToLowerInvariant()} on {RuntimeInformation.RuntimeIdentifier}",
+                sw.Elapsed);
         }
 
         var host = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
@@ -159,21 +169,19 @@ internal static class Precompile
             job =>
             {
                 var output = Path.Combine(testDir, "." + Path.GetFileName(job.Dll) + ".precompiled");
-                var done = Compile(settings, job.Dll, output, ct) && Try(() =>
-                {
-                    var staged = job.CachedAs + "." + Environment.ProcessId + ".tmp";
-                    File.Copy(output, staged, overwrite: true);
-                    File.Move(staged, job.CachedAs, overwrite: true);
-                    Replace(job.Dll, output);
-                });
-                if (done)
+                var result = Compile(settings, job.Dll, output, ct);
+                if (result == CompileResult.Compiled && Try(() => Keep(job.Dll, job.CachedAs, output)))
                 {
                     Interlocked.Increment(ref compiled);
                     return;
                 }
                 TryDelete(output);
-                // Not tried again until the assembly changes (or the mark expires with the cache).
-                Try(() => File.WriteAllText(job.CachedAs + ".failed", ""));
+                if (result == CompileResult.Rejected)
+                {
+                    // Not tried again until the assembly changes (or the mark expires with the cache). A crossgen2
+                    // that couldn't start, a cancelled run or a file step that failed is tried again next run.
+                    Try(() => File.WriteAllText(job.CachedAs + ".failed", ""));
+                }
                 Interlocked.Increment(ref failed);
             });
 
@@ -186,7 +194,23 @@ internal static class Precompile
 
     internal sealed record CompileSettings(string Crossgen2, string TargetOs, string TargetArch, string[] References);
 
-    private static bool Compile(CompileSettings s, string input, string output, CancellationToken ct)
+    /// <summary>What one crossgen2 process did with an assembly.</summary>
+    internal enum CompileResult
+    {
+        Compiled,
+
+        /// <summary>crossgen2 failed on it, or took over <see cref="CompileTimeout"/>: it would again, so the assembly
+        /// is marked and not tried until it changes.</summary>
+        Rejected,
+
+        /// <summary>crossgen2 couldn't be started: nothing about the assembly, tried again next run.</summary>
+        Unavailable,
+
+        /// <summary>The run was cancelled while it compiled.</summary>
+        Cancelled,
+    }
+
+    private static CompileResult Compile(CompileSettings s, string input, string output, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(s.Crossgen2)
         {
@@ -201,19 +225,54 @@ internal static class Precompile
         try
         {
             using var p = Process.Start(psi)!;
-            _ = p.StandardOutput.ReadToEndAsync(ct);
-            _ = p.StandardError.ReadToEndAsync(ct);
-            if (!p.WaitForExit(CompileTimeout))
+            _ = p.StandardOutput.ReadToEndAsync();
+            _ = p.StandardError.ReadToEndAsync();
+            if (!WaitOrKill(p, CompileTimeout, ct))
             {
-                p.Kill(entireProcessTree: true);
-                return false;
+                return ct.IsCancellationRequested ? CompileResult.Cancelled : CompileResult.Rejected;
             }
-            return p.ExitCode == 0 && File.Exists(output);
+            return p.ExitCode == 0 && File.Exists(output) ? CompileResult.Compiled : CompileResult.Rejected;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
+            return CompileResult.Unavailable;
+        }
+    }
+
+    /// <summary>Waits for <paramref name="p"/> to exit by itself within <paramref name="timeout"/>; past it, or once
+    /// <paramref name="ct"/> is cancelled, kills its process tree and waits for that instead. True when it exited by
+    /// itself.</summary>
+    private static bool WaitOrKill(Process p, TimeSpan timeout, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(timeout);
+        try
+        {
+            p.WaitForExitAsync(deadline.Token).GetAwaiter().GetResult();
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            p.Kill(entireProcessTree: true);
+            p.WaitForExit(TimeSpan.FromSeconds(10));
             return false;
         }
+    }
+
+    /// <summary>Keeps a freshly compiled image: in the cache under the content key <paramref name="cachedAs"/>, then
+    /// in <paramref name="dll"/>'s place. Neither when the file no longer has the content the key was taken from: a
+    /// build that rewrote it meanwhile had crossgen2 compile other IL than the key names.</summary>
+    private static bool Keep(string dll, string cachedAs, string image)
+    {
+        if (Path.GetFileName(cachedAs) != CacheName(dll))
+        {
+            return false;
+        }
+        var staged = cachedAs + "." + Environment.ProcessId + ".tmp";
+        File.Copy(image, staged, overwrite: true);
+        File.Move(staged, cachedAs, overwrite: true);
+        Replace(dll, image);
+        return true;
     }
 
     /// <summary>One assembly per crossgen2 process, so one that fails leaves the others compiled.
@@ -261,12 +320,17 @@ internal static class Precompile
 
     /// <summary>A file step that may fail on a file someone else holds or removed: the assembly it was for stays as it
     /// was, IL the JIT compiles, and the run goes on.</summary>
-    private static bool Try(Action step)
+    private static bool Try(Action step) => Try(() =>
+    {
+        step();
+        return true;
+    });
+
+    private static bool Try(Func<bool> step)
     {
         try
         {
-            step();
-            return true;
+            return step();
         }
         catch (IOException)
         {
@@ -452,7 +516,9 @@ internal static class Precompile
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(runtimeConfig),
                 new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-            if (!doc.RootElement.TryGetProperty("runtimeOptions", out var options))
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("runtimeOptions", out var options)
+                || options.ValueKind != JsonValueKind.Object)
             {
                 return list;
             }
@@ -461,9 +527,11 @@ internal static class Precompile
                 : options.TryGetProperty("framework", out var one) ? [one] : [];
             foreach (var f in frameworks)
             {
-                if (f.TryGetProperty("name", out var name) && f.TryGetProperty("version", out var version)
+                if (f.ValueKind == JsonValueKind.Object
+                    && f.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String
+                    && f.TryGetProperty("version", out var version) && version.ValueKind == JsonValueKind.String
                     && name.GetString() is { Length: > 0 } n
-                    && Version.TryParse(version.GetString()?.Split('-')[0], out var v))
+                    && Version.TryParse(version.GetString()!.Split('-')[0], out var v))
                 {
                     list.Add((n, v.Major));
                 }
@@ -489,7 +557,47 @@ internal static class Precompile
             .FirstOrDefault();
     }
 
-    /// <summary>The runtime identifier crossgen2 ships for, for this machine: null where it ships none.</summary>
+    /// <summary>The architecture a runtime runs as, from its precompiled CoreLib's PE header. Null when that isn't a
+    /// ReadyToRun image (whose machine field is the architecture's) or names none mutato knows.</summary>
+    internal static Architecture? RuntimeArchitecture(string coreLib)
+    {
+        try
+        {
+            using var fs = File.OpenRead(coreLib);
+            using var pe = new PEReader(fs);
+            return pe.PEHeaders.CorHeader is { ManagedNativeHeaderDirectory.Size: not 0 }
+                ? MachineArchitecture((ushort)pe.PEHeaders.CoffHeader.Machine)
+                : null;
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The architecture of a ReadyToRun image's machine field, which off Windows is the PE machine XORed with
+    /// a value for the OS (Linux 0x7B79, macOS 0x4644, FreeBSD 0xADC4, NetBSD 0x1993).</summary>
+    internal static Architecture? MachineArchitecture(ushort machine)
+    {
+        foreach (var os in (ushort[])[0, 0x7B79, 0x4644, 0xADC4, 0x1993])
+        {
+            switch ((ushort)(machine ^ os))
+            {
+                case 0x8664:
+                    return Architecture.X64;
+                case 0xAA64:
+                    return Architecture.Arm64;
+                case 0x014C:
+                    return Architecture.X86;
+                case 0x01C4:
+                    return Architecture.Arm;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The runtime identifier of the crossgen2 that compiles for <paramref name="arch"/> on this OS: null where
+    /// none ships.</summary>
     internal static string? Crossgen2Rid(Architecture arch, string runtimeIdentifier)
     {
         var cpu = arch switch
@@ -562,7 +670,10 @@ internal static class Precompile
                 return new Found(cached, VersionOf(cached), null, null);
             }
 
-            var backoff = Path.Combine(state, $"crossgen2-{rid}-{major}.failed");
+            // Per restore: another project's NuGet configuration may have a source this one's lacks.
+            var context = Convert.ToHexStringLower(
+                SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(fetchDir))), 0, 8);
+            var backoff = Path.Combine(state, $"crossgen2-{rid}-{runtimeVersion}-{context}.failed");
             if (File.Exists(backoff) && DateTime.UtcNow - File.GetLastWriteTimeUtc(backoff) < FetchBackoff)
             {
                 return new Found(null, null, null,
@@ -650,16 +761,17 @@ internal static class Precompile
                 psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
                 psi.Environment["DOTNET_NOLOGO"] = "1";
                 using var p = Process.Start(psi)!;
-                var stdout = p.StandardOutput.ReadToEndAsync(ct);
-                var stderr = p.StandardError.ReadToEndAsync(ct);
-                if (!p.WaitForExit(FetchTimeout))
+                var stdout = p.StandardOutput.ReadToEndAsync();
+                var stderr = p.StandardError.ReadToEndAsync();
+                if (!WaitOrKill(p, FetchTimeout, ct))
                 {
-                    p.Kill(entireProcessTree: true);
+                    // Cancelled: out of the run, and not remembered as a failed download.
+                    ct.ThrowIfCancellationRequested();
                     return (null, $"restore took over {FetchTimeout.TotalSeconds:F0}s");
                 }
                 if (p.ExitCode != 0)
                 {
-                    var said = (stdout.Result + "\n" + stderr.Result).Split('\n',
+                    var said = (Said(stdout) + "\n" + Said(stderr)).Split('\n',
                             StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                         .FirstOrDefault(l => l.Contains("error", StringComparison.OrdinalIgnoreCase));
                     return (null, said ?? $"restore exited {p.ExitCode}");
@@ -680,6 +792,19 @@ internal static class Precompile
                 or System.ComponentModel.Win32Exception or InvalidOperationException or UnauthorizedAccessException)
             {
                 return (null, ex.Message);
+            }
+        }
+
+        /// <summary>What an exited restore wrote, or nothing when the pipe failed: the exit code says the rest.</summary>
+        private static string Said(Task<string> read)
+        {
+            try
+            {
+                return read.GetAwaiter().GetResult();
+            }
+            catch (IOException)
+            {
+                return "";
             }
         }
     }
