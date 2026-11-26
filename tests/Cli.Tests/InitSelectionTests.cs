@@ -39,6 +39,25 @@ public class InitSelectionTests : IDisposable
         return p;
     }
 
+    /// <summary>On a case-sensitive filesystem, two test projects whose paths differ only in case are two projects:
+    /// analysing them, as init's agreement check does, must not fold them into one key.</summary>
+    [Test]
+    public async Task Test_projects_that_differ_only_in_case_are_analysed_as_two()
+    {
+        if (PathCanon.Comparer.Equals("a", "A"))
+        {
+            return; // Windows and macOS: one file.
+        }
+
+        var core = Project("src/Core", "Core");
+        Project("test/Alpha.Tests", "Alpha.Tests", core);
+        Project("test/alpha.tests", "alpha.tests", core);
+
+        var analysis = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(analysis.Tests.Count).IsEqualTo(2);
+    }
+
     private static string Names(IEnumerable<string> paths) =>
         string.Join(", ", paths.Select(Path.GetFileNameWithoutExtension));
 

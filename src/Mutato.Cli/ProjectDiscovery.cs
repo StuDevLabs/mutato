@@ -105,7 +105,8 @@ public static class ProjectDiscovery
 
         // IsTestProject re-parses the XML each call and every project is classified several
         // times over (once per list, once per ProjectReference) — memoize for the whole analysis.
-        var isTestCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        // Keyed by path as the platform compares paths: on Linux two test projects that differ only in case are two.
+        var isTestCache = new Dictionary<string, bool>(PathCanon.Comparer);
 
         bool IsTest(string p) => isTestCache.TryGetValue(p, out var v) ? v : isTestCache[p] = IsTestProject(p);
 
@@ -118,8 +119,8 @@ public static class ProjectDiscovery
 
         var refsByTest = tests.ToDictionary(
             t => t,
-            t => ProjectRefs(t).Where(r => !IsTest(r)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-            StringComparer.OrdinalIgnoreCase);
+            t => ProjectRefs(t).Where(r => !IsTest(r)).Distinct(PathCanon.Comparer).ToList(),
+            PathCanon.Comparer);
 
         // Prefer a test project that references exactly one non-test project, or the target its
         // name points at through that reference (#570: FluentValidation.Tests references only
@@ -174,7 +175,7 @@ public static class ProjectDiscovery
             // (it consumes the target as a package, or the reference is conditioned out) falls back
             // to the name, and only to the whole target list in a repo small enough for that to help.
             var pool = refs.Count > 0
-                ? refs.Union(targets.Where(t => ExactNameMatch(test, t)), StringComparer.OrdinalIgnoreCase).ToList()
+                ? refs.Union(targets.Where(t => ExactNameMatch(test, t)), PathCanon.Comparer).ToList()
                 : targets.Where(t => NameMatches(test, t)).ToList() is { Count: > 0 } named
                     ? named
                     : targets.Count <= FallbackTargetCeiling ? targets : [];
@@ -184,7 +185,7 @@ public static class ProjectDiscovery
             {
                 var why = new List<string>();
                 var score = 0;
-                var direct = refs.Contains(target, StringComparer.OrdinalIgnoreCase);
+                var direct = refs.Contains(target, PathCanon.Comparer);
                 if (hooks)
                 {
                     score += 40;
