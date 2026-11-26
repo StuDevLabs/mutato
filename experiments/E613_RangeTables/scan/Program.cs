@@ -108,38 +108,41 @@ internal static class Program
         public int Ranges, Points, Other;
     }
 
-    // One side of a comparison is the bound, the other the operand.
-    private static (ExpressionSyntax operand, ExpressionSyntax bound, Bound kind)? Compare(ExpressionSyntax e)
+    // One side of a comparison is the bound, the other the operand. When both sides are names
+    // (`Lo <= x`), syntax can't tell which is the const, so both readings are offered and the
+    // caller keeps the one whose operand agrees with the rest of the term or chain.
+    private static List<(ExpressionSyntax operand, ExpressionSyntax bound, Bound kind)> Compare(ExpressionSyntax e)
     {
+        var found = new List<(ExpressionSyntax, ExpressionSyntax, Bound)>();
         if (Strip(e) is not BinaryExpressionSyntax b)
         {
-            return null;
+            return found;
         }
 
         var (l, r) = (Strip(b.Left), Strip(b.Right));
         bool lc = IsLiteral(l) || IsNamed(l), rc = IsLiteral(r) || IsNamed(r);
-        // x OP C, unless x is a literal too (then it is C OP x)
-        bool constRight = rc && !IsLiteral(l);
-        var operand = constRight ? l : r;
-        var bound = constRight ? r : l;
-        if (!constRight && !lc)
+        foreach (var constRight in new[] { true, false })
         {
-            return null;
+            // the bound side must look constant, and a literal is never the operand
+            if (constRight ? !rc || IsLiteral(l) : !lc || IsLiteral(r))
+            {
+                continue;
+            }
+
+            Bound? kind = b.Kind() switch
+            {
+                SyntaxKind.GreaterThanOrEqualExpression or SyntaxKind.GreaterThanExpression => constRight ? Bound.Lower : Bound.Upper,
+                SyntaxKind.LessThanOrEqualExpression or SyntaxKind.LessThanExpression => constRight ? Bound.Upper : Bound.Lower,
+                SyntaxKind.EqualsExpression => Bound.None,
+                _ => null,
+            };
+            if (kind is { } k)
+            {
+                found.Add(constRight ? (l, r, k) : (r, l, k));
+            }
         }
 
-        Bound kind = b.Kind() switch
-        {
-            SyntaxKind.GreaterThanOrEqualExpression or SyntaxKind.GreaterThanExpression => constRight ? Bound.Lower : Bound.Upper,
-            SyntaxKind.LessThanOrEqualExpression or SyntaxKind.LessThanExpression => constRight ? Bound.Upper : Bound.Lower,
-            SyntaxKind.EqualsExpression => Bound.None,
-            _ => (Bound)(-1),
-        };
-        if ((int)kind < 0)
-        {
-            return null;
-        }
-
-        return (operand, bound, kind);
+        return found;
     }
 
     private static void Use(Chain c, ExpressionSyntax operand, ExpressionSyntax bound)
@@ -159,21 +162,31 @@ internal static class Program
         }
     }
 
+    private static bool Agrees(Chain c, ExpressionSyntax operand) =>
+        c.Operand is null || SyntaxFactory.AreEquivalent(c.Operand, operand);
+
     private static void Classify(Chain c, ExpressionSyntax term)
     {
-        if (term is BinaryExpressionSyntax and && and.IsKind(SyntaxKind.LogicalAndExpression)
-            && Compare(and.Left) is { } a && Compare(and.Right) is { } b
-            && a.kind != Bound.None && b.kind != Bound.None && a.kind != b.kind
-            && SyntaxFactory.AreEquivalent(a.operand, b.operand))
+        if (term is BinaryExpressionSyntax and && and.IsKind(SyntaxKind.LogicalAndExpression))
         {
-            Use(c, a.operand, a.bound);
-            Use(c, b.operand, b.bound);
-            c.Ranges++;
-            return;
+            var pairs = (from a in Compare(and.Left)
+                         from b in Compare(and.Right)
+                         where a.kind != Bound.None && b.kind != Bound.None && a.kind != b.kind
+                             && SyntaxFactory.AreEquivalent(a.operand, b.operand)
+                         select (a, b)).ToList();
+            if (pairs.Count > 0)
+            {
+                var (a, b) = pairs.FirstOrDefault(p => Agrees(c, p.a.operand), pairs[0]);
+                Use(c, a.operand, a.bound);
+                Use(c, b.operand, b.bound);
+                c.Ranges++;
+                return;
+            }
         }
 
-        if (term is BinaryExpressionSyntax eq && eq.IsKind(SyntaxKind.EqualsExpression) && Compare(eq) is { } p)
+        if (term is BinaryExpressionSyntax eq && eq.IsKind(SyntaxKind.EqualsExpression) && Compare(eq) is { Count: > 0 } ps)
         {
+            var p = ps.FirstOrDefault(x => Agrees(c, x.operand), ps[0]);
             Use(c, p.operand, p.bound);
             c.Points++;
             return;
@@ -181,6 +194,9 @@ internal static class Program
 
         c.Other++;
     }
+
+    // A TSV cell on one line: tabs and line breaks inside an operand or chain text become spaces.
+    private static string OneCell(string s) => s.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
 
     private static void Report(string path, BinaryExpressionSyntax or)
     {
@@ -199,12 +215,12 @@ internal static class Program
 
         var shape = c.Other == 0 && !c.OperandMismatch ? "exact" : "near";
         var span = or.GetLocation().GetLineSpan();
-        var first = or.ToString().Split('\n')[0].Trim().Replace('\t', ' ');
+        var first = OneCell(or.ToString().Split('\n')[0].Trim());
         Console.WriteLine(string.Join('\t',
             path,
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
             span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1,
             c.OperandMismatch ? shape + "-operands" : shape, c.Ranges, c.Points, c.Other,
-            c.Named ? "named" : "literal", c.Operand?.ToString() ?? "", first.Length > 100 ? first[..100] : first));
+            c.Named ? "named" : "literal", OneCell(c.Operand?.ToString() ?? ""), first.Length > 100 ? first[..100] : first));
     }
 }

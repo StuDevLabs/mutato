@@ -102,7 +102,12 @@ sealed partial class SchemataRewriter
             }
         }
 
-        return ranges > RangeTableMinRanges && IsPlainOperand(operand!) ? new(ranges, points, terms[0]) : null;
+        // `-> true` is a bool, so the chain must be one: comparisons whose user-defined operators return
+        // a type with operator true/false give a ||-chain of that type, which a bool arm can't replace.
+        return ranges > RangeTableMinRanges && IsPlainOperand(operand!)
+            && _model.GetTypeInfo(node).Type?.SpecialType == SpecialType.System_Boolean
+            ? new(ranges, points, terms[0])
+            : null;
     }
 
     // An inner || of a longer chain: only the outermost one is a table's site.

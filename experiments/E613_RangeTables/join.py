@@ -5,7 +5,9 @@ for f in sorted(glob.glob('*.chains.tsv')):
     t=f[:-len('.chains.tsv')]
     rows=[l.rstrip('\n').split('\t') for l in open(f)][1:]
     if not rows: continue
-    d=json.load(open(os.path.expanduser(f'~/realworld/runs/sweep-1124/{t}-r1.json')))['files']
+    report=os.path.expanduser(f'~/realworld/runs/sweep-1124/{t}-r1.json')
+    if not os.path.exists(report): continue  # e.g. shouldly-e553: not a sweep target (kinds.py reads it)
+    d=json.load(open(report))['files']
     for r in rows:
         path,sl,sc,el,ec=r[0],*map(int,r[1:5])
         c=collections.Counter()

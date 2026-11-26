@@ -152,6 +152,45 @@ public class RangeTableTests
         await Assert.That(r.In("In").Count(m => m.Category == "Comparison")).IsGreaterThanOrEqualTo(36);
     }
 
+    // Comparisons whose user-defined operators return a Truth (with operator true/false, & and |) make a
+    // || chain of type Truth, not bool: a `-> true` arm would not convert, so it stays per term.
+    [Test]
+    public async Task A_chain_that_is_not_a_bool_is_not_a_table()
+    {
+        var chain = string.Join(" || ", Enumerable.Range(0, 9).Select(i => $"v >= {i * 10} && v <= {i * 10 + 5}"));
+        var r = Snippets.Rewrite($$"""
+            namespace Probe;
+
+            public readonly struct Truth
+            {
+                private readonly bool _b;
+                public Truth(bool b) => _b = b;
+                public static bool operator true(Truth t) => t._b;
+                public static bool operator false(Truth t) => !t._b;
+                public static Truth operator &(Truth a, Truth b) => new(a._b && b._b);
+                public static Truth operator |(Truth a, Truth b) => new(a._b || b._b);
+            }
+
+            public readonly struct Val
+            {
+                public readonly int N;
+                public Val(int n) => N = n;
+                public static Truth operator >=(Val a, int b) => new(a.N >= b);
+                public static Truth operator <=(Val a, int b) => new(a.N <= b);
+                public static Truth operator >(Val a, int b) => new(a.N > b);
+                public static Truth operator <(Val a, int b) => new(a.N < b);
+            }
+
+            public static class Api
+            {
+                public static Truth In(Val v) => {{chain}};
+            }
+            """);
+        await Snippets.AssertMutatedCompiles(r);
+
+        await Assert.That(Tables(r, "In")).IsEmpty().Because(r.Dump());
+    }
+
     // `-> true` would skip the call, and each term makes its own.
     [Test]
     public async Task A_chain_on_a_call_is_not_a_table()
