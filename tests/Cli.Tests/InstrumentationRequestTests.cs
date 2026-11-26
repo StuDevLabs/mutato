@@ -134,6 +134,57 @@ public class InstrumentationRequestTests
         await Assert.That(File.ReadAllLines(first).SequenceEqual(req.SinceFiles!)).IsTrue();
     }
 
+    /// <summary>A run that names its targets in a list (ADR 0002): one key instead of the single-target three, each
+    /// compile resolved to its own entry, a compile the list doesn't name passing through.</summary>
+    [Test]
+    public async Task A_target_list_travels_as_one_key_and_each_compile_finds_its_entry()
+    {
+        var b = Path.Combine(catalogDir, "b", "mutants.json");
+        var req = Full() with
+        {
+            CatalogPath = "",
+            OnlyAssembly = "",
+            OnlyTargetFramework = "",
+            Targets =
+            [
+                new("/repo/A/A.csproj", "A.dll", ".NETCoreApp,Version=v10.0", Path.Combine(catalogDir, "mutants.json")),
+                new("/repo/B/B.csproj", "B.dll", "", b),
+            ],
+        };
+        var env = req.ToEnvironment();
+        var back = RoundTrip(req);
+
+        await Assert.That(env.ContainsKey(InstrumentationRequest.OnlyKey)).IsFalse();
+        await Assert.That(env.ContainsKey(InstrumentationRequest.CatalogKey)).IsFalse();
+        // Both sidecars beside the first target's catalog, where a single target's since list always went.
+        await Assert.That(env[InstrumentationRequest.TargetsKey])
+            .IsEqualTo(Path.Combine(catalogDir, "mutants.json.targets"));
+        await Assert.That(env[InstrumentationRequest.SinceFilesKey])
+            .IsEqualTo(Path.Combine(catalogDir, "mutants.json.since"));
+        await Assert.That(back.Targets!.SequenceEqual(req.Targets!)).IsTrue();
+
+        var scoped = back.ForCompile("b.dll")!;
+        await Assert.That(scoped.Targets).IsNull();
+        await Assert.That((scoped.OnlyAssembly, scoped.OnlyTargetFramework, scoped.CatalogPath))
+            .IsEqualTo(("B.dll", "", b));
+        await Assert.That(scoped.TypeFilter).IsEqualTo(req.TypeFilter);
+        await Assert.That(back.ForCompile("Other.dll")).IsNull();
+        await Assert.That(back.ForCompile(null)).IsNull();
+    }
+
+    /// <summary>A target stamps its instrument cache with its own entry, the same whether it is a run's only target
+    /// or one of several, so a catalog cached by a single-target run is reused by a run that adds a target.</summary>
+    [Test]
+    public async Task A_targets_stamp_is_what_a_single_target_request_stamps()
+    {
+        var single = Full();
+        var listed = (Full() with { CatalogPath = "", OnlyAssembly = "", OnlyTargetFramework = "", Targets = [] })
+            .ForTarget(new("/repo/Lib/Lib.csproj", single.OnlyAssembly, single.OnlyTargetFramework, single.CatalogPath));
+
+        await Assert.That(listed.CacheKey()).IsEqualTo(single.CacheKey());
+        await Assert.That(listed.Targets).IsNull();
+    }
+
     /// <summary>One case per mutant-set-shaping field — the drift test the hand-written
     /// stamp substring never had: a knob added to the env but not the stamp would silently
     /// reuse a stale catalog.</summary>

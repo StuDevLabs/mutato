@@ -2057,7 +2057,7 @@ public static class Orchestrator
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
         request = request with { CatalogPath = catFile };
         TargetCompiles.Reset(catFile);
-        bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
+        bt.BuildViaWrapper(testsProject, testsTf, TargetList((project, request)).ToEnvironment(), noIncremental: false);
         // The assembly the tests load is the target's copy in their output directory; its framework decides
         // which compile the catalog has to come from.
         var loadedDll = Path.Combine(Path.GetDirectoryName(tests)!, targetFileName);
@@ -2072,7 +2072,8 @@ public static class Orchestrator
                 $"  the tests' build compiles {targetFileName} for {built}, not {tf}: instrumenting that build");
             request = request with { OnlyTargetFramework = built };
             ForceTargetCompile(objDll, tf, targetTfms);
-            bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
+            bt.BuildViaWrapper(testsProject, testsTf, TargetList((project, request)).ToEnvironment(),
+                noIncremental: false);
             compiles = BuildTooling.TakeCompiles(catFile);
         }
         if (BuildTooling.SayCompeting(compiles, targetFileName))
@@ -2132,6 +2133,18 @@ public static class Orchestrator
         }
         return new BuildOutput(catalog, tests, targetFileName, recovery, BasesFor(loadedDll));
     }
+
+    /// <summary>The single-pass build's request: the run's targets as a list (ADR 0002), each from its own request, so
+    /// every compile looks itself up by its output file name. A single target is a list of one.</summary>
+    static InstrumentationRequest TargetList(params (string Project, InstrumentationRequest Request)[] targets) =>
+        targets[0].Request with
+        {
+            CatalogPath = "",
+            OnlyAssembly = "",
+            OnlyTargetFramework = "",
+            Targets = targets.Select(t => new InstrumentationTarget(t.Project, t.Request.OnlyAssembly,
+                t.Request.OnlyTargetFramework, t.Request.CatalogPath)).ToList(),
+        };
 
     /// <summary>The framework the tests loaded, when it isn't the <paramref name="tf"/> mutato resolved: a test
     /// project references its own best match among the target's TFMs, whatever --tf says (#522). Null when they agree

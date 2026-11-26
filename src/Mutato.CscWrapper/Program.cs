@@ -52,6 +52,14 @@ try
     // with — see InstrumentationRequest (source-linked from src/Shared).
     var request = InstrumentationRequest.FromEnvironment(Environment.GetEnvironmentVariable);
 
+    // A run that names its targets in a list (ADR 0002): this compile's own entry, in the single-target keys the rest
+    // reads; a compile the list doesn't name passes through, as one MUTATO_ONLY doesn't name does.
+    if (request.ForCompile(parsed.OutputFileName) is not { } scoped)
+    {
+        return Passthrough(argv);
+    }
+    request = scoped;
+
     // Scope to the intended output only: MSBuild flows CscToolPath down to project
     // REFERENCES, so without this a dependency project would be rewritten too —
     // baking mutants into an assembly the runner never swaps in (phantom survivors).
