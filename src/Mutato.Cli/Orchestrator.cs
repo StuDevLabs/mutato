@@ -2076,10 +2076,11 @@ public static class Orchestrator
                 noIncremental: false);
             compiles = BuildTooling.TakeCompiles(catFile);
         }
-        if (compiles.Count == 0 && cache.CompiledSinceStamp(objDll))
+        if (compiles.Count == 0 && ObjAssembliesOfEveryTfm(objDll, tf, targetTfms).Any(cache.CompiledSinceStamp))
         {
             // The target compiled and the wrapper recorded nothing: it passed the compile through (an unreadable target
-            // list), so the assembly is plain and the catalog the stamp vouches for describes the sources before.
+            // list), so the assembly is plain and the catalog the stamp vouches for describes the sources before. Every
+            // framework's assembly, not only --tf's: the catalog may describe the one the tests load (#522's fallback).
             SetupLog.Refuse($"{targetFileName} compiled without being instrumented, so its mutant catalog describes an "
                 + "earlier build; rerun");
             cache.Invalidate();
