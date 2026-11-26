@@ -2178,13 +2178,21 @@ public static class Orchestrator
                 continue;
             }
 
+            // Each framework's own output path, read rather than derived from one: a project can name its output per
+            // framework, and the stamp goes below, so a woven file left in one of them would never be found again.
+            // A former target is rare and is cleared once, so the evaluation per framework is cheap.
             var tfms = bt.DetectTfms(project);
-            var tf = tfms.FirstOrDefault() ?? "";
-            var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory");
-            if (props[0].Length > 0)
+            foreach (var tf in tfms.DefaultIfEmpty(""))
             {
-                var objDll = Path.Combine(props[2], props[1].Replace('\\', Path.DirectorySeparatorChar), props[0]);
-                ForceTargetCompile(objDll, tf, tfms);
+                var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath",
+                    "MSBuildProjectDirectory");
+                var objDll = props[0].Length == 0
+                    ? null
+                    : Path.Combine(props[2], props[1].Replace('\\', Path.DirectorySeparatorChar), props[0]);
+                if (objDll is not null && File.Exists(objDll))
+                {
+                    File.Delete(objDll);
+                }
             }
             try
             {
