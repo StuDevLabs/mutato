@@ -108,8 +108,8 @@ targets writes `<file>.<target>.bin`.
 
 ## Reports and thresholds
 
-The Stryker JSON and the HTML report are already keyed by source file, so several targets are several groups of
-files in one report. A mutant belongs to the target whose catalog it came from. A source file compiled into two
+The Stryker JSON groups mutants by source file, and the HTML report groups files under their target, so one report of
+each kind holds every target. A mutant belongs to the target whose catalog it came from. A source file compiled into two
 targets (a linked file) has mutants from both, each with its own id: the JSON's entry for the file holds both sets,
 since its file node records no target, and the HTML shows the file under each target with that target's mutants. The run has one score, over every target's mutants, and `thresholds.break` gates that
 score. The summary prints a line per target (and per suite: mutants it decided, wall time); the HTML report
