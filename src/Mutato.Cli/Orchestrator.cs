@@ -2057,7 +2057,7 @@ public static class Orchestrator
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
         request = request with { CatalogPath = catFile };
         TargetCompiles.Reset(catFile);
-        bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
+        bt.BuildViaWrapper(testsProject, testsTf, TargetList((project, request)).ToEnvironment(), noIncremental: false);
         // The assembly the tests load is the target's copy in their output directory; its framework decides
         // which compile the catalog has to come from.
         var loadedDll = Path.Combine(Path.GetDirectoryName(tests)!, targetFileName);
@@ -2072,8 +2072,22 @@ public static class Orchestrator
                 $"  the tests' build compiles {targetFileName} for {built}, not {tf}: instrumenting that build");
             request = request with { OnlyTargetFramework = built };
             ForceTargetCompile(objDll, tf, targetTfms);
-            bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
+            bt.BuildViaWrapper(testsProject, testsTf, TargetList((project, request)).ToEnvironment(),
+                noIncremental: false);
             compiles = BuildTooling.TakeCompiles(catFile);
+        }
+        if (compiles.Count == 0 && !RewrittenSince(catFile, catBefore)
+            && ObjAssembliesOfEveryTfm(objDll, tf, targetTfms).Any(cache.CompiledSinceStamp))
+        {
+            // The target compiled, the wrapper recorded nothing and the catalog wasn't rewritten: it passed the compile
+            // through (an unreadable target list), so the assembly is plain and the catalog the stamp vouches for
+            // describes the sources before. A rewritten catalog is an instrumented compile: fsc-mutato keeps no compile
+            // ledger. Every framework's assembly, not only --tf's: the catalog may describe the one the tests load (#522's
+            // fallback).
+            SetupLog.Refuse($"{targetFileName} compiled without being instrumented, so its mutant catalog describes an "
+                + "earlier build; rerun");
+            cache.Invalidate();
+            return null;
         }
         if (BuildTooling.SayCompeting(compiles, targetFileName))
         {
@@ -2133,6 +2147,18 @@ public static class Orchestrator
         return new BuildOutput(catalog, tests, targetFileName, recovery, BasesFor(loadedDll));
     }
 
+    /// <summary>The single-pass build's request: the run's targets as a list (ADR 0002), each from its own request, so
+    /// every compile looks itself up by its output file name. A single target is a list of one.</summary>
+    static InstrumentationRequest TargetList(params (string Project, InstrumentationRequest Request)[] targets) =>
+        targets[0].Request with
+        {
+            CatalogPath = "",
+            OnlyAssembly = "",
+            OnlyTargetFramework = "",
+            Targets = targets.Select(t => new InstrumentationTarget(t.Project, t.Request.OnlyAssembly,
+                t.Request.OnlyTargetFramework, t.Request.CatalogPath)).ToList(),
+        };
+
     /// <summary>The framework the tests loaded, when it isn't the <paramref name="tf"/> mutato resolved: a test
     /// project references its own best match among the target's TFMs, whatever --tf says (#522). Null when they agree
     /// or either is unknown.</summary>
@@ -2157,6 +2183,11 @@ public static class Orchestrator
         catalog.Length > 0 && loaded.Length > 0 && !string.Equals(catalog, loaded, StringComparison.OrdinalIgnoreCase)
             ? (catalog, loaded)
             : null;
+
+    /// <summary>Whether the build wrote <paramref name="catFile"/>, last written at <paramref name="before"/> when it
+    /// started (default: absent).</summary>
+    static bool RewrittenSince(string catFile, DateTime before) =>
+        File.Exists(catFile) && File.GetLastWriteTimeUtc(catFile) != before;
 
     static bool HasCatalog(string catFile) => File.Exists(catFile) && new FileInfo(catFile).Length > 0;
 

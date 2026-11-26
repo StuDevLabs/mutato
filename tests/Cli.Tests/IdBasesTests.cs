@@ -78,6 +78,28 @@ public class IdBasesTests
         await Assert.That(Cache(null).CanReuse).IsTrue();
     }
 
+    /// <summary>After a build that recorded no compile of the target, an assembly newer than its stamp means the build
+    /// compiled it without the wrapper instrumenting it, and the catalog describes the build before.</summary>
+    [Test]
+    public async Task A_compile_after_the_stamp_is_seen_only_while_the_stamp_stands()
+    {
+        var dll = Path.Combine(dir, "Lib.dll");
+        File.WriteAllText(dll, "woven");
+        var cache = Cache(null);
+        File.WriteAllText(cache.CatalogPath, "[{\"Id\":1}]");
+        cache.Commit();
+        var stamped = File.GetLastWriteTimeUtc(InstrumentCache.StampPath(dir, "Debug"));
+
+        File.SetLastWriteTimeUtc(dll, stamped.AddSeconds(-1));
+        await Assert.That(cache.CompiledSinceStamp(dll)).IsFalse();
+        File.SetLastWriteTimeUtc(dll, stamped.AddSeconds(1));
+        await Assert.That(cache.CompiledSinceStamp(dll)).IsTrue();
+
+        // A forced compile invalidated the stamp first: no catalog is left to be stale.
+        cache.Invalidate();
+        await Assert.That(cache.CompiledSinceStamp(dll)).IsFalse();
+    }
+
     [Test]
     public async Task Each_configuration_has_its_own_stamp()
     {
