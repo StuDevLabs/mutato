@@ -75,7 +75,9 @@ public class MutationConfigTests : IDisposable
 
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
         await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
-        await Assert.That(cfg.TestsProject).IsEqualTo(Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj"));
+        await Assert.That(cfg.TestsProject).IsEquivalentTo([
+            Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj")
+        ]);
         await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
         await Assert.That(cfg.TestClass).IsEqualTo("Foo.Tests.BarTests");
         await Assert.That(cfg.ExcludeTestClass).IsEqualTo("*EndToEnd*,SlowTests");
@@ -183,9 +185,9 @@ public class MutationConfigTests : IDisposable
         var fromLegacy = MutationConfig.Load(legacy, _root, out _, new StringWriter());
 
         await Assert.That(fromCurrent.Workers).IsEqualTo(6);
-        await Assert.That(fromCurrent.TestsProject).IsEqualTo(Path.Combine(_root, "elsewhere", "T.csproj"));
+        await Assert.That(fromCurrent.TestsProject).IsEquivalentTo([Path.Combine(_root, "elsewhere", "T.csproj")]);
         await Assert.That(fromLegacy.Workers).IsEqualTo(3);
-        await Assert.That(fromLegacy.TestsProject).IsEqualTo(Path.Combine(_root, "elsewhere", "T.csproj"));
+        await Assert.That(fromLegacy.TestsProject).IsEquivalentTo([Path.Combine(_root, "elsewhere", "T.csproj")]);
     }
 
     [Test]

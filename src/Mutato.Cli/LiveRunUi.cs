@@ -72,9 +72,14 @@ public sealed class LiveRunUi : RunUi
     private bool _baselineRunning;
     private bool _recheckAbsorbed;
     private bool _recheckHung;
+    /// <summary>The prepare card's rows, and the suite the coverage row is for in a run with several (ADR 0002): each
+    /// suite's finished coverage row stays above the next one's.</summary>
+    private VStack? _prepRows;
+    private string _coverageSuite = "";
 
     // ---- sweep card ------------------------------------------------------------------------------------------
     private bool _sweepStarted;
+    private string _sweepTitle = "sweep";
     private readonly State<string?> _sweepClock = new("");
     private readonly State<string?> _sweepHead = new("");
     private Group? _sweepCard;
@@ -132,6 +137,7 @@ public sealed class LiveRunUi : RunUi
         var mapped = sourceMapped < total ? $" · {sourceMapped:N0} source-mapped" : "";
         rows.Children.Add(Mk(Step(Done, "mutants",
             $"[bold]{total:N0}[/] {Dim($"· {warm:N0} warm · {cold:N0} cold (.cctor){mapped}")}")));
+        _prepRows = rows;
         rows.Children.Add(new Markup(_coverageRow));
         rows.Children.Add(LabelledRow(_recheckGlyph, "recheck", _recheckRow, _width).IsVisible(_recheckVisible));
         rows.Children.Add(_prepNotes);
@@ -160,7 +166,7 @@ public sealed class LiveRunUi : RunUi
             : $"{_baselineDone:N0} {Dim("tests")}";
         if (_recheckSw is null)
         {
-            _coverageRow.Value = Step(spin, "coverage", $"{progress}  {clock}");
+            _coverageRow.Value = Step(spin, "coverage", $"{_coverageSuite}{progress}  {clock}");
         }
         else
         {
@@ -192,7 +198,7 @@ public sealed class LiveRunUi : RunUi
             _coverageRow.Value = Step(
                 Fg(Live, "⠋"),
                 "coverage",
-                Dim("running the suite once, building the coverage map"));
+                _coverageSuite + Dim("running the suite once, building the coverage map"));
         });
     }
 
@@ -210,7 +216,7 @@ public sealed class LiveRunUi : RunUi
             _coverageRow.Value = Step(
                 Done,
                 "coverage",
-                $"suite ran {Dim($"· coverage mapped · {Seconds(coverageS)}")}");
+                $"{_coverageSuite}suite ran {Dim($"· coverage mapped · {Seconds(coverageS)}")}");
             _recheckSw = Stopwatch.StartNew();
             _baselineDone = 0;
             _recheckVisible.Value = true;
@@ -242,10 +248,13 @@ public sealed class LiveRunUi : RunUi
                 ? Step(
                     Done,
                     "coverage",
-                    $"[bold]{(cases > 0 ? cases : passed):N0} tests[/] green{Dim($"{results} · coverage mapped · {Seconds(coverageS)}")}")
+                    $"{_coverageSuite}[bold]{(cases > 0 ? cases : passed):N0} tests[/] green{Dim($"{results} · coverage mapped · {Seconds(coverageS)}")}")
                 : passed == 0 && failed == 0
-                    ? Step(Failed, "coverage", $"[{Surv}]ran NO tests[/]")
-                    : Step(Failed, "coverage", $"NOT green: {passed:N0} passed, [{Surv}]{failed:N0} failed[/]");
+                    ? Step(Failed, "coverage", $"{_coverageSuite}[{Surv}]ran NO tests[/]")
+                    : Step(
+                        Failed,
+                        "coverage",
+                        $"{_coverageSuite}NOT green: {passed:N0} passed, [{Surv}]{failed:N0} failed[/]");
             if (_recheckSw is { } r)
             {
                 r.Stop();
@@ -334,6 +343,37 @@ public sealed class LiveRunUi : RunUi
         ? plain
         : plain[..(width - 1)] + "…";
 
+    /// <summary>A suite's coverage pass in a run with several (ADR 0002): the last suite's coverage and recheck rows are
+    /// kept as they finished, and the next suite gets rows of its own, named for it. Its notes follow a line naming it.
+    /// </summary>
+    public override void SuiteCovering(string suite, int index, int count) =>
+        Post(() =>
+        {
+            if (index > 0 && _prepRows is { } rows && rows.Children.Count > 0)
+            {
+                var at = Math.Max(0, rows.Children.Count - 3);
+                rows.Children.Insert(at, Mk(_coverageRow.Value ?? ""));
+                if (_recheckVisible.Value)
+                {
+                    rows.Children.Insert(at + 1,
+                        LabelledRow(_recheckGlyph.Value ?? "", "recheck", _recheckRow.Value ?? "", _width));
+                }
+            }
+            _coverageSuite = $"{Esc(suite)} {Dim("·")} ";
+            _recheckSw = null;
+            _recheckAbsorbed = false;
+            _recheckHung = false;
+            _recheckVisible.Value = false;
+            _baselineDone = _baselineTotal = 0;
+            _coverageRow.Value = Step(Pending, "coverage", _coverageSuite + Dim("waiting for the coverage worker"));
+            AddNote(_prepNoteList, $"  suite     : {index + 1}/{count} {suite}");
+            RebuildNotes(_prepNotes, _prepNoteList);
+        });
+
+    /// <summary>A suite's sweep in a run with several: its card is titled for it, and counts from zero.</summary>
+    public override void SuiteSweeping(string suite, int index, int count) =>
+        _sweepTitle = $"sweep · {index + 1}/{count} {suite}";
+
     public override void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs, SweepEta eta)
     {
         _eta = eta;
@@ -346,6 +386,11 @@ public sealed class LiveRunUi : RunUi
         _coldTotal = coldCount;
         _coldHardKillMs = coldHardKillMs;
         _noCoverage = noCoverage;
+        // From zero: a run with several suites sweeps each in turn, a card each (ADR 0002).
+        _finished = _killedCount = _timeoutCount = _survivedCount = _coldDone = 0;
+        _coldInFlight.Clear();
+        Array.Fill(_lanes, (null, 0, false));
+        _sweepRunning.Value = true;
         _coldVisible.Value = coldCount > 0;
         if (_liveFailed)
         {
@@ -411,7 +456,7 @@ public sealed class LiveRunUi : RunUi
         table.Children.Add(new Markup(_coldRow).IsVisible(_coldVisible));
         table.BindIsVisible(_sweepRunning);
 
-        var card = Card(new VStack(new Markup(_sweepHead), new TextBlock(""), tiles, table), Title("sweep"),
+        var card = Card(new VStack(new Markup(_sweepHead), new TextBlock(""), tiles, table), Title(_sweepTitle),
             new Markup(_sweepClock), width: _width);
         card.VerticalAlignment = Align.Start;
         _sweepCard = card;
