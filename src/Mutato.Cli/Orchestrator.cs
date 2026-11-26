@@ -808,7 +808,8 @@ public static class Orchestrator
             baseline.SuiteWallMs,
             ledger,
             abort.Token,
-            run);
+            run,
+            memory.LaneCeilingBytes);
         var tAudit = sw.Elapsed - tWarm;
 
         coldAdmission.WarmFinished();
@@ -987,8 +988,8 @@ public static class Orchestrator
                     .Select(m => (Key: history.Keys[m.Id], Mark: FirstTouchMarkOf(m)))
                     .Where(x => x.Mark is not null)
                     .ToDictionary(x => x.Key, x => x.Mark!.Value),
-                ObserveMemory(historySetup, sweep.Memory, memoryRemembered,
-                    Math.Max(baseline.FirstPassPeakBytes, pool.Cpu.LargestColdBytes)));
+                MemoryRecord.Observe(historySetup, sweep.Memory, memoryRemembered, baseline.FirstPassPeakBytes,
+                    pool.Cpu.LargestColdBytes, RunHistory.Today));
         }
         return exitCode;
     }
@@ -1352,18 +1353,6 @@ public static class Orchestrator
         }
     }
 
-    /// <summary>What this run measured of its processes' memory, for the history (#609). A run whose lanes ran too
-    /// little to measure them (most verdicts reused) keeps what the last run measured of them.</summary>
-    private static MemoryRecord ObserveMemory(
-        string setup,
-        LaneMemory lanes,
-        MemoryRecord? remembered,
-        long coldBytes) =>
-        lanes.LargestBytes > 0
-            ? new MemoryRecord(setup, lanes.Heaviest()?.Class ?? "", lanes.LargestBytes, coldBytes, RunHistory.Today)
-            : new MemoryRecord(setup, remembered?.Heaviest ?? "", remembered?.LaneBytes ?? 0, coldBytes,
-                RunHistory.Today);
-
     /// <summary>Writes this run's observations back, merged into the file as it is now (see <see cref="HistoryStore.Save"/>).
     /// Only what this run observed is recorded; nothing it didn't see is dropped, since another worktree's branch may
     /// still have it. A run's test selection is part of its setup (<see cref="RunHistory.SetupOf"/>), so a survivor of
@@ -1410,7 +1399,7 @@ public static class Orchestrator
     private static async Task<(IsolationAudit? Audit, WarmRecycles Recycles)> RunIsolationAuditAsync(
         WorkerPool pool, RunUi ui, CoverageData coverage,
         List<Mutant> warmCovered, RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort,
-        Activity? run)
+        Activity? run, long laneCeilingBytes = 0)
     {
         if (plan.AuditPercent <= 0 || warmCovered.Count == 0 || abort.IsCancellationRequested)
         {
@@ -1439,6 +1428,8 @@ public static class Orchestrator
             SweepKind.Audit);
         using var phase = RunTrace.Phase(run, "audit");
         auditSweep.TracePhase = phase;
+        // Its lanes share the memory with the cold runs still going, as the sweep's did (#609).
+        auditSweep.LaneCeilingBytes = laneCeilingBytes;
         await auditSweep.RunAsync(plan.Workers);
         return (IsolationAudit.Compare(sample, ledger, auditLedger), auditSweep.Stats().Recycles);
     }

@@ -237,6 +237,21 @@ internal sealed record MemoryRecord(string Setup, string Heaviest, long LaneByte
     /// configuration.</summary>
     public const int MaxRecords = 32;
 
+    /// <summary>What a run writes back: its own measurements, and what the last run measured of whatever this one
+    /// didn't run. A run whose lanes or cold runs ran too little to be read (their verdicts reused) keeps those sizes,
+    /// so the next run isn't sized from the coverage pass alone.</summary>
+    /// <param name="lanes">What the lanes measured.</param>
+    /// <param name="passPeakBytes">The coverage pass's first-pass peak.</param>
+    /// <param name="coldMeasuredBytes">The most a cold run held, 0 when none ran.</param>
+    public static MemoryRecord Observe(string setup, LaneMemory lanes, MemoryRecord? remembered, long passPeakBytes,
+        long coldMeasuredBytes, int today)
+    {
+        var cold = Math.Max(passPeakBytes, coldMeasuredBytes > 0 ? coldMeasuredBytes : remembered?.ColdBytes ?? 0);
+        return lanes.LargestBytes > 0
+            ? new MemoryRecord(setup, lanes.Heaviest()?.Class ?? "", lanes.LargestBytes, cold, today)
+            : new MemoryRecord(setup, remembered?.Heaviest ?? "", remembered?.LaneBytes ?? 0, cold, today);
+    }
+
     public static List<MemoryRecord> Fold(IEnumerable<MemoryRecord> before, MemoryRecord? observed, int today) =>
         before
             .Where(r => today - r.SeenDay <= RunHistory.RetainDays && r.Setup != observed?.Setup)

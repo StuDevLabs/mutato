@@ -124,7 +124,8 @@ internal sealed class ColdAdmission
             MachineShare * Environment.ProcessorCount,
             meter.SampleCores,
             memory.BudgetBytes,
-            () => meter.ProjectedBytes(memory.WarmFloor, memory.ColdBytes, gate!.UnstartedLanes, memory.LaneBytes),
+            () => meter.ProjectedBytes(memory.WarmFloor, memory.ColdBytes, () => gate!.UnstartedLanes,
+                memory.LaneBytes),
             lanes,
             () => Task.Delay(DefaultInterval),
             memory.LimitBytes,
@@ -153,17 +154,23 @@ internal sealed class ColdAdmission
         TimeSpan cpuWait = default, memoryWait = default;
         try
         {
-            // The one run that always proceeds, held only by a known limit and only while the sweep runs (#609).
-            while (!abort.IsCancellationRequested && limitBytes != long.MaxValue && !warmFinished
-                && Volatile.Read(ref active) == 0 && projectedBytes() >= limitBytes)
+            while (!abort.IsCancellationRequested)
             {
-                var pausedAt = Stopwatch.GetTimestamp();
-                await pause();
-                memoryWait += Stopwatch.GetElapsedTime(pausedAt);
-            }
+                if (Volatile.Read(ref active) == 0)
+                {
+                    // The one run that always proceeds, held only by a known limit and only while the sweep runs
+                    // (#609). Checked here on every pass, so a run that waited behind others is held too once they end.
+                    if (limitBytes == long.MaxValue || warmFinished || projectedBytes() < limitBytes)
+                    {
+                        break;
+                    }
 
-            while (!abort.IsCancellationRequested && Volatile.Read(ref active) > 0)
-            {
+                    var heldAt = Stopwatch.GetTimestamp();
+                    await pause();
+                    memoryWait += Stopwatch.GetElapsedTime(heldAt);
+                    continue;
+                }
+
                 if (warmFinished && HasMemoryRoom())
                 {
                     break;
@@ -312,8 +319,11 @@ internal sealed class ProcessCpuMeter
     /// name="coldBytes"/> and what any cold run has held, and each of <paramref name="unstartedLanes"/> at <paramref
     /// name="laneBytes"/>.
     /// </summary>
-    public long ProjectedBytes(long warmFloor, long coldBytes, int unstartedLanes = 0, long laneBytes = 0)
+    /// <remarks>The lanes are read on both sides of the process readings and the larger taken: a lane that retires
+    /// or starts its replacement while they are read would otherwise drop out of both.</remarks>
+    public long ProjectedBytes(long warmFloor, long coldBytes, Func<int>? unstartedLanes = null, long laneBytes = 0)
     {
+        var lanesBefore = unstartedLanes?.Invoke() ?? 0;
         var readings = new List<(bool Cold, long Current, long Peak)>();
         foreach (var process in seen.Keys)
         {
@@ -329,7 +339,7 @@ internal sealed class ProcessCpuMeter
         }
 
         return MemoryProjection.Project(Environment.WorkingSet, readings, warmFloor,
-            Math.Max(coldBytes, LargestColdBytes), unstartedLanes, laneBytes);
+            Math.Max(coldBytes, LargestColdBytes), Math.Max(lanesBefore, unstartedLanes?.Invoke() ?? 0), laneBytes);
     }
 
     /// <summary>

@@ -404,9 +404,9 @@ public class MemoryAdmissionTests
         await underLimit.AdmitAsync(CancellationToken.None);
         await underLimit.AdmitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
 
-        // Over the limit once one is running: it waits like any other, until a run ends.
-        var reads = 0;
-        var overLimit = new ColdAdmission(10, () => 3, budgetBytes: 800, () => reads++ == 0 ? 900 : 1100,
+        // Over the limit once one is running: it waits like any other, until a run ends and gives its memory back.
+        ColdAdmission? overLimit = null;
+        overLimit = new ColdAdmission(10, () => 3, budgetBytes: 800, () => 400 + 500 * (overLimit!.Active + 1),
             memoryFreeRuns: 4, () => Task.Delay(1), limitBytes: 1000);
         await overLimit.AdmitAsync(CancellationToken.None);
         var waiting = overLimit.AdmitAsync(CancellationToken.None);
@@ -414,6 +414,40 @@ public class MemoryAdmissionTests
         await Assert.That(waiting.IsCompleted).IsFalse();
         overLimit.Finished();
         await waiting.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    [Test]
+    public async Task A_run_that_waited_behind_another_is_still_held_at_the_limit_once_that_one_ends()
+    {
+        // The lanes hold the memory, not the cold run: when it ends the projection is still over the limit, and the
+        // waiter is now the one run that always proceeds, which a known limit holds while the sweep runs.
+        var reads = 0;
+        var gate = new ColdAdmission(10, () => 3, budgetBytes: 800, () => reads++ == 0 ? 900 : 1100,
+            memoryFreeRuns: 4, () => Task.Delay(1), limitBytes: 1000);
+        await gate.AdmitAsync(CancellationToken.None);
+        var waiting = gate.AdmitAsync(CancellationToken.None);
+
+        gate.Finished();
+        await Task.Delay(50);
+        await Assert.That(waiting.IsCompleted).IsFalse();
+
+        gate.WarmFinished();
+        await waiting.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    [Test]
+    public async Task A_lane_retiring_while_the_processes_are_read_keeps_its_room()
+    {
+        // The lane count is read on both sides of the process readings: a lane that retires (or starts its
+        // replacement) between them would otherwise drop out of both.
+        var meter = new ProcessCpuMeter();
+        var reads = 0;
+
+        var changing = meter.ProjectedBytes(0, Mb, () => reads++ == 0 ? 0 : 1, laneBytes: 8 * Gb);
+        var none = meter.ProjectedBytes(0, Mb, () => 0, laneBytes: 8 * Gb);
+
+        await Assert.That(reads).IsEqualTo(2);
+        await Assert.That(changing - none).IsGreaterThan(7 * Gb);
     }
 
     // ---- which class grows the lanes -------------------------------------------------------------------------------
@@ -488,6 +522,36 @@ public class MemoryAdmissionTests
         {
             File.Delete(path);
         }
+    }
+
+    public static IEnumerable<Func<(string Case, long LaneMb, long PassMb, long ColdMeasuredMb, long ExpectedLaneMb, long ExpectedColdMb)>> Observations()
+    {
+        // Lanes and cold runs both ran: this run's own measurements.
+        yield return () => ("both measured", 3800, 1000, 5000, 3800, 5000);
+        // Every cold verdict reused: last run's 6 GB cold peak stands, not the 1 GB coverage pass.
+        yield return () => ("no cold run", 3800, 1000, 0, 3800, 6000);
+        // A coverage pass above what history remembers still counts.
+        yield return () => ("pass above history", 3800, 7000, 0, 3800, 7000);
+        // Every warm verdict reused too: last run's lanes stand.
+        yield return () => ("nothing ran", 0, 1000, 0, 4000, 6000);
+    }
+
+    [Test]
+    [MethodDataSource(nameof(Observations))]
+    public async Task A_run_keeps_what_the_last_run_measured_of_what_it_did_not_run(string @case, long laneMb,
+        long passMb, long coldMeasuredMb, long expectedLaneMb, long expectedColdMb)
+    {
+        var lanes = new LaneMemory();
+        if (laneMb > 0)
+        {
+            lanes.Observe(500 * Mb, laneMb * Mb, laneMb * Mb, [ForLoop]);
+        }
+
+        var record = MemoryRecord.Observe("setup", lanes, Remembered(4000, 6000), passMb * Mb, coldMeasuredMb * Mb,
+            20_001);
+
+        await Assert.That(record.LaneBytes).IsEqualTo(expectedLaneMb * Mb);
+        await Assert.That(record.ColdBytes).IsEqualTo(expectedColdMb * Mb);
     }
 
     [Test]
