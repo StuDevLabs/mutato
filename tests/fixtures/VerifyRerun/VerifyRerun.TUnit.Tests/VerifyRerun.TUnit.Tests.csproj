@@ -10,7 +10,7 @@
 
   <ItemGroup>
     <!-- TUnit: the isolated MTP host, which loads the suite into its own AssemblyLoadContext. -->
-    <PackageReference Include="TUnit" Version="1.68.4" />
+    <PackageReference Include="TUnit" Version="1.87.12" />
     <PackageReference Include="Verify.TUnit" Version="31.12.5" />
   </ItemGroup>
 

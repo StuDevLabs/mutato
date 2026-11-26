@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="TUnit" Version="1.68.4" />
+    <PackageReference Include="TUnit" Version="1.87.12" />
     <!-- Brings SQLitePCLRaw's native bundle: libe_sqlite3 ships only under
          runtimes/<rid>/native, found through the test project's deps.json. -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
