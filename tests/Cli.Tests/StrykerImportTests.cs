@@ -232,6 +232,12 @@ public class StrykerImportTests
         // At the root, as given; an empty list imports nothing.
         await Assert.That(StrykerImport.Rooted("", "test/A.Tests.csproj")).IsEqualTo("test/A.Tests.csproj");
         await Assert.That(StrykerImport.Rooted("", "../A.Tests.csproj")).IsEqualTo("../A.Tests.csproj");
+        // A config on a share or another drive, which a relative path from the init root can't reach, stays rooted there.
+        await Assert.That(StrykerImport.Rooted("//server/share/config", "Tests/Tests.csproj"))
+            .IsEqualTo("//server/share/config/Tests/Tests.csproj");
+        await Assert.That(StrykerImport.Rooted(@"D:\repo\config", @"..\Tests\Tests.csproj"))
+            .IsEqualTo("D:/repo/Tests/Tests.csproj");
+        await Assert.That(StrykerImport.Rooted("/elsewhere", "../../T.csproj")).IsEqualTo("/T.csproj");
         await Assert.That(Map("""{ "stryker-config": { "test-projects": [] } }""").Config.TestsProject).IsNull();
     }
 

@@ -448,7 +448,8 @@ public static class StrykerImport
 
     /// <summary><paramref name="path"/>, relative to <paramref name="dir"/>, as a path relative to the root
     /// <paramref name="dir"/> is relative to: forward slashes, <c>.</c> and <c>..</c> segments folded in. A rooted path
-    /// is kept as it is.</summary>
+    /// is kept as it is. A rooted <paramref name="dir"/> (the config on another drive or a UNC share, which a relative
+    /// path can't reach) keeps its root, so the result stays rooted there.</summary>
     internal static string Rooted(string dir, string path)
     {
         var portable = path.Replace('\\', '/');
@@ -457,8 +458,13 @@ public static class StrykerImport
             return portable;
         }
 
+        var from = dir.Replace('\\', '/');
+        var root = from.StartsWith("//", StringComparison.Ordinal) ? "//"
+            : from.Length > 1 && from[1] == ':' ? from[..2] + "/"
+            : from.StartsWith('/') ? "/"
+            : "";
         var segments = new List<string>();
-        foreach (var segment in (dir.Replace('\\', '/') + "/" + portable).Split(
+        foreach (var segment in (from[root.Length..] + "/" + portable).Split(
             '/',
             StringSplitOptions.RemoveEmptyEntries))
         {
@@ -471,9 +477,14 @@ public static class StrykerImport
                 segments.RemoveAt(segments.Count - 1);
                 continue;
             }
+            // Nothing is above a root.
+            if (segment == ".." && root.Length > 0)
+            {
+                continue;
+            }
             segments.Add(segment);
         }
-        return string.Join('/', segments);
+        return root + string.Join('/', segments);
     }
 
     static bool NameMatches(string name, string project) =>

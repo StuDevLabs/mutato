@@ -1314,8 +1314,8 @@ public static partial class Orchestrator
                 if (!string.Equals(other, tf, StringComparison.OrdinalIgnoreCase))
                 {
                     return $"{Suite(j)} loads {first.TargetFileName} built for {tf}, but {Suite(k)} loads it built for "
-                        + $"{other}: a run scores one build of each target. Pass --tf for a framework both load, or run "
-                        + "the test projects apart";
+                        + $"{other}: a run scores one build of each target, and each test project loads the one its own "
+                        + "reference picks, whatever --tf says. Make their references agree, or run the test projects apart";
                 }
                 // The same build of the target, not only the same catalog: each suite loads MSBuild's copy of one compile.
                 if (mvid is not null && Mvid(part.Loaded) is { } other2 && other2 != mvid)

@@ -63,8 +63,12 @@ covering or killing test with its test project's name.
 Given projects but no test projects, the run takes every test project that
 references one of them and is named for one of them (`Lib.Tests` for `Lib`) or
 references one directly; one named for a project the others depend on goes
-first. Two test projects that load a project built for different target
-frameworks are refused: pass `--tf` for one both load, or run them apart.
+first. It looks for them in the git checkout of the first project listed (the
+working directory, outside git), and nowhere else: list `tests-project`
+yourself when a test project lives outside it. Two test projects that load a
+project built for different target frameworks are refused, since each loads the
+framework its own reference picks and `--tf` can't change that: make their
+references agree, or run them apart.
 
 ### Leaving code out
 
