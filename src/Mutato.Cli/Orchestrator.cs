@@ -224,14 +224,20 @@ public static class Orchestrator
 
         // The run history (#501), read before the baseline: the second unmutated pass can take its answer from it
         // (#549).
-        // One file per target (ADR 0002): a run with several reads them as one, since their keys are each target's own.
-        var historyFile = plan.HistoryPaths is { } readPaths && !plan.BaselineOnly
-            ? RunHistory.Union(readPaths.Select(path => ReadHistory(path, ui)).ToList())
+        // One file per target (ADR 0002). Each target's mutants are keyed against its own directory, as a run of that
+        // target alone keys them, and a run with several reads the files as one in which each mutant's entry is its own
+        // target's: another target's file can hold the same key (a linked file, from another branch's catalog), and
+        // that entry isn't this mutant's. A key two targets' current mutants share can't say whose verdict it holds,
+        // so those mutants take no part in the history this run.
+        var historyFiles = plan.HistoryPaths is { } readPaths && !plan.BaselineOnly
+            ? readPaths.Select(path => ReadHistory(path, ui)).ToList()
             : null;
-        // Each target's mutants keyed against its own directory, as a run of that target alone keys them. A key two
-        // targets share (a linked file at the same depth in both) can't say which target's verdict it holds, so those
-        // mutants take no part in the history this run.
-        var historyKeys = historyFile is not null ? KeysByTarget(keyCatalog, targets) : null;
+        var historyKeys = historyFiles is not null ? KeysByTarget(keyCatalog, targets) : null;
+        var historyFile = historyFiles is not null
+            ? RunHistory.Union(
+                historyFiles,
+                historyKeys!.ToDictionary(kv => kv.Value, kv => TargetIndexOf(targets, kv.Key)))
+            : null;
         // Each target's setup names the framework its own assembly was built for, as a run of it alone does; the suite,
         // the configuration and the selection are the run's.
         var suiteId = plan.TestsProject is { } setupProject

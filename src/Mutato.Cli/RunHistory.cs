@@ -166,9 +166,10 @@ internal sealed class RunHistory
     /// moved onto that count (their <see cref="HistoryEntry.SeenRun"/> shifted up by the difference), so how many runs ago
     /// each was last seen, which the re-check backstop reads, is what its own file says. Saving reads each file afresh,
     /// so what is written back counts from that file's own runs. A key two files share (a
-    /// linked file at the same depth in both targets) is the first file's here; a run with several targets leaves such
-    /// mutants out of the history, since neither file's entry is surely its own. One file is itself.</summary>
-    public static RunHistory Union(IReadOnlyList<RunHistory> files)
+    /// linked file at the same depth in both targets) goes by <paramref name="owner"/>: a key one of the run's mutants
+    /// has is read only from that mutant's target's file (the index in <paramref name="files"/>), and from no other,
+    /// even when its own file has no entry; any other key is the first file's. One file is itself.</summary>
+    public static RunHistory Union(IReadOnlyList<RunHistory> files, IReadOnlyDictionary<ulong, int>? owner = null)
     {
         if (files.Count == 1)
         {
@@ -184,11 +185,15 @@ internal sealed class RunHistory
                 .ToList(),
             Memory = files.SelectMany(f => f.Memory).ToList(),
         };
-        foreach (var file in files)
+        for (var k = 0; k < files.Count; k++)
         {
-            var shift = runs - file.Runs;
-            foreach (var (key, entry) in file.Entries)
+            var shift = runs - files[k].Runs;
+            foreach (var (key, entry) in files[k].Entries)
             {
+                if (owner is not null && owner.TryGetValue(key, out var own) && own != k)
+                {
+                    continue;
+                }
                 union.Entries.TryAdd(key, shift == 0 ? entry : entry with { SeenRun = entry.SeenRun + shift });
             }
         }

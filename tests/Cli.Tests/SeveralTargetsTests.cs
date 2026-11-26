@@ -163,6 +163,40 @@ public class SeveralTargetsTests : IDisposable
         await Assert.That(both!.FirstTouch.Order().ToList()).IsEquivalentTo(new List<ulong> { 11, 22 });
     }
 
+    /// <summary>A mutant's entry is its own target's: another target's file can hold the same key (a linked file, left by
+    /// another branch's catalog), and that entry is never read for it, even when its own file has none.</summary>
+    [Test]
+    public async Task A_mutants_entry_comes_only_from_its_own_targets_file()
+    {
+        var a = new RunHistory { Runs = 4 };
+        a.Entries[5] = new HistoryEntry(HistoryVerdict.Killed, Killer: 1);
+        a.Entries[6] = new HistoryEntry(HistoryVerdict.Survived);
+        var b = new RunHistory { Runs = 4 };
+        b.Entries[6] = new HistoryEntry(HistoryVerdict.Killed);
+
+        // Key 5 is B's mutant now, and B has no entry for it; key 6 is B's too.
+        var union = RunHistory.Union([a, b], new Dictionary<ulong, int> { [5] = 1, [6] = 1 });
+
+        await Assert.That(union.Entries.ContainsKey(5)).IsFalse();
+        await Assert.That(union.Entries[6].Verdict).IsEqualTo(HistoryVerdict.Killed);
+    }
+
+    [Test]
+    public async Task Reference_paths_that_differ_in_case_are_two_projects_where_paths_are_case_sensitive()
+    {
+        var lower = Project("lib/lib.csproj");
+        var upper = Project("Lib/Lib.csproj");
+        var tests = Project("Tests/Tests.csproj", "../lib/lib.csproj", "../Lib/Lib.csproj");
+
+        var closure = ProjectDiscovery.ReferenceClosure([tests]);
+
+        await Assert.That(closure.Count).IsEqualTo(PathCanon.Comparer.Equals("a", "A") ? 2 : 3);
+        if (!PathCanon.Comparer.Equals("a", "A"))
+        {
+            await Assert.That(Orchestrator.SeveralTargetsProblem([lower, upper], null, tests, null)).IsNull();
+        }
+    }
+
     [Test]
     public async Task Recovery_over_several_targets_is_kept_of_all_collected()
     {
