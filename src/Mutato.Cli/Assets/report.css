@@ -133,6 +133,10 @@ tr.grp .caret { display: inline-block; width: 1em; color: var(--survived) }
   letter-spacing: 1px; color: var(--faint);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.tree .tgt {
+  padding: 16px 12px 2px; font-size: 12px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .tree .f {
   display: block; width: 100%; text-align: left; background: none; border: 0;
   border-left: 2px solid transparent; color: var(--fg);

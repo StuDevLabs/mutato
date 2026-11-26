@@ -992,7 +992,8 @@ public static class Orchestrator
             Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome,
             Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles, WarmFirst: warmFirst,
             OffFlow: offFlow, Reuse: reuseSummary, Linked: linked,
-            RecheckSkippedS: baseline.RecheckSkipped && !firstTouch.Ran ? baseline.SuiteWallMs / 1000 : 0));
+            RecheckSkippedS: baseline.RecheckSkipped && !firstTouch.Ran ? baseline.SuiteWallMs / 1000 : 0,
+            TargetOf: targets.Count > 1 ? m => targets[TargetIndexOf(targets, m.Id)].TargetFileName : null));
         if (targets.Count > 1)
         {
             ReportTargets(ui, targets, outcome);
@@ -5146,7 +5147,9 @@ public static class Orchestrator
         // The target files the tests compile their own copy of, as one sentence (#572).
         string? Linked = null,
         // The coverage pass's seconds when the default recheck skipped itself for them, else 0 (#614).
-        double RecheckSkippedS = 0);
+        double RecheckSkippedS = 0,
+        // Which target a mutant belongs to, in a run with several (ADR 0002); null for a run's only target.
+        Func<Mutant, string>? TargetOf = null);
 
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
@@ -5376,7 +5379,8 @@ public static class Orchestrator
                 TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery,
                     ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm,
                     ctx.Linked),
-                plan.ThresholdBasis));
+                plan.ThresholdBasis,
+                ctx.TargetOf));
         }
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak, plan.ThresholdBasis);
     }
