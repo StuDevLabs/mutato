@@ -167,6 +167,12 @@ public static partial class Orchestrator
         {
             foreach (var s in suites)
             {
+                // A suite the selection leaves nothing in takes no part, so its host can't refuse the run; it is said
+                // skipped once the run's UI is up.
+                if (s.Unselected() is not null)
+                {
+                    continue;
+                }
                 if (!await s.SettleHostAsync(catalog, abort.Token))
                 {
                     return 1;
@@ -220,7 +226,7 @@ public static partial class Orchestrator
                 return 1;
             }
         }
-        foreach (var s in suites)
+        foreach (var s in suites.Where(s => s.Skipped is null))
         {
             s.OpenPool(run, ui);
         }

@@ -137,6 +137,29 @@ public class TwoSuitesTests
     }
 
     [Test]
+    public async Task A_suite_the_selection_leaves_nothing_in_is_skipped_and_said()
+    {
+        Harness.CleanFixture("TwoSuites");
+        var scratch = Harness.ScratchDir("two-suites-selection");
+        var report = Path.Combine(scratch, "report.json");
+
+        var r = Harness.Mutate("TwoSuites",
+            "--project", Lib, "--tests-project", Unit, "--tests-project", Integration, "--test-class", "UnitTests",
+            "--json", report, "--workers", "2");
+
+        await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("Lib.Integration.Tests skipped — --test-class UnitTests matches no class")
+            .Because(r.Merged);
+        await Assert.That(r.StdOut).DoesNotContain("2/2 Lib.Integration.Tests — sweep").Because(r.Merged);
+        // Only the selected suite decided anything: Scale's gap stands, and IsPositive is covered by nothing.
+        var mutants = Harness.ParseReport(report);
+        await Assert.That(mutants.Any(m => m.Line == 8 && m.Status == "Survived")).IsTrue()
+            .Because(Harness.RenderRows(mutants));
+        await Assert.That(mutants.Where(m => m.Line == 14).All(m => m.Status == "NoCoverage")).IsTrue()
+            .Because(Harness.RenderRows(mutants));
+    }
+
+    [Test]
     public async Task Several_suites_and_several_targets_are_refused_before_building()
     {
         Harness.CleanFixture("TwoSuites");

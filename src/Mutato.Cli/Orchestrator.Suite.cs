@@ -528,28 +528,36 @@ public static partial class Orchestrator
         /// is found by its pass.</summary>
         public bool SkipIfUnselected(RunUi ui)
         {
-            if (!Several || Plan.Selection is not { } selection)
+            if (Unselected() is not { } why)
             {
                 return false;
             }
 
-            IReadOnlyList<string> classes;
+            Skip(ui, why);
+            return true;
+        }
+
+        /// <summary>Why this suite takes no part in the run, read from its assembly before anything about it is checked
+        /// (its host, its cold runner's filter): a run with several suites whose selection matches no class in it. Null
+        /// when it takes part.</summary>
+        public string? Unselected()
+        {
+            if (!Several || Plan.Selection is not { } selection)
+            {
+                return null;
+            }
+
             try
             {
-                classes = TestSelection.CandidateClasses(Tests);
+                return TestSelection.CandidateClasses(Tests).Any(selection.Matches)
+                    ? null
+                    : $"{selection.Describe()} matches no class in it";
             }
             catch (Exception e) when (e is IOException or BadImageFormatException or InvalidOperationException
                 or UnauthorizedAccessException)
             {
-                return false;
+                return null;
             }
-            if (classes.Any(selection.Matches))
-            {
-                return false;
-            }
-
-            Skip(ui, $"{selection.Describe()} matches no class in it");
-            return true;
         }
 
         /// <summary>This suite takes no further part in the run, which says why.</summary>
@@ -564,7 +572,7 @@ public static partial class Orchestrator
         {
             await ui.StopAsync();
             Console.Error.WriteLine(
-                $"baseline ran NO tests (host: {EffHost}, test selection: {Plan.Selection?.Describe() ?? "<none>"}) — aborting; "
+                $"baseline ran NO tests (host: {(EffHost.Length > 0 ? EffHost : "not settled")}, test selection: {Plan.Selection?.Describe() ?? "<none>"}) — aborting; "
                 + "a suite that did not run cannot green a baseline.");
             Console.Error.WriteLine(
                 "check that the host can discover this suite (try --host mtp, or --host vstest) and that any --test-class "
@@ -1240,13 +1248,18 @@ public static partial class Orchestrator
         var mvid = Mvid(Path.Combine(Path.GetDirectoryName(first.Tests)!, first.TargetFileName));
         for (var k = 1; k < builds.Count; k++)
         {
-            // Two test projects building one assembly path: the later build overwrote the earlier one's tests.
-            if (Enumerable.Range(0, k).FirstOrDefault(j => PathCanon.Comparer.Equals(PathCanon.Full(builds[j].Tests),
-                    PathCanon.Full(builds[k].Tests)), -1) is var same and >= 0)
+            // Two test projects building into one directory: the later build replaced the earlier one's copy of the
+            // target (and, with one assembly name, its tests), whatever the MVIDs read now.
+            string Dir(BuildOutput b) => PathCanon.Full(Path.GetDirectoryName(b.Tests)!);
+
+            if (Enumerable.Range(0, k).FirstOrDefault(
+                    j => PathCanon.Comparer.Equals(Dir(builds[j]), Dir(builds[k])),
+                    -1)
+                is var same and >= 0)
             {
                 return $"{Path.GetFileName(plans[same].TestsProject)} and {Path.GetFileName(plans[k].TestsProject)} both "
-                    + $"build {builds[k].Tests}: the later build replaced the earlier one's tests. Give them their own "
-                    + "output paths, or run them apart";
+                    + $"build into {Dir(builds[k])}: the later build replaced what the earlier one's tests load. Give them "
+                    + "their own output paths, or run them apart";
             }
             var other = Loaded(builds[k]);
             if (!string.Equals(other, tf, StringComparison.OrdinalIgnoreCase))
@@ -1292,7 +1305,8 @@ public static partial class Orchestrator
 
     private static bool SameCatalog(IReadOnlyList<Mutant> a, IReadOnlyList<Mutant> b) =>
         a.Count == b.Count && a.Zip(b).All(p => p.First.Id == p.Second.Id && p.First.Operator == p.Second.Operator
-            && p.First.Location == p.Second.Location && p.First.Replacement == p.Second.Replacement);
+            && p.First.Location == p.Second.Location && p.First.Replacement == p.Second.Replacement
+            && p.First.MemberHash == p.Second.MemberHash);
 
     /// <summary>The run's verdicts over several suites (ADR 0002): each mutant's merged from the suites that had a say
     /// on it (<see cref="SuiteVerdicts.Merge"/>), a kill naming its suite.</summary>
