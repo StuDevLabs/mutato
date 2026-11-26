@@ -386,18 +386,23 @@ public sealed class Worker
         this.span = span;
     }
 
-    /// <summary>CPU this worker has used so far, and the most memory it has held. Null once it has exited.</summary>
-    internal (TimeSpan Cpu, long PeakBytes)? Usage()
+    /// <summary>CPU this worker has used so far, the most memory it has held, and what it holds now. Null once it has
+    /// exited.</summary>
+    internal (TimeSpan Cpu, long PeakBytes, long Bytes)? Usage()
     {
         try
         {
-            if (process.HasExited)
+            // Under the process's read lock: the run's meter reads the same process from the admission path.
+            return ProcessCpuMeter.Read(process, () =>
             {
-                return null;
-            }
+                if (process.HasExited)
+                {
+                    return ((TimeSpan, long, long)?)null;
+                }
 
-            process.Refresh();
-            return (process.TotalProcessorTime, process.PeakWorkingSet64);
+                process.Refresh();
+                return (process.TotalProcessorTime, process.PeakWorkingSet64, process.WorkingSet64);
+            });
         }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
             or NotSupportedException)

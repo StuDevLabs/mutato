@@ -21,6 +21,23 @@ message HistoryFile {
   repeated Entry entries = 4;
   // What the second unmutated pass found, per build of the tests (#549).
   repeated Recheck rechecks = 5;
+  // What a run measured of its test processes' memory, per setup (#609).
+  repeated Memory memory = 6;
+}
+
+// The sizes a run's test processes grew to, so the next run sizes its lanes and cold runs from the larger of these
+// and its own coverage pass: one pass can miss a class's peak by when the collector happened to run.
+message Memory {
+  // As Source.setup.
+  string setup = 1;
+  // The test class that grew the coverage worker most, as --exclude-test-class takes it.
+  string heaviest = 2;
+  // A lane running that class: the coverage worker's starting size plus that class's growth.
+  uint64 lane_bytes = 3;
+  // The most a cold run held: the coverage pass's first half, or a cold run measured larger.
+  uint64 cold_bytes = 4;
+  // Days since 1970-01-01 (UTC) when a run last wrote it.
+  uint32 seen_day = 5;
 }
 
 // The second unmutated pass's answer for one build of the tests: whether the suite ran twice clean in one process,

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Mutato;
 
@@ -346,15 +347,25 @@ public static class Orchestrator
         }
 
         var coverage = CoverageMap.Load(baseline.CovFile);
+        // The lanes and cold runs memory has room for (#609): fewer lanes where a test process grows too far for the
+        // run's own concurrency to fit. Sized here, before anything reads the lane count; said with the slow-test note,
+        // last before the sweep.
+        var memoryRemembered = historyFile?.Memory.FirstOrDefault(r => r.Setup == historySetup);
+        var memory = MemoryPlan.Size(plan.Workers, plan.WorkersSet, MemoryLimit.Bytes, Environment.WorkingSet,
+            baseline.FirstPassPeakBytes, memoryRemembered);
+        if (memory.Capped)
+        {
+            plan = plan with { Workers = memory.Lanes };
+        }
         // Left to the default, the warm sweep may grow past physical cores when the suite mostly waits
-        // (LaneSizing). Cold runs keep the count they had: the ones that start without a memory check follow
-        // physical cores, so more lanes can't take them past the memory the run has.
+        // (LaneSizing). Cold runs keep the count they had: the ones held only to the memory limit follow
+        // physical cores, so more lanes can't take them past the memory the run has. Not where memory already holds
+        // the lanes below that count.
         LaneGrowth? growth = null;
-        if (!plan.WorkersSet && LaneSizing.CpuTarget(plan.Workers, CpuTopology.PhysicalCores(), Environment.ProcessorCount,
+        if (!plan.WorkersSet && !memory.Heavy && LaneSizing.CpuTarget(plan.Workers, CpuTopology.PhysicalCores(), Environment.ProcessorCount,
                 baseline.SuiteCpu, TimeSpan.FromMilliseconds(baseline.SuiteWallMs)) is var target && target > plan.Workers)
         {
-            growth = new LaneGrowth(target, plan.Workers,
-                (long)(ColdAdmission.MemoryShare * GC.GetGCMemoryInfo().TotalAvailableMemoryBytes));
+            growth = new LaneGrowth(target, plan.Workers, memory.BudgetBytes);
             ui.Note($"  lanes     : up to {target} warm lanes, from {plan.Workers}, as memory allows: the coverage pass kept "
                 + $"{baseline.SuiteCpu / TimeSpan.FromMilliseconds(baseline.SuiteWallMs):F2} core(s) busy, so its tests mostly wait · -w sets a count");
         }
@@ -641,6 +652,12 @@ public static class Orchestrator
         {
             ui.Note(slowTests);
         }
+        // And what memory holds the lanes to (#609), where it holds them down or could, with the class last run found
+        // growing them.
+        if (memory.Note() is { } memoryNote)
+        {
+            ui.Note(memoryNote);
+        }
 
         if (run is not null)
         {
@@ -651,6 +668,11 @@ public static class Orchestrator
                 RunTrace.Field("lanes_target", growth?.Target ?? plan.Workers),
                 RunTrace.Field("coverage_cpu_ms", baseline.SuiteCpu.TotalMilliseconds),
                 RunTrace.Field("coverage_worker_peak_bytes", baseline.WorkerPeakBytes),
+                RunTrace.Field("memory_limit_bytes", memory.LimitBytes),
+                RunTrace.Field("memory_lane_bytes", memory.LaneBytes),
+                RunTrace.Field("memory_cold_bytes", memory.ColdBytes),
+                RunTrace.Field("memory_heaviest_class", memory.Remembered?.Heaviest ?? ""),
+                RunTrace.Field("memory_lanes_requested", memory.Requested),
                 RunTrace.Field("cold_slots", plan.ColdSlots),
                 RunTrace.Field("timeout_s", plan.TimeoutSec),
                 RunTrace.Field("per_test_ms", sweep.PerTestMs),
@@ -674,7 +696,11 @@ public static class Orchestrator
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
-        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers);
+        // The sweep whose lanes cold admission makes room for: this one, then the audit's (#609). None between them,
+        // which reserves every planned lane until the audit's start.
+        var laneSweep = new StrongBox<WarmSweep?>(sweep);
+        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers, memory,
+            () => laneSweep.Value?.Lanes ?? new LaneCount(0, 0));
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
             coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit);
         var coldPhase = RunTrace.Phase(run, "cold");
@@ -750,6 +776,7 @@ public static class Orchestrator
 
         var warmPhase = RunTrace.Phase(run, "warm");
         sweep.TracePhase = warmPhase;
+        sweep.LaneCeilingBytes = memory.LaneCeilingBytes;
         try
         {
             await sweep.RunAsync(
@@ -760,8 +787,14 @@ public static class Orchestrator
         {
             coldQueue.Writer.Complete();
             warmPhase?.Stop();
+            laneSweep.Value = null;
         }
         var tWarm = sw.Elapsed;
+        // The class that grew the lanes (#609), now measured; the history keeps it for the next run's sizing.
+        if (sweep.Memory.Note() is { } laneMemory)
+        {
+            ui.Note(laneMemory);
+        }
 
         // 4b. Isolation audit (#170): re-decide a slice of the warm verdicts in a second pass
         // whose lane composition differs, and diff. Runs before WarmPhaseDone so it still
@@ -781,7 +814,9 @@ public static class Orchestrator
             baseline.SuiteWallMs,
             ledger,
             abort.Token,
-            run);
+            run,
+            memory.LaneCeilingBytes,
+            laneSweep);
         var tAudit = sw.Elapsed - tWarm;
 
         coldAdmission.WarmFinished();
@@ -959,7 +994,9 @@ public static class Orchestrator
                 catalog.Where(m => reuse?.Reused.Contains(m.Id) == true && history.Keys.ContainsKey(m.Id))
                     .Select(m => (Key: history.Keys[m.Id], Mark: FirstTouchMarkOf(m)))
                     .Where(x => x.Mark is not null)
-                    .ToDictionary(x => x.Key, x => x.Mark!.Value));
+                    .ToDictionary(x => x.Key, x => x.Mark!.Value),
+                MemoryRecord.Observe(historySetup, sweep.Memory, memoryRemembered, baseline.FirstPassPeakBytes,
+                    pool.Cpu.LargestColdBytes, RunHistory.Today));
         }
         return exitCode;
     }
@@ -1329,13 +1366,14 @@ public static class Orchestrator
     /// some of the suite is reused only by a run with the same selection.</summary>
     private static void SaveHistory(RunUi ui, LoadedHistory history,
         IReadOnlyDictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> observed, HistorySource source,
-        RecheckObservation? recheck, Func<Mutant, uint> firstTouchKeyOf, IReadOnlyDictionary<ulong, uint> reusedMarks)
+        RecheckObservation? recheck, Func<Mutant, uint> firstTouchKeyOf, IReadOnlyDictionary<ulong, uint> reusedMarks,
+        MemoryRecord memory)
     {
         try
         {
             if (HistoryStore.Save(history.Path, observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), source,
                     Console.Error, recheck,
-                    observed.ToDictionary(kv => kv.Key, kv => firstTouchKeyOf(kv.Value.Mutant)), reusedMarks) is { } next)
+                    observed.ToDictionary(kv => kv.Key, kv => firstTouchKeyOf(kv.Value.Mutant)), reusedMarks, memory) is { } next)
             {
                 // Through the UI's report tail, so an interactive run files it with the run's other notes.
                 ui.Report($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
@@ -1368,7 +1406,7 @@ public static class Orchestrator
     private static async Task<(IsolationAudit? Audit, WarmRecycles Recycles)> RunIsolationAuditAsync(
         WorkerPool pool, RunUi ui, CoverageData coverage,
         List<Mutant> warmCovered, RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort,
-        Activity? run)
+        Activity? run, long laneCeilingBytes = 0, StrongBox<WarmSweep?>? laneSweep = null)
     {
         if (plan.AuditPercent <= 0 || warmCovered.Count == 0 || abort.IsCancellationRequested)
         {
@@ -1397,6 +1435,13 @@ public static class Orchestrator
             SweepKind.Audit);
         using var phase = RunTrace.Phase(run, "audit");
         auditSweep.TracePhase = phase;
+        // Its lanes share the memory with the cold runs still going, as the sweep's did (#609).
+        auditSweep.LaneCeilingBytes = laneCeilingBytes;
+        if (laneSweep is not null)
+        {
+            laneSweep.Value = auditSweep;
+        }
+
         await auditSweep.RunAsync(plan.Workers);
         return (IsolationAudit.Compare(sample, ledger, auditLedger), auditSweep.Stats().Recycles);
     }
@@ -2299,7 +2344,7 @@ public static class Orchestrator
     private sealed record BaselineOutcome(int Passed, int Failed, string CovFile,
         RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks,
         bool RecheckSkipped = false, string? WorkerHost = null, TimeSpan SuiteCpu = default, long WorkerPeakBytes = 0,
-        RecheckRecord? RememberedRecheck = null, int Cases = 0);
+        RecheckRecord? RememberedRecheck = null, int Cases = 0, long FirstPassPeakBytes = 0);
 
     /// <summary>The coverage pass on a single worker: run the whole suite once against the
     /// instrumented (but inert) target, recording the baseline verdict and which tests cover
@@ -2427,7 +2472,7 @@ public static class Orchestrator
         }
         return new BaselineOutcome(c.Passed, c.Failed, covFile, recheckResult, recheckFile,
             suiteSw.Elapsed.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost, suiteCpu, peakBytes,
-            rememberedRecheck, covWorker.TestCount);
+            rememberedRecheck, covWorker.TestCount, afterFirst?.PeakBytes ?? 0);
     }
 
     // The warm phase: coverage-filtered mutants sharded across N worker lanes.
@@ -2490,6 +2535,8 @@ public static class Orchestrator
         // one. A copy because building a scheduler must not reorder the caller's CoverageData —
         // the map the report sinks receive stays exactly as the coverage pass wrote it.
         private readonly Dictionary<int, string[]> covTests;
+        // The classes of a mutant's covering tests, as --exclude-test-class takes them.
+        private readonly Func<Mutant, IEnumerable<string>> classesOf;
         // The per-mutant budget arithmetic (adaptive/inactivity/envelope), extracted so it is
         // unit-testable without a sweep — see SweepBudget.
         private readonly SweepBudget budget;
@@ -2575,6 +2622,18 @@ public static class Orchestrator
         // burst of timeouts across distinct mutants, and mutants re-scored once by requeue-once.
         // All zero on a healthy run — which is what the CI guard (#302) asserts.
         public int DriftRecycles, BurstRecycles, TimeoutRequeues;
+
+        // Lanes that have started a worker (#609); with lanesBetweenWorkers, what Lanes reads.
+        private int lanesStarted;
+
+        /// <summary>Lane workers replaced for holding more than <see cref="LaneCeilingBytes"/> (#609).</summary>
+        public int MemoryRecycles;
+
+        /// <summary>What a lane may hold after a mutant before it is replaced (<see cref="MemoryPlan.LaneCeilingBytes"/>);
+        /// 0 for no ceiling.</summary>
+        public long LaneCeilingBytes;
+
+        private int memoryRecycleWarned;
         // Carried-exception contamination (see CarriedExceptions): kills re-decided in a fresh
         // worker because the first reading failed on an exception an earlier mutant threw, and
         // how many of those the fresh reading overturned.
@@ -2628,6 +2687,8 @@ public static class Orchestrator
             budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs);
             caseMs = coverage.CaseMs;
             baseline = coverage;
+            classesOf = m => covTests[m.Id].Select(u => WarmTimeShare.ClassOf(u, coverage)).OfType<string>()
+                .Distinct(StringComparer.Ordinal);
             covTests = warmCovered.ToDictionary(m => m.Id,
                 // "*" names no test, so a warm-first mutant runs its named tests alone. The test that killed
                 // the mutant last run goes first (#501): bail then stops on it, where fastest-first would
@@ -3315,11 +3376,30 @@ public static class Orchestrator
                     : ""));
         }
 
-        private void MeasureLane(Worker worker, int lane)
+        /// <summary>What the lanes held before and after each mutant, and which classes grew them (#609).</summary>
+        public LaneMemory Memory
         {
-            if (!measureLanes || worker.Usage() is not { } usage)
+            get;
+        } = new();
+
+        /// <param name="before">What the same worker held before the mutant; null when the mutant ended in another.
+        /// </param>
+        /// <returns>What the worker holds now; null once it has exited.</returns>
+        private long? MeasureLane(Worker worker, int lane, long? before = null, Mutant? m = null)
+        {
+            if (worker.Usage() is not { } usage)
             {
-                return;
+                return null;
+            }
+
+            if (!auditPass && before is { } held && m is not null)
+            {
+                Memory.Observe(held, usage.Bytes, usage.PeakBytes, classesOf(m));
+            }
+
+            if (!measureLanes)
+            {
+                return usage.Bytes;
             }
 
             var seen = Interlocked.Read(ref largestLaneBytes);
@@ -3333,9 +3413,75 @@ public static class Orchestrator
             {
                 Volatile.Write(ref laneMeasured[lane], true);
             }
+
+            return usage.Bytes;
+        }
+
+        /// <summary>Lanes whose worker was retired and whose replacement isn't up yet (#609): cold admission keeps
+        /// their room until it is, since the killed worker has dropped out of its readings.</summary>
+        private int lanesBetweenWorkers;
+
+        /// <summary>Lanes that have started a worker, and those of them between a retired worker and its
+        /// replacement: what cold admission reserves room for.</summary>
+        public LaneCount Lanes => new(Volatile.Read(ref lanesStarted), Volatile.Read(ref lanesBetweenWorkers));
+
+        /// <summary>One lane's time between a retired worker and its replacement.</summary>
+        private sealed class LaneGap(WarmSweep sweep)
+        {
+            private int open;
+
+            public void Open()
+            {
+                if (Interlocked.Exchange(ref open, 1) == 0)
+                {
+                    Interlocked.Increment(ref sweep.lanesBetweenWorkers);
+                }
+            }
+
+            public void Close()
+            {
+                if (Interlocked.Exchange(ref open, 0) == 1)
+                {
+                    Interlocked.Decrement(ref sweep.lanesBetweenWorkers);
+                }
+            }
+        }
+
+        private static void Retire(Worker worker, string why, LaneGap gap)
+        {
+            gap.Open();
+            worker.Kill(why);
+        }
+
+        /// <summary>The replacement for a retired worker; the gap closes whether or not it started, since a lane
+        /// without one ends.</summary>
+        private async Task<Worker?> ReplaceAsync(string why, LaneGap gap)
+        {
+            try
+            {
+                return await pool.SpawnAsync(why: why);
+            }
+            finally
+            {
+                gap.Close();
+            }
         }
 
         private async Task DriveAsync(int lane)
+        {
+            var gap = new LaneGap(this);
+            try
+            {
+                await DriveLaneAsync(lane, gap);
+            }
+            finally
+            {
+                // A lane that ends between workers (aborted, or nothing left to run) leaves no gap behind.
+                gap.Close();
+            }
+        }
+
+        private async Task DriveLaneAsync(int lane, LaneGap gap)
         {
             // A worker started for an empty queue only holds up the sweep's end: a lane added as the queue drained.
             if (queue.IsEmpty)
@@ -3349,6 +3495,8 @@ public static class Orchestrator
                 laneSpawnFailed = true;
                 return;
             }
+
+            Interlocked.Increment(ref lanesStarted);
 
             // One drift watch per WORKER PROCESS: what it accumulates is that process's
             // history, so every respawn — crash or recycle — starts a fresh one rather than
@@ -3446,8 +3594,8 @@ public static class Orchestrator
                 // False when there is no fresh one to carry on in, and the mutant stays unscored.
                 async Task<bool> MoveToFreshWorkerAsync(string why)
                 {
-                    worker.Kill(why);
-                    worker = abort.IsCancellationRequested ? null : await pool.SpawnAsync(why: why);
+                    Retire(worker, why, gap);
+                    worker = abort.IsCancellationRequested ? null : await ReplaceAsync(why, gap);
                     if (worker is null)
                     {
                         ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
@@ -3461,6 +3609,8 @@ public static class Orchestrator
                     return true;
                 }
 
+                var sizedWorker = worker;
+                var sizeBefore = worker.Usage()?.Bytes;
                 var res = await RunGated();
 
                 // Carried-exception contamination: the run failed, and an exception it threw was
@@ -3805,7 +3955,7 @@ public static class Orchestrator
                             ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
                         }
                     }
-                    worker.Kill("hard-kill");
+                    Retire(worker, "hard-kill", gap);
                     // Replaced only while there is work left for the replacement. The sweep waits on every lane, so
                     // a worker started after the last mutant held its end for a whole worker start, the other lanes idle.
                     if (queue.IsEmpty)
@@ -3817,7 +3967,7 @@ public static class Orchestrator
                     {
                         ui.Respawn(lane);
                     }
-                    worker = await pool.SpawnAsync(why: "hard-kill");
+                    worker = await ReplaceAsync("hard-kill", gap);
                     if (worker is null)
                     {
                         return;
@@ -3901,7 +4051,7 @@ public static class Orchestrator
                     ui.WarmFinished(lane, m, status, r.Cancelled && !killRecheckToCold, hardKill: false);
                 }
 
-                MeasureLane(worker, lane);
+                var held = MeasureLane(worker, lane, ReferenceEquals(worker, sizedWorker) ? sizeBefore : null, m);
 
                 // The drift watch (#297, retuned to a trend by #333). Budgets never move, so this
                 // is what NOTICES: a worker whose reruns are quietly GROWING away from the
@@ -3982,7 +4132,23 @@ public static class Orchestrator
                     Interlocked.Increment(ref DriftRecycles);
                 }
 
-                if (recycle != DriftVerdict.None || poisonedBy is not null)
+                // A lane holding more than its share of the memory (#609) is replaced between mutants, as a drifting
+                // one is: Fluid's ForLoopUsageTests loads every template it compiles into the default context, and
+                // one lane kept them until it held 10 GB of a 14 GB cap, where a cold run beside it would not fit.
+                var overMemory = recycle == DriftVerdict.None && poisonedBy is null && LaneCeilingBytes > 0
+                    && held > LaneCeilingBytes;
+                if (overMemory)
+                {
+                    Interlocked.Increment(ref MemoryRecycles);
+                    if (!auditPass && Interlocked.Exchange(ref memoryRecycleWarned, 1) == 0)
+                    {
+                        ui.Note($"  ! lane {lane}: worker recycled — it held {MemoryPlan.Gb(held!.Value)} after its last "
+                            + $"mutant, over a lane's share of the memory ({MemoryPlan.Gb(LaneCeilingBytes)}) (#609). "
+                            + "Between mutants, so scored verdicts stand.");
+                    }
+                }
+
+                if (recycle != DriftVerdict.None || poisonedBy is not null || overMemory)
                 {
                     // Loud on first fire only — one line per run, not per recycle. The trust
                     // note and the counters carry the totals.
@@ -3997,9 +4163,10 @@ public static class Orchestrator
                     {
                         DriftVerdict.SustainedDrift => "recycle-drift",
                         DriftVerdict.TimeoutBurst => "recycle-burst",
+                        _ when overMemory => "recycle-memory",
                         _ => "clean-replay-poisoned",
                     };
-                    worker.Kill(why);
+                    Retire(worker, why, gap);
                     // Ctrl-C: don't spend a spawn on a lane that is about to drain; nor on one with nothing left to run.
                     if (abort.IsCancellationRequested || queue.IsEmpty)
                     {
@@ -4011,7 +4178,7 @@ public static class Orchestrator
                         ui.Respawn(lane);
                     }
 
-                    worker = await pool.SpawnAsync(why: why);
+                    worker = await ReplaceAsync(why, gap);
                     if (worker is null)
                     {
                         return;
@@ -4034,10 +4201,10 @@ public static class Orchestrator
                             replayable.TryAdd(vet, true);
                         }
 
-                        worker.Kill("clean-replay-vet");
+                        Retire(worker, "clean-replay-vet", gap);
                         worker = abort.IsCancellationRequested || queue.IsEmpty
                             ? null
-                            : await pool.SpawnAsync(why: "clean-replay-vet");
+                            : await ReplaceAsync("clean-replay-vet", gap);
                         if (worker is null)
                         {
                             return;
@@ -4298,7 +4465,7 @@ public static class Orchestrator
                         viaWorker);
                     using var cp = Process.Start(psi)!;
                     attempt?.SetTag("pid", cp.Id);
-                    pool.Cpu.Track(cp);
+                    pool.Cpu.Track(cp, cold: true);
                     var so = cp.StandardOutput.ReadToEndAsync();
                     // Stderr is read line by line so our cold worker's killed-by line (#467) is caught
                     // the moment it is written: a descendant still holding the pipe open past the

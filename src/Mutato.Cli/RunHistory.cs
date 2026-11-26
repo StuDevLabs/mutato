@@ -147,6 +147,13 @@ internal sealed class RunHistory
         get; init;
     } = new();
 
+    /// <summary>What runs measured of their test processes' memory, one record per setup (#609, <see cref="MemoryPlan"/>).
+    /// </summary>
+    public List<MemoryRecord> Memory
+    {
+        get; init;
+    } = new();
+
     /// <summary>How many runs have written this history; the next run's turn in the <see cref="RecheckEvery"/> rotation.
     /// </summary>
     public uint Runs
@@ -190,6 +197,9 @@ internal sealed class RunHistory
                 Rechecks = file.Rechecks.Select(r => new RecheckRecord(r.Build, r.Engine, r.Host, r.Setup,
                     (int)Math.Min(r.CleanStreak, HistoryEntry.MaxCount), r.Failed, r.SeenRun, (int)r.SeenDay,
                     r.FirstTouch.ToArray())).ToList(),
+                Memory = file.Memory.Select(m => new MemoryRecord(m.Setup, m.Heaviest,
+                    (long)Math.Min(m.LaneBytes, long.MaxValue), (long)Math.Min(m.ColdBytes, long.MaxValue),
+                    (int)m.SeenDay)).ToList(),
             };
             foreach (var e in file.Entries)
             {
@@ -288,6 +298,17 @@ internal sealed class RunHistory
             recheck.FirstTouch.AddRange(r.FirstTouch);
             file.Rechecks.Add(recheck);
         }
+        foreach (var m in Memory)
+        {
+            file.Memory.Add(new HistoryPb.Memory
+            {
+                Setup = m.Setup,
+                Heaviest = m.Heaviest,
+                LaneBytes = (ulong)Math.Max(m.LaneBytes, 0),
+                ColdBytes = (ulong)Math.Max(m.ColdBytes, 0),
+                SeenDay = (uint)Math.Max(m.SeenDay, 0),
+            });
+        }
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         // Written aside and moved over, so a run killed mid-write never leaves half a file for the next to read. The
@@ -311,9 +332,14 @@ internal sealed class RunHistory
     /// mutants whose verdicts this run reused, by key.</summary>
     public RunHistory Next(IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source, int today,
         RecheckObservation? recheck = null, IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null,
-        IReadOnlyDictionary<ulong, uint>? reusedMarks = null)
+        IReadOnlyDictionary<ulong, uint>? reusedMarks = null, MemoryRecord? memory = null)
     {
-        var next = new RunHistory { Runs = Runs + 1, Rechecks = RecheckMemory.Fold(Rechecks, recheck, Runs, today) };
+        var next = new RunHistory
+        {
+            Runs = Runs + 1,
+            Rechecks = RecheckMemory.Fold(Rechecks, recheck, Runs, today),
+            Memory = MemoryRecord.Fold(Memory, memory, today),
+        };
         foreach (var (k, v) in Entries)
         {
             if (today - v.SeenDay <= RetainDays)

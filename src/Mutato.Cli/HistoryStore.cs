@@ -128,7 +128,7 @@ internal static class HistoryStore
     /// can't write it just doesn't.</summary>
     public static RunHistory? Save(string path, IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source,
         TextWriter diag, RecheckObservation? recheck = null, IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null,
-        IReadOnlyDictionary<ulong, uint>? reusedMarks = null)
+        IReadOnlyDictionary<ulong, uint>? reusedMarks = null, MemoryRecord? memory = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         using var held = Lock(path + ".lock");
@@ -144,7 +144,8 @@ internal static class HistoryStore
             RunHistory.Today,
             recheck,
             firstTouchKeys,
-            reusedMarks);
+            reusedMarks,
+            memory);
         next.Write(path);
         return next;
     }
