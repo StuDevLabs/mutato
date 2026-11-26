@@ -124,6 +124,10 @@ public sealed class LiveRunUi : RunUi
 
         var rows = new VStack();
         rows.Children.Add(Mk(Step(Done, "build", facts.GetValueOrDefault(SetupFact.Build, Dim("ready")))));
+        if (facts.GetValueOrDefault(SetupFact.Precompile) is { } precompiled)
+        {
+            rows.Children.Add(Mk(Step(Done, "precompile", precompiled)));
+        }
         if (facts.GetValueOrDefault(SetupFact.Host) is { } host)
         {
             rows.Children.Add(LabelledRow(Done, "host", host, _width));

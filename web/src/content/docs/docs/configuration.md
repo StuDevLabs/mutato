@@ -175,6 +175,7 @@ what to do about it:
 | `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by the clone's worktrees). |
 | `--no-history` | Neither read nor write the run history. |
 | `--no-reuse` | Re-run every mutant instead of reusing its verdict from the run history. |
+| `--no-precompile` | Don't [precompile](#precompiling-the-suite) the suite before the run. |
 
 Start with a narrow `--filter` on a single type; widen it once the baseline is
 green and the score looks sane.
@@ -405,6 +406,35 @@ on:
         env:
           MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
 ```
+
+## Precompiling the suite
+
+A run starts many test processes: the coverage pass, a worker per lane and a
+fresh one each time a mutant hangs or crashes it, and a cold run for each mutant
+that needs a fresh process. Each would JIT-compile the same framework, test and
+target code. So after the build, mutato compiles the assemblies in the tests'
+output folder to native code (ReadyToRun) with crossgen2, once for the whole
+run. The run prints how many it precompiled and how long that took.
+
+- **What runs doesn't change.** Each assembly is compiled at its own build's
+  optimization level: a Debug build keeps Debug code, so a test that relies on
+  a local living to the end of its method behaves as before. The IL stays in
+  the file, and the runtime compiles any method whose native code it can't use.
+- **Package assemblies are cached** in mutato's cache, by content, so a run only
+  compiles the suite's own assemblies and packages it hasn't seen before. An
+  image no run has used for 30 days is deleted. In CI, the cache directory from
+  [above](#in-ci) keeps them too.
+- **crossgen2 comes from NuGet.** It isn't part of the SDK (the SDK downloads it
+  when a project publishes with `PublishReadyToRun`). mutato uses the one in your
+  NuGet packages folder, or downloads the version matching your .NET runtime
+  through your own NuGet sources the first time. If that fails (offline, a
+  source that doesn't carry it), the run goes on without precompiling, says why,
+  and tries again a day later.
+- **Only in mutato's own build output.** With `--tests` (a prebuilt test
+  assembly) or `--shared-output`, the folder is yours, and mutato leaves it
+  alone.
+
+Pass `--no-precompile`, or set `"precompile": false`, to turn it off.
 
 ## Exit codes
 

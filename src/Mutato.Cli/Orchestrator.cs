@@ -164,6 +164,20 @@ public static partial class Orchestrator
             }
         }
 
+        // The second unmutated pass's memory (#549) keys on every file beside a suite's tests, so it is read before
+        // precompiling rewrites them: a run with precompiling on or off, or with a newer crossgen2, is the same build.
+        var builtFingerprints = builds.Select(b =>
+                plan.HistoryPaths is not null && !plan.BaselineOnly && plan.Recheck != RecheckMode.Off
+                    ? RecheckMemory.BuildFingerprint(Path.GetDirectoryName(b.Tests)!)
+                    : null)
+            .ToArray();
+        for (var k = 0; k < builds.Count; k++)
+        {
+            if (suitePlans[k].Precompile)
+            {
+                PrecompileSuite(run, builds[k].Tests, suitePlans[k].TestsProject, abort.Token);
+            }
+        }
         var tBuild = sw.Elapsed;
 
         var names = suitePlans.Count == 1
@@ -173,7 +187,7 @@ public static partial class Orchestrator
         var suites = suitePlans.Select((p, k) => new SuiteRun(p, builds[k].Tests, suiteBases[k], targets,
             Enumerable.Range(0, targets.Count).Where(i => p.SuiteTargets is not { } reached
                 || reached.Contains(targets[i].Project, PathCanon.Comparer)).ToList(),
-            names[k], k, suitePlans.Count)).ToList();
+            names[k], k, suitePlans.Count) { BuiltFingerprint = builtFingerprints[k] }).ToList();
         try
         {
             foreach (var s in suites)
@@ -1329,7 +1343,10 @@ public static partial class Orchestrator
         /// <summary>Take survivors from the history when their code and covering tests are unchanged (#502).</summary>
         bool Reuse,
         /// <summary>Weave the await guard (#540): on unless --no-await-guard or config await-guard: false.</summary>
-        bool AwaitGuard)
+        bool AwaitGuard,
+        /// <summary>Precompile the suite before the run (<see cref="Cli.Precompile"/>): on unless --no-precompile or
+        /// config precompile: false, and never in a folder mutato didn't build into (--tests, --shared-output).</summary>
+        bool Precompile)
     {
         /// <summary>The instrumentation payload for the target — the ONE place it is
         /// assembled (arch #2). BuildTooling.CreateCache and ToEnvironment consume the same
@@ -1602,7 +1619,8 @@ public static partial class Orchestrator
             HistoryPath: opts.NoHistory ? null
                 : HistoryPathFor(project, targets.Count, opts.History is { } h ? Path.GetFullPath(h) : config.History),
             Reuse: !opts.NoReuse && (config.Reuse ?? true),
-            AwaitGuard: !opts.NoAwaitGuard && (config.AwaitGuard ?? true));
+            AwaitGuard: !opts.NoAwaitGuard && (config.AwaitGuard ?? true),
+            Precompile: !opts.NoPrecompile && (config.Precompile ?? true) && tests is null && !sharedOutput);
 
         // A set flag the target's front-end cannot act on must say so BEFORE anything
         // builds — the alternative is a run that reports success while the flag silently
@@ -2410,6 +2428,47 @@ public static partial class Orchestrator
     /// crashes or hangs it.</summary>
     /// <param name="remembered">The run history's answer for the second pass, by the host the worker reports
     /// (#549): when it gives one, the default pass isn't run.</param>
+    /// <summary>Precompiles the suite's output folder (<see cref="Precompile"/>) and says what it did. Off for the
+    /// run, with a note, when crossgen2 can't be had or doesn't apply; the run goes on either way.</summary>
+    private static void PrecompileSuite(Activity? run, string tests, string? testsProject, CancellationToken ct)
+    {
+        var phase = RunTrace.Phase(run, "precompile");
+        // The one-time crossgen2 download restores from inside the test project, so it reads the repo's NuGet.config.
+        var fetchDir = testsProject is { } tp
+            ? Path.Combine(Path.GetDirectoryName(tp)!, "obj", "mutato", "crossgen2")
+            : Path.Combine(HistoryStore.CacheRoot(), "precompile", "fetch");
+        PrecompileOutcome outcome;
+        try
+        {
+            outcome = Precompile.Run(tests, fetchDir, HistoryStore.CacheRoot(), ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            outcome = PrecompileOutcome.Skipped(ex.Message, TimeSpan.Zero);
+        }
+        phase?.SetTag("assemblies", outcome.Assemblies);
+        phase?.SetTag("cached", outcome.FromCache);
+        phase?.SetTag("compiled", outcome.Compiled);
+        phase?.SetTag("failed", outcome.Failed);
+        phase?.SetTag("fetched", outcome.Fetched);
+        phase?.SetTag("off", outcome.Off);
+        phase?.Stop();
+
+        var fetched = outcome.Fetched is { } version ? $"downloaded crossgen2 {version} (once); " : "";
+        if (outcome.Off is { } why)
+        {
+            SetupLog.Line($"  precompile: off this run — {fetched}{why}");
+            return;
+        }
+        var failed = outcome.Failed > 0 ? $", {outcome.Failed} left to the JIT" : "";
+        var seconds = $"{outcome.Elapsed.TotalSeconds:F1}s";
+        SetupLog.Fact(SetupFact.Precompile,
+            $"  precompile: {fetched}{outcome.Assemblies} assemblies native ({outcome.FromCache} from cache, "
+            + $"{outcome.Compiled} compiled{failed}) in {seconds}",
+            $"{outcome.Assemblies} assemblies native "
+            + RunCards.Dim($"· {outcome.FromCache} cached · {outcome.Compiled} compiled{failed} · {seconds}"));
+    }
+
     private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir,
         RecheckMode recheckMode, Activity? run, int attempt, Func<string?, RecheckRecord?>? remembered = null,
         (string? Project, TestSelection? Selection) suite = default)

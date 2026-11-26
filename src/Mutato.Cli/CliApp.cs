@@ -176,6 +176,10 @@ public static class CliApp
         {
             Description = "don't route the target's waits on a task (await, .Wait(), .Result, .GetAwaiter().GetResult()) through mutato's deadline guard. By default a mutant that leaves a task forever incomplete is unwound in-process when its time runs out, instead of the worker being killed and respawned"
         };
+        var noPrecompile = new Option<bool>("--no-precompile")
+        {
+            Description = "don't precompile the suite's assemblies to native code before the run. By default crossgen2 (downloaded once through your NuGet sources) compiles them after the build, so the run's test processes don't each JIT-compile the same code; package assemblies are cached across runs, and each assembly keeps its own build's optimization level"
+        };
         var sharedOutput = new Option<bool>("--shared-output")
         {
             Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato-<config> tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them"
@@ -236,6 +240,7 @@ public static class CliApp
             noHistory,
             noReuse,
             noAwaitGuard,
+            noPrecompile,
             worker,
             coldRun,
         };
@@ -302,7 +307,8 @@ public static class CliApp
                 History: pr.GetValue(history),
                 NoHistory: pr.GetValue(noHistory),
                 NoReuse: pr.GetValue(noReuse),
-                NoAwaitGuard: pr.GetValue(noAwaitGuard));
+                NoAwaitGuard: pr.GetValue(noAwaitGuard),
+                NoPrecompile: pr.GetValue(noPrecompile));
             return await Orchestrator.RunAsync(opts);
         });
 

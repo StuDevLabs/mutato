@@ -13,6 +13,7 @@ internal enum SetupFact
     Discovered,
     Configuration,
     Build,
+    Precompile,
     Host,
     Scope,
 }
