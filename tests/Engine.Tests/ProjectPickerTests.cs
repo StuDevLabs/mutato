@@ -1,44 +1,39 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// `mutato init` in a repo where discovery can't pick a (target, tests) pair on its own.
-/// Interactively that's the inline picker (ProjectPicker); these runs are redirected, which is
-/// the picker's other half — the same RANKED shortlist printed as ready-to-paste command lines.
-/// Ranking is what both halves share, so asserting the printed order pins the picker's order too.
+/// `mutato init` in a repo where the targets or suites need choosing (ADR 0002, #633). Interactively that's two
+/// checklists, targets then suites (ProjectPicker.ResolveSets); these runs are redirected, which is the other half —
+/// the suggestion printed as one ready-to-paste command, with the suite → target table to edit it from.
 /// </summary>
 public class ProjectPickerTests
 {
     [Test]
-    public async Task Ambiguous_repo_gets_a_ranked_shortlist_not_two_flat_lists()
+    public async Task An_ambiguous_repo_gets_the_suggestion_as_one_command()
     {
         using var repo = new ScratchRepo();
         repo.Library("Widgets.Core");
         repo.Library("Widgets.Http");
-        // Two test projects each owning one library: nothing for discovery to break the tie with.
         repo.Tests("Widgets.Core.Tests", "Widgets.Core");
         repo.Tests("Widgets.Http.Tests", "Widgets.Http");
-        // Spans both libraries and names neither: the weakest signals, so it must rank last.
+        // Spans both libraries and names neither: checked for referencing them, and swept after the named suites.
         repo.Tests("Widgets.Data.Tests", "Widgets.Core", "Widgets.Http");
 
         var init = repo.Init();
 
         await Assert.That(init.ExitCode).IsEqualTo(1).Because(
             "nothing was set up, so init must fail:\n" + init.Merged);
-        // Every candidate is offered as a command you can paste, not as a path to reassemble.
         await Assert.That(init.Merged).Contains(
-            "--project src/Widgets.Core/Widgets.Core.csproj --tests-project test/Widgets.Core.Tests/Widgets.Core.Tests.csproj");
-        await Assert.That(init.Merged).Contains("sole reference · name match");
-
-        // Ranked: both sole-reference + name-match pairs beat anything Widgets.Data.Tests offers.
-        var sole = init.Merged.IndexOf("test/Widgets.Http.Tests/Widgets.Http.Tests.csproj", StringComparison.Ordinal);
-        var weak = init.Merged.IndexOf("test/Widgets.Data.Tests/Widgets.Data.Tests.csproj", StringComparison.Ordinal);
-        await Assert.That(sole).IsGreaterThanOrEqualTo(0);
-        await Assert.That(weak).IsGreaterThan(sole).Because(
-            "'sole reference · name match' must outrank a bare 'referenced':\n" + init.Merged);
+            "mutato init --project src/Widgets.Core/Widgets.Core.csproj --project src/Widgets.Http/Widgets.Http.csproj"
+            + " --tests-project test/Widgets.Core.Tests/Widgets.Core.Tests.csproj"
+            + " --tests-project test/Widgets.Http.Tests/Widgets.Http.Tests.csproj"
+            + " --tests-project test/Widgets.Data.Tests/Widgets.Data.Tests.csproj");
+        // The table: each suite with the targets it reaches.
+        await Assert.That(init.Merged).Contains("Widgets.Core*, Widgets.Http*");
+        await Assert.That(File.Exists(Path.Combine(repo.Root, ".mutato", "config.json"))).IsFalse();
     }
 
     [Test]
-    public async Task A_pinned_project_flag_narrows_the_shortlist_to_pairs_that_honour_it()
+    public async Task A_pinned_project_flag_skips_the_first_list()
     {
         using var repo = new ScratchRepo();
         repo.Library("Widgets.Core");
@@ -48,8 +43,10 @@ public class ProjectPickerTests
 
         var init = repo.Init("--project", "src/Widgets.Core/Widgets.Core.csproj");
 
-        // --project is a constraint, not a hint: Widgets.Http must not be offered at all.
-        await Assert.That(init.Merged).Contains("src/Widgets.Core/Widgets.Core.csproj");
+        // --project is a constraint, not a hint: Widgets.Http must not be offered at all, and the one suite that
+        // reaches Widgets.Core is taken without asking.
+        await Assert.That(init.ExitCode).IsEqualTo(0).Because(init.Merged);
+        await Assert.That(init.StdOut).Contains("tests : test/Widgets.Core.Tests/Widgets.Core.Tests.csproj");
         await Assert.That(init.Merged).DoesNotContain("src/Widgets.Http/Widgets.Http.csproj");
     }
 

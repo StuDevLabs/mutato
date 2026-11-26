@@ -318,17 +318,23 @@ public static class CliApp
     // `mutato init` — the one-command repo on-ramp (docs/ERGONOMICS.md).
     static Command BuildInitCommand()
     {
-        var project = new Option<string?>("--project")
-        { Description = "project to mutate (auto-discovered if omitted)" };
-        var testsProject = new Option<string?>("--tests-project")
-        { Description = "its test project (auto-discovered if omitted)" };
+        var project = new Option<string[]>("--project")
+        {
+            Description = "project to mutate (picked from a list, or discovered, if omitted). Repeatable: one run mutates every target given"
+        };
+        var testsProject = new Option<string[]>("--tests-project")
+        {
+            Description = "a test project to run against them (picked from a list of those that reach the targets, or discovered, if omitted). Repeatable"
+        };
         var source = new Option<string?>("--source")
         { Description = "extra NuGet source for the package add (e.g. a local artifacts folder while unpublished)" };
         var hooks = new Option<bool>("--hooks")
-        { Description = "also add the optional Mutato.Testing hooks package to the test project (off by default)" };
+        {
+            Description = "also add the optional Mutato.Testing hooks package to every chosen test project (off by default)"
+        };
         var plain = new Option<bool>("--plain")
         {
-            Description = "never prompt: when the project/test pair is ambiguous, print the ranked candidates as pasteable commands and exit. Automatic when output is redirected, stdin is not a terminal, or NO_COLOR/CI is set"
+            Description = "never prompt: when the targets or test projects need choosing, print the suggestion as a pasteable command, with the test project → target table to edit it from, and exit. Automatic when output is redirected, stdin is not a terminal, or NO_COLOR/CI is set"
         };
         var mascot = new Option<string?>("--mascot")
         {
@@ -343,18 +349,19 @@ public static class CliApp
         { Description = "leave an existing Stryker.NET config alone: don't ask, don't import" };
         var yes = new Option<bool>("--yes", "-y")
         {
-            Description = "when the project/test pair is ambiguous, take the top-ranked suggestion instead of asking (or, without a terminal, listing the candidates and exiting). Decides nothing else: a Stryker.NET config is still left alone unless --from-stryker"
+            Description = "when the targets or test projects need choosing, take the suggestion (the boxes checked by default) instead of asking (or, without a terminal, printing it and exiting). Decides nothing else: a Stryker.NET config is still left alone unless --from-stryker"
         };
 
         var init = new Command("init",
             "Set a repo up for mutation testing: create the .mutato/ home (a starter config.json, "
           + "plus a .gitignore that keeps reports/ untracked; a legacy mutation-config.json is "
           + "migrated) and suggest "
-          + "a pinned tool manifest for CI. With no --project/--tests-project it discovers the pair, "
-          + "and on a terminal it offers a pick-list when the repo is ambiguous. Pass --hooks to also "
-          + "add the optional Mutato.Testing hooks package to the test project. A Stryker.NET config "
+          + "a pinned tool manifest for CI. With no --project/--tests-project it asks for the projects to mutate, "
+          + "then for the test projects that reach them, as two checklists with suggestions checked (a repo with one "
+          + "of each asks nothing). Pass --hooks to also "
+          + "add the optional Mutato.Testing hooks package to the test projects. A Stryker.NET config "
           + "(stryker-config.json) is offered for import on a terminal; --from-stryker / --no-stryker decide without asking. "
-          + "--yes takes the top-ranked pair when the repo is ambiguous.")
+          + "--yes takes the suggestions without asking.")
         { project, testsProject, source, hooks, plain, mascot, fromStryker, noStryker, yes };
         init.Validators.Add(r =>
         {

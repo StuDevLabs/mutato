@@ -38,7 +38,7 @@ public class InitCommandTests : IDisposable
     private int RunInit(
         InitCommand.StrykerMode stryker = InitCommand.StrykerMode.Ask,
         string? strykerPath = null) => InitCommand.Run(
-        Project("src/Foo", "Foo"), Project("test/Foo.Tests", "Foo.Tests"),
+        [Project("src/Foo", "Foo")], [Project("test/Foo.Tests", "Foo.Tests")],
         source: null, addHooks: false, plain: true, cwd: _root, stryker: stryker, strykerPath: strykerPath);
 
     // The Html2Markdown shape (docs: the trial that motivated the import).
@@ -232,8 +232,8 @@ public class InitCommandTests : IDisposable
         await Assert.That(diag.ToString()).IsEmpty();
     }
 
-    /// <summary>A Stryker config's test-projects become the config's test projects, all of them in their order (ADR
-    /// 0002); a --tests-project given to init wins over them.</summary>
+    /// <summary>A Stryker config's test-projects are the suites checked by default (ADR 0002, #633), so --yes writes all
+    /// of them, in the order runs sweep them; a --tests-project given to init wins over them.</summary>
     [Test]
     public async Task From_stryker_writes_every_test_project_unless_init_was_given_one()
     {
@@ -254,14 +254,14 @@ public class InitCommandTests : IDisposable
                 "test/Foo.Integration.Tests/Foo.Integration.Tests.csproj", "test/Foo.Tests/Foo.Tests.csproj" ] } }
             """);
 
-        var exit = InitCommand.Run(foo, null, source: null, addHooks: false, plain: true, cwd: _root,
+        var exit = InitCommand.Run([foo], null, source: null, addHooks: false, plain: true, cwd: _root,
             stryker: InitCommand.StrykerMode.Import, yes: true);
 
         await Assert.That(exit).IsEqualTo(0);
         var cfg = MutationConfig.Load(null, _root, out _);
         await Assert.That(string.Join(", ", cfg.TestsProject!)).IsEqualTo(
-            Path.Combine(_root, "test", "Foo.Integration.Tests", "Foo.Integration.Tests.csproj") + ", "
-            + Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj"));
+            Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj") + ", "
+            + Path.Combine(_root, "test", "Foo.Integration.Tests", "Foo.Integration.Tests.csproj"));
 
         File.Delete(Path.Combine(_root, ".mutato", "config.json"));
         await Assert.That(RunInit(InitCommand.StrykerMode.Import)).IsEqualTo(0);
@@ -396,29 +396,31 @@ public class InitCommandTests : IDisposable
     }
 
     [Test]
-    public async Task Yes_takes_the_top_suggestion_of_an_ambiguous_pick()
+    public async Task Yes_takes_the_suggested_suites_of_a_target_two_suites_test()
     {
-        // Foo.Tests is named for Foo but references only Foo.Plugin, which doesn't reach Foo:
-        // ambiguous, with the name match ranked first.
-        Project("src/Foo", "Foo");
-        Project("src/Foo.Plugin", "Foo.Plugin");
-        var tests = Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj");
-        Directory.CreateDirectory(Path.GetDirectoryName(tests)!);
-        File.WriteAllText(tests,
-            """
-            <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject></PropertyGroup>
-              <ItemGroup><ProjectReference Include="../../src/Foo.Plugin/Foo.Plugin.csproj" /></ItemGroup>
-            </Project>
-            """);
+        // Two suites, each named for Foo: both are checked by default, so there is a choice to make.
+        var foo = Project("src/Foo", "Foo");
+        var suites = new[] { "Foo.Tests", "Foo.IntegrationTests" }.Select(name =>
+        {
+            var p = Path.Combine(_root, "test", name, $"{name}.csproj");
+            Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+            File.WriteAllText(p,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject></PropertyGroup>
+                  <ItemGroup><ProjectReference Include="../../src/Foo/Foo.csproj" /></ItemGroup>
+                </Project>
+                """);
+            return p;
+        }).ToList();
         await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root)).IsEqualTo(1)
-            .Because("without --yes an ambiguous pair is listed, not picked");
+            .Because("without --yes the suggestion is printed, not taken");
         await Assert.That(File.Exists(Path.Combine(_root, ".mutato", "config.json"))).IsFalse();
 
         await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root, yes: true)).IsEqualTo(0);
 
         var cfg = MutationConfig.Load(null, _root, out _);
-        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
-        await Assert.That(cfg.TestsProject).IsEquivalentTo([tests]);
+        await Assert.That(cfg.Project).IsEquivalentTo([foo]);
+        await Assert.That(string.Join(", ", cfg.TestsProject!)).IsEqualTo(string.Join(", ", suites));
     }
 }

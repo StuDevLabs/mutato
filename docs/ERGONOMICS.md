@@ -166,6 +166,16 @@ mutato                                    # score + HTML/JSON
    events only reach a **focused** visual (`ctx.App.Focus(body)` on the first frame — a live region
    focuses nothing by default), and `Markup`'s interpolated-string overload **escapes its holes**,
    so markup spliced in from a variable renders literally unless you build the string first.
+   **Targets, then suites (ADR 0002, #633):** init now asks with two checklists (`MultiSelect`,
+   the same `Terminal.Live` approach): every non-test project a suite reaches, with the targets
+   some suite is named for checked (else the top-ranked pair's); then the suites that reach the
+   chosen ones, with those named for or directly referencing one checked. Space toggles, `a`/`n`
+   check all/none while no filter is typed (`/` opens a filter that starts with either letter),
+   enter accepts. A one-entry list, a Stryker `project` naming one target, or defaults equal to
+   the pair `Analyze` auto-picks ask nothing. `--yes` takes the defaults; without a terminal they
+   are printed as one pasteable `mutato init --project … --tests-project …` plus the suite →
+   target table, exit 1. The pair shortlist above remains the fallback for repos whose suites
+   reach no project (a target consumed as a package).
 5. ✅ `/t:Mutate` target in the package's `buildTransitive` targets. It invokes
    `mutato --tests-project <this csproj>`; to support that shape the CLI now derives the target
    from the test project's single non-test ProjectReference when `--project` is absent.

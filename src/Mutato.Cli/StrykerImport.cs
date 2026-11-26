@@ -133,11 +133,13 @@ public static class StrykerImport
     /// Map Stryker <paramref name="options"/> (the "stryker-config" object) into mutato config keys.
     /// <paramref name="projectDir"/> is the target project's directory relative to the init root
     /// (forward slashes; "" when the project sits at the root): Stryker's mutate globs are
-    /// project-relative, mutato's files globs are path suffixes, so rooting needs it.
+    /// project-relative, mutato's files globs are path suffixes, so rooting needs it. Null when init set up several
+    /// targets and the Stryker project names none of them: then the globs aren't mapped, since they are relative to
+    /// one project's folder and there is no telling which.
     /// <paramref name="configDir"/> is the Stryker config's own directory relative to the init root, in the same form:
     /// its test-projects are relative to it, mutato's tests-project to the root.
     /// </summary>
-    public static Mapping Map(JsonElement options, string projectDir, string configDir = "")
+    public static Mapping Map(JsonElement options, string? projectDir, string configDir = "")
     {
         var cfg = new MutationConfig();
         var imported = new List<string>();
@@ -349,11 +351,27 @@ public static class StrykerImport
     // would quietly mutate LESS than Stryker did.
     internal static void MapMutate(
         IEnumerable<string> patterns,
-        string projectDir,
+        string? projectDir,
         MutationConfig cfg,
         List<string> imported,
         List<Dropped> dropped)
     {
+        if (projectDir is null)
+        {
+            // Several targets, none of them Stryker's project: anything but "everything" (mutato's default too) would
+            // need a guess at which folder the globs were written against.
+            var narrowing = patterns.Select(p => p.Replace('\\', '/').Trim())
+                .Where(p => !p.StartsWith('!') && p is not ("**/*" or "**/*.cs" or "**" or "./**/*" or "./**/*.cs"))
+                .ToList();
+            if (narrowing.Count > 0)
+            {
+                dropped.Add(new("mutate", "its globs are relative to one project's folder, and init set up several "
+                    + "targets without Stryker's project among them — set files by hand"));
+                return;
+            }
+            projectDir = "";
+        }
+
         // The rooting prefix. The wrapper matches globs against absolute source paths, where a ".."
         // segment never appears, so a project outside the init root (init run from the tests dir:
         // ../../src/Foo) anchors on what is left after the parent hops — still the project's own
@@ -440,11 +458,20 @@ public static class StrykerImport
     /// <summary>Does <paramref name="pair"/> agree with the Stryker config's project / test-projects?
     /// Null when the config names neither. <paramref name="configDir"/> anchors test-projects.</summary>
     public static bool? Agrees(Mapping m, string configDir, ProjectDiscovery.Pair pair) =>
+        Agrees(m, configDir, [pair.Project], [pair.TestsProject]);
+
+    /// <summary>As the pair overload, for a run of several targets and suites: its project names one of
+    /// <paramref name="targets"/>, and one of its test-projects is among <paramref name="suites"/>.</summary>
+    public static bool? Agrees(
+        Mapping m,
+        string configDir,
+        IReadOnlyList<string> targets,
+        IReadOnlyList<string> suites) =>
         m.ProjectName is null && m.TestProjects.Count == 0
             ? null
-            : (m.ProjectName is null || NameMatches(m.ProjectName, pair.Project))
+            : (m.ProjectName is null || targets.Any(t => NameMatches(m.ProjectName, t)))
               && (m.TestProjects.Count == 0 || m.TestProjects.Any(
-                  t => SamePath(Path.Combine(configDir, t), pair.TestsProject)));
+                  t => suites.Any(s => SamePath(Path.Combine(configDir, t), s))));
 
     /// <summary><paramref name="path"/>, relative to <paramref name="dir"/>, as a path relative to the root
     /// <paramref name="dir"/> is relative to: forward slashes, <c>.</c> and <c>..</c> segments folded in. A rooted path

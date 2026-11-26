@@ -244,6 +244,15 @@ public static class ProjectDiscovery
             .ToList();
     }
 
+    // A test project's name without its test suffix: "Kevlar.IntegrationTests" -> "Kevlar".
+    static string Stem(string testsProject)
+    {
+        var name = Path.GetFileNameWithoutExtension(testsProject);
+        return TestNameSuffixes.FirstOrDefault(
+            x => name.Length > x.Length && name.EndsWith(x, StringComparison.OrdinalIgnoreCase))
+            is { } suffix ? name[..^suffix.Length] : name;
+    }
+
     // "Superpower.Benchmarks", "samples", "ParserBenchmarks": a dotted segment of the name that is one
     // of HarnessNameEndings, in any case, or ends in one as a capitalized word ("Resample" doesn't).
     static bool IsHarnessNamed(string project) =>
@@ -325,6 +334,181 @@ public static class ProjectDiscovery
     public static IReadOnlyList<string> SuitesFor(IReadOnlyList<string> targets, string root)
     {
         var wanted = targets.Select(PathCanon.Full).ToHashSet(PathCanon.Comparer);
+        var found = new List<string>();
+        foreach (var project in FindProjects(root))
+        {
+            if (!IsTestProject(project) || IsHarnessNamed(project))
+            {
+                continue;
+            }
+            var reach = ReferenceClosure([project]).Select(PathCanon.Full).Where(wanted.Contains).ToList();
+            if (reach.Count > 0
+                && (reach.Any(t => ExactNameMatch(project, t)) || ProjectRefs(project)
+                    .Select(PathCanon.Full)
+                    .Any(wanted.Contains)))
+            {
+                found.Add(PathCanon.Full(project));
+            }
+        }
+        return SweepOrder(targets, [.. found.Distinct(PathCanon.Comparer).Order(StringComparer.Ordinal)]);
+    }
+
+    /// <summary>A test project <c>mutato init</c> offers (ADR 0002): the non-test projects it <see cref="Reaches"/>
+    /// through its <c>ProjectReference</c> closure, those of them it is <see cref="Named"/> for ("Foo.Tests" -> Foo) and
+    /// those it references <see cref="Direct"/>ly. <see cref="Harness"/>: a benchmark or sample project (#614), listed but
+    /// never checked by default.</summary>
+    public sealed record Suite(
+        string Path,
+        IReadOnlyList<string> Reaches,
+        IReadOnlyList<string> Named,
+        IReadOnlyList<string> Direct,
+        bool Harness);
+
+    /// <summary>
+    /// <c>mutato init</c>'s two lists (ADR 0002). <see cref="Targets"/>: every non-test project at least one of
+    /// <see cref="Suites"/> reaches, by name. <see cref="DefaultTargets"/>: those checked at first, the targets some suite
+    /// is named for, else the top-ranked pair's target. <see cref="Suites"/>: every test project that reaches one, by
+    /// name; <see cref="SuitesFor"/> narrows them to the chosen targets and <see cref="DefaultSuites"/> checks some.
+    /// </summary>
+    public sealed record Lists(
+        IReadOnlyList<string> Targets,
+        IReadOnlyList<Suite> Suites,
+        IReadOnlyList<string> DefaultTargets)
+    {
+        /// <summary>The suites that reach one of <paramref name="targets"/>: init's second list.</summary>
+        public IReadOnlyList<Suite> SuitesFor(IEnumerable<string> targets)
+        {
+            var chosen = targets.ToHashSet(PathCanon.Comparer);
+            return [.. Suites.Where(s => s.Reaches.Any(chosen.Contains))];
+        }
+
+        /// <summary>
+        /// The suites checked at first for <paramref name="targets"/>: those named for, or directly referencing, one of
+        /// them; a suite that reaches them only indirectly stays unchecked, as does a benchmark or sample project.
+        /// <paramref name="preferred"/> (a Stryker config's test-projects) replaces that rule wherever it names a suite
+        /// of the list. Either way, a target none of the checked suites reaches gets the one suite that reaches it most
+        /// plainly, so the defaults are always a run the CLI accepts. In sweep order (<see cref="SweepOrder"/>).
+        /// </summary>
+        public IReadOnlyList<string> DefaultSuites(
+            IReadOnlyList<string> targets,
+            IReadOnlyList<string>? preferred = null)
+        {
+            var chosen = targets.ToHashSet(PathCanon.Comparer);
+            var offered = SuitesFor(targets);
+            var picked = preferred?.ToHashSet(PathCanon.Comparer) is { } wanted
+                && offered.Where(s => wanted.Contains(s.Path)).ToList() is { Count: > 0 } named
+                ? named
+                : [.. offered.Where(s => !s.Harness && (s.Named.Any(chosen.Contains) || s.Direct.Any(chosen.Contains)))];
+            foreach (var target in targets)
+            {
+                if (!picked.Any(s => s.Reaches.Contains(target, PathCanon.Comparer))
+                    && offered.Where(s => s.Reaches.Contains(target, PathCanon.Comparer))
+                        .OrderBy(s => s.Harness)
+                        .ThenBy(s => NameMatches(s.Path, target) ? 0 : 1)
+                        .ThenBy(s => System.IO.Path.GetFileNameWithoutExtension(s.Path).Length)
+                        .ThenBy(s => s.Path, StringComparer.Ordinal)
+                        .FirstOrDefault() is { } plainest)
+                {
+                    picked.Add(plainest);
+                }
+            }
+            return InSweepOrder(targets, [.. picked.Select(s => s.Path)]);
+        }
+
+        /// <summary><paramref name="suites"/> as init writes them: <see cref="SweepOrder"/>, and among suites it ranks
+        /// alike by name, the plainest of one stem first (Kevlar.Tests before Kevlar.IntegrationTests), as the pair
+        /// shortlist ranks.</summary>
+        public static IReadOnlyList<string> InSweepOrder(IReadOnlyList<string> targets, IEnumerable<string> suites) =>
+            SweepOrder(targets, [.. suites
+                    .OrderBy(Stem, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(s => System.IO.Path.GetFileNameWithoutExtension(s).Length)
+                    .ThenBy(s => s, StringComparer.Ordinal)]);
+    }
+
+    /// <summary>
+    /// init's lists for the repo under <paramref name="root"/>, or for <paramref name="suites"/> alone when the user
+    /// named the test projects (<c>--tests-project</c>): then the targets are what those reach, and checked by default
+    /// are those they are named for, else the ones they derive (<see cref="TargetForTests"/>). Empty when no test
+    /// project reaches any other project (a suite that consumes its target as a package): the caller falls back to
+    /// <see cref="Analyze"/>'s pairs.
+    /// </summary>
+    public static Lists InitLists(string root, IReadOnlyList<string>? suites = null)
+    {
+        var isTestCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        bool IsTest(string p) => isTestCache.TryGetValue(p, out var v) ? v : isTestCache[p] = IsTestProject(p);
+
+        var projects = suites is null
+            ? FindProjects(root).Select(p => Path.GetFullPath(p)).ToList()
+            : [];
+        var pool = suites?.Select(s => Path.GetFullPath(s)).Distinct(PathCanon.Comparer).ToList()
+            ?? projects.Where(IsTest).ToList();
+
+        var found = new List<Suite>();
+        foreach (var suite in pool)
+        {
+            var reaches = ReferenceClosure([suite])
+                .Where(p => !PathCanon.Comparer.Equals(p, suite) && File.Exists(p) && !IsTest(p))
+                .ToList();
+            if (reaches.Count == 0)
+            {
+                continue;
+            }
+            var direct = ProjectRefs(suite).Where(r => !IsTest(r)).Distinct(PathCanon.Comparer).ToList();
+            found.Add(new Suite(
+                suite,
+                ByName(reaches),
+                ByName(reaches.Where(t => ExactNameMatch(suite, t))),
+                direct,
+                IsHarnessNamed(suite)));
+        }
+        found = [.. found.OrderBy(s => Path.GetFileNameWithoutExtension(s.Path), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Path, StringComparer.Ordinal)];
+        var targets = ByName(found.SelectMany(s => s.Reaches));
+        if (targets.Count == 0)
+        {
+            return new Lists([], [], []);
+        }
+
+        // Named test projects each bring the targets they are named for, else the one they derive, else their
+        // top-ranked pair's, so none is left with nothing to test; a repo's checks the targets some suite is named for.
+        var defaults = suites is not null
+            ? ByName(found.SelectMany(s => s.Named.Count > 0 ? s.Named
+                : TargetForTests(s.Path) is { } derived && s.Reaches.Contains(
+                    Path.GetFullPath(derived),
+                    PathCanon.Comparer)
+                    ? [Path.GetFullPath(derived)]
+                    : [TopTarget([s])]))
+            : ByName(found.Where(s => !s.Harness).SelectMany(s => s.Named).Where(t => !IsHarnessNamed(t)));
+        if (defaults.Count == 0)
+        {
+            defaults = [TopTarget(found)];
+        }
+        return new Lists(targets, found, defaults);
+
+        // The target of the best-ranked pair among these suites that one of them reaches.
+        string TopTarget(IReadOnlyList<Suite> from)
+        {
+            var reached = from.SelectMany(s => s.Reaches).ToHashSet(PathCanon.Comparer);
+            var nonTests = suites is null ? projects.Where(p => !IsTest(p)).ToList() : [.. reached];
+            var refs = from.ToDictionary(s => s.Path, s => s.Direct.ToList(), StringComparer.OrdinalIgnoreCase);
+            return Rank([.. from.Select(s => s.Path)], nonTests, refs)
+                .FirstOrDefault(c => reached.Contains(c.Pair.Project))?.Pair.Project ?? from[0].Reaches[0];
+        }
+
+        static List<string> ByName(IEnumerable<string> paths) => [.. paths.Distinct(PathCanon.Comparer)
+                .OrderBy(p => Path.GetFileNameWithoutExtension(p), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(p => p, StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// <paramref name="suites"/> in the order a run sweeps them, as init writes them (ADR 0002): a suite named for a
+    /// target that other targets of the run depend on first, then the rest named for one, then those that only reach
+    /// one, each group in the order given.
+    /// </summary>
+    public static IReadOnlyList<string> SweepOrder(IReadOnlyList<string> targets, IReadOnlyList<string> suites)
+    {
+        var wanted = targets.Select(PathCanon.Full).ToHashSet(PathCanon.Comparer);
 
         HashSet<string> Reach(string project) =>
             ReferenceClosure([project]).Select(PathCanon.Full).Where(wanted.Contains).ToHashSet(PathCanon.Comparer);
@@ -338,34 +522,12 @@ public static class ProjectDiscovery
                 dependents[dep]++;
             }
         }
-
-        var found = new List<(string Suite, bool Named, int Dependents)>();
-        foreach (var project in FindProjects(root))
-        {
-            if (!IsTestProject(project) || IsHarnessNamed(project))
-            {
-                continue;
-            }
-            var reach = Reach(project);
-            if (reach.Count == 0)
-            {
-                continue;
-            }
-            var named = reach.Where(t => ExactNameMatch(project, t)).ToList();
-            var direct = ProjectRefs(project).Select(PathCanon.Full).Any(wanted.Contains);
-            if (named.Count > 0 || direct)
-            {
-                found.Add((PathCanon.Full(project), named.Count > 0,
-                    named.Count > 0 ? named.Max(t => dependents[t]) : 0));
-            }
-        }
-        return found
-            .OrderBy(f => f.Named ? 0 : 1)
-            .ThenByDescending(f => f.Dependents)
-            .ThenBy(f => f.Suite, StringComparer.Ordinal)
-            .Select(f => f.Suite)
-            .Distinct(PathCanon.Comparer)
-            .ToList();
+        return [.. suites
+                .Select((s, i) => (Suite: s, Index: i, Named: Reach(s).Where(t => ExactNameMatch(s, t)).ToList()))
+                .OrderBy(f => f.Named.Count > 0 ? 0 : 1)
+                .ThenByDescending(f => f.Named.Count > 0 ? f.Named.Max(t => dependents[t]) : 0)
+                .ThenBy(f => f.Index)
+                .Select(f => f.Suite)];
     }
 
     // The one target among <paramref name="targets"/> that <paramref name="testsProject"/> is named
