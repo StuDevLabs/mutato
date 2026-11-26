@@ -109,7 +109,7 @@ public static class Orchestrator
             Console.Error.WriteLine("aborted (Ctrl-C) — nothing was mutated or scored.");
             return 130;
         }
-        var (catalog, tests, targetFileName, recovery) = build;
+        var (catalog, tests, targetFileName, recovery, idBases) = build;
         // The run history keys mutants from the whole build: --since below drops mutants by line, and a key's
         // ordinal counts identical mutants in the same member, so a scoped catalog would renumber them.
         var keyCatalog = catalog;
@@ -205,7 +205,8 @@ public static class Orchestrator
             Assembly.GetEntryAssembly()!.Location,
             plan.Host,
             plan.Selection,
-            effHost);
+            effHost,
+            idBases);
         pool.TraceRun = run;
         // #334: a worker that keeps failing to bind one assembly name says so, unprompted, and the
         // run says it once. Loud on FIRST fire only — the same rule the recycle warning follows
@@ -1979,8 +1980,13 @@ public static class Orchestrator
         return plan;
     }
 
+    /// <param name="IdBases">The id base of the instrumented target the tests load, by its assembly name (ADR 0002);
+    /// null when that assembly couldn't be read.</param>
     private sealed record BuildOutput(IReadOnlyList<Mutant> Catalog, string Tests, string TargetFileName,
-        InstrumentationRecovery? Recovery = null);
+        InstrumentationRecovery? Recovery = null, IdBases? IdBases = null);
+
+    static IdBases? BasesFor(string loadedTarget) =>
+        IdBases.AssemblyNameOf(loadedTarget) is { } name ? IdBases.Single(name) : null;
 
     // Build + instrument. Cooperative hooks are the TEST AUTHOR's opt-in: reference
     // the optional Mutato.Testing library and flow MutationTesting.CancellationToken /
@@ -2026,7 +2032,7 @@ public static class Orchestrator
         // Instrument only the compile for tf (#605): the tests' graph can compile the target again for another
         // framework, and that compile would overwrite the catalog. Keyed on the moniker each compile carries.
         var request = plan.Request(targetFileName, props[3]);
-        var cache = bt.CreateCache(project, tf, request);
+        var cache = bt.CreateCache(project, tf, request, objDll);
         if (!cache.CanReuse)
         {
             cache.Invalidate();
@@ -2040,6 +2046,8 @@ public static class Orchestrator
                     $"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
             }
         }
+
+        ForgetFormerTargets(bt, testsProject, [project]);
 
         SetupLog.BuildStarting(
             $"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented {targetFileName} ({tf}) via {BuildTooling.WrapperNameFor(project)} …",
@@ -2122,7 +2130,7 @@ public static class Orchestrator
             SetupLog.Refuse($"tests not found: {tests}");
             return null;
         }
-        return new BuildOutput(catalog, tests, targetFileName, recovery);
+        return new BuildOutput(catalog, tests, targetFileName, recovery, BasesFor(loadedDll));
     }
 
     /// <summary>The framework the tests loaded, when it isn't the <paramref name="tf"/> mutato resolved: a test
@@ -2151,6 +2159,53 @@ public static class Orchestrator
             : null;
 
     static bool HasCatalog(string catFile) => File.Exists(catFile) && new FileInfo(catFile).Length > 0;
+
+    /// <summary>
+    /// Compile plain every project of the tests' graph that an earlier run instrumented as its target and this run
+    /// doesn't (#628). Nothing else would: MSBuild finds it up to date, the tests load its woven mutants, and their ids
+    /// are the same small numbers as this run's. Found by the stamp that run left in its obj/mutato, so a project no run
+    /// targeted costs a directory probe and nothing more; the stamp goes too, since it vouched for the woven build.
+    /// </summary>
+    static void ForgetFormerTargets(BuildTooling bt, string testsProject, IReadOnlyCollection<string> targets)
+    {
+        var keep = targets.Append(testsProject).Select(PathCanon.Full).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var project in ProjectDiscovery.ReferenceClosure([testsProject]).Select(PathCanon.Full))
+        {
+            var stamp = InstrumentCache.StampPath(
+                Path.Combine(Path.GetDirectoryName(project)!, "obj", "mutato"), bt.Configuration);
+            if (keep.Contains(project) || !File.Exists(stamp))
+            {
+                continue;
+            }
+
+            // Each framework's own output path, read rather than derived from one: a project can name its output per
+            // framework, and the stamp goes below, so a woven file left in one of them would never be found again.
+            // A former target is rare and is cleared once, so the evaluation per framework is cheap.
+            var tfms = bt.DetectTfms(project);
+            foreach (var tf in tfms.DefaultIfEmpty(""))
+            {
+                var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath",
+                    "MSBuildProjectDirectory");
+                var objDll = props[0].Length == 0
+                    ? null
+                    : Path.Combine(props[2], props[1].Replace('\\', Path.DirectorySeparatorChar), props[0]);
+                if (objDll is not null && File.Exists(objDll))
+                {
+                    File.Delete(objDll);
+                }
+            }
+            try
+            {
+                File.Delete(stamp);
+            }
+            catch (IOException)
+            {
+                // The forced compile is what matters; a stamp left behind no longer matches its assembly (#628).
+            }
+            SetupLog.Line(
+                $"  {Path.GetFileName(project)}: an earlier run instrumented it as its target; compiling it plain");
+        }
+    }
 
     /// <summary>Delete the target's obj assembly in every TFM, so the next build compiles it through the wrapper.
     /// The count deleted.</summary>
@@ -2332,7 +2387,7 @@ public static class Orchestrator
         {
             return null; // bailed to pass-through; BuildTooling already said why
         }
-        return new BuildOutput(instrumented.Catalog, tests, targetFileName, instrumented.Recovery);
+        return new BuildOutput(instrumented.Catalog, tests, targetFileName, instrumented.Recovery, BasesFor(target));
     }
 
     /// <param name="SuiteWallMs">Measured wall time of the first (coverage) pass — one whole suite
@@ -4448,6 +4503,7 @@ public static class Orchestrator
                     psi.Environment["MUTANT_ACTIVE_ID"] = m.Id.ToString();
                     psi.Environment["MUTANT_DEADLINE_MS"] = budget.DeadlineMs.ToString();
                     TestHostEnv.Scrub(psi);
+                    IdBases.ApplyTo(psi, pool.IdBases);
                     // Only a bailing worker acts on this (a bare exec has nothing watching, and VSTest's
                     // cold runner ignores it), and only when the baseline had timings to size the window
                     // from.
