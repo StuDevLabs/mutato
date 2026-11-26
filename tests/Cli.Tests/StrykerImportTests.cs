@@ -10,7 +10,7 @@ namespace Cli.Tests;
 /// </summary>
 public class StrykerImportTests
 {
-    private static StrykerImport.Mapping Map(string json, string projectDir = "src/Foo")
+    private static StrykerImport.Mapping Map(string json, string? projectDir = "src/Foo")
     {
         var options = StrykerImport.Parse(json, out var error);
         if (options is null)
@@ -171,6 +171,20 @@ public class StrykerImportTests
         var ancestor = Map("""{ "stryker-config": { "mutate": ["Retry/*.cs"] } }""", "../..");
         await Assert.That(ancestor.Config.Files).IsNull();
         await Assert.That(DroppedKeys(ancestor)).IsEquivalentTo(["mutate \"Retry/*.cs\""]);
+    }
+
+    /// <summary>Several targets (#633): the globs are relative to one project's folder and files would scope every
+    /// target alike, so they aren't mapped at all; "everything" needs no folder and says nothing.</summary>
+    [Test]
+    public async Task Without_one_project_to_anchor_on_the_mutate_globs_are_not_mapped()
+    {
+        var m = Map("""{ "stryker-config": { "mutate": ["**/*Service.cs", "Retry/*.cs"] } }""", null);
+        await Assert.That(m.Config.Files).IsNull();
+        await Assert.That(DroppedKeys(m)).IsEquivalentTo(["mutate"]);
+
+        var everything = Map("""{ "stryker-config": { "mutate": ["**/*", "!**/Migrations/*.cs"] } }""", null);
+        await Assert.That(everything.Config.Files).IsNull();
+        await Assert.That(DroppedKeys(everything)).IsEquivalentTo(["mutate \"!**/Migrations/*.cs\""]);
     }
 
     [Test]

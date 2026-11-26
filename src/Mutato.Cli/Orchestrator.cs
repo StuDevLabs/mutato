@@ -2170,7 +2170,7 @@ public static partial class Orchestrator
     static void ForgetFormerTargets(BuildTooling bt, string testsProject, IReadOnlyCollection<string> targets)
     {
         var keep = targets.Append(testsProject).Select(PathCanon.Full).ToHashSet(PathCanon.Comparer);
-        foreach (var project in ProjectDiscovery.ReferenceClosure([testsProject]).Select(PathCanon.Full))
+        foreach (var project in ProjectDiscovery.ReferenceClosure([testsProject], built: true).Select(PathCanon.Full))
         {
             var stamp = InstrumentCache.StampPath(
                 Path.Combine(Path.GetDirectoryName(project)!, "obj", "mutato"), bt.Configuration);

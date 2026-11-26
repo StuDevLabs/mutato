@@ -211,7 +211,9 @@ public sealed class BuildTooling
             .Select(owner => ProjectFiles(owner) is [var project] ? project : null);
         // An owner the built project doesn't reference gets its own build: a plain build of the built
         // project writes no output of a project outside its graph, hardcoded path or not.
-        var reach = builtProject is null ? null : ProjectDiscovery.ReferenceClosure([Path.GetFullPath(builtProject)]);
+        var reach = builtProject is null
+            ? null
+            : ProjectDiscovery.ReferenceClosure([Path.GetFullPath(builtProject)], built: true);
         var outside = reach is null ? [] : owners.Where(p => p is null || !reach.Contains(p)).ToList();
         // Those come first: the built project's own build step is what reads their output.
         var builds = (builtProject is null ? owners : outside.Append(builtProject))

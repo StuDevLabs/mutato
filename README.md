@@ -48,8 +48,9 @@ dotnet tool install -g --add-source artifacts dotnet-mutato --prerelease
 Then, from the root of the repository you want to test:
 
 ```bash
-mutato init      # discover the target/test pair, write .mutato/config.json
-                 # (asks when the repo is ambiguous; --yes takes the top suggestion)
+mutato init      # pick the projects to mutate, then the test projects that reach them,
+                 # and write .mutato/config.json (two checklists with suggestions checked;
+                 # a repo with one of each asks nothing; --yes takes the suggestions)
 mutato           # your first mutation score
 ```
 
@@ -163,7 +164,8 @@ Coming from Stryker.NET? `mutato init` finds a `stryker-config.json` (here, or i
 project's folder) and offers to import it: `thresholds.high`/`break` (with `thresholds.basis: "all"`,
 since Stryker's score counts uncovered mutants as survived), the `since` target,
 `concurrency` → `workers`, `configuration`, `target-framework` → `tf`, `ignore-methods` as-is, and
-the `mutate` globs that mean the same as `files`. Everything else is listed as not imported. mutato
+the `mutate` globs that mean the same as `files`. Its `test-projects` are the test projects `init`
+checks by default. Everything else is listed as not imported. mutato
 doesn't read `// Stryker disable` comments. `init` lists each one: a region that covers whole
 declarations gets a suggested `[ExcludeFromCodeCoverage(Justification = "<reason>")]`, and any
 other region is named with the reason it has no equivalent. `init` never edits your source. On a terminal it asks; pass
