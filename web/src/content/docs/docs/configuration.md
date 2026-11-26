@@ -35,21 +35,40 @@ both scores either way, and when more than 10% of mutants have no covering test
 it names the files they are in. Unknown keys print a warning rather than
 failing the run.
 
-### Several test projects
+### Several projects and test projects
 
-`tests-project` also takes an array, and `--tests-project` can be given more
-than once (a flag replaces the config's list). Every test project must reference
-the project under mutation, directly or through another project. Each one's
-suite runs once unmutated first, and all of them must pass before any mutant
-runs. Then each test project runs the mutants in the order given, skipping any
-that an earlier one killed. A mutant counts as killed if any test project killed
-it, and as survived only if it survived every test project that covers it. The
-summary prints a line for each test project under the one score, and the
-reports prefix each covering or killing test with its test project's name.
+`project` and `tests-project` each take a string or an array, and `--project`
+and `--tests-project` can be given more than once (a flag replaces the config's
+list). A test project tests every project under mutation that it references,
+directly or through another project; nothing pairs them by hand. Every project
+under mutation must be referenced by at least one test project, and every test
+project must reference at least one of them, or the run stops before building.
+Each test project is built once, and a project two of them reference compiles
+once.
+
+Each test project's suite runs once unmutated first, and all of them must pass
+before any mutant runs. Then each test project runs the mutants of the projects
+it references, in the order given, skipping any that an earlier one killed. A
+mutant counts as killed if any test project killed it, and as survived only if
+it survived every test project that covers it. The run has one score over every
+project's mutants, and `thresholds.break` gates it. The summary prints a line
+for each project and each test project under it, and the reports prefix each
+covering or killing test with its test project's name.
 
 ```json
+"project": ["src/Lib/Lib.csproj", "src/Lib.Extras/Lib.Extras.csproj"],
 "tests-project": ["test/Lib.Tests/Lib.Tests.csproj", "test/Lib.Integration.Tests/Lib.Integration.Tests.csproj"]
 ```
+
+Given projects but no test projects, the run takes every test project that
+references one of them and is named for one of them (`Lib.Tests` for `Lib`) or
+references one directly; one named for a project the others depend on goes
+first. It looks for them in the git checkout of the first project listed (the
+working directory, outside git), and nowhere else: list `tests-project`
+yourself when a test project lives outside it. Two test projects that load a
+project built for different target frameworks are refused, since each loads the
+framework its own reference picks and `--tf` can't change that: make their
+references agree, or run them apart.
 
 ### Leaving code out
 
@@ -111,7 +130,8 @@ What maps, and what doesn't:
 | `configuration` | `configuration`. |
 | `target-framework` | `tf`. |
 | `mutate` | `files`, where the glob means the same files: a leading `**/` is kept as-is, a project-relative path is rooted at the project's folder, match-everything (`**/*`) needs no key. `!` exclusions, `{start..end}` spans and a `**` mid-path are listed as not imported — and if any include can't be mapped, none are, since a partial list would mutate less than Stryker did. |
-| `project`, `test-projects` | Checked against the discovered pair (and used to settle an ambiguous one); discovery or your flags win a disagreement, and init says so. |
+| `test-projects` | `tests-project`, the whole list in its order, each path rebased from the Stryker config's folder. A `--tests-project` given to init wins. |
+| `project` | Checked against the discovered pair (and used to settle an ambiguous one, as `test-projects` is); discovery or your flags win a disagreement, and init says so. |
 | `solution` | Not imported: mutato builds the target/test pair. |
 | `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of measured test time isn't mutato's per-mutant ceiling (`timeout`). |
 | `ignore-methods` | `ignore-methods`, as-is: the glob syntax is the same. |

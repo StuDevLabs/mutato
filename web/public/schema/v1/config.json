@@ -13,14 +13,14 @@
       "description": "This file's JSON Schema, for editor completion and validation."
     },
     "project": {
-      "description": "Project to mutate (the code under test), or several: every one the tests project reaches is mutated and scored in one run. Auto-discovered if omitted.",
+      "description": "Project to mutate (the code under test), or several, scored in one run: each test project tests every one of them it references, directly or through another project. Auto-discovered if omitted; given without tests-project, its test projects are found (those named for one of them, or referencing one directly) in the git checkout of the first project listed, or the working directory outside git; list tests-project for one that lives elsewhere.",
       "anyOf": [
         { "type": "string" },
         { "type": "array", "items": { "type": "string" }, "minItems": 1 }
       ]
     },
     "tests-project": {
-      "description": "Test project to build and run against the mutated target, or several: each is scored in turn, in this order, and a mutant one kills is not run by the next.",
+      "description": "Test project to build and run against the mutated targets it references, or several: each is scored in turn, in this order, and a mutant one kills is not run by the next.",
       "anyOf": [
         { "type": "string" },
         { "type": "array", "items": { "type": "string" }, "minItems": 1 }

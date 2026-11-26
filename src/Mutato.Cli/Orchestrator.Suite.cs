@@ -17,13 +17,15 @@ public static partial class Orchestrator
     private sealed class SuiteRun : IDisposable
     {
         public SuiteRun(RunPlan plan, string tests, IdBases? idBases, IReadOnlyList<BuiltTarget> targets,
-            string name = "", int index = 0, int count = 1)
+            IReadOnlyList<int> reach, string name = "", int index = 0, int count = 1)
         {
             Plan = plan;
             Tests = tests;
             TestDir = Path.GetDirectoryName(tests)!;
             IdBases = idBases;
             Targets = targets;
+            Reach = reach;
+            reached = [.. reach];
             Name = name;
             Index = index;
             Count = count;
@@ -106,6 +108,23 @@ public static partial class Orchestrator
         {
             get;
         }
+        /// <summary>The targets this suite tests, by their place in <see cref="Targets"/>: those it reaches (ADR 0002), in
+        /// the run's order. Every target, in a run with one suite.</summary>
+        public IReadOnlyList<int> Reach
+        {
+            get;
+        }
+        private readonly HashSet<int> reached;
+
+        /// <summary>Whether <paramref name="m"/> is a mutant of a target this suite reaches.</summary>
+        public bool Reaches(Mutant m) => reached.Contains(TargetIndexOf(Targets, m.Id));
+
+        /// <summary>Whether this suite reaches target <paramref name="k"/> of the run.</summary>
+        public bool Reaches(int k) => reached.Contains(k);
+
+        /// <summary>The mutants of <paramref name="catalog"/> this suite tests: its targets'.</summary>
+        public IReadOnlyList<Mutant> Mine(IReadOnlyList<Mutant> catalog) =>
+            Reach.Count == Targets.Count ? catalog : catalog.Where(Reaches).ToList();
 
         // ---- before the UI ----------------------------------------------------------------------------------------
         public string? Linked
@@ -136,8 +155,8 @@ public static partial class Orchestrator
         {
             get; private set;
         } = [];
-        /// <summary>The suite-wide records (the second unmutated pass, the memory measured) go by the first target's.
-        /// </summary>
+        /// <summary>The suite-wide records (the second unmutated pass, the memory measured) go by the setup of the first
+        /// target it reaches.</summary>
         public string HistorySetup
         {
             get; private set;
@@ -324,8 +343,9 @@ public static partial class Orchestrator
         public SuiteDecision DecisionOf(Mutant m) =>
             new(CoveringOf(m), RouteOf.GetValueOrDefault(m.Id), SuiteOf(m), SetupOf(m), HistoryHost);
 
-        /// <summary>Whether this suite has a say on <paramref name="m"/>: no earlier suite killed it.</summary>
-        public bool Considers(Mutant m) => !KilledBefore.Contains(m.Id);
+        /// <summary>Whether this suite has a say on <paramref name="m"/>: it reaches its target, and no earlier suite
+        /// killed it.</summary>
+        public bool Considers(Mutant m) => Reaches(m) && !KilledBefore.Contains(m.Id);
 
         /// <summary>A warm mutant's covering key had it gone cold (#611): a first-touch mutant left warm past the reroute
         /// budget is matched on its first-touch mark, since its covering tests move between runs.</summary>
@@ -415,17 +435,18 @@ public static partial class Orchestrator
                 RunHistory.TargetFrameworkOf(Path.Combine(TestDir, t.TargetFileName)),
                 Plan.Bt.Configuration,
                 Plan.Selection)).ToArray();
-            HistorySetup = Setups[0];
+            HistorySetup = Setups[Reach[0]];
 
             // Before any worker starts, so nothing this run writes beside the tests is in it.
             TestBuild = historyFile is not null && Plan.Recheck != RecheckMode.Off
                 ? RecheckMemory.BuildFingerprint(TestDir)
                 : null;
             // Only the default recheck takes the history's answer: --recheck asks for the pass itself. The files are read
-            // again when the answer would be taken, every target's as at the start, so a failed pass another run saved
-            // since the start still counts.
+            // again when the answer would be taken, every reached target's as at the start (the suite's records are in
+            // those), so a failed pass another run saved since the start still counts.
             rememberedRecheck = TestBuild is { } builtTests && Plan.Reuse
-                && Plan.Recheck == RecheckMode.Auto && Plan.HistoryPaths is { } recheckPaths
+                && Plan.Recheck == RecheckMode.Auto && Plan.HistoryPaths is { } historyPaths
+                && Reach.Select(k => historyPaths[k]).ToList() is var recheckPaths
                 ? host =>
                 {
                     RecheckRecord? Taken(
@@ -700,7 +721,9 @@ public static partial class Orchestrator
 
             // The run history: what earlier runs learned about each mutant (#501, #502). Read before the first-touch
             // scan, which takes the marks earlier runs left (#611).
-            History = Plan.HistoryPath is { } historyPath && historyFile is not null && historyKeys is not null
+            // Named by the file of the first target this suite reaches.
+            History = (Plan.HistoryPaths?[Reach[0]] ?? Plan.HistoryPath) is { } historyPath && historyFile is not null
+                && historyKeys is not null
                 ? LoadHistory(historyPath, historyFile, historyKeys, Plan, catalog, coverage, ui)
                 : null;
             var history = History;
@@ -712,9 +735,14 @@ public static partial class Orchestrator
             // One per target: a target's own code is left out of what its tests reach, since its mutants are keyed by
             // their own member, but every other target's is in, so an edit to one target re-runs the reused verdicts of
             // another whose tests reach it, as a run of that other target alone would.
+            // Only the targets this suite reaches: it has no mutant of another.
             testCodes = history is not null
-                ? Targets.Select((t, k) => FingerprintTestCode(Tests, [t.TargetFileName], coverage, k == 0 ? ui : null,
-                    Plan.TestsProject is { } testsProject ? Path.GetDirectoryName(Path.GetFullPath(testsProject)) : null))
+                ? Targets.Select((t, k) => Reaches(k)
+                    ? FingerprintTestCode(Tests, [t.TargetFileName], coverage, k == Reach[0] ? ui : null,
+                        Plan.TestsProject is { } testsProject
+                            ? Path.GetDirectoryName(Path.GetFullPath(testsProject))
+                            : null)
+                    : null)
                     .ToArray()
                 : null;
             SuiteNamesOf = Targets.Select((_, k) => RunHistory.Fingerprint(coverage.CaseMs.Keys
@@ -1228,12 +1256,16 @@ public static partial class Orchestrator
         public HistorySource SourceFor(int k) =>
             new(History!.Commit, RunHistory.EngineVersion, HistoryHost, SuiteNamesOf[k], Plan.TimeoutSec, Setups[k]);
 
+        /// <summary>What the history records of the run this suite's verdict on <paramref name="m"/> came from: its
+        /// target's source.</summary>
+        public HistorySource SourceOf(Mutant m) => SourceFor(TargetIndexOf(Targets, m.Id));
+
         public void Dispose() => Pool?.Dispose();
     }
 
-    /// <summary>Why the suites' builds can't make one run (ADR 0002); null when they can. Every suite must load the same
-    /// build of the target, one catalog compiled for one framework, since its mutants are scored once. Scoring each
-    /// framework apart is #584's.</summary>
+    /// <summary>Why the suites' builds can't make one run (ADR 0002); null when they can. Every suite that reaches a
+    /// target must load the same build of it, one catalog compiled for one framework, since its mutants are scored once.
+    /// Scoring each framework apart is #584's.</summary>
     private static string? SuitesBuildProblem(IReadOnlyList<RunPlan> plans, IReadOnlyList<BuildOutput> builds)
     {
         if (builds.Count < 2)
@@ -1241,47 +1273,62 @@ public static partial class Orchestrator
             return null;
         }
 
-        string Loaded(BuildOutput b) =>
-            RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(b.Tests)!, b.TargetFileName));
+        string Suite(int k) => Path.GetFileName(plans[k].TestsProject)!;
 
-        var (first, tf) = (builds[0], Loaded(builds[0]));
-        var mvid = Mvid(Path.Combine(Path.GetDirectoryName(first.Tests)!, first.TargetFileName));
+        string Dir(BuildOutput b) => PathCanon.Full(Path.GetDirectoryName(b.Tests)!);
+
         for (var k = 1; k < builds.Count; k++)
         {
             // Two test projects building into one directory: the later build replaced the earlier one's copy of the
             // target (and, with one assembly name, its tests), whatever the MVIDs read now.
-            string Dir(BuildOutput b) => PathCanon.Full(Path.GetDirectoryName(b.Tests)!);
-
             if (Enumerable.Range(0, k).FirstOrDefault(
                     j => PathCanon.Comparer.Equals(Dir(builds[j]), Dir(builds[k])),
                     -1)
                 is var same and >= 0)
             {
-                return $"{Path.GetFileName(plans[same].TestsProject)} and {Path.GetFileName(plans[k].TestsProject)} both "
-                    + $"build into {Dir(builds[k])}: the later build replaced what the earlier one's tests load. Give them "
-                    + "their own output paths, or run them apart";
+                return $"{Suite(same)} and {Suite(k)} both build into {Dir(builds[k])}: the later build replaced what the "
+                    + "earlier one's tests load. Give them their own output paths, or run them apart";
             }
-            var other = Loaded(builds[k]);
-            if (!string.Equals(other, tf, StringComparison.OrdinalIgnoreCase))
+        }
+
+        // Each target, over the suites that reach it: the first of them is what the others must load.
+        foreach (var project in builds.SelectMany(b => b.Parts).Select(p => p.Project).Distinct(PathCanon.Comparer))
+        {
+            var loading = builds
+                .Select(
+                    (b, k) => (K: k, Part: b.Parts.FirstOrDefault(p => PathCanon.Comparer.Equals(p.Project, project))))
+                .Where(x => x.Part is not null)
+                .ToList();
+            if (loading.Count < 2)
             {
-                return $"{Path.GetFileName(plans[0].TestsProject)} loads {first.TargetFileName} built for {tf}, but "
-                    + $"{Path.GetFileName(plans[k].TestsProject)} loads it built for {other}: a run scores one build of its "
-                    + "target. Pass --tf for a framework both load, or run the test projects apart";
+                continue;
             }
-            // The same build of the target, not only the same catalog: each suite loads MSBuild's copy of one compile.
-            if (mvid is not null
-                && Mvid(Path.Combine(Path.GetDirectoryName(builds[k].Tests)!, builds[k].TargetFileName)) is { } other2
-                && other2 != mvid)
+
+            var (j, firstPart) = loading[0];
+            var first = firstPart!;
+            var tf = RunHistory.TargetFrameworkOf(first.Loaded);
+            var mvid = Mvid(first.Loaded);
+            foreach (var (k, part) in loading.Skip(1))
             {
-                return $"{Path.GetFileName(plans[k].TestsProject)} loads another build of {first.TargetFileName} than "
-                    + $"{Path.GetFileName(plans[0].TestsProject)}: one run scores one build of its target. Rerun, or run "
-                    + "the test projects apart";
-            }
-            if (!SameCatalog(first.Catalog, builds[k].Catalog))
-            {
-                return $"{Path.GetFileName(plans[k].TestsProject)}'s build left {first.TargetFileName} with another mutant "
-                    + $"catalog than {Path.GetFileName(plans[0].TestsProject)}'s ({builds[k].Catalog.Count} mutants, not "
-                    + $"{first.Catalog.Count}): its ids would name other mutants. Rerun";
+                var other = RunHistory.TargetFrameworkOf(part!.Loaded);
+                if (!string.Equals(other, tf, StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"{Suite(j)} loads {first.TargetFileName} built for {tf}, but {Suite(k)} loads it built for "
+                        + $"{other}: a run scores one build of each target, and each test project loads the one its own "
+                        + "reference picks, whatever --tf says. Make their references agree, or run the test projects apart";
+                }
+                // The same build of the target, not only the same catalog: each suite loads MSBuild's copy of one compile.
+                if (mvid is not null && Mvid(part.Loaded) is { } other2 && other2 != mvid)
+                {
+                    return $"{Suite(k)} loads another build of {first.TargetFileName} than {Suite(j)}: one run scores one "
+                        + "build of each target. Rerun, or run the test projects apart";
+                }
+                if (!SameCatalog(first.Catalog, part.Catalog))
+                {
+                    return $"{Suite(k)}'s build left {first.TargetFileName} with another mutant catalog than {Suite(j)}'s "
+                        + $"({part.Catalog.Count} mutants, not {first.Catalog.Count}): its ids would name other "
+                        + "mutants. Rerun";
+                }
             }
         }
         return null;
@@ -1309,15 +1356,20 @@ public static partial class Orchestrator
             && p.First.MemberHash == p.Second.MemberHash);
 
     /// <summary>The run's verdicts over several suites (ADR 0002): each mutant's merged from the suites that had a say
-    /// on it (<see cref="SuiteVerdicts.Merge"/>), a kill naming its suite.</summary>
+    /// on it (<see cref="SuiteVerdicts.Merge"/>), a kill naming its suite. <paramref name="suites"/> are those that
+    /// took part.</summary>
     private static RunOutcome MergedOutcome(IReadOnlyList<SuiteRun> suites, IReadOnlyList<Mutant> catalog)
     {
         var verdicts = new Dictionary<int, Verdict>();
         foreach (var m in catalog)
         {
-            verdicts[m.Id] = SuiteVerdicts.Merge(
-                suites.Where(s => s.Considers(m)).Select(s => (s.Name, s.Ledger[m.Id])).ToList(),
-                named: true);
+            // A mutant of a target only skipped suites reach was tested by none, as one no suite covers.
+            verdicts[m.Id] = suites.Any(s => s.Reaches(m))
+                ? SuiteVerdicts.Merge(
+                    suites.Where(s => s.Considers(m)).Select(s => (s.Name, s.Ledger[m.Id])).ToList(),
+                    named: true)
+                : new Verdict(MutantStatus.NoCoverage, 0, null,
+                    Reason: "no test project that reaches its target took part in the run");
         }
         return RunOutcome.From(catalog, verdicts) with
         {
@@ -1365,7 +1417,7 @@ public static partial class Orchestrator
                 {
                     continue;
                 }
-                merged[key] = (m, kill.Entry with { Source = suites[k].SourceFor(0) });
+                merged[key] = (m, kill.Entry with { Source = suites[k].SourceOf(m) });
                 decidedBy[key] = suites[k];
             }
             else if (status == MutantStatus.Survived)
@@ -1392,13 +1444,13 @@ public static partial class Orchestrator
                     entry = entry with
                     {
                         Covering = decided.Covering,
-                        Sources = by.Select(i => suites[i].SourceFor(0)).OrderBy(
+                        Sources = by.Select(i => suites[i].SourceOf(m)).OrderBy(
                                 src => src.Setup,
                                 StringComparer.Ordinal)
                             .ToList(),
                     };
                 }
-                merged[key] = (m, entry with { Source = suites[first].SourceFor(0) });
+                merged[key] = (m, entry with { Source = suites[first].SourceOf(m) });
                 decidedBy[key] = suites[first];
             }
         }

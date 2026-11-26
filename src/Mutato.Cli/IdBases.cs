@@ -33,6 +33,14 @@ public sealed class IdBases
         return new IdBases([.. entries]);
     }
 
+    /// <summary>These bases for only the assemblies named: what a suite that loads some of the run's targets is given
+    /// (ADR 0002). Each keeps its base, so a target's ids are the same in every suite.</summary>
+    public IdBases Only(IEnumerable<string> assemblies)
+    {
+        var names = assemblies.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return new IdBases([.. entries.Where(e => names.Contains(e.Assembly))]);
+    }
+
     /// <summary>The bases of a single-target run: its only target at 0, so its ids are its catalog's.</summary>
     public static IdBases Single(string assembly) => new([(assembly, 0)]);
 
