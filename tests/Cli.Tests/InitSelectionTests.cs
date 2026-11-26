@@ -354,8 +354,11 @@ public class InitSelectionTests : IDisposable
             .IsEqualTo("'$(rm -rf ~)/`id`.csproj'");
         await Assert.That(ProjectPicker.Quote("it's/A.csproj", windows: false)).IsEqualTo("'it'\\''s/A.csproj'");
         await Assert.That(ProjectPicker.Quote(@"src\Foo\Foo.csproj", windows: true)).IsEqualTo(@"src\Foo\Foo.csproj");
-        await Assert.That(ProjectPicker.Quote(@"My Repo\a&b.csproj", windows: true)).IsEqualTo(
-            "\"My Repo\\a&b.csproj\"");
+        await Assert.That(ProjectPicker.Quote(@"My Repo\a&b.csproj", windows: true)).IsEqualTo(@"'My Repo\a&b.csproj'");
+        // PowerShell single quotes expand nothing: $(…) stays text, and a quote inside is doubled.
+        await Assert.That(ProjectPicker.Quote(@"src\$(hostname)\Foo.csproj", windows: true))
+            .IsEqualTo(@"'src\$(hostname)\Foo.csproj'");
+        await Assert.That(ProjectPicker.Quote(@"it's\A.csproj", windows: true)).IsEqualTo(@"'it''s\A.csproj'");
     }
 
     /// <summary>A Stryker config's test-projects are never imported over init's own choice; each one init left out is

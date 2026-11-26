@@ -744,9 +744,10 @@ public static class ProjectPicker
         string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
 
     /// <summary><paramref name="path"/> as one literal argument in a command printed to paste: as it is when it holds
-    /// nothing a shell reads, else single-quoted for a POSIX shell (a <c>'</c> inside as <c>'\''</c>), so a project
-    /// named <c>$(…)</c> or with a backtick runs nothing; double-quoted on Windows, where a path can't hold a
-    /// <c>"</c>.</summary>
+    /// nothing a shell reads, else single-quoted, so a project named <c>$(…)</c> or with a backtick runs nothing. For a
+    /// POSIX shell a <c>'</c> inside is written <c>'\''</c>; on Windows the quoting is PowerShell's, the default shell
+    /// there, whose single quotes expand nothing (a <c>'</c> inside doubled), where its double quotes would still run
+    /// <c>$(…)</c>.</summary>
     internal static string Quote(string path) => Quote(path, OperatingSystem.IsWindows());
 
     internal static string Quote(string path, bool windows) =>
@@ -754,6 +755,6 @@ public static class ProjectPicker
             c => char.IsAsciiLetterOrDigit(c) || (windows ? @"_.-\/:" : "_.-/:@%+=,").Contains(c))
             ? path
             : windows
-                ? $"\"{path}\""
+                ? $"'{path.Replace("'", "''")}'"
                 : $"'{path.Replace("'", @"'\''")}'";
 }
