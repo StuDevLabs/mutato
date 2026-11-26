@@ -31,6 +31,8 @@ public static class InitCommand
         StrykerMode stryker = StrykerMode.Ask, string? strykerPath = null, bool yes = false)
     {
         string Rel(string p) => Path.GetRelativePath(cwd, p);
+        // A --tests-project given to init wins over a Stryker config's test-projects, as any flag wins.
+        var testsGiven = testsProject is not null;
 
         // The mascot lives here and nowhere else on the hot path: init is a one-time, interactive
         // ceremony, so his rows cost a user nothing on the runs they actually repeat. (A splash on
@@ -149,7 +151,7 @@ public static class InitCommand
         {
             var interactive = !(RunUi.IsPlain(plain) || Console.IsInputRedirected);
             if (!TryImportStryker(strykerFile, stryker, File.Exists(cfgPath), interactive, cwd,
-                    new ProjectDiscovery.Pair(project, testsProject), out fromStryker))
+                    new ProjectDiscovery.Pair(project, testsProject), testsGiven, out fromStryker))
             {
                 Console.Error.WriteLine("cancelled — nothing written.");
                 return 130;
@@ -274,7 +276,7 @@ public static class InitCommand
     // what later runs do based on a file the caller never mentioned — an imported since narrows
     // every run to the diff, and thresholds.break gates the exit code. --from-stryker opts in.
     static bool TryImportStryker(string file, StrykerMode mode, bool configExists, bool interactive, string cwd,
-        ProjectDiscovery.Pair pair, out MutationConfig? imported)
+        ProjectDiscovery.Pair pair, bool testsGiven, out MutationConfig? imported)
     {
         imported = null;
         var rel = Path.GetRelativePath(cwd, file);
@@ -304,7 +306,21 @@ public static class InitCommand
         }
 
         var projectDir = Path.GetRelativePath(cwd, Path.GetDirectoryName(pair.Project)!).Replace('\\', '/');
-        var mapping = StrykerImport.Map(options, projectDir == "." ? "" : projectDir);
+        var configDir = Path.GetRelativePath(cwd, Path.GetDirectoryName(file)!).Replace('\\', '/');
+        var mapping = StrykerImport.Map(
+            options,
+            projectDir == "." ? "" : projectDir,
+            configDir == "." ? "" : configDir);
+        if (testsGiven && mapping.Config.TestsProject is not null)
+        {
+            // The flag names the test project; the Stryker list is only checked against it.
+            mapping.Config.TestsProject = null;
+            mapping = mapping with
+            {
+                Imported = [.. mapping.Imported.Where(i => !i.StartsWith("tests-project ", StringComparison.Ordinal))],
+                NotImported = [.. mapping.NotImported, new("test-projects", "--tests-project given to init wins")],
+            };
+        }
         if (mapping.Imported.Count == 0)
         {
             Console.WriteLine($"  stryker: found {rel} — nothing in it maps to a mutato setting");
@@ -344,7 +360,9 @@ public static class InitCommand
             Console.WriteLine($"{Indent}  {i}");
         }
         PrintDropped();
-        switch (StrykerImport.Agrees(mapping, Path.GetDirectoryName(file)!, pair))
+        // Imported test-projects are the config's suites; only what wasn't imported is checked against the pair.
+        var checkedAgainst = mapping.Config.TestsProject is null ? mapping : mapping with { TestProjects = [] };
+        switch (StrykerImport.Agrees(checkedAgainst, Path.GetDirectoryName(file)!, pair))
         {
             case true:
                 Console.WriteLine($"{Indent}its {Named()} matches the pair above");
@@ -372,8 +390,10 @@ public static class InitCommand
 
         string Named() => string.Join(" + ", new[]
         {
-            mapping.ProjectName is { } p ? $"project {p}" : null,
-            mapping.TestProjects.Count > 0 ? $"test-projects {string.Join(", ", mapping.TestProjects)}" : null,
+            checkedAgainst.ProjectName is { } p ? $"project {p}" : null,
+            checkedAgainst.TestProjects.Count > 0
+                ? $"test-projects {string.Join(", ", checkedAgainst.TestProjects)}"
+                : null,
         }.OfType<string>());
     }
 
@@ -438,7 +458,10 @@ public static class InitCommand
         }
         cfg.Schema = MutationConfig.SchemaUrl;
         cfg.Project = Portable(project) is { } portable ? [portable] : null;
-        cfg.TestsProject = Portable(testsProject) is { } portableTests ? [portableTests] : null;
+        // A Stryker config's test-projects, imported whole (ADR 0002), else the pair's.
+        cfg.TestsProject = stryker?.TestsProject is { Length: > 0 } suites
+            ? [.. suites.Select(s => Portable(s))]
+            : Portable(testsProject) is { } portableTests ? [portableTests] : null;
         cfg.Tests = Portable(cfg.Tests);
         cfg.Json = Portable(cfg.Json);
         cfg.Html = Portable(cfg.Html);

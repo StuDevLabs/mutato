@@ -5,7 +5,8 @@ namespace Engine.Tests;
 /// coverage pass runs first, then each sweeps in turn over what the ones before it didn't kill, and the run's verdict is
 /// a merge of theirs. Scale survives the first suite and dies in the second; IsPositive only the second covers; Half
 /// survives both, and its history entry names both, so a later run of both reuses it and a run of one alone doesn't.
-/// A suite whose baseline is red stops the run before any mutant runs, though an earlier suite's was green.
+/// A suite whose baseline is red stops the run before any mutant runs, though an earlier suite's was green. Several
+/// targets with several suites are TargetsAndSuitesTests'.
 ///
 /// Revert check: scoring both suites into one ledger lets the second suite's coverage pass mark Scale's and Half's
 /// mutants NoCoverage where it didn't cover them; dropping the set of setups from reuse lets the one-suite run reuse
@@ -157,19 +158,5 @@ public class TwoSuitesTests
             .Because(Harness.RenderRows(mutants));
         await Assert.That(mutants.Where(m => m.Line == 14).All(m => m.Status == "NoCoverage")).IsTrue()
             .Because(Harness.RenderRows(mutants));
-    }
-
-    [Test]
-    public async Task Several_suites_and_several_targets_are_refused_before_building()
-    {
-        Harness.CleanFixture("TwoSuites");
-        var other = Path.Combine(Fx, "Lib.Tests", "Lib.Tests.csproj");
-
-        var r = Harness.Mutate("TwoSuites",
-            "--project", Lib, "--project", other, "--tests-project", Unit, "--tests-project", Integration);
-
-        await Assert.That(r.ExitCode).IsNotEqualTo(0);
-        await Assert.That(r.Merged).Contains("#632");
-        await Assert.That(Directory.Exists(Path.Combine(Fx, "Lib", "obj"))).IsFalse().Because(r.Merged);
     }
 }

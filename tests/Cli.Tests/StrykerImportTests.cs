@@ -207,6 +207,34 @@ public class StrykerImportTests
         await Assert.That(e2).IsNotNull();
     }
 
+    /// <summary>Stryker's test-projects is imported whole as tests-project (ADR 0002), in its order, each path rebased
+    /// from the Stryker config's folder to the init root.</summary>
+    [Test]
+    public async Task Test_projects_import_whole_rebased_to_the_init_root()
+    {
+        var options = StrykerImport.Parse(
+            """
+            { "stryker-config": { "test-projects": [
+                "../test/Foo.Tests/Foo.Tests.csproj", "..\\test\\Foo.Integration.Tests\\Foo.Integration.Tests.csproj",
+                "./Local.Tests/Local.Tests.csproj" ] } }
+            """, out _)!.Value;
+
+        var m = StrykerImport.Map(options, "src/Foo", configDir: "src");
+
+        await Assert.That(string.Join(", ", m.Config.TestsProject!)).IsEqualTo(
+            "test/Foo.Tests/Foo.Tests.csproj, test/Foo.Integration.Tests/Foo.Integration.Tests.csproj, "
+            + "src/Local.Tests/Local.Tests.csproj");
+        await Assert.That(
+            m.Imported.Any(i => i.StartsWith("tests-project test/Foo.Tests/Foo.Tests.csproj, "))).IsTrue();
+        await Assert.That(DroppedKeys(m)).DoesNotContain("test-projects");
+        // As written, for init's check against its pair.
+        await Assert.That(m.TestProjects[0]).IsEqualTo("../test/Foo.Tests/Foo.Tests.csproj");
+        // At the root, as given; an empty list imports nothing.
+        await Assert.That(StrykerImport.Rooted("", "test/A.Tests.csproj")).IsEqualTo("test/A.Tests.csproj");
+        await Assert.That(StrykerImport.Rooted("", "../A.Tests.csproj")).IsEqualTo("../A.Tests.csproj");
+        await Assert.That(Map("""{ "stryker-config": { "test-projects": [] } }""").Config.TestsProject).IsNull();
+    }
+
     [Test]
     public async Task Agrees_checks_the_project_name_and_test_project_paths()
     {

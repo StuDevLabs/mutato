@@ -5,8 +5,8 @@ namespace Cli.Tests;
 
 /// <summary>
 /// Several targets in one run, the config and plan side (ADR 0002, #630). <c>project</c> takes a string or an array
-/// and a one-target config writes back as the string it always was; a run's targets must all be reached by its one
-/// suite, built in one pass, and told apart by file name; each keeps its own history file; and their histories read as
+/// and a one-target config writes back as the string it always was; a run's targets must all be reached by a suite,
+/// each built in one pass, and told apart by file name; each keeps its own history file; and their histories read as
 /// one, with the suite named alike for every target.
 /// </summary>
 public class SeveralTargetsTests : IDisposable
@@ -29,6 +29,9 @@ public class SeveralTargetsTests : IDisposable
         File.WriteAllText(p, content);
         return p;
     }
+
+    private static string? ReachProblem(IReadOnlyList<string> targets, params string[] suites) =>
+        Orchestrator.ReachProblem(targets, suites, Orchestrator.Reach(targets, suites));
 
     private string Project(string relPath, params string[] references) => Write(relPath,
         "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup>"
@@ -80,13 +83,11 @@ public class SeveralTargetsTests : IDisposable
         var tests = Project("Tests/Tests.csproj", "../Extras/Extras.csproj");
 
         // Core only through Extras: reached all the same.
-        await Assert.That(Orchestrator.SeveralTargetsProblem([core, extras], null, tests, null)).IsNull();
-        await Assert.That(Orchestrator.SeveralTargetsProblem([core, stray], null, tests, null))
-            .Contains("doesn't reference Stray.csproj");
-        await Assert.That(Orchestrator.SeveralTargetsProblem([core, extras], "tests.dll", null, null))
-            .Contains("--tests-project");
-        await Assert.That(Orchestrator.SeveralTargetsProblem([core, extras], null, tests, "Core.dll"))
-            .Contains("--tests-project");
+        await Assert.That(ReachProblem([core, extras], tests)).IsNull();
+        await Assert.That(ReachProblem([core, stray], tests)).Contains("Tests.csproj doesn't reference Stray.csproj");
+        await Assert.That(Orchestrator.SeveralTargetsProblem(null, [tests], null)).IsNull();
+        await Assert.That(Orchestrator.SeveralTargetsProblem("tests.dll", null, null)).Contains("--tests-project");
+        await Assert.That(Orchestrator.SeveralTargetsProblem(null, [tests], "Core.dll")).Contains("--tests-project");
     }
 
     /// <summary>Two projects named alike can build assemblies named apart, so the name only matters where it names a
@@ -99,7 +100,7 @@ public class SeveralTargetsTests : IDisposable
         var b = Project("b/Lib/Lib.csproj");
         var tests = Project("Tests/Tests.csproj", "../a/Lib/Lib.csproj", "../b/Lib/Lib.csproj");
 
-        await Assert.That(Orchestrator.SeveralTargetsProblem([a, b], null, tests, null)).IsNull();
+        await Assert.That(ReachProblem([a, b], tests)).IsNull();
         await Assert.That(Orchestrator.SharedHistoryProblem([a, b], Path.Combine(_root, "h"))).Contains(
             "both named Lib");
         await Assert.That(Orchestrator.SharedHistoryProblem([a, b], null)).IsNull();
@@ -193,7 +194,7 @@ public class SeveralTargetsTests : IDisposable
         await Assert.That(closure.Count).IsEqualTo(PathCanon.Comparer.Equals("a", "A") ? 2 : 3);
         if (!PathCanon.Comparer.Equals("a", "A"))
         {
-            await Assert.That(Orchestrator.SeveralTargetsProblem([lower, upper], null, tests, null)).IsNull();
+            await Assert.That(ReachProblem([lower, upper], tests)).IsNull();
         }
     }
 

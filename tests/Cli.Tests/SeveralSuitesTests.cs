@@ -4,7 +4,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// One target, several suites in one run (ADR 0002, #631), the config, plan, verdict and history side. <c>tests-project</c>
+/// Several suites in one run (ADR 0002, #631, #632), the config, plan, verdict and history side. <c>tests-project</c>
 /// takes a string or an array; each suite must reach the run's one target; the run's verdict is a pure merge of the
 /// suites' own (Killed &gt; Pending &gt; Survived &gt; NoCoverage); and a survivor several suites ran is recorded under
 /// every one of their setups, so it is reused only under the same set.
@@ -80,35 +80,115 @@ public class SeveralSuitesTests : IDisposable
 
     // ---- the plan ----------------------------------------------------------------------------------------------------
 
+    private static string? ReachProblem(IReadOnlyList<string> targets, params string[] suites) =>
+        Orchestrator.ReachProblem(targets, suites, Orchestrator.Reach(targets, suites));
+
     [Test]
     public async Task Several_suites_must_each_reach_the_one_target()
     {
         var core = Project("Core/Core.csproj");
-        var other = Project("Other/Other.csproj");
+        Project("Other/Other.csproj");
         var unit = Project("Unit/Unit.Tests.csproj", "../Core/Core.csproj");
         // Through a helper project: reached all the same.
-        var helper = Project("Helper/Helper.csproj", "../Core/Core.csproj");
+        Project("Helper/Helper.csproj", "../Core/Core.csproj");
         var integration = Project("Integration/Integration.Tests.csproj", "../Helper/Helper.csproj");
         var stray = Project("Stray/Stray.Tests.csproj", "../Other/Other.csproj");
 
-        await Assert.That(Orchestrator.SeveralSuitesProblem([core], [unit, integration], null, null)).IsNull();
-        await Assert.That(Orchestrator.SeveralSuitesProblem([core], [unit, stray], null, null))
-            .Contains("Stray.Tests.csproj doesn't reference Core.csproj");
-        await Assert.That(Orchestrator.SeveralSuitesProblem([core], [unit, Path.Combine(_root, "Gone.csproj")], null,
-            null)).Contains("tests project not found");
+        await Assert.That(ReachProblem([core], unit, integration)).IsNull();
+        await Assert.That(ReachProblem([core], unit, stray)).Contains(
+            "Stray.Tests.csproj doesn't reference Core.csproj");
+        await Assert.That(ReachProblem([core], unit, Path.Combine(_root, "Gone.csproj")))
+            .Contains("tests project not found");
     }
 
     [Test]
-    public async Task Several_suites_take_neither_several_targets_nor_a_prebuilt_assembly()
+    public async Task Several_suites_take_no_prebuilt_assembly()
     {
-        var core = Project("Core/Core.csproj");
-        var other = Project("Other/Other.csproj");
-        var a = Project("A/A.Tests.csproj", "../Core/Core.csproj", "../Other/Other.csproj");
-        var b = Project("B/B.Tests.csproj", "../Core/Core.csproj", "../Other/Other.csproj");
+        await Assert.That(Orchestrator.SeveralSuitesProblem(null, null)).IsNull();
+        await Assert.That(Orchestrator.SeveralSuitesProblem("tests.dll", null)).Contains("--tests");
+        await Assert.That(Orchestrator.SeveralSuitesProblem(null, "Core.dll")).Contains("--target");
+    }
 
-        await Assert.That(Orchestrator.SeveralSuitesProblem([core, other], [a, b], null, null)).Contains("#632");
-        await Assert.That(Orchestrator.SeveralSuitesProblem([core], [a, b], "tests.dll", null)).Contains("--tests");
-        await Assert.That(Orchestrator.SeveralSuitesProblem([core], [a, b], null, "Core.dll")).Contains("--target");
+    // ---- several targets and several suites (#632) -------------------------------------------------------------------
+
+    /// <summary>A suite tests the targets it reaches, through any number of projects, and only those: one reaching both
+    /// targets tests both, one reaching one tests that one.</summary>
+    [Test]
+    public async Task Each_suite_tests_the_targets_it_reaches()
+    {
+        var core = Project("src/Core/Core.csproj");
+        var extras = Project("src/Extras/Extras.csproj", "../Core/Core.csproj");
+        var coreTests = Project("test/Core.Tests/Core.Tests.csproj", "../../src/Core/Core.csproj");
+        var allTests = Project("test/All.Tests/All.Tests.csproj", "../../src/Extras/Extras.csproj");
+
+        var reach = Orchestrator.Reach([core, extras], [coreTests, allTests]);
+
+        await Assert.That(reach[0].SequenceEqual([core])).IsTrue();
+        // In the run's order, not the order the references are found in.
+        await Assert.That(reach[1].SequenceEqual([core, extras])).IsTrue();
+        await Assert.That(Orchestrator.ReachProblem([core, extras], [coreTests, allTests], reach)).IsNull();
+    }
+
+    [Test]
+    public async Task A_target_no_suite_reaches_or_a_suite_that_reaches_no_target_is_refused()
+    {
+        var core = Project("src/Core/Core.csproj");
+        var extras = Project("src/Extras/Extras.csproj");
+        var stray = Project("src/Stray/Stray.csproj");
+        var coreTests = Project("test/Core.Tests/Core.Tests.csproj", "../../src/Core/Core.csproj");
+        var extrasTests = Project("test/Extras.Tests/Extras.Tests.csproj", "../../src/Extras/Extras.csproj");
+        var idle = Project("test/Idle.Tests/Idle.Tests.csproj", "../../src/Stray/Stray.csproj");
+
+        await Assert.That(ReachProblem([core, extras, stray], coreTests, extrasTests))
+            .Contains("none of Core.Tests.csproj, Extras.Tests.csproj references Stray.csproj");
+        await Assert.That(ReachProblem([core, extras], coreTests, extrasTests, idle))
+            .Contains("Idle.Tests.csproj doesn't reference any of Core.csproj, Extras.csproj");
+    }
+
+    /// <summary>Given targets and no suites, a run takes every suite that reaches one of them and is named for one or
+    /// references one directly (ADR 0002): not one that only reaches a target through another project and is named for
+    /// none, nor a benchmark. One named for a target the others depend on sweeps first.</summary>
+    [Test]
+    public async Task Targets_without_suites_take_the_suites_named_for_or_referencing_them()
+    {
+        var core = Project("src/Core/Core.csproj");
+        var extras = Project("src/Extras/Extras.csproj", "../Core/Core.csproj");
+        Project("src/Helper/Helper.csproj", "../Core/Core.csproj");
+        Project("src/Other/Other.csproj");
+        var allTests = Project("test/All.Tests/All.Tests.csproj", "../../src/Extras/Extras.csproj");
+        var extrasTests = Project("test/Extras.Tests/Extras.Tests.csproj", "../../src/Extras/Extras.csproj");
+        var coreTests = Project("test/Core.Tests/Core.Tests.csproj", "../../src/Core/Core.csproj");
+        // Reaches Core only through Helper, and isn't named for it.
+        Project("test/Helper.Tests/Helper.Tests.csproj", "../../src/Helper/Helper.csproj");
+        // Named for nothing here and reaching no target.
+        Project("test/Other.Tests/Other.Tests.csproj", "../../src/Other/Other.csproj");
+        // A benchmark with a direct reference is no suite.
+        Write("bench/Core.Benchmarks/Core.Benchmarks.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"xunit\" />"
+            + "<ProjectReference Include=\"../../src/Core/Core.csproj\" /></ItemGroup></Project>");
+
+        var suites = ProjectDiscovery.SuitesFor([core, extras], _root);
+
+        // Core.Tests first: Extras depends on Core. Then the other named one, then the one that only references one.
+        await Assert.That(string.Join(", ", suites.Select(Path.GetFileName)))
+            .IsEqualTo("Core.Tests.csproj, Extras.Tests.csproj, All.Tests.csproj");
+        await Assert.That(suites[0]).IsEqualTo(PathCanon.Full(coreTests));
+        await Assert.That(suites[1]).IsEqualTo(PathCanon.Full(extrasTests));
+        await Assert.That(suites[2]).IsEqualTo(PathCanon.Full(allTests));
+        // A single target takes its own suites the same way.
+        await Assert.That(string.Join(", ", ProjectDiscovery.SuitesFor([extras], _root).Select(Path.GetFileName)))
+            .IsEqualTo("Extras.Tests.csproj, All.Tests.csproj");
+    }
+
+    [Test]
+    public async Task A_suite_gets_the_id_bases_of_the_targets_it_loads_unchanged()
+    {
+        var bases = IdBases.Assign([("Core", 12), ("Extras", 5), ("Third", 3)]);
+
+        var only = bases.Only(["Extras", "third"]);
+
+        await Assert.That(only.Variable).IsEqualTo("Extras:12|Third:17");
+        await Assert.That(bases.Only(["Core"]).Variable).IsEqualTo("Core:0");
     }
 
     [Test]

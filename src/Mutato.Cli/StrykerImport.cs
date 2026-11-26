@@ -65,8 +65,9 @@ public static class StrykerImport
     /// <summary>
     /// What a Stryker config maps to. <see cref="Config"/> holds only the imported keys;
     /// <see cref="Imported"/> describes them for init's output; <see cref="NotImported"/> is every
-    /// other key the file set. <see cref="ProjectName"/> / <see cref="TestProjects"/> are not
-    /// imported as values — mutato keeps its own discovery — but init checks the pair against them.
+    /// other key the file set. <see cref="ProjectName"/> is not imported as a value — mutato keeps its own discovery —
+    /// but init checks the pair against it and <see cref="TestProjects"/>, as written; test-projects is also imported
+    /// whole, rebased to the init root, as <c>tests-project</c>.
     /// </summary>
     public sealed record Mapping(
         MutationConfig Config,
@@ -133,8 +134,10 @@ public static class StrykerImport
     /// <paramref name="projectDir"/> is the target project's directory relative to the init root
     /// (forward slashes; "" when the project sits at the root): Stryker's mutate globs are
     /// project-relative, mutato's files globs are path suffixes, so rooting needs it.
+    /// <paramref name="configDir"/> is the Stryker config's own directory relative to the init root, in the same form:
+    /// its test-projects are relative to it, mutato's tests-project to the root.
     /// </summary>
-    public static Mapping Map(JsonElement options, string projectDir)
+    public static Mapping Map(JsonElement options, string projectDir, string configDir = "")
     {
         var cfg = new MutationConfig();
         var imported = new List<string>();
@@ -242,14 +245,22 @@ public static class StrykerImport
                     imported.Add($"tf {cfg.Tf} (from target-framework)");
                     break;
 
-                // Not imported as values: init checks its discovered pair against them.
+                // Not imported as a value: init checks its discovered pair against it.
                 case "project" when v.ValueKind == JsonValueKind.String:
                     projectName = v.GetString();
                     break;
 
+                // Imported whole (ADR 0002): a run takes several test projects, in the order given.
                 case "test-projects" when v.ValueKind == JsonValueKind.Array:
                     testProjects.AddRange(
                         v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!));
+                    if (testProjects.Count > 0)
+                    {
+                        cfg.TestsProject = [
+                            .. testProjects.Select(t => Rooted(configDir, t)).Distinct(StringComparer.Ordinal)
+                        ];
+                        imported.Add($"tests-project {string.Join(", ", cfg.TestsProject)} (from test-projects)");
+                    }
                     break;
 
                 default:
@@ -434,6 +445,36 @@ public static class StrykerImport
             : (m.ProjectName is null || NameMatches(m.ProjectName, pair.Project))
               && (m.TestProjects.Count == 0 || m.TestProjects.Any(
                   t => SamePath(Path.Combine(configDir, t), pair.TestsProject)));
+
+    /// <summary><paramref name="path"/>, relative to <paramref name="dir"/>, as a path relative to the root
+    /// <paramref name="dir"/> is relative to: forward slashes, <c>.</c> and <c>..</c> segments folded in. A rooted path
+    /// is kept as it is.</summary>
+    internal static string Rooted(string dir, string path)
+    {
+        var portable = path.Replace('\\', '/');
+        if (Path.IsPathRooted(portable) || (portable.Length > 1 && portable[1] == ':'))
+        {
+            return portable;
+        }
+
+        var segments = new List<string>();
+        foreach (var segment in (dir.Replace('\\', '/') + "/" + portable).Split(
+            '/',
+            StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment == ".")
+            {
+                continue;
+            }
+            if (segment == ".." && segments.Count > 0 && segments[^1] != "..")
+            {
+                segments.RemoveAt(segments.Count - 1);
+                continue;
+            }
+            segments.Add(segment);
+        }
+        return string.Join('/', segments);
+    }
 
     static bool NameMatches(string name, string project) =>
         string.Equals(

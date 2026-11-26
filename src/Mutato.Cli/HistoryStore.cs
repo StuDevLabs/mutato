@@ -85,6 +85,10 @@ internal static class HistoryStore
             : full.Replace('\\', '/');
     }
 
+    /// <summary>The root of the git checkout holding <paramref name="dir"/> (the directory with its <c>.git</c>), or
+    /// null outside one.</summary>
+    public static string? CheckoutRoot(string dir) => FindCheckout(dir)?.Root;
+
     /// <summary>HEAD's commit hash for the checkout holding <paramref name="dir"/>, or empty: outside git, on an unborn
     /// branch, or when HEAD can't be read. Read straight from the git directory, as cheap as reading two small files.
     /// </summary>

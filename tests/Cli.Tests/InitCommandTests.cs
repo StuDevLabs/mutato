@@ -232,6 +232,44 @@ public class InitCommandTests : IDisposable
         await Assert.That(diag.ToString()).IsEmpty();
     }
 
+    /// <summary>A Stryker config's test-projects become the config's test projects, all of them in their order (ADR
+    /// 0002); a --tests-project given to init wins over them.</summary>
+    [Test]
+    public async Task From_stryker_writes_every_test_project_unless_init_was_given_one()
+    {
+        var foo = Project("src/Foo", "Foo");
+        foreach (var suite in new[] { "Foo.Tests", "Foo.Integration.Tests" })
+        {
+            var p = Path.Combine(_root, "test", suite, $"{suite}.csproj");
+            Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+            File.WriteAllText(p, """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <ItemGroup><ProjectReference Include="../../src/Foo/Foo.csproj" /></ItemGroup>
+                </Project>
+                """);
+        }
+        File.WriteAllText(Path.Combine(_root, "stryker-config.json"),
+            """
+            { "stryker-config": { "test-projects": [
+                "test/Foo.Integration.Tests/Foo.Integration.Tests.csproj", "test/Foo.Tests/Foo.Tests.csproj" ] } }
+            """);
+
+        var exit = InitCommand.Run(foo, null, source: null, addHooks: false, plain: true, cwd: _root,
+            stryker: InitCommand.StrykerMode.Import, yes: true);
+
+        await Assert.That(exit).IsEqualTo(0);
+        var cfg = MutationConfig.Load(null, _root, out _);
+        await Assert.That(string.Join(", ", cfg.TestsProject!)).IsEqualTo(
+            Path.Combine(_root, "test", "Foo.Integration.Tests", "Foo.Integration.Tests.csproj") + ", "
+            + Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj"));
+
+        File.Delete(Path.Combine(_root, ".mutato", "config.json"));
+        await Assert.That(RunInit(InitCommand.StrykerMode.Import)).IsEqualTo(0);
+        await Assert.That(MutationConfig.Load(null, _root, out _).TestsProject).IsEquivalentTo([
+            Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj")
+        ]);
+    }
+
     [Test]
     public async Task Without_a_terminal_or_a_flag_the_stryker_config_is_not_imported()
     {

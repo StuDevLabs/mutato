@@ -315,6 +315,59 @@ public static class ProjectDiscovery
         return NamedTargetBehind(testsProject, only, behind) ?? only;
     }
 
+    /// <summary>
+    /// The suites a run given targets but no suites takes (ADR 0002): every test project under <paramref name="root"/>
+    /// that reaches one of <paramref name="targets"/> and is named for one it reaches ("Foo.Tests" -> Foo) or
+    /// references one directly. A benchmark or sample project is never taken, as discovery never picks one (#614).
+    /// In the order they sweep in: a suite named for a target that other targets of the run depend on first, then the
+    /// rest named for one, then those that only reference one, each by path.
+    /// </summary>
+    public static IReadOnlyList<string> SuitesFor(IReadOnlyList<string> targets, string root)
+    {
+        var wanted = targets.Select(PathCanon.Full).ToHashSet(PathCanon.Comparer);
+
+        HashSet<string> Reach(string project) =>
+            ReferenceClosure([project]).Select(PathCanon.Full).Where(wanted.Contains).ToHashSet(PathCanon.Comparer);
+
+        // How many other targets of the run depend on each: the suite named for the most-depended-on sweeps first.
+        var dependents = wanted.ToDictionary(t => t, _ => 0, PathCanon.Comparer);
+        foreach (var t in wanted)
+        {
+            foreach (var dep in Reach(t).Where(d => !PathCanon.Comparer.Equals(d, t)))
+            {
+                dependents[dep]++;
+            }
+        }
+
+        var found = new List<(string Suite, bool Named, int Dependents)>();
+        foreach (var project in FindProjects(root))
+        {
+            if (!IsTestProject(project) || IsHarnessNamed(project))
+            {
+                continue;
+            }
+            var reach = Reach(project);
+            if (reach.Count == 0)
+            {
+                continue;
+            }
+            var named = reach.Where(t => ExactNameMatch(project, t)).ToList();
+            var direct = ProjectRefs(project).Select(PathCanon.Full).Any(wanted.Contains);
+            if (named.Count > 0 || direct)
+            {
+                found.Add((PathCanon.Full(project), named.Count > 0,
+                    named.Count > 0 ? named.Max(t => dependents[t]) : 0));
+            }
+        }
+        return found
+            .OrderBy(f => f.Named ? 0 : 1)
+            .ThenByDescending(f => f.Dependents)
+            .ThenBy(f => f.Suite, StringComparer.Ordinal)
+            .Select(f => f.Suite)
+            .Distinct(PathCanon.Comparer)
+            .ToList();
+    }
+
     // The one target among <paramref name="targets"/> that <paramref name="testsProject"/> is named
     // exactly for and reaches only through <paramref name="soleRef"/> ("FluentValidation.Tests" ->
     // FluentValidation.DependencyInjectionExtensions -> FluentValidation), or null. A suite named for

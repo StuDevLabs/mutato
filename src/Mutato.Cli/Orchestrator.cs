@@ -96,9 +96,10 @@ public static partial class Orchestrator
         }
 
         // One plan per suite, in the run's order (ADR 0002); a run's only suite runs the run's own. Each builds in turn
-        // through the wrapper: the target compiles once, in the first, and a later suite finds it up to date.
+        // through the wrapper, instrumenting the targets it reaches: a target compiles once, in the first suite that
+        // reaches it, and a later one finds it up to date.
         List<RunPlan> suitePlans = plan.TestsProjects is { Count: > 1 } several
-            ? several.Select(t => plan with { TestsProject = t }).ToList()
+            ? several.Select((t, k) => plan with { TestsProject = t, SuiteTargets = plan.Reaches![k] }).ToList()
             : [plan];
         var builds = new List<BuildOutput>();
         for (var k = 0; k < suitePlans.Count; k++)
@@ -123,7 +124,11 @@ public static partial class Orchestrator
             SetupLog.Refuse(mismatch);
             return 1;
         }
-        var build = builds[0];
+        if (JoinBuilds(plan.Projects, builds) is not { } build)
+        {
+            buildPhase?.Stop();
+            return 1;
+        }
 
         buildPhase?.SetTag("mutants", build.Catalog.Count);
         buildPhase?.SetTag("reused", RunTrace.Build is { AnyInstrumented: false });
@@ -133,11 +138,7 @@ public static partial class Orchestrator
             Console.Error.WriteLine("aborted (Ctrl-C) — nothing was mutated or scored.");
             return 130;
         }
-        var (catalog, _, targetFileName, recovery, _, builtTargets) = build;
-        // The run's targets in its order, each with its id base (ADR 0002); a run's only target owns every id.
-        IReadOnlyList<BuiltTarget> targets = builtTargets ?? [
-            new BuiltTarget(plan.Project, targetFileName, 0, catalog.Count)
-        ];
+        var (catalog, targets, suiteBases, recovery) = build;
         var displayName = DisplayName(targets.Select(t => t.TargetFileName).ToList());
         // The run history keys mutants from the whole build: --since below drops mutants by line, and a key's
         // ordinal counts identical mutants in the same member, so a scoped catalog would renumber them.
@@ -166,10 +167,13 @@ public static partial class Orchestrator
         var tBuild = sw.Elapsed;
 
         var names = suitePlans.Count == 1
-            ? [Path.GetFileNameWithoutExtension(build.Tests)]
+            ? [Path.GetFileNameWithoutExtension(builds[0].Tests)]
             : SuiteVerdicts.Names(suitePlans.Select(p => p.TestsProject!).ToList());
-        var suites = suitePlans.Select((p, k) => new SuiteRun(p, builds[k].Tests, builds[k].IdBases, targets, names[k],
-            k, suitePlans.Count)).ToList();
+        // Each suite tests the targets it reaches (ADR 0002), by their place in the run's order.
+        var suites = suitePlans.Select((p, k) => new SuiteRun(p, builds[k].Tests, suiteBases[k], targets,
+            Enumerable.Range(0, targets.Count).Where(i => p.SuiteTargets is not { } reached
+                || reached.Contains(targets[i].Project, PathCanon.Comparer)).ToList(),
+            names[k], k, suitePlans.Count)).ToList();
         try
         {
             foreach (var s in suites)
@@ -180,7 +184,7 @@ public static partial class Orchestrator
                 {
                     continue;
                 }
-                if (!await s.SettleHostAsync(catalog, abort.Token))
+                if (!await s.SettleHostAsync(s.Mine(catalog), abort.Token))
                 {
                     return 1;
                 }
@@ -283,7 +287,8 @@ public static partial class Orchestrator
             }
             if (!plan.BaselineOnly)
             {
-                s.Route(ui, catalog, historyFile, historyKeys, sw);
+                // Over the mutants of the targets it reaches (ADR 0002).
+                s.Route(ui, s.Mine(catalog), historyFile, historyKeys, sw);
             }
             s.CoverWall = sw.Elapsed - coverStart;
             scored.Add(s);
@@ -408,7 +413,7 @@ public static partial class Orchestrator
         }
 
         var history = first.History;
-        var historySource = history is null ? null : first.SourceFor(0);
+        var historySource = history is null ? null : first.SourceFor(first.Reach[0]);
         // What each suite observed, then what the run observed: a kill is its killing suite's, a survivor every suite's
         // that ran it (ADR 0002).
         var observedBySuite = history is null
@@ -471,26 +476,33 @@ public static partial class Orchestrator
                     : null)).ToList();
             // Each target's observations into its own file, in the run's order, which is path order, so two runs never
             // wait on each other's locks in opposite orders (ADR 0002). What the run learned of each suite (the second
-            // unmutated pass, the memory it measured) goes into every one of them, under that suite's setup.
+            // unmutated pass, the memory it measured) goes into the file of every target it reaches, under that suite's
+            // setup. A target no suite that took part reaches learned nothing, and its file is left as it was.
             for (var k = 0; k < targets.Count; k++)
             {
+                var reaching = Enumerable.Range(0, scored.Count).Where(i => scored[i].Reaches(k)).ToList();
+                if (reaching.Count == 0)
+                {
+                    continue;
+                }
+                var lead = scored[reaching[0]];
                 var owned = catalog.Where(m => TargetIndexOf(targets, m.Id) == k).Select(m => m.Id).ToHashSet();
                 var ownedObserved = observedVerdicts!.Where(kv => owned.Contains(kv.Value.Mutant.Id))
                     .ToDictionary(kv => kv.Key, kv => kv.Value);
                 SaveHistory(ui, history with { Path = plan.HistoryPaths![k] },
                     ownedObserved,
-                    first.SourceFor(k),
-                    bySuite[0].Recheck,
+                    lead.SourceFor(k),
+                    bySuite[reaching[0]].Recheck,
                     ownedObserved.ToDictionary(kv => kv.Key, kv => decidedBy![kv.Key].FirstTouchKeyOf(kv.Value.Mutant)),
                     // A reused verdict isn't observed, but a first-touch mark this run found for it is kept all the same,
-                    // on an entry the first suite wrote.
-                    catalog.Where(m => owned.Contains(m.Id) && first.Reuse?.Reused.Contains(m.Id) == true
+                    // on an entry the first suite that reaches it wrote.
+                    catalog.Where(m => owned.Contains(m.Id) && lead.Reuse?.Reused.Contains(m.Id) == true
                             && history.Keys.ContainsKey(m.Id))
-                        .Select(m => (Key: history.Keys[m.Id], Mark: first.FirstTouchMarkOf(m)))
+                        .Select(m => (Key: history.Keys[m.Id], Mark: lead.FirstTouchMarkOf(m)))
                         .Where(x => x.Mark is not null)
                         .ToDictionary(x => x.Key, x => x.Mark!.Value),
-                    bySuite[0].Memory!,
-                    several ? bySuite.Skip(1).Select(x => (x.Recheck, x.Memory)).ToList() : null);
+                    bySuite[reaching[0]].Memory,
+                    several ? reaching.Skip(1).Select(i => (bySuite[i].Recheck, bySuite[i].Memory)).ToList() : null);
             }
         }
         return exitCode;
@@ -908,7 +920,7 @@ public static partial class Orchestrator
     private static void SaveHistory(RunUi ui, LoadedHistory history,
         IReadOnlyDictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> observed, HistorySource source,
         RecheckObservation? recheck, IReadOnlyDictionary<ulong, uint> firstTouchKeys,
-        IReadOnlyDictionary<ulong, uint> reusedMarks, MemoryRecord memory,
+        IReadOnlyDictionary<ulong, uint> reusedMarks, MemoryRecord? memory,
         IReadOnlyList<(RecheckObservation? Recheck, MemoryRecord? Memory)>? otherSuites = null)
     {
         try
@@ -1264,6 +1276,10 @@ public static partial class Orchestrator
     /// (<see cref="SuiteRun.Plan"/>), that suite.</param>
     /// <param name="TestsProjects">The run's suites in config order, the order they are scored in (ADR 0002); null on
     /// the two-step path (--tests).</param>
+    /// <param name="Reaches">With several suites, the targets each of <see cref="TestsProjects"/> reaches, in the run's
+    /// order (<see cref="Reach"/>); null with one, which tests every target.</param>
+    /// <param name="SuiteTargets">In a suite's own plan, the targets its build instruments: those it reaches. Null for
+    /// every one of <see cref="Projects"/>.</param>
     private sealed record RunPlan(
         MutationConfig Config,
         BuildTooling Bt,
@@ -1273,6 +1289,8 @@ public static partial class Orchestrator
         string? Tests,
         string? TestsProject,
         IReadOnlyList<string>? TestsProjects,
+        IReadOnlyList<IReadOnlyList<string>>? Reaches,
+        IReadOnlyList<string>? SuiteTargets,
         string? Target,
         string? Tf,
         string? Filter,
@@ -1389,21 +1407,38 @@ public static partial class Orchestrator
             }
         }
         // --tests-project alone (e.g. the hooks package's /t:Mutate target): the target is
-        // the test project's single non-test ProjectReference. Several suites each derive theirs, and must agree.
+        // the test project's single non-test ProjectReference. Several suites each derive theirs (ADR 0002).
         else if (project is null && testsProject is not null
-            && DerivedTarget(testsProjects!) is { } derived)
+            && DerivedTargets(testsProjects!) is { } derived)
         {
-            if (derived.Problem is { } disagree)
+            projects = [.. derived];
+            project = derived[0];
+            var from = string.Join(", ", testsProjects!.Select(Path.GetFileName));
+            var found = string.Join(", ", derived.Select(t => Path.GetRelativePath(cwd, t)));
+            SetupLog.Fact(SetupFact.Discovered,
+                $"  target{(derived.Count > 1 ? "s" : "")}: {found} (from {from})",
+                $"target{(derived.Count > 1 ? "s" : "")} found from {from}");
+        }
+        // Targets but no suites: every suite that reaches one of them and is named for one of them or references one
+        // directly (ADR 0002), found in the checkout that holds the first.
+        else if (project is not null && tests is null && testsProject is null)
+        {
+            var wanted = projects!.Select(PathCanon.Full).ToList();
+            var root = HistoryStore.CheckoutRoot(Path.GetDirectoryName(wanted[0])!) ?? cwd;
+            var found = ProjectDiscovery.SuitesFor(wanted, root);
+            if (found.Count == 0)
             {
-                SetupLog.Refuse(disagree);
+                SetupLog.Refuse($"no test project found for {string.Join(", ", wanted.Select(Path.GetFileName))}: none "
+                    + $"under {root} reaches one and is named for it or references it directly. Pass --tests-project");
                 return null;
             }
-            project = derived.Target;
-            projects = [project];
-            var from = string.Join(", ", testsProjects!.Select(Path.GetFileName));
+            testsProjects = found;
+            testsProject = found[0];
+            var names = string.Join(", ", found.Select(Path.GetFileName));
             SetupLog.Fact(SetupFact.Discovered,
-                $"  target: {Path.GetRelativePath(cwd, project)} (from {from})",
-                $"target found from {from}");
+                $"  tests: {string.Join(", ", found.Select(t => Path.GetRelativePath(cwd, t)))} (found for "
+                + $"{string.Join(", ", wanted.Select(Path.GetFileName))})",
+                $"tests found: {names}");
         }
 
         if (project is null || (tests is null && testsProject is null))
@@ -1429,14 +1464,25 @@ public static partial class Orchestrator
         project = targets[0];
         // Before BuildTooling, which writes into the first target's obj/mutato: nothing is touched for a run refused here.
         var suites = testsProjects?.Select(PathCanon.Full).Distinct(PathCanon.Comparer).ToList();
-        if (suites is { Count: > 1 } && SeveralSuitesProblem(targets, suites, tests, opts.Target) is { } suitesProblem)
+        if (((suites is { Count: > 1 } ? SeveralSuitesProblem(tests, opts.Target) : null)
+                ?? (targets.Count > 1 ? SeveralTargetsProblem(tests, suites, opts.Target) : null)) is { } flagsProblem)
         {
-            SetupLog.Refuse(suitesProblem);
+            SetupLog.Refuse(flagsProblem);
             return null;
         }
-        if (targets.Count > 1 && (SeveralTargetsProblem(targets, tests,
-                    testsProject is null ? null : PathCanon.Full(testsProject), opts.Target)
-                ?? SharedHistoryProblem(targets, opts.NoHistory ? null : opts.History ?? config.History)) is { } problem)
+        // Which targets each suite tests (ADR 0002): those it reaches. A run's only pair is taken as given.
+        IReadOnlyList<IReadOnlyList<string>>? reaches = null;
+        if (suites is not null && (targets.Count > 1 || suites.Count > 1))
+        {
+            reaches = Reach(targets, suites);
+            if (ReachProblem(targets, suites, reaches) is { } reachProblem)
+            {
+                SetupLog.Refuse(reachProblem);
+                return null;
+            }
+        }
+        if (targets.Count > 1
+            && SharedHistoryProblem(targets, opts.NoHistory ? null : opts.History ?? config.History) is { } problem)
         {
             SetupLog.Refuse(problem);
             return null;
@@ -1515,6 +1561,8 @@ public static partial class Orchestrator
             Tests: tests,
             TestsProject: testsProject,
             TestsProjects: testsProject is null ? null : suites is { Count: > 1 } ? suites : [testsProject],
+            Reaches: suites is { Count: > 1 } ? reaches : null,
+            SuiteTargets: null,
             Target: opts.Target,
             Tf: opts.Tf ?? config.Tf,
             Filter: opts.Filter ?? config.Filter,
@@ -1575,88 +1623,73 @@ public static partial class Orchestrator
     }
 
     /// <summary>
-    /// Why a run can't take these several targets, before anything builds (ADR 0002); null when it can. They need one
-    /// suite to build them all, through the wrapper (the two-step path stays single-target), and that suite must reach
-    /// each of them: a target it doesn't reach would never be loaded, so every mutant in it would score no coverage.
-    /// Two targets with the same file name would answer to one entry in the build's target list.
+    /// Why a run can't take several targets, before anything builds (ADR 0002); null when it can. Each suite builds the
+    /// targets it reaches in one pass through the wrapper; a prebuilt --tests and the two-step path stay single-target.
     /// </summary>
-    internal static string? SeveralTargetsProblem(IReadOnlyList<string> targets, string? tests, string? testsProject,
-        string? target)
-    {
-        if (testsProject is null || tests is not null || target is not null)
-        {
-            return "several targets are built in one pass through --tests-project; --tests and --target take one target";
-        }
-
-        var reached = ProjectDiscovery
-            .ReferenceClosure([testsProject])
-            .Select(PathCanon.Full)
-            .ToHashSet(PathCanon.Comparer);
-        if (targets.Where(t => !reached.Contains(t)).ToList() is { Count: > 0 } unreached)
-        {
-            return $"{Path.GetFileName(testsProject)} doesn't reference "
-                + string.Join(", ", unreached.Select(Path.GetFileName))
-                + ", directly or through another project: its tests can't load a target it doesn't reach";
-        }
-
-        // Two targets whose outputs share a name are refused once the build has evaluated them (BuildSinglePass): a
-        // project's file name needn't be its assembly's.
-        return null;
-    }
+    internal static string? SeveralTargetsProblem(
+        string? tests,
+        IReadOnlyList<string>? testsProjects,
+        string? target) =>
+        testsProjects is not { Count: > 0 } || tests is not null || target is not null
+            ? "several targets are built in one pass through --tests-project; --tests and --target take one target"
+            : null;
 
     /// <summary>
     /// Why a run can't take these several suites, before anything builds (ADR 0002); null when it can. Each is built
-    /// through the wrapper (a prebuilt --tests and the two-step path stay single-suite) and must reach the run's target:
-    /// a suite that doesn't would never load it, and every mutant would score no coverage there. Several targets and
-    /// several suites in one run are #632's.
+    /// through the wrapper: a prebuilt --tests and the two-step path stay single-suite.
     /// </summary>
-    internal static string? SeveralSuitesProblem(IReadOnlyList<string> targets, IReadOnlyList<string> suites,
-        string? tests, string? target)
+    internal static string? SeveralSuitesProblem(string? tests, string? target) =>
+        tests is not null || target is not null
+            ? "several test projects are built one after another through --tests-project; --tests and --target take one"
+            : null;
+
+    /// <summary>The targets each suite reaches (ADR 0002): those of <paramref name="targets"/> in its
+    /// <c>ProjectReference</c> closure, read from the project files, in the run's order. A suite tests every target it
+    /// reaches, and only those.</summary>
+    internal static IReadOnlyList<IReadOnlyList<string>> Reach(IReadOnlyList<string> targets,
+        IReadOnlyList<string> suites) =>
+        suites.Select(s => ProjectDiscovery.ReferenceClosure([s]).Select(PathCanon.Full).ToHashSet(PathCanon.Comparer))
+            .Select(closure => (IReadOnlyList<string>)targets.Where(closure.Contains).ToList())
+            .ToList();
+
+    /// <summary>Why the suites can't test these targets, before anything builds (ADR 0002); null when they can. A target
+    /// no suite reaches would never be loaded, so every mutant in it would score no coverage, and a suite that reaches no
+    /// target has nothing to test. <paramref name="reach"/> is <see cref="Reach"/>'s.</summary>
+    internal static string? ReachProblem(IReadOnlyList<string> targets, IReadOnlyList<string> suites,
+        IReadOnlyList<IReadOnlyList<string>> reach)
     {
-        if (targets.Count > 1)
-        {
-            return "a run takes several targets or several test projects, not both yet (#632): pass one --project with "
-                + "several --tests-project, or several --project with one --tests-project";
-        }
-        if (tests is not null || target is not null)
-        {
-            return "several test projects are built one after another through --tests-project; --tests and --target take "
-                + "one";
-        }
         if (suites.FirstOrDefault(s => !File.Exists(s)) is { } missing)
         {
             return $"tests project not found: {missing}";
         }
 
-        var unreached = suites.Where(s => !ProjectDiscovery.ReferenceClosure([s]).Select(PathCanon.Full)
-            .Contains(targets[0], PathCanon.Comparer)).ToList();
-        return unreached.Count > 0
-            ? $"{string.Join(", ", unreached.Select(Path.GetFileName))} {(unreached.Count == 1 ? "doesn't" : "don't")} "
-                + $"reference {Path.GetFileName(targets[0])}, directly or through another project: a suite can't test a "
-                + "target it doesn't reach"
-            : null;
+        static string Names(IEnumerable<string> paths) => string.Join(", ", paths.Select(Path.GetFileName));
+
+        var reached = reach.SelectMany(r => r).ToHashSet(PathCanon.Comparer);
+        if (targets.Where(t => !reached.Contains(t)).ToList() is { Count: > 0 } unreached)
+        {
+            return (suites.Count == 1
+                ? $"{Path.GetFileName(suites[0])} doesn't reference {Names(unreached)}"
+                : $"none of {Names(suites)} references {Names(unreached)}")
+                + ", directly or through another project: its tests can't load a target it doesn't reach";
+        }
+        var idle = suites.Where((_, k) => reach[k].Count == 0).ToList();
+        return idle.Count == 0
+            ? null
+            : $"{Names(idle)} {(idle.Count == 1 ? "doesn't" : "don't")} reference "
+                + (targets.Count == 1 ? Path.GetFileName(targets[0]) : $"any of {Names(targets)}")
+                + ", directly or through another project: a suite can't test a target it doesn't reach";
     }
 
-    /// <summary>The target the suites name, given none (ADR 0002): each suite's own
-    /// (<see cref="ProjectDiscovery.TargetForTests"/>), which several must agree on, since a run takes several suites of
-    /// one target (#632 takes several of each). Null when a suite derives none, which the run then refuses as having no
-    /// project; a <c>Problem</c> when two derive different ones.</summary>
-    private static (string Target, string? Problem)? DerivedTarget(IReadOnlyList<string> testsProjects)
+    /// <summary>The targets the suites name, given none (ADR 0002): each suite's own
+    /// (<see cref="ProjectDiscovery.TargetForTests"/>), once each, in the order the suites give them. Null when a suite
+    /// derives none, which the run then refuses as having no project.</summary>
+    private static IReadOnlyList<string>? DerivedTargets(IReadOnlyList<string> testsProjects)
     {
-        var derived = testsProjects.Select(
-                t => (Tests: t, Target: ProjectDiscovery.TargetForTests(Path.GetFullPath(t))))
-            .ToList();
-        if (derived.Any(d => d.Target is null))
-        {
-            return null;
-        }
-
-        var distinct = derived.Select(d => PathCanon.Full(d.Target!)).Distinct(PathCanon.Comparer).Count();
-        return (derived[0].Target!, distinct == 1
+        var derived = testsProjects.Select(t => ProjectDiscovery.TargetForTests(Path.GetFullPath(t))).ToList();
+        return derived.Any(d => d is null)
             ? null
-            : "the test projects test different targets ("
-                + string.Join(", ", derived.Select(d => $"{Path.GetFileName(d.Tests)} → {Path.GetFileName(d.Target)}"))
-                + "): name the one to mutate with --project; several targets and several test projects in one run are #632's");
+            : derived.Select(d => PathCanon.Full(d!)).Distinct(PathCanon.Comparer).ToList();
     }
 
     /// <summary>Why several targets can't each take a file named after <paramref name="explicitHistory"/> (--history,
@@ -1678,12 +1711,24 @@ public static partial class Orchestrator
             : targetCount == 1 ? explicitPath
                 : $"{explicitPath}.{Path.GetFileNameWithoutExtension(project)}.bin";
 
-    /// <param name="IdBases">The id base of the instrumented target the tests load, by its assembly name (ADR 0002);
-    /// null when that assembly couldn't be read.</param>
-    /// <param name="Targets">Each target with its id base and how many mutants it has, in the run's order (ADR 0002):
-    /// target <c>k</c>'s mutants are the <c>Count</c> ids after its <c>Base</c>.</param>
-    private sealed record BuildOutput(IReadOnlyList<Mutant> Catalog, string Tests, string TargetFileName,
-        InstrumentationRecovery? Recovery = null, IdBases? IdBases = null, IReadOnlyList<BuiltTarget>? Targets = null);
+    /// <summary>One suite's build: the tests it built, and each target it instrumented (ADR 0002).</summary>
+    /// <param name="Parts">The targets the build instrumented, in the run's order, each with its own catalog under its
+    /// local ids; <see cref="JoinBuilds"/> makes the run's catalog of them.</param>
+    private sealed record BuildOutput(string Tests, IReadOnlyList<BuiltPart> Parts);
+
+    /// <summary>One target as a suite's build left it: its project, the file the tests load and where they load it from,
+    /// its catalog numbered from 1, and what its instrumentation kept of what it collected.</summary>
+    private sealed record BuiltPart(string Project, string TargetFileName, IReadOnlyList<Mutant> Catalog,
+        string Loaded, InstrumentationRecovery? Recovery);
+
+    /// <summary>The run's catalog over every suite's build (ADR 0002).</summary>
+    /// <param name="Targets">Each target with its id base and how many mutants it has, in the run's order: target
+    /// <c>k</c>'s mutants are the <c>Count</c> ids after its <c>Base</c>.</param>
+    /// <param name="SuiteBases">Each suite's id map, by the assembly names of the targets its tests load; null when that
+    /// assembly couldn't be read.</param>
+    /// <param name="Recovery">What instrumentation kept of what it collected, over every target.</param>
+    private sealed record RunBuild(IReadOnlyList<Mutant> Catalog, IReadOnlyList<BuiltTarget> Targets,
+        IReadOnlyList<IdBases?> SuiteBases, InstrumentationRecovery? Recovery);
 
     /// <summary>One target of a run as built: its project, the file the tests load, its id base and its mutant count.
     /// </summary>
@@ -1700,9 +1745,6 @@ public static partial class Orchestrator
         }
         return k;
     }
-
-    static IdBases? BasesFor(string loadedTarget) =>
-        IdBases.AssemblyNameOf(loadedTarget) is { } name ? IdBases.Single(name) : null;
 
     // Build + instrument. Cooperative hooks are the TEST AUTHOR's opt-in: reference
     // the optional Mutato.Testing library and flow MutationTesting.CancellationToken /
@@ -1730,7 +1772,7 @@ public static partial class Orchestrator
         var testsTf = TfmPolicy.Pick(testsTfms, null);
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath"); // resolvable pre-build
         var targets = new List<SinglePassTarget>();
-        foreach (var project in plan.Projects)
+        foreach (var project in plan.SuiteTargets ?? plan.Projects)
         {
             if (SinglePassTarget.Prepare(plan, project, testsProject, testsTfms, testsTf, tests) is not { } target)
             {
@@ -1758,7 +1800,11 @@ public static partial class Orchestrator
             + $" via {string.Join(" + ", targets.Select(t => BuildTooling.WrapperNameFor(t.Project)).Distinct())} …";
         if (suite == 0)
         {
-            SetupLog.BuildStarting(starting, Identity(plan, display, targets[0].Tf,
+            // The run's identity card names every target of the run, of which this suite may build only some.
+            var runTargets = plan.Projects.Count == targets.Count
+                ? display
+                : $"{targets[0].TargetFileName} + {plan.Projects.Count - 1}";
+            SetupLog.BuildStarting(starting, Identity(plan, runTargets, targets[0].Tf,
                 DisplayName((plan.TestsProjects ?? [testsProject]).Select(Path.GetFileName).ToList()!), testsTf));
         }
         else
@@ -1811,13 +1857,15 @@ public static partial class Orchestrator
             }
             catalogs.Add(catalog);
         }
-        // What instrumentation kept of what it collected, over every target.
-        var recovery = InstrumentationRecovery.Combine(targets.Select(t => t.Recovery).ToList());
         var upToDate = targets.All(t => t.UpToDate);
         var wrappers = string.Join(" + ", targets.Select(t => BuildTooling.WrapperNameFor(t.Project)).Distinct());
+        // A target an earlier suite's build compiled is up to date here (ADR 0002): said, since it compiles once a run.
+        var reusedTargets = targets.Count > 1 && !upToDate && targets.Any(t => t.UpToDate)
+            ? $" ({string.Join(", ", targets.Where(t => t.UpToDate).Select(t => t.TargetFileName))} up to date)"
+            : "";
         var builtLine = upToDate
             ? $"  build up-to-date in {tsw.Elapsed.TotalSeconds:F1}s — reused instrumented {display} + mutant catalog -> {Path.GetFileName(tests)}"
-            : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}";
+            : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}{reusedTargets}";
         if (suite > 0)
         {
             // The prepare card's build row is the first suite's; a later suite's build is a line, like its start.
@@ -1837,28 +1885,38 @@ public static partial class Orchestrator
             return null;
         }
 
-        if (targets.Count == 1)
-        {
-            return new BuildOutput(catalogs[0], tests, targets[0].TargetFileName, recovery,
-                BasesFor(targets[0].LoadedIn(testDir)),
-                [new BuiltTarget(targets[0].Project, targets[0].TargetFileName, 0, catalogs[0].Count)]);
-        }
-        return Joined(targets, catalogs, tests, testDir, recovery);
+        return new BuildOutput(tests,
+            targets.Select((t, k) => new BuiltPart(t.Project, t.TargetFileName, catalogs[k], t.LoadedIn(testDir),
+                t.Recovery)).ToList());
     }
 
-    /// <summary>Several targets' catalogs as the run's one (ADR 0002): each target's ids moved up by its base, the bases
-    /// packed end to end in the run's order, and the assembly names the runtime looks its base up by. Null, after saying
-    /// why, when two targets' assemblies share a name or one can't be read: their ids couldn't be kept apart.</summary>
-    private static BuildOutput? Joined(List<SinglePassTarget> targets, List<IReadOnlyList<Mutant>> catalogs,
-        string tests, string testDir, InstrumentationRecovery? recovery)
+    /// <summary>The run's one catalog from its suites' builds (ADR 0002): each target's catalog from the first build
+    /// that has it, its ids moved up by its base, the bases packed end to end in the run's order over every target of
+    /// the run; and each suite's id map, naming the targets its tests load. A target's base is the same in every suite.
+    /// Null, after saying why, when two targets' assemblies share a name or one can't be read: their ids couldn't be
+    /// kept apart.</summary>
+    private static RunBuild? JoinBuilds(IReadOnlyList<string> projects, IReadOnlyList<BuildOutput> builds)
     {
-        var names = new List<string>();
-        foreach (var t in targets)
+        var parts = projects
+            .Select(p => builds.SelectMany(b => b.Parts).First(x => PathCanon.Comparer.Equals(x.Project, p)))
+            .ToList();
+        if (parts.Count == 1)
         {
-            if (IdBases.AssemblyNameOf(t.LoadedIn(testDir)) is not { } name)
+            // A run's only target owns every id from 1, as before ADR 0002.
+            var only = parts[0];
+            var single = IdBases.AssemblyNameOf(only.Loaded) is { } assembly ? IdBases.Single(assembly) : null;
+            return new RunBuild(only.Catalog, [
+                new BuiltTarget(only.Project, only.TargetFileName, 0, only.Catalog.Count)
+            ],
+                builds.Select(_ => single).ToList(), only.Recovery);
+        }
+
+        var names = new List<string>();
+        foreach (var part in parts)
+        {
+            if (IdBases.AssemblyNameOf(part.Loaded) is not { } name)
             {
-                SetupLog.Refuse(
-                    $"could not read the assembly name of {t.LoadedIn(testDir)}, which its id base is keyed by");
+                SetupLog.Refuse($"could not read the assembly name of {part.Loaded}, which its id base is keyed by");
                 return null;
             }
             names.Add(name);
@@ -1870,16 +1928,20 @@ public static partial class Orchestrator
         }
 
         var bases = IdBases.Assign(
-            names.Select((n, k) => (n, catalogs[k].Count == 0 ? 0 : catalogs[k].Max(m => m.Id))));
+            names.Select((n, k) => (n, parts[k].Catalog.Count == 0 ? 0 : parts[k].Catalog.Max(m => m.Id))));
         var joined = new List<Mutant>();
         var built = new List<BuiltTarget>();
-        for (var k = 0; k < targets.Count; k++)
+        for (var k = 0; k < parts.Count; k++)
         {
             var idBase = bases.Entries[k].Base;
-            joined.AddRange(idBase == 0 ? catalogs[k] : catalogs[k].Select(m => m.WithId(m.Id + idBase)));
-            built.Add(new BuiltTarget(targets[k].Project, targets[k].TargetFileName, idBase, catalogs[k].Count));
+            joined.AddRange(idBase == 0 ? parts[k].Catalog : parts[k].Catalog.Select(m => m.WithId(m.Id + idBase)));
+            built.Add(new BuiltTarget(parts[k].Project, parts[k].TargetFileName, idBase, parts[k].Catalog.Count));
         }
-        return new BuildOutput(joined, tests, targets[0].TargetFileName, recovery, bases, built);
+        // Each suite's processes get the bases of the targets they load.
+        var suiteBases = builds.Select(b => (IdBases?)bases.Only(b.Parts.Select(
+            part => names[parts.FindIndex(x => PathCanon.Comparer.Equals(x.Project, part.Project))]))).ToList();
+        return new RunBuild(joined, built, suiteBases,
+            InstrumentationRecovery.Combine(parts.Select(p => p.Recovery).ToList()));
     }
 
     /// <summary>The targets as the run names them: the only one, or the first and how many more.</summary>
@@ -2326,8 +2388,8 @@ public static partial class Orchestrator
         {
             return null; // bailed to pass-through; BuildTooling already said why
         }
-        return new BuildOutput(instrumented.Catalog, tests, targetFileName, instrumented.Recovery, BasesFor(target),
-            [new BuiltTarget(plan.Project, targetFileName, 0, instrumented.Catalog.Count)]);
+        return new BuildOutput(tests,
+            [new BuiltPart(plan.Project, targetFileName, instrumented.Catalog, target, instrumented.Recovery)]);
     }
 
     /// <param name="SuiteWallMs">Measured wall time of the first (coverage) pass — one whole suite
