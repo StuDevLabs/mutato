@@ -21,14 +21,23 @@ public sealed class WorkerPool : IDisposable
     /// <param name="effectiveHost">The host the parent's gate settled on, passed to every worker so none
     /// re-derives it: auto-selection reads the suite's assemblies (#565), which is not free per spawn, and one
     /// decision cannot drift between parent and child. Null: workers get <paramref name="host"/>.</param>
-    public WorkerPool(string tests, string self, string? host, TestSelection? selection, string? effectiveHost = null)
+    public WorkerPool(string tests, string self, string? host, TestSelection? selection, string? effectiveHost = null,
+        IdBases? idBases = null)
     {
+        IdBases = idBases;
         this.tests = tests;
         this.self = self;
         this.host = host;
         spawnHost = effectiveHost ?? host;
         this.selection = selection;
         workerRuntimeConfig = BuildWorkerRuntimeConfig();
+    }
+
+    /// <summary>The id base of each instrumented assembly the tests load (ADR 0002), handed to every process that runs
+    /// the suite, the pool's and the cold phase's bare execs alike. Null: none, every base 0.</summary>
+    public IdBases? IdBases
+    {
+        get;
     }
 
     // The run-wide tally of unsolicited BIND notices (#334). It lives on the POOL rather than on
@@ -278,6 +287,7 @@ public sealed class WorkerPool : IDisposable
         }
         psi.Environment["TESTINGPLATFORM_TELEMETRY_OPTOUT"] = "1";
         TestHostEnv.Scrub(psi);
+        IdBases.ApplyTo(psi, IdBases);
         return psi;
     }
 

@@ -156,6 +156,7 @@ namespace Mutato
             _guardFired = (int[])cells["GuardFired"];
             _testGen = (int[])cells["TestGen"];
             _genMemo = (int[][])cells["GenMemo"];
+            _idBase = ReadIdBase();
         }
 
         /// <summary>0 = original behaviour; otherwise the active mutant id.</summary>
@@ -257,11 +258,77 @@ namespace Mutato
         /// the ternary chain selects on — i.e. <c>Sel(id)==id ? mutated : original</c>.
         /// Folds Hit + ActiveId into one call so the rewrite is a pure expression
         /// (no statement, no lambda/closure — safe around ref structs and spans).
+        /// <paramref name="mutantId"/> is the id the front-end wove, local to this assembly; what is recorded and
+        /// compared is the run's global id, this assembly's base plus it (ADR 0002).
         /// </summary>
         public static int Sel(int mutantId)
         {
-            Hit(mutantId);
-            return _activeId[0];
+            var idBase = _idBase;
+            if (idBase == UnknownIdBase)
+            {
+                // Throws, with the reason: see IdBaseOf.
+                IdBaseOf(Environment.GetEnvironmentVariable(IdBasesVariable), OwnAssembly());
+            }
+
+            Hit(mutantId + idBase);
+            return _activeId[0] - idBase;
+        }
+
+        /// <summary>The variable that gives each instrumented assembly of a run its id base, as
+        /// <c>Name:base|Name:base</c> by assembly name (ADR 0002).</summary>
+        public const string IdBasesVariable = "MUTATO_ID_BASES";
+
+        // Each front-end numbers a target's mutants from its own start, so its compiled output doesn't depend on which
+        // other targets share the run. The run gives each target a base that keeps their ranges apart, because every
+        // copy of this type shares one active id and one memo (the cells above). Read in the static constructor, so Sel
+        // reads a field of its own type and pays no initialization check; a map that doesn't name this copy's assembly
+        // leaves the sentinel, and only Sel acts on it: the host's and the hooks' copies never call Sel, and aren't in it.
+        private const int UnknownIdBase = int.MinValue;
+        private static readonly int _idBase;
+
+        private static string OwnAssembly() => typeof(MutantContext).Assembly.GetName().Name;
+
+        private static int ReadIdBase()
+        {
+            try
+            {
+                return IdBaseOf(Environment.GetEnvironmentVariable(IdBasesVariable), OwnAssembly());
+            }
+            catch (InvalidOperationException)
+            {
+                return UnknownIdBase;
+            }
+        }
+
+        /// <summary>
+        /// The base <paramref name="map"/> (<see cref="IdBasesVariable"/>) gives <paramref name="assembly"/>: 0 with no
+        /// map, as outside a run. A map that doesn't name the assembly throws, and Sel throws it again at every mutant
+        /// of the assembly, failing every test that reaches one: its mutants came from a build the run didn't make (a
+        /// target an earlier run instrumented), and scoring them under some other target's ids would activate both at
+        /// once.
+        /// </summary>
+        public static int IdBaseOf(string map, string assembly)
+        {
+            if (string.IsNullOrEmpty(map))
+            {
+                return 0;
+            }
+
+            foreach (var entry in map.Split('|'))
+            {
+                var colon = entry.LastIndexOf(':');
+                int idBase;
+                if (colon > 0 && string.Equals(entry.Substring(0, colon), assembly, StringComparison.OrdinalIgnoreCase)
+                    && int.TryParse(entry.Substring(colon + 1), System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out idBase))
+                {
+                    return idBase;
+                }
+            }
+
+            throw new InvalidOperationException(
+                "mutato: " + assembly + " carries mutants this run didn't instrument (" + IdBasesVariable
+                + " has no base for it). An earlier run instrumented it; rebuild it, or delete its obj/mutato.");
         }
 
         /// <summary>Called from woven code at every mutation point. MUST NOT throw —

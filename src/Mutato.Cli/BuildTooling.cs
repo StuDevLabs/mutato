@@ -295,7 +295,9 @@ public sealed class BuildTooling
     // injected runtime source) so a dev-loop rebuild busts the cache without a version bump;
     // the stamp is stored verbatim, not hashed, so `cat obj/mutato/instrument.stamp` answers
     // "why did the cache bust".
-    internal InstrumentCache CreateCache(string proj, string projTf, InstrumentationRequest request)
+    /// <param name="compiled">The target's obj assembly, when known: a stamp older than it doesn't vouch for it.</param>
+    internal InstrumentCache CreateCache(string proj, string projTf, InstrumentationRequest request,
+        string? compiled = null)
     {
         if (isolation.Length == 0)
         {
@@ -304,7 +306,8 @@ public sealed class BuildTooling
 
         proj = PathCanon.Full(proj);
         var stamp = Stamp(EngineHash(), cscDll, proj, projTf, Configuration, request);
-        return new InstrumentCache(Path.Combine(Path.GetDirectoryName(proj)!, "obj", "mutato"), stamp, Configuration);
+        return new InstrumentCache(Path.Combine(Path.GetDirectoryName(proj)!, "obj", "mutato"), stamp, Configuration,
+            compiled);
     }
 
     internal static string Stamp(string engine, string csc, string proj, string projTf, string configuration,
