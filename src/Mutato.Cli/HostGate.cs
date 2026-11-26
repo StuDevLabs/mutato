@@ -86,14 +86,14 @@ internal static class HostGate
                 }
                 if (host is null)
                 {
-                    Console.WriteLine(
+                    SetupLog.Host(
                         $"  host: {effHost} — xunit.v3 {deployed.ToString(3)} beside the tests, and the in-process xUnit hosts cover "
                       + $"{hostCore.Major}.x and {TestHostRegistry.XunitDriverMajor}.x (#363: across a major they discover nothing), so this suite runs on the {effHost} host");
                 }
             }
             else if (host is null && effHost == "xunit" && TestHostRegistry.UsesXunitDriver(deployed))
             {
-                Console.WriteLine(
+                SetupLog.Host(
                     $"  host: xunit — xunit.v3 {deployed.ToString(3)} beside the tests, in process on the suite's own xUnit (--host mtp runs it through MTP instead)");
             }
         }
@@ -110,7 +110,7 @@ internal static class HostGate
                 + $"xUnit host binds mutato's own {split.Shadowed} {split.Gets} in its place (#565)";
             if (effHost == "mtp" && host is null)
             {
-                Console.WriteLine(
+                SetupLog.Host(
                     $"  host: mtp — {clash}, so this suite runs on the isolated MTP host, which binds the suite's own copy");
             }
             else if (effHost == "xunit")
@@ -130,7 +130,7 @@ internal static class HostGate
                 Console.Error.WriteLine("--host vstest: no VSTest adapter (*.TestAdapter.dll) found beside the tests");
                 return default;
             }
-            Console.WriteLine(
+            SetupLog.Host(
                 $"  host: vstest — in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
         }
 

@@ -6,7 +6,6 @@ using XenoAtom.Terminal.UI;
 using XenoAtom.Terminal.UI.Commands;
 using XenoAtom.Terminal.UI.Controls;
 using XenoAtom.Terminal.UI.Input;
-using XenoAtom.Terminal.UI.Styling;
 
 namespace Mutato.Cli;
 
@@ -19,11 +18,17 @@ namespace Mutato.Cli;
 /// is attached to the child MSBuild over a named pipe and streams typed events back here. The
 /// receiver has no Microsoft.Build dependency (its own wire types), so there is no SDK version to
 /// match and no Microsoft.Build.Locator. Those events drive a one-line
-/// XenoAtom.Terminal.UI live region — spinner, bar, count, elapsed, current project:
+/// XenoAtom.Terminal.UI live region: the first form of the run's "prepare" card (<see cref="RunCards"/>), one
+/// row with a spinner, a progress line, the count and the project compiling now, and the clock in the border:
 ///
 /// <code>
-///   ⠹ building  [███████████░░░░░░░░░░░]   3/7     8.4s  Paramore.Brighter.Testing
+///   ╭  prepare  ─────────────────────────────────────────────────────── 8.4s  ╮
+///   │ ⠹ build     ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  3/7   Paramore.Brighter.Testing │
+///   ╰─────────────────────────────────────────────────────────────────────────╯
 /// </code>
+///
+/// The region is removed when the build ends, and <see cref="LiveRunUi"/> draws the same card in its place,
+/// its build row ticked, so the run reads as one card filling in.
 ///
 /// <para>
 /// <b>The bar has an honest denominator</b>, which #158 concluded it could not. That conclusion
@@ -81,7 +86,9 @@ namespace Mutato.Cli;
 /// </summary>
 public sealed class BuildProgress : IDisposable
 {
-    private const int BarWidth = 24;
+    /// <summary>The bar's width: 40 on a wide card, less on a narrow one, so the glyph, label and count always fit
+    /// and the project name is what gets cut.</summary>
+    private readonly int _barWidth = Math.Clamp(RunCards.Width() - 4 - (RunCards.LabelWidth + 2) - 8 - 10, 10, 40);
 
     // The live host's coarse wait slice. Events arrive in the tens of thousands (a 4-project Polly
     // build emits ~31k), so the callbacks only bump counters; the loop callback samples them into
@@ -104,11 +111,8 @@ public sealed class BuildProgress : IDisposable
     private string _current = "";
 
     // View state, written only by the live loop.
-    private readonly State<string?> _phase = new("[dim]starting[/]");
-    private readonly State<string?> _counts = new("");
+    private readonly State<string?> _row = new("");
     private readonly State<string?> _elapsed = new("");
-    private readonly State<string?> _project = new("");
-    private readonly State<double> _progress = new(0);
 
     private volatile Process? _child;
     private volatile bool _stop;
@@ -241,30 +245,14 @@ public sealed class BuildProgress : IDisposable
 
     private void RunLive()
     {
-        // Bracketed, not the default Thin: Thin draws the track as ▁ and the fill as ▃, which at a
-        // glance reads as one flat rule rather than a bar. The frame gives the empty state an
-        // outline, which matters here because the bar spends the restore phase at zero.
-        var bar = new ProgressBar(_progress).MinWidth(BarWidth).MaxWidth(BarWidth);
-        bar.SetStyle(ProgressBarStyle.Bracketed);
-
-        var view = new HStack(
-            new TextBlock(" "),
-            new Spinner().Tone(ControlTone.Primary),
-            new Markup(_phase),
-            bar,
-            new Markup(_counts),
-            new Markup(_elapsed),
-            new Markup(_project))
-        {
-            Spacing = 1,
-            // Without this the region is the whole terminal. Align.Stretch is the default and means
-            // "take all available height", so a one-line HStack measures 40 rows tall on a 40-row
-            // window; the inline host then reserves that many lines by scrolling, and everything
-            // printed above (config:, single-pass: …) is gone before the spinner draws its first
-            // frame. Align.Start is the honest declaration for an inline region: as tall as its
-            // content. (MaxHeight(1) does NOT fix it — Stretch outranks a maximum *desired* height.)
-            VerticalAlignment = Align.Start,
-        };
+        var view = RunCards.Card(new Markup(_row), RunCards.Title("prepare"), new Markup(_elapsed));
+        // Without this the region is the whole terminal. Align.Stretch is the default and means "take all
+        // available height", so a three-line card measures 40 rows tall on a 40-row window; the inline host
+        // then reserves that many lines by scrolling, and everything printed above (the identity card) is
+        // gone before the spinner draws its first frame. Align.Start is the honest declaration for an inline
+        // region: as tall as its content. (MaxHeight does NOT fix it — Stretch outranks a maximum *desired*
+        // height.)
+        view.VerticalAlignment = Align.Start;
 
         // Same cursor rule as LiveRunUi: the live host parks a block cursor on the region,
         // so hide it for the region's lifetime. Dispose joins this task before the caller
@@ -321,20 +309,19 @@ public sealed class BuildProgress : IDisposable
                 (_current, _restoreFiles.Count, _buildFiles.Count, _compiledFiles.Count, _inFlight);
         }
 
-        _elapsed.Value = $"[dim]{_sw.Elapsed.TotalSeconds,5:F1}s[/]";
+        _elapsed.Value = $" {RunCards.Dim(RunCards.Seconds(_sw.Elapsed.TotalSeconds))} ";
+        var spin = RunCards.Fg(RunCards.Live, RunCards.SpinnerAt(_sw.ElapsedMilliseconds).ToString());
 
         if (build == 0)
         {
             // Still in the restore submission. There is no denominator for restore itself — it is
             // the thing that produces one — so the bar stays empty and the count reports what the
             // graph walk has turned up so far.
-            _phase.Value = $"[dim]{"restoring",-9}[/]";
-            _counts.Value = restore > 0 ? $"[dim]{restore,3} projects[/]" : "[dim]           [/]";
-            _project.Value = "";
+            _row.Value = RunCards.Step(spin, "restore",
+                $"{RunCards.Line(0, _barWidth, RunCards.Build)}  {RunCards.Dim(restore > 0 ? $"{restore} projects" : "")}");
             return;
         }
 
-        _phase.Value = $"[cyan]{"building",-9}[/]";
         // Denominator: distinct project files restore walked, which is a superset of what this
         // build compiles and is frozen before the first compile (type doc). Zero means there was no
         // restore submission to learn it from — a future `--no-restore` call site — and then there
@@ -346,11 +333,12 @@ public sealed class BuildProgress : IDisposable
         // project, one 10s compile) from showing a bar that is empty for the entire build and then
         // full for the last frame. The count beside it stays discrete and reports only what is
         // genuinely finished, so the bar leading it by half a step is the visible, honest gap.
-        // ProgressBar.Value is a [0..1] fraction, not a percentage.
         var total = restore > 0 ? Math.Max(restore, compiled) : 0;
-        _progress.Value = total > 0 ? Math.Min(1.0, (compiled + 0.5 * inFlight) / total) : 0;
-        _counts.Value = total > 0 ? $"[dim]{compiled,3}/{total,-3}[/]" : $"[dim]{compiled,3}     [/]";
-        _project.Value = current.Length > 0 ? $"[dim]{AnsiMarkup.Escape(current)}[/]" : "";
+        var progress = total > 0 ? Math.Min(1.0, (compiled + 0.5 * inFlight) / total) : 0;
+        var counts = total > 0 ? $"{compiled}/{total}" : $"{compiled}";
+        _row.Value = RunCards.Step(spin, "build",
+            $"{RunCards.Line(progress, _barWidth, RunCards.Build)}  {RunCards.Pad(counts, 6)}"
+            + (current.Length > 0 ? RunCards.Dim(AnsiMarkup.Escape(current)) : ""));
     }
 
     /// <summary>Ctrl-C: kill the build and mark the run aborted. Runs on the live loop.</summary>

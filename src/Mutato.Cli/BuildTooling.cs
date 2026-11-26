@@ -355,7 +355,7 @@ public sealed class BuildTooling
         isolation.Length > 0
         && path.Replace('\\', '/').Contains("/" + IsolatedOutputPrefix, StringComparison.Ordinal);
 
-    static void Say(string s) => Console.WriteLine(s);
+    static void Say(string s) => SetupLog.Line(s);
 
     /// <summary>Which compiler wrapper instruments this target — the presentational name of
     /// <see cref="InstrumentationRequest.FrontEndFor"/>'s answer.</summary>
@@ -440,6 +440,8 @@ public sealed class BuildTooling
             return false;
         }
 
+        // The run ends here: the setup it kept for the cards prints first, above the reason.
+        SetupLog.FlushUnclaimed();
         Console.Error.WriteLine($"the build instrumented {outputs.Count} compiles of {targetFileName}, and they share one "
             + "mutant catalog: it describes whichever finished last, which may not be the build the tests load:");
         foreach (var c in compiles.Where(c => c.Instrumented))
@@ -567,9 +569,12 @@ public sealed class BuildTooling
         var catalog = LoadCatalog(catFile);
         cache.Commit();
         var reused = cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == catBefore;
-        Say(reused
+        SetupLog.Fact(SetupFact.Build, reused
             ? $"  build up-to-date in {bsw.Elapsed.TotalSeconds:F1}s — reused instrumented {request.OnlyAssembly} + mutant catalog -> {Path.GetFileName(outTarget)}"
-            : $"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}");
+            : $"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}",
+            reused
+                ? $"up to date · reused instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} and its mutant catalog [{RunCards.Faint}]· {bsw.Elapsed.TotalSeconds:F1}s[/]"
+                : $"instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} via {WrapperNameFor(proj)} [{RunCards.Faint}]· {bsw.Elapsed.TotalSeconds:F1}s[/]");
 
         return (catalog, recovery);
     }
