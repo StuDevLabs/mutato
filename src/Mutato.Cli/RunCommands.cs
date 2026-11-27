@@ -189,7 +189,9 @@ internal static class RunCommands
             }
 
             Console.Error.WriteLine($"mutato: stopping run {status.Id}…");
-            status = await DetachedRun.CancelAsync(dir, status, DetachedRun.CancelGrace, ct);
+            // The supervisor kills what's left after its grace; the wait outlasts it, and only then kills outright.
+            status = await DetachedRun.CancelAsync(dir, status, DetachedRun.CancelGrace + TimeSpan.FromSeconds(30),
+                backstop: true, ct);
             Print(RunStatusView.Of(dir, status), pr.GetValue(json));
             return ExitCodes.Completed;
         });

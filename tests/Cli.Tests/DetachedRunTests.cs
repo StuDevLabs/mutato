@@ -248,13 +248,50 @@ public class DetachedRunTests
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("echo to-out; echo to-err >&2; exit 3");
 
-        var code = await DetachedRun.RunLoggedAsync(psi, log);
+        var (code, killed) = await DetachedRun.RunLoggedAsync(psi, log);
 
         await Assert.That(code).IsEqualTo(3);
+        await Assert.That(killed).IsFalse();
         var lines = File.ReadAllLines(log);
         await Assert.That(lines).Contains("to-out");
         await Assert.That(lines).Contains("to-err");
         await Assert.That(RunStore.LogTail(dir, 1).Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_run_still_going_when_the_cancel_grace_is_up_is_killed_with_what_it_started()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var log = Path.Combine(dir, "run.log");
+        var psi = new ProcessStartInfo("/bin/sh");
+        psi.ArgumentList.Add("-c");
+        // A child of the run that would outlive it: the kill takes the whole tree.
+        psi.ArgumentList.Add("sleep 60 & echo started; wait");
+        using var grace = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        var clock = Stopwatch.StartNew();
+
+        var (_, killed) = await DetachedRun.RunLoggedAsync(psi, log, grace.Token);
+
+        await Assert.That(killed).IsTrue();
+        await Assert.That(clock.Elapsed).IsLessThan(TimeSpan.FromSeconds(30));
+        await Assert.That(File.ReadAllText(log)).Contains("killing it");
+    }
+
+    [Test]
+    public async Task A_run_killed_after_the_grace_reads_as_cancelled_with_its_results_in_doubt()
+    {
+        var runDir = RunStore.Create(dir, "20261101-000000-0000");
+        RunStore.Write(runDir, Status("20261101-000000-0000"));
+
+        DetachedRun.Finish(runDir, 137, cancelRequested: true, killedAfterGrace: true);
+
+        var status = RunStore.Read(runDir)!;
+        await Assert.That(status.Phase).IsEqualTo(RunPhase.Cancelled);
+        await Assert.That(status.Outcome!).Contains("was killed");
     }
 
     [Test]
