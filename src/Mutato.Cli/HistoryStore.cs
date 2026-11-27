@@ -98,6 +98,12 @@ internal static class HistoryStore
             : full.Replace('\\', '/');
     }
 
+    /// <summary>The git common directory of the clone holding <paramref name="dir"/>, which every worktree of the clone
+    /// shares; null outside git.</summary>
+    public static string? CommonDir(string dir) => FindCheckout(PathCanon.Full(dir))?.CommonDir is { } c
+        ? PathCanon.Full(c)
+        : null;
+
     /// <summary>The root of the git checkout holding <paramref name="dir"/> (the directory with its <c>.git</c>), or
     /// null outside one.</summary>
     public static string? CheckoutRoot(string dir) => FindCheckout(dir)?.Root;

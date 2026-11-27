@@ -88,14 +88,28 @@ internal static class RunCommands
                 + "changes against it). Pass --since <ref>, --files or --filter, or --all for the whole repo.");
     }
 
-    /// <summary><c>mutato run --detach</c>: the flags minus the ones that only mean something to the start.</summary>
-    internal static IReadOnlyList<string> ForwardedArgs(IReadOnlyList<string> args) =>
-        args.Where(a => !IsFlag(a, "--detach") && !IsFlag(a, "--all")).ToList();
-
-    private static bool IsFlag(string arg, string flag) =>
-        arg == flag || arg.StartsWith(flag + "=", StringComparison.Ordinal) || arg.StartsWith(
-            flag + ":",
-            StringComparison.Ordinal);
+    /// <summary><c>mutato run --detach</c>: the flags as parsed (a response file expanded, <c>--x=y</c> split), minus
+    /// the start's own options and any values given to them, so the run sees exactly the rest.</summary>
+    internal static IReadOnlyList<string> ForwardedArgs(ParseResult pr, params Option[] startOnly)
+    {
+        var dropped = new HashSet<System.CommandLine.Parsing.Token>(ReferenceEqualityComparer.Instance);
+        foreach (var option in startOnly)
+        {
+            foreach (var result in pr.CommandResult.Children.OfType<System.CommandLine.Parsing.OptionResult>()
+                .Where(r => r.Option == option))
+            {
+                if (result.IdentifierToken is { } identifier)
+                {
+                    dropped.Add(identifier);
+                }
+                foreach (var t in result.Tokens)
+                {
+                    dropped.Add(t);
+                }
+            }
+        }
+        return [.. pr.Tokens.Where(t => !dropped.Contains(t)).Select(t => t.Value)];
+    }
 
     public static int StartDetached(IReadOnlyList<string> args, ScopeFlags flags)
     {
@@ -107,7 +121,7 @@ internal static class RunCommands
             return ExitCodes.NoResult;
         }
 
-        var result = DetachedRun.Start(repoDir, [.. ForwardedArgs(args), .. extra], label);
+        var result = DetachedRun.Start(repoDir, [.. args, .. extra], label);
         if (result.Refusal is { } why)
         {
             Console.Error.WriteLine($"mutato: {why}");

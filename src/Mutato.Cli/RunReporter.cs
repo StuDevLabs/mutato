@@ -95,7 +95,6 @@ internal sealed class RunReporter : IDisposable
                 Timeouts = s.TimeoutCoop + s.TimeoutHard,
                 Score = Math.Round(s.Score, 1),
             },
-            Report = s.HtmlPath is { } html ? Path.GetFullPath(html) : null,
             Eta = null,
         }, force: true);
     }
@@ -117,7 +116,6 @@ internal sealed class RunReporter : IDisposable
     /// can't be written must not stop the run.</summary>
     private void Flush(bool force = false)
     {
-        RunStatus snapshot;
         lock (gate)
         {
             var progress = new RunProgress
@@ -138,21 +136,33 @@ internal sealed class RunReporter : IDisposable
             }
             status = status with { Progress = progress.Mutants > 0 ? progress : null, Eta = left };
             dirty = false;
-            snapshot = status;
-        }
-        try
-        {
-            RunStore.Write(runDir, snapshot);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Console.Error.WriteLine($"  ! run status not written: {e.Message}");
+            var snapshot = status;
+            // Written under the same lock it was taken under: a timer flush can't land an older snapshot over a newer
+            // one written by an event in between.
+            try
+            {
+                RunStore.Write(runDir, snapshot);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"  ! run status not written: {e.Message}");
+            }
         }
     }
 
+    /// <summary>The HTML report is on disk: only now is its path the run's to give out.</summary>
+    public void ReportWritten(string path) => Update(s => s with { Report = Path.GetFullPath(path) }, force: true);
+
     public void Dispose()
     {
-        flush.Dispose();
+        // The last word is this flush's: a timer flush still running is waited for first.
+        using (var done = new ManualResetEvent(false))
+        {
+            if (flush.Dispose(done))
+            {
+                done.WaitOne();
+            }
+        }
         Flush(force: true);
         Current = null;
     }

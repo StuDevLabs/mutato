@@ -5204,6 +5204,7 @@ public static partial class Orchestrator
                     ctx.Linked),
                 plan.ThresholdBasis,
                 ctx.TargetOf));
+            RunReporter.Current?.ReportWritten(hf);
         }
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak, plan.ThresholdBasis);
     }

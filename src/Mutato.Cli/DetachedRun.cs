@@ -21,7 +21,7 @@ internal static class DetachedRun
     public static readonly TimeSpan CancelGrace = TimeSpan.FromSeconds(60);
 
     /// <summary>How long a start waits for the supervisor to take the lock.</summary>
-    private static readonly TimeSpan StartWait = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan StartWait = TimeSpan.FromSeconds(45);
 
     /// <summary>The result of a start: the new run, or why it wasn't started.</summary>
     public sealed record StartResult(string? Id, string? RunDir, string? Refusal, RunLockInfo? Holder = null);
@@ -41,11 +41,9 @@ internal static class DetachedRun
 
         RunStore.Prune(repoDir);
         var now = DateTimeOffset.Now;
-        var id = RunStore.NewId(now);
-        var runDir = RunStore.Create(repoDir, id);
-        RunStore.Write(runDir, new RunStatus
+        var (id, runDir) = RunStore.Reserve(repoDir, now, newId => new RunStatus
         {
-            Id = id,
+            Id = newId,
             Phase = RunPhase.Starting,
             Directory = repoDir,
             Scope = scope,
@@ -62,27 +60,67 @@ internal static class DetachedRun
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
         psi.CreateNoWindow = true;
-        using (var supervisor = Process.Start(psi) ?? throw new InvalidOperationException("could not start the run"))
+        Process supervisor;
+        try
         {
-            supervisor.StandardInput.Close();
+            supervisor = Process.Start(psi) ?? throw new InvalidOperationException("no process");
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return NotStarted(runDir, $"the run could not be started: {e.Message}");
         }
 
-        // Returns once the supervisor holds the lock (it moves the run past Starting), or has been refused it.
-        var deadline = DateTime.UtcNow + StartWait;
-        while (DateTime.UtcNow < deadline)
+        using (supervisor)
         {
-            if (RunStore.Read(runDir) is { } s && s.Phase != RunPhase.Starting)
+            supervisor.StandardInput.Close();
+            // Returns once the supervisor holds the lock (it moves the run past Starting), or has been refused it.
+            var deadline = DateTime.UtcNow + StartWait;
+            while (DateTime.UtcNow < deadline)
             {
-                if (s.Problem == RunProblem.Refused)
+                if (RunStore.Read(runDir) is { } s && s.Phase != RunPhase.Starting)
                 {
-                    TryDelete(runDir);
-                    return Refused(RunLock.Holder(repoDir) ?? new RunLockInfo { Id = "?", RunDir = "?" });
+                    if (s.Problem == RunProblem.Refused)
+                    {
+                        TryDelete(runDir);
+                        return Refused(RunLock.Holder(repoDir) ?? new RunLockInfo { Id = "?", RunDir = "?" });
+                    }
+                    return RunPhase.IsFinal(s.Phase) && s.Phase != RunPhase.Done
+                        ? new StartResult(null, runDir, s.Outcome ?? "the run didn't start")
+                        : new StartResult(id, runDir, null);
                 }
-                return new StartResult(id, runDir, null);
+                if (supervisor.HasExited)
+                {
+                    return NotStarted(runDir,
+                        $"the run's supervisor exited (code {supervisor.ExitCode}) before the run started");
+                }
+                Thread.Sleep(100);
             }
-            Thread.Sleep(100);
+
+            // A supervisor that never answered must not start the run later, behind a start that said it failed.
+            try
+            {
+                supervisor.Kill(entireProcessTree: true);
+            }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            return NotStarted(runDir, $"the run's supervisor didn't start within {StartWait.TotalSeconds:F0}s");
         }
-        return new StartResult(id, runDir, null);
+    }
+
+    /// <summary>A start that failed before its supervisor took over: the run folder says so, and so does the start.
+    /// </summary>
+    private static StartResult NotStarted(string runDir, string why)
+    {
+        if (RunStore.Read(runDir) is { } s)
+        {
+            RunStore.Write(runDir, s with
+            {
+                Phase = RunPhase.Failed,
+                FinishedAt = DateTimeOffset.Now,
+                ExitCode = ExitCodes.NoResult,
+                Outcome = why,
+            });
+        }
+        return new StartResult(null, runDir, $"{why} (see {RunStore.StatusPath(runDir)})");
     }
 
     private static StartResult Refused(RunLockInfo holder) =>
@@ -121,7 +159,24 @@ internal static class DetachedRun
             killAfterGrace.CancelAfter(CancelGrace);
         };
 
-        using var held = RunLock.TryAcquire(run.Directory, run.Id, runDir, out var holder);
+        RunLock? held;
+        RunLockInfo? holder;
+        try
+        {
+            held = RunLock.TryAcquire(run.Directory, run.Id, runDir, out holder);
+        }
+        catch (NotSupportedException e)
+        {
+            RunStore.Write(runDir, run with
+            {
+                Phase = RunPhase.Failed,
+                FinishedAt = DateTimeOffset.Now,
+                ExitCode = ExitCodes.NoResult,
+                Outcome = $"not started: {e.Message}",
+            });
+            return ExitCodes.NoResult;
+        }
+        using var releaseOnExit = held;
         if (held is null)
         {
             RunStore.Write(runDir, run with
@@ -133,6 +188,19 @@ internal static class DetachedRun
                 Outcome = $"refused: run {holder?.Id ?? "?"} is already going in this clone",
             });
             return ExitCodes.NoResult;
+        }
+
+        // A cancel that came while the run was still starting, before there was a process to interrupt.
+        if (RunStore.CancelRequested(runDir))
+        {
+            RunStore.Write(runDir, run with
+            {
+                Phase = RunPhase.Cancelled,
+                CancelRequested = true,
+                FinishedAt = DateTimeOffset.Now,
+                Outcome = "cancelled before the run started",
+            });
+            return ExitCodes.Aborted;
         }
 
         using var self = Process.GetCurrentProcess();
@@ -152,8 +220,68 @@ internal static class DetachedRun
         psi.ArgumentList.Add(RunDirOption);
         psi.ArgumentList.Add(runDir);
         var (exitCode, killed) = await RunLoggedAsync(psi, RunStore.LogPath(runDir), killAfterGrace.Token);
+        // Nothing the run started outlives it: the lock is only given up once its process group is empty.
+        if (!OperatingSystem.IsWindows() && ReapGroup() is > 0 and var reaped)
+        {
+            AppendLog(runDir, $"mutato: stopped {reaped} process(es) the run left behind");
+        }
         Finish(runDir, exitCode, cancelRequested, killed);
         return exitCode;
+    }
+
+    /// <summary>How long the supervisor keeps reading a run's output after the run has exited.</summary>
+    private static readonly TimeSpan DrainWait = TimeSpan.FromSeconds(10);
+
+    /// <summary>Stops every process left in the supervisor's process group (the run's group: everything the run
+    /// started that didn't make its own), SIGTERM first and SIGKILL for what ignores it; how many there were.</summary>
+    private static int ReapGroup()
+    {
+        var group = Environment.ProcessId;
+        var seen = 0;
+        foreach (var signal in new[] { Posix.SIGTERM, Posix.SIGKILL })
+        {
+            var left = Members(group);
+            if (left.Count == 0)
+            {
+                break;
+            }
+            seen = Math.Max(seen, left.Count);
+            foreach (var pid in left)
+            {
+                _ = Posix.kill(pid, signal);
+            }
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            while (DateTime.UtcNow < deadline && Members(group).Count > 0)
+            {
+                Thread.Sleep(100);
+            }
+        }
+        return seen;
+
+        static List<int> Members(int group)
+        {
+            var members = new List<int>();
+            foreach (var p in Process.GetProcesses())
+            {
+                using (p)
+                {
+                    if (p.Id != group && Posix.getpgid(p.Id) == group)
+                    {
+                        members.Add(p.Id);
+                    }
+                }
+            }
+            return members;
+        }
+    }
+
+    private static void AppendLog(string runDir, string line)
+    {
+        try
+        {
+            File.AppendAllText(RunStore.LogPath(runDir), line + Environment.NewLine);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>The hidden flag that makes a mutate run report to a run folder.</summary>
@@ -177,13 +305,28 @@ internal static class DetachedRun
         };
         var gate = new Lock();
 
+        var logFailed = false;
+
         void Line(string? line)
         {
-            if (line is not null)
+            if (line is null)
             {
-                lock (gate)
+                return;
+            }
+            lock (gate)
+            {
+                // A full disk must not stop the draining: a pipe nobody reads would stall the run.
+                if (logFailed)
+                {
+                    return;
+                }
+                try
                 {
                     log.WriteLine(line);
+                }
+                catch (IOException)
+                {
+                    logFailed = true;
                 }
             }
         }
@@ -206,6 +349,13 @@ internal static class DetachedRun
 
         using (p)
         {
+            var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            p.EnableRaisingEvents = true;
+            p.Exited += (_, _) => exited.TrySetResult();
+            if (p.HasExited)
+            {
+                exited.TrySetResult();
+            }
             p.StandardInput.Close();
             p.OutputDataReceived += (_, e) => Line(e.Data);
             p.ErrorDataReceived += (_, e) => Line(e.Data);
@@ -226,9 +376,20 @@ internal static class DetachedRun
                 }
             }))
             {
-                await p.WaitForExitAsync(CancellationToken.None);
+                await exited.Task;
             }
-            // WaitForExitAsync returns once both streams have hit end of file, so every line is in.
+            // The output ends when every process holding the pipes has gone. A child the run left running can hold them
+            // open after the run exits; past a short drain the supervisor stops reading rather than wait on it.
+            using var drain = new CancellationTokenSource(DrainWait);
+            try
+            {
+                await p.WaitForExitAsync(drain.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                Line(
+                    $"mutato: the run's output was still open {DrainWait.TotalSeconds:F0}s after it exited; stopped reading");
+            }
             return (p.ExitCode, killed);
         }
     }
@@ -242,7 +403,7 @@ internal static class DetachedRun
             return;
         }
 
-        cancelRequested |= last.CancelRequested;
+        cancelRequested |= last.CancelRequested || RunStore.CancelRequested(runDir);
         var phase = exitCode switch
         {
             ExitCodes.Completed or ExitCodes.BelowBreak => RunPhase.Done,
@@ -312,9 +473,17 @@ internal static class DetachedRun
     public static async Task<RunStatus> CancelAsync(string runDir, RunStatus status, TimeSpan wait, bool backstop,
         CancellationToken ct = default)
     {
-        if (RunPhase.IsFinal(status.Phase) || !RunStore.IsAlive(status) || status.Pid is not { } pid)
+        if (RunPhase.IsFinal(status.Phase) || !RunStore.IsAlive(status))
         {
             return RunStore.Live(status);
+        }
+
+        // The request is written down first, apart from the status the run writes: a run still starting has no
+        // process to interrupt yet, and its supervisor reads this before it starts the run.
+        RunStore.RequestCancel(runDir);
+        if (status.Pid is not { } pid)
+        {
+            return RunStore.Live(await WaitAsync(runDir, status, wait, ct));
         }
 
         if (OperatingSystem.IsWindows())
@@ -328,7 +497,8 @@ internal static class DetachedRun
 
         _ = Posix.kill(-pid, Posix.SIGINT);
         var now = await WaitAsync(runDir, status, wait, ct);
-        if (backstop && !RunPhase.IsFinal(now.Phase))
+        // Only a wait that ran its course kills: a caller that stopped waiting leaves the rest to the supervisor.
+        if (backstop && !ct.IsCancellationRequested && !RunPhase.IsFinal(now.Phase))
         {
             _ = Posix.kill(-pid, Posix.SIGKILL);
             await Task.Delay(500, CancellationToken.None);
@@ -403,15 +573,19 @@ internal static class DetachedRun
     }
 }
 
-/// <summary>The two POSIX calls .NET has no API for: a new session, and a signal to a process group.</summary>
+/// <summary>The POSIX calls .NET has no API for: a new session, a signal to a process group, and a process's group.</summary>
 internal static partial class Posix
 {
     public const int SIGINT = 2;
     public const int SIGKILL = 9;
+    public const int SIGTERM = 15;
 
     [DllImport("libc", SetLastError = true)]
     public static extern int setsid();
 
     [DllImport("libc", SetLastError = true)]
     public static extern int kill(int pid, int sig);
+
+    [DllImport("libc", SetLastError = true)]
+    public static extern int getpgid(int pid);
 }

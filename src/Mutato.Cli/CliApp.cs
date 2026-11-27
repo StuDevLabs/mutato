@@ -271,7 +271,7 @@ public static class CliApp
             if (pr.GetValue(detach))
             {
                 return RunCommands.StartDetached(
-                    args,
+                    RunCommands.ForwardedArgs(pr, detach, all),
                     new RunCommands.ScopeFlags(pr.GetValue(since), pr.GetValue(files), pr.GetValue(filter),
                         pr.GetValue(all), pr.GetValue(config)));
             }

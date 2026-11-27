@@ -261,11 +261,46 @@ internal static class RunStore
         return dir;
     }
 
+    /// <summary>A new run's folder, reserved by creating its first status: two starts in the same second that draw the
+    /// same id can't share a folder, as the second draws again.</summary>
+    public static (string Id, string Dir) Reserve(string repoDir, DateTimeOffset now, Func<string, RunStatus> initial)
+    {
+        while (true)
+        {
+            var id = NewId(now);
+            var dir = Create(repoDir, id);
+            try
+            {
+                using var fs = new FileStream(StatusPath(dir), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                JsonSerializer.Serialize(
+                    fs,
+                    initial(id) with { UpdatedAt = now },
+                    RunStateJsonContext.Default.RunStatus);
+                return (id, dir);
+            }
+            catch (IOException) when (File.Exists(StatusPath(dir)))
+            {
+                // Another start holds this id.
+            }
+        }
+    }
+
+    /// <summary>Where a cancel is written down, apart from the status: the run writes its status, and two writers
+    /// would lose one's update.</summary>
+    public static string CancelPath(string runDir) => Path.Combine(runDir, "cancel-requested");
+
+    public static void RequestCancel(string runDir) =>
+        File.WriteAllText(CancelPath(runDir), DateTimeOffset.Now.ToString("O") + Environment.NewLine);
+
+    public static bool CancelRequested(string runDir) => File.Exists(CancelPath(runDir));
+
+    private static int writes;
+
     /// <summary>Writes <paramref name="status"/> whole: a temp file, then a rename over the old one.</summary>
     public static void Write(string runDir, RunStatus status)
     {
         var path = StatusPath(runDir);
-        var tmp = $"{path}.{Environment.ProcessId}.tmp";
+        var tmp = $"{path}.{Environment.ProcessId}.{Interlocked.Increment(ref writes)}.tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(status with { UpdatedAt = DateTimeOffset.Now },
             RunStateJsonContext.Default.RunStatus));
         for (var attempt = 0; ; attempt++)
@@ -364,11 +399,18 @@ internal static class RunStore
     public static RunStatus Live(RunStatus status) =>
         RunPhase.IsFinal(status.Phase) || IsAlive(status)
             ? status
-            : status with
-            {
-                Phase = RunPhase.Failed,
-                Outcome = "the run's process ended unexpectedly, before it could record an outcome (see the log)",
-            };
+            : CancelRequested(RunDir(status.Directory, status.Id))
+                ? status with
+                {
+                    Phase = RunPhase.Cancelled,
+                    CancelRequested = true,
+                    Outcome = "cancelled: the run's process ended before it could record how far it got (see the log)",
+                }
+                : status with
+                {
+                    Phase = RunPhase.Failed,
+                    Outcome = "the run's process ended unexpectedly, before it could record an outcome (see the log)",
+                };
 
     /// <summary>Whether the run's supervisor is still running. A run so young it has no pid yet counts as alive for a
     /// minute: <c>mutato run --detach</c> is still starting it.</summary>
@@ -437,9 +479,10 @@ internal static class RunStore
 }
 
 /// <summary>
-/// One mutate run at a time per clone (#641): an OS lock on a file in the user's cache named by the clone's git
-/// common directory, which every worktree shares, as the run history's file is. The OS drops it when the holder
-/// dies, so a crashed run never leaves the clone locked. Beside it, the holder writes which run it is.
+/// One mutate run at a time per clone (#641): an OS lock on a file in the clone's git common directory, which every
+/// worktree shares (outside git, in the directory's own <c>.mutato/runs/</c>). Nothing a shell sets, such as
+/// <c>MUTATO_CACHE_DIR</c>, can move it, so two shells can't take two locks. The OS drops it when the holder dies, so
+/// a crashed run never leaves the clone locked. Beside it, the holder writes which run it is.
 /// </summary>
 internal sealed class RunLock : IDisposable
 {
@@ -453,7 +496,9 @@ internal sealed class RunLock : IDisposable
     }
 
     public static string LockPath(string repoDir) =>
-        Path.Combine(HistoryStore.CacheRoot(), RunStore.RunsDirName, HistoryStore.CloneKey(repoDir) + ".lock");
+        HistoryStore.CommonDir(repoDir) is { } common
+            ? Path.Combine(common, "mutato", "run.lock")
+            : Path.Combine(RunStore.RunsDir(repoDir), ".run.lock");
 
     /// <summary>Takes the clone's lock for run <paramref name="id"/>, or returns null with the run that holds it
     /// (null too when the holder hasn't said yet).</summary>
@@ -480,6 +525,20 @@ internal sealed class RunLock : IDisposable
                 holder = ReadInfo(path + ".json");
                 return null;
             }
+        }
+
+        // On a filesystem without file locks .NET opens the file anyway and says nothing: a second open from here would
+        // then succeed too, and two runs could each believe they hold the clone.
+        try
+        {
+            using var probe = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            fs.Dispose();
+            throw new NotSupportedException(
+                $"the filesystem holding {path} doesn't support file locks, so mutato can't keep to one run at a time");
+        }
+        catch (IOException)
+        {
+            // Refused: the lock holds.
         }
 
         holder = null;

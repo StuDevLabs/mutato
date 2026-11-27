@@ -200,8 +200,50 @@ public class DetachedRunTests
     [Test]
     public async Task The_start_only_flags_are_not_passed_on_to_the_run()
     {
-        await Assert.That(RunCommands.ForwardedArgs(["run", "--detach", "--all", "--filter", "X", "--detach=true"]))
-            .IsEquivalentTo(["run", "--filter", "X"]);
+        var detach = new System.CommandLine.Option<bool>("--detach");
+        var all = new System.CommandLine.Option<bool>("--all");
+        var filter = new System.CommandLine.Option<string?>("--filter");
+        var run = new System.CommandLine.Command("run") { detach, all, filter };
+        var root = new System.CommandLine.RootCommand { run };
+
+        // A value given to a start-only flag goes with it; an ordinary flag's value stays.
+        await Assert.That(RunCommands.ForwardedArgs(root.Parse(["run", "--detach", "true", "--all", "--filter=X"]),
+            detach, all)).IsEquivalentTo(["run", "--filter", "X"]);
+
+        // A response file is expanded first, so the flags inside it are dropped too.
+        var rsp = Path.Combine(dir, "args.rsp");
+        File.WriteAllText(rsp, "--detach\n--all\n--filter\nY\n");
+        await Assert.That(RunCommands.ForwardedArgs(root.Parse(["run", "@" + rsp]), detach, all))
+            .IsEquivalentTo(["run", "--filter", "Y"]);
+    }
+
+    [Test]
+    public async Task A_new_run_never_takes_a_folder_another_start_holds()
+    {
+        var now = DateTimeOffset.Now;
+        var taken = new HashSet<string>();
+        for (var i = 0; i < 50; i++)
+        {
+            var (id, runDir) = RunStore.Reserve(dir, now, newId => Status(newId, RunPhase.Starting));
+            await Assert.That(taken.Add(id)).IsTrue();
+            await Assert.That(RunStore.Read(runDir)!.Id).IsEqualTo(id);
+        }
+    }
+
+    [Test]
+    public async Task A_cancel_is_kept_apart_from_the_status_and_read_by_the_end()
+    {
+        var runDir = RunStore.Create(dir, "20261101-000000-0000");
+        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting, DateTimeOffset.Now.AddHours(-1)));
+
+        RunStore.RequestCancel(runDir);
+
+        // A run that never got going, and whose starter is gone, reads as the cancel it was.
+        await Assert.That(RunStore.Live(RunStore.Read(runDir)!).Phase).IsEqualTo(RunPhase.Cancelled);
+        // And a run that ended on the build's own failure after a cancel ends as cancelled.
+        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Build));
+        DetachedRun.Finish(runDir, 1, cancelRequested: false);
+        await Assert.That(RunStore.Read(runDir)!.Phase).IsEqualTo(RunPhase.Cancelled);
     }
 
     [Test]
@@ -307,6 +349,10 @@ public class DetachedRunTests
             await Assert.That(RunStore.Read(runDir)!.Phase).IsEqualTo(RunPhase.Build);
             reporter.Problem(RunProblem.BaselineRed);
             await Assert.That(reporter.DefaultHtmlReport).StartsWith(runDir);
+            // The report's path is given out only once the report is written.
+            await Assert.That(RunStore.Read(runDir)!.Report).IsNull();
+            reporter.ReportWritten(reporter.DefaultHtmlReport);
+            await Assert.That(RunStore.Read(runDir)!.Report).IsEqualTo(reporter.DefaultHtmlReport);
         }
 
         var status = RunStore.Read(runDir)!;
