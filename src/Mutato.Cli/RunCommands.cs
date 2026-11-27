@@ -111,17 +111,21 @@ internal static class RunCommands
         return [.. pr.Tokens.Where(t => !dropped.Contains(t)).Select(t => t.Value)];
     }
 
+    /// <summary>Starts a detached run in <paramref name="repoDir"/> with the mutate flags <paramref name="args"/>,
+    /// scoped by default as <see cref="DefaultScope"/> says: the one start both the CLI and the MCP server use.</summary>
+    public static (DetachedRun.StartResult Result, string Label) Start(string repoDir, IReadOnlyList<string> args,
+        ScopeFlags flags)
+    {
+        var (extra, label, refusal) = DefaultScope(repoDir, flags);
+        return refusal is not null
+            ? (new DetachedRun.StartResult(null, null, refusal), label)
+            : (DetachedRun.Start(repoDir, [.. args, .. extra], label), label);
+    }
+
     public static int StartDetached(IReadOnlyList<string> args, ScopeFlags flags)
     {
         var repoDir = Directory.GetCurrentDirectory();
-        var (extra, label, refusal) = DefaultScope(repoDir, flags);
-        if (refusal is not null)
-        {
-            Console.Error.WriteLine($"mutato: {refusal}");
-            return ExitCodes.NoResult;
-        }
-
-        var result = DetachedRun.Start(repoDir, [.. args, .. extra], label);
+        var (result, label) = Start(repoDir, args, flags);
         if (result.Refusal is { } why)
         {
             Console.Error.WriteLine($"mutato: {why}");

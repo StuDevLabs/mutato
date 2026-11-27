@@ -330,8 +330,17 @@ run. See [mutato.dev/docs/hooks](https://mutato.dev/docs/hooks).
 
 ## Use with an agent
 
-A run takes minutes to hours, so an agent (or a script) starts it in the background and comes back
-to it:
+Mutato has a built-in MCP server, so an agent can operate it with no setup beyond one line:
+
+```bash
+claude mcp add mutato -- dnx dotnet-mutato mcp
+```
+
+Its tools describe the setup, start a run, wait on it, list the survivors and cancel it. The server
+never edits your code: the agent writes the tests.
+
+An agent with a shell (or a script) can use the same commands directly. A run takes minutes to
+hours, so it starts in the background and is checked on later:
 
 ```bash
 mutato run --detach            # prints the run id; scoped to your changes against the default branch
