@@ -16,6 +16,10 @@ on:
       - 'docs/**'
       - 'web/**'
       - 'LICENSE'
+  # Nightly macOS lane (03:00 UTC), skipped when main has nothing new since the
+  # last green nightly; see macos-gate below.
+  schedule:
+    - cron: '0 3 * * *'
   # Manual trigger: runs the FULL matrix (macOS included) on any ref. This is how
   # a PR gets a macOS verdict before merge when one is wanted:
   #   gh workflow run engine-tests.yml --ref <branch>
@@ -25,13 +29,68 @@ on:
 # is worth finishing, so cancel it. Key on the PR number rather than the ref so
 # a force-push to the same branch still lands in the same group. Pushes to main
 # queue behind each other instead (cancel-in-progress false): every main commit
-# should keep its own verdict in the history.
+# should keep its own verdict in the history. The nightly gets its own group:
+# sharing main's would let a second queued main push cancel it while pending.
 concurrency:
-  group: engine-tests-${{ github.event.pull_request.number || github.ref }}
+  group: engine-tests-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Nightly only: is there anything on main the macOS lane hasn't seen? Compares
+  # HEAD with the head SHA of the previous completed nightly, ignoring the same
+  # doc-only paths as the push/PR triggers. Skips are only ever taken from a
+  # green baseline, so a skipped nightly's SHA is as good as a tested one, and a
+  # red nightly keeps re-running each night until macOS is green again.
+  macos-gate:
+    if: github.event_name == 'schedule'
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether main changed since the last nightly
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_RUN: ${{ github.run_id }}
+        run: |
+          # $ENV in the single-quoted --jq filter is jq's, not the shell's.
+          # shellcheck disable=SC2016
+          read -r conclusion base <<< "$(gh run list --repo "$GITHUB_REPOSITORY" \
+            --workflow engine-tests.yml --event schedule --branch main --status completed --limit 30 \
+            --json databaseId,headSha,conclusion \
+            --jq '[.[] | select(.databaseId != ($ENV.CURRENT_RUN | tonumber) and (.conclusion == "success" or .conclusion == "failure"))][0] // {} | "\(.conclusion // "none") \(.headSha // "")"')"
+          run=true
+          if [ "$conclusion" = "none" ]; then
+            reason="no previous nightly"
+          elif [ "$conclusion" = "failure" ]; then
+            reason="the previous nightly ($base) failed"
+          elif ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            reason="previous nightly commit $base is no longer in history"
+          else
+            changed=$(git diff --name-only "$base" HEAD -- \
+              ':(glob,exclude)**/*.md' ':(glob,exclude)docs/**' ':(glob,exclude)web/**' ':(glob,exclude)LICENSE')
+            if [ -z "$changed" ]; then
+              run=false
+              reason="no engine-relevant changes since $base"
+            else
+              reason="$(echo "$changed" | wc -l | tr -d ' ') engine-relevant file(s) changed since $base"
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "macOS nightly: run=$run ($reason)" | tee -a "$GITHUB_STEP_SUMMARY"
+
   test:
+    needs: macos-gate
+    # The gate only runs on the nightly, so every other event sees it skipped.
+    if: ${{ !cancelled() && (needs.macos-gate.result == 'skipped' || needs.macos-gate.outputs.run == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -39,13 +98,15 @@ jobs:
         # bottleneck: the default depot-ubuntu-latest is 2 vCPUs and thrashes. The
         # -4 runner halves-or-better the wall for ~the same vCPU-minutes.
         #
-        # macOS runs on main pushes and manual dispatches only, not on every PR.
-        # Depot bills macOS at $0.08/min against $0.012/min for the 4-vCPU Linux
-        # runner, and in the six weeks to 2026-09-11 the PR-triggered macOS lane
-        # was ~85% of this repo's Depot spend while catching nothing Linux missed
-        # outside one two-day window in early August. Main still gets a macOS
-        # verdict on every merge; a PR can ask for one via workflow_dispatch.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["depot-ubuntu-latest-4"]' || '["depot-ubuntu-latest-4", "depot-macos-latest"]') }}
+        # macOS runs nightly (scheduled, Linux already covered every push) and on
+        # manual dispatches, never on PRs or main pushes. Depot bills macOS at 20x
+        # its base Linux minute (10x the 4-vCPU runner). In the six weeks to
+        # 2026-09-11 the PR-triggered macOS lane was ~85% of this repo's Depot
+        # spend while catching nothing Linux missed outside one two-day window in
+        # early August; dropping it from PRs left the per-main-push lane at 55% of
+        # all Depot usage across the org (88 jobs, 28 Oct-27 Nov 2026). Nightly
+        # caps it at one run a day, and none on days main didn't change.
+        os: ${{ fromJSON(github.event_name == 'schedule' && '["depot-macos-latest"]' || github.event_name == 'workflow_dispatch' && '["depot-ubuntu-latest-4", "depot-macos-latest"]' || '["depot-ubuntu-latest-4"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
