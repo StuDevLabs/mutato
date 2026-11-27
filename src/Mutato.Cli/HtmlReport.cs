@@ -24,8 +24,10 @@ public static class HtmlReport
         IReadOnlyDictionary<int, string[]>? coveredBy = null,
         IReadOnlyList<string>? trustNotes = null,
         ScoreBasis basis = ScoreBasis.Covered,
-        Func<Mutant, string>? targetOf = null)
+        Func<Mutant, string>? targetOf = null,
+        ReportTests? tests = null)
     {
+        tests ??= ReportTests.None;
         // CompileError mutants are engine artifacts (backstop-reverted), not test
         // gaps — same exclusion as the console report and the old HTML.
         // A run with several targets (ADR 0002) lists each target's files under it: a source file compiled into two
@@ -82,6 +84,9 @@ public static class HtmlReport
                 }
                 w.WriteEndArray();
             }
+            // Each test the mutants name, once (#646): a mutant refers to its tests by their index here, so a name used by
+            // a thousand mutants costs its bytes once.
+            var names = new TestNameTable(tests);
             w.WriteStartArray("files");
             foreach (var g in reportable)
             {
@@ -90,7 +95,13 @@ public static class HtmlReport
                     continue;
                 }
 
-                WriteFile(w, Rel(g.Key.File, root), text, [.. g], outcome, coveredBy, g.Key.Target);
+                WriteFile(w, Rel(g.Key.File, root), text, [.. g], outcome, coveredBy, names, g.Key.Target);
+            }
+            w.WriteEndArray();
+            w.WriteStartArray("testNames");
+            foreach (var n in names.Names)
+            {
+                w.WriteStringValue(n);
             }
             w.WriteEndArray();
             w.WriteEndObject();
@@ -120,7 +131,8 @@ public static class HtmlReport
 
     private static void WriteFile(
         Utf8JsonWriter w, string relPath, string text, List<Mutant> fileMutants,
-        RunOutcome outcome, IReadOnlyDictionary<int, string[]>? coveredBy, string? target = null)
+        RunOutcome outcome, IReadOnlyDictionary<int, string[]>? coveredBy, TestNameTable names,
+        string? target = null)
     {
         var lineStarts = LineStarts(text);
         var hl = Classify(text);
@@ -168,16 +180,20 @@ public static class HtmlReport
             {
                 w.WriteString("idiom", idiom);
             }
-            // Covering-test names only for survivors — that's the actionable case
-            // ("these tests execute the line but don't pin it") and keeps the
-            // payload flat on multi-thousand-mutant runs.
+            // The test that killed it, and covering tests only for survivors — that's the actionable case ("these tests
+            // execute the line but don't pin it") and keeps the payload flat on multi-thousand-mutant runs. Both as
+            // indexes into the payload's testNames.
+            if (outcome.Of(m).KilledBy is { } killer)
+            {
+                w.WriteNumber("killedBy", names.IndexOf(killer));
+            }
             if (outcome.StatusOf(m) == MutantStatus.Survived && coveredBy is not null
                 && coveredBy.TryGetValue(m.Id, out var cov) && cov.Length > 0)
             {
                 w.WriteStartArray("coveredBy");
                 foreach (var t in cov.Take(20))
                 {
-                    w.WriteStringValue(PrettyTestName(t));
+                    w.WriteNumberValue(names.IndexOf(t));
                 }
                 w.WriteEndArray();
             }
@@ -489,9 +505,27 @@ public static class HtmlReport
     /// drop control separators and all-numeric dotted segments — C# member names
     /// can't be purely numeric, so real name parts always survive.
     /// </summary>
-    private static string PrettyTestName(string uid) =>
-        string.Join(".", uid.Replace('\u001f', '.').Split('.')
-            .Where(seg => seg.Length > 0 && !seg.All(char.IsDigit)));
+    /// <summary>The payload's test names, each once, in the order the mutants first name them.</summary>
+    private sealed class TestNameTable(ReportTests tests)
+    {
+        private readonly Dictionary<string, int> indexOf = new(StringComparer.Ordinal);
+
+        public List<string> Names
+        {
+            get;
+        } = [];
+
+        public int IndexOf(string id)
+        {
+            var name = tests.NameOf(id);
+            if (!indexOf.TryGetValue(name, out var i))
+            {
+                indexOf[name] = i = Names.Count;
+                Names.Add(name);
+            }
+            return i;
+        }
+    }
 
     private static string CommonRoot(IEnumerable<string> paths)
     {

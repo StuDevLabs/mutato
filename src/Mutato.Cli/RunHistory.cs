@@ -871,6 +871,20 @@ internal sealed class TestNames
     /// <summary>The uids a recorded <see cref="RunHistory.NameHash"/> can mean in this run.</summary>
     public string[] Resolve(uint nameHash) => uidsOfHash[nameHash].Order(StringComparer.Ordinal).ToArray();
 
+    /// <summary><see cref="Resolve(uint)"/> for a mutant <paramref name="covering"/> covers: a name several tests share
+    /// (TUnit's bare method name, in two classes) means the ones among them that cover it, where any does. A reused
+    /// kill names its killer only when one uid remains (#646).</summary>
+    public string[] Resolve(uint nameHash, IEnumerable<string>? covering)
+    {
+        var uids = Resolve(nameHash);
+        return uids.Length > 1 && covering is not null && uids.Intersect(covering, StringComparer.Ordinal).ToArray() is
+        {
+            Length: > 0
+        } covered
+            ? covered
+            : uids;
+    }
+
     /// <summary>The uids a name printed by a bare cold exec's runner can mean: an exact display name, and every test
     /// the runner's shorter form (the method, without class or arguments) could stand for. Both, because with
     /// <c>Rows</c> and <c>Rows(1)</c> in one suite a printed <c>Rows</c> is either; the caller names a killer only when

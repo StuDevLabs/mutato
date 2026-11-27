@@ -89,6 +89,19 @@ public class KnownVerdictsTests
             await Assert.That(by.All(cov.Contains)).IsTrue().Because(m.ToJsonString());
         }
 
+        // Piggybacked (#646): testFiles names each test the mutants refer to, once, by its class and method — with
+        // none of the digit-only segments a TUnit id carries.
+        var testFiles = JsonNode.Parse(File.ReadAllText(report))!["testFiles"]!.AsObject();
+        var named = testFiles.SelectMany(f => f.Value!["tests"]!.AsArray())
+            .ToDictionary(t => t!["id"]!.GetValue<string>(), t => t!["name"]!.GetValue<string>());
+        var referred = nodes.SelectMany(m => (m["killedBy"]?.AsArray() ?? []).Concat(m["coveredBy"]?.AsArray() ?? []))
+            .Select(t => t!.GetValue<string>()).ToHashSet();
+        await Assert.That(referred.Where(id => !named.ContainsKey(id))).IsEmpty();
+        await Assert.That(named.Values.Where(n => !n.StartsWith(
+            "KnownVerdicts.Tests.VerdictsTests.",
+            StringComparison.Ordinal)
+            || n.Split('.').Any(seg => seg.All(char.IsDigit)))).IsEmpty();
+
         // Survivors exist by design; with no break threshold a completed run exits 0 (#394).
         await Assert
             .That(expected.Any(m => m.Status == "Survived"))

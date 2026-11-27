@@ -17,6 +17,19 @@
   const FT_TITLE = "Only runs on first touch, but was left in a warm lane past the reroute budget: this verdict "
     + "depends on what ran before it in the same worker, so it may not reproduce. Scope the run (--filter/--files) "
     + "to decide it in a fresh process.";
+  // Tests are named once, in R.testNames; a mutant's killedBy and coveredBy index into it (#646).
+  const testName = i => R.testNames?.[i] ?? String(i);
+  const testsLine = m => {
+    if (m.killedBy != null) {
+      const t = testName(m.killedBy);
+      return `<span class="cov" title="${esc(t)}">killed by ${esc(t)}</span>`;
+    }
+    if (!m.coveredBy) return "";
+    // coveredBy holds the first 20; m.tests counts them all.
+    const names = m.coveredBy.map(testName), total = Math.max(m.tests || 0, names.length);
+    const title = names.join("\n") + (total > names.length ? `\n… ${total - names.length} more` : "");
+    return `<span class="cov" title="${esc(title)}">covered by ${names.slice(0, 3).map(esc).join(", ")}${total > 3 ? ` +${total - 3} more` : ""}</span>`;
+  };
   const ftBadge = m => m.firstTouch ? ` <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>` : "";
 
   function counts(ms) {
@@ -254,7 +267,7 @@
           <td><span class="badge ${cls(m)}">${icon()}${label(m)}</span>${ftBadge(m)}</td>
           <td class="r">${m.line}</td>
           <td class="d">${esc(m.op)}</td>
-          <td><span class="d">${esc(m.desc)}</span>${m.coveredBy ? `<span class="cov" title="${esc(m.coveredBy.join("\n"))}">covered by ${m.coveredBy.slice(0, 3).map(esc).join(", ")}${m.coveredBy.length > 3 ? ` +${m.coveredBy.length - 3} more` : ""}</span>` : ""}</td>
+          <td><span class="d">${esc(m.desc)}</span>${testsLine(m)}</td>
           <td class="r">${m.tests || ""}</td>
           <td>${m.ml ? `<button class="viewbtn" data-m="${m.id}" data-line="${m.line}">view</button>` : ""}</td>
         </tr>`;
