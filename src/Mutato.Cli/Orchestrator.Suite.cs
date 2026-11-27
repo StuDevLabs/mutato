@@ -420,7 +420,7 @@ public static partial class Orchestrator
             Pool.OnFirstRecurringBind = b => ui.Note(
                 $"  ! a warm worker has asked for {b.Assembly} at least {b.Count:N0} times and never got it. Nothing caches a "
                 + "failed bind, so every reflection touch re-fails and the runtime pins an exception per attempt — "
-                + "the shape behind #298's rerun slowdown. Usually a version skew; the version above is the one asked for.");
+                + "the shape that slows reruns down. Usually a version skew; the version above is the one asked for.");
         }
 
         /// <summary>The fingerprint of the tests' output directory (<see cref="RecheckMemory.BuildFingerprint"/>), taken
@@ -1497,7 +1497,7 @@ public static partial class Orchestrator
                         break;
                 }
             }
-            ui.Report(head + $"{killed + survived + pending} mutants decided · {killed} killed · {survived} survived"
+            ui.Report(head + $"{killed + survived + pending} mutants decided · {killed} killed · {survived} not killed here"
                 + (pending > 0 ? $" · {pending} pending" : "")
                 + $" · {(s.CoverWall + s.SweepWall).TotalSeconds:F1}s");
         }

@@ -171,11 +171,13 @@ public static partial class Orchestrator
                     ? RecheckMemory.BuildFingerprint(Path.GetDirectoryName(b.Tests)!)
                     : null)
             .ToArray();
+        // A reason precompiling is off (a runtime that isn't installed) is usually every suite's: it is said once.
+        var precompileOffSaid = new HashSet<string>(StringComparer.Ordinal);
         for (var k = 0; k < builds.Count; k++)
         {
             if (suitePlans[k].Precompile)
             {
-                PrecompileSuite(run, builds[k].Tests, suitePlans[k].TestsProject, abort.Token);
+                PrecompileSuite(run, builds[k].Tests, suitePlans[k].TestsProject, precompileOffSaid, abort.Token);
             }
         }
         var tBuild = sw.Elapsed;
@@ -2445,8 +2447,10 @@ public static partial class Orchestrator
     /// <param name="remembered">The run history's answer for the second pass, by the host the worker reports
     /// (#549): when it gives one, the default pass isn't run.</param>
     /// <summary>Precompiles the suite's output folder (<see cref="Precompile"/>) and says what it did. Off for the
-    /// run, with a note, when crossgen2 can't be had or doesn't apply; the run goes on either way.</summary>
-    private static void PrecompileSuite(Activity? run, string tests, string? testsProject, CancellationToken ct)
+    /// run, with a note, when crossgen2 can't be had or doesn't apply; the run goes on either way. A note already in
+    /// <paramref name="offSaid"/> (another suite's) isn't said again.</summary>
+    private static void PrecompileSuite(Activity? run, string tests, string? testsProject, ISet<string> offSaid,
+        CancellationToken ct)
     {
         var phase = RunTrace.Phase(run, "precompile");
         // The one-time crossgen2 download restores from inside the test project, so it reads the repo's NuGet.config.
@@ -2474,7 +2478,11 @@ public static partial class Orchestrator
         var fetched = outcome.Fetched is { } version ? $"downloaded crossgen2 {version} (once); " : "";
         if (outcome.Off is { } why)
         {
-            SetupLog.Line($"  precompile: off this run — {fetched}{why}");
+            var off = $"  precompile: off this run — {fetched}{why}";
+            if (offSaid.Add(off))
+            {
+                SetupLog.Line(off);
+            }
             return;
         }
         var left = new List<string>();
@@ -4295,7 +4303,7 @@ public static partial class Orchestrator
                             if (Interlocked.Exchange(ref requeueWarned, 1) == 0)
                             {
                                 ui.Note(
-                                    $"  ! lane {lane}: mutant #{m.Id} timed out and is re-scored once later in the sweep — a budget spent under contention looks exactly like a hang, and only the second reading tells them apart (#320). No budget was moved.");
+                                    $"  ! lane {lane}: mutant #{m.Id} timed out and is re-scored once later in the sweep — a budget spent under contention looks exactly like a hang, and only the second reading tells them apart. No budget was moved.");
                             }
                         }
 
@@ -4338,7 +4346,7 @@ public static partial class Orchestrator
                     if (!auditPass && Interlocked.Exchange(ref memoryRecycleWarned, 1) == 0)
                     {
                         ui.Note($"  ! lane {lane}: worker recycled — it held {MemoryPlan.Gb(held!.Value)} after its last "
-                            + $"mutant, over a lane's share of the memory ({MemoryPlan.Gb(LaneCeilingBytes)}) (#609). "
+                            + $"mutant, over a lane's share of the memory ({MemoryPlan.Gb(LaneCeilingBytes)}). "
                             + "Between mutants, so scored verdicts stand.");
                     }
                 }
@@ -4350,8 +4358,8 @@ public static partial class Orchestrator
                     if (recycle != DriftVerdict.None && !auditPass && Interlocked.Exchange(ref recycleWarned, 1) == 0)
                     {
                         ui.Note(recycle == DriftVerdict.SustainedDrift
-                            ? $"  ! lane {lane}: worker recycled — its reruns had drifted, getting steadily slower against what the coverage pass predicted (#293). No budget was stretched; scored verdicts stand."
-                            : $"  ! lane {lane}: worker recycled — {DriftDetector.BurstK} consecutive mutants timed out in it, which is the worker's problem and not theirs (#293). Each is re-scored once, outside that process.");
+                            ? $"  ! lane {lane}: worker recycled — its reruns had drifted, getting steadily slower against what the coverage pass predicted. No budget was stretched; scored verdicts stand."
+                            : $"  ! lane {lane}: worker recycled — {DriftDetector.BurstK} consecutive mutants timed out in it, which is the worker's problem and not theirs. Each is re-scored once, outside that process.");
                     }
 
                     var why = recycle switch
@@ -5164,7 +5172,7 @@ public static partial class Orchestrator
         {
             ui.Report($"  note      : {binds.Workers} warm worker(s) repeatedly failed to bind an assembly "
                 + $"(worst: {binds.WorstName}, at least {binds.WorstCount:N0} times). Nothing caches a failed bind, so this "
-                + "costs wall time and, at scale, fabricated timeout kills (#298). Usually a version skew — no "
+                + "costs wall time and, at scale, fabricated timeout kills. Usually a version skew — no "
                 + "verdict was changed and no worker was recycled on this account.");
         }
         if (ctx.Cold.Stalled > 0 || ctx.Cold.Deadline > 0)

@@ -7,8 +7,9 @@ namespace Rewriter.Tests;
 /// <c>&lt;&lt;=</c>, <c>&gt;&gt;=</c>, <c>&gt;&gt;&gt;=</c>. What is pinned here:
 ///
 /// 1. <b>It is default-on</b> (measured in E50, docs/wayfinder/UNARY-BITWISE.md), and
-///    Logical's <c>&amp;</c> ↔ <c>|</c> and Assignment's <c>&amp;=</c> ↔ <c>|=</c> keep their rows:
-///    on an integral <c>&amp;</c> the new <c>^</c> joins the same schema as Logical's <c>|</c>.
+///    the <c>&amp;</c> ↔ <c>|</c> swap and Assignment's <c>&amp;=</c> ↔ <c>|=</c> keep their rows:
+///    on an integral <c>&amp;</c> the new <c>^</c> joins the same schema as its <c>|</c>. On integral and
+///    enum operands that swap is reported as Bitwise too; on bools it is Logical's.
 /// 2. <b>Exact rows per method</b> for every shape it mutates.
 /// 3. <b>The refusals compile.</b> <c>bool</c> operands stay Logical's (no double emission,
 ///    and <c>a ^ b</c> on bools gets nothing), enums and nullable operands are not integral,
@@ -114,6 +115,8 @@ public class BitwiseTests
 
             public static bool BoolAnd(bool a, bool b) => a & b;
 
+            public static bool? BoolOr(bool? a, bool? b) => a | b;
+
             public static bool BoolCompound(bool a, bool b)
             {
                 a ^= b;
@@ -137,6 +140,8 @@ public class BitwiseTests
 
             public static int? Lifted(int? a, int? b) => a ^ b;
 
+            public static int? LiftedOr(int? a, int? b) => a | b;
+
             public static int? LiftedShift(int? a) => a << 1;
 
             // index-from-end is a prefix ^, not an exclusive-or
@@ -148,8 +153,9 @@ public class BitwiseTests
         }
         """;
 
+    // The #417 rows: the & <-> | swap, reported as Bitwise on integral operands too, is pinned on its own below.
     private static IEnumerable<Mutant> Bitwise(Rewritten r, string method) =>
-        r.In(method).Where(m => m.Category == "Bitwise");
+        r.In(method).Where(m => m.Category == "Bitwise" && m.Symbol is not ("&  ->  |" or "|  ->  &"));
 
     [Test]
     public async Task Swaps_each_shift_and_exclusive_or()
@@ -193,9 +199,18 @@ public class BitwiseTests
         await Assert.That(Operators(bools, "BoolXor")).IsEmpty().Because(bools.Dump());
         await Assert.That(Operators(bools, "BoolCompound")).IsEmpty().Because(bools.Dump());
 
+        // On integral and enum operands & <-> | is a bit operation, so it is reported as Bitwise, not Logical: a
+        // hashing library is not full of boolean logic.
         var ints = Snippets.Rewrite(Bits);
         await Assert.That(Operators(ints, "And"))
-            .IsEquivalentTo(new[] { "Bitwise &  ->  ^", "Logical &  ->  |" }).Because(ints.Dump());
+            .IsEquivalentTo(new[] { "Bitwise &  ->  ^", "Bitwise &  ->  |" }).Because(ints.Dump());
+        await Assert.That(Operators(ints, "Or")).IsEquivalentTo(new[] { "Bitwise |  ->  &" }).Because(ints.Dump());
+        await Assert.That(Operators(bools, "EnumAnd")).IsEquivalentTo(new[] { "Bitwise &  ->  |" })
+            .Because(bools.Dump());
+        await Assert.That(Operators(bools, "LiftedOr")).IsEquivalentTo(new[] { "Bitwise |  ->  &" })
+            .Because(bools.Dump());
+        await Assert.That(Operators(bools, "BoolOr")).IsEquivalentTo(new[] { "Logical |  ->  &" })
+            .Because(bools.Dump());
         await Assert.That(Operators(ints, "Masked"))
             .IsEquivalentTo(new[] { "Assignment &= -> |=", "Assignment |= -> &=" }).Because(ints.Dump());
     }
@@ -206,8 +221,9 @@ public class BitwiseTests
         var r = Snippets.Rewrite(NotBitwise);
         await Snippets.AssertMutatedCompiles(r);
 
-        await Assert.That(r.Catalog.Where(m => m.Category == "Bitwise")).IsEmpty()
-            .Because($"every operator here is refused\n{r.Dump()}");
+        // The & <-> | swap is every operand type's; on enums and nullables it is reported as Bitwise too.
+        await Assert.That(r.Catalog.Where(m => m.Category == "Bitwise" && m.Symbol is not ("&  ->  |" or "|  ->  &")))
+            .IsEmpty().Because($"every operator here is refused\n{r.Dump()}");
     }
 
     [Test]
