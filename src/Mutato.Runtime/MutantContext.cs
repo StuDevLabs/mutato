@@ -1061,8 +1061,15 @@ namespace Mutato
         // The line is found per thread, without an OS call: the guard tracks the lowest stack
         // position at which the runtime's check passed, and the first time it fails just below
         // that mark, the runtime's line is there. A thread that first reaches the guard already
-        // past it (deep in unwoven code), or whose stack is too small for the reserve to be the
-        // full one, keeps the runtime's own exception, the old behaviour.
+        // past it (deep in unwoven code), whose stack is too small for the reserve to be the full one,
+        // or that runs on a runtime whose reserve isn't confirmed (only CoreCLR's is), keeps the
+        // runtime's own exception, the old behaviour.
+        //
+        // The guard never lets a woven entry past its own line: one there throws, its own exception
+        // or the runtime's. So the least stack left at a woven entry that goes on is the reserve less
+        // the margin and less one step (80 KB on 64-bit, against the 128 KB the runtime's line
+        // leaves); only unwoven code below that entry can use more, and the same code on the same
+        // stack would overflow without the guard too.
         //
         // The cost per call is one stack-address probe and one compare; the runtime's check runs
         // only when the thread reaches a new low, and only calls below the runtime's line take the
@@ -1222,8 +1229,19 @@ namespace Mutato
             // A thread with no more stack than the reserve has its line at half its stack instead,
             // so its line is at most half the reserve below its top (and sp is within an eighth of it).
             && _stackTop - sp > StackReserve * 5 / 8
-            // Mono keeps a smaller reserve.
-            && Type.GetType("Mono.Runtime") == null;
+            && ReserveIsCoreClrs();
+
+        // The reserve is confirmed only for CoreCLR, whose Thread::SetStackLimits keeps 128 KB below the
+        // line on 64-bit and 64 KB on 32-bit (MinExecutionStackSize), on every OS. .NET Framework's and
+        // Mono's are not confirmed, so there the guard keeps the runtime's line, as it always did.
+        private static bool ReserveIsCoreClrs()
+        {
+            var corlib = typeof(object).Assembly;
+            return corlib.GetName().Name == "System.Private.CoreLib"
+                && corlib.GetType("System.StubHelpers.StubHelpers", false) != null
+                && Type.GetType("Mono.Runtime") == null
+                && corlib.GetType("Mono.RuntimeStructs", false) == null;
+        }
 
 #if !NET5_0_OR_GREATER
         private delegate IntPtr StackOffset(ref byte origin, ref byte target);
