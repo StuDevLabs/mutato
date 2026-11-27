@@ -192,12 +192,17 @@ internal sealed record RunResults
     /// <summary>The results of a finished run, from what its report is made of.</summary>
     /// <param name="keyCatalog">Every mutant the build made, the run's scope or not: a handle's ordinal counts identical
     /// mutants in one member, so it is taken over the whole build, as the run history's keys are.</param>
+    /// <param name="targetOf">Each mutant's target in a run with several; null with one, named by
+    /// <paramref name="targetName"/>.</param>
+    /// <param name="sourcesFrom">When the build read the sources: a file written since is not the one it built. The
+    /// default is when this process started.</param>
     public static RunResults From(RunOutcome outcome, IReadOnlyList<Mutant> keyCatalog, string repoDir,
         IReadOnlyDictionary<int, string[]> coveredBy,
         IReadOnlyDictionary<string, double> baselines, IReadOnlyList<string> trust, Func<Mutant, string>? targetOf,
-        int timeouts, ScoreBasis basis, bool aborted)
+        string targetName, int timeouts, ScoreBasis basis, bool aborted, DateTime? sourcesFrom = null)
     {
-        var handles = MutantHandles.For(keyCatalog, repoDir, targetOf);
+        var handles = MutantHandles.For(keyCatalog, repoDir, targetOf ?? (_ => targetName));
+        var runStarted = sourcesFrom ?? RunStartedUtc();
         var tests = new List<ResultTest>();
         var testIndex = new Dictionary<string, int>(StringComparer.Ordinal);
 
@@ -237,7 +242,7 @@ internal sealed record RunResults
                 EndColumn = s.EndColumn,
                 Operator = m.Operator,
                 Description = m.Symbol,
-                Original = Cap(BuildTimeSpan(sources, s)),
+                Original = Cap(BuildTimeSpan(sources, s, runStarted)),
                 Replacement = m.Replacement is { } r ? Cap(r) : null,
                 Member = $"{m.DeclaringType}.{m.MethodName}",
                 Status = Status(verdict.Status),
@@ -288,20 +293,33 @@ internal sealed record RunResults
 
     private static string Cap(string s) => s.Length <= MaxText ? s : s[..MaxText] + "…";
 
-    /// <summary>The mutant's source text as the build saw it. The file is read now, and a run can take long enough for
-    /// it to be edited meanwhile, so its text is used only while the span's first line is still the one the build
-    /// recorded; otherwise only the build's own record is used, which for a span over several lines is its first line.
-    /// </summary>
-    private static string BuildTimeSpan(SourceLines sources, SourceInfo s)
-    {
-        var lines = sources.Of(s.File);
-        var unchanged = lines is not null && s.StartLine >= 1 && s.StartLine <= lines.Length
-            && lines[s.StartLine - 1] == s.LineText.TrimEnd('\r');
-        return unchanged && sources.Span(s) is { } live
-            ? live
-            : s.StartLine == s.EndLine
-                ? s.SpanText
+    /// <summary>The mutant's source text as the build saw it. The build records a one-line span's text whole. Of a span
+    /// over several lines it records only the first line, so the rest is read from the file, and only from a file not
+    /// written since the run started: a run can take long enough for the file to be edited meanwhile, on any of the
+    /// span's lines. Otherwise it is the first line, marked as cut.</summary>
+    private static string BuildTimeSpan(SourceLines sources, SourceInfo s, DateTime runStartedUtc) =>
+        s.StartLine == s.EndLine
+            ? s.SpanText
+            : UnwrittenSince(s.File, runStartedUtc) && sources.Span(s) is { } live
+                ? live
                 : s.LineText.Trim() + " …";
+
+    private static bool UnwrittenSince(string file, DateTime utc)
+    {
+        try
+        {
+            return File.Exists(file) && File.GetLastWriteTimeUtc(file) < utc;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static DateTime RunStartedUtc()
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        return self.StartTime.ToUniversalTime();
     }
 
     internal static string Relative(string repoDir, string path)
@@ -389,37 +407,24 @@ internal sealed record RunResults
 /// source lines its span covers, with columns, plus an ordinal for identical mutants in one member. So test code
 /// never moves a handle, and neither does an edit elsewhere in the file (no line numbers are in it); an edit to the
 /// mutant's own lines makes it a different mutant, with a different handle. The file is taken relative to the repo
-/// directory. In a run with several targets, a file compiled into two (a linked file) has a mutant in each; those
-/// handles also carry the target's name.
+/// directory, and the target's name (its assembly file) is part of the hash, so a file compiled into two targets (a
+/// linked file) gives each of its mutants one handle per target, whichever targets a run has.
 /// </summary>
 internal static class MutantHandles
 {
     public const int Length = 12;
 
+    /// <summary>Every mutant's handle, keyed by its id; <paramref name="targetOf"/> names the target (the assembly
+    /// file) each one is compiled into.</summary>
     public static Dictionary<int, string> For(IReadOnlyList<Mutant> catalog, string repoDir,
-        Func<Mutant, string>? targetOf = null)
-    {
-        // Keyed target by target: a file linked into two targets has a mutant in each with the same key, and keyed
-        // together they would take ordinals from each other, so a handle would depend on which targets the run had.
-        var keys = targetOf is null
-            ? MutantKeys.Readable(catalog, repoDir)
-            : catalog.GroupBy(targetOf, StringComparer.Ordinal)
-                .SelectMany(g => MutantKeys.Readable(g, repoDir))
-                .ToDictionary(kv => kv.Key, kv => kv.Value);
-        var handles = keys.ToDictionary(kv => kv.Key, kv => Hash(kv.Value));
-        if (targetOf is not null)
-        {
-            var byId = catalog.ToDictionary(m => m.Id);
-            foreach (var clash in handles.GroupBy(kv => kv.Value).Where(g => g.Count() > 1).ToList())
-            {
-                foreach (var (id, _) in clash)
-                {
-                    handles[id] = Hash($"{targetOf(byId[id])}|{keys[id]}");
-                }
-            }
-        }
-        return handles;
-    }
+        Func<Mutant, string> targetOf) =>
+        // Keyed target by target, with the target's name in the hash, as the run history keeps one history per target:
+        // a file linked into two targets has a mutant in each with the same key, and neither takes an ordinal from the
+        // other, so a handle depends neither on the catalog's order nor on which other targets the run had.
+        catalog.GroupBy(targetOf, StringComparer.Ordinal)
+            .SelectMany(
+                g => MutantKeys.Readable(g, repoDir).Select(kv => (Id: kv.Key, Handle: Hash($"{g.Key}|{kv.Value}"))))
+            .ToDictionary(x => x.Id, x => x.Handle);
 
     /// <summary>True for a string shaped like a handle.</summary>
     public static bool IsHandle(string s) => s.Length == Length && s.All(char.IsAsciiHexDigitLower);

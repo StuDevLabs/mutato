@@ -64,17 +64,17 @@ public class SurvivorsQueryTests
     public async Task A_handle_stays_put_when_other_lines_move_and_changes_with_its_own_lines()
     {
         var file = Source(Calc);
-        var before = MutantHandles.For(Catalog(file), dir);
+        var before = MutantHandles.For(Catalog(file), dir, _ => "Calc.dll");
 
         // A line added above: every mutant moves down a line, and keeps its handle.
         File.WriteAllText(file, "// a comment\n\n" + Calc);
-        var moved = MutantHandles.For(Catalog(file), dir);
+        var moved = MutantHandles.For(Catalog(file), dir, _ => "Calc.dll");
         await Assert.That(moved[1]).IsEqualTo(before[1]);
         await Assert.That(moved[2]).IsEqualTo(before[2]);
 
         // Its own line rewritten: a different mutant.
         File.WriteAllText(file, Calc.Replace("x > 10", "x > 10 && x < 99"));
-        var rewritten = MutantHandles.For(Catalog(file), dir);
+        var rewritten = MutantHandles.For(Catalog(file), dir, _ => "Calc.dll");
         await Assert.That(rewritten[2]).IsNotEqualTo(before[2]);
         await Assert.That(rewritten[1]).IsEqualTo(before[1]);
 
@@ -99,6 +99,9 @@ public class SurvivorsQueryTests
         var reordered = MutantHandles.For([other.WithId(1), one.WithId(101)], dir, m => m.Id > 100 ? "A.dll" : "B.dll");
         await Assert.That(reordered[101]).IsEqualTo(handles[1]);
         await Assert.That(reordered[1]).IsEqualTo(handles[101]);
+        // Nor which other targets the run had: B alone gives its mutant the handle B has beside A.
+        var alone = MutantHandles.For([other], dir, _ => "B.dll");
+        await Assert.That(alone[101]).IsEqualTo(handles[101]);
     }
 
     [Test]
@@ -121,9 +124,69 @@ public class SurvivorsQueryTests
         ledger.Record(catalog[0].Id, MutantStatus.Survived);
 
         var results = RunResults.From(ledger.Snapshot(catalog), catalog, dir, new Dictionary<int, string[]>(),
-            new Dictionary<string, double>(), [], null, 0, ScoreBasis.Covered, aborted: false);
+            new Dictionary<string, double>(), [], null, "Calc.dll", 0, ScoreBasis.Covered, aborted: false);
 
         await Assert.That(results.Mutants.Single(m => m.Member == "Calc.Add").Original).IsEqualTo("a + b");
+    }
+
+    const string Spread = """
+        public static class Calc
+        {
+            public static int Sum(int a, int b) =>
+                a
+                + b;
+        }
+        """;
+
+    /// <summary>A mutant whose span is the expression over the method's last two lines.</summary>
+    static Mutant SpreadMutant(string file)
+    {
+        var lines = File.ReadAllLines(file);
+        var first = Array.FindIndex(lines, l => l.Trim() == "a") + 1;
+        var col = lines[first - 1].IndexOf('a') + 1;
+        return new Mutant
+        {
+            Id = 1,
+            DeclaringType = "Calc",
+            MethodName = "Sum",
+            Operator = "Arithmetic",
+            Symbol = "+  ->  -",
+            Replacement = "a - b",
+            Source = new SourceInfo(file, first, col, first + 1, lines[first].IndexOf('b') + 2, lines[first - 1]),
+        };
+    }
+
+    RunResults SpreadResults(Mutant m)
+    {
+        var ledger = new VerdictLedger();
+        ledger.Record(m.Id, MutantStatus.Survived);
+        return RunResults.From(ledger.Snapshot([m]), [m], dir, new Dictionary<int, string[]>(),
+            new Dictionary<string, double>(), [], null, "Calc.dll", 0, ScoreBasis.Covered, aborted: false,
+            sourcesFrom: DateTime.UtcNow.AddMinutes(-1));
+    }
+
+    [Test]
+    public async Task A_span_over_several_lines_is_read_whole_from_a_file_the_run_did_not_see_change()
+    {
+        var file = Source(Spread);
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-1));
+
+        var original = SpreadResults(SpreadMutant(file)).Mutants.Single().Original;
+
+        await Assert.That(original).IsEqualTo("a\n        + b");
+    }
+
+    [Test]
+    public async Task A_span_over_several_lines_in_a_file_changed_during_the_run_keeps_only_its_first_line()
+    {
+        var file = Source(Spread);
+        var m = SpreadMutant(file);
+        // Its first line as it was, a later one edited while the run went on.
+        File.WriteAllText(file, Spread.Replace("+ b;", "+ b * 2;"));
+
+        var original = SpreadResults(m).Mutants.Single().Original;
+
+        await Assert.That(original).IsEqualTo("a …");
     }
 
     RunResults Results(params (MutantStatus Status, string? Inferred)[] verdicts)
@@ -139,8 +202,8 @@ public class SurvivorsQueryTests
             m => m.Id,
             m => new[] { $"Tests.CalcTests.Test{m.Id}", "Tests.CalcTests.Shared" });
         return RunResults.From(ledger.Snapshot(catalog), catalog, dir, cov,
-            new Dictionary<string, double> { ["Tests.CalcTests.Shared"] = 12.34 }, ["a trust note"], null, 0,
-            ScoreBasis.Covered, aborted: false);
+            new Dictionary<string, double> { ["Tests.CalcTests.Shared"] = 12.34 }, ["a trust note"], null,
+            "Calc.dll", 0, ScoreBasis.Covered, aborted: false);
     }
 
     [Test]

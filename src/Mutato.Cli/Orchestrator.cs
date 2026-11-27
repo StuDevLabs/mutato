@@ -5225,7 +5225,8 @@ public static partial class Orchestrator
         {
             reporter.WriteResults(RunResults.From(outcome, ctx.KeyCatalog ?? outcome.Catalog,
                 Directory.GetCurrentDirectory(), ctx.CovMap, ctx.Baselines ?? new Dictionary<string, double>(),
-                TrustNotesOf(), ctx.TargetOf, sweep.TimeoutKilled + sweep.CrashKilled, plan.ThresholdBasis,
+                TrustNotesOf(), ctx.TargetOf, ctx.TargetFileName, sweep.TimeoutKilled + sweep.CrashKilled,
+                plan.ThresholdBasis,
                 ctx.Aborted));
         }
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak, plan.ThresholdBasis);

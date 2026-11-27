@@ -259,7 +259,9 @@ _Avoid_: run status (that is one field of it, the phase)
 A 12-hex name for one mutant that a later run gives the same mutant (#641), so an agent can write tests and then
 recheck exactly the mutants it aimed at. A hash of the run history's own key for the mutant (file relative to the
 repo, containing member, operator, the change, and the source lines its span covers with columns, plus an ordinal
-among identical mutants in one member), taken over the whole build as those keys are. No line numbers and no test
+among identical mutants in one member), taken over the whole build as those keys are, plus the target's assembly
+name, as the history is kept per target: a linked file gives its mutant one handle in each target, whichever other
+targets a run has. No line numbers and no test
 code are in it, so adding tests or editing elsewhere in the file leaves it alone; editing the mutant's own lines
 makes it a different mutant. Catalog ids, by contrast, are positions in one build and move.
 _Avoid_: mutant id (that is the catalog id, per build)
