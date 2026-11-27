@@ -46,6 +46,11 @@
       "description": "MsTestClassic deliberately pins MSTest 3.x — the fixture exists to exercise the legacy Microsoft.VisualStudio.TestPlatform.* assembly names that MSTest 4.x renamed (guarded by VsTestHostTests).",
       "matchFileNames": ["tests/fixtures/MsTestClassic/**"],
       "enabled": false
+    },
+    {
+      "description": "NUnit3VsTest deliberately pins NUnit 3.14.0 with NUnit3TestAdapter 4.6.0 and Test.Sdk 17.10.0 (the versions NCrontab ships): the fixture exists to prove the in-process VSTest host can load an NUnit 3 framework more than once per process, which NUnit 4 changed (#642, guarded by VsTestHostTests).",
+      "matchFileNames": ["tests/fixtures/NUnit3VsTest/**"],
+      "enabled": false
     }
   ]
 }
