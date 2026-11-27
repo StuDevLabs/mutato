@@ -125,11 +125,16 @@ public sealed class InstrumentCache
             File.Delete(InstrumentationRecovery.PathFor(CatalogPath));
             // And the framework the catalog was written for (#605), which goes with the catalog.
             File.Delete(TargetCompiles.FrameworkPathFor(CatalogPath));
-            // And the NuGet package files it left unmutated (#645). Last: the wrapper rewrites this record on every
-            // compile anyway, so it must never cost the records above their cleanup.
-            File.Delete(PackageSources.PathFor(CatalogPath));
         }
         catch (IOException) { /* best-effort: a leftover catalog without a stamp is inert */ }
+
+        // And the NuGet package files it left unmutated (#645), on its own: the wrapper rewrites this record on every
+        // compile anyway, so it must never cost the records above their cleanup, nor stop the forced rebuild.
+        try
+        {
+            File.Delete(PackageSources.PathFor(CatalogPath));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     public void Commit()
