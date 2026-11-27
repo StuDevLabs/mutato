@@ -336,8 +336,8 @@ Mutato has a built-in MCP server, so an agent can operate it with no setup beyon
 claude mcp add mutato -- dnx dotnet-mutato mcp
 ```
 
-Its tools describe the setup, start a run, wait on it, list the survivors and cancel it. The server
-never edits your code: the agent writes the tests.
+Its tools describe the setup, start a run, wait on it, list the survivors, show one, recheck them
+after new tests, and cancel a run. The server never edits your code: the agent writes the tests.
 
 An agent with a shell (or a script) can use the same commands directly. A run takes minutes to
 hours, so it starts in the background and is checked on later:
@@ -346,6 +346,8 @@ hours, so it starts in the background and is checked on later:
 mutato run --detach            # prints the run id; scoped to your changes against the default branch
 mutato status --wait 60        # phase, progress, time left; the outcome in words once it ends
 mutato survivors               # survived / untrusted / no-coverage, a page at a time, each with a stable handle
+mutato mutant <handle>         # one mutant: the diff with context, why, and the covering tests
+mutato recheck <handle>...     # after writing tests: look at just those mutants again
 mutato cancel                  # stop it as Ctrl-C would; the partial results stay readable
 ```
 

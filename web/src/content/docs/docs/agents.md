@@ -23,6 +23,8 @@ claude mcp add mutato -- dnx dotnet-mutato mcp
 | `start_run` | Starts a detached run and returns its id at once. Scope: `since`, `files`, `filter`, or `scope: "all"`; with none, the working tree's changes against the default branch. | `mutato run --detach` |
 | `run_status` | Phase, progress, time left, and the outcome in words. `waitSeconds` (up to 50) waits for the run to end. | `mutato status --wait` |
 | `list_survivors` | The survivors, a page at a time, in three groups. | `mutato survivors --json` |
+| `get_mutant` | One mutant in full: the diff with context, the verdict and why, the covering tests with their baselines. | `mutato mutant <handle> --json` |
+| `recheck` | After new tests, looks at the given handles again in a run over their files; its status gives each one's verdict before and now. | `mutato recheck <handle>...` |
 | `cancel_run` | Stops a run; the partial results stay readable. | `mutato cancel` |
 
 Every tool takes an optional `path`, the repo directory; the default is the
@@ -102,6 +104,33 @@ than a survivor.
 anything: the config, the targets and test projects (from the config, or
 discovered), whether the tests reference `Mutato.Testing`, what a detached run
 with no scope would mutate, and any run in progress.
+
+## Look closer, then recheck
+
+```bash
+mutato mutant f43b3da04765     # the diff with context, the verdict and why, the covering tests
+mutato recheck f43b3da04765 89c7fbac7215 --wait 120
+```
+
+`mutant` shows one mutant in full. The diff is taken from the source as it is
+now, with a few lines of context. If those lines have changed since the run, it
+shows the change alone and says so. The covering tests come with their
+unmutated durations.
+
+After writing tests, `recheck` the handles you aimed at rather than starting a
+fresh run. It is a detached run over just the files those mutants are in, with
+the setup of the run they came from, and the run history reuses everything
+nothing changed for, so it is quick. Once it ends, its status gives each
+handle's verdict before and now:
+
+```
+  outcome  : completed: score 100% (36 killed, 0 survived, 0 with no coverage); recheck of 3: 3 now killed
+  recheck  : 3 mutant(s) from run 20261127-191504-de5f
+    f43b3da04765  SampleLib/Maths.cs:70  survived → killed: killed by SampleLib.Tests.DiscountTests.Exactly_ten_is_not_bulk
+```
+
+A handle the recheck no longer has is reported as **gone**: its own code
+changed, so it is a different mutant now.
 
 ## Stop it
 

@@ -1,0 +1,418 @@
+using System.Text.Json.Serialization;
+using Mutato;
+
+namespace Mutato.Cli;
+
+/// <summary><c>mutato mutant --json</c> / <c>get_mutant</c> (#641): one mutant in full, small enough for an agent to
+/// read whole.</summary>
+internal sealed record MutantDetail
+{
+    public required string RunId
+    {
+        get; init;
+    }
+    public required string Handle
+    {
+        get; init;
+    }
+    public required string Where
+    {
+        get; init;
+    }
+    public required string Operator
+    {
+        get; init;
+    }
+    public required string Description
+    {
+        get; init;
+    }
+    public required string Member
+    {
+        get; init;
+    }
+    public required string Status
+    {
+        get; init;
+    }
+    /// <summary>Which path decided the verdict and on what evidence.</summary>
+    public string? Reason
+    {
+        get; init;
+    }
+    /// <summary>Why mutato doesn't stand behind the verdict; null when it does.</summary>
+    public string? TrustNote
+    {
+        get; init;
+    }
+    public string? KilledBy
+    {
+        get; init;
+    }
+    /// <summary>The change as a diff with a few lines of context: lines starting " ", "-" or "+".</summary>
+    public required IReadOnlyList<string> Diff
+    {
+        get; init;
+    }
+    /// <summary>Set when the source no longer holds the mutant where the run saw it: the diff is then the change
+    /// alone, without context.</summary>
+    public string? DiffNote
+    {
+        get; init;
+    }
+    /// <summary>The covering tests with their unmutated durations (the first <see cref="MutantQueries.TestsShown"/>;
+    /// <see cref="TestCount"/> has them all).</summary>
+    public IReadOnlyList<ResultTest> Tests
+    {
+        get; init;
+    } = [];
+    public int TestCount
+    {
+        get; init;
+    }
+    /// <summary>The run's own trust notes.</summary>
+    public IReadOnlyList<string> RunTrust
+    {
+        get; init;
+    } = [];
+}
+
+/// <summary>One mutant a recheck looked at again: how the earlier run saw it, and how this one does.</summary>
+internal sealed record RecheckItem
+{
+    public required string Handle
+    {
+        get; init;
+    }
+    public required string Where
+    {
+        get; init;
+    }
+    public required string Was
+    {
+        get; init;
+    }
+    /// <summary>Its verdict in the recheck, "pending" while the recheck runs, or "gone" when the recheck has no such
+    /// mutant (its own code changed).</summary>
+    public required string Now
+    {
+        get; init;
+    }
+    public required string Note
+    {
+        get; init;
+    }
+}
+
+/// <summary>A recheck, started.</summary>
+internal sealed record RecheckStart
+{
+    public required string RunId
+    {
+        get; init;
+    }
+    public required string OfRun
+    {
+        get; init;
+    }
+    public required string Files
+    {
+        get; init;
+    }
+    public required IReadOnlyList<RecheckedMutant> Mutants
+    {
+        get; init;
+    }
+    public required string Next
+    {
+        get; init;
+    }
+}
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    WriteIndented = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(MutantDetail))]
+[JsonSerializable(typeof(RecheckStart))]
+internal sealed partial class MutantQueriesJsonContext : JsonSerializerContext;
+
+/// <summary>
+/// Reading one mutant in full, and rechecking mutants by handle (#641), for both the CLI and the MCP server. A recheck
+/// is a detached run scoped to the files the mutants are in, with the setup of the run they came from; the run
+/// history keeps it quick (what nothing changed for is reused), and its status reports on each handle it was for.
+/// </summary>
+internal static class MutantQueries
+{
+    public const int TestsShown = 20;
+    private const int Context = 3;
+
+    /// <summary>The run that has <paramref name="handle"/>: <paramref name="runId"/>'s, or the newest run whose results
+    /// list it.</summary>
+    internal static (string Dir, RunStatus Status, RunResults Results, ResultMutant Mutant)? Find(string repoDir,
+        string handle, string? runId)
+    {
+        IEnumerable<(string Dir, RunStatus Status)> runs = runId is not null
+            ? RunStore.Find(repoDir, runId) is { } one ? [one] : []
+            : RunStore.List(repoDir);
+        foreach (var (dir, status) in runs)
+        {
+            if (RunResults.Read(dir) is { } results && results.Mutants.FirstOrDefault(m => m.Handle == handle) is { } m)
+            {
+                return (dir, status, results, m);
+            }
+        }
+        return null;
+    }
+
+    public static (MutantDetail? Detail, string? Error) Mutant(string repoDir, string handle, string? runId)
+    {
+        handle = handle.Trim().ToLowerInvariant();
+        if (!MutantHandles.IsHandle(handle))
+        {
+            return (null, $"'{handle}' isn't a mutant handle: {MutantHandles.Length} hex characters, as list_survivors gives them");
+        }
+        if (Find(repoDir, handle, runId) is not var (_, status, results, m))
+        {
+            return (null, runId is null
+                ? $"no run here has a mutant {handle} (its code may have changed since: list the survivors again)"
+                : $"run {runId} has no mutant {handle}");
+        }
+
+        var (diff, note) = Diff(repoDir, m);
+        return (new MutantDetail
+        {
+            RunId = status.Id,
+            Handle = m.Handle,
+            Where = $"{m.File}:{m.Line}",
+            Operator = m.Operator,
+            Description = m.Description,
+            Member = m.Member,
+            Status = m.Status,
+            Reason = m.Reason,
+            TrustNote = m.TrustNote,
+            KilledBy = m.KilledBy is { } k ? results.Tests[k].Name : null,
+            Diff = diff,
+            DiffNote = note,
+            Tests = [.. m.Tests.Take(TestsShown).Select(i => results.Tests[i])],
+            TestCount = m.TestCount,
+            RunTrust = results.Trust,
+        }, null);
+    }
+
+    /// <summary>The mutant's change against the source as it is now, with <see cref="Context"/> lines around it; the
+    /// change alone, with a note, when the source no longer holds it where the run saw it.</summary>
+    internal static (IReadOnlyList<string> Diff, string? Note) Diff(string repoDir, ResultMutant m)
+    {
+        var path = Path.IsPathRooted(m.File) ? m.File : Path.Combine(repoDir, m.File);
+        var lines = new RunResults.SourceLines().Of(path);
+        var replacement = m.Replacement ?? m.Description;
+        var span = lines is null
+            ? null
+            : new RunResults.SourceLines().Span(new SourceInfo(path, m.Line, m.Column, m.EndLine, m.EndColumn, ""));
+        if (lines is null || span is null || span != m.Original)
+        {
+            return ([$"@@ {m.File}:{m.Line} @@", .. Prefixed("-", m.Original), .. Prefixed("+", replacement)],
+                lines is null
+                    ? "the file is gone"
+                    : "the source here has changed since the run, so this is the change alone; recheck to see it now");
+        }
+
+        var first = lines[m.Line - 1];
+        var last = lines[m.EndLine - 1];
+        var mutated = first[..Math.Clamp(m.Column - 1, 0, first.Length)] + replacement
+            + last[Math.Clamp(m.EndColumn - 1, 0, last.Length)..];
+        var from = Math.Max(1, m.Line - Context);
+        var to = Math.Min(lines.Length, m.EndLine + Context);
+        List<string> diff = [$"@@ {m.File}:{from} @@"];
+        diff.AddRange(lines[(from - 1)..(m.Line - 1)].Select(l => " " + l));
+        diff.AddRange(lines[(m.Line - 1)..m.EndLine].Select(l => "-" + l));
+        // A removed statement leaves its line blank: shown as nothing added, not as a blank line.
+        if (mutated.Trim().Length > 0)
+        {
+            diff.AddRange(Prefixed("+", mutated));
+        }
+        diff.AddRange(lines[m.EndLine..to].Select(l => " " + l));
+        return (diff, null);
+    }
+
+    private static IEnumerable<string> Prefixed(string mark, string text) =>
+        text.Split('\n').Select(l => mark + l.TrimEnd('\r'));
+
+    /// <summary>
+    /// Starts a recheck of <paramref name="handles"/>: a detached run over the files they are in, with the targets,
+    /// suites and options of the run they came from (its scope flags replaced by the files). Unknown handles are
+    /// refused, all of them named.
+    /// </summary>
+    public static (RecheckStart? Started, string? Error) Recheck(string repoDir, IReadOnlyList<string> handles,
+        string? runId)
+    {
+        var wanted = handles.Select(h => h.Trim().ToLowerInvariant()).Where(h => h.Length > 0).Distinct().ToList();
+        if (wanted.Count == 0)
+        {
+            return (null, "no handles given: pass the handles list_survivors gave");
+        }
+        if (wanted.Where(h => !MutantHandles.IsHandle(h)).ToList() is { Count: > 0 } malformed)
+        {
+            return (null, $"not mutant handles: {string.Join(", ", malformed)}");
+        }
+
+        var found = wanted.Select(h => (Handle: h, Hit: Find(repoDir, h, runId))).ToList();
+        if (found.Where(f => f.Hit is null).Select(f => f.Handle).ToList() is { Count: > 0 } unknown)
+        {
+            return (null, $"no {(runId is null ? "run here" : $"run {runId}")} has these mutants: {string.Join(", ", unknown)}"
+                + " (their code may have changed since: list the survivors again)");
+        }
+
+        var hits = found.Select(f => f.Hit!.Value).ToList();
+        var source = hits[0].Status;
+        var files = string.Join(',', hits.Select(h => h.Mutant.File).Distinct(StringComparer.Ordinal));
+        var target = new RecheckTarget
+        {
+            OfRun = source.Id,
+            Mutants = [.. hits.Select(h => new RecheckedMutant
+                {
+                    Handle = h.Mutant.Handle,
+                    Where = $"{h.Mutant.File}:{h.Mutant.Line}",
+                    Was = h.Mutant.Status,
+                })],
+        };
+        var args = WithoutScope(source.Args).Append("--files").Append(files).ToList();
+        if (args.Count == 0 || args[0] != "run")
+        {
+            args.Insert(0, "run");
+        }
+        var result = DetachedRun.Start(repoDir, args,
+            $"recheck of {hits.Count} mutant(s) from {source.Id}, in {files}", target);
+        if (result.Refusal is { } why)
+        {
+            return (null, why);
+        }
+
+        return (new RecheckStart
+        {
+            RunId = result.Id!,
+            OfRun = source.Id,
+            Files = files,
+            Mutants = target.Mutants,
+            Next = $"run_status with runId \"{result.Id}\" and waitSeconds to wait: once it ends it gives each handle's "
+                + "verdict now",
+        }, null);
+    }
+
+    /// <summary>A run's mutate flags without the ones that scope it (each with its value).</summary>
+    internal static IEnumerable<string> WithoutScope(IReadOnlyList<string> args)
+    {
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (args[i] is "--since" or "--files" or "--filter")
+            {
+                i++; // and its value
+                continue;
+            }
+            if (args[i] is "--all" or "--detach")
+            {
+                continue;
+            }
+            yield return args[i];
+        }
+    }
+
+    /// <summary>What a recheck found for each mutant it was for; null for a run that isn't a recheck.</summary>
+    public static IReadOnlyList<RecheckItem>? RecheckItems(string runDir, RunStatus status)
+    {
+        if (status.Recheck is not { } target)
+        {
+            return null;
+        }
+
+        var ended = RunPhase.IsFinal(status.Phase);
+        var results = RunResults.Read(runDir);
+        return [.. target.Mutants.Select(t =>
+        {
+            var now = results?.Mutants.FirstOrDefault(m => m.Handle == t.Handle);
+            var (verdict, note) = now switch
+            {
+                null when results is null => (ended ? "unknown" : "pending",
+                    ended ? "the recheck ended without results (see its outcome)" : "the recheck is still running"),
+                null => ("gone",
+                    "not in the recheck: the mutant's own code changed, so it is a different mutant now (list the survivors again)"),
+                { TrustNote: { } trust } => (now.Status, $"no verdict mutato stands behind: {trust}"),
+                { Status: "killed" } => ("killed", now.KilledBy is { } k
+                        ? $"killed by {results!.Tests[k].Name}"
+                        : "killed"),
+                { Status: "survived" } => ("survived",
+                    "still survives: no covering test fails with it active (or it is an equivalent mutant)"),
+                { Status: "noCoverage" } => ("noCoverage", "still no test runs this code"),
+                _ => (now.Status, now.Reason ?? ""),
+            };
+            return new RecheckItem { Handle = t.Handle, Where = t.Where, Was = t.Was, Now = verdict, Note = note };
+        })];
+    }
+
+    /// <summary>The recheck's findings in a clause, for its outcome: "recheck: 2 of 3 now killed, 1 still survives".
+    /// Empty for a run that isn't a recheck.</summary>
+    internal static string RecheckSummary(string runDir, RunStatus status)
+    {
+        if (RecheckItems(runDir, status with { Phase = RunPhase.Done }) is not { Count: > 0 } items)
+        {
+            return "";
+        }
+
+        var parts = items.GroupBy(i => i.Now).OrderBy(g => g.Key switch
+        {
+            "killed" => 0,
+            "survived" => 1,
+            _ => 2,
+        }).Select(g => g.Key switch
+        {
+            "killed" => $"{g.Count()} now killed",
+            "survived" => $"{g.Count()} still survive{(g.Count() == 1 ? "s" : "")}",
+            "gone" => $"{g.Count()} gone (code changed)",
+            _ => $"{g.Count()} {g.Key}",
+        });
+        return $"; recheck of {items.Count}: {string.Join(", ", parts)}";
+    }
+
+    /// <summary>A mutant in full, as a person reads it.</summary>
+    internal static IEnumerable<string> Describe(MutantDetail d)
+    {
+        yield return $"mutant {d.Handle} (run {d.RunId}): {d.Status} — {d.Operator} at {d.Where} in {d.Member}";
+        if (d.Reason is { } reason)
+        {
+            yield return $"  reason   : {reason}";
+        }
+        if (d.TrustNote is { } trust)
+        {
+            yield return $"  ! untrusted: {trust}";
+        }
+        if (d.KilledBy is { } killer)
+        {
+            yield return $"  killed by: {killer}";
+        }
+        if (d.DiffNote is { } note)
+        {
+            yield return $"  ! {note}";
+        }
+        foreach (var line in d.Diff)
+        {
+            yield return "    " + line;
+        }
+        if (d.Tests.Count > 0)
+        {
+            yield return $"  covering tests ({d.TestCount}):";
+            foreach (var t in d.Tests)
+            {
+                yield return $"    {t.Name}{(t.BaselineMs is { } ms ? $"  ({ms:0.#} ms)" : "")}";
+            }
+            if (d.TestCount > d.Tests.Count)
+            {
+                yield return $"    … {d.TestCount - d.Tests.Count} more";
+            }
+        }
+        else
+        {
+            yield return "  no test covers it";
+        }
+    }
+}

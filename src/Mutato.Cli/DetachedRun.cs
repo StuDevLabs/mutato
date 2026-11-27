@@ -31,7 +31,8 @@ internal static class DetachedRun
     /// <c>--detach</c>), described as <paramref name="scope"/>. Refused, naming the run already going, when the clone
     /// has one.
     /// </summary>
-    public static StartResult Start(string repoDir, IReadOnlyList<string> args, string scope)
+    public static StartResult Start(string repoDir, IReadOnlyList<string> args, string scope,
+        RecheckTarget? recheck = null)
     {
         repoDir = PathCanon.Full(repoDir);
         if (RunLock.Holder(repoDir) is { } holder)
@@ -49,6 +50,7 @@ internal static class DetachedRun
             Scope = scope,
             Args = args,
             StartedAt = now,
+            Recheck = recheck,
         });
 
         var psi = SelfPsi(repoDir);
@@ -505,6 +507,7 @@ internal static class DetachedRun
                     ? "cancelled: the run's processes were killed, so no partial report was written"
                     : $"cancelled: the run didn't stop within {CancelGrace.TotalSeconds:F0}s of the cancel and was killed; the partial results may be missing"
                 : Outcome(last, exitCode, cancelRequested))
+                + MutantQueries.RecheckSummary(runDir, last)
                 + (logFailed ? " (the log is incomplete: writing it failed)" : ""),
             FinishedAt = DateTimeOffset.Now,
             Eta = null,

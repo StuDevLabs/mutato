@@ -95,6 +95,8 @@ public class McpServerTests
             "start_run",
             "run_status",
             "list_survivors",
+            "get_mutant",
+            "recheck",
             "cancel_run"
         ]);
     }
@@ -160,6 +162,21 @@ public class McpServerTests
             """{"jsonrpc":"2.0","method":"no/such/method"}""");
 
         await Assert.That(raw).IsEmpty();
+    }
+
+    [Test]
+    public async Task Get_mutant_and_recheck_need_their_handles()
+    {
+        var (r, _) = await Exchange(
+            Call(1, "get_mutant"),
+            Call(2, "recheck", """{"handles":[]}"""),
+            Call(3, "get_mutant", """{"handle":"000000000000"}"""));
+
+        await Assert.That(ToolText(r["1"]).Text).Contains("'handle' is required");
+        await Assert.That(ToolText(r["2"]).IsError).IsTrue();
+        var (text, isError) = ToolText(r["3"]);
+        await Assert.That(isError).IsTrue();
+        await Assert.That(text).Contains("no run here has a mutant 000000000000");
     }
 
     [Test]

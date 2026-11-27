@@ -175,6 +175,41 @@ internal sealed record RunStatus
     {
         get; init;
     }
+    /// <summary>For a recheck: the mutants it was started to look at again, and how the earlier run saw them.</summary>
+    public RecheckTarget? Recheck
+    {
+        get; init;
+    }
+}
+
+/// <summary>What a recheck run was started for (#641): mutants by handle, from an earlier run.</summary>
+internal sealed record RecheckTarget
+{
+    public required string OfRun
+    {
+        get; init;
+    }
+    public required IReadOnlyList<RecheckedMutant> Mutants
+    {
+        get; init;
+    }
+}
+
+internal sealed record RecheckedMutant
+{
+    public required string Handle
+    {
+        get; init;
+    }
+    public required string Where
+    {
+        get; init;
+    }
+    /// <summary>Its verdict in <see cref="RecheckTarget.OfRun"/>.</summary>
+    public required string Was
+    {
+        get; init;
+    }
 }
 
 /// <summary>What went wrong before any mutant was scored, as the run saw it: refines a "no result" exit's words.

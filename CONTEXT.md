@@ -266,6 +266,13 @@ code are in it, so adding tests or editing elsewhere in the file leaves it alone
 makes it a different mutant. Catalog ids, by contrast, are positions in one build and move.
 _Avoid_: mutant id (that is the catalog id, per build)
 
+**Handle recheck**:
+A detached run started for a list of mutant handles (`mutato recheck`, the `recheck` tool; #641): it mutates only the
+files those mutants are in, with the setup of the run they came from, and its status gives each handle's verdict
+before and now ("gone" when its own code changed). What an agent runs after writing tests, instead of a fresh run; the
+run history makes it quick.
+_Avoid_: recheck on its own (that is the second unmutated pass, `--recheck`), rerun
+
 **Untrusted verdict**:
 A verdict mutato itself would not stand behind, listed apart from the survivors: a mutant never scored (Pending),
 a kill inferred from a budget rather than a failing test (a coop-timeout or hang), or a verdict decided warm on a
