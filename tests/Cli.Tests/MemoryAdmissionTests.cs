@@ -518,7 +518,7 @@ public class MemoryAdmissionTests
         for (var i = 0; i < 40; i++)
         {
             var heavy = i % 4 == 0;
-            lanes.Observe(Id(), (500 * Mb, 3600 * Mb, i == 0), (heavy ? 3400 * Mb : 520 * Mb, 3600 * Mb),
+            lanes.Read(Id(), (500 * Mb, 3600 * Mb, i == 0), (heavy ? 3400 * Mb : 520 * Mb, 3600 * Mb),
                 heavy ? [Parser, ForLoop] : [Parser]);
         }
 
@@ -534,13 +534,13 @@ public class MemoryAdmissionTests
     public async Task No_class_is_named_on_too_few_runs_or_too_little_growth()
     {
         var few = new LaneMemory();
-        few.Observe(Id(), (500 * Mb, 500 * Mb, true), (3400 * Mb, 3400 * Mb), [ForLoop]);
-        few.Observe(Id(), (500 * Mb, 3400 * Mb, true), (3400 * Mb, 3400 * Mb), [ForLoop]);
+        few.Read(Id(), (500 * Mb, 500 * Mb, true), (3400 * Mb, 3400 * Mb), [ForLoop]);
+        few.Read(Id(), (500 * Mb, 3400 * Mb, true), (3400 * Mb, 3400 * Mb), [ForLoop]);
 
         var small = new LaneMemory();
         for (var i = 0; i < 10; i++)
         {
-            small.Observe(
+            small.Read(
                 Id(),
                 (400 * Mb, 400 * Mb, true),
                 (700 * Mb, 700 * Mb),
@@ -570,7 +570,7 @@ public class MemoryAdmissionTests
         var fresh = true;
         foreach (var g in growthsMb)
         {
-            lanes.Observe(Id(), (held, held, fresh), (held + g * Mb, held + g * Mb), covering);
+            lanes.Read(Id(), (held, held, fresh), (held + g * Mb, held + g * Mb), covering);
             held += g * Mb;
             fresh = false;
         }
@@ -586,7 +586,7 @@ public class MemoryAdmissionTests
         {
             Lane(lanes, 600, Enumerable.Repeat(40L, 40), [Prefix]);
         }
-        lanes.Observe(Id(), (2200 * Mb, 2200 * Mb, false), (8800 * Mb, 9100 * Mb), [Prefix]);
+        lanes.Read(Id(), (2200 * Mb, 2200 * Mb, false), (8800 * Mb, 9100 * Mb), [Prefix]);
 
         var record = MemoryRecord.Observe("setup", lanes, null, 2300 * Mb, 2700 * Mb, 20_001);
         var next = Plan(22 * Gb, 2300 * Mb, own: 300 * Mb, remembered: record);
@@ -640,10 +640,10 @@ public class MemoryAdmissionTests
         var lanes = new LaneMemory();
         for (var i = 0; i < 3; i++)
         {
-            lanes.Observe(Id(), (700 * Mb, 800 * Mb, true), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
+            lanes.Read(Id(), (700 * Mb, 800 * Mb, true), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
             for (var j = 0; j < 20; j++)
             {
-                lanes.Observe(
+                lanes.Read(
                     Id(),
                     (900 * Mb, 5500 * Mb, false),
                     (900 * Mb, 5500 * Mb),
@@ -656,10 +656,10 @@ public class MemoryAdmissionTests
         await Assert.That(record.LaneBytes).IsEqualTo(700 * Mb + 4800 * Mb);
 
         var once = new LaneMemory();
-        once.Observe(Id(), (700 * Mb, 800 * Mb, true), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
+        once.Read(Id(), (700 * Mb, 800 * Mb, true), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
         for (var j = 0; j < 20; j++)
         {
-            once.Observe(Id(), (900 * Mb, 5500 * Mb, false), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
+            once.Read(Id(), (900 * Mb, 5500 * Mb, false), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
         }
 
         await Assert.That(MemoryRecord.Observe("setup", once, null, 1100 * Mb, 1600 * Mb, 20_001).LaneBytes)
@@ -672,13 +672,28 @@ public class MemoryAdmissionTests
         // On Linux the lanes reset a worker's high-water mark before each mutant, so three mutants that each spike to
         // 5.5 GB in one worker and fall back read as three spikes, not one.
         var lanes = new LaneMemory();
-        lanes.Observe(Id(), (700 * Mb, 700 * Mb, true), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
+        lanes.Read(Id(), (700 * Mb, 700 * Mb, true), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
         for (var i = 0; i < 2; i++)
         {
-            lanes.Observe(Id(), (900 * Mb, 900 * Mb, false), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
+            lanes.Read(Id(), (900 * Mb, 900 * Mb, false), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
         }
 
         await Assert.That(lanes.ReachBytes).IsEqualTo(700 * Mb + 4600 * Mb);
+    }
+
+    [Test]
+    public async Task A_fresh_lane_counts_though_its_first_mutant_moved_to_another_worker()
+    {
+        // A worker's first mutant was rechecked in a fresh worker: it has no reading of its own, but the worker's size
+        // before it is still a fresh lane's.
+        var lanes = new LaneMemory();
+        lanes.ObserveFresh(600 * Mb);
+        for (var i = 0; i < 3; i++)
+        {
+            lanes.Observe(Id(), (900 * Mb, 900 * Mb), (1000 * Mb, 1000 * Mb), [Prefix]);
+        }
+
+        await Assert.That(lanes.ReachBytes).IsEqualTo(700 * Mb);
     }
 
     [Test]
@@ -689,12 +704,12 @@ public class MemoryAdmissionTests
         var (a, b) = (Id(), Id());
         foreach (var m in new[] { a, b, a })
         {
-            lanes.Observe(m, (500 * Mb, 500 * Mb, true), (3900 * Mb, 3900 * Mb), [ForLoop]);
+            lanes.Read(m, (500 * Mb, 500 * Mb, true), (3900 * Mb, 3900 * Mb), [ForLoop]);
         }
 
         await Assert.That(lanes.ReachBytes).IsEqualTo(0);
 
-        lanes.Observe(Id(), (500 * Mb, 500 * Mb, false), (600 * Mb, 600 * Mb), [ForLoop]);
+        lanes.Read(Id(), (500 * Mb, 500 * Mb, false), (600 * Mb, 600 * Mb), [ForLoop]);
 
         await Assert.That(lanes.ReachBytes).IsEqualTo(600 * Mb);
     }
@@ -828,7 +843,7 @@ public class MemoryAdmissionTests
         var lanes = new LaneMemory();
         for (var i = 0; laneMb > 0 && i < LaneMemory.NameAfter; i++)
         {
-            lanes.Observe(Id(), (500 * Mb, 500 * Mb, true), (laneMb * Mb, laneMb * Mb), [ForLoop]);
+            lanes.Read(Id(), (500 * Mb, 500 * Mb, true), (laneMb * Mb, laneMb * Mb), [ForLoop]);
         }
 
         var record = MemoryRecord.Observe("setup", lanes, Remembered(4000, 6000), passMb * Mb, coldMeasuredMb * Mb,
@@ -849,4 +864,20 @@ public class MemoryAdmissionTests
     }
 
     private static HistorySource Source() => new("abc", "engine", "xunit", 1, 10, "setup");
+}
+
+internal static class LaneMemoryReadings
+{
+    /// <summary>A lane's reading around one mutant, as the sweep takes it: the fresh size first when the mutant is the
+    /// worker's first.</summary>
+    public static void Read(this LaneMemory lanes, int mutant, (long Bytes, long PeakBytes, bool Fresh) before,
+        (long Bytes, long PeakBytes) after, string[] covering)
+    {
+        if (before.Fresh)
+        {
+            lanes.ObserveFresh(before.Bytes);
+        }
+
+        lanes.Observe(mutant, (before.Bytes, before.PeakBytes), after, covering);
+    }
 }

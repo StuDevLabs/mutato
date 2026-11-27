@@ -3509,10 +3509,10 @@ public static partial class Orchestrator
             get;
         } = new();
 
-        /// <param name="before">What the same worker held before the mutant, the most it had held by then, and
-        /// whether the mutant was its first; null when the mutant ended in another.</param>
+        /// <param name="before">What the same worker held before the mutant, and the most it had held by then; null
+        /// when the mutant ended in another.</param>
         /// <returns>What the worker holds now; null once it has exited.</returns>
-        private long? MeasureLane(Worker worker, int lane, (long Bytes, long PeakBytes, bool Fresh)? before = null,
+        private long? MeasureLane(Worker worker, int lane, (long Bytes, long PeakBytes)? before = null,
             Mutant? m = null)
         {
             if (worker.Usage() is not { } usage)
@@ -3745,9 +3745,12 @@ public static partial class Orchestrator
                 var sizedWorker = worker;
                 // So the peak read after the mutant is the mutant's own, not the worker's over its life (#643).
                 worker.ResetPeak();
-                var sizeBefore = worker.Usage() is { } u
-                    ? (u.Bytes, u.PeakBytes, Fresh: !ReferenceEquals(worker, lastSized))
-                    : ((long Bytes, long PeakBytes, bool Fresh)?)null;
+                var sizeBefore = worker.Usage() is { } u ? (u.Bytes, u.PeakBytes) : ((long Bytes, long PeakBytes)?)null;
+                if (!auditPass && sizeBefore is { } fresh && !ReferenceEquals(worker, lastSized))
+                {
+                    Memory.ObserveFresh(fresh.Bytes);
+                }
+
                 lastSized = worker;
                 var res = await RunGated();
 

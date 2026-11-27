@@ -215,12 +215,21 @@ internal sealed class LaneMemory
         }
     }
 
+    /// <summary>What a lane worker holds before its first mutant: a fresh lane's size. Read apart from the mutant's
+    /// own reading, which a mutant moved on to another worker never gets.</summary>
+    public void ObserveFresh(long bytes)
+    {
+        lock (classes)
+        {
+            freshBytes.Add(bytes);
+        }
+    }
+
     /// <param name="mutant">The mutant's id: one run again (a requeue) counts once, at its larger growth.</param>
-    /// <param name="before">What the lane held before the mutant, the most it had held by then, and whether the
-    /// mutant is the worker's first.</param>
+    /// <param name="before">What the lane held before the mutant, and the most it had held by then.</param>
     /// <param name="after">What it held after, and the most it has held so far.</param>
     /// <param name="covering">The classes of the mutant's covering tests.</param>
-    public void Observe(int mutant, (long Bytes, long PeakBytes, bool Fresh) before, (long Bytes, long PeakBytes) after,
+    public void Observe(int mutant, (long Bytes, long PeakBytes) before, (long Bytes, long PeakBytes) after,
         IEnumerable<string> covering)
     {
         var size = Math.Max(after.Bytes, after.PeakBytes);
@@ -237,11 +246,6 @@ internal sealed class LaneMemory
         var grown = after.Bytes - before.Bytes;
         lock (classes)
         {
-            if (before.Fresh)
-            {
-                freshBytes.Add(before.Bytes);
-            }
-
             reachOf[mutant] = Math.Max(reach, reachOf.GetValueOrDefault(mutant));
 
             foreach (var cls in covering)
