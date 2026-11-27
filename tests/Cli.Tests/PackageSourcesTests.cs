@@ -91,7 +91,9 @@ public class PackageSourcesTests
     {
         // The id is printed: a nuspec or sidecar carrying a terminal escape must not get it into the run's output.
         File("pkgs/evil.pkg/1.0.0/.nupkg.metadata", "{}");
-        File("pkgs/evil.pkg/1.0.0/evil.pkg.nuspec", "<package><metadata><id>Evil\u001b[2JPkg</id></metadata></package>");
+        File(
+            "pkgs/evil.pkg/1.0.0/evil.pkg.nuspec",
+            "<package><metadata><id>Evil\u001b[2JPkg</id></metadata></package>");
         var vendored = File("pkgs/evil.pkg/1.0.0/contentFiles/cs/any/A.cs");
 
         await Assert.That(PackageSources.Find([vendored])).IsEquivalentTo([new PackageSource(vendored, "evil.pkg")]);
