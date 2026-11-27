@@ -1110,7 +1110,7 @@ namespace Mutato
             // .NET runs on. Unsafe.ByteOffset takes it without an unsafe context, which a target may
             // not allow.
             byte here = 0;
-#if NET7_0_OR_GREATER
+#if NET5_0_OR_GREATER
             long sp = (long)System.Runtime.CompilerServices.Unsafe.ByteOffset(
                 ref System.Runtime.CompilerServices.Unsafe.NullRef<byte>(), ref here);
 #else
@@ -1177,7 +1177,7 @@ namespace Mutato
             // Mono keeps a smaller reserve.
             && Type.GetType("Mono.Runtime") == null;
 
-#if !NET7_0_OR_GREATER
+#if !NET5_0_OR_GREATER
         private delegate IntPtr StackOffset(ref byte origin, ref byte target);
 
         private static class StackProbe
