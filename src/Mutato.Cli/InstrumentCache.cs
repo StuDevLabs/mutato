@@ -119,14 +119,15 @@ public sealed class InstrumentCache
             // this, flipping to --include-generated (which skips the wrapper's sidecar
             // reset) would re-report a stale skip count.
             File.Delete(CatalogPath + ".generated");
-            // And the NuGet package files it left unmutated (#645), for the same reason.
-            File.Delete(PackageSources.PathFor(CatalogPath));
             // Same reasoning for the recovery record (#238): it describes the losses of the
             // build being invalidated, and a forced build that dies mid-way must not leave
             // one behind to be read as this run's.
             File.Delete(InstrumentationRecovery.PathFor(CatalogPath));
             // And the framework the catalog was written for (#605), which goes with the catalog.
             File.Delete(TargetCompiles.FrameworkPathFor(CatalogPath));
+            // And the NuGet package files it left unmutated (#645). Last: the wrapper rewrites this record on every
+            // compile anyway, so it must never cost the records above their cleanup.
+            File.Delete(PackageSources.PathFor(CatalogPath));
         }
         catch (IOException) { /* best-effort: a leftover catalog without a stamp is inert */ }
     }

@@ -96,18 +96,21 @@ internal static class PackageSources
             {
                 if (NuspecId.Match(File.ReadAllText(nuspec)) is { Success: true } m)
                 {
-                    return m.Groups[1].Value.Trim();
+                    return m.Groups[1].Value;
                 }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
 
-        return Path.GetFileName(Path.GetDirectoryName(packageDir)) is { Length: > 0 } name
-            ? name
-            : Path.GetFileName(packageDir);
+        var folder = new string((Path.GetFileName(Path.GetDirectoryName(packageDir)) ?? "").Where(IdChar).ToArray());
+        return folder.Length > 0 ? folder : "unknown package";
     }
 
-    static readonly Regex NuspecId = new(@"<id>([^<]+)</id>", RegexOptions.CultureInvariant);
+    /// <summary>A package id is letters, digits, '.', '_' and '-' (NuGet refuses anything else), and only that is read
+    /// back: the id goes into the run's output, so nothing on disk can put control characters there.</summary>
+    static readonly Regex NuspecId = new(@"<id>\s*([A-Za-z0-9_.\-]+)\s*</id>", RegexOptions.CultureInvariant);
+
+    static bool IdChar(char c) => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-';
 
     /// <summary>Record what a compile skipped; with nothing skipped, clear what an earlier compile recorded. Like the
     /// other sidecars it persists beside the cross-run catalog, so a run that reuses the build still reports it, and
@@ -151,7 +154,9 @@ internal static class PackageSources
             return null;
         }
 
-        var ids = skipped.Select(s => s.PackageId).Distinct(StringComparer.OrdinalIgnoreCase)
+        var ids = skipped.Select(s => new string(s.PackageId.Where(IdChar).ToArray()))
+            .Where(id => id.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase);
         var files = skipped.Count == 1 ? "1 file" : $"{skipped.Count} files";
         return $"skipped {files} from NuGet packages ({string.Join(", ", ids)}): compiled, not mutated";

@@ -87,6 +87,19 @@ public class PackageSourcesTests
     }
 
     [Test]
+    public async Task Only_id_characters_reach_the_output()
+    {
+        // The id is printed: a nuspec or sidecar carrying a terminal escape must not get it into the run's output.
+        File("pkgs/evil.pkg/1.0.0/.nupkg.metadata", "{}");
+        File("pkgs/evil.pkg/1.0.0/evil.pkg.nuspec", "<package><metadata><id>Evil\u001b[2JPkg</id></metadata></package>");
+        var vendored = File("pkgs/evil.pkg/1.0.0/contentFiles/cs/any/A.cs");
+
+        await Assert.That(PackageSources.Find([vendored])).IsEquivalentTo([new PackageSource(vendored, "evil.pkg")]);
+        await Assert.That(PackageSources.Summary([new PackageSource(vendored, "Evil\u001b[2J\nPkg")])).IsEqualTo(
+            "skipped 1 file from NuGet packages (Evil2JPkg): compiled, not mutated");
+    }
+
+    [Test]
     public async Task The_sidecar_round_trips_and_names_each_package_once()
     {
         var catalog = Path.Combine(root, "target.mutants.json");
