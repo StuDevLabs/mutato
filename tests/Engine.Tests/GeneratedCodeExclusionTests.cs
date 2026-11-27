@@ -6,7 +6,8 @@ namespace Engine.Tests;
 /// consistent stance (LocalSqsSnsMessaging: 91% of mutants landed in `.g.cs`, drowning
 /// the real score). By default the wrapper skips a file when its name carries a generated
 /// suffix (`.g.cs` here) OR it opens with an &lt;auto-generated&gt; header (Legacy.cs);
-/// `--include-generated` brings them back.
+/// `--include-generated` brings them back. A NuGet package's content file (Shortcuts.cs, #645) is compiled but never
+/// mutated, whatever the flags: the fixture's nuget-packages/ folder stands in for the global packages folder.
 /// </summary>
 [NotInParallel("fixture:GeneratedCodeExclusion")]
 public class GeneratedCodeExclusionTests
@@ -59,6 +60,10 @@ public class GeneratedCodeExclusionTests
         await Assert.That(rows).DoesNotContain(m => m.File == "Legacy.cs");
         // …and the run summary says so (suffix + header = 2 files).
         await Assert.That(mutate.StdOut).Contains("skipped 2 generated file(s)");
+        // The package's file is compiled (the tests call it) but contributes no mutants, and the summary names it.
+        await Assert.That(rows).DoesNotContain(m => m.File == "Shortcuts.cs");
+        await Assert.That(mutate.StdOut)
+            .Contains("skipped 1 file from NuGet packages (Vendored.Shortcuts): compiled, not mutated");
     }
 
     [Test]
@@ -73,5 +78,7 @@ public class GeneratedCodeExclusionTests
         await Assert.That(rows).Contains(m => m.File == "Calc.cs");
         // No skip line when nothing is excluded.
         await Assert.That(mutate.StdOut).DoesNotContain("generated file(s)");
+        // Package sources are not generated code: --include-generated leaves them out still.
+        await Assert.That(rows).DoesNotContain(m => m.File == "Shortcuts.cs");
     }
 }
