@@ -3509,20 +3509,12 @@ public static partial class Orchestrator
             get;
         } = new();
 
-        /// <param name="before">What the same worker held before the mutant, and the most it had held by then; null
-        /// when the mutant ended in another.</param>
         /// <returns>What the worker holds now; null once it has exited.</returns>
-        private long? MeasureLane(Worker worker, int lane, (long Bytes, long PeakBytes)? before = null,
-            Mutant? m = null)
+        private long? MeasureLane(Worker worker, int lane)
         {
             if (worker.Usage() is not { } usage)
             {
                 return null;
-            }
-
-            if (!auditPass && before is { } held && m is not null)
-            {
-                Memory.Observe(m.Id, held, (usage.Bytes, usage.PeakBytes), classesOf(m));
             }
 
             if (!measureLanes)
@@ -3664,6 +3656,21 @@ public static partial class Orchestrator
                 var t = Stopwatch.StartNew();
                 var tests = budget.PerTestBudgets(covTests[m.Id], tmo);
 
+                // The worker the mutant runs in, what it held before, and what right after its last run there
+                // (#643): before any clean replay in it, and read again when the mutant moves to a fresh worker, so
+                // the pair comes from one process and from the mutant's runs alone.
+                Worker? sizedWorker = null;
+                (long Bytes, long PeakBytes)? sizeBefore = null;
+                (long Bytes, long PeakBytes)? sizeAfter = null;
+
+                void ObserveMutant()
+                {
+                    if (!auditPass && sizeBefore is { } ran && sizeAfter is { } after)
+                    {
+                        Memory.Observe(m.Id, ran, after, classesOf(m));
+                    }
+                }
+
                 async Task<RunResult?> RunOnce()
                 {
                     var runSpan = RunTrace.WarmRun(mutantSpan, m.Id, lane, worker);
@@ -3718,17 +3725,16 @@ public static partial class Orchestrator
                         once = await RunOnce();
                     }
 
+                    sizeAfter = ReferenceEquals(worker, sizedWorker) && worker!.Usage() is { } u
+                        ? (u.Bytes, u.PeakBytes)
+                        : null;
                     return once;
                 }
-
-                // The worker the mutant runs in, and what it held before (#643): read again when the mutant moves
-                // to a fresh worker, so the reading after it pairs with one from the same process.
-                Worker? sizedWorker = null;
-                (long Bytes, long PeakBytes)? sizeBefore = null;
 
                 void SizeBefore()
                 {
                     sizedWorker = worker;
+                    sizeAfter = null;
                     // So the peak read after the mutant is the mutant's own, not the worker's over its life.
                     worker.ResetPeak();
                     sizeBefore = worker.Usage() is { } u ? (u.Bytes, u.PeakBytes) : null;
@@ -3746,10 +3752,9 @@ public static partial class Orchestrator
                 // reading is taken from the worker it ran in, and none from that one.
                 async Task<bool> MoveToFreshWorkerAsync(string why, bool runsMutant = true)
                 {
-                    if (!runsMutant && !auditPass && ReferenceEquals(worker, sizedWorker) && sizeBefore is { } ran
-                        && worker.Usage() is { } held)
+                    if (!runsMutant)
                     {
-                        Memory.Observe(m.Id, ran, (held.Bytes, held.PeakBytes), classesOf(m));
+                        ObserveMutant();
                     }
 
                     Retire(worker, why, gap);
@@ -3770,6 +3775,7 @@ public static partial class Orchestrator
                     else
                     {
                         sizedWorker = null;
+                        sizeBefore = sizeAfter = null;
                         lastSized = worker;
                     }
 
@@ -4218,7 +4224,12 @@ public static partial class Orchestrator
                     ui.WarmFinished(lane, m, status, r.Cancelled && !killRecheckToCold, hardKill: false);
                 }
 
-                var held = MeasureLane(worker, lane, ReferenceEquals(worker, sizedWorker) ? sizeBefore : null, m);
+                if (ReferenceEquals(worker, sizedWorker))
+                {
+                    ObserveMutant();
+                }
+
+                var held = MeasureLane(worker, lane);
 
                 // The drift watch (#297, retuned to a trend by #333). Budgets never move, so this
                 // is what NOTICES: a worker whose reruns are quietly GROWING away from the
