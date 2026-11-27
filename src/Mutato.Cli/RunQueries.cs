@@ -293,6 +293,13 @@ internal static class RunQueries
             problem ??= suites.Count == 0 ? "no test project reaches the configured targets: set tests-project" : null;
         }
 
+        // A run refuses a project file that isn't there: say so here, before anyone starts one.
+        if (problem is null
+            && targets.Concat(suites).FirstOrDefault(p => !File.Exists(p)) is { } missing)
+        {
+            problem = $"{RunResults.Relative(repoDir, missing)} doesn't exist: fix the path in the config";
+        }
+
         var holder = RunLock.Holder(repoDir);
         var latest = RunStore.Find(repoDir, null);
         return new SetupDescription

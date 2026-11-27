@@ -237,7 +237,7 @@ internal sealed record RunResults
                 EndColumn = s.EndColumn,
                 Operator = m.Operator,
                 Description = m.Symbol,
-                Original = Cap(sources.Span(s) ?? s.SpanText),
+                Original = Cap(BuildTimeSpan(sources, s)),
                 Replacement = m.Replacement is { } r ? Cap(r) : null,
                 Member = $"{m.DeclaringType}.{m.MethodName}",
                 Status = Status(verdict.Status),
@@ -280,11 +280,29 @@ internal sealed record RunResults
                 : "never scored: mutato reached no verdict"
             : v.Status == MutantStatus.Timeout || v.Inferred
                 ? $"timed out rather than failed a test ({v.InferredReason ?? "past its budget"}); a busy machine can cause that"
-                : firstTouchLeftWarm
-                    ? RunOutcome.FirstTouchLeftWarmReason
-                    : null;
+                : v.DeadlineEnded
+                    ? "killed when a deadline guard stopped a wait, not by a failing assertion; a busy machine can cause that"
+                    : firstTouchLeftWarm
+                        ? RunOutcome.FirstTouchLeftWarmReason
+                        : null;
 
     private static string Cap(string s) => s.Length <= MaxText ? s : s[..MaxText] + "…";
+
+    /// <summary>The mutant's source text as the build saw it. The file is read now, and a run can take long enough for
+    /// it to be edited meanwhile, so its text is used only while the span's first line is still the one the build
+    /// recorded; otherwise only the build's own record is used, which for a span over several lines is its first line.
+    /// </summary>
+    private static string BuildTimeSpan(SourceLines sources, SourceInfo s)
+    {
+        var lines = sources.Of(s.File);
+        var unchanged = lines is not null && s.StartLine >= 1 && s.StartLine <= lines.Length
+            && lines[s.StartLine - 1] == s.LineText.TrimEnd('\r');
+        return unchanged && sources.Span(s) is { } live
+            ? live
+            : s.StartLine == s.EndLine
+                ? s.SpanText
+                : s.LineText.Trim() + " …";
+    }
 
     internal static string Relative(string repoDir, string path)
     {
@@ -381,7 +399,13 @@ internal static class MutantHandles
     public static Dictionary<int, string> For(IReadOnlyList<Mutant> catalog, string repoDir,
         Func<Mutant, string>? targetOf = null)
     {
-        var keys = MutantKeys.Readable(catalog, repoDir);
+        // Keyed target by target: a file linked into two targets has a mutant in each with the same key, and keyed
+        // together they would take ordinals from each other, so a handle would depend on which targets the run had.
+        var keys = targetOf is null
+            ? MutantKeys.Readable(catalog, repoDir)
+            : catalog.GroupBy(targetOf, StringComparer.Ordinal)
+                .SelectMany(g => MutantKeys.Readable(g, repoDir))
+                .ToDictionary(kv => kv.Key, kv => kv.Value);
         var handles = keys.ToDictionary(kv => kv.Key, kv => Hash(kv.Value));
         if (targetOf is not null)
         {

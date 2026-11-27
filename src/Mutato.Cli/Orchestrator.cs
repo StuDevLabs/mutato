@@ -4176,6 +4176,9 @@ public static partial class Orchestrator
                     status = (r.Failed > 0 || r.Cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds, r.Cancelled ? "cooperative timeout" : null,
                         killedBy: r.Cancelled ? null : r.KilledBy, reason: VerdictReason.Warm(path, r, tmo),
+                        deadlineEnded: status == MutantStatus.Killed && (IsGuardKill(r)
+                            || r is { Cancelled: false, Failed: > 0 }
+                            && r.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) == true),
                         overrun: r.Cancelled ? TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun()) : 0);
                     TraceVerdict(status, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed,
                         requeued: mutantSpan is not null && r.Cancelled && !requeuedOnce.ContainsKey(m.Id));

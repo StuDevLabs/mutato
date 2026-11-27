@@ -90,9 +90,40 @@ public class SurvivorsQueryTests
         var one = Catalog(file)[0];
         var other = one.WithId(101);
 
-        var handles = MutantHandles.For([one, other], dir, m => m.Id > 100 ? "B.dll" : "A.dll");
+        Func<Mutant, string> targetOf = m => m.Id > 100 ? "B.dll" : "A.dll";
+
+        var handles = MutantHandles.For([one, other], dir, targetOf);
 
         await Assert.That(handles[1]).IsNotEqualTo(handles[101]);
+        // Keyed per target, neither takes an ordinal from the other, so the catalog's order doesn't move them.
+        var reordered = MutantHandles.For([other.WithId(1), one.WithId(101)], dir, m => m.Id > 100 ? "A.dll" : "B.dll");
+        await Assert.That(reordered[101]).IsEqualTo(handles[1]);
+        await Assert.That(reordered[1]).IsEqualTo(handles[101]);
+    }
+
+    [Test]
+    public async Task A_kill_a_deadline_guard_ended_is_untrusted()
+    {
+        var note = RunResults.TrustNoteOf(new Verdict(MutantStatus.Killed, 5, null, DeadlineEnded: true), false, false);
+
+        await Assert.That(note!).Contains("deadline guard");
+        await Assert.That(RunResults.TrustNoteOf(new Verdict(MutantStatus.Killed, 5, null), false, false)).IsNull();
+    }
+
+    [Test]
+    public async Task The_results_keep_the_text_the_build_saw_when_the_file_changed_during_the_run()
+    {
+        var file = Source(Calc);
+        var catalog = Catalog(file);
+        // Lines inserted above while the run went on: the recorded line now holds other code.
+        File.WriteAllText(file, "// one\n// two\n" + Calc);
+        var ledger = new VerdictLedger();
+        ledger.Record(catalog[0].Id, MutantStatus.Survived);
+
+        var results = RunResults.From(ledger.Snapshot(catalog), catalog, dir, new Dictionary<int, string[]>(),
+            new Dictionary<string, double>(), [], null, 0, ScoreBasis.Covered, aborted: false);
+
+        await Assert.That(results.Mutants.Single(m => m.Member == "Calc.Add").Original).IsEqualTo("a + b");
     }
 
     RunResults Results(params (MutantStatus Status, string? Inferred)[] verdicts)
@@ -244,6 +275,8 @@ public class SurvivorsQueryTests
         await Assert.That(setup.Source).IsEqualTo("config");
         await Assert.That(setup.Targets).IsEquivalentTo(["src/Lib.csproj"]);
         await Assert.That(setup.Suites.Single().Project).IsEqualTo("test/Lib.Tests.csproj");
+        // Neither project exists here: a run would refuse them, and the setup says so.
+        await Assert.That(setup.Problem!).Contains("src/Lib.csproj doesn't exist");
 
         File.WriteAllText(MutatoDir.ConfigPath(dir), "{ not json");
         await Assert.That(RunQueries.DescribeSetup(dir).ConfigProblem).IsNotNull();
@@ -256,6 +289,10 @@ public class SurvivorsQueryTests
     [Arguments("src/Calc.cs", "src/Calc.cs", true)]
     [Arguments("alc.cs", "src/Calc.cs", false)]
     [Arguments("*.cs", "src/Calc.fs", false)]
+    [Arguments("**/*.cs", "Calc.cs", true)]
+    [Arguments("**/*.cs", "src/Calc.cs", true)]
+    [Arguments("src/**/Calc.cs", "src/Calc.cs", true)]
+    [Arguments("src/**/Calc.cs", "lib/Calc.cs", false)]
     public async Task A_files_glob_means_what_it_means_to_the_files_flag(string glob, string path, bool matches)
     {
         await Assert.That(FileGlob.Matches(glob, path)).IsEqualTo(matches);
