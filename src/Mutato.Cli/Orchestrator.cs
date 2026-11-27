@@ -3742,8 +3742,16 @@ public static partial class Orchestrator
 
                 // Retire this worker and carry on in a fresh one, where no earlier mutant has run.
                 // False when there is no fresh one to carry on in, and the mutant stays unscored.
-                async Task<bool> MoveToFreshWorkerAsync(string why)
+                // runsMutant: false when the fresh one only checks a test with no mutant active (#643): the mutant's
+                // reading is taken from the worker it ran in, and none from that one.
+                async Task<bool> MoveToFreshWorkerAsync(string why, bool runsMutant = true)
                 {
+                    if (!runsMutant && !auditPass && ReferenceEquals(worker, sizedWorker) && sizeBefore is { } ran
+                        && worker.Usage() is { } held)
+                    {
+                        Memory.Observe(m.Id, ran, (held.Bytes, held.PeakBytes), classesOf(m));
+                    }
+
                     Retire(worker, why, gap);
                     worker = abort.IsCancellationRequested ? null : await ReplaceAsync(why, gap);
                     if (worker is null)
@@ -3755,7 +3763,16 @@ public static partial class Orchestrator
 
                     Interlocked.Increment(ref Respawns);
                     drift = new DriftDetector();
-                    SizeBefore();
+                    if (runsMutant)
+                    {
+                        SizeBefore();
+                    }
+                    else
+                    {
+                        sizedWorker = null;
+                        lastSized = worker;
+                    }
+
                     lastRunAt = Stopwatch.GetTimestamp();
                     return true;
                 }
@@ -3951,7 +3968,7 @@ public static partial class Orchestrator
                 {
                     if (!replayable.TryGetValue(recheckKiller, out var passesAlone))
                     {
-                        if (!await MoveToFreshWorkerAsync("kill-recheck-control"))
+                        if (!await MoveToFreshWorkerAsync("kill-recheck-control", runsMutant: false))
                         {
                             return;
                         }
