@@ -3721,6 +3721,25 @@ public static partial class Orchestrator
                     return once;
                 }
 
+                // The worker the mutant runs in, and what it held before (#643): read again when the mutant moves
+                // to a fresh worker, so the reading after it pairs with one from the same process.
+                Worker? sizedWorker = null;
+                (long Bytes, long PeakBytes)? sizeBefore = null;
+
+                void SizeBefore()
+                {
+                    sizedWorker = worker;
+                    // So the peak read after the mutant is the mutant's own, not the worker's over its life.
+                    worker.ResetPeak();
+                    sizeBefore = worker.Usage() is { } u ? (u.Bytes, u.PeakBytes) : null;
+                    if (!auditPass && sizeBefore is { } fresh && !ReferenceEquals(worker, lastSized))
+                    {
+                        Memory.ObserveFresh(fresh.Bytes);
+                    }
+
+                    lastSized = worker;
+                }
+
                 // Retire this worker and carry on in a fresh one, where no earlier mutant has run.
                 // False when there is no fresh one to carry on in, and the mutant stays unscored.
                 async Task<bool> MoveToFreshWorkerAsync(string why)
@@ -3736,22 +3755,12 @@ public static partial class Orchestrator
 
                     Interlocked.Increment(ref Respawns);
                     drift = new DriftDetector();
-                    // It ran this mutant already: its next reading is not a fresh lane's.
-                    lastSized = worker;
+                    SizeBefore();
                     lastRunAt = Stopwatch.GetTimestamp();
                     return true;
                 }
 
-                var sizedWorker = worker;
-                // So the peak read after the mutant is the mutant's own, not the worker's over its life (#643).
-                worker.ResetPeak();
-                var sizeBefore = worker.Usage() is { } u ? (u.Bytes, u.PeakBytes) : ((long Bytes, long PeakBytes)?)null;
-                if (!auditPass && sizeBefore is { } fresh && !ReferenceEquals(worker, lastSized))
-                {
-                    Memory.ObserveFresh(fresh.Bytes);
-                }
-
-                lastSized = worker;
+                SizeBefore();
                 var res = await RunGated();
 
                 // Carried-exception contamination: the run failed, and an exception it threw was
