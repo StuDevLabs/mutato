@@ -123,10 +123,22 @@ internal static class DetachedRun
         return new StartResult(null, runDir, $"{why} (see {RunStore.StatusPath(runDir)})");
     }
 
+    /// <summary>The refusal names the checkout the run is in: the lock is the clone's, but the run's folder, which
+    /// <c>status</c> and <c>cancel</c> read, is in the worktree that started it.</summary>
     private static StartResult Refused(RunLockInfo holder) =>
         new(null, null, $"a mutato run is already going in this clone: {holder.Id}"
-            + (holder.RunDir is { Length: > 1 } dir ? $" ({dir})" : "")
-            + ". Wait for it (mutato status --wait) or stop it (mutato cancel) first.", holder);
+            + (CheckoutOf(holder.RunDir) is { } checkout
+                ? $", started in {checkout}. From there, mutato status --wait follows it and mutato cancel stops it"
+                    + " (the MCP tools take it as their path)"
+                : ". Wait for it (mutato status --wait) or stop it (mutato cancel) first")
+            + ".", holder);
+
+    /// <summary>The repo directory of a run folder (<c>&lt;repo&gt;/.mutato/runs/&lt;id&gt;</c>).</summary>
+    private static string? CheckoutOf(string runDir) =>
+        runDir is { Length: > 1 } && Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(runDir)))
+            is { Length: > 0 } repo
+            ? repo
+            : null;
 
     public const string SuperviseCommand = "supervise";
 
@@ -148,16 +160,35 @@ internal static class DetachedRun
             return 1;
         }
 
-        var cancelRequested = false;
+        var cancels = 0;
         // A cancel signals the whole group, this process included: the run winds itself down, and this one waits for
-        // it, killing whatever is still running once the grace is up.
+        // it, killing whatever is still running once the grace is up. Only the first cancel arms the kill: a second
+        // one must not push it back. On Windows no signal reaches the group, so the supervisor watches for the request
+        // and kills the run at once.
         using var killAfterGrace = new CancellationTokenSource();
+
+        void Cancelled()
+        {
+            if (Interlocked.Exchange(ref cancels, 1) == 0)
+            {
+                killAfterGrace.CancelAfter(OperatingSystem.IsWindows() ? TimeSpan.Zero : CancelGrace);
+            }
+        }
+
         Console.CancelKeyPress += (_, e) =>
         {
             e.Cancel = true;
-            cancelRequested = true;
-            killAfterGrace.CancelAfter(CancelGrace);
+            Cancelled();
         };
+        using var watchForCancel = OperatingSystem.IsWindows()
+            ? new Timer(_ =>
+            {
+                if (RunStore.CancelRequested(runDir))
+                {
+                    Cancelled();
+                }
+            }, null, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(500))
+            : null;
 
         RunLock? held;
         RunLockInfo? holder;
@@ -233,15 +264,15 @@ internal static class DetachedRun
         psi.ArgumentList.Add("--plain");
         psi.ArgumentList.Add(RunDirOption);
         psi.ArgumentList.Add(runDir);
-        var (exitCode, killed, logFailed) = await RunLoggedAsync(psi, RunStore.LogPath(runDir), killAfterGrace.Token,
-            // An interrupt that reached this process while the run was still being started missed the run: pass it on.
-            interruptedAlready: () => cancelRequested);
+        // An interrupt sent before the run's process started misses it; the run reads the cancel request itself as it
+        // starts (RunReporter), so nothing is forwarded from here, and nothing is signalled twice.
+        var (exitCode, killed, logFailed) = await RunLoggedAsync(psi, RunStore.LogPath(runDir), killAfterGrace.Token);
         // Nothing the run started outlives it: the lock is only given up once its process group is empty.
         if (!OperatingSystem.IsWindows() && ReapGroup() is > 0 and var reaped)
         {
             AppendLog(runDir, $"mutato: stopped {reaped} process(es) the run left behind");
         }
-        Finish(runDir, exitCode, cancelRequested, killed, logFailed);
+        Finish(runDir, exitCode, Volatile.Read(ref cancels) == 1, killed, logFailed);
         return exitCode;
     }
 
@@ -308,7 +339,7 @@ internal static class DetachedRun
     /// <paramref name="kill"/> fires first, the process and everything it started are killed, and Killed says so.
     /// </summary>
     internal static async Task<(int ExitCode, bool Killed, bool LogFailed)> RunLoggedAsync(ProcessStartInfo psi,
-        string logPath, CancellationToken kill = default, Func<bool>? interruptedAlready = null)
+        string logPath, CancellationToken kill = default)
     {
         psi.RedirectStandardInput = true;
         psi.RedirectStandardOutput = true;
@@ -321,14 +352,21 @@ internal static class DetachedRun
         };
         var gate = new Lock();
         var logFailed = false;
+        var closed = false;
+        (int ExitCode, bool Killed) result;
         try
         {
-            var (exitCode, killed) = await RunAsync();
-            return (exitCode, killed, logFailed);
+            result = await RunAsync();
         }
         finally
         {
-            // A log that can't be flushed must not keep the supervisor from writing the run's outcome.
+            // Closed under the gate: an output callback still in flight after the run's process is disposed writes
+            // nothing once this is set. And a log that can't be flushed must not keep the supervisor from writing the
+            // run's outcome.
+            lock (gate)
+            {
+                closed = true;
+            }
             try
             {
                 await log.DisposeAsync();
@@ -338,6 +376,8 @@ internal static class DetachedRun
                 logFailed = true;
             }
         }
+        // Read after the close, which can be the first write to fail.
+        return (result.ExitCode, result.Killed, logFailed);
 
         async Task<(int, bool)> RunAsync()
         {
@@ -350,7 +390,7 @@ internal static class DetachedRun
                 lock (gate)
                 {
                     // A full disk must not stop the draining: a pipe nobody reads would stall the run.
-                    if (logFailed)
+                    if (logFailed || closed)
                     {
                         return;
                     }
@@ -383,10 +423,6 @@ internal static class DetachedRun
 
             using (p)
             {
-                if (interruptedAlready?.Invoke() == true && !OperatingSystem.IsWindows())
-                {
-                    _ = Posix.kill(p.Id, Posix.SIGINT);
-                }
                 var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 p.EnableRaisingEvents = true;
                 p.Exited += (_, _) => exited.TrySetResult();
@@ -402,6 +438,11 @@ internal static class DetachedRun
                 var killed = false;
                 await using (kill.Register(() =>
                 {
+                    // A run that ended as the grace ran out was not killed, and keeps the outcome it earned.
+                    if (p.HasExited)
+                    {
+                        return;
+                    }
                     killed = true;
                     Line(
                         $"mutato: the run didn't stop within {CancelGrace.TotalSeconds:F0}s of the cancel: killing it");
@@ -457,7 +498,9 @@ internal static class DetachedRun
             Phase = phase,
             ExitCode = exitCode,
             Outcome = (killedAfterGrace
-                ? $"cancelled: the run didn't stop within {CancelGrace.TotalSeconds:F0}s of the cancel and was killed; the partial results may be missing"
+                ? OperatingSystem.IsWindows()
+                    ? "cancelled: the run's processes were killed, so no partial report was written"
+                    : $"cancelled: the run didn't stop within {CancelGrace.TotalSeconds:F0}s of the cancel and was killed; the partial results may be missing"
                 : Outcome(last, exitCode, cancelRequested))
                 + (logFailed ? " (the log is incomplete: writing it failed)" : ""),
             FinishedAt = DateTimeOffset.Now,
@@ -509,8 +552,8 @@ internal static class DetachedRun
     /// which it reports its partial results and exits; its supervisor kills whatever is still running after
     /// <see cref="CancelGrace"/>. Waits up to <paramref name="wait"/> for the run to end, and returns the status as it
     /// then stands. With <paramref name="backstop"/>, a run still going after the wait (its supervisor gone deaf) is
-    /// killed outright. On Windows, where there is no group to interrupt, the run's process tree is killed at once and
-    /// no partial report is written.
+    /// killed outright. On Windows, where there is no group to interrupt, the supervisor kills the run's process tree
+    /// as soon as it sees the request, and no partial report is written.
     /// </summary>
     public static async Task<RunStatus> CancelAsync(string runDir, RunStatus status, TimeSpan wait, bool backstop,
         CancellationToken ct = default)
@@ -526,8 +569,9 @@ internal static class DetachedRun
         var deadline = DateTime.UtcNow + wait;
         // A run still starting: its supervisor reads the request before it starts the run, and if it published its pid
         // just before the request was written, the pid is signalled below like any other.
-        while (status.Pid is null && !RunPhase.IsFinal(status.Phase) && DateTime.UtcNow < deadline
-            && !ct.IsCancellationRequested)
+        // Not ended by the caller's token: the request is already written, and a supervisor that published its pid just
+        // before reading it would otherwise run on without the interrupt.
+        while (status.Pid is null && !RunPhase.IsFinal(status.Phase) && DateTime.UtcNow < deadline)
         {
             await Task.Delay(100, CancellationToken.None);
             status = RunStore.Live(RunStore.Read(runDir) ?? status);
@@ -541,28 +585,41 @@ internal static class DetachedRun
         {
             return RunStore.Live(status);
         }
-        wait = deadline - DateTime.UtcNow;
+        var remaining = deadline - DateTime.UtcNow;
 
-        if (OperatingSystem.IsWindows())
+        // On Windows the supervisor sees the request and kills the run itself, keeping the clone's lock until the run's
+        // processes have gone.
+        if (!OperatingSystem.IsWindows())
         {
-            KillTree(pid);
-            // The supervisor went with the rest, so nothing else will write this.
-            RunStore.Write(runDir, Ended(RunStore.Read(runDir) ?? status,
-                "cancelled: the run's processes were killed, so no partial report was written"));
-            return RunStore.Read(runDir) ?? status;
+            _ = Posix.kill(-pid, Posix.SIGINT);
         }
-
-        _ = Posix.kill(-pid, Posix.SIGINT);
-        var now = await WaitAsync(runDir, status, wait, ct);
+        var now = await WaitAsync(runDir, status, remaining, ct);
         // Only a wait that ran its course kills: a caller that stopped waiting leaves the rest to the supervisor.
         if (backstop && !ct.IsCancellationRequested && !RunPhase.IsFinal(now.Phase))
         {
-            _ = Posix.kill(-pid, Posix.SIGKILL);
+            // Checked again: the run may have ended since the last look, or its pid may now be another process's.
+            var fresh = RunStore.Read(runDir) ?? now;
+            if (RunPhase.IsFinal(fresh.Phase) || fresh.Pid != pid || !IsSupervisor(fresh))
+            {
+                return RunStore.Live(fresh);
+            }
+            if (OperatingSystem.IsWindows())
+            {
+                KillTree(pid);
+            }
+            else
+            {
+                _ = Posix.kill(-pid, Posix.SIGKILL);
+            }
             await Task.Delay(500, CancellationToken.None);
-            // As above: the supervisor was killed with the rest.
-            RunStore.Write(runDir, Ended(RunStore.Read(runDir) ?? now,
-                $"cancelled: the run didn't stop within {wait.TotalSeconds:F0}s of the interrupt and was killed; the partial results may be missing"));
-            now = RunStore.Read(runDir) ?? now;
+            // The supervisor was killed with the rest, so nothing else will write this; unless it got there first.
+            fresh = RunStore.Read(runDir) ?? fresh;
+            if (!RunPhase.IsFinal(fresh.Phase))
+            {
+                RunStore.Write(runDir, Ended(fresh,
+                    $"cancelled: the run didn't stop within {wait.TotalSeconds:F0}s of the cancel and was killed; the partial results may be missing"));
+            }
+            now = RunStore.Read(runDir) ?? fresh;
         }
         return RunStore.Live(now);
     }

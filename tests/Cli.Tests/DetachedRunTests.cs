@@ -365,6 +365,62 @@ public class DetachedRunTests
     }
 
     [Test]
+    public async Task A_refused_start_names_the_checkout_whose_run_holds_the_clone()
+    {
+        // The holder's run folder is in another worktree of the clone.
+        using var held = RunLock.TryAcquire(dir, "20261101-000000-0000",
+            Path.Combine("/elsewhere", "wt", ".mutato", "runs", "20261101-000000-0000"), out _);
+
+        var result = DetachedRun.Start(dir, ["run"], "all types");
+
+        await Assert.That(result.Id).IsNull();
+        await Assert.That(result.Refusal!).Contains("20261101-000000-0000");
+        await Assert.That(result.Refusal!).Contains("started in " + Path.Combine("/elsewhere", "wt"));
+    }
+
+    [Test]
+    public async Task A_log_that_cannot_be_written_keeps_the_runs_exit_code_and_says_so()
+    {
+        // /dev/full refuses every write with ENOSPC: a full disk, on demand.
+        if (!OperatingSystem.IsLinux() || !File.Exists("/dev/full"))
+        {
+            return;
+        }
+
+        var psi = new ProcessStartInfo("/bin/sh");
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("echo one; echo two >&2; exit 2");
+
+        var (code, killed, logFailed) = await DetachedRun.RunLoggedAsync(psi, "/dev/full");
+
+        await Assert.That(code).IsEqualTo(2);
+        await Assert.That(killed).IsFalse();
+        await Assert.That(logFailed).IsTrue();
+    }
+
+    [Test]
+    public async Task A_suites_name_shows_only_with_its_own_sweeps_counts()
+    {
+        var runDir = RunStore.Create(dir, "20261101-000000-0000");
+        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting));
+        using var reporter = RunReporter.Start(runDir);
+        reporter.Catalog(10);
+        reporter.SweepStarted(4, 0, new SweepEta(new Dictionary<int, double>(), 0, 0, 1));
+        reporter.WarmFinished();
+
+        // The next suite is named before its sweep starts: the counts still shown are the last suite's.
+        reporter.Suite("2/2 Other.Tests");
+        reporter.Enter(RunPhase.Baseline);
+        await Assert.That(RunStore.Read(runDir)!.Progress!.Suite).IsNull();
+
+        reporter.SweepStarted(6, 0, new SweepEta(new Dictionary<int, double>(), 0, 0, 1));
+        var progress = RunStore.Read(runDir)!.Progress!;
+        await Assert.That(progress.Suite).IsEqualTo("2/2 Other.Tests");
+        await Assert.That(progress.WarmDone).IsEqualTo(0);
+        await Assert.That(progress.WarmTotal).IsEqualTo(6);
+    }
+
+    [Test]
     public async Task The_reporter_keeps_the_status_current_through_the_runs_events()
     {
         var runDir = RunStore.Create(dir, "20261101-000000-0000");

@@ -27,7 +27,7 @@ internal sealed class RunReporter : IDisposable
     private readonly Stopwatch sweepClock = new();
     private SweepEta? eta;
     private int mutants, warmDone, warmTotal, coldDone, coldTotal;
-    private string? suite;
+    private string? suite, nextSuite;
 
     private RunReporter(string runDir, RunStatus status)
     {
@@ -55,12 +55,19 @@ internal sealed class RunReporter : IDisposable
 
     public void Catalog(int total) => Interlocked.Exchange(ref mutants, total);
 
-    public void Suite(string? name) => Volatile.Write(ref suite, name);
+    /// <summary>The suite whose sweep starts next. Shown only from <see cref="SweepStarted"/>, together with that
+    /// sweep's own counters: shown before it, it would label the last suite's counts with the next one's name.</summary>
+    public void Suite(string? name) => Volatile.Write(ref nextSuite, name);
+
+    /// <summary>Whether the run was asked to stop before it could hear the interrupt: a cancel writes its request before
+    /// signalling, so a run whose process started after the signal still sees it here.</summary>
+    public bool CancelRequested => RunStore.CancelRequested(runDir);
 
     public void SweepStarted(int warm, int cold, SweepEta sweepEta)
     {
         lock (gate)
         {
+            suite = Volatile.Read(ref nextSuite);
             eta = sweepEta;
             warmTotal = warm;
             coldTotal = cold;

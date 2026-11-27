@@ -80,6 +80,13 @@ public static partial class Orchestrator
         // Ctrl-C = graceful abort from here on: stop scheduling, finish in-flight work,
         // report the partial results (exit 130). A second Ctrl-C kills outright.
         using var abort = new AbortSignal();
+        // A detached run cancelled before this process could hear the interrupt (it started after the signal) reads the
+        // request here, and stops before building anything.
+        if (RunReporter.Current is { CancelRequested: true })
+        {
+            Console.Error.WriteLine("aborted (cancelled) — nothing was mutated or scored.");
+            return 130;
+        }
         RunReporter.Current?.Enter(RunPhase.Build);
 
         var sw = Stopwatch.StartNew();

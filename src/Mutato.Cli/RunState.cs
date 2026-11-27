@@ -269,18 +269,35 @@ internal static class RunStore
         {
             var id = NewId(now);
             var dir = Create(repoDir, id);
+            FileStream fs;
             try
             {
-                using var fs = new FileStream(StatusPath(dir), FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                JsonSerializer.Serialize(
-                    fs,
-                    initial(id) with { UpdatedAt = now },
-                    RunStateJsonContext.Default.RunStatus);
-                return (id, dir);
+                fs = new FileStream(StatusPath(dir), FileMode.CreateNew, FileAccess.Write, FileShare.None);
             }
             catch (IOException) when (File.Exists(StatusPath(dir)))
             {
                 // Another start holds this id.
+                continue;
+            }
+
+            // Ours from here: a failure to write it is a storage error, reported, not a collision to retry past.
+            try
+            {
+                using (fs)
+                {
+                    JsonSerializer.Serialize(fs, initial(id) with { UpdatedAt = now },
+                        RunStateJsonContext.Default.RunStatus);
+                }
+                return (id, dir);
+            }
+            catch
+            {
+                try
+                {
+                    Directory.Delete(dir, recursive: true);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                throw;
             }
         }
     }
