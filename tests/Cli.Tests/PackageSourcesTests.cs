@@ -51,9 +51,10 @@ public class PackageSourcesTests
     [Test]
     public async Task A_fallback_folder_package_is_marked_by_its_sha512()
     {
-        // Older and fallback-folder layouts carry no .nupkg.metadata, only <id>.<version>.nupkg.sha512; with no nuspec
-        // either, the id is the folder above the version.
+        // Older and fallback-folder layouts carry no .nupkg.metadata, only <id>.<version>.nupkg.sha512; with a nuspec
+        // that names no id, the id is the folder above the version.
         File("fallback/vendored.helpers/2.0.0/vendored.helpers.2.0.0.nupkg.sha512", "abc");
+        File("fallback/vendored.helpers/2.0.0/vendored.helpers.nuspec", "<package><metadata /></package>");
         var vendored = File("fallback/vendored.helpers/2.0.0/contentFiles/cs/any/Helpers.cs");
 
         await Assert.That(PackageSources.Find([vendored]))
@@ -69,6 +70,20 @@ public class PackageSourcesTests
         var outside = File("elsewhere/packages/contentFiles/cs/any/NotAPackage.cs");
 
         await Assert.That(PackageSources.Find([sibling, outside])).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_stray_marker_above_the_repo_takes_nothing_out()
+    {
+        // Only a version folder holding a nuspec beside the marker is a package: a marker left in some ancestor of the
+        // checkout must not drop the repo's own sources.
+        File("work/.nupkg.metadata", "{}");
+        File("work/stray.nupkg.sha512", "abc");
+        File("work/1.0.0/.nupkg.metadata", "{}");
+        var own = File("work/repo/src/Calc.cs");
+        var noNuspec = File("work/1.0.0/repo/src/Calc.cs");
+
+        await Assert.That(PackageSources.Find([own, noNuspec])).IsEmpty();
     }
 
     [Test]

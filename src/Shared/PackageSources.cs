@@ -16,7 +16,8 @@ internal sealed record PackageSource(string File, string PackageId);
 /// <para>The compiler only sees paths, never the <c>NuGetPackageId</c> metadata MSBuild had on the item, so a file is
 /// recognised by where it lives: inside an extracted package, whose folder NuGet marks with <c>.nupkg.metadata</c>
 /// (the global packages folder, wherever a NuGet.config or NUGET_PACKAGES puts it) or with
-/// <c>&lt;id&gt;.&lt;version&gt;.nupkg.sha512</c> (an older layout, and fallback folders). That holds for every
+/// <c>&lt;id&gt;.&lt;version&gt;.nupkg.sha512</c> (an older layout, and fallback folders), beside the package's
+/// nuspec in a folder named for its version. That holds for every
 /// package folder at once and needs nothing from the CLI. A file linked in from elsewhere in the repo, or from
 /// outside it, has no such marker above it and is mutated as before.</para>
 ///
@@ -67,12 +68,17 @@ internal static class PackageSources
             .ToList();
     }
 
+    /// <summary>An extracted package's version folder: NuGet's marker, beside the package's nuspec, in a folder named
+    /// for a version (<c>&lt;id&gt;/1.0.4.39/</c>). All three, so a stray marker in some ancestor of the repo can't
+    /// take the repo's own sources out of the run.</summary>
     static bool IsPackageFolder(string dir)
     {
         try
         {
-            return File.Exists(Path.Combine(dir, ".nupkg.metadata"))
-                   || Directory.EnumerateFiles(dir, "*.nupkg.sha512").Any();
+            return Path.GetFileName(dir) is [>= '0' and <= '9', ..]
+                   && (File.Exists(Path.Combine(dir, ".nupkg.metadata"))
+                       || Directory.EnumerateFiles(dir, "*.nupkg.sha512").Any())
+                   && Directory.EnumerateFiles(dir, "*.nuspec").Any();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -81,7 +87,7 @@ internal static class PackageSources
     }
 
     /// <summary>The id the package's nuspec declares (the global folder lowercases its directory names); the
-    /// directory above the version folder when no nuspec says.</summary>
+    /// directory above the version folder when the nuspec names none.</summary>
     static string IdOf(string packageDir)
     {
         try
