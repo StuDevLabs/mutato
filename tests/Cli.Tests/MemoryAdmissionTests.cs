@@ -518,7 +518,7 @@ public class MemoryAdmissionTests
         for (var i = 0; i < 40; i++)
         {
             var heavy = i % 4 == 0;
-            lanes.Observe(500 * Mb, heavy ? 3400 * Mb : 520 * Mb, 3600 * Mb,
+            lanes.Read(Id(), (500 * Mb, 3600 * Mb, i == 0), (heavy ? 3400 * Mb : 520 * Mb, 3600 * Mb),
                 heavy ? [Parser, ForLoop] : [Parser]);
         }
 
@@ -534,13 +534,17 @@ public class MemoryAdmissionTests
     public async Task No_class_is_named_on_too_few_runs_or_too_little_growth()
     {
         var few = new LaneMemory();
-        few.Observe(500 * Mb, 3400 * Mb, 3400 * Mb, [ForLoop]);
-        few.Observe(500 * Mb, 3400 * Mb, 3400 * Mb, [ForLoop]);
+        few.Read(Id(), (500 * Mb, 500 * Mb, true), (3400 * Mb, 3400 * Mb), [ForLoop]);
+        few.Read(Id(), (500 * Mb, 3400 * Mb, true), (3400 * Mb, 3400 * Mb), [ForLoop]);
 
         var small = new LaneMemory();
         for (var i = 0; i < 10; i++)
         {
-            small.Observe(400 * Mb, 700 * Mb, 700 * Mb, ["NodaTime.Test.TypeInitializationTest"]);
+            small.Read(
+                Id(),
+                (400 * Mb, 400 * Mb, true),
+                (700 * Mb, 700 * Mb),
+                ["NodaTime.Test.TypeInitializationTest"]);
         }
 
         await Assert.That(few.Heaviest()).IsNull();
@@ -549,7 +553,272 @@ public class MemoryAdmissionTests
         await Assert.That(small.Note()).IsNull();
     }
 
+    // ---- what the next run sizes a lane at (#643) ------------------------------------------------------------------
+
+    private const string Prefix = "Parlot.Tests.PrefixDispatchTests";
+
+    private static int lastId;
+
+    /// <summary>A mutant id no other reading has.</summary>
+    private static int Id() => Interlocked.Increment(ref lastId);
+
+    /// <summary>A lane's run of mutants: it starts fresh at <paramref name="freshMb"/> and each mutant grows it by the
+    /// next of <paramref name="growthsMb"/>, its peak rising with it.</summary>
+    private static void Lane(LaneMemory lanes, long freshMb, IEnumerable<long> growthsMb, string[] covering)
+    {
+        var held = freshMb * Mb;
+        var fresh = true;
+        foreach (var g in growthsMb)
+        {
+            lanes.Read(Id(), (held, held, fresh), (held + g * Mb, held + g * Mb), covering);
+            held += g * Mb;
+            fresh = false;
+        }
+    }
+
+    [Test]
+    public async Task One_mutant_that_grows_a_lane_far_does_not_size_every_lane()
+    {
+        // Parlot run 1: six lanes of ~0.6 GB that grow by tens of MB a mutant, and one mutant that took lane 1 from
+        // 2.2 GB to 8.8 GB (the lane was then replaced, over its share). Every lane at 8.8 GB left one warm lane.
+        var lanes = new LaneMemory();
+        for (var lane = 0; lane < 6; lane++)
+        {
+            Lane(lanes, 600, Enumerable.Repeat(40L, 40), [Prefix]);
+        }
+        lanes.Read(Id(), (2200 * Mb, 2200 * Mb, false), (8800 * Mb, 9100 * Mb), [Prefix]);
+
+        var record = MemoryRecord.Observe("setup", lanes, null, 2300 * Mb, 2700 * Mb, 20_001);
+        var next = Plan(22 * Gb, 2300 * Mb, own: 300 * Mb, remembered: record);
+
+        await Assert.That(lanes.LargestBytes).IsEqualTo(9100 * Mb);
+        await Assert.That(record.LaneBytes).IsEqualTo(640 * Mb);
+        // Sized from the coverage pass again, as run 1 was.
+        await Assert.That(next.LaneBytes).IsEqualTo(2300 * Mb);
+        await Assert.That(next.Lanes).IsEqualTo(6);
+    }
+
+    [Test]
+    public async Task What_a_lane_keeps_from_one_mutant_to_the_next_is_not_what_the_next_run_sizes_from()
+    {
+        // Parlot run 3: one lane ran every mutant and kept a little of each, to 9.4 GB. The lane ceiling replaces a
+        // lane that keeps too much, so that is not what a lane grows to beside others: what one mutant adds is.
+        var lanes = new LaneMemory();
+        Lane(lanes, 600, Enumerable.Repeat(4L, 2200), [Prefix]);
+
+        var record = MemoryRecord.Observe("setup", lanes, null, 2300 * Mb, 2700 * Mb, 20_001);
+
+        await Assert.That(lanes.LargestBytes).IsEqualTo((600 + 4 * 2200) * Mb);
+        await Assert.That(record.LaneBytes).IsEqualTo(604 * Mb);
+        await Assert.That(Plan(22 * Gb, 2300 * Mb, own: 300 * Mb, remembered: record).Lanes).IsEqualTo(6);
+    }
+
+    [Test]
+    public async Task A_class_whose_mutants_each_grow_a_lane_still_cuts_the_lanes()
+    {
+        // Fluid: each mutant ForLoopUsageTests covers compiles with Roslyn, and grows a fresh lane by 3.4 GB.
+        var lanes = new LaneMemory();
+        for (var lane = 0; lane < 8; lane++)
+        {
+            Lane(lanes, 500, [3400, 20, 20], [Parser, ForLoop]);
+        }
+
+        var record = MemoryRecord.Observe("setup", lanes, null, 3500 * Mb, 3500 * Mb, 20_001);
+        var next = Plan(14 * Gb, 3500 * Mb, remembered: record);
+
+        await Assert.That(record.LaneBytes).IsEqualTo(3900 * Mb);
+        await Assert.That(record.Heaviest).IsEqualTo(ForLoop);
+        await Assert.That(next.Lanes).IsEqualTo(1);
+        await Assert.That(next.Note()).Contains($"--exclude-test-class {ForLoop}");
+    }
+
+    [Test]
+    public async Task A_peak_counts_against_the_mutant_it_rose_in_only()
+    {
+        // NodaTime: a lane peaked at 5.5 GB inside a mutant and fell back to 0.9 GB after it. The peak is the
+        // mutant's growth; the mutants after it, in the same worker, read the same lifetime peak but didn't raise it.
+        var lanes = new LaneMemory();
+        for (var i = 0; i < 3; i++)
+        {
+            lanes.Read(Id(), (700 * Mb, 800 * Mb, true), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
+            for (var j = 0; j < 20; j++)
+            {
+                lanes.Read(
+                    Id(),
+                    (900 * Mb, 5500 * Mb, false),
+                    (900 * Mb, 5500 * Mb),
+                    ["NodaTime.Test.LocalDateTest"]);
+            }
+        }
+
+        var record = MemoryRecord.Observe("setup", lanes, null, 1100 * Mb, 1600 * Mb, 20_001);
+
+        await Assert.That(record.LaneBytes).IsEqualTo(700 * Mb + 4800 * Mb);
+
+        var once = new LaneMemory();
+        once.Read(Id(), (700 * Mb, 800 * Mb, true), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
+        for (var j = 0; j < 20; j++)
+        {
+            once.Read(Id(), (900 * Mb, 5500 * Mb, false), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
+        }
+
+        await Assert.That(MemoryRecord.Observe("setup", once, null, 1100 * Mb, 1600 * Mb, 20_001).LaneBytes)
+            .IsEqualTo(700 * Mb);
+    }
+
+    [Test]
+    public async Task Spikes_count_for_each_mutant_where_the_peak_is_reset_before_it()
+    {
+        // On Linux the lanes reset a worker's high-water mark before each mutant, so three mutants that each spike to
+        // 5.5 GB in one worker and fall back read as three spikes, not one.
+        var lanes = new LaneMemory();
+        lanes.Read(Id(), (700 * Mb, 700 * Mb, true), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
+        for (var i = 0; i < 2; i++)
+        {
+            lanes.Read(Id(), (900 * Mb, 900 * Mb, false), (900 * Mb, 5500 * Mb), ["NodaTime.Test.LocalDateTest"]);
+        }
+
+        await Assert.That(lanes.ReachBytes).IsEqualTo(700 * Mb + 4600 * Mb);
+    }
+
+    [Test]
+    public async Task A_fresh_lane_counts_though_its_first_mutant_moved_to_another_worker()
+    {
+        // A worker's first mutant was rechecked in a fresh worker: it has no reading of its own, but the worker's size
+        // before it is still a fresh lane's.
+        var lanes = new LaneMemory();
+        lanes.ObserveFresh(600 * Mb);
+        for (var i = 0; i < 3; i++)
+        {
+            lanes.Observe(Id(), (900 * Mb, 900 * Mb), (1000 * Mb, 1000 * Mb), [Prefix]);
+        }
+
+        await Assert.That(lanes.ReachBytes).IsEqualTo(700 * Mb);
+    }
+
+    [Test]
+    public async Task A_mutant_read_in_two_workers_counts_once_for_its_classes_at_its_larger_growth()
+    {
+        // A warm-first recheck: the mutant grew its first worker by 1 GB, and its fresh replacement by 40 MB.
+        var lanes = new LaneMemory();
+        var once = Id();
+        for (var i = 0; i < 3; i++)
+        {
+            lanes.Read(once, (200 * Mb, 200 * Mb, true), (1200 * Mb, 1200 * Mb), [ForLoop]);
+        }
+
+        // Read three times, it is still one mutant: not enough to name a class or size a lane.
+        await Assert.That(lanes.Heaviest()).IsNull();
+        await Assert.That(lanes.ReachBytes).IsEqualTo(0);
+
+        for (var i = 0; i < 2; i++)
+        {
+            var m = Id();
+            lanes.Read(m, (200 * Mb, 200 * Mb, false), (1200 * Mb, 1200 * Mb), [ForLoop]);
+            lanes.Read(m, (200 * Mb, 200 * Mb, true), (240 * Mb, 240 * Mb), [ForLoop]);
+        }
+
+        await Assert.That(lanes.Heaviest()).IsEqualTo(((string, long)?)(ForLoop, 1000 * Mb));
+        await Assert.That(lanes.ReachBytes).IsEqualTo(200 * Mb + 1000 * Mb);
+    }
+
+    [Test]
+    public async Task A_mutant_run_again_counts_once()
+    {
+        // A mutant requeued after a cooperative timeout is read again: two mutants are not three.
+        var lanes = new LaneMemory();
+        var (a, b) = (Id(), Id());
+        foreach (var m in new[] { a, b, a })
+        {
+            lanes.Read(m, (500 * Mb, 500 * Mb, true), (3900 * Mb, 3900 * Mb), [ForLoop]);
+        }
+
+        await Assert.That(lanes.ReachBytes).IsEqualTo(0);
+
+        lanes.Read(Id(), (500 * Mb, 500 * Mb, false), (600 * Mb, 600 * Mb), [ForLoop]);
+
+        await Assert.That(lanes.ReachBytes).IsEqualTo(600 * Mb);
+    }
+
+    [Test]
+    public async Task A_worker_s_peak_can_be_reset_on_linux()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using var process = System.Diagnostics.Process.Start(
+            new System.Diagnostics.ProcessStartInfo("sleep", "30") { UseShellExecute = false })!;
+        try
+        {
+            var worker = new Worker(process, Task.FromResult(""), prg: false, testCount: 0);
+
+            await Assert.That(worker.ResetPeak()).IsTrue();
+        }
+        finally
+        {
+            process.Kill();
+        }
+    }
+
+    [Test]
+    public async Task Too_few_readings_keep_the_last_run_s_size()
+    {
+        var lanes = new LaneMemory();
+        Lane(lanes, 500, [3400, 20], [ForLoop]);
+
+        var record = MemoryRecord.Observe("setup", lanes, Remembered(3900, 3500), 3500 * Mb, 0, 20_001);
+
+        await Assert.That(lanes.ReachBytes).IsEqualTo(0);
+        await Assert.That(record.LaneBytes).IsEqualTo(3900 * Mb);
+    }
+
+    [Test]
+    public async Task The_note_names_a_class_only_where_last_run_s_lanes_set_the_size()
+    {
+        // Parlot: the coverage pass cuts the lanes to 6; last run's lanes, at 1 GB, had nothing to do with it.
+        var note = Plan(22 * Gb, 2300 * Mb, own: 300 * Mb, remembered: Remembered(1000, 2700, Prefix)).Note()!;
+
+        await Assert.That(note).Contains("a test process grows to 2.2 GB running the suite; 6 warm lanes, not 8");
+        await Assert.That(note).DoesNotContain(Prefix);
+        await Assert.That(note).DoesNotContain("--exclude-test-class");
+    }
+
     // ---- kept in history -------------------------------------------------------------------------------------------
+
+    [Test]
+    public async Task A_record_written_before_lanes_were_sized_from_one_mutant_s_growth_is_not_read_for_lanes()
+    {
+        // The sweep's Parlot history (#643): the worst lane a run saw, kept and all, read as every lane's size.
+        var path = Path.GetTempFileName();
+        try
+        {
+            var file = new Mutato.Cli.HistoryProto.HistoryFile { Version = 1, Runs = 3 };
+            file.Memory.Add(new Mutato.Cli.HistoryProto.Memory
+            {
+                Setup = "setup",
+                Heaviest = "Parlot.Tests.RewriteTests",
+                LaneBytes = (ulong)(9400 * Mb),
+                ColdBytes = (ulong)(2700 * Mb),
+                SeenDay = 20_000,
+            });
+            await using (var s = File.Create(path))
+            {
+                Google.Protobuf.MessageExtensions.WriteTo(file, s);
+            }
+
+            var back = RunHistory.Load(path, TextWriter.Null).Memory.Single();
+
+            await Assert.That(back.LaneBytes).IsEqualTo(0);
+            await Assert.That(back.ColdBytes).IsEqualTo(2700 * Mb);
+            await Assert.That(Plan(22 * Gb, 2300 * Mb, own: 300 * Mb, remembered: back).Lanes).IsEqualTo(6);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 
     [Test]
     public async Task History_keeps_one_memory_record_per_setup_the_latest_run_s()
@@ -598,9 +867,9 @@ public class MemoryAdmissionTests
         long passMb, long coldMeasuredMb, long expectedLaneMb, long expectedColdMb)
     {
         var lanes = new LaneMemory();
-        if (laneMb > 0)
+        for (var i = 0; laneMb > 0 && i < LaneMemory.NameAfter; i++)
         {
-            lanes.Observe(500 * Mb, laneMb * Mb, laneMb * Mb, [ForLoop]);
+            lanes.Read(Id(), (500 * Mb, 500 * Mb, true), (laneMb * Mb, laneMb * Mb), [ForLoop]);
         }
 
         var record = MemoryRecord.Observe("setup", lanes, Remembered(4000, 6000), passMb * Mb, coldMeasuredMb * Mb,
@@ -621,4 +890,20 @@ public class MemoryAdmissionTests
     }
 
     private static HistorySource Source() => new("abc", "engine", "xunit", 1, 10, "setup");
+}
+
+internal static class LaneMemoryReadings
+{
+    /// <summary>A lane's reading around one mutant, as the sweep takes it: the fresh size first when the mutant is the
+    /// worker's first.</summary>
+    public static void Read(this LaneMemory lanes, int mutant, (long Bytes, long PeakBytes, bool Fresh) before,
+        (long Bytes, long PeakBytes) after, string[] covering)
+    {
+        if (before.Fresh)
+        {
+            lanes.ObserveFresh(before.Bytes);
+        }
+
+        lanes.Observe(mutant, (before.Bytes, before.PeakBytes), after, covering);
+    }
 }

@@ -3509,19 +3509,12 @@ public static partial class Orchestrator
             get;
         } = new();
 
-        /// <param name="before">What the same worker held before the mutant; null when the mutant ended in another.
-        /// </param>
         /// <returns>What the worker holds now; null once it has exited.</returns>
-        private long? MeasureLane(Worker worker, int lane, long? before = null, Mutant? m = null)
+        private long? MeasureLane(Worker worker, int lane)
         {
             if (worker.Usage() is not { } usage)
             {
                 return null;
-            }
-
-            if (!auditPass && before is { } held && m is not null)
-            {
-                Memory.Observe(held, usage.Bytes, usage.PeakBytes, classesOf(m));
             }
 
             if (!measureLanes)
@@ -3629,6 +3622,8 @@ public static partial class Orchestrator
             // history, so every respawn — crash or recycle — starts a fresh one rather than
             // carrying a dead worker's observations into a live one.
             var drift = new DriftDetector();
+            // The worker last read before a mutant: one not yet read is fresh, and says what a fresh lane holds (#643).
+            Worker? lastSized = null;
 
             while (!abort.IsCancellationRequested && lane <= allowedLanes && queue.TryDequeue(out var m))
             {
@@ -3660,6 +3655,21 @@ public static partial class Orchestrator
                 }
                 var t = Stopwatch.StartNew();
                 var tests = budget.PerTestBudgets(covTests[m.Id], tmo);
+
+                // The worker the mutant runs in, what it held before, and what right after its last run there
+                // (#643): before any clean replay in it, and read again when the mutant moves to a fresh worker, so
+                // the pair comes from one process and from the mutant's runs alone.
+                Worker? sizedWorker = null;
+                (long Bytes, long PeakBytes)? sizeBefore = null;
+                (long Bytes, long PeakBytes)? sizeAfter = null;
+
+                void ObserveMutant()
+                {
+                    if (!auditPass && sizeBefore is { } ran && sizeAfter is { } after)
+                    {
+                        Memory.Observe(m.Id, ran, after, classesOf(m));
+                    }
+                }
 
                 async Task<RunResult?> RunOnce()
                 {
@@ -3715,13 +3725,42 @@ public static partial class Orchestrator
                         once = await RunOnce();
                     }
 
+                    sizeAfter = ReferenceEquals(worker, sizedWorker) && worker!.Usage() is { } u
+                        ? (u.Bytes, u.PeakBytes)
+                        : null;
                     return once;
+                }
+
+                void SizeBefore()
+                {
+                    sizedWorker = worker;
+                    sizeAfter = null;
+                    // So the peak read after the mutant is the mutant's own, not the worker's over its life.
+                    worker.ResetPeak();
+                    sizeBefore = worker.Usage() is { } u ? (u.Bytes, u.PeakBytes) : null;
+                    if (!auditPass && sizeBefore is { } fresh && !ReferenceEquals(worker, lastSized))
+                    {
+                        Memory.ObserveFresh(fresh.Bytes);
+                    }
+
+                    lastSized = worker;
                 }
 
                 // Retire this worker and carry on in a fresh one, where no earlier mutant has run.
                 // False when there is no fresh one to carry on in, and the mutant stays unscored.
-                async Task<bool> MoveToFreshWorkerAsync(string why)
+                // The mutant's reading in the worker it ran in is kept before that one goes (#643); the fresh one is
+                // read again if it reruns the mutant, and not at all (runsMutant: false) if it only checks a test
+                // with no mutant active.
+                async Task<bool> MoveToFreshWorkerAsync(string why, bool runsMutant = true)
                 {
+                    if (ReferenceEquals(worker, sizedWorker))
+                    {
+                        ObserveMutant();
+                    }
+
+                    sizedWorker = null;
+                    sizeBefore = sizeAfter = null;
+
                     Retire(worker, why, gap);
                     worker = abort.IsCancellationRequested ? null : await ReplaceAsync(why, gap);
                     if (worker is null)
@@ -3733,12 +3772,20 @@ public static partial class Orchestrator
 
                     Interlocked.Increment(ref Respawns);
                     drift = new DriftDetector();
+                    if (runsMutant)
+                    {
+                        SizeBefore();
+                    }
+                    else
+                    {
+                        lastSized = worker;
+                    }
+
                     lastRunAt = Stopwatch.GetTimestamp();
                     return true;
                 }
 
-                var sizedWorker = worker;
-                var sizeBefore = worker.Usage()?.Bytes;
+                SizeBefore();
                 var res = await RunGated();
 
                 // Carried-exception contamination: the run failed, and an exception it threw was
@@ -3929,7 +3976,7 @@ public static partial class Orchestrator
                 {
                     if (!replayable.TryGetValue(recheckKiller, out var passesAlone))
                     {
-                        if (!await MoveToFreshWorkerAsync("kill-recheck-control"))
+                        if (!await MoveToFreshWorkerAsync("kill-recheck-control", runsMutant: false))
                         {
                             return;
                         }
@@ -4179,7 +4226,12 @@ public static partial class Orchestrator
                     ui.WarmFinished(lane, m, status, r.Cancelled && !killRecheckToCold, hardKill: false);
                 }
 
-                var held = MeasureLane(worker, lane, ReferenceEquals(worker, sizedWorker) ? sizeBefore : null, m);
+                if (ReferenceEquals(worker, sizedWorker))
+                {
+                    ObserveMutant();
+                }
+
+                var held = MeasureLane(worker, lane);
 
                 // The drift watch (#297, retuned to a trend by #333). Budgets never move, so this
                 // is what NOTICES: a worker whose reruns are quietly GROWING away from the
