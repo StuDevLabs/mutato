@@ -124,8 +124,9 @@ public class MutantRecheckTests
     }
 
     [Test]
-    public async Task A_recheck_keeps_the_runs_setup_but_not_its_scope()
+    public async Task A_recheck_keeps_the_runs_setup_and_scope_but_narrows_its_files()
     {
+        // --since and --filter stay, so the recheck scores only what the run did in those files; --files is replaced.
         await Assert.That(MutantQueries.WithoutScope(
                 [
                     "run",
@@ -141,7 +142,7 @@ public class MutantRecheckTests
                     "-w",
                     "4"
                 ]))
-            .IsEquivalentTo(["run", "--project", "A.csproj", "-w", "4"]);
+            .IsEquivalentTo(["run", "--project", "A.csproj", "--since", "main", "--filter", "Shop", "-w", "4"]);
     }
 
     [Test]

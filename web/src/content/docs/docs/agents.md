@@ -119,7 +119,8 @@ unmutated durations.
 
 After writing tests, `recheck` the handles you aimed at rather than starting a
 fresh run. It is a detached run over just the files those mutants are in, with
-the setup of the run they came from, and the run history reuses everything
+the setup and scope of the run they came from (a `--since` run's recheck
+stays within that change), and the run history reuses everything
 nothing changed for, so it is quick. Once it ends, its status gives each
 handle's verdict before and now:
 

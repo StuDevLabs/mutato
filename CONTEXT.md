@@ -268,7 +268,7 @@ _Avoid_: mutant id (that is the catalog id, per build)
 
 **Handle recheck**:
 A detached run started for a list of mutant handles (`mutato recheck`, the `recheck` tool; #641): it mutates only the
-files those mutants are in, with the setup of the run they came from, and its status gives each handle's verdict
+files those mutants are in, within the setup and scope of the run they came from, and its status gives each handle's verdict
 before and now ("gone" when its own code changed). What an agent runs after writing tests, instead of a fresh run; the
 run history makes it quick.
 _Avoid_: recheck on its own (that is the second unmutated pass, `--recheck`), rerun

@@ -139,7 +139,7 @@ internal sealed partial class MutantQueriesJsonContext : JsonSerializerContext;
 
 /// <summary>
 /// Reading one mutant in full, and rechecking mutants by handle (#641), for both the CLI and the MCP server. A recheck
-/// is a detached run scoped to the files the mutants are in, with the setup of the run they came from; the run
+/// is a detached run narrowed to the files the mutants are in, within the setup and scope of the run they came from; the run
 /// history keeps it quick (what nothing changed for is reused), and its status reports on each handle it was for.
 /// </summary>
 internal static class MutantQueries
@@ -300,12 +300,15 @@ internal static class MutantQueries
         }, null);
     }
 
-    /// <summary>A run's mutate flags without the ones that scope it (each with its value).</summary>
+    /// <summary>A run's mutate flags without its file scope (each <c>--files</c> with its value), which a recheck
+    /// replaces with the files its mutants are in. The rest of the scope stays: every handle came from inside it, and
+    /// a recheck that dropped <c>--since</c> would score every mutant in those files, most of them outside the change
+    /// it was asked about (as the agent trial on Stateless showed: 240 mutants instead of 66).</summary>
     internal static IEnumerable<string> WithoutScope(IReadOnlyList<string> args)
     {
         for (var i = 0; i < args.Count; i++)
         {
-            if (args[i] is "--since" or "--files" or "--filter")
+            if (args[i] is "--files")
             {
                 i++; // and its value
                 continue;
