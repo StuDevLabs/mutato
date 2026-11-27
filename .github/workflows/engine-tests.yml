@@ -61,12 +61,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CURRENT_RUN: ${{ github.run_id }}
         run: |
+          # The baseline is the most recently *finished* nightly, not the first
+          # listed: the list is in creation order, and a re-run keeps its old
+          # slot, so a re-run that failed could hide behind a newer green run.
           # $ENV in the single-quoted --jq filter is jq's, not the shell's.
           # shellcheck disable=SC2016
           read -r conclusion base <<< "$(gh run list --repo "$GITHUB_REPOSITORY" \
             --workflow engine-tests.yml --event schedule --branch main --status completed --limit 30 \
-            --json databaseId,headSha,conclusion \
-            --jq '[.[] | select(.databaseId != ($ENV.CURRENT_RUN | tonumber) and (.conclusion == "success" or .conclusion == "failure"))][0] // {} | "\(.conclusion // "none") \(.headSha // "")"')"
+            --json databaseId,headSha,conclusion,updatedAt \
+            --jq '[.[] | select(.databaseId != ($ENV.CURRENT_RUN | tonumber) and (.conclusion == "success" or .conclusion == "failure"))] | sort_by(.updatedAt) | last // {} | "\(.conclusion // "none") \(.headSha // "")"')"
           run=true
           if [ "$conclusion" = "none" ]; then
             reason="no previous nightly"
