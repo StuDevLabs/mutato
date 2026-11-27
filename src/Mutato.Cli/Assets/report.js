@@ -28,7 +28,8 @@
     // coveredBy holds the first 20; m.tests counts them all.
     const names = m.coveredBy.map(testName), total = Math.max(m.tests || 0, names.length);
     const title = names.join("\n") + (total > names.length ? `\n… ${total - names.length} more` : "");
-    return `<span class="cov" title="${esc(title)}">covered by ${names.slice(0, 3).map(esc).join(", ")}${total > 3 ? ` +${total - 3} more` : ""}</span>`;
+    // Only the names give way to a narrow row: the count of the rest stays in view.
+    return `<span class="cov split" title="${esc(title)}"><span class="tnames">covered by ${names.slice(0, 3).map(esc).join(", ")}</span>${total > 3 ? `<span class="tmore">+${total - 3} more</span>` : ""}</span>`;
   };
   const ftBadge = m => m.firstTouch ? ` <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>` : "";
 
