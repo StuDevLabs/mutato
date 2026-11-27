@@ -167,6 +167,13 @@ internal sealed class McpServer
             return;
         }
 
+        // A request without an id is a notification: it is never answered (JSON-RPC 2.0), and only the protocol's own
+        // notifications mean anything here. A tool call sent as one does nothing, rather than run with no one to tell.
+        if (request.Id is null && !request.Method!.StartsWith("notifications/", StringComparison.Ordinal))
+        {
+            return;
+        }
+
         switch (request.Method!)
         {
             case "initialize":
@@ -405,6 +412,11 @@ internal sealed class ToolArgs
     {
         if (arguments is not { } a || a.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
         {
+            // No arguments at all still owes the required ones.
+            if (tool.InputSchema.Required is [var first, ..])
+            {
+                throw new ToolArgumentException($"'{first}' is required");
+            }
             return new ToolArgs(JsonDocument.Parse("{}").RootElement);
         }
         if (a.ValueKind != JsonValueKind.Object)
@@ -496,7 +508,8 @@ internal sealed class McpTools(string defaultDir)
         Name = "start_run",
         Description = "Start a mutation run in the background and return its id at once (a run takes minutes or "
             + "longer). With no scope it mutates only the working tree's changes against the default branch; since, "
-            + "files and filter narrow or move it, and scope \"all\" mutates the whole repo. Refused, naming the run, "
+            + "files and filter narrow or move it, and scope \"all\" drops that default (a scope set in the repo's "
+            + ".mutato/config.json still applies, as it does to every run). Refused, naming the run, "
             + "while another run is going in this clone. Never edits code.",
         InputSchema = new InputSchema
         {
@@ -506,7 +519,9 @@ internal sealed class McpTools(string defaultDir)
                 ["since"] = Str("mutate only code changed since this git ref (merge-base, working tree included)"),
                 ["files"] = StrArray("mutate only source files matching these globs (Parser*.cs, **/Retry/*.cs)"),
                 ["filter"] = Str("mutate only types whose full name starts with this prefix"),
-                ["scope"] = Str("\"all\": the whole repo, instead of the default scope", ["all"]),
+                ["scope"] = Str(
+                    "\"all\": no default narrowing to the branch's changes (a scope the repo's own config sets still applies)",
+                    ["all"]),
                 ["project"] = StrArray("the projects to mutate (default: the config's, or discovered)"),
                 ["testsProject"] = StrArray("the test projects to run (default: the config's, or discovered)"),
             },

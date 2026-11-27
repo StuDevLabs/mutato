@@ -151,6 +151,18 @@ public class McpServerTests
     }
 
     [Test]
+    public async Task A_request_without_an_id_is_never_answered()
+    {
+        var (_, raw) = await Exchange(
+            """{"jsonrpc":"2.0","method":"ping"}""",
+            """{"jsonrpc":"2.0","method":"tools/call","params":{"name":"describe_setup","arguments":{}}}""",
+            """{"jsonrpc":"2.0","method":"tools/call","params":{"name":"run_status","arguments":{"waitSeconds":99}}}""",
+            """{"jsonrpc":"2.0","method":"no/such/method"}""");
+
+        await Assert.That(raw).IsEmpty();
+    }
+
+    [Test]
     public async Task Describe_setup_reads_the_repo_without_building()
     {
         Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
