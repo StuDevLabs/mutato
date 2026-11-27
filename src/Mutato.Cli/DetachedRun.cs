@@ -211,6 +211,20 @@ internal static class DetachedRun
             PidStartedAt = new DateTimeOffset(self.StartTime),
         });
 
+        // Again now that the pid is out: a cancel that read the status just before it saw no process to signal, and
+        // relies on this.
+        if (RunStore.CancelRequested(runDir))
+        {
+            RunStore.Write(runDir, (RunStore.Read(runDir) ?? run) with
+            {
+                Phase = RunPhase.Cancelled,
+                CancelRequested = true,
+                FinishedAt = DateTimeOffset.Now,
+                Outcome = "cancelled before the run started",
+            });
+            return ExitCodes.Aborted;
+        }
+
         var psi = SelfPsi(run.Directory);
         foreach (var a in run.Args)
         {
@@ -219,13 +233,15 @@ internal static class DetachedRun
         psi.ArgumentList.Add("--plain");
         psi.ArgumentList.Add(RunDirOption);
         psi.ArgumentList.Add(runDir);
-        var (exitCode, killed) = await RunLoggedAsync(psi, RunStore.LogPath(runDir), killAfterGrace.Token);
+        var (exitCode, killed, logFailed) = await RunLoggedAsync(psi, RunStore.LogPath(runDir), killAfterGrace.Token,
+            // An interrupt that reached this process while the run was still being started missed the run: pass it on.
+            interruptedAlready: () => cancelRequested);
         // Nothing the run started outlives it: the lock is only given up once its process group is empty.
         if (!OperatingSystem.IsWindows() && ReapGroup() is > 0 and var reaped)
         {
             AppendLog(runDir, $"mutato: stopped {reaped} process(es) the run left behind");
         }
-        Finish(runDir, exitCode, cancelRequested, killed);
+        Finish(runDir, exitCode, cancelRequested, killed, logFailed);
         return exitCode;
     }
 
@@ -291,111 +307,136 @@ internal static class DetachedRun
     /// <paramref name="logPath"/>; its exit code, or <see cref="ExitCodes.NoResult"/> when it couldn't start. When
     /// <paramref name="kill"/> fires first, the process and everything it started are killed, and Killed says so.
     /// </summary>
-    internal static async Task<(int ExitCode, bool Killed)> RunLoggedAsync(ProcessStartInfo psi, string logPath,
-        CancellationToken kill = default)
+    internal static async Task<(int ExitCode, bool Killed, bool LogFailed)> RunLoggedAsync(ProcessStartInfo psi,
+        string logPath, CancellationToken kill = default, Func<bool>? interruptedAlready = null)
     {
         psi.RedirectStandardInput = true;
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
         psi.UseShellExecute = false;
-        await using var log = new StreamWriter(
+        var log = new StreamWriter(
             new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
         {
             AutoFlush = true,
         };
         var gate = new Lock();
-
         var logFailed = false;
-
-        void Line(string? line)
+        try
         {
-            if (line is null)
+            var (exitCode, killed) = await RunAsync();
+            return (exitCode, killed, logFailed);
+        }
+        finally
+        {
+            // A log that can't be flushed must not keep the supervisor from writing the run's outcome.
+            try
             {
-                return;
+                await log.DisposeAsync();
             }
-            lock (gate)
+            catch (IOException)
             {
-                // A full disk must not stop the draining: a pipe nobody reads would stall the run.
-                if (logFailed)
+                logFailed = true;
+            }
+        }
+
+        async Task<(int, bool)> RunAsync()
+        {
+            void Line(string? line)
+            {
+                if (line is null)
                 {
                     return;
                 }
-                try
+                lock (gate)
                 {
-                    log.WriteLine(line);
-                }
-                catch (IOException)
-                {
-                    logFailed = true;
+                    // A full disk must not stop the draining: a pipe nobody reads would stall the run.
+                    if (logFailed)
+                    {
+                        return;
+                    }
+                    try
+                    {
+                        log.WriteLine(line);
+                    }
+                    catch (IOException)
+                    {
+                        logFailed = true;
+                    }
                 }
             }
-        }
 
-        Process? p;
-        try
-        {
-            p = Process.Start(psi);
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            Line($"mutato: could not start the run: {e.Message}");
-            return (ExitCodes.NoResult, false);
-        }
-        if (p is null)
-        {
-            Line("mutato: could not start the run");
-            return (ExitCodes.NoResult, false);
-        }
-
-        using (p)
-        {
-            var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            p.EnableRaisingEvents = true;
-            p.Exited += (_, _) => exited.TrySetResult();
-            if (p.HasExited)
-            {
-                exited.TrySetResult();
-            }
-            p.StandardInput.Close();
-            p.OutputDataReceived += (_, e) => Line(e.Data);
-            p.ErrorDataReceived += (_, e) => Line(e.Data);
-            p.BeginOutputReadLine();
-            p.BeginErrorReadLine();
-            var killed = false;
-            await using (kill.Register(() =>
-            {
-                killed = true;
-                Line($"mutato: the run didn't stop within {CancelGrace.TotalSeconds:F0}s of the cancel: killing it");
-                try
-                {
-                    p.Kill(entireProcessTree: true);
-                }
-                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
-                {
-                    // Already gone.
-                }
-            }))
-            {
-                await exited.Task;
-            }
-            // The output ends when every process holding the pipes has gone. A child the run left running can hold them
-            // open after the run exits; past a short drain the supervisor stops reading rather than wait on it.
-            using var drain = new CancellationTokenSource(DrainWait);
+            Process? p;
             try
             {
-                await p.WaitForExitAsync(drain.Token);
+                p = Process.Start(psi);
             }
-            catch (OperationCanceledException)
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
-                Line(
-                    $"mutato: the run's output was still open {DrainWait.TotalSeconds:F0}s after it exited; stopped reading");
+                Line($"mutato: could not start the run: {e.Message}");
+                return (ExitCodes.NoResult, false);
             }
-            return (p.ExitCode, killed);
+            if (p is null)
+            {
+                Line("mutato: could not start the run");
+                return (ExitCodes.NoResult, false);
+            }
+
+            using (p)
+            {
+                if (interruptedAlready?.Invoke() == true && !OperatingSystem.IsWindows())
+                {
+                    _ = Posix.kill(p.Id, Posix.SIGINT);
+                }
+                var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                p.EnableRaisingEvents = true;
+                p.Exited += (_, _) => exited.TrySetResult();
+                if (p.HasExited)
+                {
+                    exited.TrySetResult();
+                }
+                p.StandardInput.Close();
+                p.OutputDataReceived += (_, e) => Line(e.Data);
+                p.ErrorDataReceived += (_, e) => Line(e.Data);
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                var killed = false;
+                await using (kill.Register(() =>
+                {
+                    killed = true;
+                    Line(
+                        $"mutato: the run didn't stop within {CancelGrace.TotalSeconds:F0}s of the cancel: killing it");
+                    try
+                    {
+                        p.Kill(entireProcessTree: true);
+                    }
+                    catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+                    {
+                        // Already gone.
+                    }
+                }))
+                {
+                    await exited.Task;
+                }
+                // The output ends when every process holding the pipes has gone. A child the run left running can hold them
+                // open after the run exits; past a short drain the supervisor stops reading rather than wait on it.
+                using var drain = new CancellationTokenSource(DrainWait);
+                try
+                {
+                    await p.WaitForExitAsync(drain.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    Line(
+                        $"mutato: the run's output was still open {DrainWait.TotalSeconds:F0}s after it exited; stopped reading");
+                }
+                return (p.ExitCode, killed);
+            }
         }
     }
 
     /// <summary>Writes the run's final status from its exit code, over what the run itself last wrote.</summary>
-    internal static void Finish(string runDir, int exitCode, bool cancelRequested, bool killedAfterGrace = false)
+    internal static void Finish(string runDir, int exitCode, bool cancelRequested, bool killedAfterGrace = false,
+        bool logFailed = false)
     {
         var last = RunStore.Read(runDir);
         if (last is null)
@@ -415,9 +456,10 @@ internal static class DetachedRun
         {
             Phase = phase,
             ExitCode = exitCode,
-            Outcome = killedAfterGrace
+            Outcome = (killedAfterGrace
                 ? $"cancelled: the run didn't stop within {CancelGrace.TotalSeconds:F0}s of the cancel and was killed; the partial results may be missing"
-                : Outcome(last, exitCode, cancelRequested),
+                : Outcome(last, exitCode, cancelRequested))
+                + (logFailed ? " (the log is incomplete: writing it failed)" : ""),
             FinishedAt = DateTimeOffset.Now,
             Eta = null,
             CancelRequested = cancelRequested,
@@ -481,10 +523,25 @@ internal static class DetachedRun
         // The request is written down first, apart from the status the run writes: a run still starting has no
         // process to interrupt yet, and its supervisor reads this before it starts the run.
         RunStore.RequestCancel(runDir);
-        if (status.Pid is not { } pid)
+        var deadline = DateTime.UtcNow + wait;
+        // A run still starting: its supervisor reads the request before it starts the run, and if it published its pid
+        // just before the request was written, the pid is signalled below like any other.
+        while (status.Pid is null && !RunPhase.IsFinal(status.Phase) && DateTime.UtcNow < deadline
+            && !ct.IsCancellationRequested)
         {
-            return RunStore.Live(await WaitAsync(runDir, status, wait, ct));
+            await Task.Delay(100, CancellationToken.None);
+            status = RunStore.Live(RunStore.Read(runDir) ?? status);
         }
+        if (status.Pid is not { } pid || RunPhase.IsFinal(status.Phase))
+        {
+            return RunStore.Live(status);
+        }
+        // Only a process that is this run's supervisor is signalled: what status.json says is checked first.
+        if (!IsSupervisor(status))
+        {
+            return RunStore.Live(status);
+        }
+        wait = deadline - DateTime.UtcNow;
 
         if (OperatingSystem.IsWindows())
         {
@@ -509,6 +566,13 @@ internal static class DetachedRun
         }
         return RunStore.Live(now);
     }
+
+    /// <summary>Whether the status's pid is the run's own supervisor, as far as can be told without trusting the file:
+    /// alive, started when the status says, and (on Unix) the leader of its own process group, as a supervisor is.
+    /// </summary>
+    internal static bool IsSupervisor(RunStatus status) =>
+        status.Pid is { } pid && RunStore.IsAlive(status)
+        && (OperatingSystem.IsWindows() || Posix.getpgid(pid) == pid);
 
     private static RunStatus Ended(RunStatus s, string outcome) => s with
     {

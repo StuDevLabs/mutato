@@ -290,10 +290,11 @@ public class DetachedRunTests
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("echo to-out; echo to-err >&2; exit 3");
 
-        var (code, killed) = await DetachedRun.RunLoggedAsync(psi, log);
+        var (code, killed, logFailed) = await DetachedRun.RunLoggedAsync(psi, log);
 
         await Assert.That(code).IsEqualTo(3);
         await Assert.That(killed).IsFalse();
+        await Assert.That(logFailed).IsFalse();
         var lines = File.ReadAllLines(log);
         await Assert.That(lines).Contains("to-out");
         await Assert.That(lines).Contains("to-err");
@@ -316,7 +317,7 @@ public class DetachedRunTests
         using var grace = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
         var clock = Stopwatch.StartNew();
 
-        var (_, killed) = await DetachedRun.RunLoggedAsync(psi, log, grace.Token);
+        var (_, killed, _) = await DetachedRun.RunLoggedAsync(psi, log, grace.Token);
 
         await Assert.That(killed).IsTrue();
         await Assert.That(clock.Elapsed).IsLessThan(TimeSpan.FromSeconds(30));
@@ -334,6 +335,33 @@ public class DetachedRunTests
         var status = RunStore.Read(runDir)!;
         await Assert.That(status.Phase).IsEqualTo(RunPhase.Cancelled);
         await Assert.That(status.Outcome!).Contains("was killed");
+    }
+
+    [Test]
+    public async Task A_status_nobody_here_wrote_names_no_process_to_signal()
+    {
+        // A status.json checked into a repo: pid 1, no recorded start, a start time far in the future.
+        var runDir = RunStore.Create(dir, "20261101-000000-0000");
+        var forged = Status("20261101-000000-0000", RunPhase.Scoring, DateTimeOffset.Now.AddYears(5)) with { Pid = 1 };
+        RunStore.Write(runDir, forged);
+
+        await Assert.That(RunStore.IsAlive(forged)).IsFalse();
+        await Assert.That(RunStore.IsAlive(forged with { Pid = null })).IsFalse();
+        await Assert.That(DetachedRun.IsSupervisor(forged)).IsFalse();
+        // So cancel signals nothing: it finds the run already over.
+        var after = await DetachedRun.CancelAsync(runDir, forged, TimeSpan.FromSeconds(1), backstop: true);
+        await Assert.That(RunPhase.IsFinal(after.Phase)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_run_whose_log_could_not_be_written_says_so()
+    {
+        var runDir = RunStore.Create(dir, "20261101-000000-0000");
+        RunStore.Write(runDir, Status("20261101-000000-0000"));
+
+        DetachedRun.Finish(runDir, 0, cancelRequested: false, logFailed: true);
+
+        await Assert.That(RunStore.Read(runDir)!.Outcome!).Contains("the log is incomplete");
     }
 
     [Test]

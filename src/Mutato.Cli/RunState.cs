@@ -418,7 +418,14 @@ internal static class RunStore
     {
         if (status.Pid is not { } pid)
         {
-            return DateTimeOffset.Now - status.StartedAt < TimeSpan.FromMinutes(1);
+            // A start time in the future is no young run: a status nobody here wrote.
+            var age = DateTimeOffset.Now - status.StartedAt;
+            return age >= TimeSpan.FromSeconds(-5) && age < TimeSpan.FromMinutes(1);
+        }
+        // Every supervisor records when it started. A pid without that, or the init process, is not one of ours.
+        if (pid <= 1 || status.PidStartedAt is not { } started)
+        {
+            return false;
         }
 
         try
@@ -429,8 +436,7 @@ internal static class RunStore
                 return false;
             }
             // A pid the OS has handed to another process since.
-            return status.PidStartedAt is not { } started
-                || Math.Abs((new DateTimeOffset(p.StartTime) - started).TotalSeconds) < 2;
+            return Math.Abs((new DateTimeOffset(p.StartTime) - started).TotalSeconds) < 2;
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException
             or System.ComponentModel.Win32Exception or NotSupportedException)
