@@ -53,4 +53,5 @@ public sealed record MutateOptions(
     string? ThresholdBasis = null,
     bool NoHistory = false,
     bool NoReuse = false,
-    bool NoAwaitGuard = false);
+    bool NoAwaitGuard = false,
+    bool NoPrecompile = false);

@@ -172,6 +172,10 @@
       "type": "boolean",
       "description": "C#: route the target's waits on a task (await, .Wait(), .Result, .GetAwaiter().GetResult()) through mutato's deadline guard, so a mutant that leaves a task forever incomplete is unwound in-process when its time runs out instead of the worker being killed and respawned (default: true). It adds no mutant. `--no-await-guard` turns it off for one run."
     },
+    "precompile": {
+      "type": "boolean",
+      "description": "Precompile the suite's assemblies to native code (ReadyToRun) after the build, so the run's test processes don't each JIT-compile the same code (default: true). crossgen2 is downloaded once through your NuGet sources; images are cached across runs in mutato's cache; Debug builds are left to the JIT. `--no-precompile` turns it off for one run."
+    },
     "history": {
       "type": "string",
       "description": "The run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and merged back when the run ends. Default: in the user's cache, shared by every worktree of the clone (`MUTATO_CACHE_DIR` moves the cache). Relative to the folder holding `.mutato/`. `--no-history` turns it off for one run."

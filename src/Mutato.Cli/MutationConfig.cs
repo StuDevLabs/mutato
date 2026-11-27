@@ -208,6 +208,11 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>Precompile the suite's assemblies with crossgen2 before the run (<see cref="Mutato.Cli.Precompile"/>). Default: on.</summary>
+    public bool? Precompile
+    {
+        get; set;
+    }
     public ThresholdConfig? Thresholds
     {
         get; set;

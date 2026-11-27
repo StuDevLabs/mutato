@@ -423,6 +423,14 @@ public static partial class Orchestrator
                 + "the shape behind #298's rerun slowdown. Usually a version skew; the version above is the one asked for.");
         }
 
+        /// <summary>The fingerprint of the tests' output directory (<see cref="RecheckMemory.BuildFingerprint"/>), taken
+        /// right after the build: before precompiling and before any worker starts, so nothing this run writes beside the
+        /// tests is in it. Null when the run has no history or no recheck to remember.</summary>
+        public ulong? BuiltFingerprint
+        {
+            get; init;
+        }
+
         /// <summary>This suite's setups, and what the second unmutated pass can take from the run history (#549).
         /// <paramref name="historyFile"/> is the history as the run read it at the start.</summary>
         public void PrepareHistory(RunHistory? historyFile)
@@ -437,10 +445,7 @@ public static partial class Orchestrator
                 Plan.Selection)).ToArray();
             HistorySetup = Setups[Reach[0]];
 
-            // Before any worker starts, so nothing this run writes beside the tests is in it.
-            TestBuild = historyFile is not null && Plan.Recheck != RecheckMode.Off
-                ? RecheckMemory.BuildFingerprint(TestDir)
-                : null;
+            TestBuild = historyFile is not null && Plan.Recheck != RecheckMode.Off ? BuiltFingerprint : null;
             // Only the default recheck takes the history's answer: --recheck asks for the pass itself. The files are read
             // again when the answer would be taken, every reached target's as at the start (the suite's records are in
             // those), so a failed pass another run saved since the start still counts.
