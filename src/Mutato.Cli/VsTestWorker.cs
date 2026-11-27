@@ -271,14 +271,20 @@ internal static class NUnit3TraceLatch
         }
     }
 
-    /// <summary>Clear the latch on every NUnit 3 framework loaded so far; a no-op for any other framework.</summary>
+    /// <summary>Clear the latch on every NUnit 3 framework loaded so far; a no-op for any other framework.
+    /// Best-effort per copy: a reset that throws must not stop the others or fail the discovery or run
+    /// it precedes (it can only leave that copy as it was, which is the old NRE at worst).</summary>
     internal static void Reset()
     {
         lock (setters)
         {
             foreach (var set in setters)
             {
-                set(false);
+                try
+                {
+                    set(false);
+                }
+                catch (Exception) { }
             }
         }
     }
