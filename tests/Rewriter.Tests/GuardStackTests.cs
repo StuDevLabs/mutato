@@ -131,6 +131,34 @@ public class GuardStackTests
     }
 
     [Test]
+    public async Task A_call_caught_past_the_guard_s_line_does_not_count_as_a_step_through_the_band()
+    {
+        var r = Snippets.Rewrite(Guarded);
+        var asm = r.LoadMutated();
+        var unrelated = r.In("IsSet").First();
+
+        // The narrow descent finds the runtime's line. Unwoven frames then go past the guard's own line,
+        // where the first guarded call gets the runtime's exception; caught there, the next guarded call
+        // is the very next one on the thread, a step of nothing, but from a position below the band.
+        var thrown = OnThread(OneMegabyte, () =>
+        {
+            var narrow = Run(unrelated.Id, () => Snippets.Call(asm, "Probe.Visitor", "Visit", int.MaxValue));
+            Exception? first = null, second = null;
+            Run(unrelated.Id, () => DescendThen(() => PastTheGuardsLine(() =>
+            {
+                first = Run(unrelated.Id, () => Snippets.Call(asm, "Probe.Visitor", "Visit", 0));
+                second = Run(unrelated.Id, () => Snippets.Call(asm, "Probe.Visitor", "Visit", 0));
+            })));
+            return narrow is InsufficientExecutionStackException && first is InsufficientExecutionStackException
+                ? second
+                : new Exception($"narrow {narrow}, first {first}");
+        });
+
+        await Assert.That(thrown?.GetType().Name).IsEqualTo(nameof(InsufficientExecutionStackException))
+            .Because($"{thrown}");
+    }
+
+    [Test]
     [Arguments(160 * 1024)]
     [Arguments(256 * 1024)]
     [Arguments(512 * 1024)]
@@ -206,6 +234,16 @@ public class GuardStackTests
         }
 
         body();
+    }
+
+    // 40 KB below the runtime's line: past the guard's, a quarter of the 128 KB reserve below it.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void PastTheGuardsLine(Action body)
+    {
+        Span<byte> frame = stackalloc byte[40 * 1024];
+        frame[^1] = 1;
+        body();
+        GC.KeepAlive(frame[0]);
     }
 
     private static Exception? OnThread(int stackSize, Func<Exception?> body)

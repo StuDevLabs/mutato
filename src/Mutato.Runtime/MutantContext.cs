@@ -1197,15 +1197,16 @@ namespace Mutato
         private static void BelowRuntimeLine(long sp)
         {
             int tick = _guardTick;
-            bool stepped = unchecked(tick - _bandTick) == 1 && _bandSp - sp <= StackReserve / 8;
-            _bandSp = sp;
-            _bandTick = tick;
             if (sp >= _stackFloor)
             {
+                // Only positions in the band are recorded: a call past the guard's line, caught there,
+                // must not count as the step that led into it.
+                _bandSp = sp;
+                _bandTick = tick;
                 return;
             }
 
-            if (stepped)
+            if (unchecked(tick - _bandTick) == 1 && _bandSp - sp <= StackReserve / 8)
             {
                 throw new MutationStackException();
             }
