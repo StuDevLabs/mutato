@@ -11,6 +11,9 @@ public class ExclusionTests
     public void Scale_multiplies() => Assert.Equal(8, Widgets.Scale(2));
 
     [Fact]
+    public void Twice_doubles() => Assert.Equal(6, Shortcuts.Twice(3));
+
+    [Fact]
     public void IsPositive_checks_sign()
     {
         Assert.True(Legacy.IsPositive(1));

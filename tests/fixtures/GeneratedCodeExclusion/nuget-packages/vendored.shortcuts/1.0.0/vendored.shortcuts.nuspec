@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A stand-in for an extracted source-only package (#645): the folder layout and the .nupkg.metadata marker the
+     global packages folder gives every package it extracts. -->
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>Vendored.Shortcuts</id>
+    <version>1.0.0</version>
+    <authors>fixture</authors>
+    <description>Source-only package fixture.</description>
+  </metadata>
+</package>

@@ -376,8 +376,18 @@ public sealed class BuildTooling
     // bust, so it can never outlive the build it describes). For the disabled cache the
     // catalog is a per-run temp with no reusing run to serve, so delete the sidecar after
     // reporting rather than leaking one per run.
-    public static void ReportSkippedGenerated(string catFile, bool persisted = true)
+    // Files from NuGet packages (#645) take the same route through their own sidecar.
+    public static void ReportSkippedSources(string catFile, bool persisted = true)
     {
+        if (PackageSources.Summary(PackageSources.Read(catFile)) is { } packages)
+        {
+            Say("  " + packages);
+        }
+        if (!persisted)
+        {
+            TryDelete(PackageSources.PathFor(catFile));
+        }
+
         var sidecar = catFile + ".generated";
         if (!File.Exists(sidecar))
         {
@@ -401,7 +411,7 @@ public sealed class BuildTooling
     /// reports the verdict instead of a per-file breakdown.
     /// <para><paramref name="persisted"/> false is the disabled (--shared-output) cache,
     /// whose catalog is a per-run temp with no reusing run to serve: the sidecar is deleted
-    /// once read, exactly like <see cref="ReportSkippedGenerated"/>'s. Both wrappers write a
+    /// once read, exactly like <see cref="ReportSkippedSources"/>'s. Both wrappers write a
     /// record on every run, clean ones included, so without this each such invocation would
     /// leave another <c>&lt;temp catalog&gt;.recovery</c> behind.</para></summary>
     public static InstrumentationRecovery? ReportRecovery(string catFile, bool persisted = true)
@@ -551,7 +561,7 @@ public sealed class BuildTooling
             cache.Invalidate(); // the overwritten catalog must not be reused by an unchanged next run
             return null;
         }
-        ReportSkippedGenerated(catFile, cache.Persisted);
+        ReportSkippedSources(catFile, cache.Persisted);
         var recovery = ReportRecovery(catFile, cache.Persisted);
         if (recovery is { Bailed: true } bailed)
         {

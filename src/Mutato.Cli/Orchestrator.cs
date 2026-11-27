@@ -2098,7 +2098,7 @@ public static partial class Orchestrator
                 Cache.Invalidate();
                 return null;
             }
-            BuildTooling.ReportSkippedGenerated(catFile, Cache.Persisted);
+            BuildTooling.ReportSkippedSources(catFile, Cache.Persisted);
             Recovery = BuildTooling.ReportRecovery(catFile, Cache.Persisted);
             if (Recovery is { Bailed: true } bailed)
             {
