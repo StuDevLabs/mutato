@@ -164,12 +164,14 @@ public static class ProjectPicker
     }
 
     /// <summary>The targets and suites init sets up (ADR 0002), suites in sweep order. <see cref="Why"/>: the reason
-    /// the top-ranked pair scored, when <c>--yes</c> took a pair from the pair shortlist.</summary>
+    /// the top-ranked pair scored, when <c>--yes</c> took a pair from the pair shortlist. <see cref="Paired"/>: the pair
+    /// discovery settles on its own, with no list or shortlist behind it (<see cref="ForRun"/>).</summary>
     public sealed record Selection(
         IReadOnlyList<string> Targets,
         IReadOnlyList<string> Suites,
         How How,
-        string? Why = null);
+        string? Why = null,
+        bool Paired = false);
 
     /// <summary>A Stryker config's say in the defaults: the project file it names, and its test-projects as full
     /// paths.</summary>
@@ -308,6 +310,54 @@ public static class ProjectPicker
             return null;
         }
         return new Selection(chosenTargets, chosenSuites, How.Prompted);
+    }
+
+    /// <summary>
+    /// What a run with no <c>--project</c>, <c>--tests-project</c> or config sets up (#647): the pair discovery
+    /// settles on its own, else what <c>mutato init --yes</c> would write, a Stryker config beside the repo shaping it
+    /// as it shapes init's. Never asks. Null, with discovery's reason or its candidates written to
+    /// <paramref name="err"/>, when there's nothing init could set up either.
+    /// </summary>
+    public static Selection? ForRun(string root, TextWriter err)
+    {
+        var analysis = ProjectDiscovery.Analyze(root);
+        if (analysis.Error is { } error)
+        {
+            err.WriteLine(error);
+            return null;
+        }
+        if (analysis.Auto is { } pair)
+        {
+            return new Selection([pair.Project], [pair.TestsProject], How.Settled, Paired: true);
+        }
+        // Init's own answer under --yes: it prompts for nothing and, when it settles nothing, says so only in what it
+        // writes to err, which the candidates below replace.
+        if (ResolveSets(root, null, null, plain: true, TextWriter.Null,
+                InitCommand.StrykerHint(StrykerImport.Find(root)), yes: true) is { } defaults)
+        {
+            return defaults;
+        }
+        ProjectDiscovery.Discover(root, err);
+        return null;
+    }
+
+    /// <summary>For a run that took <see cref="ForRun"/>'s defaults rather than a pair discovery settles alone: one
+    /// note line saying so and the init command that writes them to the config. Null for a settled pair.</summary>
+    public static string? PinNote(string root, Selection picked)
+    {
+        if (picked.Paired)
+        {
+            return null;
+        }
+        var how = picked.How switch
+        {
+            How.Hinted when StrykerImport.Find(root) is { } stryker
+                => $", as {Path.GetRelativePath(root, stryker)}'s project/test-projects pick it",
+            How.TookDefaults when picked.Why is { } why => $" (its top suggestion: {why})",
+            _ => "",
+        };
+        return $"  discovery : no one project/test pair stands out, so this run takes what `mutato init --yes` sets up{how}. "
+            + $"To pin it, or choose again: {CommandFor(root, picked.Targets, picked.Suites)}";
     }
 
     /// <summary>The choice as flags: one <c>--project</c> per target, one <c>--tests-project</c> per suite, then
