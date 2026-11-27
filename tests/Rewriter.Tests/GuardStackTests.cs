@@ -41,6 +41,21 @@ public class GuardStackTests
             }
 
             public static bool IsSet(int flags) => (flags & 4) != 0;
+
+            // A 40 KB frame: one call steps past the guard's own line (32 KB below the runtime's).
+            public static long Wide(int n)
+            {
+                var frame = default(Frame);
+                frame[0] = n;
+                RuntimeHelpers.EnsureSufficientExecutionStack();
+                return n <= 0 ? 0 : frame[0] + Wide(n - 1);
+            }
+        }
+
+        [InlineArray(5 * 1024)]
+        public struct Frame
+        {
+            private long _element;
         }
         """;
 
@@ -89,6 +104,26 @@ public class GuardStackTests
             var first = Run(unrelated.Id, () => Snippets.Call(asm, "Probe.Visitor", "Visit", int.MaxValue));
             var second = Run(unrelated.Id, () => Snippets.Call(asm, "Probe.Visitor", "Visit", int.MaxValue));
             return first?.GetType() == second?.GetType() ? second : new Exception($"first {first}, second {second}");
+        });
+
+        await Assert.That(thrown?.GetType().Name).IsEqualTo(nameof(InsufficientExecutionStackException))
+            .Because($"{thrown}");
+    }
+
+    [Test]
+    public async Task On_a_thread_that_found_the_runtime_s_line_one_wide_step_still_meets_the_library_s_check()
+    {
+        var r = Snippets.Rewrite(Guarded);
+        var asm = r.LoadMutated();
+        var unrelated = r.In("IsSet").First();
+
+        // The narrow descent finds the runtime's line; the wide one then crosses the guard's in one step,
+        // without the guard having seen the band between, where the library's own check would have fired.
+        var thrown = OnThread(OneMegabyte, () =>
+        {
+            var narrow = Run(unrelated.Id, () => Snippets.Call(asm, "Probe.Visitor", "Visit", int.MaxValue));
+            var wide = Run(unrelated.Id, () => Snippets.Call(asm, "Probe.Visitor", "Wide", int.MaxValue));
+            return narrow is InsufficientExecutionStackException ? wide : new Exception($"narrow {narrow}");
         });
 
         await Assert.That(thrown?.GetType().Name).IsEqualTo(nameof(InsufficientExecutionStackException))

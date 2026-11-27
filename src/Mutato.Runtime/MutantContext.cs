@@ -1054,6 +1054,10 @@ namespace Mutato
         // thread go a quarter of the reserve past the runtime's line, where only code that has lost
         // its own check gets to, and throws there, with ~80 KB still left to unwind on.
         //
+        // The guard throws there only when it has watched the descent cross that band in guarded steps
+        // of at most an eighth of the reserve (16 KB): a library check that fires at least once per
+        // quarter of the reserve then always gets in first. A wider step gets the runtime's exception.
+        //
         // The line is found per thread, without an OS call: the guard tracks the lowest stack
         // position at which the runtime's check passed, and the first time it fails just below
         // that mark, the runtime's line is there. A thread that first reaches the guard already
@@ -1061,7 +1065,8 @@ namespace Mutato
         // full one, keeps the runtime's own exception, the old behaviour.
         //
         // The cost per call is one stack-address probe and one compare; the runtime's check runs
-        // only when the thread reaches a new low (#563 measured the guard's per-call cost).
+        // only when the thread reaches a new low, and only calls below the runtime's line take the
+        // slow path that watches the band (#563 measured the guard's per-call cost).
         //
         // The deadline checkpoint is paced like LoopStep's: every 64th call on a thread (#563).
         // The clock read is ~20 ns, most of the cost of a tiny hot helper (a bit-flag getter,
@@ -1074,8 +1079,8 @@ namespace Mutato
         private static int _guardTick;
 
         // The stack position below which GuardStack leaves its fast path: before the runtime's line
-        // is found, the lowest position at which the runtime's check passed; after, the guard's own
-        // line. 0 until the thread's first guarded call. Positions are comparable on one thread only.
+        // is found, the lowest position at which the runtime's check passed; after, that line.
+        // 0 until the thread's first guarded call. Positions are comparable on one thread only.
         [ThreadStatic]
         private static long _stackMark;
 
@@ -1084,9 +1089,22 @@ namespace Mutato
         [ThreadStatic]
         private static long _stackTop;
 
-        // The runtime's line has been found on this thread, and _stackMark is the guard's own.
+        // The runtime's line has been found on this thread: _stackMark is that line, and
+        // _stackFloor the guard's own, a quarter of the reserve below it.
         [ThreadStatic]
         private static bool _stackPastLine;
+
+        [ThreadStatic]
+        private static long _stackFloor;
+
+        // The last guarded call below the runtime's line, and its _guardTick: the guard throws its
+        // own exception only one small step past that call, so it has seen the band above its line
+        // being crossed, where a library's own check gets to fire first.
+        [ThreadStatic]
+        private static long _bandSp;
+
+        [ThreadStatic]
+        private static int _bandTick;
 
         // The runtime's reserve below its line (64-bit: 128 KB). The guard throws a quarter of it
         // past that line, and finds the line only within an eighth of it (one recursion step).
@@ -1137,7 +1155,8 @@ namespace Mutato
         {
             if (_stackPastLine)
             {
-                throw new MutationStackException();
+                BelowRuntimeLine(sp);
+                return;
             }
 
             long mark = _stackMark;
@@ -1163,7 +1182,35 @@ namespace Mutato
             catch (MutationStackException) { }
 
             _stackPastLine = true;
-            _stackMark = sp - StackReserve / 4;
+            _stackMark = sp;
+            _stackFloor = sp - StackReserve / 4;
+            _bandSp = sp;
+            _bandTick = _guardTick;
+        }
+
+        // Past the runtime's line, on a thread that has found it. In the band down to the guard's own
+        // line, nothing throws: a library's own check fires there. Past it, the guard throws its own
+        // exception only when the previous guarded call on the thread was in the band and one small
+        // step up, so the descent went through the band in guarded steps. A step it didn't see (a wide
+        // frame, or a stretch of unwoven code) may have skipped a library check that would have fired
+        // in the band, so it gets the runtime's exception, the one that check would have thrown.
+        private static void BelowRuntimeLine(long sp)
+        {
+            int tick = _guardTick;
+            bool stepped = unchecked(tick - _bandTick) == 1 && _bandSp - sp <= StackReserve / 8;
+            _bandSp = sp;
+            _bandTick = tick;
+            if (sp >= _stackFloor)
+            {
+                return;
+            }
+
+            if (stepped)
+            {
+                throw new MutationStackException();
+            }
+
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         }
 
         // The runtime's check failed at sp: is its line just above, where it passed last, with the
