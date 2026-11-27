@@ -337,10 +337,13 @@ internal static class DetachedRun
     /// <summary>Runs <paramref name="psi"/> with its stdout and stderr appended, line by line, to
     /// <paramref name="logPath"/>; its exit code, or <see cref="ExitCodes.NoResult"/> when it couldn't start. When
     /// <paramref name="kill"/> fires first, the process and everything it started are killed, and Killed says so.
+    /// Output is read for at most <paramref name="drainWait"/> (default <see cref="DrainWait"/>) after the process
+    /// exits.
     /// </summary>
     internal static async Task<(int ExitCode, bool Killed, bool LogFailed)> RunLoggedAsync(ProcessStartInfo psi,
-        string logPath, CancellationToken kill = default)
+        string logPath, CancellationToken kill = default, TimeSpan? drainWait = null)
     {
+        var drainFor = drainWait ?? DrainWait;
         psi.RedirectStandardInput = true;
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
@@ -460,7 +463,7 @@ internal static class DetachedRun
                 }
                 // The output ends when every process holding the pipes has gone. A child the run left running can hold them
                 // open after the run exits; past a short drain the supervisor stops reading rather than wait on it.
-                using var drain = new CancellationTokenSource(DrainWait);
+                using var drain = new CancellationTokenSource(drainFor);
                 try
                 {
                     await p.WaitForExitAsync(drain.Token);
@@ -468,7 +471,7 @@ internal static class DetachedRun
                 catch (OperationCanceledException)
                 {
                     Line(
-                        $"mutato: the run's output was still open {DrainWait.TotalSeconds:F0}s after it exited; stopped reading");
+                        $"mutato: the run's output was still open {drainFor.TotalSeconds:F0}s after it exited; stopped reading");
                 }
                 return (p.ExitCode, killed);
             }

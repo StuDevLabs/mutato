@@ -302,6 +302,53 @@ public class DetachedRunTests
     }
 
     [Test]
+    public async Task A_child_that_keeps_writing_after_the_run_exits_does_not_hold_the_supervisor()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var log = Path.Combine(dir, "run.log");
+        var pidFile = Path.Combine(dir, "child.pid");
+        var psi = new ProcessStartInfo("/bin/sh");
+        psi.ArgumentList.Add("-c");
+        // The child inherits the run's pipes and keeps writing to them after the run has exited.
+        psi.ArgumentList.Add(
+            $"(while true; do echo tick; sleep 0.05; done) & echo $! > '{pidFile}'; echo started; exit 4");
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            var (code, killed, logFailed) =
+                await DetachedRun.RunLoggedAsync(psi, log, drainWait: TimeSpan.FromMilliseconds(500));
+
+            await Assert.That(code).IsEqualTo(4);
+            await Assert.That(killed).IsFalse();
+            await Assert.That(logFailed).IsFalse();
+            await Assert.That(clock.Elapsed).IsLessThan(TimeSpan.FromSeconds(30));
+            var text = File.ReadAllText(log);
+            await Assert.That(text).Contains("started");
+            await Assert.That(text).Contains("stopped reading");
+            // The log is closed: the child's later lines no longer reach it, and nothing throws for them.
+            var length = new FileInfo(log).Length;
+            await Task.Delay(300);
+            await Assert.That(new FileInfo(log).Length).IsEqualTo(length);
+        }
+        finally
+        {
+            if (File.Exists(pidFile) && int.TryParse(File.ReadAllText(pidFile).Trim(), out var child))
+            {
+                try
+                {
+                    using var p = Process.GetProcessById(child);
+                    p.Kill();
+                }
+                catch (ArgumentException) { }
+            }
+        }
+    }
+
+    [Test]
     public async Task A_run_still_going_when_the_cancel_grace_is_up_is_killed_with_what_it_started()
     {
         if (OperatingSystem.IsWindows())
