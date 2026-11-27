@@ -644,7 +644,9 @@ internal sealed class McpTools(string defaultDir)
             "run_status" => await StatusAsync(repoDir, args, ct),
             "list_survivors" => Survivors(repoDir, args),
             "cancel_run" => await CancelAsync(repoDir, args, ct),
-            "get_mutant" => MutantQueries.Mutant(repoDir, args.String("handle")!, args.String("runId")) switch
+            "get_mutant" => MutantQueries.Mutant(repoDir,
+                    args.String("handle") ?? throw new ToolArgumentException("'handle' is required"), args.String(
+                        "runId")) switch
             {
                 ({ } detail, _) => Json(detail, Compact.MutantDetail),
                 (_, var error) => ToolResult.Error(error!),

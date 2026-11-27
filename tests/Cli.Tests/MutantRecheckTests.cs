@@ -180,6 +180,49 @@ public class MutantRecheckTests
     }
 
     [Test]
+    public async Task Handles_from_two_runs_are_not_rechecked_as_one()
+    {
+        Run("20261101-000000-0000", RunPhase.Done, Results(Mutant("aaaaaaaaaaaa")));
+        Thread.Sleep(20);
+        Run("20261102-000000-0000", RunPhase.Done, Results(Mutant("bbbbbbbbbbbb")));
+
+        var (_, error) = MutantQueries.Recheck(dir, ["aaaaaaaaaaaa", "bbbbbbbbbbbb"], null);
+
+        await Assert.That(error!).Contains("different runs");
+    }
+
+    [Test]
+    public async Task A_handle_missing_from_the_recheck_with_its_code_unchanged_is_out_of_scope_not_gone()
+    {
+        WriteSource();
+        Run("20261101-000000-0000", RunPhase.Done, Results(Mutant("aaaaaaaaaaaa")));
+        var target = new RecheckTarget
+        {
+            OfRun = "20261101-000000-0000",
+            Mutants = [new RecheckedMutant { Handle = "aaaaaaaaaaaa", Where = "src/Prices.cs:7", Was = "survived" }],
+        };
+        var recheck = Run("20261102-000000-0000", RunPhase.Done, Results(), target);
+
+        var item = MutantQueries.RecheckItems(recheck, RunStore.Read(recheck)!)!.Single();
+        await Assert.That(item.Now).IsEqualTo("outOfScope");
+
+        // Its own line rewritten since: that one is gone.
+        WriteSource(Source.Replace("qty > 10", "qty > 12"));
+        await Assert.That(MutantQueries.RecheckItems(recheck, RunStore.Read(recheck)!)!.Single().Now).IsEqualTo("gone");
+    }
+
+    [Test]
+    public async Task A_mutants_text_carries_the_runs_trust_notes()
+    {
+        WriteSource();
+        Run("20261101-000000-0000", RunPhase.Done, Results(Mutant()) with { Trust = ["2 warm workers recycled"] });
+
+        var lines = MutantQueries.Describe(MutantQueries.Mutant(dir, "f43b3da04765", null).Detail!).ToList();
+
+        await Assert.That(lines).Contains("  ! run: 2 warm workers recycled");
+    }
+
+    [Test]
     public async Task The_newest_run_with_the_handle_is_the_one_read()
     {
         WriteSource();

@@ -205,11 +205,13 @@ internal static class MutantQueries
     internal static (IReadOnlyList<string> Diff, string? Note) Diff(string repoDir, ResultMutant m)
     {
         var path = Path.IsPathRooted(m.File) ? m.File : Path.Combine(repoDir, m.File);
-        var lines = new RunResults.SourceLines().Of(path);
+        // One read of the file for both the check and the rendering: two could see two versions of it.
+        var source = new RunResults.SourceLines();
+        var lines = source.Of(path);
         var replacement = m.Replacement ?? m.Description;
         var span = lines is null
             ? null
-            : new RunResults.SourceLines().Span(new SourceInfo(path, m.Line, m.Column, m.EndLine, m.EndColumn, ""));
+            : source.Span(new SourceInfo(path, m.Line, m.Column, m.EndLine, m.EndColumn, ""));
         if (lines is null || span is null || span != m.Original)
         {
             return ([$"@@ {m.File}:{m.Line} @@", .. Prefixed("-", m.Original), .. Prefixed("+", replacement)],
@@ -265,6 +267,13 @@ internal static class MutantQueries
         }
 
         var hits = found.Select(f => f.Hit!.Value).ToList();
+        // One recheck keeps one run's setup and scope: handles from runs set up differently would be rechecked under
+        // the wrong one, and read as gone.
+        if (hits.Select(h => h.Status.Id).Distinct(StringComparer.Ordinal).ToList() is { Count: > 1 } runs)
+        {
+            return (null, $"these handles come from different runs ({string.Join(", ", runs)}): recheck each run's "
+                + "handles on their own, naming the run");
+        }
         var source = hits[0].Status;
         var files = string.Join(',', hits.Select(h => h.Mutant.File).Distinct(StringComparer.Ordinal));
         var target = new RecheckTarget
@@ -338,8 +347,7 @@ internal static class MutantQueries
             {
                 null when results is null => (ended ? "unknown" : "pending",
                     ended ? "the recheck ended without results (see its outcome)" : "the recheck is still running"),
-                null => ("gone",
-                    "not in the recheck: the mutant's own code changed, so it is a different mutant now (list the survivors again)"),
+                null => Missing(status.Directory, target.OfRun, t.Handle),
                 { TrustNote: { } trust } => (now.Status, $"no verdict mutato stands behind: {trust}"),
                 { Status: "killed" } => ("killed", now.KilledBy is { } k
                         ? $"killed by {results!.Tests[k].Name}"
@@ -351,6 +359,20 @@ internal static class MutantQueries
             };
             return new RecheckItem { Handle = t.Handle, Where = t.Where, Was = t.Was, Now = verdict, Note = note };
         })];
+    }
+
+    /// <summary>A handle the recheck has no result for: gone when the mutant's own code changed (it is a different
+    /// mutant now), and out of scope when the code is as it was, which a <c>--since</c> base that has moved since can
+    /// cause.</summary>
+    private static (string, string) Missing(string repoDir, string ofRun, string handle)
+    {
+        var was = Find(repoDir, handle, ofRun)?.Mutant;
+        var unchanged = was is not null && Diff(repoDir, was).Note is null;
+        return unchanged
+            ? ("outOfScope",
+                "not in the recheck, though its code is unchanged: the run's scope no longer reaches it (a --since base that "
+                + "moved can do that); start a run that covers it")
+            : ("gone", "not in the recheck: the mutant's own code changed, so it is a different mutant now (list the survivors again)");
     }
 
     /// <summary>The recheck's findings in a clause, for its outcome: "recheck: 2 of 3 now killed, 1 still survives".
@@ -372,6 +394,7 @@ internal static class MutantQueries
             "killed" => $"{g.Count()} now killed",
             "survived" => $"{g.Count()} still survive{(g.Count() == 1 ? "s" : "")}",
             "gone" => $"{g.Count()} gone (code changed)",
+            "outOfScope" => $"{g.Count()} out of scope",
             _ => $"{g.Count()} {g.Key}",
         });
         return $"; recheck of {items.Count}: {string.Join(", ", parts)}";
@@ -388,6 +411,10 @@ internal static class MutantQueries
         if (d.TrustNote is { } trust)
         {
             yield return $"  ! untrusted: {trust}";
+        }
+        foreach (var runNote in d.RunTrust)
+        {
+            yield return $"  ! run: {runNote}";
         }
         if (d.KilledBy is { } killer)
         {

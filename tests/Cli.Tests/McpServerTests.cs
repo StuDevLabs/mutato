@@ -177,6 +177,11 @@ public class McpServerTests
         var (text, isError) = ToolText(r["3"]);
         await Assert.That(isError).IsTrue();
         await Assert.That(text).Contains("no run here has a mutant 000000000000");
+
+        // No arguments at all owes the required ones too.
+        var (bare, _) = await Exchange(
+            """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_mutant"}}""");
+        await Assert.That(ToolText(bare["4"]).Text).Contains("'handle' is required");
     }
 
     [Test]

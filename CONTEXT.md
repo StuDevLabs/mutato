@@ -263,7 +263,9 @@ among identical mutants in one member), taken over the whole build as those keys
 name, as the history is kept per target: a linked file gives its mutant one handle in each target, whichever other
 targets a run has. No line numbers and no test
 code are in it, so adding tests or editing elsewhere in the file leaves it alone; editing the mutant's own lines
-makes it a different mutant. Catalog ids, by contrast, are positions in one build and move.
+makes it a different mutant. The one edit elsewhere that moves a handle is adding an identical copy of a mutant
+earlier in the same member: identical mutants are told apart only by order. Catalog ids, by contrast, are positions in
+one build and move.
 _Avoid_: mutant id (that is the catalog id, per build)
 
 **Handle recheck**:

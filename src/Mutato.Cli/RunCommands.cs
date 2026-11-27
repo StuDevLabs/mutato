@@ -367,6 +367,12 @@ internal static class RunCommands
             Console.Error.WriteLine(
                 $"mutato: started recheck {started.RunId} of {started.Mutants.Count} mutant(s) in {started.Files}");
             var seconds = pr.GetValue(wait) ?? 0;
+            if (seconds <= 0 && pr.GetValue(json))
+            {
+                var runDir = RunStore.RunDir(repoDir, started.RunId);
+                Print(RunStatusView.Of(runDir, RunStore.Read(runDir)!), json: true);
+                return ExitCodes.Completed;
+            }
             if (seconds <= 0)
             {
                 Console.WriteLine(started.RunId);

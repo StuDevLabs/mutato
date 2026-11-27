@@ -130,8 +130,11 @@ handle's verdict before and now:
     f43b3da04765  SampleLib/Maths.cs:70  survived → killed: killed by SampleLib.Tests.DiscountTests.Exactly_ten_is_not_bulk
 ```
 
-A handle the recheck no longer has is reported as **gone**: its own code
-changed, so it is a different mutant now.
+A handle the recheck has no result for is reported as **gone** when its own
+code changed, so it is a different mutant now, and as **outOfScope** when its
+code is as it was but the run's scope no longer reaches it (a `--since` base
+that has moved since can do that). Rechecking handles from two different runs
+at once is refused: each run's handles are rechecked under that run's setup.
 
 ## Stop it
 
