@@ -252,8 +252,10 @@ internal sealed class RunHistory
                 Rechecks = file.Rechecks.Select(r => new RecheckRecord(r.Build, r.Engine, r.Host, r.Setup,
                     (int)Math.Min(r.CleanStreak, HistoryEntry.MaxCount), r.Failed, r.SeenRun, (int)r.SeenDay,
                     r.FirstTouch.ToArray())).ToList(),
+                // A record from before #643 has only lane_bytes, a worst lane's size, and no lane size is read
+                // from it: the next run sizes its lanes from its own coverage pass.
                 Memory = file.Memory.Select(m => new MemoryRecord(m.Setup, m.Heaviest,
-                    (long)Math.Min(m.LaneBytes, long.MaxValue), (long)Math.Min(m.ColdBytes, long.MaxValue),
+                    (long)Math.Min(m.LaneReachBytes, long.MaxValue), (long)Math.Min(m.ColdBytes, long.MaxValue),
                     (int)m.SeenDay)).ToList(),
             };
             foreach (var e in file.Entries)
@@ -372,7 +374,7 @@ internal sealed class RunHistory
             {
                 Setup = m.Setup,
                 Heaviest = m.Heaviest,
-                LaneBytes = (ulong)Math.Max(m.LaneBytes, 0),
+                LaneReachBytes = (ulong)Math.Max(m.LaneBytes, 0),
                 ColdBytes = (ulong)Math.Max(m.ColdBytes, 0),
                 SeenDay = (uint)Math.Max(m.SeenDay, 0),
             });

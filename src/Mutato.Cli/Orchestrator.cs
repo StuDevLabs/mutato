@@ -3509,10 +3509,11 @@ public static partial class Orchestrator
             get;
         } = new();
 
-        /// <param name="before">What the same worker held before the mutant; null when the mutant ended in another.
-        /// </param>
+        /// <param name="before">What the same worker held before the mutant, the most it had held by then, and
+        /// whether the mutant was its first; null when the mutant ended in another.</param>
         /// <returns>What the worker holds now; null once it has exited.</returns>
-        private long? MeasureLane(Worker worker, int lane, long? before = null, Mutant? m = null)
+        private long? MeasureLane(Worker worker, int lane, (long Bytes, long PeakBytes, bool Fresh)? before = null,
+            Mutant? m = null)
         {
             if (worker.Usage() is not { } usage)
             {
@@ -3521,7 +3522,7 @@ public static partial class Orchestrator
 
             if (!auditPass && before is { } held && m is not null)
             {
-                Memory.Observe(held, usage.Bytes, usage.PeakBytes, classesOf(m));
+                Memory.Observe(held, (usage.Bytes, usage.PeakBytes), classesOf(m));
             }
 
             if (!measureLanes)
@@ -3629,6 +3630,8 @@ public static partial class Orchestrator
             // history, so every respawn — crash or recycle — starts a fresh one rather than
             // carrying a dead worker's observations into a live one.
             var drift = new DriftDetector();
+            // The worker last read before a mutant: one not yet read is fresh, and says what a fresh lane holds (#643).
+            Worker? lastSized = null;
 
             while (!abort.IsCancellationRequested && lane <= allowedLanes && queue.TryDequeue(out var m))
             {
@@ -3738,7 +3741,10 @@ public static partial class Orchestrator
                 }
 
                 var sizedWorker = worker;
-                var sizeBefore = worker.Usage()?.Bytes;
+                var sizeBefore = worker.Usage() is { } u
+                    ? (u.Bytes, u.PeakBytes, Fresh: !ReferenceEquals(worker, lastSized))
+                    : ((long Bytes, long PeakBytes, bool Fresh)?)null;
+                lastSized = worker;
                 var res = await RunGated();
 
                 // Carried-exception contamination: the run failed, and an exception it threw was
