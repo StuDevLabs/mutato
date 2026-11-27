@@ -1,0 +1,263 @@
+using Mutato;
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// The survivors query (#641): mutant handles that survive edits to tests and to other code, the results file a
+/// detached run writes, and the bounded, grouped page read from it. A survivor is never listed beside a verdict mutato
+/// doesn't stand behind.
+/// </summary>
+public class SurvivorsQueryTests
+{
+    readonly string dir = Directory.CreateTempSubdirectory("mutato-survivors-").FullName;
+
+    [After(Test)]
+    public void DeleteDir() => Directory.Delete(dir, recursive: true);
+
+    string Source(string text)
+    {
+        var path = Path.Combine(dir, "src", "Calc.cs");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+        return path;
+    }
+
+    const string Calc = """
+        public static class Calc
+        {
+            public static int Add(int a, int b) => a + b;
+            public static bool Big(int x) => x > 10;
+        }
+        """;
+
+    static Mutant M(int id, string file, int line, string op, string method, string original, string replacement,
+        string lineText) => new()
+    {
+        Id = id,
+        DeclaringType = "Calc",
+        MethodName = method,
+        Operator = op,
+        Symbol = $"{original}  ->  {replacement}",
+        Replacement = replacement,
+        Source = new SourceInfo(file, line, lineText.IndexOf(original, StringComparison.Ordinal) + 1, line,
+            lineText.IndexOf(original, StringComparison.Ordinal) + 1 + original.Length, lineText),
+    };
+
+    List<Mutant> Catalog(string file)
+    {
+        var lines = File.ReadAllLines(file);
+
+        int LineOf(string s) => Array.FindIndex(lines, l => l.Contains(s)) + 1;
+
+        var add = LineOf("a + b");
+        var big = LineOf("x > 10");
+        return
+        [
+            M(1, file, add, "Arithmetic", "Add", "a + b", "a - b", lines[add - 1]),
+            M(2, file, big, "Comparison", "Big", "x > 10", "x >= 10", lines[big - 1]),
+            M(3, file, big, "Comparison", "Big", "x > 10", "x <= 10", lines[big - 1]),
+        ];
+    }
+
+    [Test]
+    public async Task A_handle_stays_put_when_other_lines_move_and_changes_with_its_own_lines()
+    {
+        var file = Source(Calc);
+        var before = MutantHandles.For(Catalog(file), dir);
+
+        // A line added above: every mutant moves down a line, and keeps its handle.
+        File.WriteAllText(file, "// a comment\n\n" + Calc);
+        var moved = MutantHandles.For(Catalog(file), dir);
+        await Assert.That(moved[1]).IsEqualTo(before[1]);
+        await Assert.That(moved[2]).IsEqualTo(before[2]);
+
+        // Its own line rewritten: a different mutant.
+        File.WriteAllText(file, Calc.Replace("x > 10", "x > 10 && x < 99"));
+        var rewritten = MutantHandles.For(Catalog(file), dir);
+        await Assert.That(rewritten[2]).IsNotEqualTo(before[2]);
+        await Assert.That(rewritten[1]).IsEqualTo(before[1]);
+
+        // Two mutants at one site are two handles, each shaped as one.
+        await Assert.That(before[2]).IsNotEqualTo(before[3]);
+        await Assert.That(before.Values.All(MutantHandles.IsHandle)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_linked_file_compiled_into_two_targets_gives_each_its_own_handle()
+    {
+        var file = Source(Calc);
+        var one = Catalog(file)[0];
+        var other = one.WithId(101);
+
+        var handles = MutantHandles.For([one, other], dir, m => m.Id > 100 ? "B.dll" : "A.dll");
+
+        await Assert.That(handles[1]).IsNotEqualTo(handles[101]);
+    }
+
+    RunResults Results(params (MutantStatus Status, string? Inferred)[] verdicts)
+    {
+        var file = Source(Calc);
+        var catalog = Catalog(file);
+        var ledger = new VerdictLedger();
+        for (var i = 0; i < verdicts.Length; i++)
+        {
+            ledger.Record(catalog[i].Id, verdicts[i].Status, inferredReason: verdicts[i].Inferred);
+        }
+        var cov = catalog.ToDictionary(
+            m => m.Id,
+            m => new[] { $"Tests.CalcTests.Test{m.Id}", "Tests.CalcTests.Shared" });
+        return RunResults.From(ledger.Snapshot(catalog), catalog, dir, cov,
+            new Dictionary<string, double> { ["Tests.CalcTests.Shared"] = 12.34 }, ["a trust note"], null, 0,
+            ScoreBasis.Covered, aborted: false);
+    }
+
+    [Test]
+    public async Task The_results_keep_each_mutant_with_its_change_member_and_tests()
+    {
+        var results = Results(
+            (MutantStatus.Survived, null),
+            (MutantStatus.Killed, null),
+            (MutantStatus.NoCoverage, null));
+
+        var add = results.Mutants.Single(m => m.Member == "Calc.Add");
+        await Assert.That(add.File).IsEqualTo("src/Calc.cs");
+        await Assert.That(add.Original).IsEqualTo("a + b");
+        await Assert.That(add.Replacement).IsEqualTo("a - b");
+        await Assert.That(add.Status).IsEqualTo("survived");
+        await Assert.That(add.TrustNote).IsNull();
+        await Assert.That(add.Tests.Select(i => results.Tests[i].Name)).Contains("Tests.CalcTests.Shared");
+        await Assert.That(results.Tests.Single(t => t.Name == "Tests.CalcTests.Shared").BaselineMs).IsEqualTo(12.3);
+        await Assert.That(results.Trust).Contains("a trust note");
+    }
+
+    [Test]
+    public async Task Pending_and_timed_out_verdicts_are_kept_apart_from_the_survivors()
+    {
+        var results = Results((MutantStatus.Survived, null), (MutantStatus.Killed, "cooperative timeout"),
+            (MutantStatus.Pending, null));
+
+        await Assert.That(results.Mutants.Count(m => RunQueries.GroupOf(m) == RunQueries.Groups.Survived)).IsEqualTo(1);
+        var untrusted = results.Mutants.Where(m => RunQueries.GroupOf(m) == RunQueries.Groups.Untrusted).ToList();
+        await Assert.That(untrusted.Count).IsEqualTo(2);
+        await Assert.That(untrusted.Single(m => m.Status == "killed").TrustNote!).Contains("timed out");
+        await Assert.That(untrusted.Single(m => m.Status == "pending").TrustNote!).Contains("never scored");
+    }
+
+    string FinishedRun(RunResults results, string id = "20261101-000000-0000")
+    {
+        var runDir = RunStore.Create(dir, id);
+        RunStore.Write(runDir, new RunStatus
+        {
+            Id = id,
+            Phase = RunPhase.Done,
+            Directory = dir,
+            Scope = "all types",
+            Args = [],
+            StartedAt = DateTimeOffset.Now,
+        });
+        results.Write(runDir);
+        return runDir;
+    }
+
+    [Test]
+    public async Task A_page_is_bounded_per_group_and_says_how_many_there_are()
+    {
+        var file = Source(Calc);
+        var template = Results((MutantStatus.Survived, null)).Mutants[0];
+        var many = Enumerable.Range(0, 250)
+            .Select(
+                i => template with
+                {
+                    Handle = $"{i:x12}",
+                    Line = i + 1,
+                    File = i % 2 == 0 ? "src/Calc.cs" : "src/Other.cs"
+                })
+            .ToList();
+        FinishedRun(Results((MutantStatus.Survived, null)) with { Mutants = many });
+
+        var (page, error) = RunQueries.Survivors(dir, null);
+
+        await Assert.That(error).IsNull();
+        var survived = page!.Groups.Single(g => g.Name == RunQueries.Groups.Survived);
+        await Assert.That(survived.Total).IsEqualTo(250);
+        await Assert.That(survived.Items.Count).IsEqualTo(RunQueries.DefaultLimit);
+        await Assert.That(page.Guidance).Contains("signal, not a hard rule");
+
+        // Asking for more than the cap gets the cap; a group and a file glob narrow it.
+        var (big, _) = RunQueries.Survivors(dir, null, limit: 10_000);
+        await Assert.That(big!.Groups.Single(g => g.Name == RunQueries.Groups.Survived).Items.Count)
+            .IsEqualTo(RunQueries.MaxLimit);
+        var (other, _) = RunQueries.Survivors(dir, null, files: "Other.cs", group: RunQueries.Groups.Survived,
+            offset: 120);
+        await Assert.That(other!.Groups.Count).IsEqualTo(1);
+        await Assert.That(other.Groups[0].Total).IsEqualTo(125);
+        await Assert.That(other.Groups[0].Items.Count).IsEqualTo(5);
+        await Assert.That(other.Groups[0].Items.All(i => i.Where.StartsWith("src/Other.cs:"))).IsTrue();
+        _ = file;
+    }
+
+    [Test]
+    public async Task A_run_with_nothing_to_list_says_why()
+    {
+        await Assert.That(RunQueries.Survivors(dir, null).Error!).Contains("no detached runs");
+
+        var runDir = RunStore.Create(dir, "20261101-000000-0000");
+        RunStore.Write(runDir, new RunStatus
+        {
+            Id = "20261101-000000-0000",
+            Phase = RunPhase.Starting,
+            Directory = dir,
+            Scope = "all types",
+            Args = [],
+            StartedAt = DateTimeOffset.Now,
+        });
+        await Assert.That(RunQueries.Survivors(dir, null).Error!).Contains("still in starting");
+        await Assert.That(RunQueries.Survivors(dir, null, group: "nope").Error!).Contains("unknown group");
+    }
+
+    [Test]
+    public async Task The_change_reads_on_one_line()
+    {
+        var m = Results((MutantStatus.Survived, null)).Mutants[0] with
+        {
+            Original = "if (x)\n    {\n        return;\n    }",
+            Replacement = "",
+        };
+
+        await Assert.That(RunQueries.Change(m)).IsEqualTo("if (x) { return; } → (removed)");
+    }
+
+    [Test]
+    public async Task The_setup_names_what_a_run_would_use_without_building()
+    {
+        var setup = RunQueries.DescribeSetup(dir);
+        await Assert.That(setup.Source).IsEqualTo("none");
+        await Assert.That(setup.Problem).IsNotNull();
+        await Assert.That(setup.Config).IsNull();
+
+        Directory.CreateDirectory(Path.Combine(dir, MutatoDir.Name));
+        File.WriteAllText(
+            MutatoDir.ConfigPath(dir),
+            """{ "project": "src/Lib.csproj", "tests-project": "test/Lib.Tests.csproj" }""");
+        setup = RunQueries.DescribeSetup(dir);
+        await Assert.That(setup.Source).IsEqualTo("config");
+        await Assert.That(setup.Targets).IsEquivalentTo(["src/Lib.csproj"]);
+        await Assert.That(setup.Suites.Single().Project).IsEqualTo("test/Lib.Tests.csproj");
+
+        File.WriteAllText(MutatoDir.ConfigPath(dir), "{ not json");
+        await Assert.That(RunQueries.DescribeSetup(dir).ConfigProblem).IsNotNull();
+    }
+
+    [Test]
+    [Arguments("Window*.cs", "src/UI/WindowManager.cs", true)]
+    [Arguments("**/Retry/*.cs", "src/Polly/Retry/RetryHelper.cs", true)]
+    [Arguments("Retry/*.cs", "src/Polly/Retry/RetryHelper.cs", true)]
+    [Arguments("src/Calc.cs", "src/Calc.cs", true)]
+    [Arguments("alc.cs", "src/Calc.cs", false)]
+    [Arguments("*.cs", "src/Calc.fs", false)]
+    public async Task A_files_glob_means_what_it_means_to_the_files_flag(string glob, string path, bool matches)
+    {
+        await Assert.That(FileGlob.Matches(glob, path)).IsEqualTo(matches);
+    }
+}

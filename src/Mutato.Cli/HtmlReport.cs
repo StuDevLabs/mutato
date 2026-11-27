@@ -489,7 +489,7 @@ public static class HtmlReport
     /// drop control separators and all-numeric dotted segments — C# member names
     /// can't be purely numeric, so real name parts always survive.
     /// </summary>
-    private static string PrettyTestName(string uid) =>
+    internal static string PrettyTestName(string uid) =>
         string.Join(".", uid.Replace('\u001f', '.').Split('.')
             .Where(seg => seg.Length > 0 && !seg.All(char.IsDigit)));
 

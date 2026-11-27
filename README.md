@@ -336,6 +336,7 @@ to it:
 ```bash
 mutato run --detach            # prints the run id; scoped to your changes against the default branch
 mutato status --wait 60        # phase, progress, time left; the outcome in words once it ends
+mutato survivors               # survived / untrusted / no-coverage, a page at a time, each with a stable handle
 mutato cancel                  # stop it as Ctrl-C would; the partial results stay readable
 ```
 

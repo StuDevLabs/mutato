@@ -361,6 +361,8 @@ public static class CliApp
         root.Subcommands.Add(runCommand);
         root.Subcommands.Add(RunCommands.BuildStatusCommand());
         root.Subcommands.Add(RunCommands.BuildCancelCommand());
+        root.Subcommands.Add(RunCommands.BuildSurvivorsCommand());
+        root.Subcommands.Add(RunCommands.BuildSetupCommand());
         root.Subcommands.Add(RunCommands.BuildSuperviseCommand());
         root.Subcommands.Add(BuildInitCommand());
         root.Subcommands.Add(BuildProbeCommand());

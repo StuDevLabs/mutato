@@ -255,6 +255,20 @@ processes, always whole; every surface (`mutato status`, the MCP tools) only rea
 whose supervisor is gone reads as failed.
 _Avoid_: run status (that is one field of it, the phase)
 
+**Mutant handle**:
+A 12-hex name for one mutant that a later run gives the same mutant (#641), so an agent can write tests and then
+recheck exactly the mutants it aimed at. A hash of the run history's own key for the mutant (file relative to the
+repo, containing member, operator, the change, and the source lines its span covers with columns, plus an ordinal
+among identical mutants in one member), taken over the whole build as those keys are. No line numbers and no test
+code are in it, so adding tests or editing elsewhere in the file leaves it alone; editing the mutant's own lines
+makes it a different mutant. Catalog ids, by contrast, are positions in one build and move.
+_Avoid_: mutant id (that is the catalog id, per build)
+
+**Untrusted verdict**:
+A verdict mutato itself would not stand behind, listed apart from the survivors: a mutant never scored (Pending),
+a kill inferred from a budget rather than a failing test (a coop-timeout or hang), or a verdict decided warm on a
+mutant that only runs on first touch. No test should be written against one.
+
 ### Emission
 
 **Site**:

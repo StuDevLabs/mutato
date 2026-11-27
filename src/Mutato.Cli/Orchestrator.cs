@@ -478,7 +478,10 @@ public static partial class Orchestrator
             Timings: several
                 ? swept.Select(
                     s => new SuiteTiming(s.Name, s.WarmCovered, s.Ledger, s.Sweep.Stats(), s.Coverage.Map)).ToList()
-                : null));
+                : null,
+            KeyCatalog: keyCatalog,
+            Baselines: scored.SelectMany(s => s.Coverage.CaseMs).GroupBy(kv => kv.Key)
+                .ToDictionary(g => g.Key, g => g.First().Value)));
         if (targets.Count > 1)
         {
             ReportTargets(ui, targets, outcome);
@@ -4952,7 +4955,11 @@ public static partial class Orchestrator
         // FirstTouch.
         IReadOnlyList<FirstTouchScan>? FirstTouches = null,
         // Each suite's warm sweep for the MUTATE_TIMING dump, in a run with several; null for a run's only suite.
-        IReadOnlyList<SuiteTiming>? Timings = null);
+        IReadOnlyList<SuiteTiming>? Timings = null,
+        // Every mutant the build made, in scope or not: a detached run's mutant handles are keyed over it (#641).
+        IReadOnlyList<Mutant>? KeyCatalog = null,
+        // Each test's unmutated duration, from every suite's coverage pass (the first suite's, for a uid two share).
+        IReadOnlyDictionary<string, double>? Baselines = null);
 
     /// <summary>One suite's warm sweep as the timing dump reads it: its own ledger, budgets and covering tests.</summary>
     private sealed record SuiteTiming(string Suite, IReadOnlyList<Mutant> WarmCovered, VerdictLedger Ledger,
@@ -5205,15 +5212,23 @@ public static partial class Orchestrator
                 MutatoDir.EnsureCreated(Directory.GetCurrentDirectory());
             }
             // The summary's report row is the on-screen pointer; just write the file.
-            WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap,
-                TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
-                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm,
-                    ctx.Linked),
+            WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap, TrustNotesOf(),
                 plan.ThresholdBasis,
                 ctx.TargetOf));
             RunReporter.Current?.ReportWritten(hf);
         }
+        // A detached run (#641) also keeps every mutant in a form its queries read: handle, change, verdict, tests.
+        if (RunReporter.Current is { } reporter)
+        {
+            reporter.WriteResults(RunResults.From(outcome, ctx.KeyCatalog ?? outcome.Catalog,
+                Directory.GetCurrentDirectory(), ctx.CovMap, ctx.Baselines ?? new Dictionary<string, double>(),
+                TrustNotesOf(), ctx.TargetOf, sweep.TimeoutKilled + sweep.CrashKilled, plan.ThresholdBasis,
+                ctx.Aborted));
+        }
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak, plan.ThresholdBasis);
+
+        IReadOnlyList<string> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
+            ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked);
     }
 
     private static void WriteArtifact(string path, string content)
