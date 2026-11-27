@@ -3522,7 +3522,7 @@ public static partial class Orchestrator
 
             if (!auditPass && before is { } held && m is not null)
             {
-                Memory.Observe(held, (usage.Bytes, usage.PeakBytes), classesOf(m));
+                Memory.Observe(m.Id, held, (usage.Bytes, usage.PeakBytes), classesOf(m));
             }
 
             if (!measureLanes)
@@ -3736,11 +3736,15 @@ public static partial class Orchestrator
 
                     Interlocked.Increment(ref Respawns);
                     drift = new DriftDetector();
+                    // It ran this mutant already: its next reading is not a fresh lane's.
+                    lastSized = worker;
                     lastRunAt = Stopwatch.GetTimestamp();
                     return true;
                 }
 
                 var sizedWorker = worker;
+                // So the peak read after the mutant is the mutant's own, not the worker's over its life (#643).
+                worker.ResetPeak();
                 var sizeBefore = worker.Usage() is { } u
                     ? (u.Bytes, u.PeakBytes, Fresh: !ReferenceEquals(worker, lastSized))
                     : ((long Bytes, long PeakBytes, bool Fresh)?)null;

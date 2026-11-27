@@ -189,38 +189,38 @@ internal sealed class LaneMemory
 
     private readonly Dictionary<string, (int Runs, int Grew, long MostGrown)> classes = new(StringComparer.Ordinal);
     private readonly List<long> freshBytes = [];
-    private readonly long[] mostGrown = new long[NameAfter];
-    private int readings;
+    private readonly Dictionary<int, long> reachOf = [];
     private long largestBytes;
 
     /// <summary>The most any lane has held.</summary>
     public long LargestBytes => Interlocked.Read(ref largestBytes);
 
     /// <summary>What a lane grows to running one mutant: what a fresh lane holds (the median over the run's workers)
-    /// plus the growth <see cref="NameAfter"/> of its mutants reached. 0 before that many readings, or without a
-    /// fresh worker's.</summary>
+    /// plus the growth <see cref="NameAfter"/> of its mutants reached, each counted once however often it ran. 0 before
+    /// that many mutants, or without a fresh worker's reading.</summary>
     public long ReachBytes
     {
         get
         {
             lock (classes)
             {
-                if (readings < NameAfter || freshBytes.Count == 0)
+                if (reachOf.Count < NameAfter || freshBytes.Count == 0)
                 {
                     return 0;
                 }
 
-                var sorted = freshBytes.Order().ToList();
-                return sorted[(sorted.Count - 1) / 2] + mostGrown[NameAfter - 1];
+                var fresh = freshBytes.Order().ToList();
+                return fresh[(fresh.Count - 1) / 2] + reachOf.Values.OrderDescending().ElementAt(NameAfter - 1);
             }
         }
     }
 
+    /// <param name="mutant">The mutant's id: one run again (a requeue) counts once, at its larger growth.</param>
     /// <param name="before">What the lane held before the mutant, the most it had held by then, and whether the
     /// mutant is the worker's first.</param>
     /// <param name="after">What it held after, and the most it has held so far.</param>
     /// <param name="covering">The classes of the mutant's covering tests.</param>
-    public void Observe((long Bytes, long PeakBytes, bool Fresh) before, (long Bytes, long PeakBytes) after,
+    public void Observe(int mutant, (long Bytes, long PeakBytes, bool Fresh) before, (long Bytes, long PeakBytes) after,
         IEnumerable<string> covering)
     {
         var size = Math.Max(after.Bytes, after.PeakBytes);
@@ -230,25 +230,19 @@ internal sealed class LaneMemory
             was = now;
         }
 
-        // The peak is the worker's over its life: it is this mutant's only where it rose during it.
+        // The peak is the worker's since it was last reset, which the lanes do before each mutant where the platform
+        // can (Worker.ResetPeak); where it can't, it is this mutant's only where it rose during it.
         var reached = after.PeakBytes > before.PeakBytes ? Math.Max(after.Bytes, after.PeakBytes) : after.Bytes;
         var reach = Math.Max(0, reached - before.Bytes);
         var grown = after.Bytes - before.Bytes;
         lock (classes)
         {
-            readings++;
             if (before.Fresh)
             {
                 freshBytes.Add(before.Bytes);
             }
 
-            for (var i = 0; i < mostGrown.Length; i++)
-            {
-                if (reach > mostGrown[i])
-                {
-                    (reach, mostGrown[i]) = (mostGrown[i], reach);
-                }
-            }
+            reachOf[mutant] = Math.Max(reach, reachOf.GetValueOrDefault(mutant));
 
             foreach (var cls in covering)
             {
