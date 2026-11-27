@@ -189,7 +189,7 @@ internal sealed class LaneMemory
 
     private readonly Dictionary<string, (int Runs, int Grew, long MostGrown)> classes = new(StringComparer.Ordinal);
     private readonly List<long> freshBytes = [];
-    private readonly Dictionary<int, long> reachOf = [];
+    private readonly Dictionary<int, (long Reach, long Grown)> mutants = [];
     private long largestBytes;
 
     /// <summary>The most any lane has held.</summary>
@@ -204,13 +204,14 @@ internal sealed class LaneMemory
         {
             lock (classes)
             {
-                if (reachOf.Count < NameAfter || freshBytes.Count == 0)
+                if (mutants.Count < NameAfter || freshBytes.Count == 0)
                 {
                     return 0;
                 }
 
                 var fresh = freshBytes.Order().ToList();
-                return fresh[(fresh.Count - 1) / 2] + reachOf.Values.OrderDescending().ElementAt(NameAfter - 1);
+                return fresh[(fresh.Count - 1) / 2] + mutants.Values.Select(v => v.Reach).OrderDescending()
+                    .ElementAt(NameAfter - 1);
             }
         }
     }
@@ -225,7 +226,8 @@ internal sealed class LaneMemory
         }
     }
 
-    /// <param name="mutant">The mutant's id: one run again (a requeue) counts once, at its larger growth.</param>
+    /// <param name="mutant">The mutant's id: one read again (a requeue, or a recheck in a fresh worker) counts once,
+    /// at its larger growth, both toward a lane's size and toward its covering classes.</param>
     /// <param name="before">What the lane held before the mutant, and the most it had held by then.</param>
     /// <param name="after">What it held after, and the most it has held so far.</param>
     /// <param name="covering">The classes of the mutant's covering tests.</param>
@@ -246,14 +248,15 @@ internal sealed class LaneMemory
         var grown = after.Bytes - before.Bytes;
         lock (classes)
         {
-            reachOf[mutant] = Math.Max(reach, reachOf.GetValueOrDefault(mutant));
+            var first = !mutants.TryGetValue(mutant, out var seen);
+            var newlyGrew = grown >= GrowthBytes && (first || seen.Grown < GrowthBytes);
+            mutants[mutant] = first ? (reach, grown) : (Math.Max(seen.Reach, reach), Math.Max(seen.Grown, grown));
 
             foreach (var cls in covering)
             {
                 var (runs, grew, most) = classes.GetValueOrDefault(cls);
-                classes[cls] = grown >= GrowthBytes
-                    ? (runs + 1, grew + 1, Math.Max(most, grown))
-                    : (runs + 1, grew, most);
+                classes[cls] = (runs + (first ? 1 : 0), grew + (newlyGrew ? 1 : 0),
+                    grown >= GrowthBytes ? Math.Max(most, grown) : most);
             }
         }
     }

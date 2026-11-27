@@ -697,6 +697,32 @@ public class MemoryAdmissionTests
     }
 
     [Test]
+    public async Task A_mutant_read_in_two_workers_counts_once_for_its_classes_at_its_larger_growth()
+    {
+        // A warm-first recheck: the mutant grew its first worker by 1 GB, and its fresh replacement by 40 MB.
+        var lanes = new LaneMemory();
+        var once = Id();
+        for (var i = 0; i < 3; i++)
+        {
+            lanes.Read(once, (200 * Mb, 200 * Mb, true), (1200 * Mb, 1200 * Mb), [ForLoop]);
+        }
+
+        // Read three times, it is still one mutant: not enough to name a class or size a lane.
+        await Assert.That(lanes.Heaviest()).IsNull();
+        await Assert.That(lanes.ReachBytes).IsEqualTo(0);
+
+        for (var i = 0; i < 2; i++)
+        {
+            var m = Id();
+            lanes.Read(m, (200 * Mb, 200 * Mb, false), (1200 * Mb, 1200 * Mb), [ForLoop]);
+            lanes.Read(m, (200 * Mb, 200 * Mb, true), (240 * Mb, 240 * Mb), [ForLoop]);
+        }
+
+        await Assert.That(lanes.Heaviest()).IsEqualTo(((string, long)?)(ForLoop, 1000 * Mb));
+        await Assert.That(lanes.ReachBytes).IsEqualTo(200 * Mb + 1000 * Mb);
+    }
+
+    [Test]
     public async Task A_mutant_run_again_counts_once()
     {
         // A mutant requeued after a cooperative timeout is read again: two mutants are not three.

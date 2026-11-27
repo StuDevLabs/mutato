@@ -3748,14 +3748,18 @@ public static partial class Orchestrator
 
                 // Retire this worker and carry on in a fresh one, where no earlier mutant has run.
                 // False when there is no fresh one to carry on in, and the mutant stays unscored.
-                // runsMutant: false when the fresh one only checks a test with no mutant active (#643): the mutant's
-                // reading is taken from the worker it ran in, and none from that one.
+                // The mutant's reading in the worker it ran in is kept before that one goes (#643); the fresh one is
+                // read again if it reruns the mutant, and not at all (runsMutant: false) if it only checks a test
+                // with no mutant active.
                 async Task<bool> MoveToFreshWorkerAsync(string why, bool runsMutant = true)
                 {
-                    if (!runsMutant)
+                    if (ReferenceEquals(worker, sizedWorker))
                     {
                         ObserveMutant();
                     }
+
+                    sizedWorker = null;
+                    sizeBefore = sizeAfter = null;
 
                     Retire(worker, why, gap);
                     worker = abort.IsCancellationRequested ? null : await ReplaceAsync(why, gap);
@@ -3774,8 +3778,6 @@ public static partial class Orchestrator
                     }
                     else
                     {
-                        sizedWorker = null;
-                        sizeBefore = sizeAfter = null;
                         lastSized = worker;
                     }
 
