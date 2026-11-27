@@ -586,6 +586,21 @@ public static partial class Orchestrator
             }
         }
 
+        /// <summary>The classes in a suite's test assembly that could hold tests (<see cref="TestSelection.CandidateClasses"/>);
+        /// none when it can't be read.</summary>
+        public static IReadOnlyList<string> Classes(string tests)
+        {
+            try
+            {
+                return TestSelection.CandidateClasses(tests);
+            }
+            catch (Exception e) when (e is IOException or BadImageFormatException or InvalidOperationException
+                or UnauthorizedAccessException)
+            {
+                return [];
+            }
+        }
+
         /// <summary>This suite takes no further part in the run, which says why.</summary>
         private void Skip(RunUi ui, string why)
         {

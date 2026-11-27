@@ -148,6 +148,23 @@ public sealed class TestSelection
         return p == pattern.Length;
     }
 
+    /// <summary>Each pattern that matches none of <paramref name="classes"/>, as the flag that spells it
+    /// (<c>--exclude-test-class X</c>): includes first, then excludes, each in the order given.</summary>
+    public IReadOnlyList<string> Unmatched(IEnumerable<string> classes)
+    {
+        var names = classes.Select(Normalize).Select(full =>
+        {
+            var dot = full.LastIndexOf('.');
+            return (Full: full, Bare: dot < 0 ? full : full[(dot + 1)..]);
+        }).ToList();
+        bool None(string p) => !names.Any(n => PatternMatches(p, n.Full, n.Bare));
+        return
+        [
+            .. Include.Where(None).Select(p => $"--test-class {p}"),
+            .. Exclude.Where(None).Select(p => $"--exclude-test-class {p}"),
+        ];
+    }
+
     /// <summary>The selection as the flags that spell it, for messages.</summary>
     public string Describe()
     {
