@@ -17,7 +17,12 @@ namespace Mutato.Cli;
 public abstract class RunUi : IAsyncDisposable
 {
     /// <summary>Live on an interactive terminal unless opted out (--plain / NO_COLOR).</summary>
-    public static RunUi Create(bool plainFlag) => IsPlain(plainFlag) ? new PlainRunUi() : new LiveRunUi();
+    public static RunUi Create(bool plainFlag)
+    {
+        RunUi ui = IsPlain(plainFlag) ? new PlainRunUi() : new LiveRunUi();
+        // A detached run (#641) keeps its status file current from the same events.
+        return RunReporter.Current is { } reporter ? new ReportingRunUi(ui, reporter) : ui;
+    }
 
     /// <summary>
     /// Whether this run renders line-oriented output rather than anything that rewrites the

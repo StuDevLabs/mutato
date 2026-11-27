@@ -328,6 +328,22 @@ timeout always catches those, but referencing the optional **`Mutato.Testing`** 
 operation magnitudes where the tests already control time. The library is inert under a normal test
 run. See [mutato.dev/docs/hooks](https://mutato.dev/docs/hooks).
 
+## Use with an agent
+
+A run takes minutes to hours, so an agent (or a script) starts it in the background and comes back
+to it:
+
+```bash
+mutato run --detach            # prints the run id; scoped to your changes against the default branch
+mutato status --wait 60        # phase, progress, time left; the outcome in words once it ends
+mutato cancel                  # stop it as Ctrl-C would; the partial results stay readable
+```
+
+A detached run outlives the shell that started it and keeps its status, log and report in
+`.mutato/runs/<id>/`. With no `--since`/`--files`/`--filter` it mutates only the working tree's
+changes against the default branch (`--all` for the whole repo), and a clone runs one at a time.
+See [mutato.dev/docs/agents](https://mutato.dev/docs/agents).
+
 ## How it works
 
 1. **Mutate** — during a normal build, `csc-mutato` rewrites your sources into one assembly carrying

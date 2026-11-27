@@ -1,0 +1,408 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+namespace Mutato.Cli;
+
+/// <summary>
+/// Detached runs (#641): a mutate run started in the background, which outlives whatever started it (a shell, an
+/// agent's MCP server) and writes its state to <c>.mutato/runs/&lt;id&gt;/</c>, where every other command reads it.
+///
+/// Three processes take part. <c>mutato run --detach</c> writes the run's first status, starts the supervisor and
+/// returns once the supervisor has the clone's lock. The supervisor (hidden <c>supervise</c> command) leads its own
+/// session and process group, holds the lock for the run's life, captures every line the run and its children print
+/// into <c>run.log</c>, and writes the final status from the run's exit code, even when the run dies by a signal.
+/// The run itself is the ordinary pipeline in <c>--plain</c> mode with <c>--run-dir</c>, which keeps the status
+/// current through <see cref="RunReporter"/>.
+/// </summary>
+internal static class DetachedRun
+{
+    /// <summary>How long <c>mutato cancel</c> waits for a run to wind down before killing what's left of it.</summary>
+    public static readonly TimeSpan CancelGrace = TimeSpan.FromSeconds(60);
+
+    /// <summary>How long a start waits for the supervisor to take the lock.</summary>
+    private static readonly TimeSpan StartWait = TimeSpan.FromSeconds(20);
+
+    /// <summary>The result of a start: the new run, or why it wasn't started.</summary>
+    public sealed record StartResult(string? Id, string? RunDir, string? Refusal, RunLockInfo? Holder = null);
+
+    /// <summary>
+    /// Starts a detached run in <paramref name="repoDir"/> with the mutate flags <paramref name="args"/> (no
+    /// <c>--detach</c>), described as <paramref name="scope"/>. Refused, naming the run already going, when the clone
+    /// has one.
+    /// </summary>
+    public static StartResult Start(string repoDir, IReadOnlyList<string> args, string scope)
+    {
+        repoDir = PathCanon.Full(repoDir);
+        if (RunLock.Holder(repoDir) is { } holder)
+        {
+            return Refused(holder);
+        }
+
+        RunStore.Prune(repoDir);
+        var now = DateTimeOffset.Now;
+        var id = RunStore.NewId(now);
+        var runDir = RunStore.Create(repoDir, id);
+        RunStore.Write(runDir, new RunStatus
+        {
+            Id = id,
+            Phase = RunPhase.Starting,
+            Directory = repoDir,
+            Scope = scope,
+            Args = args,
+            StartedAt = now,
+        });
+
+        var psi = SelfPsi(repoDir);
+        psi.ArgumentList.Add(SuperviseCommand);
+        psi.ArgumentList.Add(runDir);
+        // The supervisor speaks to nobody: its stdio is closed off from the starter's (an MCP server's stdout is the
+        // protocol), and on Windows it gets a console of its own instead of the starter's.
+        psi.RedirectStandardInput = true;
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.CreateNoWindow = true;
+        using (var supervisor = Process.Start(psi) ?? throw new InvalidOperationException("could not start the run"))
+        {
+            supervisor.StandardInput.Close();
+        }
+
+        // Returns once the supervisor holds the lock (it moves the run past Starting), or has been refused it.
+        var deadline = DateTime.UtcNow + StartWait;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (RunStore.Read(runDir) is { } s && s.Phase != RunPhase.Starting)
+            {
+                if (s.Problem == RunProblem.Refused)
+                {
+                    TryDelete(runDir);
+                    return Refused(RunLock.Holder(repoDir) ?? new RunLockInfo { Id = "?", RunDir = "?" });
+                }
+                return new StartResult(id, runDir, null);
+            }
+            Thread.Sleep(100);
+        }
+        return new StartResult(id, runDir, null);
+    }
+
+    private static StartResult Refused(RunLockInfo holder) =>
+        new(null, null, $"a mutato run is already going in this clone: {holder.Id}"
+            + (holder.RunDir is { Length: > 1 } dir ? $" ({dir})" : "")
+            + ". Wait for it (mutato status --wait) or stop it (mutato cancel) first.", holder);
+
+    public const string SuperviseCommand = "supervise";
+
+    /// <summary>
+    /// The supervisor: leads a new session (Unix) so nothing that ends the starter's ends the run, takes the clone's
+    /// lock, runs the pipeline with its output captured to the log, and writes the final status.
+    /// </summary>
+    public static async Task<int> SuperviseAsync(string runDir)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            // Not a group leader (the starter forked it), so this succeeds: a new session and process group, with no
+            // controlling terminal, that a cancel can signal as one.
+            _ = Posix.setsid();
+        }
+        var run = RunStore.Read(runDir);
+        if (run is null)
+        {
+            return 1;
+        }
+
+        var cancelRequested = false;
+        // A cancel signals the whole group, this process included: the run winds itself down, and this one waits.
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            cancelRequested = true;
+        };
+
+        using var held = RunLock.TryAcquire(run.Directory, run.Id, runDir, out var holder);
+        if (held is null)
+        {
+            RunStore.Write(runDir, run with
+            {
+                Phase = RunPhase.Failed,
+                Problem = RunProblem.Refused,
+                FinishedAt = DateTimeOffset.Now,
+                ExitCode = ExitCodes.NoResult,
+                Outcome = $"refused: run {holder?.Id ?? "?"} is already going in this clone",
+            });
+            return ExitCodes.NoResult;
+        }
+
+        using var self = Process.GetCurrentProcess();
+        RunStore.Write(runDir, run with
+        {
+            Phase = RunPhase.Setup,
+            Pid = Environment.ProcessId,
+            PidStartedAt = new DateTimeOffset(self.StartTime),
+        });
+
+        var psi = SelfPsi(run.Directory);
+        foreach (var a in run.Args)
+        {
+            psi.ArgumentList.Add(a);
+        }
+        psi.ArgumentList.Add("--plain");
+        psi.ArgumentList.Add(RunDirOption);
+        psi.ArgumentList.Add(runDir);
+        var exitCode = await RunLoggedAsync(psi, RunStore.LogPath(runDir));
+        Finish(runDir, exitCode, cancelRequested);
+        return exitCode;
+    }
+
+    /// <summary>The hidden flag that makes a mutate run report to a run folder.</summary>
+    public const string RunDirOption = "--run-dir";
+
+    /// <summary>Runs <paramref name="psi"/> with its stdout and stderr appended, line by line, to
+    /// <paramref name="logPath"/>; its exit code, or <see cref="ExitCodes.NoResult"/> when it couldn't start.</summary>
+    internal static async Task<int> RunLoggedAsync(ProcessStartInfo psi, string logPath)
+    {
+        psi.RedirectStandardInput = true;
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.UseShellExecute = false;
+        await using var log = new StreamWriter(
+            new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+        {
+            AutoFlush = true,
+        };
+        var gate = new Lock();
+
+        void Line(string? line)
+        {
+            if (line is not null)
+            {
+                lock (gate)
+                {
+                    log.WriteLine(line);
+                }
+            }
+        }
+
+        Process? p;
+        try
+        {
+            p = Process.Start(psi);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Line($"mutato: could not start the run: {e.Message}");
+            return ExitCodes.NoResult;
+        }
+        if (p is null)
+        {
+            Line("mutato: could not start the run");
+            return ExitCodes.NoResult;
+        }
+
+        using (p)
+        {
+            p.StandardInput.Close();
+            p.OutputDataReceived += (_, e) => Line(e.Data);
+            p.ErrorDataReceived += (_, e) => Line(e.Data);
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            await p.WaitForExitAsync();
+            // WaitForExitAsync returns once both streams have hit end of file, so every line is in.
+            return p.ExitCode;
+        }
+    }
+
+    /// <summary>Writes the run's final status from its exit code, over what the run itself last wrote.</summary>
+    internal static void Finish(string runDir, int exitCode, bool cancelRequested)
+    {
+        var last = RunStore.Read(runDir);
+        if (last is null)
+        {
+            return;
+        }
+
+        cancelRequested |= last.CancelRequested;
+        var phase = exitCode switch
+        {
+            ExitCodes.Completed or ExitCodes.BelowBreak => RunPhase.Done,
+            ExitCodes.Aborted => RunPhase.Cancelled,
+            _ when cancelRequested => RunPhase.Cancelled,
+            _ => RunPhase.Failed,
+        };
+        RunStore.Write(runDir, last with
+        {
+            Phase = phase,
+            ExitCode = exitCode,
+            Outcome = Outcome(last, exitCode, cancelRequested),
+            FinishedAt = DateTimeOffset.Now,
+            Eta = null,
+            CancelRequested = cancelRequested,
+        });
+    }
+
+    /// <summary>What a run's exit code means, in words, with what to do about it: the exit-code table
+    /// (<see cref="ExitCodes"/>), made specific by how far the run got.</summary>
+    internal static string Outcome(RunStatus last, int exitCode, bool cancelRequested)
+    {
+        var counts = last.Counts is { } c
+            ? $"score {c.Score:0.#}% ({c.Killed} killed, {c.Survived} survived, {c.NoCoverage} with no coverage"
+              + (c.Timeouts > 0 ? $", {c.Timeouts} timed out" : "") + ")"
+            : null;
+        return exitCode switch
+        {
+            ExitCodes.Completed => counts is null ? "completed" : $"completed: {counts}",
+            ExitCodes.BelowBreak => $"completed, below the break threshold: {counts ?? "see the report"}",
+            // A cancel that stopped the build ends it with the build's own failure, not 130.
+            _ when exitCode == ExitCodes.Aborted || cancelRequested => last.Report is not null
+                ? $"cancelled: the partial results are in the report{(counts is null ? "" : $" ({counts})")}"
+                : "cancelled before any mutant was scored",
+            ExitCodes.NoResult => last.Problem switch
+            {
+                RunProblem.BaselineRed =>
+                    "baseline red: the tests fail with no mutation at all, so no verdict could be trusted. Fix the failing tests first (the log names them)",
+                RunProblem.BaselineEmpty =>
+                    "the baseline ran no tests: check the test project and any --test-class selection",
+                _ => last.Phase switch
+                {
+                    RunPhase.Setup or RunPhase.Starting =>
+                        "no result: setup failed (a bad flag or config, or no target or test project found; see the log)",
+                    RunPhase.Build =>
+                        "no result: the build or instrumentation failed (see the log)",
+                    _ => "no result: nothing scored can be trusted (see the log)",
+                },
+            },
+            _ when !OperatingSystem.IsWindows() && exitCode > 128 =>
+                $"the run's process was killed by signal {exitCode - 128}"
+                + (exitCode - 128 == 9 ? " (out of memory, or a hard kill)" : "") + "; see the log",
+            _ => $"the run's process exited with code {exitCode} (see the log)",
+        };
+    }
+
+    /// <summary>
+    /// Stops a running run the way Ctrl-C stops one in a terminal: an interrupt to its whole process group, after
+    /// which it reports its partial results and exits. What's left after <see cref="CancelGrace"/> is killed. On
+    /// Windows, where there is no group to interrupt, the run's process tree is killed outright and no partial report
+    /// is written.
+    /// </summary>
+    public static async Task<RunStatus> CancelAsync(string runDir, RunStatus status, TimeSpan grace,
+        CancellationToken ct = default)
+    {
+        if (RunPhase.IsFinal(status.Phase) || !RunStore.IsAlive(status) || status.Pid is not { } pid)
+        {
+            return RunStore.Live(status);
+        }
+
+        RunStore.Write(runDir, status with { CancelRequested = true });
+        if (OperatingSystem.IsWindows())
+        {
+            KillTree(pid);
+        }
+        else
+        {
+            _ = Posix.kill(-pid, Posix.SIGINT);
+        }
+
+        var deadline = DateTime.UtcNow + grace;
+        while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
+        {
+            if (RunStore.Read(runDir) is { } s && (RunPhase.IsFinal(s.Phase) || !RunStore.IsAlive(s)))
+            {
+                break;
+            }
+            await Task.Delay(250, CancellationToken.None);
+        }
+
+        if (RunStore.Read(runDir) is { } now && !RunPhase.IsFinal(now.Phase))
+        {
+            if (RunStore.IsAlive(now))
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    KillTree(pid);
+                }
+                else
+                {
+                    _ = Posix.kill(-pid, Posix.SIGKILL);
+                }
+                await Task.Delay(500, CancellationToken.None);
+            }
+            // The supervisor is gone (it was killed with the rest), so nothing else will write this.
+            RunStore.Write(runDir, now with
+            {
+                Phase = RunPhase.Cancelled,
+                CancelRequested = true,
+                FinishedAt = DateTimeOffset.Now,
+                Eta = null,
+                Outcome = OperatingSystem.IsWindows()
+                    ? "cancelled: the run's processes were killed, so no partial report was written"
+                    : $"cancelled: the run didn't stop within {grace.TotalSeconds:F0}s of the interrupt and was killed; the partial results may be missing",
+            });
+        }
+        return RunStore.Live(RunStore.Read(runDir) ?? status);
+    }
+
+    /// <summary>Waits up to <paramref name="wait"/> for the run to end; the status as it then stands.</summary>
+    public static async Task<RunStatus> WaitAsync(string runDir, RunStatus status, TimeSpan wait,
+        CancellationToken ct = default)
+    {
+        var deadline = DateTime.UtcNow + wait;
+        var live = RunStore.Live(status);
+        while (!RunPhase.IsFinal(live.Phase) && DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(
+                    TimeSpan.FromMilliseconds(
+                        Math.Min(500, Math.Max(1, (deadline - DateTime.UtcNow).TotalMilliseconds))),
+                    ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            live = RunStore.Live(RunStore.Read(runDir) ?? live);
+        }
+        return live;
+    }
+
+    private static void KillTree(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            p.Kill(entireProcessTree: true);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException
+            or System.ComponentModel.Win32Exception) { }
+    }
+
+    /// <summary>mutato relaunching itself, as its workers are started: <c>dotnet exec Mutato.Cli.dll</c>.</summary>
+    private static ProcessStartInfo SelfPsi(string workingDir)
+    {
+        var psi = new ProcessStartInfo("dotnet") { UseShellExecute = false, WorkingDirectory = workingDir };
+        psi.ArgumentList.Add("exec");
+        psi.ArgumentList.Add(Assembly.GetEntryAssembly()!.Location);
+        return psi;
+    }
+
+    private static void TryDelete(string dir)
+    {
+        try
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}
+
+/// <summary>The two POSIX calls .NET has no API for: a new session, and a signal to a process group.</summary>
+internal static partial class Posix
+{
+    public const int SIGINT = 2;
+    public const int SIGKILL = 9;
+
+    [DllImport("libc", SetLastError = true)]
+    public static extern int setsid();
+
+    [DllImport("libc", SetLastError = true)]
+    public static extern int kill(int pid, int sig);
+}

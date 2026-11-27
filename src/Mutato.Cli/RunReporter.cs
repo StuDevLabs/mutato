@@ -1,0 +1,256 @@
+using System.Diagnostics;
+using Mutato;
+
+namespace Mutato.Cli;
+
+/// <summary>
+/// The run process's side of a detached run (#641): keeps the run's <c>status.json</c> current while the mutate
+/// pipeline runs, through the phase hooks the orchestrator calls and the <see cref="ReportingRunUi"/> wrapped around
+/// its UI. One per process, set by the hidden <c>--run-dir</c> flag the supervisor passes; absent (null) in every
+/// ordinary run, where none of this happens.
+/// </summary>
+internal sealed class RunReporter : IDisposable
+{
+    /// <summary>The detached run this process is, or null for an ordinary run.</summary>
+    public static RunReporter? Current
+    {
+        get; private set;
+    }
+
+    private readonly string runDir;
+    private readonly Lock gate = new();
+    private readonly Timer flush;
+    private RunStatus status;
+    private bool dirty;
+
+    // Progress, fed by the UI's events; read by the flush.
+    private readonly Stopwatch sweepClock = new();
+    private SweepEta? eta;
+    private int mutants, warmDone, warmTotal, coldDone, coldTotal;
+    private string? suite;
+
+    private RunReporter(string runDir, RunStatus status)
+    {
+        this.runDir = runDir;
+        this.status = status;
+        flush = new Timer(_ => Flush(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>Starts reporting to <paramref name="runDir"/>, whose status the supervisor has already written.
+    /// </summary>
+    public static RunReporter Start(string runDir)
+    {
+        var initial = RunStore.Read(runDir) ?? throw new InvalidOperationException($"no run status in {runDir}");
+        Current = new RunReporter(runDir, initial with { Phase = RunPhase.Setup });
+        Current.Flush(force: true);
+        return Current;
+    }
+
+    /// <summary>Where the run's HTML report goes when neither --html nor the config says.</summary>
+    public string DefaultHtmlReport => Path.Combine(runDir, RunStore.HtmlReportName);
+
+    public void Enter(string phase) => Update(s => s with { Phase = phase }, force: true);
+
+    public void Problem(string problem) => Update(s => s with { Problem = problem }, force: true);
+
+    public void Catalog(int total) => Interlocked.Exchange(ref mutants, total);
+
+    public void Suite(string? name) => Volatile.Write(ref suite, name);
+
+    public void SweepStarted(int warm, int cold, SweepEta sweepEta)
+    {
+        lock (gate)
+        {
+            eta = sweepEta;
+            warmTotal = warm;
+            coldTotal = cold;
+            warmDone = coldDone = 0;
+            sweepClock.Restart();
+        }
+        Enter(RunPhase.Scoring);
+    }
+
+    public void WarmFinished() => Interlocked.Increment(ref warmDone);
+
+    public void WarmRequeued() => Interlocked.Decrement(ref warmDone);
+
+    public void ColdQueued() => Interlocked.Increment(ref coldTotal);
+
+    public void ColdFinished() => Interlocked.Increment(ref coldDone);
+
+    public void Summary(RunSummary s)
+    {
+        lock (gate)
+        {
+            eta = null; // the sweep is over: nothing is left to estimate
+        }
+        Update(st => st with
+        {
+            Counts = new RunCounts
+            {
+                Scored = s.Scored,
+                Killed = s.Killed,
+                Survived = s.Survived,
+                NoCoverage = s.NoCoverage,
+                Timeouts = s.TimeoutCoop + s.TimeoutHard,
+                Score = Math.Round(s.Score, 1),
+            },
+            Report = s.HtmlPath is { } html ? Path.GetFullPath(html) : null,
+            Eta = null,
+        }, force: true);
+    }
+
+    private void Update(Func<RunStatus, RunStatus> change, bool force = false)
+    {
+        lock (gate)
+        {
+            status = change(status);
+            dirty = true;
+        }
+        if (force)
+        {
+            Flush(force: true);
+        }
+    }
+
+    /// <summary>Writes the status when anything changed, with the progress as it is now. Never throws: a status that
+    /// can't be written must not stop the run.</summary>
+    private void Flush(bool force = false)
+    {
+        RunStatus snapshot;
+        lock (gate)
+        {
+            var progress = new RunProgress
+            {
+                Mutants = Volatile.Read(ref mutants),
+                WarmDone = Volatile.Read(ref warmDone),
+                WarmTotal = warmTotal,
+                ColdDone = Volatile.Read(ref coldDone),
+                ColdTotal = Volatile.Read(ref coldTotal),
+                Suite = Volatile.Read(ref suite),
+            };
+            var left = status.Phase == RunPhase.Scoring && eta?.Read(sweepClock.Elapsed.TotalMilliseconds) is { } r
+                ? SweepEta.Describe(r)
+                : status.Eta;
+            if (!force && !dirty && progress == status.Progress && left == status.Eta)
+            {
+                return;
+            }
+            status = status with { Progress = progress.Mutants > 0 ? progress : null, Eta = left };
+            dirty = false;
+            snapshot = status;
+        }
+        try
+        {
+            RunStore.Write(runDir, snapshot);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"  ! run status not written: {e.Message}");
+        }
+    }
+
+    public void Dispose()
+    {
+        flush.Dispose();
+        Flush(force: true);
+        Current = null;
+    }
+}
+
+/// <summary>A run's UI with the detached run's reporter listening in: every event goes on to the UI unchanged, and
+/// the reporter takes the counts it keeps in <c>status.json</c> (#641).</summary>
+internal sealed class ReportingRunUi(RunUi inner, RunReporter reporter) : RunUi
+{
+    public override void CatalogReady(string target, int total, int sourceMapped, string scope, int warm, int cold,
+        int workers)
+    {
+        reporter.Catalog(total);
+        inner.CatalogReady(target, total, sourceMapped, scope, warm, cold, workers);
+    }
+
+    public override void BaselineStarted()
+    {
+        reporter.Enter(RunPhase.Baseline);
+        inner.BaselineStarted();
+    }
+
+    public override void BaselineProgress(int done, int total) => inner.BaselineProgress(done, total);
+
+    public override void BaselineResult(bool green, int passed, int failed, int cases)
+    {
+        if (!green)
+        {
+            reporter.Problem(passed == 0 && failed == 0 ? RunProblem.BaselineEmpty : RunProblem.BaselineRed);
+        }
+        inner.BaselineResult(green, passed, failed, cases);
+    }
+
+    public override void Note(string line) => inner.Note(line);
+
+    public override void SuiteCovering(string suite, int index, int count)
+    {
+        reporter.Suite($"{index + 1}/{count} {suite}");
+        inner.SuiteCovering(suite, index, count);
+    }
+
+    public override void SuiteSweeping(string suite, int index, int count)
+    {
+        reporter.Suite($"{index + 1}/{count} {suite}");
+        inner.SuiteSweeping(suite, index, count);
+    }
+
+    public override void RecheckStarted(string line) => inner.RecheckStarted(line);
+
+    public override void ColdSuiteStarted(Mutant m) => inner.ColdSuiteStarted(m);
+
+    public override void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs, SweepEta eta)
+    {
+        reporter.SweepStarted(warmCovered, coldCount, eta);
+        inner.SweepStarted(warmCovered, noCoverage, coldCount, coldHardKillMs, eta);
+    }
+
+    public override void WarmStarted(int lane, Mutant m) => inner.WarmStarted(lane, m);
+
+    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
+    {
+        reporter.WarmFinished();
+        inner.WarmFinished(lane, m, status, coopTimeout, hardKill);
+    }
+
+    public override void WarmRequeued(int lane, Mutant m)
+    {
+        reporter.WarmRequeued();
+        inner.WarmRequeued(lane, m);
+    }
+
+    public override void Respawn(int lane) => inner.Respawn(lane);
+
+    public override void ColdQueued(Mutant m)
+    {
+        reporter.ColdQueued();
+        inner.ColdQueued(m);
+    }
+
+    public override void ColdStarted(Mutant m) => inner.ColdStarted(m);
+
+    public override void ColdFinished(Mutant m, MutantStatus status)
+    {
+        reporter.ColdFinished();
+        inner.ColdFinished(m, status);
+    }
+
+    public override void WarmPhaseDone() => inner.WarmPhaseDone();
+
+    public override Task SweepDone() => inner.SweepDone();
+
+    public override void Summary(RunSummary summary)
+    {
+        reporter.Summary(summary);
+        inner.Summary(summary);
+    }
+
+    public override void Report(string text) => inner.Report(text);
+
+    public override Task StopAsync() => inner.StopAsync();
+}
