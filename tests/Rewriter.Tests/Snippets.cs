@@ -46,7 +46,13 @@ internal static class Snippets
     // The TFM symbols of a modern target, which the SDK defines: the injected runtime and the
     // await guard key their ValueTask and WaitAsync paths off them.
     internal static readonly CSharpParseOptions ParseOpts = new(LanguageVersion.Preview,
-        preprocessorSymbols: ["NET", "NET6_0_OR_GREATER", "NETCOREAPP2_1_OR_GREATER"]);
+        preprocessorSymbols: [
+            "NET",
+            "NET5_0_OR_GREATER",
+            "NET6_0_OR_GREATER",
+            "NET7_0_OR_GREATER",
+            "NETCOREAPP2_1_OR_GREATER"
+        ]);
 
     internal static readonly IReadOnlyList<MetadataReference> Refs = BuildRefs();
 

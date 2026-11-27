@@ -1039,11 +1039,29 @@ namespace Mutato
         // ---- Recursion guard -------------------------------------------------
         // Injected at every woven method's ENTRY. A mutant that breaks a recursion
         // base case would recurse unboundedly -> StackOverflowException, which is
-        // UNCATCHABLE and kills the whole (warm) host. EnsureSufficientExecutionStack
-        // throws a CATCHABLE InsufficientExecutionStackException just before the real
-        // overflow instead -> the test fails = mutant killed, host survives. It is
-        // stateless (measures live stack), so — unlike a depth counter — there is
-        // nothing to reset and no leak on exception unwinding.
+        // UNCATCHABLE and kills the whole (warm) host. The guard throws a CATCHABLE
+        // MutationStackException before the real overflow instead -> the test fails = mutant
+        // killed, host survives. It measures the live stack, so — unlike a depth counter — there
+        // is nothing to reset and no leak on exception unwinding.
+        //
+        // Its line sits PAST the runtime's (#644). RuntimeHelpers.EnsureSufficientExecutionStack
+        // throws InsufficientExecutionStackException with a fixed reserve left on the thread (128 KB
+        // on 64-bit CoreCLR, 64 KB on 32-bit). Libraries call it to guard their own recursion
+        // (NCalc's visitors), and their tests expect that exception. Were the guard to throw at the
+        // same line, a mutant that removes the library's call would hide behind the guard's
+        // identical exception and survive; were it to throw its own type there, it would preempt
+        // the library's check and falsely kill every mutant those tests cover. So the guard lets a
+        // thread go a quarter of the reserve past the runtime's line, where only code that has lost
+        // its own check gets to, and throws there, with ~80 KB still left to unwind on.
+        //
+        // The line is found per thread, without an OS call: the guard tracks the lowest stack
+        // position at which the runtime's check passed, and the first time it fails just below
+        // that mark, the runtime's line is there. A thread that first reaches the guard already
+        // past it (deep in unwoven code), or whose stack is too small for the reserve to be the
+        // full one, keeps the runtime's own exception, the old behaviour.
+        //
+        // The cost per call is one stack-address probe and one compare; the runtime's check runs
+        // only when the thread reaches a new low (#563 measured the guard's per-call cost).
         //
         // The deadline checkpoint is paced like LoopStep's: every 64th call on a thread (#563).
         // The clock read is ~20 ns, most of the cost of a tiny hot helper (a bit-flag getter,
@@ -1054,6 +1072,25 @@ namespace Mutato
         // probe could let 63 frames past the limit.
         [ThreadStatic]
         private static int _guardTick;
+
+        // The stack position below which GuardStack leaves its fast path: before the runtime's line
+        // is found, the lowest position at which the runtime's check passed; after, the guard's own
+        // line. 0 until the thread's first guarded call. Positions are comparable on one thread only.
+        [ThreadStatic]
+        private static long _stackMark;
+
+        // The position of the thread's first guarded call: near its top, so how much stack the
+        // thread has at least.
+        [ThreadStatic]
+        private static long _stackTop;
+
+        // The runtime's line has been found on this thread, and _stackMark is the guard's own.
+        [ThreadStatic]
+        private static bool _stackPastLine;
+
+        // The runtime's reserve below its line (64-bit: 128 KB). The guard throws a quarter of it
+        // past that line, and finds the line only within an eighth of it (one recursion step).
+        private static readonly long StackReserve = IntPtr.Size * 16 * 1024;
 
         public static void GuardStack()
         {
@@ -1069,8 +1106,116 @@ namespace Mutato
                 Checkpoint();
             }
 
-            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+            // The address of a local is the stack position: the stack grows down on every platform
+            // .NET runs on. Unsafe.ByteOffset takes it without an unsafe context, which a target may
+            // not allow.
+            byte here = 0;
+#if NET7_0_OR_GREATER
+            long sp = (long)System.Runtime.CompilerServices.Unsafe.ByteOffset(
+                ref System.Runtime.CompilerServices.Unsafe.NullRef<byte>(), ref here);
+#else
+            // An older target (netstandard2.0, .NET Framework) has no Unsafe to compile against, so
+            // it is bound at run time; where it isn't there, the guard keeps the runtime's line.
+            StackOffset probe = StackProbe.Offset;
+            if (probe == null)
+            {
+                System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+                return;
+            }
+
+            long sp = (long)probe(ref StackProbe.Origin[0], ref here);
+#endif
+            long mark = _stackMark;
+            if (mark == 0 || sp < mark)
+            {
+                StackBelowMark(sp);
+            }
         }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void StackBelowMark(long sp)
+        {
+            if (_stackPastLine)
+            {
+                throw new MutationStackException();
+            }
+
+            long mark = _stackMark;
+            if (mark == 0)
+            {
+                _stackTop = sp;
+            }
+
+            try
+            {
+                System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+                _stackMark = sp; // a new low the runtime passed
+                return;
+            }
+            catch (InsufficientExecutionStackException) when (FoundRuntimeLine(mark, sp)) { }
+
+            // Just past the runtime's line, with its full reserve below. Throw once here, where the
+            // runtime would have, so the throw path is compiled before it is needed deeper down.
+            try
+            {
+                throw new MutationStackException();
+            }
+            catch (MutationStackException) { }
+
+            _stackPastLine = true;
+            _stackMark = sp - StackReserve / 4;
+        }
+
+        // The runtime's check failed at sp: is its line just above, where it passed last, with the
+        // full reserve below? Otherwise the runtime's exception goes on, as it always did.
+        private static bool FoundRuntimeLine(long mark, long sp) =>
+            mark != 0
+            && mark - sp <= StackReserve / 8
+            // A thread with no more stack than the reserve has its line at half its stack instead,
+            // so its line is at most half the reserve below its top (and sp is within an eighth of it).
+            && _stackTop - sp > StackReserve * 5 / 8
+            // Mono keeps a smaller reserve.
+            && Type.GetType("Mono.Runtime") == null;
+
+#if !NET7_0_OR_GREATER
+        private delegate IntPtr StackOffset(ref byte origin, ref byte target);
+
+        private static class StackProbe
+        {
+            // Offsets from a pinned array: it never moves, so they order as the addresses do.
+            internal static readonly byte[] Origin = new byte[1];
+            internal static readonly System.Runtime.InteropServices.GCHandle Pin =
+                System
+                    .Runtime
+                    .InteropServices
+                    .GCHandle
+                    .Alloc(Origin, System.Runtime.InteropServices.GCHandleType.Pinned);
+            internal static readonly StackOffset Offset = Bind();
+
+            private static StackOffset Bind()
+            {
+                try
+                {
+                    const string Name = "System.Runtime.CompilerServices.Unsafe";
+                    var type = typeof(object).Assembly.GetType(Name, false) ?? Type.GetType(Name + ", " + Name, false);
+                    var method = type == null
+                        ? null
+                        : type.GetMethods().FirstOrDefault(m =>
+                            m.Name == "ByteOffset" && m.IsGenericMethodDefinition && m.GetParameters().Length == 2);
+                    return method == null
+                        ? null
+                        : (StackOffset)Delegate.CreateDelegate(
+                            typeof(StackOffset),
+                            method.MakeGenericMethod(typeof(byte)),
+                            false);
+                }
+                catch (Exception)
+                {
+                    return null;
+                }
+            }
+        }
+#endif
     }
 
     /// <summary>Thrown by the injected loop guard when a mutant runs a loop past
@@ -1080,6 +1225,18 @@ namespace Mutato
     public sealed class MutationLoopException : Exception
     {
         public MutationLoopException() : base("Mutation exceeded loop iteration budget (likely an infinite loop).")
+        {
+        }
+    }
+
+    /// <summary>Thrown by the injected recursion guard (<see cref="MutantContext.GuardStack"/>) when a
+    /// mutant recurses past the runtime's own stack line (RuntimeHelpers.EnsureSufficientExecutionStack),
+    /// before the real overflow would kill the host. Its own type, so a test that expects the
+    /// library's InsufficientExecutionStackException fails when a mutant removed the library's check.</summary>
+    public sealed class MutationStackException : Exception
+    {
+        public MutationStackException() : base(
+            "Mutation recursed past the runtime's stack limit (likely a broken recursion base case or a removed stack check).")
         {
         }
     }

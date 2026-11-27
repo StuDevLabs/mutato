@@ -5,10 +5,12 @@ namespace Rewriter.Tests;
 /// <summary>
 /// The recursion guard woven at the entry of every method that holds a mutant
 /// (<c>MutantContext.GuardStack</c>). Its stack probe runs on every call, so a mutant that breaks a
-/// recursion base case still throws a catchable InsufficientExecutionStackException instead of
-/// overflowing the stack and killing the warm host. Its deadline checkpoint is paced to every 64th
-/// call on a thread (#563): the clock read was most of the cost of tiny hot helpers, and a run past
-/// its deadline is still stopped within 64 calls.
+/// recursion base case still throws a catchable exception instead of overflowing the stack and killing
+/// the warm host. It throws its own MutationStackException, past the runtime's
+/// EnsureSufficientExecutionStack line (#644): a library's own stack check fires first in unmutated
+/// code, and a mutant that removes that check no longer hides behind the guard's identical exception.
+/// Its deadline checkpoint is paced to every 64th call on a thread (#563): the clock read was most of
+/// the cost of tiny hot helpers, and a run past its deadline is still stopped within 64 calls.
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class GuardStackTests
@@ -24,6 +26,26 @@ public class GuardStackTests
         }
         """;
 
+    // A library with its own stack check, like NCalc's visitors (#644).
+    private const string Guarded = """
+        using System.Runtime.CompilerServices;
+
+        namespace Probe;
+
+        public static class Visitor
+        {
+            public static int Visit(int n)
+            {
+                RuntimeHelpers.EnsureSufficientExecutionStack();
+                return n <= 0 ? 0 : 1 + Visit(n - 1);
+            }
+
+            public static bool IsSet(int flags) => (flags & 4) != 0;
+        }
+        """;
+
+    private const int OneMegabyte = 1024 * 1024;
+
     [Test]
     public async Task A_mutant_that_breaks_a_base_case_throws_a_catchable_stack_exception()
     {
@@ -33,8 +55,131 @@ public class GuardStackTests
 
         var thrown = Run(unbounded.Id, () => Snippets.Call(asm, "Probe.Api", "Depth", 10));
 
+        await Assert.That(thrown?.GetType().Name).IsEqualTo("MutationStackException").Because($"{thrown}");
+    }
+
+    [Test]
+    public async Task A_mutant_that_removes_the_library_s_own_stack_check_throws_the_guard_s_exception()
+    {
+        var r = Snippets.Rewrite(Guarded);
+        var asm = r.LoadMutated();
+        var removal = r.In("Visit").Single(m => m.Symbol.Contains("EnsureSufficientExecutionStack"));
+
+        var thrown = OnThread(
+            OneMegabyte,
+            () => Run(removal.Id, () => Snippets.Call(asm, "Probe.Visitor", "Visit", int.MaxValue)));
+
+        // Not InsufficientExecutionStackException: a test that expects the library's own exception fails.
+        await Assert.That(thrown?.GetType().Name).IsEqualTo("MutationStackException").Because($"{thrown}\n{r.Dump()}");
+    }
+
+    [Test]
+    [Arguments(256 * 1024)]
+    [Arguments(512 * 1024)]
+    [Arguments(OneMegabyte)]
+    public async Task With_an_unrelated_mutant_active_the_library_s_own_check_fires_first(int stackSize)
+    {
+        var r = Snippets.Rewrite(Guarded);
+        var asm = r.LoadMutated();
+        var unrelated = r.In("IsSet").First();
+
+        // Twice on the same thread: the second descent runs on a calibrated guard.
+        var thrown = OnThread(stackSize, () =>
+        {
+            var first = Run(unrelated.Id, () => Snippets.Call(asm, "Probe.Visitor", "Visit", int.MaxValue));
+            var second = Run(unrelated.Id, () => Snippets.Call(asm, "Probe.Visitor", "Visit", int.MaxValue));
+            return first?.GetType() == second?.GetType() ? second : new Exception($"first {first}, second {second}");
+        });
+
         await Assert.That(thrown?.GetType().Name).IsEqualTo(nameof(InsufficientExecutionStackException))
             .Because($"{thrown}");
+    }
+
+    [Test]
+    [Arguments(160 * 1024)]
+    [Arguments(256 * 1024)]
+    [Arguments(512 * 1024)]
+    [Arguments(OneMegabyte)]
+    [Arguments(8 * OneMegabyte)]
+    public async Task Unbounded_recursion_is_caught_on_any_stack_size(int stackSize)
+    {
+        var r = Snippets.Rewrite(Source);
+        var asm = r.LoadMutated();
+        var unbounded = r.Catalog.Single(m => m.Replacement == "n + 1");
+
+        var thrown = OnThread(stackSize, () => Run(unbounded.Id, () => Snippets.Call(asm, "Probe.Api", "Depth", 10)));
+
+        // A stack too small to be sure of the runtime's full reserve keeps the runtime's exception (and
+        // an OS may round a small stack up).
+        string[] expected = stackSize < 256 * 1024
+            ? ["MutationStackException", nameof(InsufficientExecutionStackException)]
+            : ["MutationStackException"];
+        await Assert.That(thrown?.GetType().Name).IsIn(expected).Because($"{thrown}");
+    }
+
+    [Test]
+    public async Task Unbounded_recursion_is_caught_on_a_pool_thread()
+    {
+        var r = Snippets.Rewrite(Source);
+        var asm = r.LoadMutated();
+        var unbounded = r.Catalog.Single(m => m.Replacement == "n + 1");
+
+        var thrown = await Task.Run(() => Run(unbounded.Id, () => Snippets.Call(asm, "Probe.Api", "Depth", 10)));
+
+        await Assert.That(thrown?.GetType().Name).IsEqualTo("MutationStackException").Because($"{thrown}");
+    }
+
+    [Test]
+    public async Task A_thread_that_first_reaches_the_guard_already_past_the_runtime_s_line_keeps_the_runtime_s_exception()
+    {
+        var r = Snippets.Rewrite(Source);
+        var asm = r.LoadMutated();
+        var unbounded = r.Catalog.Single(m => m.Replacement == "n + 1");
+
+        // Unwoven frames take the thread past EnsureSufficientExecutionStack's line before the first
+        // guarded call, so the guard cannot tell how much stack is left and must not go deeper.
+        var thrown = OnThread(
+            OneMegabyte,
+            () => Run(unbounded.Id, () => DescendThen(() => Snippets.Call(asm, "Probe.Api", "Depth", 10))));
+
+        await Assert.That(thrown?.GetType().Name).IsEqualTo(nameof(InsufficientExecutionStackException))
+            .Because($"{thrown}");
+    }
+
+    [Test]
+    public async Task Without_the_TFM_s_Unsafe_the_guard_binds_it_at_run_time()
+    {
+        // netstandard2.0 and .NET Framework targets: no NET5_0_OR_GREATER at compile time, so the probe
+        // binds Unsafe.ByteOffset by reflection.
+        var r = Snippets.Rewrite(
+            Source,
+            parseOptions: Snippets.ParseOpts.WithPreprocessorSymbols(Array.Empty<string>()));
+        var asm = r.LoadMutated();
+        var unbounded = r.Catalog.Single(m => m.Replacement == "n + 1");
+
+        var thrown = OnThread(OneMegabyte, () => Run(unbounded.Id, () => Snippets.Call(asm, "Probe.Api", "Depth", 10)));
+
+        await Assert.That(thrown?.GetType().Name).IsEqualTo("MutationStackException").Because($"{thrown}");
+    }
+
+    private static void DescendThen(Action body)
+    {
+        if (System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            DescendThen(body);
+            return;
+        }
+
+        body();
+    }
+
+    private static Exception? OnThread(int stackSize, Func<Exception?> body)
+    {
+        Exception? result = null;
+        var thread = new Thread(() => result = body(), stackSize);
+        thread.Start();
+        thread.Join();
+        return result;
     }
 
     [Test]
@@ -135,6 +280,10 @@ public class GuardStackTests
         catch (TargetInvocationException e)
         {
             return e.InnerException;
+        }
+        catch (Exception e)
+        {
+            return e;
         }
         finally
         {
