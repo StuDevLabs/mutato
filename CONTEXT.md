@@ -264,14 +264,17 @@ name, as the history is kept per target: a linked file gives its mutant one hand
 targets a run has. No line numbers and no test
 code are in it, so adding tests or editing elsewhere in the file leaves it alone; editing the mutant's own lines
 makes it a different mutant. The one edit elsewhere that moves a handle is adding an identical copy of a mutant
-earlier in the same member: identical mutants are told apart only by order. Catalog ids, by contrast, are positions in
+earlier in the same member: identical mutants are told apart only by order, so the copy takes the handle (a recheck
+shows it found the handle somewhere else). Catalog ids, by contrast, are positions in
 one build and move.
 _Avoid_: mutant id (that is the catalog id, per build)
 
 **Handle recheck**:
 A detached run started for a list of mutant handles (`mutato recheck`, the `recheck` tool; #641): it mutates only the
 files those mutants are in, within the setup and scope of the run they came from, and its status gives each handle's verdict
-before and now ("gone" when its own code changed). What an agent runs after writing tests, instead of a fresh run; the
+before and now, with where it is now when that moved; a handle it has no result for is "gone" when its own code
+changed and "outOfScope" when it didn't, told from the span the recheck kept as it started. What an agent runs after
+writing tests, instead of a fresh run; the
 run history makes it quick.
 _Avoid_: recheck on its own (that is the second unmutated pass, `--recheck`), rerun
 

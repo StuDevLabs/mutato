@@ -92,9 +92,15 @@ internal sealed record RecheckItem
     {
         get; init;
     }
-    /// <summary>Its verdict in the recheck, "pending" while the recheck runs, or "gone" when the recheck has no such
-    /// mutant (its own code changed).</summary>
+    /// <summary>Its verdict in the recheck: "pending" while the recheck runs; with no such mutant in it, "gone" when
+    /// its own code changed, "outOfScope" when it didn't, and "unknown" when that can't be told.</summary>
     public required string Now
+    {
+        get; init;
+    }
+    /// <summary>Where the recheck found it, when it did: an identical mutant added earlier in its member takes over
+    /// its handle, and shows here as a different place.</summary>
+    public string? NowWhere
     {
         get; init;
     }
@@ -284,6 +290,8 @@ internal static class MutantQueries
                     Handle = h.Mutant.Handle,
                     Where = $"{h.Mutant.File}:{h.Mutant.Line}",
                     Was = h.Mutant.Status,
+                    Span = new RecheckedSpan(h.Mutant.File, h.Mutant.Line, h.Mutant.Column, h.Mutant.EndLine,
+                        h.Mutant.EndColumn, h.Mutant.Original),
                 })],
         };
         var args = WithoutScope(source.Args).Append("--files").Append(files).ToList();
@@ -347,7 +355,7 @@ internal static class MutantQueries
             {
                 null when results is null => (ended ? "unknown" : "pending",
                     ended ? "the recheck ended without results (see its outcome)" : "the recheck is still running"),
-                null => Missing(status.Directory, target.OfRun, t.Handle),
+                null => Missing(status.Directory, t.Span),
                 { TrustNote: { } trust } => (now.Status, $"no verdict mutato stands behind: {trust}"),
                 { Status: "killed" } => ("killed", now.KilledBy is { } k
                         ? $"killed by {results!.Tests[k].Name}"
@@ -357,18 +365,34 @@ internal static class MutantQueries
                 { Status: "noCoverage" } => ("noCoverage", "still no test runs this code"),
                 _ => (now.Status, now.Reason ?? ""),
             };
-            return new RecheckItem { Handle = t.Handle, Where = t.Where, Was = t.Was, Now = verdict, Note = note };
+            return new RecheckItem
+            {
+                Handle = t.Handle,
+                Where = t.Where,
+                Was = t.Was,
+                Now = verdict,
+                NowWhere = now is null ? null : $"{now.File}:{now.Line}",
+                Note = note,
+            };
         })];
     }
 
     /// <summary>A handle the recheck has no result for: gone when the mutant's own code changed (it is a different
     /// mutant now), and out of scope when the code is as it was, which a <c>--since</c> base that has moved since can
-    /// cause.</summary>
-    private static (string, string) Missing(string repoDir, string ofRun, string handle)
+    /// cause. Told from the span the recheck kept when it started, not from the earlier run, whose folder a newer run
+    /// may have pruned since.</summary>
+    private static (string, string) Missing(string repoDir, RecheckedSpan? was)
     {
-        var was = Find(repoDir, handle, ofRun)?.Mutant;
-        var unchanged = was is not null && Diff(repoDir, was).Note is null;
-        return unchanged
+        if (was is null)
+        {
+            return ("unknown", "not in the recheck, and this recheck kept no record of its code to tell why "
+                + "(list the survivors again)");
+        }
+
+        var path = Path.IsPathRooted(was.File) ? was.File : Path.Combine(repoDir, was.File);
+        var now = new RunResults.SourceLines().Span(
+            new SourceInfo(path, was.Line, was.Column, was.EndLine, was.EndColumn, ""));
+        return now == was.Original
             ? ("outOfScope",
                 "not in the recheck, though its code is unchanged: the run's scope no longer reaches it (a --since base that "
                 + "moved can do that); start a run that covers it")

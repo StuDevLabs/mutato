@@ -133,8 +133,12 @@ handle's verdict before and now:
 A handle the recheck has no result for is reported as **gone** when its own
 code changed, so it is a different mutant now, and as **outOfScope** when its
 code is as it was but the run's scope no longer reaches it (a `--since` base
-that has moved since can do that). Rechecking handles from two different runs
-at once is refused: each run's handles are rechecked under that run's setup.
+that has moved since can do that). A handle the recheck found somewhere other
+than where it was shows both places, `src/Maths.cs:70 (now src/Maths.cs:74)`:
+adding an identical copy of a mutant above it in the same member is the one
+edit elsewhere that passes its handle on to the copy. Rechecking handles from
+two different runs at once is refused: each run's handles are rechecked under
+that run's setup.
 
 ## Stop it
 

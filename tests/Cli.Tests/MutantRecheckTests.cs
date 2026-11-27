@@ -154,8 +154,15 @@ public class MutantRecheckTests
             Mutants =
             [
                 new RecheckedMutant { Handle = "aaaaaaaaaaaa", Where = "src/Prices.cs:7", Was = "survived" },
-                new RecheckedMutant { Handle = "bbbbbbbbbbbb", Where = "src/Prices.cs:7", Was = "survived" },
-                new RecheckedMutant { Handle = "cccccccccccc", Where = "src/Prices.cs:9", Was = "survived" },
+                // Found somewhere else now: an identical mutant added above it in its member took over its handle.
+                new RecheckedMutant { Handle = "bbbbbbbbbbbb", Where = "src/Prices.cs:4", Was = "survived" },
+                new RecheckedMutant
+                {
+                    Handle = "cccccccccccc",
+                    Where = "src/Prices.cs:9",
+                    Was = "survived",
+                    Span = new RecheckedSpan("src/Prices.cs", 9, 13, 9, 21, "qty < 99"),
+                },
             ],
         };
         var running = Run("20261102-000000-0000", RunPhase.Scoring, null, target);
@@ -172,6 +179,12 @@ public class MutantRecheckTests
         await Assert.That(items.Single(i => i.Handle == "cccccccccccc").Now).IsEqualTo("gone");
         await Assert.That(MutantQueries.RecheckSummary(done, RunStore.Read(done)!))
             .IsEqualTo("; recheck of 3: 1 now killed, 1 still survives, 1 gone (code changed)");
+        // Where each one is now shows beside where it was, when the two differ.
+        await Assert.That(items.Single(i => i.Handle == "cccccccccccc").NowWhere).IsNull();
+        var text = RunCommands.Describe(RunStatusView.Of(done, RunStore.Read(done)!), dir, DateTimeOffset.Now).ToList();
+        await Assert.That(text.Single(l => l.Contains("aaaaaaaaaaaa"))).DoesNotContain("(now");
+        await Assert.That(text.Single(l => l.Contains("bbbbbbbbbbbb"))).Contains(
+            "src/Prices.cs:4 (now src/Prices.cs:7)");
 
         // A run that isn't a recheck says nothing of the kind.
         var plain = Run("20261104-000000-0000", RunPhase.Done, Results(Mutant()));
@@ -195,13 +208,25 @@ public class MutantRecheckTests
     public async Task A_handle_missing_from_the_recheck_with_its_code_unchanged_is_out_of_scope_not_gone()
     {
         WriteSource();
-        Run("20261101-000000-0000", RunPhase.Done, Results(Mutant("aaaaaaaaaaaa")));
+        var source = Run("20261101-000000-0000", RunPhase.Done, Results(Mutant("aaaaaaaaaaaa")));
+        var m = Mutant("aaaaaaaaaaaa");
         var target = new RecheckTarget
         {
             OfRun = "20261101-000000-0000",
-            Mutants = [new RecheckedMutant { Handle = "aaaaaaaaaaaa", Where = "src/Prices.cs:7", Was = "survived" }],
+            Mutants =
+            [
+                new RecheckedMutant
+                {
+                    Handle = m.Handle,
+                    Where = "src/Prices.cs:7",
+                    Was = "survived",
+                    Span = new RecheckedSpan(m.File, m.Line, m.Column, m.EndLine, m.EndColumn, m.Original),
+                },
+            ],
         };
         var recheck = Run("20261102-000000-0000", RunPhase.Done, Results(), target);
+        // The run the handle came from pruned since: the recheck kept the mutant's span itself.
+        Directory.Delete(source, recursive: true);
 
         var item = MutantQueries.RecheckItems(recheck, RunStore.Read(recheck)!)!.Single();
         await Assert.That(item.Now).IsEqualTo("outOfScope");
@@ -209,6 +234,13 @@ public class MutantRecheckTests
         // Its own line rewritten since: that one is gone.
         WriteSource(Source.Replace("qty > 10", "qty > 12"));
         await Assert.That(MutantQueries.RecheckItems(recheck, RunStore.Read(recheck)!)!.Single().Now).IsEqualTo("gone");
+
+        // A recheck that kept no span can't tell, and says so rather than guess.
+        var bare = Run("20261103-000000-0000", RunPhase.Done, Results(), target with
+        {
+            Mutants = [target.Mutants[0] with { Span = null }],
+        });
+        await Assert.That(MutantQueries.RecheckItems(bare, RunStore.Read(bare)!)!.Single().Now).IsEqualTo("unknown");
     }
 
     [Test]

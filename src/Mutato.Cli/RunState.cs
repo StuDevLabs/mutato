@@ -210,7 +210,16 @@ internal sealed record RecheckedMutant
     {
         get; init;
     }
+    /// <summary>Its span and text as that run saw them, kept here so the recheck can tell whether its code changed
+    /// even once that run's folder has been pruned. Null in a status written before they were kept.</summary>
+    public RecheckedSpan? Span
+    {
+        get; init;
+    }
 }
+
+/// <summary>Where a rechecked mutant was, and the text there (the file relative to the repo).</summary>
+internal sealed record RecheckedSpan(string File, int Line, int Column, int EndLine, int EndColumn, string Original);
 
 /// <summary>What went wrong before any mutant was scored, as the run saw it: refines a "no result" exit's words.
 /// </summary>

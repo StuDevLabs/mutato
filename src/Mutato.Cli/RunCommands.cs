@@ -458,7 +458,8 @@ internal static class RunCommands
             yield return $"  recheck  : {recheck.Count} mutant(s) from run {r.Recheck!.OfRun}";
             foreach (var item in recheck)
             {
-                yield return $"    {item.Handle}  {item.Where}  {item.Was} → {item.Now}: {item.Note}";
+                var where = item.NowWhere is { } at && at != item.Where ? $"{item.Where} (now {at})" : item.Where;
+                yield return $"    {item.Handle}  {where}  {item.Was} → {item.Now}: {item.Note}";
             }
         }
         if (view.LogTail is { Count: > 0 } tail)
