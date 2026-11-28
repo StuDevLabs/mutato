@@ -249,6 +249,32 @@ public class MutantRecheckTests
     }
 
     [Test]
+    public async Task A_line_edited_beside_the_span_before_the_recheck_starts_reads_as_gone()
+    {
+        WriteSource();
+        var line = File.ReadAllLines(Path.Combine(dir, "src", "Prices.cs"))[6];
+        var m = Mutant("aaaaaaaaaaaa") with { Lines = RunResults.LinesHash(line) };
+        await Assert.That(MutantQueries.SpanOf(dir, m).Lines).IsEqualTo(line);
+
+        // Edited before the recheck starts: the lines it would keep are not the ones the run saw.
+        WriteSource(Source.Replace("if (qty > 10)", "if (qty > 10) // bulk"));
+        var span = MutantQueries.SpanOf(dir, m);
+        await Assert.That(span.Lines).IsNull();
+        var recheck = Run("20261102-000000-0000", RunPhase.Done, Results(), new RecheckTarget
+        {
+            OfRun = "20261101-000000-0000",
+            Mutants = [
+                new RecheckedMutant { Handle = m.Handle, Where = "src/Prices.cs:7", Was = "survived", Span = span }
+            ],
+        });
+        await Assert.That(MutantQueries.RecheckItems(recheck, RunStore.Read(recheck)!)!.Single().Now).IsEqualTo("gone");
+
+        // A run that recorded no lines gives nothing to trust either.
+        WriteSource();
+        await Assert.That(MutantQueries.SpanOf(dir, m with { Lines = null }).Lines).IsNull();
+    }
+
+    [Test]
     public async Task A_mutants_text_carries_the_runs_trust_notes()
     {
         WriteSource();
