@@ -1086,11 +1086,13 @@ public static partial class Orchestrator
         {
             sweep.SnapshotKills[id] = kill;
         }
-        // And a hard kill there is the run's, for the summary's hard-kill breakdown.
+        // And its timeouts are the run's, for the summary's timeout totals and hard-kill breakdown.
         foreach (var hard in recheck.HardKills)
         {
             sweep.HardKills.Add(hard);
         }
+        Interlocked.Add(ref sweep.CrashKilled, recheck.CrashKilled);
+        Interlocked.Add(ref sweep.TimeoutKilled, recheck.TimeoutKilled);
         var survived = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Survived);
         var left = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Pending);
         ui.Note($"  note      : {suspects.Count - left} kill(s) taken as read before their failure turned out suspect, "
