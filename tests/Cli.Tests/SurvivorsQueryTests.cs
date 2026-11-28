@@ -360,6 +360,28 @@ public class SurvivorsQueryTests
         await Assert.That(setup.Targets).IsEmpty();
         await Assert.That(setup.Problem!).Contains("no single target can be derived from test/Lib.Tests.csproj");
 
+        // A prebuilt tests assembly with no project: no target, which a run refuses.
+        File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "tests": "bin/Lib.Tests.dll" }""");
+        await Assert.That(RunQueries.DescribeSetup(dir).Problem!).Contains("no project");
+
+        // Two targets, one test project that reaches only one of them: a run refuses that too.
+        foreach (var name in new[] { "A", "B" })
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "src", name));
+            File.WriteAllText(Path.Combine(dir, "src", name, $"{name}.csproj"),
+                """<Project Sdk="Microsoft.NET.Sdk" />""");
+        }
+        File.WriteAllText(Path.Combine(dir, "test", "Lib.Tests.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <ProjectReference Include="../src/A/A.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+        File.WriteAllText(MutatoDir.ConfigPath(dir),
+            """{ "project": ["src/A/A.csproj", "src/B/B.csproj"], "tests-project": "test/Lib.Tests.csproj" }""");
+        await Assert.That(RunQueries.DescribeSetup(dir).Problem!).Contains("doesn't reference B.csproj");
+
         File.WriteAllText(MutatoDir.ConfigPath(dir), "{ not json");
         await Assert.That(RunQueries.DescribeSetup(dir).ConfigProblem).IsNotNull();
     }

@@ -299,11 +299,24 @@ internal static class RunQueries
             problem ??= suites.Count == 0 ? "no test project reaches the configured targets: set tests-project" : null;
         }
 
+        // A prebuilt test assembly alone names no target, which a run refuses.
+        if (problem is null && targets.Count == 0 && suites.Count == 0 && config?.Tests is not null)
+        {
+            problem = "a tests assembly is set but no project: set project in the config to the target it tests";
+        }
+
         // A run refuses a project file that isn't there: say so here, before anyone starts one.
         if (problem is null
             && targets.Concat(suites).FirstOrDefault(p => !File.Exists(p)) is { } missing)
         {
             problem = $"{RunResults.Relative(repoDir, missing)} doesn't exist: fix the path in the config";
+        }
+
+        // Nor will a run take a target no suite reaches, or a suite that reaches no target (ADR 0002). Read from the
+        // project files, as the run reads them: nothing is built.
+        if (problem is null && suites.Count > 0 && targets.Count > 0 && (targets.Count > 1 || suites.Count > 1))
+        {
+            problem = Orchestrator.ReachProblem(targets, suites, Orchestrator.Reach(targets, suites));
         }
 
         var holder = RunLock.Holder(repoDir);
