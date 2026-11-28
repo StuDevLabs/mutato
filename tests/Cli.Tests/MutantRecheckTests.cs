@@ -256,6 +256,21 @@ public class MutantRecheckTests
         var m = Mutant("aaaaaaaaaaaa") with { Lines = RunResults.LinesHash(line) };
         await Assert.That(MutantQueries.SpanOf(dir, m)!.Lines).IsEqualTo(line);
 
+        // Original is capped for display, so a long span's never matches the file: the lines' hash is what tells.
+        var capped = m with { Original = "qty …" };
+        var kept = MutantQueries.SpanOf(dir, capped)!;
+        await Assert.That(kept.Lines).IsEqualTo(line);
+        var longRecheck = Run("20261104-000000-0000", RunPhase.Done, Results(), new RecheckTarget
+        {
+            OfRun = "20261101-000000-0000",
+            Mutants = [
+                new RecheckedMutant { Handle = m.Handle, Where = "src/Prices.cs:7", Was = "survived", Span = kept }
+            ],
+        });
+        await Assert.That(MutantQueries.RecheckItems(longRecheck, RunStore.Read(longRecheck)!)!.Single().Now)
+            .IsEqualTo("outOfScope");
+        await Assert.That(MutantQueries.Diff(dir, capped).Note).IsNull();
+
         // Edited before the recheck starts: the lines it would keep are not the ones the run saw.
         WriteSource(Source.Replace("if (qty > 10)", "if (qty > 10) // bulk"));
         var span = MutantQueries.SpanOf(dir, m);

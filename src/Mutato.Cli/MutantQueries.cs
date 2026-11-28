@@ -218,7 +218,11 @@ internal static class MutantQueries
         var span = lines is null
             ? null
             : source.Span(new SourceInfo(path, m.Line, m.Column, m.EndLine, m.EndColumn, ""));
-        if (lines is null || span is null || span != m.Original)
+        // Unchanged by the hash of the whole lines where the run recorded one: Original is capped for display, so a long
+        // span would never match it.
+        if (lines is null || span is null || !(m.Lines is { } hash
+            ? RunResults.LinesHash(string.Join('\n', lines[(m.Line - 1)..m.EndLine])) == hash
+            : span == m.Original))
         {
             return ([$"@@ {m.File}:{m.Line} @@", .. Prefixed("-", m.Original), .. Prefixed("+", replacement)],
                 lines is null
@@ -393,8 +397,9 @@ internal static class MutantQueries
         }
 
         // Every line the span covers, as the handle's key reads them: an edit anywhere on them makes another mutant.
-        var (span, lines) = Read(repoDir, was);
-        return was.Lines is not null && lines == was.Lines && span == was.Original
+        // The whole lines, at the same span: the same mutant's code (Original is capped for display, so it can't tell).
+        var (_, lines) = Read(repoDir, was);
+        return was.Lines is not null && lines == was.Lines
             ? ("outOfScope",
                 "not in the recheck, though its code is unchanged: the run's scope no longer reaches it (a --since base that "
                 + "moved can do that); start a run that covers it")
@@ -416,9 +421,10 @@ internal static class MutantQueries
 
         var at = new RecheckedSpan(m.File, m.Line, m.Column, m.EndLine, m.EndColumn, m.Original);
         var (span, lines) = Read(repoDir, at);
+        // Told by the hash of the whole lines, never by Original, which is capped for display.
         return at with
         {
-            Lines = span == m.Original && lines is not null && m.Lines == RunResults.LinesHash(lines) ? lines : null,
+            Lines = span is not null && lines is not null && m.Lines == RunResults.LinesHash(lines) ? lines : null
         };
     }
 
