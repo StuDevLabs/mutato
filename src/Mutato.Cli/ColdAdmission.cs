@@ -35,7 +35,8 @@ namespace Mutato.Cli;
 /// One cold run may always proceed, so cold can't starve however busy the sweep gets, except where it would cross a
 /// known cgroup limit while the warm sweep still holds memory: under a tight cap that one run is what OOM-kills the
 /// whole run, and the lanes will give their memory back. It waits for them then, and goes once the sweep ends whatever
-/// the reading, since nothing else will free memory, so cold still can't starve. The CPU reading
+/// the reading, since nothing else will free memory, so cold still can't starve; unless a fresh worker's try is in
+/// flight, which will (#626). The CPU reading
 /// stops counting when the warm sweep ends, since no budget is left to disturb; memory keeps counting.
 /// The gate decides only when a run starts. A cold verdict comes from its own fresh process, so the
 /// order can't change it.
@@ -185,8 +186,9 @@ internal sealed class ColdAdmission
                 if (Volatile.Read(ref active) == 0)
                 {
                     // The one run that always proceeds, held only by a known limit and only while the sweep runs
-                    // (#609). Checked here on every pass, so a run that waited behind others is held too once they end.
-                    if (entered = EnterIf(() => limitBytes == long.MaxValue || warmFinished
+                    // (#609), or a fresh worker's try holds memory it will give back (#626). Checked here on every
+                    // pass, so a run that waited behind others is held too once they end.
+                    if (entered = EnterIf(() => limitBytes == long.MaxValue || warmFinished && FreshActive == 0
                             || projectedBytes() < limitBytes, ref active))
                     {
                         break;
@@ -268,8 +270,9 @@ internal sealed class ColdAdmission
         }
 
         // One at a time, as cold runs are: tries waiting together would all read the same room and start together.
-        await freshTurn.WaitAsync(abort);
+        // Timed from before the turn: a try queued behind one waiting for memory waited for memory too.
         var started = Stopwatch.GetTimestamp();
+        await freshTurn.WaitAsync(abort);
         try
         {
             while (true)

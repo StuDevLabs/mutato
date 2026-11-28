@@ -607,6 +607,25 @@ public class MemoryAdmissionTests
     }
 
     [Test]
+    public async Task After_the_sweep_the_first_cold_run_still_waits_for_a_try_that_holds_memory()
+    {
+        // The first cold run goes whatever the reading once the lanes are done, since nothing else will free memory.
+        // A try in flight will, so the run waits for it where the two would cross the limit.
+        var gate = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 1100, memoryFreeRuns: 4,
+            () => Task.Delay(1), limitBytes: 1000, freshProjectedBytes: () => 500);
+        await gate.AdmitFreshAsync(CancellationToken.None);
+        gate.WarmFinished();
+
+        var waiting = gate.AdmitAsync(CancellationToken.None);
+        await Task.Delay(50);
+        await Assert.That(waiting.IsCompleted).IsFalse();
+
+        gate.FreshFinished();
+        var wait = await waiting.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(wait.Memory).IsGreaterThan(TimeSpan.Zero);
+    }
+
+    [Test]
     public async Task An_admitted_try_counts_at_a_lane_s_size_until_its_worker_is_tracked()
     {
         // A try's control and its run are two workers, one after the other: between them, and before the first, it
