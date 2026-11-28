@@ -529,8 +529,10 @@ public class MemoryAdmissionTests
     {
         // Fluid at 14 GB: one 4.8 GB lane beside one 4.8 GB cold run. Its 4 probe slots let 4 tries start beside them,
         // each able to grow like a lane. One try fits beside the lane; a second, or a cold run beside the first, would
-        // take the run past the limit.
-        var plan = MemoryPlan.Size(8, false, 14 * Gb, 500 * Mb, 4800 * Mb, null);
+        // take the run past the limit. Scaled ten times: the projection counts the test host's own working set, which
+        // the suites running beside this test grow by gigabytes, and at Fluid's sizes that alone held the last
+        // waiter past its deadline in CI.
+        var plan = MemoryPlan.Size(8, false, 140 * Gb, 5000 * Mb, 48000 * Mb, null);
         var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan, () => new(0, 0));
 
         await Assert.That(plan.Lanes).IsEqualTo(1);
