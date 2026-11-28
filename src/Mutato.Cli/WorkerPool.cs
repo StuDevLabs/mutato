@@ -202,7 +202,18 @@ public sealed class WorkerPool : IDisposable
         var identity = new object();
         // The whole of startup, not the silence between lines: a worker that prints through a stalled discovery
         // must not outlast the bound a fresh-worker try sets.
-        var ready = await Worker.ReadUntil(wp, "READY", readyTimeoutMs, b => RecordBind(identity, b), overall: true);
+        string? ready;
+        try
+        {
+            ready = await Worker.ReadUntil(wp, "READY", readyTimeoutMs, b => RecordBind(identity, b), overall: true);
+        }
+        catch
+        {
+            // A fault here unwinds past the kill below, and a worker left tagged would stand for another try (#626).
+            Cpu.Retire(wp);
+            throw;
+        }
+
         if (ready is null)
         {
             // The worker died before signalling READY — surface its stderr (swallowed

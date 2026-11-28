@@ -339,6 +339,10 @@ internal sealed class ProcessCpuMeter
     private readonly ConcurrentDictionary<Process, TimeSpan> seen = new();
     private readonly ConcurrentDictionary<Process, bool> cold = new();
     private readonly ConcurrentDictionary<Process, bool> freshTry = new();
+    // A try's control worker is retired and its mutant's worker tracked one after the other: a projection reads every
+    // tag in one step under this, so it sees the try in one of them or neither, never the retired control alone
+    // beside a reservation already cancelled by it (#626).
+    private readonly Lock tags = new();
     private long lastSampleAt = Stopwatch.GetTimestamp();
     private long largestColdBytes;
 
@@ -354,9 +358,13 @@ internal sealed class ProcessCpuMeter
     {
         if (TryCpu(process) is { } cpu)
         {
-            seen[process] = cpu;
-            this.cold[process] = cold;
-            this.freshTry[process] = freshTry;
+            lock (tags)
+            {
+                seen[process] = cpu;
+                this.cold[process] = cold;
+                this.freshTry[process] = freshTry;
+            }
+
             if (cold)
             {
                 _ = WatchColdPeakAsync(process);
@@ -367,7 +375,13 @@ internal sealed class ProcessCpuMeter
     /// <summary>A fresh try's worker is being killed: until it exits it still counts at what it holds, but no longer
     /// stands for an admitted try, since the kill doesn't wait for the exit and a try admitted meanwhile must keep
     /// its own room (#626).</summary>
-    public void Retire(Process process) => freshTry.TryUpdate(process, false, true);
+    public void Retire(Process process)
+    {
+        lock (tags)
+        {
+            freshTry.TryUpdate(process, false, true);
+        }
+    }
 
     /// <summary>The most any cold run has held. Read on its own clock, not only when an admission waits: a run's
     /// one cold mutant is admitted without a reading, and the history keeps this as the next run's cold size.
@@ -407,9 +421,12 @@ internal sealed class ProcessCpuMeter
             }
             else
             {
-                seen.TryRemove(process, out _);
-                cold.TryRemove(process, out _);
-                freshTry.TryRemove(process, out _);
+                lock (tags)
+                {
+                    seen.TryRemove(process, out _);
+                    cold.TryRemove(process, out _);
+                    freshTry.TryRemove(process, out _);
+                }
             }
         }
 
@@ -444,9 +461,14 @@ internal sealed class ProcessCpuMeter
         var lanesBefore = unstartedLanes?.Invoke() ?? 0;
         var readings = new List<(bool Cold, long Current, long Peak)>();
         var liveFresh = 0;
-        foreach (var process in seen.Keys)
+        (Process Process, bool Cold, bool Fresh)[] tagged;
+        lock (tags)
         {
-            var isCold = cold.GetValueOrDefault(process);
+            tagged = [.. seen.Keys.Select(p => (p, cold.GetValueOrDefault(p), freshTry.GetValueOrDefault(p)))];
+        }
+
+        foreach (var (process, isCold, isFresh) in tagged)
+        {
             if (TryWorkingSet(process, peak: isCold) is { } bytes)
             {
                 readings.Add((isCold, bytes.Current, bytes.Peak));
@@ -454,7 +476,7 @@ internal sealed class ProcessCpuMeter
                 {
                     RaiseLargestCold(bytes.Peak);
                 }
-                else if (freshTry.GetValueOrDefault(process))
+                else if (isFresh)
                 {
                     liveFresh++;
                 }
