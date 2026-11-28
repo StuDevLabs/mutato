@@ -40,16 +40,25 @@ to prove the suite is green and map coverage.
 
 ## Supported ref forms
 
-Branch (`main`, `origin/main`), tag, full commit hash, `HEAD` — each with optional `~N` /
-`^N` suffixes (`main~2`, `HEAD^2`). Not supported (v1): reflog/`@{u}`/date expressions and
-abbreviated hashes.
+Branch (`main`, `origin/main`), tag, commit hash, `HEAD` — each with optional `~N` /
+`^N` suffixes (`main~2`, `HEAD^2`, `ec014e9~1`). Not supported (v1): reflog/`@{u}`/date
+expressions.
+
+A commit hash may be abbreviated to 4 or more hex digits, in either case, as in git. Like
+git reading a commit-ish, a prefix names the single *commit* it matches: blobs and trees
+sharing it don't make it ambiguous, but two commits do, and the run stops and asks for more
+digits. A branch or tag spelled like the prefix wins over it.
 
 ## Implementation notes
 
 Git is read with [GitReader](https://github.com/kekyo/GitReader) — 100% managed, read-only;
-no `git` binary and no native library (libgit2) at run time. Two pieces are hand-rolled in
-`src/Mutato.Cli/GitScope.cs`:
+no `git` binary and no native library (libgit2) at run time. Three pieces are hand-rolled,
+in `src/Mutato.Cli/GitScope.cs` unless noted:
 
+- **abbreviated hashes** (`src/Mutato.Cli/AbbreviatedHash.cs`): GitReader looks objects up by full hash
+  only, so a prefix is expanded by reading the object store: the loose-object directory, and
+  a binary search of each pack `.idx` name table (v1 and v2). A linked worktree's objects
+  come from the common gitdir (`commondir`), plus any `objects/info/alternates`.
 - **merge-base**: a paint-down walk over the commit graph, newest-first by committer date.
   Skewed dates (rebases) can pick a slightly older ancestor — over-inclusive, never
   under-inclusive.

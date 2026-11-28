@@ -29,11 +29,17 @@ public class GitScopeTests
 
     /// <summary>Machine-config-independent git: no global/system config, identity and
     /// signing pinned per call so commits work on any machine/CI.</summary>
-    static void Git(string dir, params string[] args)
+    static void Git(string dir, params string[] args) => GitIo(dir, null, args);
+
+    /// <summary><see cref="Git"/>, returning stdout trimmed.</summary>
+    static string GitOut(string dir, params string[] args) => GitIo(dir, null, args).Trim();
+
+    static string GitIo(string dir, string? stdin, params string[] args)
     {
         var psi = new ProcessStartInfo("git")
         {
             WorkingDirectory = dir,
+            RedirectStandardInput = stdin is not null,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -47,13 +53,22 @@ public class GitScopeTests
         }
 
         using var p = Process.Start(psi)!;
+        if (stdin is not null)
+        {
+            p.StandardInput.Write(stdin);
+            p.StandardInput.Close();
+        }
+
+        var stdoutTask = p.StandardOutput.ReadToEndAsync();
         var stderr = p.StandardError.ReadToEnd();
-        p.StandardOutput.ReadToEnd();
+        var stdout = stdoutTask.GetAwaiter().GetResult();
         p.WaitForExit();
         if (p.ExitCode != 0)
         {
             throw new InvalidOperationException($"git {string.Join(' ', args)} failed in {dir}: {stderr}");
         }
+
+        return stdout;
     }
 
     static void Write(string dir, string relPath, string content)
@@ -354,6 +369,170 @@ public class GitScopeTests
         await Assert.That(scope).IsNotNull();
         await Assert.That(scope!.Changed).Count().IsEqualTo(1);
         await Assert.That(RangesFor(scope, wt, "A.cs")).IsEquivalentTo([new LineRange(3, 3)]);
+    }
+
+    [Test]
+    public async Task Short_hash_resolves_a_loose_commit()
+    {
+        var dir = NewRepo("short-hash-loose");
+        Write(dir, "A.cs", Lines("class A", "{", "}"));
+        Commit(dir, "one");
+        var one = GitOut(dir, "rev-parse", "HEAD");
+        Write(dir, "A.cs", Lines("class A", "{", "    int X;", "}"));
+        Commit(dir, "two");
+
+        var scope = GitScope.Compute(one[..7], dir);
+
+        await Assert.That(scope).IsNotNull();
+        await Assert.That(scope!.BaseSha).IsEqualTo(one);
+        await Assert.That(RangesFor(scope, dir, "A.cs")).IsEquivalentTo([new LineRange(3, 3)]);
+    }
+
+    [Test]
+    public async Task Short_hash_takes_suffixes_and_any_case()
+    {
+        var dir = NewRepo("short-hash-suffix");
+        Write(dir, "A.cs", Lines("class A", "{", "}"));
+        Commit(dir, "one");
+        var one = GitOut(dir, "rev-parse", "HEAD");
+        Write(dir, "A.cs", Lines("class A", "{", "    int X;", "}"));
+        Commit(dir, "two");
+        var two = GitOut(dir, "rev-parse", "HEAD");
+
+        var scope = GitScope.Compute(two[..8].ToUpperInvariant() + "~1", dir);
+
+        await Assert.That(scope).IsNotNull();
+        await Assert.That(scope!.BaseSha).IsEqualTo(one);
+    }
+
+    [Test]
+    public async Task Short_hash_resolves_from_a_linked_worktree()
+    {
+        // The worktree's gitdir holds no objects: they are in the main repo's, named by its commondir file.
+        var main = NewRepo("short-hash-wt-main");
+        Write(main, "A.cs", Lines("class A", "{", "}"));
+        Commit(main, "base");
+        var baseSha = GitOut(main, "rev-parse", "HEAD");
+        var wt = Path.Combine(Path.GetTempPath(), "cli-tests", "short-hash-wt-linked");
+        if (Directory.Exists(wt))
+        {
+            Directory.Delete(wt, recursive: true);
+        }
+
+        Git(main, "worktree", "add", "-b", "feature", wt);
+        Write(wt, "A.cs", Lines("class A", "{", "    int X;", "}"));
+
+        var scope = GitScope.Compute(baseSha[..7], wt);
+
+        await Assert.That(scope).IsNotNull();
+        await Assert.That(scope!.BaseSha).IsEqualTo(baseSha);
+    }
+
+    [Test]
+    public async Task Short_hash_shorter_than_four_digits_is_unknown()
+    {
+        var dir = NewRepo("short-hash-too-short");
+        Write(dir, "A.cs", Lines("class A { }"));
+        Commit(dir, "base");
+        var head = GitOut(dir, "rev-parse", "HEAD");
+
+        await Assert.That(GitScope.Compute(head[..3], dir)).IsNull();
+    }
+
+    [Test]
+    public async Task Branch_named_like_a_short_hash_wins()
+    {
+        var dir = NewRepo("short-hash-vs-branch");
+        Write(dir, "A.cs", Lines("class A", "{", "}"));
+        Commit(dir, "one");
+        var one = GitOut(dir, "rev-parse", "HEAD");
+        Write(dir, "A.cs", Lines("class A", "{", "    int X;", "}"));
+        Commit(dir, "two");
+        var two = GitOut(dir, "rev-parse", "HEAD");
+        Git(dir, "branch", two[..7], one); // a branch spelled as HEAD's short hash, pointing at the first commit
+
+        var scope = GitScope.Compute(two[..7], dir);
+
+        await Assert.That(scope!.BaseSha).IsEqualTo(one);
+    }
+
+    /// <summary>A packed repo dense enough that short prefixes collide: ~1000 commits, each with its own blob and
+    /// tree, written by one fast-import (which writes a pack, not loose objects). Pinned timestamps make every
+    /// hash, and so every collision, the same on each run.</summary>
+    static (string Dir, Dictionary<string, string> Types) DensePackedRepo(string name)
+    {
+        var dir = NewRepo(name);
+        var stream = new System.Text.StringBuilder();
+        for (var i = 1; i <= 1000; i++)
+        {
+            var msg = $"c{i}\n";
+            var content = $"content {i}\n";
+            stream.Append("commit refs/heads/main\n")
+                .Append($"mark :{i}\n")
+                .Append($"committer t <t@t> {1700000000 + i} +0000\n")
+                .Append($"data {msg.Length}\n{msg}");
+            if (i > 1)
+            {
+                stream.Append($"from :{i - 1}\n");
+            }
+
+            stream.Append("M 100644 inline f.txt\n")
+                .Append($"data {content.Length}\n{content}\n");
+        }
+
+        GitIo(dir, stream.ToString(), "fast-import", "--quiet");
+        var types = GitOut(dir, "cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)")
+            .Split('\n')
+            .Select(l => l.Split(' '))
+            .ToDictionary(p => p[0], p => p[1]);
+        return (dir, types);
+    }
+
+    [Test]
+    public async Task Short_hash_shared_by_two_commits_is_ambiguous()
+    {
+        var (dir, types) = DensePackedRepo("short-hash-ambiguous");
+        var shared = types.Where(t => t.Value == "commit")
+            .GroupBy(t => t.Key[..4])
+            .First(g => g.Count() > 1)
+            .Key;
+
+        await Assert.That(GitScope.Compute(shared, dir)).IsNull();
+    }
+
+    [Test]
+    public async Task Short_hash_shared_with_a_blob_or_tree_still_names_the_commit()
+    {
+        var (dir, types) = DensePackedRepo("short-hash-commitish");
+        var commit = types.Where(t => t.Value == "commit")
+            .GroupBy(t => t.Key[..4])
+            .Where(g => g.Count() == 1)
+            .Select(g => g.Single().Key)
+            .First(c => types.Keys.Any(o => o != c && o.StartsWith(c[..4], StringComparison.Ordinal)));
+
+        var scope = GitScope.Compute(commit[..4], dir);
+
+        await Assert.That(scope).IsNotNull();
+        await Assert.That(scope!.BaseSha).IsEqualTo(commit);
+    }
+
+    [Test]
+    public async Task Expand_finds_every_packed_name_under_odd_and_even_prefixes()
+    {
+        // ~12 names per first-byte bucket, so a lower bound searched from the wrong place would skip matches.
+        var (dir, types) = DensePackedRepo("short-hash-expand");
+        var gitDir = Path.Combine(dir, ".git");
+        foreach (var len in (int[])[4, 5, 7])
+        {
+            foreach (var name in types.Keys.Take(200))
+            {
+                var expected = types
+                    .Keys
+                    .Where(k => k.StartsWith(name[..len], StringComparison.Ordinal))
+                    .Order(StringComparer.Ordinal);
+                await Assert.That(AbbreviatedHash.Expand(gitDir, name[..len])).IsEquivalentTo(expected);
+            }
+        }
     }
 
     [Test]
