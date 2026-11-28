@@ -12,6 +12,11 @@ namespace Engine.Tests;
 /// clean survivor. Two controls prove the gate is surgical: an ordinary failing kill and a
 /// genuinely covered survivor are both unchanged. Revert the gate and the Drift assertion
 /// flips to Survived.
+///
+/// #606: Calc.Hidden is covered by a test that skips itself in every process, the coverage pass
+/// included. That skip never passes, but it ran, so it must not make the mutant an under-run: it
+/// scores Survived, where it used to score Killed. Drift's skip, from a test that passed in the
+/// coverage pass, still counts as not run. Both on the native xUnit v3 host and on the MTP host.
 /// </summary>
 [NotInParallel("fixture:PassedCountGate")]
 public class PassedCountGateTests
@@ -22,7 +27,9 @@ public class PassedCountGateTests
         Path.Combine(Path.GetTempPath(), "mutato-g100-passed-count-gate.marker");
 
     [Test]
-    public async Task Under_run_would_be_survivor_is_gated_not_scored_survived()
+    [Arguments("native", new string[0])]
+    [Arguments("mtp", new[] { "--host", "mtp" })]
+    public async Task Under_run_would_be_survivor_is_gated_not_scored_survived(string host, string[] extra)
     {
         Harness.CleanFixture("PassedCountGate");
         try
@@ -31,16 +38,20 @@ public class PassedCountGateTests
         }
         catch { }
         var fx = Harness.Fixture("PassedCountGate");
-        var scratch = Harness.ScratchDir("passed-count-gate");
+        var scratch = Harness.ScratchDir("passed-count-gate-" + host);
         var report = Path.Combine(scratch, "report.json");
 
         try
         {
-            var r = Harness.Mutate("PassedCountGate",
+            string[] args =
+            [
                 "--project", Path.Combine(fx, "PassedCountGate", "PassedCountGate.csproj"),
                 "--tests-project", Path.Combine(fx, "PassedCountGate.Tests", "PassedCountGate.Tests.csproj"),
                 "--json", report,
-                "--workers", "2");
+                "--workers", "2",
+                .. extra,
+            ];
+            var r = Harness.Mutate("PassedCountGate", args);
 
             await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
             await Assert
@@ -62,6 +73,8 @@ public class PassedCountGateTests
             await Assert.That(StatusOf("x - y")).IsEqualTo("Killed"); // Kept: '3 - 4 != 7'
             // Control — a genuinely covered survivor is NOT over-killed by the gate.
             await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // Blind: passed == covering, at n=0 survives
+            // #606: a covering test that skips itself in the baseline too ran; it is no under-run.
+            await Assert.That(StatusOf("p - q")).IsEqualTo("Survived");
 
             // The gate's re-check is surfaced, so a systematic drift is visible, not silent.
             await Assert.That(r.StdOut).Contains("under-ran");

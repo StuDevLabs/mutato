@@ -424,6 +424,27 @@ added no kills. A rule based on green cold runs, as the issue proposed, can't he
 has at most one green run. Polly's four clean runs took 39.7–39.9 s, and the run now ends about when warm does.
 Kevlar has almost no hung cold runs left after #387, so its wall doesn't move.
 
+**Results, #566.** The floor is now 10 s, so the hard kill on a suite whose wall is under ~1.25 s comes at 15 s.
+On Stateless (VSTest, no stall guard), one cold mutant hangs every async test. It held the run for
+22.3–26.8 s on main and 12.0–17.4 s with the change, over 9 interleaved pairs. Wall excluding build went
+from 26.5–37.6 s to 18.5–27.7 s, with identical verdicts in all 17 finished runs. The box was at load 18–145
+throughout, so the walls are loaded. Across 6,120 green cold runs in the box's traces on suites small enough
+to sit on the new floor, the slowest took 4.1 s.
+
+The cap moved too: it is now the larger of 110 s and 3 × the cold estimate. The multiple comes from the
+traces: across 3,626 green cold runs on suites estimated at 20 s or more, the slowest took 2.27 × its
+estimate (dotnet-outdated, whose tests spawn dotnet). The cap only ever rises, and only for suites whose
+wall passes ~35 s; below that the deadline is unchanged.
+
+On full NodaTime at load ~268 the coverage pass measured 163 s and the fixed cap hard-killed 38 of the
+first 40 cold mutants, scoring would-be survivors as timeouts. A 20-minute run of the change at load 15–27
+measured an 86 s coverage pass, so a 262 s deadline instead of 110 s. Its 9 green cold runs took 84–97 s,
+inside the old cap but by only 1.14×. 2 of its 76 cold kills took 265 s: real assertion failures
+(`GJYearMonthDayCalculator`) on mutants that slow the suite, which the old cap would have hard-killed at
+115 s with the same verdict. That is the price of the higher cap until VSTest cold runs stop at their first
+failure (#597). An `Era.cs`-scoped run at load 4–9 (coverage 18.5 s, deadline under the cap on both builds)
+gave 9 killed / 6 survived on both.
+
 **Results, #484, before the fixes below.** The #397 build, wall excluding build, flips between identical runs across the whole report.
 
 | Target | Host | Wall | Hard-kills | Score | Flips |

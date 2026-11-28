@@ -51,8 +51,18 @@ public static class MutatoDir
 
     public const string CommittableGitIgnore =
         """
-        # mutato reports are regenerated every run — keep them out of the repo.
+        # mutato reports and detached runs are regenerated every run — keep them out of the repo.
         /reports/
+        /runs/
+
+        """;
+
+    /// <summary>The <c>.gitignore</c> a detached run writes in <c>.mutato/runs/</c> (#641): it hides the folder itself,
+    /// so a committed <c>.mutato/.gitignore</c> from before runs existed still keeps them out of git.</summary>
+    public const string SelfHidingRunsGitIgnore =
+        """
+        # Detached mutato runs (status, log, reports): regenerated, never committed.
+        *
 
         """;
 

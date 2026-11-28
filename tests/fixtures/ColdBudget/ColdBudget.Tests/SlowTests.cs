@@ -41,6 +41,8 @@ public class Slow12 : SlowCase { }
 //   * the tail has to last longer than the 5s heartbeat interval to produce a beat at all, and
 //   * a result has to land more often than the stall window, or the cold run is correctly judged hung
 //     and killed — one 12s sleep looks exactly like the parked-thread hang this guard exists for.
+// And no more than 6 of them: the 10s cold deadline is armed as the tests start, so a longer tail
+// would turn this survivor into a deadline kill on a loaded box.
 public class ColdTailIsSlow
 {
     private static async Task Beat()
@@ -57,8 +59,6 @@ public class ColdTailIsSlow
     [Fact] public async Task Beat04() => await Beat();
     [Fact] public async Task Beat05() => await Beat();
     [Fact] public async Task Beat06() => await Beat();
-    [Fact] public async Task Beat07() => await Beat();
-    [Fact] public async Task Beat08() => await Beat();
 }
 
 // Fast, and the only tests that touch the mutated library: the warm mutant re-runs just these,

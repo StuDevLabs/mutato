@@ -58,12 +58,7 @@ internal static class HistoryStore
         string repoDir, projectId;
         if (FindCheckout(Path.GetDirectoryName(full)!) is { } checkout)
         {
-            var common = PathCanon.Full(checkout.CommonDir);
-            // The main worktree's folder name: <clone>/.git → <clone>. A bare clone's own folder otherwise.
-            var repoName = Path.GetFileName(common) == ".git"
-                ? Path.GetFileName(Path.GetDirectoryName(common))
-                : Path.GetFileName(common);
-            repoDir = $"{Safe(repoName ?? "repo")}-{ShortHash(common)}";
+            repoDir = CloneKey(checkout);
             projectId = Path.GetRelativePath(checkout.Root, full).Replace('\\', '/');
         }
         else
@@ -73,6 +68,45 @@ internal static class HistoryStore
         }
         return Path.Combine(CacheRoot(), "history", repoDir, $"{name}-{ShortHash(projectId)}.bin");
     }
+
+    /// <summary>A name for the clone holding <paramref name="dir"/> that every worktree of it shares (the
+    /// <c>&lt;repo&gt;-&lt;hash&gt;</c> folder of <see cref="DefaultPath"/>), or one for the directory itself outside
+    /// git. What the one-run-per-clone lock of a detached run is named by (#641).</summary>
+    public static string CloneKey(string dir) =>
+        FindCheckout(PathCanon.Full(dir)) is { } checkout
+            ? CloneKey(checkout)
+            : $"no-git-{ShortHash(PathCanon.Full(dir))}";
+
+    private static string CloneKey(Checkout checkout)
+    {
+        var common = PathCanon.Full(checkout.CommonDir);
+        // The main worktree's folder name: <clone>/.git → <clone>. A bare clone's own folder otherwise.
+        var repoName = Path.GetFileName(common) == ".git"
+            ? Path.GetFileName(Path.GetDirectoryName(common))
+            : Path.GetFileName(common);
+        return $"{Safe(repoName ?? "repo")}-{ShortHash(common)}";
+    }
+
+    /// <summary>How a run's setup names its test project (<see cref="RunHistory.SetupOf"/>): its path within the
+    /// checkout, so every worktree agrees, and every target of a run names it alike (ADR 0002); its full path outside
+    /// git, where there are no worktrees to agree.</summary>
+    public static string SuiteId(string testsProject)
+    {
+        var full = PathCanon.Full(testsProject);
+        return FindCheckout(Path.GetDirectoryName(full)!) is { } checkout
+            ? Path.GetRelativePath(checkout.Root, full).Replace('\\', '/')
+            : full.Replace('\\', '/');
+    }
+
+    /// <summary>The git common directory of the clone holding <paramref name="dir"/>, which every worktree of the clone
+    /// shares; null outside git.</summary>
+    public static string? CommonDir(string dir) => FindCheckout(PathCanon.Full(dir))?.CommonDir is { } c
+        ? PathCanon.Full(c)
+        : null;
+
+    /// <summary>The root of the git checkout holding <paramref name="dir"/> (the directory with its <c>.git</c>), or
+    /// null outside one.</summary>
+    public static string? CheckoutRoot(string dir) => FindCheckout(dir)?.Root;
 
     /// <summary>HEAD's commit hash for the checkout holding <paramref name="dir"/>, or empty: outside git, on an unborn
     /// branch, or when HEAD can't be read. Read straight from the git directory, as cheap as reading two small files.
@@ -121,13 +155,66 @@ internal static class HistoryStore
         }
     }
 
+    /// <summary>The clone's default branch as a ref <see cref="GitScope"/> resolves (<c>origin/main</c>), for a detached
+    /// run given no scope (#641): what <c>origin/HEAD</c> names, else the first of <c>origin/main</c>,
+    /// <c>origin/master</c>, <c>main</c> and <c>master</c> the clone has. Null outside git or when none exists.</summary>
+    public static string? DefaultBranch(string dir)
+    {
+        try
+        {
+            if (FindCheckout(PathCanon.Full(dir)) is not { } c)
+            {
+                return null;
+            }
+
+            var originHead = Path.Combine(c.CommonDir, "refs", "remotes", "origin", "HEAD");
+            if (File.Exists(originHead)
+                && File.ReadAllText(originHead).Trim() is var target
+                && target.StartsWith("ref: refs/remotes/", StringComparison.Ordinal))
+            {
+                return target["ref: refs/remotes/".Length..];
+            }
+
+            string[] candidates = [
+                "refs/remotes/origin/main",
+                "refs/remotes/origin/master",
+                "refs/heads/main",
+                "refs/heads/master"
+            ];
+            var packedPath = Path.Combine(c.CommonDir, "packed-refs");
+            var packed = File.Exists(packedPath)
+                ? File
+                    .ReadLines(packedPath)
+                    .Select(l => l.IndexOf(' ') is > 0 and var i ? l[(i + 1)..] : "")
+                    .ToHashSet()
+                : [];
+            foreach (var r in candidates)
+            {
+                if (File.Exists(
+                        Path.Combine(c.CommonDir, r.Replace('/', Path.DirectorySeparatorChar))) || packed.Contains(r))
+                {
+                    return r.StartsWith("refs/remotes/", StringComparison.Ordinal)
+                        ? r["refs/remotes/".Length..]
+                        : r["refs/heads/".Length..];
+                }
+            }
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Folds <paramref name="observed"/> into the history at <paramref name="path"/> as it is on disk NOW,
     /// not as this run read it at the start: another worktree's run may have written since. The read-merge-write
     /// happens under a lock file beside the history, so two runs finishing together both land. Null after saying why
     /// on <paramref name="diag"/> when another run held the lock too long; the history is a cache, so a run that
     /// can't write it just doesn't.</summary>
     public static RunHistory? Save(string path, IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source,
-        TextWriter diag, RecheckObservation? recheck = null)
+        TextWriter diag, RecheckObservation? recheck = null, IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null,
+        IReadOnlyDictionary<ulong, uint>? reusedMarks = null, MemoryRecord? memory = null,
+        IReadOnlyList<(RecheckObservation? Recheck, MemoryRecord? Memory)>? otherSuites = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         using var held = Lock(path + ".lock");
@@ -137,7 +224,15 @@ internal static class HistoryStore
             return null;
         }
 
-        var next = RunHistory.Load(path, diag).Next(observed, source, RunHistory.Today, recheck);
+        var next = RunHistory.Load(path, diag).Next(
+            observed,
+            source,
+            RunHistory.Today,
+            recheck,
+            firstTouchKeys,
+            reusedMarks,
+            memory,
+            otherSuites);
         next.Write(path);
         return next;
     }

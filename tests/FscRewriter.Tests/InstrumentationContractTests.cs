@@ -28,6 +28,7 @@ public class InstrumentationContractTests
         {
             CatalogPath = Path.Combine(catalogDir, "mutants.json"),
             OnlyAssembly = "Lib.dll",
+            OnlyTargetFramework = ".NETCoreApp,Version=v10.0",
             TypeFilter = "Lib.Ns.Type",
             FileGlobs = "Window*.cs",
             SinceFiles = ["/repo/src/A.fs", "/repo/src/B.fs"],
@@ -43,6 +44,7 @@ public class InstrumentationContractTests
 
         await Assert.That(fs.CatalogPath).IsEqualTo(req.CatalogPath);
         await Assert.That(fs.OnlyAssembly).IsEqualTo(req.OnlyAssembly);
+        await Assert.That(fs.OnlyTargetFramework).IsEqualTo(req.OnlyTargetFramework);
         await Assert.That(fs.TypeFilter).IsEqualTo(req.TypeFilter);
         await Assert.That(fs.FileGlobs).IsEqualTo(req.FileGlobs);
         await Assert.That(fs.NumericLiterals).IsTrue();
@@ -55,6 +57,58 @@ public class InstrumentationContractTests
         await Assert.That(File.ReadAllLines(fs.SinceFilesPath).SequenceEqual(req.SinceFiles!)).IsTrue();
     }
 
+    /// <summary>A run with a target list (ADR 0002): both front-ends resolve a compile to the same entry, or both pass
+    /// it through.</summary>
+    [Test]
+    public async Task A_target_list_resolves_each_compile_alike_on_both_front_ends()
+    {
+        var req = new InstrumentationRequest
+        {
+            CatalogPath = "",
+            OnlyAssembly = "",
+            TypeFilter = "Lib.Ns",
+            Targets =
+            [
+                new("/repo/A/A.fsproj", "A.dll", ".NETCoreApp,Version=v10.0", Path.Combine(catalogDir, "a.json")),
+                new("/repo/B/B.fsproj", "B.dll", "", Path.Combine(catalogDir, "b.json")),
+            ],
+        };
+        var env = req.ToEnvironment();
+        var fs = FscProgram.InstrumentationRequest.FromLookup(k => env.GetValueOrDefault(k)!);
+        var cs = InstrumentationRequest.FromEnvironment(k => env.GetValueOrDefault(k));
+
+        foreach (var name in new[] { "A.dll", "b.DLL" })
+        {
+            var fsScoped = fs.ForCompile(name).Value;
+            var csScoped = cs.ForCompile(name)!;
+            await Assert.That(fsScoped.OnlyAssembly).IsEqualTo(csScoped.OnlyAssembly);
+            await Assert.That(fsScoped.OnlyTargetFramework).IsEqualTo(csScoped.OnlyTargetFramework);
+            await Assert.That(fsScoped.CatalogPath).IsEqualTo(csScoped.CatalogPath);
+            await Assert.That(fsScoped.TypeFilter).IsEqualTo("Lib.Ns");
+            await Assert.That(fsScoped.TargetsPath).IsEqualTo("");
+        }
+        await Assert.That(cs.ForCompile("B.dll")!.CatalogPath).IsEqualTo(Path.Combine(catalogDir, "b.json"));
+        await Assert.That(Microsoft.FSharp.Core.FSharpOption<FscProgram.InstrumentationRequest>.get_IsNone(
+            fs.ForCompile("Other.dll"))).IsTrue();
+        await Assert.That(cs.ForCompile("Other.dll")).IsNull();
+        // Without a list, every compile acts on the request itself, as before.
+        await Assert.That(FscProgram.InstrumentationRequest.FromLookup(_ => null!).ForCompile("Other.dll").Value
+            .OnlyAssembly).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task A_target_list_that_cannot_be_read_names_no_target()
+    {
+        var bad = Path.Combine(catalogDir, "broken.targets");
+        File.WriteAllText(bad, "{ not json");
+        var env = new Dictionary<string, string> { [InstrumentationRequest.TargetsKey] = bad };
+
+        await Assert.That(InstrumentationRequest.FromEnvironment(k => env.GetValueOrDefault(k)).ForCompile("A.dll"))
+            .IsNull();
+        await Assert.That(Microsoft.FSharp.Core.FSharpOption<FscProgram.InstrumentationRequest>.get_IsNone(
+            FscProgram.InstrumentationRequest.FromLookup(k => env.GetValueOrDefault(k)!).ForCompile("A.dll"))).IsTrue();
+    }
+
     [Test]
     public async Task An_empty_environment_reads_as_the_empty_request()
     {
@@ -62,6 +116,7 @@ public class InstrumentationContractTests
 
         await Assert.That(fs.CatalogPath).IsEqualTo("");
         await Assert.That(fs.OnlyAssembly).IsEqualTo("");
+        await Assert.That(fs.OnlyTargetFramework).IsEqualTo("");
         await Assert.That(fs.TypeFilter).IsEqualTo("");
         await Assert.That(fs.GatedOps).IsEqualTo("");
         await Assert.That(fs.NumericLiterals).IsFalse();

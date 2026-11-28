@@ -18,14 +18,16 @@ internal static class VerdictReason
             : r.Failed > 0 ? $"{path}: {r.Detail
             ?? (r.KilledBy is { } uid ? $"{uid} failed without a message"
                 : "the framework reported a failing test, but no result reached mutato")}"
-                : $"{path}: all {r.Passed} covering test(s) passed";
+                : r.Skipped > 0 ? $"{path}: no covering test failed — {r.Passed} passed, {r.Skipped} skipped"
+                    : $"{path}: all {r.Passed} covering test(s) passed";
 
     /// <summary>Why a mutant was scored by a cold one-shot rather than a warm lane — in the order the
     /// orchestrator routes them, so a <c>.cctor</c> that also ran outside a test reads as a
     /// <c>.cctor</c>.</summary>
-    public static string ColdRoute(bool isCctor, bool isStaticInit, bool outsideTestContext) =>
+    public static string ColdRoute(bool isCctor, bool isStaticInit, bool outsideTestContext, bool isLazyInit = false) =>
         "cold one-shot (" + (isCctor ? "static constructor"
             : isStaticInit ? "static-initialization helper"
-                : outsideTestContext ? "covered outside any test context"
-                    : "first-touch only") + ")";
+                : isLazyInit ? "lazy static initialization"
+                    : outsideTestContext ? "covered outside any test context"
+                        : "first-touch only") + ")";
 }

@@ -502,7 +502,7 @@ public class TestCodeFingerprintGapTests
                     """);
             }
             patch?.Invoke(path);
-            var code = TestCodeFingerprint.TryOpen(path, "Product.dll", TextWriter.Null, outside ? dir : null)!;
+            var code = TestCodeFingerprint.TryOpen(path, ["Product.dll"], TextWriter.Null, outside ? dir : null)!;
             inspect?.Invoke(code);
             return (names ?? Names).ToDictionary(n => n, code.Of);
         }

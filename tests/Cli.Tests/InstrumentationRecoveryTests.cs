@@ -147,6 +147,16 @@ public class InstrumentationRecoveryTests
             .Contains("real compiler rejected");
         await Assert.That(BuildTooling.ExplainBail("wrapper error: InvalidOperationException: boom"))
             .Contains("wrapper itself failed");
+        // The injected runtime failing is mutato's bug (#607), and a language-version error
+        // there names the setting that works around it.
+        await Assert.That(
+                BuildTooling.ExplainBail(
+                "injected runtime failed to compile: /src/obj/mutants/__MutantContext.g.cs(10,1): error CS8773: Feature 'file-scoped namespace' is not available in C# 9.0. Please use language version 10.0 or greater."))
+            .Contains("LangVersion");
+        await Assert.That(
+                BuildTooling.ExplainBail(
+                "injected runtime failed to compile: /src/obj/mutants/__MutantContext.g.cs(40,9): error CS0246: The type or namespace name 'AsyncLocal<>' could not be found"))
+            .Contains("mutato bug").And.DoesNotContain("LangVersion");
         // The reason is free text from another process: an unrecognised verdict gets no
         // gloss rather than a guess, and the verbatim line above still stands.
         await Assert.That(BuildTooling.ExplainBail("something a later fsc-mutato invented")).IsNull();

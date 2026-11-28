@@ -38,7 +38,7 @@ public class InitCommandTests : IDisposable
     private int RunInit(
         InitCommand.StrykerMode stryker = InitCommand.StrykerMode.Ask,
         string? strykerPath = null) => InitCommand.Run(
-        Project("src/Foo", "Foo"), Project("test/Foo.Tests", "Foo.Tests"),
+        [Project("src/Foo", "Foo")], [Project("test/Foo.Tests", "Foo.Tests")],
         source: null, addHooks: false, plain: true, cwd: _root, stryker: stryker, strykerPath: strykerPath);
 
     // The Html2Markdown shape (docs: the trial that motivated the import).
@@ -57,8 +57,10 @@ public class InitCommandTests : IDisposable
         await Assert.That(exit).IsEqualTo(0);
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
-        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
-        await Assert.That(cfg.TestsProject).IsEqualTo(Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj"));
+        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
+        await Assert.That(cfg.TestsProject).IsEquivalentTo([
+            Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj")
+        ]);
 
         var gitignore = await File.ReadAllTextAsync(Path.Combine(_root, ".mutato", ".gitignore"));
         await Assert.That(gitignore).IsEqualTo(MutatoDir.CommittableGitIgnore);
@@ -134,6 +136,8 @@ public class InitCommandTests : IDisposable
         await Assert.That(cfg.Recheck).IsTrue();
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
+        // A migrated mutato config keeps mutato's default basis; only a Stryker import sets "all".
+        await Assert.That(cfg.Thresholds?.Basis).IsNull();
         // The old file is left in place (the user deletes it when ready); config.json wins.
         await Assert.That(File.Exists(Path.Combine(_root, "mutation-config.json"))).IsTrue();
     }
@@ -201,6 +205,7 @@ public class InitCommandTests : IDisposable
         var cfg = MutationConfig.Load(null, _root, out _, diag);
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(95);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(80);
+        await Assert.That(cfg.Thresholds?.Basis).IsEqualTo("all");
         await Assert.That(cfg.Since).IsEqualTo("develop");
         await Assert
             .That(diag.ToString())
@@ -225,6 +230,44 @@ public class InitCommandTests : IDisposable
         var cfg = MutationConfig.Load(null, _root, out _, diag);
         await Assert.That(cfg.IgnoreMethods).IsEquivalentTo(["*Exception.ctor", "fennecs.*.Throw*"]);
         await Assert.That(diag.ToString()).IsEmpty();
+    }
+
+    /// <summary>A Stryker config's test-projects are the suites checked by default (ADR 0002, #633), so --yes writes all
+    /// of them, in the order runs sweep them; a --tests-project given to init wins over them.</summary>
+    [Test]
+    public async Task From_stryker_writes_every_test_project_unless_init_was_given_one()
+    {
+        var foo = Project("src/Foo", "Foo");
+        foreach (var suite in new[] { "Foo.Tests", "Foo.Integration.Tests" })
+        {
+            var p = Path.Combine(_root, "test", suite, $"{suite}.csproj");
+            Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+            File.WriteAllText(p, """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <ItemGroup><ProjectReference Include="../../src/Foo/Foo.csproj" /></ItemGroup>
+                </Project>
+                """);
+        }
+        File.WriteAllText(Path.Combine(_root, "stryker-config.json"),
+            """
+            { "stryker-config": { "test-projects": [
+                "test/Foo.Integration.Tests/Foo.Integration.Tests.csproj", "test/Foo.Tests/Foo.Tests.csproj" ] } }
+            """);
+
+        var exit = InitCommand.Run([foo], null, source: null, addHooks: false, plain: true, cwd: _root,
+            stryker: InitCommand.StrykerMode.Import, yes: true);
+
+        await Assert.That(exit).IsEqualTo(0);
+        var cfg = MutationConfig.Load(null, _root, out _);
+        await Assert.That(string.Join(", ", cfg.TestsProject!)).IsEqualTo(
+            Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj") + ", "
+            + Path.Combine(_root, "test", "Foo.Integration.Tests", "Foo.Integration.Tests.csproj"));
+
+        File.Delete(Path.Combine(_root, ".mutato", "config.json"));
+        await Assert.That(RunInit(InitCommand.StrykerMode.Import)).IsEqualTo(0);
+        await Assert.That(MutationConfig.Load(null, _root, out _).TestsProject).IsEquivalentTo([
+            Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj")
+        ]);
     }
 
     [Test]
@@ -317,6 +360,8 @@ public class InitCommandTests : IDisposable
         await Assert.That(cfg.Since).IsEqualTo("origin/main");
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(70);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(80);
+        // The legacy thresholds keep the basis they were written for, not Stryker's "all" (#575).
+        await Assert.That(cfg.Thresholds?.Basis).IsNull();
     }
 
     [Test]
@@ -346,7 +391,36 @@ public class InitCommandTests : IDisposable
         await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root)).IsEqualTo(0);
 
         var cfg = MutationConfig.Load(null, _root, out _);
-        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Bar", "Bar.csproj"));
-        await Assert.That(cfg.TestsProject).IsEqualTo(tests);
+        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Bar", "Bar.csproj")]);
+        await Assert.That(cfg.TestsProject).IsEquivalentTo([tests]);
+    }
+
+    [Test]
+    public async Task Yes_takes_the_suggested_suites_of_a_target_two_suites_test()
+    {
+        // Two suites, each named for Foo: both are checked by default, so there is a choice to make.
+        var foo = Project("src/Foo", "Foo");
+        var suites = new[] { "Foo.Tests", "Foo.IntegrationTests" }.Select(name =>
+        {
+            var p = Path.Combine(_root, "test", name, $"{name}.csproj");
+            Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+            File.WriteAllText(p,
+                """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject></PropertyGroup>
+                  <ItemGroup><ProjectReference Include="../../src/Foo/Foo.csproj" /></ItemGroup>
+                </Project>
+                """);
+            return p;
+        }).ToList();
+        await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root)).IsEqualTo(1)
+            .Because("without --yes the suggestion is printed, not taken");
+        await Assert.That(File.Exists(Path.Combine(_root, ".mutato", "config.json"))).IsFalse();
+
+        await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root, yes: true)).IsEqualTo(0);
+
+        var cfg = MutationConfig.Load(null, _root, out _);
+        await Assert.That(cfg.Project).IsEquivalentTo([foo]);
+        await Assert.That(string.Join(", ", cfg.TestsProject!)).IsEqualTo(string.Join(", ", suites));
     }
 }

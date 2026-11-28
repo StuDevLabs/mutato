@@ -6,8 +6,8 @@ using System.Text.Json;
 namespace Mutato.Cli;
 
 // `mutato init` — the one-command on-ramp (docs/ERGONOMICS.md):
-//   1. find the target/test pair (flags or discovery),
-//   2. (opt-in, `--hooks`) add the Mutato.Testing hooks package to the test
+//   1. find the targets and their test projects (flags, discovery, or two checklists, ADR 0002),
+//   2. (opt-in, `--hooks`) add the Mutato.Testing hooks package to every test
 //      project (pinned to the tool's own version — the packages ship in lockstep),
 //   3. set up the `.mutato/` home (#224): a starter config.json + the .gitignore
 //      that keeps reports/ untracked, migrating a legacy mutation-config.json and —
@@ -27,10 +27,32 @@ public static class InitCommand
         Skip
     }
 
-    public static int Run(string? project, string? testsProject, string? source, bool addHooks, bool plain, string cwd, string? mascot = null,
-        StrykerMode stryker = StrykerMode.Ask, string? strykerPath = null)
+    /// <summary>What the Stryker config at <paramref name="strykerConfig"/> says about the defaults: the project it names
+    /// and its test-projects as full paths. Null for no config, a YAML one, or one that doesn't parse.</summary>
+    internal static ProjectPicker.StrykerHint? StrykerHint(string? strykerConfig)
+    {
+        if (strykerConfig is not { } rs || StrykerImport.IsYaml(rs)
+            || StrykerImport.Parse(File.ReadAllText(rs), out _) is not { } options)
+        {
+            return null;
+        }
+        var named = StrykerImport.Map(options, "");
+        var dir = Path.GetDirectoryName(rs)!;
+        return new ProjectPicker.StrykerHint(
+            named.ProjectName,
+            [.. named.TestProjects.Select(t => Path.GetFullPath(Path.Combine(dir, t.Replace('\\', '/'))))]);
+    }
+
+    public static int Run(IReadOnlyList<string>? projects, IReadOnlyList<string>? testsProjects, string? source, bool addHooks,
+        bool plain, string cwd, string? mascot = null, StrykerMode stryker = StrykerMode.Ask, string? strykerPath = null,
+        bool yes = false)
     {
         string Rel(string p) => Path.GetRelativePath(cwd, p);
+
+        projects = projects is { Count: > 0 } ? projects : null;
+        testsProjects = testsProjects is { Count: > 0 } ? testsProjects : null;
+        // A --tests-project given to init wins over a Stryker config's test-projects, as any flag wins.
+        var testsGiven = testsProjects is not null;
 
         // The mascot lives here and nowhere else on the hot path: init is a one-time, interactive
         // ceremony, so his rows cost a user nothing on the runs they actually repeat. (A splash on
@@ -72,55 +94,81 @@ public static class InitCommand
             }
         }
 
-        // A Stryker config beside init that names its project / test-projects narrows an
-        // ambiguous pick (never an auto-selected pair or a flag). Not with --no-stryker.
+        // A Stryker config beside init that names its project / test-projects shapes the defaults: its project is
+        // the checked target when it names one, its test-projects the checked suites. Never a flag. Not with --no-stryker.
         var rootStryker = explicitStryker ?? StrykerImport.Find(cwd);
-        Func<ProjectDiscovery.Pair, bool>? hint = null;
-        if (stryker != StrykerMode.Skip && rootStryker is { } rs && !StrykerImport.IsYaml(rs)
-            && StrykerImport.Parse(File.ReadAllText(rs), out _) is { } rootOptions)
-        {
-            var named = StrykerImport.Map(rootOptions, "");
-            hint = pair => StrykerImport.Agrees(named, Path.GetDirectoryName(rs)!, pair) == true;
-        }
+        var hint = stryker != StrykerMode.Skip ? StrykerHint(rootStryker) : null;
 
-        var prompted = false;
-        var hinted = false;
-        if (project is null || testsProject is null)
+        // init's other options, for the command it prints in place of a prompt.
+        var flags = (addHooks ? " --hooks" : "")
+            + (source is null ? "" : $" --source {ProjectPicker.Quote(source)}")
+            + stryker switch
+            {
+                StrykerMode.Import => strykerPath is null
+                    ? " --from-stryker"
+                    : $" --from-stryker {ProjectPicker.Quote(strykerPath)}",
+                StrykerMode.Skip => " --no-stryker",
+                _ => "",
+            };
+
+        var how = ProjectPicker.How.Settled;
+        string? why = null;
+        if (projects is null || testsProjects is null)
         {
-            if (ProjectPicker.Resolve(cwd, project, testsProject, plain, Console.Error, hint) is not { } choice)
+            if (ProjectPicker.ResolveSets(
+                    cwd,
+                    projects,
+                    testsProjects,
+                    plain,
+                    Console.Error,
+                    hint,
+                    yes,
+                    flags) is not { } choice)
             {
                 return 1;
             }
 
-            prompted = choice.Prompted;
-            hinted = choice.Hinted;
-            project ??= choice.Pair.Project;
-            testsProject ??= choice.Pair.TestsProject;
+            how = choice.How;
+            why = choice.Why;
+            projects ??= choice.Targets;
+            testsProjects ??= choice.Suites;
         }
-        project = Path.GetFullPath(project);
-        testsProject = Path.GetFullPath(testsProject);
-        if (!File.Exists(project))
+        projects = [.. projects.Select(p => Path.GetFullPath(p, cwd)).Distinct(PathCanon.Comparer)];
+        testsProjects = [.. testsProjects.Select(p => Path.GetFullPath(p, cwd)).Distinct(PathCanon.Comparer)];
+        if (projects.FirstOrDefault(p => !File.Exists(p)) is { } missingProject)
         {
-            Console.Error.WriteLine($"project not found: {project}");
+            Console.Error.WriteLine($"project not found: {missingProject}");
             return 1;
         }
-        if (!File.Exists(testsProject))
+        if (testsProjects.FirstOrDefault(p => !File.Exists(p)) is { } missingTests)
         {
-            Console.Error.WriteLine($"tests project not found: {testsProject}");
+            Console.Error.WriteLine($"tests project not found: {missingTests}");
             return 1;
         }
-        Console.WriteLine($"  target: {Rel(project)}");
-        Console.WriteLine($"  tests : {Rel(testsProject)}");
-        if (prompted)
+        for (var i = 0; i < projects.Count; i++)
         {
-            // The picker shouldn't hide the CLI it's a front-end for: show the flags that skip it.
-            Console.WriteLine(
-                $"  flags : {ProjectPicker.CommandFor(cwd, new ProjectDiscovery.Pair(project, testsProject))}");
+            Console.WriteLine($"  {(i == 0 ? "target:" : "       ")} {Rel(projects[i])}");
         }
-        if (hinted)
+        for (var i = 0; i < testsProjects.Count; i++)
         {
-            Console.WriteLine(
-                $"  flags : {ProjectPicker.CommandFor(cwd, new ProjectDiscovery.Pair(project, testsProject))}  (picked by {Rel(rootStryker!)}'s project/test-projects)");
+            Console.WriteLine($"  {(i == 0 ? "tests :" : "       ")} {Rel(testsProjects[i])}");
+        }
+        // The lists shouldn't hide the CLI they're a front-end for: show the flags that skip them.
+        var command = ProjectPicker.CommandFor(cwd, projects, testsProjects);
+        switch (how)
+        {
+            case ProjectPicker.How.Prompted:
+                Console.WriteLine($"  flags : {command}");
+                break;
+            case ProjectPicker.How.Hinted:
+                Console.WriteLine($"  flags : {command}  (picked by {Rel(rootStryker!)}'s project/test-projects)");
+                break;
+            case ProjectPicker.How.TookDefaults:
+                // --yes settled an ambiguous repo: say so, and how to pick otherwise.
+                Console.WriteLine(why is null
+                    ? $"  flags : {command}  (--yes took the suggestion)"
+                    : $"  flags : {command}  (--yes took the top suggestion: {why})");
+                break;
         }
 
         // The Stryker config Stryker itself would read: from init's root, else (the folder its
@@ -129,12 +177,12 @@ public static class InitCommand
         // prompt leaves the repo untouched.
         var cfgPath = MutatoDir.ConfigPath(cwd);
         MutationConfig? fromStryker = null;
-        var testsDir = Path.GetDirectoryName(testsProject)!;
+        var testsDir = Path.GetDirectoryName(testsProjects[0])!;
         if ((rootStryker ?? StrykerImport.FindAbove(testsDir, cwd)) is { } strykerFile)
         {
             var interactive = !(RunUi.IsPlain(plain) || Console.IsInputRedirected);
             if (!TryImportStryker(strykerFile, stryker, File.Exists(cfgPath), interactive, cwd,
-                    new ProjectDiscovery.Pair(project, testsProject), out fromStryker))
+                    projects, testsProjects, testsGiven, shapedDefaults: strykerFile == rootStryker, out fromStryker))
             {
                 Console.Error.WriteLine("cancelled — nothing written.");
                 return 130;
@@ -145,60 +193,25 @@ public static class InitCommand
         // equivalent (#466). Read-only, so it runs whether or not the config was imported.
         if (stryker != StrykerMode.Skip)
         {
-            ReportStrykerComments(Path.GetDirectoryName(project)!, cwd);
+            foreach (var dir in projects.Select(p => Path.GetDirectoryName(p)!).Distinct(PathCanon.Comparer))
+            {
+                ReportStrykerComments(dir, cwd);
+            }
         }
 
-        // 1. Hooks package on the test project (also the discovery marker for later runs).
+        // 1. Hooks package on every test project (also the discovery marker for later runs).
         //    Optional and off by default — `mutato` runs fine without it — so only add
         //    it when `--hooks` is passed.
-        if (ProjectDiscovery.HasHooksPackage(testsProject))
+        foreach (var testsProject in testsProjects)
         {
-            Console.WriteLine("  hooks : Mutato.Testing already referenced — skipped");
-        }
-        else if (!addHooks)
-        {
-            Console.WriteLine("  hooks : skipped (optional; pass --hooks to add the Mutato.Testing package)");
-        }
-        else
-        {
-            var addArgs = new List<string>
+            if (!AddHooks(testsProject, addHooks, source))
             {
-                "add",
-                testsProject,
-                "package",
-                "Mutato.Testing",
-                "--version",
-                ToolVersion()
-            };
-            if (source is { } src)
-            {
-                addArgs.Add("--source");
-                addArgs.Add(Directory.Exists(src) ? Path.GetFullPath(src) : src);
-            }
-            var psi = new ProcessStartInfo("dotnet")
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false
-            };
-            foreach (var a in addArgs)
-            {
-                psi.ArgumentList.Add(a);
-            }
-
-            var p = Process.Start(psi)!;
-            var pout = p.StandardOutput.ReadToEndAsync();
-            var perr = p.StandardError.ReadToEndAsync();
-            p.WaitForExit();
-            if (p.ExitCode != 0)
-            {
-                Console.Error.WriteLine(pout.Result);
-                Console.Error.WriteLine(perr.Result);
-                Console.Error.WriteLine(
-                    "adding Mutato.Testing failed — is the package feed configured? (--source <dir|url> for a local feed)");
                 return 1;
             }
-            Console.WriteLine($"  hooks : added Mutato.Testing {ToolVersion()} to {Path.GetFileName(testsProject)}");
+        }
+        if (!addHooks && !testsProjects.All(ProjectDiscovery.HasHooksPackage))
+        {
+            Console.WriteLine("  hooks : skipped (optional; pass --hooks to add the Mutato.Testing package)");
         }
 
         // 2. The `.mutato/` home (#224): committed config.json + a .gitignore hiding only
@@ -225,7 +238,9 @@ public static class InitCommand
             // — the parent of .mutato/). The old file stays put; config.json wins.
             var legacyPath = Path.Combine(cwd, MutationConfig.LegacyFileName);
             var legacy = File.Exists(legacyPath) ? MutationConfig.TryLoadLegacyRaw(legacyPath) : null;
-            File.WriteAllText(cfgPath, StarterConfig(Rel(project), Rel(testsProject), legacy, fromStryker));
+            File.WriteAllText(
+                cfgPath,
+                StarterConfig([.. projects.Select(Rel)], [.. testsProjects.Select(Rel)], legacy, fromStryker));
             Console.WriteLine((legacy, fromStryker) switch
             {
                 (not null, _) => $"  config: wrote {cfgRel} (migrated from {MutationConfig.LegacyFileName} — the old file can be deleted)",
@@ -251,6 +266,86 @@ public static class InitCommand
         return 0;
     }
 
+    // Add the hooks package to one test project when asked, and say what was done. False when `dotnet add` failed.
+    static bool AddHooks(string testsProject, bool addHooks, string? source)
+    {
+        var name = Path.GetFileName(testsProject);
+        if (ProjectDiscovery.HasHooksPackage(testsProject))
+        {
+            Console.WriteLine($"  hooks : Mutato.Testing already referenced by {name} — skipped");
+            return true;
+        }
+        if (!addHooks)
+        {
+            return true;
+        }
+
+        var addArgs = new List<string>
+        {
+            "add",
+            testsProject,
+            "package",
+            "Mutato.Testing",
+            "--version",
+            ToolVersion()
+        };
+        if (source is { } src)
+        {
+            addArgs.Add("--source");
+            addArgs.Add(Directory.Exists(src) ? Path.GetFullPath(src) : src);
+        }
+        var psi = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        foreach (var a in addArgs)
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        var p = Process.Start(psi)!;
+        var pout = p.StandardOutput.ReadToEndAsync();
+        var perr = p.StandardError.ReadToEndAsync();
+        p.WaitForExit();
+        if (p.ExitCode != 0)
+        {
+            Console.Error.WriteLine(pout.Result);
+            Console.Error.WriteLine(perr.Result);
+            Console.Error.WriteLine(
+                "adding Mutato.Testing failed — is the package feed configured? (--source <dir|url> for a local feed)");
+            return false;
+        }
+        Console.WriteLine($"  hooks : added Mutato.Testing {ToolVersion()} to {name}");
+        return true;
+    }
+
+    /// <summary>
+    /// The report for a Stryker config's test-projects (<paramref name="strykerSuites"/>, relative to
+    /// <paramref name="cwd"/>), which init never imports over its own <paramref name="suites"/>: each one init left out,
+    /// by path, so a dropped suite is visible; or, with none left out, the key alone.
+    /// </summary>
+    internal static IReadOnlyList<StrykerImport.Dropped> SuitesNotImported(IReadOnlyList<string> strykerSuites,
+        IReadOnlyList<string> suites, string cwd, bool testsGiven, bool shapedDefaults)
+    {
+        var leftOut = strykerSuites
+            .Where(s => !suites.Contains(Path.GetFullPath(s, cwd), PathCanon.Comparer))
+            .ToList();
+        if (leftOut.Count == 0)
+        {
+            return [new("test-projects", testsGiven
+                ? "--tests-project given to init wins"
+                : shapedDefaults
+                    ? "init chose the test projects above, with these checked by default"
+                    : "init chose the test projects above")];
+        }
+        var why = testsGiven
+            ? "not among the --tests-project given to init, which wins"
+            : "not among the test projects init chose above";
+        return [.. leftOut.Select(s => new StrykerImport.Dropped($"test-projects {s}", why))];
+    }
+
     // Report a found Stryker config and, when the mode (or the user, at the prompt) says so,
     // map it. Always prints what was or wasn't done. `imported` is the config keys to write, or
     // null. Returns false only when the user hit Ctrl-C at the prompt.
@@ -258,8 +353,12 @@ public static class InitCommand
     // Non-interactive runs default to NOT importing: init in a script or CI must not change
     // what later runs do based on a file the caller never mentioned — an imported since narrows
     // every run to the diff, and thresholds.break gates the exit code. --from-stryker opts in.
+    //
+    // The test projects init writes are the ones it chose (flags, lists or defaults): a Stryker config's test-projects
+    // shape the second list's defaults, so they are never imported over that choice.
     static bool TryImportStryker(string file, StrykerMode mode, bool configExists, bool interactive, string cwd,
-        ProjectDiscovery.Pair pair, out MutationConfig? imported)
+        IReadOnlyList<string> targets, IReadOnlyList<string> suites, bool testsGiven, bool shapedDefaults,
+        out MutationConfig? imported)
     {
         imported = null;
         var rel = Path.GetRelativePath(cwd, file);
@@ -288,8 +387,29 @@ public static class InitCommand
             return true;
         }
 
-        var projectDir = Path.GetRelativePath(cwd, Path.GetDirectoryName(pair.Project)!).Replace('\\', '/');
-        var mapping = StrykerImport.Map(options, projectDir == "." ? "" : projectDir);
+        // Stryker's mutate globs are relative to its one project's folder, and mutato's files scopes every target of a
+        // run: with several targets, globs anchored on one would leave the others with no mutants at all. So they're
+        // mapped only for a single target, and otherwise left for the user to set (StrykerImport.MapMutate).
+        var anchor = targets.Count == 1 ? targets[0] : null;
+        var projectDir = anchor is null
+            ? null
+            : Path.GetRelativePath(cwd, Path.GetDirectoryName(anchor)!).Replace('\\', '/');
+        var configDir = Path.GetRelativePath(cwd, Path.GetDirectoryName(file)!).Replace('\\', '/');
+        var mapping = StrykerImport.Map(
+            options,
+            projectDir == "." ? "" : projectDir,
+            configDir == "." ? "" : configDir);
+        if (mapping.Config.TestsProject is { } strykerSuites)
+        {
+            // The test projects are init's choice above; the Stryker list was only its default, or lost to a flag.
+            mapping.Config.TestsProject = null;
+            mapping = mapping with
+            {
+                Imported = [.. mapping.Imported.Where(i => !i.StartsWith("tests-project ", StringComparison.Ordinal))],
+                NotImported = [.. mapping.NotImported, .. SuitesNotImported(strykerSuites, suites, cwd, testsGiven,
+                    shapedDefaults)],
+            };
+        }
         if (mapping.Imported.Count == 0)
         {
             Console.WriteLine($"  stryker: found {rel} — nothing in it maps to a mutato setting");
@@ -329,15 +449,16 @@ public static class InitCommand
             Console.WriteLine($"{Indent}  {i}");
         }
         PrintDropped();
-        switch (StrykerImport.Agrees(mapping, Path.GetDirectoryName(file)!, pair))
+        var above = targets.Count == 1 && suites.Count == 1 ? "the pair above" : "the projects above";
+        switch (StrykerImport.Agrees(mapping, Path.GetDirectoryName(file)!, targets, suites))
         {
             case true:
-                Console.WriteLine($"{Indent}its {Named()} matches the pair above");
+                Console.WriteLine($"{Indent}its {Named()} matches {above}");
                 break;
             case false:
                 // Discovery (or the flags) stays in charge — say so rather than override it.
                 Console.WriteLine(
-                    $"{Indent}its {Named()} doesn't match the pair above — kept the pair; pass --project/--tests-project to change it");
+                    $"{Indent}its {Named()} doesn't match {above} — kept them; pass --project/--tests-project to change it");
                 break;
         }
         return true;
@@ -358,7 +479,9 @@ public static class InitCommand
         string Named() => string.Join(" + ", new[]
         {
             mapping.ProjectName is { } p ? $"project {p}" : null,
-            mapping.TestProjects.Count > 0 ? $"test-projects {string.Join(", ", mapping.TestProjects)}" : null,
+            mapping.TestProjects.Count > 0
+                ? $"test-projects {string.Join(", ", mapping.TestProjects)}"
+                : null,
         }.OfType<string>());
     }
 
@@ -393,8 +516,8 @@ public static class InitCommand
     }
 
     static string StarterConfig(
-        string project,
-        string testsProject,
+        IReadOnlyList<string> projects,
+        IReadOnlyList<string> testsProjects,
         MutationConfig? legacy,
         MutationConfig? stryker = null)
     {
@@ -409,14 +532,22 @@ public static class InitCommand
             cfg.IgnoreMethods ??= stryker.IgnoreMethods;
             if (stryker.Thresholds is { } t)
             {
+                // A legacy threshold wins, and keeps the basis it was written for (covered, unless it says
+                // otherwise): adopting Stryker's "all" under it would change what its break gates (CodeRabbit).
+                bool legacyThresholds = cfg.Thresholds is { High: not null } or { Break: not null };
                 cfg.Thresholds ??= new MutationConfig.ThresholdConfig();
                 cfg.Thresholds.High ??= t.High;
                 cfg.Thresholds.Break ??= t.Break;
+                if (!legacyThresholds)
+                {
+                    cfg.Thresholds.Basis ??= t.Basis;
+                }
             }
         }
         cfg.Schema = MutationConfig.SchemaUrl;
-        cfg.Project = Portable(project);
-        cfg.TestsProject = Portable(testsProject);
+        // A plain string for one value, an array for several (StringOrArrayConverter, ADR 0002).
+        cfg.Project = [.. projects.Select(p => Portable(p))];
+        cfg.TestsProject = [.. testsProjects.Select(p => Portable(p))];
         cfg.Tests = Portable(cfg.Tests);
         cfg.Json = Portable(cfg.Json);
         cfg.Html = Portable(cfg.Html);

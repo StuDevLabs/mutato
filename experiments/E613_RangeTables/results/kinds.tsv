@@ -1,0 +1,17 @@
+shouldly	GraphemeClusterHelper.cs:233	exact	11	0	edge K/S 0/19	other K/S 41/0	nocov 6
+cronos	CronParser.cs:580	exact	2	0	edge K/S 2/2	other K/S 6/2	nocov 0
+fluid	MiscFilters.cs:257	near	3	0	edge K/S 1/5	other K/S 13/1	nocov 0
+fluid	IdentifierParser.cs:107	exact	2	1	edge K/S 4/0	other K/S 10/0	nocov 0
+fluid	VariableSignatureParser.cs:79	near	3	0	edge K/S 4/2	other K/S 14/0	nocov 0
+markdig	CharHelper.cs:703	exact	23	11	edge K/S 0/46	other K/S 89/25	nocov 0
+markdig	CharHelper.cs:744	exact	293	67	edge K/S 0/586	other K/S 0/1306	nocov 0
+nodatimefix	SteppedPatternBuilder.cs:79	exact	2	2	edge K/S 1/3	other K/S 11/0	nocov 0
+scriban	HtmlFunctions.cs:374	exact	3	0	edge K/S 1/5	other K/S 10/1	nocov 0
+scriban	StringFunctions.cs:1416	exact	2	0	edge K/S 0/4	other K/S 5/2	nocov 0
+scriban	CharHelper.cs:14	near	2	0	edge K/S 2/2	other K/S 9/0	nocov 0
+scriban	Util.cs:12	exact	3	0	edge K/S 1/5	other K/S 11/1	nocov 0
+superpower	CharInfo.cs:26	near	2	0	edge K/S 3/1	other K/S 9/0	nocov 0
+yamldotnet	CharacterAnalyzer.cs:53	exact	3	2	edge K/S 3/3	other K/S 16/0	nocov 0
+yamldotnet	CharacterAnalyzer.cs:69	exact	3	4	edge K/S 2/4	other K/S 17/3	nocov 0
+yamldotnet	CharacterAnalyzer.cs:93	exact	3	0	edge K/S 6/0	other K/S 9/3	nocov 0
+yamldotnet	Emitter.cs:1385	exact	3	4	edge K/S 2/3	other K/S 16/3	nocov 2

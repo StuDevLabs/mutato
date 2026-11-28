@@ -13,6 +13,7 @@ public class CarveOutRegistryTests
     private const string Source = """
         using System;
         using System.Diagnostics;
+        using System.Threading;
         using Microsoft.Extensions.Logging;
 
         namespace CarveOuts
@@ -85,6 +86,14 @@ public class CarveOutRegistryTests
                         Debug.Fail("fail message");
                     }
                 }
+
+                // A cancellation checkpoint is hygiene, not behaviour: never removed.
+                public void Checkpoints(CancellationToken ct, CancellationTokenSource cts)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    cts.Token.ThrowIfCancellationRequested();
+                    _n++;
+                }
             }
         }
 
@@ -116,6 +125,14 @@ public class CarveOutRegistryTests
                 public void UserGc()
                 {
                     GC.SuppressFinalize(this);
+                }
+
+                // The user's own checkpoint, named like CancellationToken's.
+                public void ThrowIfCancellationRequested() => Out.Add("checked");
+
+                public void UserCheckpoint()
+                {
+                    ThrowIfCancellationRequested();
                 }
 
                 // The user's own Write* method, named like Debug's.
@@ -188,6 +205,22 @@ public class CarveOutRegistryTests
         var rows = R.Value.Catalog.Where(m => m.MethodName == "Asserts").ToList();
         await Assert.That(rows).IsNotEmpty().Because(R.Value.Dump());
         await Assert.That(rows.All(m => m.LineText.Contains("if (s.Length == 0)"))).IsTrue().Because(R.Value.Dump());
+    }
+
+    [Test]
+    public async Task A_cancellation_checkpoint_is_not_removed()
+    {
+        var rows = R.Value.Catalog.Where(m => m.MethodName == "Checkpoints").ToList();
+        await Assert.That(rows).IsNotEmpty().Because(R.Value.Dump());
+        await Assert.That(rows.All(m => m.LineText.Contains("_n++"))).IsTrue().Because(R.Value.Dump());
+    }
+
+    [Test]
+    public async Task A_look_alike_checkpoint_is_still_removed()
+    {
+        await Assert.That(R.Value.Catalog)
+            .Contains(m => m.MethodName == "UserCheckpoint" && m.Category == "BlockRemoval")
+            .Because(R.Value.Dump());
     }
 
     [Test]

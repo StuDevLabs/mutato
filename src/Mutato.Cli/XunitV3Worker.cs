@@ -287,7 +287,7 @@ internal sealed class XunitMessageSink : IMessageSink
     {
         if (message is ITestCaseStarting tcs)
         {
-            sink.CaseStarting(tcs.TestCaseUniqueID, tcs.TestCaseDisplayName);
+            sink.CaseStarting(tcs.TestCaseUniqueID, tcs.TestCaseDisplayName, tcs.TestClassName);
         }
         else if (message is ITestCaseFinished tcf)
         {

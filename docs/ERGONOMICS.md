@@ -136,6 +136,14 @@ mutato                                    # score + HTML/JSON
    now also exposes `Analyze()`: the same auto-selection rules, plus a *ranked* shortlist of pairs
    when they don't settle it, each carrying the signals that scored it (hooks package 40, sole
    non-test `ProjectReference` 30, one of several 18, `Foo.Tests`→`Foo` name match 15).
+   (Since #390 an exact `Foo.Tests`→`Foo` match is worth 50 and a looser name prefix 15.)
+   **Name over sibling (#570, 2026-11-23):** a suite named for a target it reaches only
+   *through* its sole reference is paired with the named one:
+   `FluentValidation.Tests` references just `FluentValidation.DependencyInjectionExtensions`, which
+   references `FluentValidation`, and the sole-reference rule had auto-picked the extensions. When
+   the name and the sole reference disagree and nothing links them, init asks, name match first
+   (shown as `name match · indirect reference` when it is reachable). `--yes` takes the top-ranked
+   pair without a prompt; it decides nothing else (a Stryker config still needs `--from-stryker`).
    `ProjectPicker` renders that shortlist as an inline live pick-list (arrows, type-to-filter,
    enter) and echoes the chosen pair back as the flags that would have skipped the prompt.
    Interactive only: `RunUi.IsPlain(--plain)` *or* redirected stdin falls back to printing the same
@@ -158,6 +166,17 @@ mutato                                    # score + HTML/JSON
    events only reach a **focused** visual (`ctx.App.Focus(body)` on the first frame — a live region
    focuses nothing by default), and `Markup`'s interpolated-string overload **escapes its holes**,
    so markup spliced in from a variable renders literally unless you build the string first.
+   **Targets, then suites (ADR 0002, #633):** init now asks with two checklists (`MultiSelect`,
+   the same `Terminal.Live` approach): every non-test project a suite reaches, with the targets
+   some suite is named for checked (else the top-ranked pair's); then the suites that reach the
+   chosen ones, with those named for or directly referencing one checked. Space toggles, `a`/`n`
+   check all/none while no filter is typed (`/` opens a filter that starts with either letter),
+   enter accepts. A one-entry list, or defaults equal to the pair `Analyze` auto-picks, ask
+   nothing; a Stryker `project` naming one target skips only the first checklist, so several
+   suites that still qualify are asked for (or printed, exit 1, without a terminal). `--yes` takes the defaults; without a terminal they
+   are printed as one pasteable `mutato init --project … --tests-project …` plus the suite →
+   target table, exit 1. The pair shortlist above remains the fallback for repos whose suites
+   reach no project (a target consumed as a package).
 5. ✅ `/t:Mutate` target in the package's `buildTransitive` targets. It invokes
    `mutato --tests-project <this csproj>`; to support that shape the CLI now derives the target
    from the test project's single non-test ProjectReference when `--project` is absent.

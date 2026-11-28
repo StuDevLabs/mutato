@@ -17,6 +17,50 @@ internal sealed class RunSink : IMutatoRunSink
     public const int MaxFailures = 25;
 
     public int Passed, Failed;
+    /// <summary>Results that were neither a pass nor a failure (<see cref="NonVerdict"/>): skipped, inconclusive or
+    /// not run.</summary>
+    public int Skipped;
+    /// <summary>A mutant run's covering tests, as its RUN command names them: the tests <see cref="PassedTests"/>
+    /// and <see cref="CreditedSkips"/> count. Null outside a mutant run.</summary>
+    public IReadOnlySet<string>? Requested;
+    /// <summary>The tests a mutant run may count as having run when they skip (#606): those the coverage pass saw
+    /// skip themselves, as the RUN command marks them. Null outside a mutant run.</summary>
+    public IReadOnlySet<string>? SkipCredit;
+    private readonly HashSet<string> passedTests = new(StringComparer.Ordinal);
+    private readonly HashSet<string> skippedTests = new(StringComparer.Ordinal);
+
+    /// <summary>The requested tests with at least one passing result, each counted once however many rows it
+    /// has.</summary>
+    public int PassedTests
+    {
+        get
+        {
+            lock (this)
+            {
+                return passedTests.Count;
+            }
+        }
+    }
+
+    /// <summary>The tests in <see cref="SkipCredit"/> that skipped in this run and never passed, each counted
+    /// once: what makes up for a covering test that can never pass (#606).</summary>
+    public int CreditedSkips
+    {
+        get
+        {
+            lock (this)
+            {
+                return skippedTests.Count(u => !passedTests.Contains(u));
+            }
+        }
+    }
+
+    /// <summary>The requested tests this run accounts for, each at most once: passed, or a credited skip.</summary>
+    public int AccountedTests => PassedTests + CreditedSkips;
+    /// <summary>Test uid -> whether any of its results was a pass or a failure. Only the coverage pass sets it, and
+    /// writes out the uids that never had one: the tests that skip themselves at run time (#606). A mutant run
+    /// leaves it null and records nothing.</summary>
+    public Dictionary<string, bool>? Verdicts;
     /// <summary>The time the framework says the tests took. Against the wall of a run, that's how much
     /// of it was the tests and how much the host.</summary>
     public double TestMillis;
@@ -42,6 +86,22 @@ internal sealed class RunSink : IMutatoRunSink
     public Action<string>? OnCaseFinished;
 
     public void CaseStarting(string uid, string displayName) => OnCaseStarting?.Invoke(uid, displayName);
+
+    /// <summary>Test uid -> the class its host says it belongs to, for the hosts that can say (#573). Only the
+    /// coverage pass sets it, and writes it out so the run can name the class to exclude for a test that dominates
+    /// warm time; a mutant run leaves it null and records nothing.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, string>? Classes;
+
+    /// <summary><see cref="CaseStarting(string, string)"/> from a host that knows the case's class.</summary>
+    public void CaseStarting(string uid, string displayName, string? className)
+    {
+        if (className is { Length: > 0 })
+        {
+            Classes?.TryAdd(uid, className);
+        }
+
+        CaseStarting(uid, displayName);
+    }
     public void CaseFinished(string uid) => OnCaseFinished?.Invoke(uid);
 
     public void Result(string uid, bool passed, double millis, string? failDetail)
@@ -56,6 +116,16 @@ internal sealed class RunSink : IMutatoRunSink
             else
             {
                 Failed++;
+            }
+
+            if (Verdicts is not null)
+            {
+                Verdicts[uid] = true;
+            }
+
+            if (passed && Requested?.Contains(uid) == true)
+            {
+                passedTests.Add(uid);
             }
 
             firstFailure = !passed && Failed == 1;
@@ -88,12 +158,22 @@ internal sealed class RunSink : IMutatoRunSink
     }
 
     /// <summary>A result that is neither a pass nor a failure (skipped / not-run): keeps the
-    /// timing and the heartbeat honest without touching the verdict counts — matching every
-    /// host's historical treatment of skips.</summary>
+    /// timing and the heartbeat honest without touching the pass and fail counts — matching every
+    /// host's historical treatment of skips. It is counted in <see cref="Skipped"/>.</summary>
     public void NonVerdict(string? uid, double millis)
     {
         lock (this)
         {
+            Skipped++;
+            if (uid is not null)
+            {
+                Verdicts?.TryAdd(uid, false);
+                if (SkipCredit?.Contains(uid) == true && Requested?.Contains(uid) == true)
+                {
+                    skippedTests.Add(uid);
+                }
+            }
+
             if (uid is not null && millis >= 0)
             {
                 CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + millis;

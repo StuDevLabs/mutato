@@ -81,7 +81,7 @@ public sealed class TestSelection
     /// <summary>A class name as patterns see it: nesting spelled with dots, and a generic class by its declared name,
     /// without the arity metadata gives it (<c>Fixture`1</c>) or the type arguments a host may print
     /// (<c>Fixture&lt;Int32&gt;</c>, <c>Fixture`1[[System.Int32, …]]</c>).</summary>
-    private static string Normalize(string name)
+    internal static string Normalize(string name)
     {
         var sb = new System.Text.StringBuilder(name.Length);
         var depth = 0;
@@ -146,6 +146,25 @@ public sealed class TestSelection
         }
 
         return p == pattern.Length;
+    }
+
+    /// <summary>Each pattern that matches none of <paramref name="classes"/>, as the flag that spells it
+    /// (<c>--exclude-test-class X</c>): includes first, then excludes, each in the order given.</summary>
+    public IReadOnlyList<string> Unmatched(IEnumerable<string> classes)
+    {
+        var names = classes.Select(Normalize).Select(full =>
+        {
+            var dot = full.LastIndexOf('.');
+            return (Full: full, Bare: dot < 0 ? full : full[(dot + 1)..]);
+        }).ToList();
+
+        bool None(string p) => !names.Any(n => PatternMatches(p, n.Full, n.Bare));
+
+        return
+        [
+            .. Include.Where(None).Select(p => $"--test-class {p}"),
+            .. Exclude.Where(None).Select(p => $"--exclude-test-class {p}"),
+        ];
     }
 
     /// <summary>The selection as the flags that spell it, for messages.</summary>

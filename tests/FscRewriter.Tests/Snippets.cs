@@ -8,7 +8,7 @@ namespace FscRewriter.Tests;
 internal sealed record FsMutant(
     int Id, string DeclaringType, string MethodName, string Category, string Symbol,
     string Replacement, string File, int StartLine, int StartColumn, int EndLine, int EndColumn,
-    string LineText, bool Data)
+    string LineText, bool Data, string? Member = null)
 {
     /// <summary>The original operator token ("+", "&amp;&amp;", …) or literal from the
     /// "a  ->  b" symbol. Split on the LAST delimiter: a String literal on the left can

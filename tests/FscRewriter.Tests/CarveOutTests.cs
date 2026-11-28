@@ -165,12 +165,20 @@ public class CarveOutTests
                     if n = 5 then Debug.Fail "fail-msg"
                     printfn "%d" n
                 member _.Kept(n: int) = n > 3
+                member _.Cancel(ct: System.Threading.CancellationToken, cts: System.Threading.CancellationTokenSource) =
+                    ct.ThrowIfCancellationRequested()
+                    cts.Token.ThrowIfCancellationRequested()
+                    (id cts.Token).ThrowIfCancellationRequested()
+                    () |> (id ct).ThrowIfCancellationRequested
+                    printfn "%d" 1
             """);
 
         var inCheck = r.Catalog.Where(m => m.MethodName.Contains("Check")).ToList();
         await Assert.That(inCheck).IsNotEmpty().Because(r.Dump());
         await Assert.That(inCheck.All(m => m.StartLine == 15 && m.Category == "Equality")).IsTrue().Because(r.Dump());
         await Assert.That(r.Catalog).Contains(m => m.MethodName.Contains("Kept")).Because(r.Dump());
+        await Assert.That(r.Catalog.Where(m => m.MethodName.Contains("Cancel") && m.Category == "BlockRemoval"))
+            .IsEmpty().Because(r.Dump());
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
     }
 

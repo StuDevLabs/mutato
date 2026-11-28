@@ -10,7 +10,7 @@ namespace Cli.Tests;
 /// </summary>
 public class StrykerImportTests
 {
-    private static StrykerImport.Mapping Map(string json, string projectDir = "src/Foo")
+    private static StrykerImport.Mapping Map(string json, string? projectDir = "src/Foo")
     {
         var options = StrykerImport.Parse(json, out var error);
         if (options is null)
@@ -45,6 +45,9 @@ public class StrykerImportTests
 
         await Assert.That(m.Config.Thresholds?.High).IsEqualTo(95);
         await Assert.That(m.Config.Thresholds?.Break).IsEqualTo(80);
+        // Stryker's thresholds read a score that counts NoCoverage as survived (#575).
+        await Assert.That(m.Config.Thresholds?.Basis).IsEqualTo("all");
+        await Assert.That(m.Imported).Contains(i => i.StartsWith("thresholds.basis all", StringComparison.Ordinal));
         await Assert.That(m.Config.Since).IsEqualTo("develop");
         await Assert.That(m.ProjectName).IsEqualTo("Html2Markdown.csproj");
         await Assert.That(DroppedKeys(m)).IsEquivalentTo(["solution", "thresholds.low", "since.ignore-changes-in"]);
@@ -170,6 +173,20 @@ public class StrykerImportTests
         await Assert.That(DroppedKeys(ancestor)).IsEquivalentTo(["mutate \"Retry/*.cs\""]);
     }
 
+    /// <summary>Several targets (#633): the globs are relative to one project's folder and files would scope every
+    /// target alike, so they aren't mapped at all; "everything" needs no folder and says nothing.</summary>
+    [Test]
+    public async Task Without_one_project_to_anchor_on_the_mutate_globs_are_not_mapped()
+    {
+        var m = Map("""{ "stryker-config": { "mutate": ["**/*Service.cs", "Retry/*.cs"] } }""", null);
+        await Assert.That(m.Config.Files).IsNull();
+        await Assert.That(DroppedKeys(m)).IsEquivalentTo(["mutate"]);
+
+        var everything = Map("""{ "stryker-config": { "mutate": ["**/*", "!**/Migrations/*.cs"] } }""", null);
+        await Assert.That(everything.Config.Files).IsNull();
+        await Assert.That(DroppedKeys(everything)).IsEquivalentTo(["mutate \"!**/Migrations/*.cs\""]);
+    }
+
     [Test]
     public async Task One_unmappable_include_keeps_the_whole_include_list_out()
     {
@@ -202,6 +219,48 @@ public class StrykerImportTests
         await Assert.That(e1).Contains("stryker-config");
         await Assert.That(StrykerImport.Parse("{ nope", out var e2)).IsNull();
         await Assert.That(e2).IsNotNull();
+    }
+
+    /// <summary>Stryker's test-projects is imported whole as tests-project (ADR 0002), in its order, each path rebased
+    /// from the Stryker config's folder to the init root.</summary>
+    [Test]
+    public async Task Test_projects_import_whole_rebased_to_the_init_root()
+    {
+        var options = StrykerImport.Parse(
+            """
+            { "stryker-config": { "test-projects": [
+                "../test/Foo.Tests/Foo.Tests.csproj", "..\\test\\Foo.Integration.Tests\\Foo.Integration.Tests.csproj",
+                "./Local.Tests/Local.Tests.csproj" ] } }
+            """, out _)!.Value;
+
+        var m = StrykerImport.Map(options, "src/Foo", configDir: "src");
+
+        await Assert.That(string.Join(", ", m.Config.TestsProject!)).IsEqualTo(
+            "test/Foo.Tests/Foo.Tests.csproj, test/Foo.Integration.Tests/Foo.Integration.Tests.csproj, "
+            + "src/Local.Tests/Local.Tests.csproj");
+        await Assert.That(
+            m.Imported.Any(i => i.StartsWith("tests-project test/Foo.Tests/Foo.Tests.csproj, "))).IsTrue();
+        await Assert.That(DroppedKeys(m)).DoesNotContain("test-projects");
+        // As written, for init's check against its pair.
+        await Assert.That(m.TestProjects[0]).IsEqualTo("../test/Foo.Tests/Foo.Tests.csproj");
+        // At the root, as given; an empty list imports nothing.
+        await Assert.That(StrykerImport.Rooted("", "test/A.Tests.csproj")).IsEqualTo("test/A.Tests.csproj");
+        await Assert.That(StrykerImport.Rooted("", "../A.Tests.csproj")).IsEqualTo("../A.Tests.csproj");
+        // A config on a share or another drive, which a relative path from the init root can't reach, stays rooted there.
+        await Assert.That(StrykerImport.Rooted("//server/share/config", "Tests/Tests.csproj"))
+            .IsEqualTo("//server/share/config/Tests/Tests.csproj");
+        // A UNC root is its server and share: a parent segment stops there.
+        await Assert.That(StrykerImport.Rooted("//server/share/config", "../../Tests/Tests.csproj"))
+            .IsEqualTo("//server/share/Tests/Tests.csproj");
+        // The share itself, with or without its trailing slash.
+        await Assert.That(StrykerImport.Rooted("//server/share", "Tests/Tests.csproj"))
+            .IsEqualTo("//server/share/Tests/Tests.csproj");
+        await Assert.That(StrykerImport.Rooted("//server/share/", "../Tests/Tests.csproj"))
+            .IsEqualTo("//server/share/Tests/Tests.csproj");
+        await Assert.That(StrykerImport.Rooted(@"D:\repo\config", @"..\Tests\Tests.csproj"))
+            .IsEqualTo("D:/repo/Tests/Tests.csproj");
+        await Assert.That(StrykerImport.Rooted("/elsewhere", "../../T.csproj")).IsEqualTo("/T.csproj");
+        await Assert.That(Map("""{ "stryker-config": { "test-projects": [] } }""").Config.TestsProject).IsNull();
     }
 
     [Test]

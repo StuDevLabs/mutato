@@ -498,6 +498,95 @@ public class HostileShapesTests
                 }
             }
             """);
+
+        // ---- local initializer value (#553): the value is replaced, so the initializer's own
+        // writes are skipped, and a local is read after it, which a returned value never is ----
+        yield return () => new("CS0165 local initializer that declares or assigns a variable read later", """
+            public static int Declares(Dictionary<int, int> d, int k)
+            {
+                var ok = d.TryGetValue(k, out var v);
+                int w;
+                var got = Read(out w) > 0;
+                var both = ok && got;
+                return both ? v + w : 0;
+            }
+            public static int Writes(int i, Box b)
+            {
+                int k;
+                var n = (k = b.Get()) + i++;
+                var m = b.Value++ + Read(out i);
+                return n + k + m + i;
+            }
+            """);
+
+        yield return () => new("local initializers in typed, target-typed and nullable slots", """
+            public static async Task<int> Typed(Box? box, string s, List<int> xs)
+            {
+                long total = xs.Sum();
+                double half = s.Length / 2;
+                byte low = (byte)(s.Length & 0xFF);
+                var name = box?.Name?.Trim();
+                string? upper = box?.Name?.ToUpper();
+                Box? found = xs.Count > 1 ? box : null;
+                var awaited = await Task.FromResult(xs.Count);
+                FormattableString f = $"{s}";
+                IFormattable? g = $"{s}!";
+                ReadOnlySpan<char> span = s.AsSpan(1);
+                object boxed = xs.Count;
+                var maybe = xs.FirstOrDefault(x => x > 1);
+                return (int)total + (int)half + low + (name?.Length ?? 0) + (upper?.Length ?? 0)
+                    + (found?.Value ?? 0) + awaited + f.ArgumentCount + (g is null ? 0 : 1) + span.Length
+                    + (boxed is int i ? i : 0) + maybe;
+            }
+            """);
+
+        // ---- range tables (#613): a long || chain of constant ranges, collapsed ----
+        yield return () => new("range tables in conditions, guards, lambdas, nullable and lifted operands", """
+            private static readonly bool Seeded = Probe('x');
+            private const int Top = 0x90;
+
+            private static bool Probe(char c) => c >= 0x10 && c <= 0x12 || c >= 0x20 && c <= 0x22
+                || c >= 0x30 && c <= 0x32 || c >= 0x40 && c <= 0x42 || c >= 0x50 && c <= 0x52
+                || c >= 0x60 && c <= 0x62 || c >= 0x70 && c <= 0x72 || c >= 0x80 && c <= 0x82
+                || c > Top && c < Top + 3 || c == 0x99;
+
+            public static int Walk(string s, int? n, Box box)
+            {
+                int i = 0, hits = 0;
+                while (i < s.Length && (s[0] >= 'a' && s[0] <= 'b' || s[0] >= 'c' && s[0] <= 'd'
+                    || s[0] >= 'e' && s[0] <= 'f' || s[0] >= 'g' && s[0] <= 'h' || s[0] >= 'i' && s[0] <= 'j'
+                    || s[0] >= 'k' && s[0] <= 'l' || s[0] >= 'm' && s[0] <= 'n' || s[0] >= 'o' && s[0] <= 'p'
+                    || s[0] >= 'q' && s[0] <= 'r'))
+                {
+                    i++;
+                }
+
+                switch (box.Value)
+                {
+                    case var v when v >= 1 && v <= 2 || v >= 3 && v <= 4 || v >= 5 && v <= 6 || v >= 7 && v <= 8
+                        || v >= 9 && v <= 10 || v >= 11 && v <= 12 || v >= 13 && v <= 14 || v >= 15 && v <= 16
+                        || v >= 17 && v <= 18:
+                        hits++;
+                        break;
+                }
+
+                Func<int, bool> f = x => x >= 1 && x <= 2 || x >= 3 && x <= 4 || x >= 5 && x <= 6 || x >= 7 && x <= 8
+                    || x >= 9 && x <= 10 || x >= 11 && x <= 12 || x >= 13 && x <= 14 || x >= 15 && x <= 16
+                    || x >= 17 && x <= 18;
+                bool lifted = n >= 1 && n <= 2 || n >= 3 && n <= 4 || n >= 5 && n <= 6 || n >= 7 && n <= 8
+                    || n >= 9 && n <= 10 || n >= 11 && n <= 12 || n >= 13 && n <= 14 || n >= 15 && n <= 16
+                    || n >= 17 && n <= 18 || n == 99;
+                return (Seeded ? 1 : 0) + (f(i) ? 1 : 0) + (lifted ? hits : i)
+                    + (box.Value >= 1 && box.Value <= 2 || box.Value >= 3 && box.Value <= 4 || box.Value >= 5 && box.Value <= 6
+                        || box.Value >= 7 && box.Value <= 8 || box.Value >= 9 && box.Value <= 10
+                        || box.Value >= 11 && box.Value <= 12 || box.Value >= 13 && box.Value <= 14
+                        || box.Value >= 15 && box.Value <= 16 || box.Value >= 17 && box.Value <= 18 ? 1 : 0);
+            }
+
+            public static Expression<Func<int, bool>> Tree() => x => x >= 1 && x <= 2 || x >= 3 && x <= 4
+                || x >= 5 && x <= 6 || x >= 7 && x <= 8 || x >= 9 && x <= 10 || x >= 11 && x <= 12
+                || x >= 13 && x <= 14 || x >= 15 && x <= 16 || x >= 17 && x <= 18;
+            """);
     }
 
     [Test]

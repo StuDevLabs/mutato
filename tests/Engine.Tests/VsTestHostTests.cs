@@ -56,14 +56,29 @@ public class VsTestHostTests
         // beside the tests even in VSTest mode, but no shim FrameworkShim can bind — the MTP
         // marker alone must NOT route to the MTP host (the worker would die at startup).
         // Also covers the NUnit adapter shape: separate discoverer/executor classes.
-        Harness.CleanFixture("NUnitVsTest");
-        var fx = Harness.Fixture("NUnitVsTest");
-        var scratch = Harness.ScratchDir("nunit-vstest-host");
+        await NUnitSuiteRunsWithExactVerdicts("NUnitVsTest");
+    }
+
+    [Test, NotInParallel("fixture:NUnit3VsTest")]
+    public async Task NUnit_3_suite_gets_a_green_baseline_and_exact_verdicts()
+    {
+        // #642: NUnit 3's InternalTrace.Initialize latches a static Initialized flag but creates no
+        // writer when tracing is off, so a second FrameworkController in the process threw an NRE
+        // on that null writer. testhost loads the framework once per process; this host loads it
+        // for discovery and again for every run (the baseline, each mutant, the cold one-shot).
+        await NUnitSuiteRunsWithExactVerdicts("NUnit3VsTest");
+    }
+
+    private static async Task NUnitSuiteRunsWithExactVerdicts(string fixture)
+    {
+        Harness.CleanFixture(fixture);
+        var fx = Harness.Fixture(fixture);
+        var scratch = Harness.ScratchDir(fixture.ToLowerInvariant() + "-host");
         var report = Path.Combine(scratch, "report.json");
 
-        var r = Harness.Mutate("NUnitVsTest",
-            "--project", Path.Combine(fx, "NUnitVsTest", "NUnitVsTest.csproj"),
-            "--tests-project", Path.Combine(fx, "NUnitVsTest.Tests", "NUnitVsTest.Tests.csproj"),
+        var r = Harness.Mutate(fixture,
+            "--project", Path.Combine(fx, fixture, fixture + ".csproj"),
+            "--tests-project", Path.Combine(fx, fixture + ".Tests", fixture + ".Tests.csproj"),
             "--json", report,
             "--workers", "2");
 
@@ -89,6 +104,9 @@ public class VsTestHostTests
         // so the "current test" cell lagged the code actually running and Triple's coverage was
         // credited to another test — whose rerun never calls Triple, so the mutant Survived.
         await Assert.That(StatusOf("n / 3")).IsEqualTo("Killed");
+        // #606: Offset's other covering tests run it, then end Ignored and Inconclusive, in the baseline too.
+        // They never pass, but they ran: a survivor, not an under-run scored Killed.
+        await Assert.That(StatusOf("n - 7")).IsEqualTo("Survived");
     }
 
     [Test, NotInParallel("fixture:NUnitMtp")]

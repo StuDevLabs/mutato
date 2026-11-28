@@ -53,6 +53,8 @@ internal sealed class FirstTouchScan
     private readonly int firstPassPassed;
     private readonly HashSet<int> firstTouchIds = new();
     private readonly HashSet<int> allFirstTouch = new();
+    private readonly HashSet<int> rerouted = new();
+    private readonly HashSet<int> fromHistory = new();
     private readonly bool diffRead;
     private readonly int capacity;
 
@@ -91,15 +93,26 @@ internal sealed class FirstTouchScan
     /// </summary>
     public IReadOnlySet<int> AllFirstTouch => allFirstTouch;
 
-    public int Rerouted
-    {
-        get; private set;
-    }
+    public int Rerouted => rerouted.Count;
+
+    /// <summary>How many of <see cref="Found"/> this run's answer missed and the history's first-touch marks added
+    /// (#611).</summary>
+    public int FromHistory => fromHistory.Count(firstTouchIds.Contains);
+
+    /// <summary>The first-touch mutants still queued for a warm lane: past the reroute budget once <see cref="Apply"/>
+    /// has run, all of them before. Their verdicts depend on what ran first in the same worker, so the reports mark
+    /// each one (#567).</summary>
+    public IReadOnlySet<int> LeftWarm => firstTouchIds.Where(id => !rerouted.Contains(id)).ToHashSet();
 
     /// <param name="remembered">The mutants the run history's answer names first-touch only, by this run's ids, when
     /// <see cref="BaselineOutcomeView.Remembered"/> stands in for the second pass.</param>
+    /// <param name="marked">The mutants an earlier run's second pass found first-touch only, under the same code and
+    /// tests (<see cref="RunHistory.MarkedFirstTouch"/>). The answer is a union with them (#611): which test fills a
+    /// cache first changes between runs of a parallel suite, so one pass can see a first-touch mutant run twice and
+    /// miss it, and a mutant that was first-touch once stays so until its code or the tests change.</param>
     public FirstTouchScan(BaselineOutcomeView baseline, Dictionary<int, string[]> pass1,
-        List<Mutant> warm, List<Mutant> cold, int workers, int coldRunMs, IReadOnlySet<int>? remembered = null)
+        List<Mutant> warm, List<Mutant> cold, int workers, int coldRunMs, IReadOnlySet<int>? remembered = null,
+        IReadOnlySet<int>? marked = null)
     {
         this.warm = warm;
         this.cold = cold;
@@ -147,6 +160,11 @@ internal sealed class FirstTouchScan
             }
             allFirstTouch.UnionWith(pass1.Keys.Where(mid => !pass2.Contains(mid)));
         }
+
+        // Only what this run covered: a mark on a mutant nothing reaches now has nothing to reroute.
+        fromHistory.UnionWith(
+            (marked ?? new HashSet<int>()).Where(id => pass1.ContainsKey(id) && !allFirstTouch.Contains(id)));
+        allFirstTouch.UnionWith(fromHistory);
 
         // Only mutants still queued for a warm lane are actionable. A first-touch mutant the
         // .cctor or *-coverage rule already sent cold needs nothing from us, and counting it
@@ -257,14 +275,21 @@ internal sealed class FirstTouchScan
         var move = take.ToHashSet();
         warm.RemoveAll(move.Contains);
         cold.AddRange(take);
-        Rerouted = take.Count;
+        rerouted.UnionWith(take.Select(m => m.Id));
 
         ui.Note($"  --recheck: {Found} mutant(s) only execute on first touch (static cache / Lazy / one-time init)"
               + $" → {Rerouted} rerouted to cold full-suite runs");
+        if (FromHistory > 0)
+        {
+            ui.Note($"    {FromHistory} of them are not in this run's answer, but an earlier run's pass found them first-touch only "
+                  + "under the same code and tests: which test fills a cache first can change between runs, so they stay "
+                  + "first-touch until their member or the tests change");
+        }
         if (Rerouted < Found)
         {
             ui.Note($"    {Found - Rerouted} left in warm lanes — rerouting them all would cost far more wall than the"
-                  + " budget allows on this suite. Their verdicts are NOT reproducible; scope the run (--filter/--files) to isolate them.");
+                  + " budget allows on this suite. Their verdicts are NOT reproducible, and the reports mark each one \"first touch\";"
+                  + " scope the run (--filter/--files) to isolate them.");
         }
     }
 }

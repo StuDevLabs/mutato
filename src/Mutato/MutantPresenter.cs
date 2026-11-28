@@ -59,16 +59,37 @@ public static class MutantPresenter
             .GroupBy(m => m.Source?.File ?? "(no source)")
             .OrderBy(g => g.Key);
 
+        // A file's fluent-return survivors print as one entry (#575): they are the same gap once per overload.
+        var grouped = MutantIdioms.FluentGroups(mutants.Where(m => outcome.StatusOf(m) == MutantStatus.Survived))
+            .ToDictionary(g => g.Key, g => g.ToList());
         foreach (var file in byFile)
         {
             var name = System.IO.Path.GetFileName(file.Key);
             sb.AppendLine($"╶─ {name} " + new string('─', Math.Max(0, 60 - name.Length)));
+            var fluent = grouped.GetValueOrDefault(file.Key);
             foreach (var m in file.OrderBy(m => m.Source?.StartLine ?? 0).ThenBy(m => m.Id))
             {
+                if (fluent is not null && fluent.Contains(m))
+                {
+                    if (m == fluent.MinBy(x => (x.Source!.StartLine, x.Id)))
+                    {
+                        sb.AppendLine(FluentGroupLine(fluent));
+                    }
+                    continue;
+                }
                 sb.Append(Render(m, outcome.StatusOf(m)));
             }
         }
         return sb.ToString();
+    }
+
+    /// <summary>One line for a file's fluent-return survivors: how many, and where.</summary>
+    public static string FluentGroupLine(IReadOnlyCollection<Mutant> group)
+    {
+        var lines = group.Select(m => m.Source!.StartLine).Distinct().Order().ToList();
+        string at = string.Join(", ", lines.Take(8)) + (lines.Count > 8 ? $", +{lines.Count - 8} more" : "");
+        return $"{group.Count,4}× fluent return → null [SURVIVED]  lines {at}\n"
+            + "      each overload hands back what it was called on; no test chains a call after it";
     }
 
     /// <summary>

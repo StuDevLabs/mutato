@@ -17,7 +17,7 @@ public class ExitCodeTests
     [After(Test)]
     public void DeleteDir() => Directory.Delete(dir, recursive: true);
 
-    private static Mutant M(int id) => new()
+    internal static Mutant M(int id) => new()
     {
         Id = id,
         DeclaringType = "Calc",
@@ -28,7 +28,7 @@ public class ExitCodeTests
     };
 
     // killed of (killed + survived) covered mutants, plus any number of uncovered ones.
-    private static RunOutcome Outcome(int killed, int survived, int noCoverage = 0)
+    internal static RunOutcome Outcome(int killed, int survived, int noCoverage = 0)
     {
         var ledger = new VerdictLedger();
         var catalog = new List<Mutant>();
@@ -153,7 +153,7 @@ public class ExitCodeTests
         return path;
     }
 
-    private static RunSummary Summary(RunOutcome o, int? thresholdBreak) => new(
+    internal static RunSummary Summary(RunOutcome o, int? thresholdBreak) => new(
         Scored: o.Scored, Killed: o.Killed, TimeoutCoop: 0, TimeoutHard: 0, Survived: o.Survived, NoCoverage: o.NoCoverage,
         Score: o.Score, ThresholdBreak: thresholdBreak, ThresholdHigh: null,
         Workers: 1, Respawns: 0, WarmCovered: o.Killed + o.Survived, MsPerMutant: 0, Cold: 0,

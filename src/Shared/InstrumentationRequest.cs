@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace Mutato;
 
@@ -12,6 +13,13 @@ internal enum InstrumentationFrontEnd
     Csc,
     Fsc
 }
+
+/// <summary>One target of a run that names its targets in a list (ADR 0002): the compile whose output file is
+/// <paramref name="Assembly"/> (its TargetFileName) is instrumented for <paramref name="Framework"/> (a
+/// TargetFrameworkMoniker; empty = any) and writes <paramref name="CatalogPath"/>. <paramref name="Project"/> says which
+/// project it is, for a reader of the file; a compile is matched on its output file name, which a run keeps unique among
+/// its targets, as <see cref="InstrumentationRequest.OnlyAssembly"/> always has been.</summary>
+internal sealed record InstrumentationTarget(string Project, string Assembly, string Framework, string CatalogPath);
 
 /// <summary>
 /// The whole payload the CLI hands a compiler front-end. One definition, one writer:
@@ -31,6 +39,7 @@ internal sealed record InstrumentationRequest
 {
     public const string CatalogKey = "MUTATO_CATALOG";
     public const string OnlyKey = "MUTATO_ONLY";
+    public const string OnlyTfKey = "MUTATO_ONLY_TF";
     public const string FilterKey = "MUTATO_FILTER";
     public const string FilesKey = "MUTATO_FILES";
     public const string SinceFilesKey = "MUTATO_SINCE_FILES";
@@ -40,6 +49,7 @@ internal sealed record InstrumentationRequest
     public const string IncludeGeneratedKey = "MUTATO_INCLUDE_GENERATED";
     public const string IgnoreMethodsKey = "MUTATO_IGNORE_METHODS";
     public const string NoAwaitGuardKey = "MUTATO_NO_AWAIT_GUARD";
+    public const string TargetsKey = "MUTATO_TARGETS";
 
     // ignore-methods travels as one value: `|` can't appear in a method name or a glob.
     const char IgnoreMethodsSeparator = '|';
@@ -58,6 +68,17 @@ internal sealed record InstrumentationRequest
     {
         get; init;
     }
+
+    /// <summary>The framework whose compile of <see cref="OnlyAssembly"/> gets mutated, as a
+    /// TargetFrameworkMoniker (<c>.NETCoreApp,Version=v10.0</c>), the value the wrapper reads back off each
+    /// compile's TargetFrameworkAttribute (<c>TargetCompiles.FrameworkOf</c>). A test project can reach a
+    /// multi-targeted target a second time through another reference (a netstandard2.0 source generator or test
+    /// helper), and that compile used to write the same catalog: the report then read the other framework's
+    /// mutant ids (#605). A compile for another framework passes through. Empty = any framework.</summary>
+    public string OnlyTargetFramework
+    {
+        get; init;
+    } = "";
 
     /// <summary>--filter: comma-separated declaring-type prefixes; null = everything.</summary>
     public string? TypeFilter
@@ -122,6 +143,44 @@ internal sealed record InstrumentationRequest
         get; init;
     } = true;
 
+    /// <summary>The run's targets, when it names them in a list (ADR 0002): each compile looks itself up in it
+    /// (<see cref="ForCompile"/>), and one that isn't there passes through. It replaces <see cref="OnlyAssembly"/>,
+    /// <see cref="OnlyTargetFramework"/> and <see cref="CatalogPath"/>, which a request with a list leaves empty: they
+    /// are each target's own. Travels as a file (<see cref="TargetsKey"/>), since paths and framework monikers carry
+    /// every separator a single value could use. Null = the single-target keys.</summary>
+    public IReadOnlyList<InstrumentationTarget>? Targets
+    {
+        get; init;
+    }
+
+    /// <summary>The request one compile acts on: the request itself without a target list; with one, the entry for
+    /// <paramref name="outputFileName"/> in the single-target keys, or null when it names no such target and the
+    /// compile passes through.</summary>
+    public InstrumentationRequest? ForCompile(string? outputFileName)
+    {
+        if (Targets is null)
+        {
+            return this;
+        }
+
+        return Targets.FirstOrDefault(
+            t => string.Equals(t.Assembly, outputFileName, StringComparison.OrdinalIgnoreCase))
+            is { } target
+            ? ForTarget(target)
+            : null;
+    }
+
+    /// <summary>This request with <paramref name="target"/> in the single-target keys and no list: what its compile
+    /// reads, and what its instrument cache is stamped with, so a target stamps the same whether it is a run's only
+    /// target or one of several.</summary>
+    public InstrumentationRequest ForTarget(InstrumentationTarget target) => this with
+    {
+        Targets = null,
+        OnlyAssembly = target.Assembly,
+        OnlyTargetFramework = target.Framework,
+        CatalogPath = target.CatalogPath,
+    };
+
     /// <summary>The env payload — the ONLY place these keys are written. A "1" flag is set
     /// only when on and a string only when non-empty, so an unset knob reads as absent on
     /// the wrapper side exactly as it always has. The since set is materialized here as an
@@ -136,9 +195,19 @@ internal sealed record InstrumentationRequest
             env[CatalogKey] = CatalogPath;
         }
 
+        if (Targets is { } targets)
+        {
+            env[TargetsKey] = WriteTargets(targets);
+        }
+
         if (OnlyAssembly.Length > 0)
         {
             env[OnlyKey] = OnlyAssembly;
+        }
+
+        if (OnlyTargetFramework.Length > 0)
+        {
+            env[OnlyTfKey] = OnlyTargetFramework;
         }
 
         if (TypeFilter is not null)
@@ -198,15 +267,78 @@ internal sealed record InstrumentationRequest
     /// that can't take the sidecar — a bare wrapper invocation with no catalog, an
     /// unwritable or malformed directory — falls back to a temp file: where the list lives
     /// is never a reason to fail a build.</summary>
-    string WriteSinceList(IReadOnlyList<string> files)
+    string WriteSinceList(IReadOnlyList<string> files) => WriteSidecar(
+        ".since",
+        path => File.WriteAllLines(path, files));
+
+    /// <summary>The target list as JSON, beside the first target's catalog as the since list is (<c>.targets</c>), read
+    /// back before the build starts. A compile the list doesn't name passes through, so a list the wrappers couldn't
+    /// read would build every target plain and record nothing; the CLI reading it back as written is what lets it be
+    /// sure they can.</summary>
+    string WriteTargets(IReadOnlyList<InstrumentationTarget> targets)
     {
-        if (CatalogPath.Length > 0)
+        var path = WriteTargetsFile(targets);
+        if (!ReadTargets(path).SequenceEqual(targets))
+        {
+            throw new IOException($"the build's target list ({path}) did not read back as written");
+        }
+        return path;
+    }
+
+    string WriteTargetsFile(IReadOnlyList<InstrumentationTarget> targets) => WriteSidecar(".targets", path =>
+    {
+        using var stream = File.Create(path);
+        using var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
+        json.WriteStartObject();
+        json.WriteStartArray("targets");
+        foreach (var t in targets)
+        {
+            json.WriteStartObject();
+            json.WriteString("project", t.Project);
+            json.WriteString("assembly", t.Assembly);
+            json.WriteString("framework", t.Framework);
+            json.WriteString("catalog", t.CatalogPath);
+            json.WriteEndObject();
+        }
+        json.WriteEndArray();
+        json.WriteEndObject();
+    });
+
+    /// <summary>Reads a target list <see cref="WriteTargets"/> wrote. Unreadable or malformed reads as an empty list, so
+    /// every compile passes through and the CLI, finding no catalog, says so: the fail-open stance every wrapper path
+    /// takes.</summary>
+    public static IReadOnlyList<InstrumentationTarget> ReadTargets(string path)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            return doc.RootElement.GetProperty("targets").EnumerateArray()
+                .Select(t => new InstrumentationTarget(
+                    t.GetProperty("project").GetString() ?? "",
+                    t.GetProperty("assembly").GetString() ?? "",
+                    t.GetProperty("framework").GetString() ?? "",
+                    t.GetProperty("catalog").GetString() ?? ""))
+                .ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException
+            or KeyNotFoundException or InvalidOperationException)
+        {
+            return [];
+        }
+    }
+
+    // Beside the catalog (the first target's, for a list), so a run overwrites its own file in place in obj/mutato; a
+    // temp file when there's no catalog to sit beside or it can't be written there.
+    string WriteSidecar(string extension, Action<string> write)
+    {
+        var anchor = CatalogPath.Length > 0 ? CatalogPath : Targets?.FirstOrDefault()?.CatalogPath ?? "";
+        if (anchor.Length > 0)
         {
             try
             {
-                var sidecar = Path.GetFullPath(CatalogPath) + ".since";
+                var sidecar = Path.GetFullPath(anchor) + extension;
                 Directory.CreateDirectory(Path.GetDirectoryName(sidecar)!);
-                File.WriteAllLines(sidecar, files);
+                write(sidecar);
                 return sidecar;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException
@@ -214,7 +346,7 @@ internal sealed record InstrumentationRequest
         }
 
         var temp = Path.GetTempFileName();
-        File.WriteAllLines(temp, files);
+        write(temp);
         return temp;
     }
 
@@ -242,6 +374,7 @@ internal sealed record InstrumentationRequest
         {
             CatalogPath = env(CatalogKey) ?? "",
             OnlyAssembly = env(OnlyKey) ?? "",
+            OnlyTargetFramework = env(OnlyTfKey) ?? "",
             TypeFilter = NonEmpty(env(FilterKey)),
             FileGlobs = NonEmpty(env(FilesKey)),
             SinceFiles = sinceFiles,
@@ -253,6 +386,7 @@ internal sealed record InstrumentationRequest
                 IgnoreMethodsSeparator,
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             AwaitGuard = env(NoAwaitGuardKey) != "1",
+            Targets = env(TargetsKey) is { Length: > 0 } targets ? ReadTargets(targets) : null,
         };
     }
 
@@ -265,7 +399,7 @@ internal sealed record InstrumentationRequest
     /// output lands, not an input that shapes the mutant set. The since line digests the
     /// file SET (order-independent), never the list file it travels in.</summary>
     public string CacheKey() => string.Join("\n",
-        $"only: {OnlyAssembly}",
+        $"only: {OnlyAssembly} {OnlyTargetFramework}",
         $"filter: {TypeFilter}",
         $"files: {FileGlobs}",
         $"since: {SinceDigest()}",

@@ -17,7 +17,14 @@ public sealed record RunSummary(
     bool? SuiteIdempotent, int FirstTouchFound, int FirstTouchRerouted,
     int CandidatesCollected, int CandidatesKept, int CandidateFilesReverted,
     string? HtmlPath,
-    bool Aborted = false);
+    bool Aborted = false,
+    ScoreBasis Basis = ScoreBasis.Covered,
+    // The files holding the most NoCoverage mutants, most first (RunOutcome.UntestedByFile).
+    IReadOnlyList<(string File, int Count)>? Untested = null,
+    // Survivors the HTML report folds into per-file fluent-return groups (#575).
+    int FluentGrouped = 0,
+    // The coverage pass's seconds when that made the default recheck skip itself, else 0 (#614).
+    double RecheckSkippedS = 0);
 
 /// <summary>
 /// The summary ledger (E34, winning variant "bars"): a label column where both
@@ -41,21 +48,9 @@ public static class SummaryRenderer
     public static IEnumerable<string> Render(RunSummary s, bool color)
     {
         yield return $"  {Label(color, "score")}     {ScoreText(s, color)}";
-        // Directly under the score, and above everything else, because it says the score's
-        // DENOMINATOR is short: the mutants below are what survived instrumentation, not
-        // what the source holds (#238). Silent when nothing was lost, which is the normal
-        // run.
-        if (s.CandidatesKept < s.CandidatesCollected)
+        foreach (var (label, body) in HeadRows(s, color))
         {
-            int lost = s.CandidatesCollected - s.CandidatesKept;
-            string reverts = s.CandidateFilesReverted > 0
-                ? $", {s.CandidateFilesReverted} file(s) reverted whole"
-                : "";
-            yield return $"  {Label(color, "collected")} {C(color, Gold, $"{s.CandidatesKept:N0} of {s.CandidatesCollected:N0}")} candidates were instrumented "
-                       + C(
-                           color,
-                           "dim",
-                           $"— {lost:N0} lost to compile-error recovery{reverts}; every count below is drawn from the {100.0 * s.CandidatesKept / s.CandidatesCollected:F1}% that survived");
+            yield return Row(color, label, body);
         }
         yield return "";
         double omax = Math.Max(s.Killed, Math.Max(s.Survived, s.NoCoverage));
@@ -77,6 +72,63 @@ public static class SummaryRenderer
         }
         yield return $"            {C(color, "dim", "wall")}      {C(color, "bold", $"{s.TotalS,6:F1}s")}";
         yield return "";
+        foreach (var (label, body) in TailRows(s, color))
+        {
+            yield return Row(color, label, body);
+        }
+    }
+
+    /// <summary>One ledger row: the label dimmed in a 10-column field, then its body.</summary>
+    private static string Row(bool color, string label, string body) =>
+        $"  {Label(color, label)}{new string(' ', 10 - label.Length)}{body}";
+
+    /// <summary>The rows that qualify the score itself, directly under it: how much of the code no test
+    /// reaches, and how much of the source survived instrumentation. Shared with the interactive results
+    /// card, which draws the score its own way.</summary>
+    internal static IEnumerable<(string Label, string Body)> HeadRows(RunSummary s, bool color)
+    {
+        // #575: a quarter of Stateless's mutants had no covering test, and the covered score alone read "nice
+        // and tight". Past UntestedShare, name where they are: a test that reaches those files is the next step,
+        // and on Stateless two files hold 194 of the 241.
+        if (UntestedPercent(s) is >= UntestedShare and var pct)
+        {
+            int all = s.Killed + s.Survived + s.NoCoverage;
+            var top = (s.Untested ?? []).Take(3).Select(f => $"{Path.GetFileName(f.File)} {f.Count:N0}").ToList();
+            int more = (s.Untested?.Count ?? 0) - top.Count;
+            string where = top.Count == 0 ? ""
+                : $" — {string.Join(", ", top)}{(more > 0 ? $", +{more} more file{(more > 1 ? "s" : "")}" : "")}";
+            yield return ("untested", $"{C(color, Gold, $"{s.NoCoverage:N0} of {all:N0} mutants ({pct:F0}%)")} have no covering test{C(color, "dim", Esc(color, where))}");
+        }
+        // Directly under the score, and above everything else, because it says the score's
+        // DENOMINATOR is short: the mutants below are what survived instrumentation, not
+        // what the source holds (#238). Silent when nothing was lost, which is the normal
+        // run.
+        if (s.CandidatesKept < s.CandidatesCollected)
+        {
+            int lost = s.CandidatesCollected - s.CandidatesKept;
+            string reverts = s.CandidateFilesReverted > 0
+                ? $", {s.CandidateFilesReverted} file(s) reverted whole"
+                : "";
+            yield return ("collected", $"{C(color, Gold, $"{s.CandidatesKept:N0} of {s.CandidatesCollected:N0}")} candidates were instrumented "
+                       + C(
+                           color,
+                           "dim",
+                           $"— {lost:N0} lost to compile-error recovery{reverts}; every count below is drawn from the {100.0 * s.CandidatesKept / s.CandidatesCollected:F1}% that survived"));
+        }
+        // #614: on a slow suite the default skips the second pass, and with it the first-touch scan (#611), which
+        // is where false survivors come from. Said once during the run, it scrolled away; here it sits by the score
+        // it qualifies, with the flag that answers it. Only when something survived: a kill is no false survivor.
+        if (s.RecheckSkippedS > 0 && s.Survived > 0)
+        {
+            yield return ("recheck", $"{C(color, Gold, $"skipped (coverage pass {s.RecheckSkippedS:F0}s)")} — mutants that only run on first "
+                       + $"touch may be among the {s.Survived:N0} survivors{C(color, "dim", $"; --recheck checks, for ~{s.RecheckSkippedS:F0}s more")}");
+        }
+    }
+
+    /// <summary>The rows under the charts: hangs, the suite's trust findings, the isolation audit, the
+    /// workers, pinned data and the report. Shared with the interactive results card.</summary>
+    internal static IEnumerable<(string Label, string Body)> TailRows(RunSummary s, bool color)
+    {
         if (s.TimeoutHard > 0)
         {
             // A hard-kill is a worker that stopped answering — past its measured time budget, or
@@ -86,57 +138,83 @@ public static class SummaryRenderer
             string detail = s.HardGuarded == 0 ? off
                 : s.HardUnguarded == 0 ? "envelope guard armed but under its ceiling"
                     : $"{s.HardUnguarded} with the {off}; {s.HardGuarded} under its ceiling";
-            yield return $"  {Label(color, "hangs")}     {s.TimeoutHard} hard-killed {C(color, "dim", $"({detail})")}";
+            yield return ("hangs", $"{s.TimeoutHard} hard-killed {C(color, "dim", $"({detail})")}");
         }
         // Both #170 rows can invalidate everything above them, so they sit directly under the
         // outcome they qualify rather than down in the footnotes.
         if (s.SuiteIdempotent is false)
         {
-            yield return $"  {Label(color, "trust")}     {C(color, Red, "⚠ the suite is not idempotent in-process")} {C(color, "dim", "— a second unmutated run fails, so state accumulates and NO verdict here is reproducible")}";
+            yield return ("trust", $"{C(color, Red, "⚠ the suite is not idempotent in-process")} {C(color, "dim", "— a second unmutated run fails, so state accumulates and NO verdict here is reproducible")}");
         }
         else if (s.SuiteIdempotent is true && s.FirstTouchFound > 0)
         {
-            yield return $"  {Label(color, "1st-touch")} {s.FirstTouchFound} mutant(s) only run on first touch {C(color, "dim", s.FirstTouchRerouted == s.FirstTouchFound ? "— all rerouted to cold one-shot runs" : $"— {s.FirstTouchRerouted} rerouted cold, {s.FirstTouchFound - s.FirstTouchRerouted} left warm (over budget, verdicts unreliable)")}";
+            yield return ("1st-touch", $"{s.FirstTouchFound} mutant(s) only run on first touch {C(color, "dim", s.FirstTouchRerouted == s.FirstTouchFound ? "— all rerouted to cold one-shot runs" : $"— {s.FirstTouchRerouted} rerouted cold, {s.FirstTouchFound - s.FirstTouchRerouted} left warm (over budget, verdicts unreliable)")}");
         }
         if (s.AuditSampled > 0)
         {
             // A timing flip is a footnote, not a warning: it means the verdict was inferred from a
             // budget rather than observed, so it carries no information about leaked state.
             string flakyNote = s.AuditFlaky > 0 ? $" · {s.AuditFlaky} flipped on timing, not isolation" : "";
-            yield return s.AuditDiverged > 0
-                ? $"  {Label(color, "isolation")} {C(color, Red, $"⚠ {s.AuditDiverged} of {s.AuditSampled}")} re-decided mutants changed verdict {C(color, "dim", $"on execution order alone — not reproducible; see the note below{flakyNote}")}"
-                : $"  {Label(color, "isolation")} {C(color, Green, "audit clean")} {C(color, "dim", $"· {s.AuditSampled} mutants re-decided in a second pass, no verdict changed{flakyNote}")}";
+            yield return ("isolation", s.AuditDiverged > 0
+                ? $"{C(color, Red, $"⚠ {s.AuditDiverged} of {s.AuditSampled}")} re-decided mutants changed verdict {C(color, "dim", $"on execution order alone — not reproducible; see the note below{flakyNote}")}"
+                : $"{C(color, Green, "audit clean")} {C(color, "dim", $"· {s.AuditSampled} mutants re-decided in a second pass, no verdict changed{flakyNote}")}");
         }
-        yield return $"  {Label(color, "workers")}   {s.Workers} warm lanes{(s.Respawns > 0 ? $" · {C(color, Gold, $"{s.Respawns} respawns")}" : "")} · {s.WarmCovered} mutants @ ~{s.MsPerMutant} ms · {s.Cold} cold";
+        yield return ("workers", $"{s.Workers} warm lanes{(s.Respawns > 0 ? $" · {C(color, Gold, $"{s.Respawns} respawns")}" : "")} · {s.WarmCovered} mutants @ ~{s.MsPerMutant} ms · {s.Cold} cold");
         if (s.DataDenom > 0)
         {
-            yield return $"  {Label(color, "data")}      {s.DataKilled}/{s.DataDenom} static-data entries pinned ({100.0 * s.DataKilled / s.DataDenom:F1}%, excluded from score)";
+            yield return ("data", $"{s.DataKilled}/{s.DataDenom} static-data entries pinned ({100.0 * s.DataKilled / s.DataDenom:F1}%, excluded from score)");
         }
         if (s.HtmlPath is { } hp)
         {
-            yield return $"  {Label(color, "report")}    {Esc(color, hp)}{(s.Survived > 0 ? C(color, "dim", $" · {s.Survived} survivors inside") : "")}";
+            yield return ("report", $"{Esc(color, hp)}{ReportSuffix(s, color)}");
         }
+    }
+
+    /// <summary>What follows the report path: how many survivors it holds.</summary>
+    internal static string ReportSuffix(RunSummary s, bool color)
+    {
+        string grouped = s.FluentGrouped > 0 ? $", {s.FluentGrouped} of them fluent returns grouped by file" : "";
+        return s.Survived > 0 ? C(color, "dim", $" · {s.Survived} survivors inside{grouped}") : "";
     }
 
     private static string Label(bool color, string text) => C(color, "dim", text);
 
-    private static (string color, string verdict) ScoreStyle(RunSummary s)
+    /// <summary>The NoCoverage share of all mutants at which the summary names the untested files and, on the
+    /// covered basis, qualifies a good verdict with "where tested" (#575). Any cut-off from 4% to 18% splits the
+    /// Nov 2026 sweep the same way: Stateless 25%, Pidgin 23%, Scriban 19% against FluentValidation 3%.</summary>
+    public const double UntestedShare = 10;
+
+    internal static double UntestedPercent(RunSummary s)
     {
-        if (s.Killed + s.Survived == 0)
+        int all = s.Killed + s.Survived + s.NoCoverage;
+        return all == 0 ? 0 : 100.0 * s.NoCoverage / all;
+    }
+
+    internal static (double Score, bool Measured) Gated(RunSummary s) =>
+        ScoreBases.Of(s.Basis, s.Killed, s.Survived, s.NoCoverage);
+
+    /// <summary>The score's colour (a markup colour name) and the verdict words beside it.</summary>
+    internal static (string color, string verdict) ScoreStyle(RunSummary s)
+    {
+        var (score, measured) = Gated(s);
+        if (!measured)
         {
-            return ("dim", "no covered mutants");
+            return ("dim", s.Basis == ScoreBasis.All ? "no mutants" : "no covered mutants");
         }
 
         // The same test the exit code applies (exit 2), so the colour and the code agree. An
         // abort exits 130 whatever the partial score, so its line names that code instead.
-        if (ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.Score, s.ThresholdBreak))
+        if (ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.NoCoverage, s.ThresholdBreak, s.Basis))
         {
             return (Red, $"below break ({s.ThresholdBreak}%) · {(s.Aborted ? "partial, exit 130" : "exit 2")}");
         }
 
-        if (s.ThresholdHigh is { } h && s.Score >= h)
+        // A covered score says nothing about the code no test reaches, so a good verdict on it is qualified once
+        // that code is a real share of the run. The all-mutants score already counts it.
+        string where = s.Basis == ScoreBasis.Covered && UntestedPercent(s) >= UntestedShare ? " where tested" : "";
+        if (s.ThresholdHigh is { } h && score >= h)
         {
-            return (Green, $"at/above high ({h}%)");
+            return (Green, $"at/above high ({h}%){where}");
         }
 
         if (s.ThresholdBreak is not null || s.ThresholdHigh is not null)
@@ -144,15 +222,24 @@ public static class SummaryRenderer
             return (Gold, "between thresholds");
         }
 
-        return s.Score >= 80 ? (Green, "nice and tight")
-            : s.Score >= 60 ? (Gold, "room to grow")
+        return score >= 80 ? (Green, $"nice and tight{where}")
+            : score >= 60 ? (Gold, "room to grow")
                 : (Red, "below the bar");
     }
 
     private static string ScoreText(RunSummary s, bool color)
     {
+        // The gated score leads; the other one follows, dimmed, when the two differ: when some mutants are
+        // uncovered and some covered (#575). Neither basis hides the other number.
         var (scol, verdict) = ScoreStyle(s);
-        return $"{C(color, $"bold {scol}", $"{s.Score:F1}%")} covered · {C(color, scol, verdict)}";
+        double covered = s.Score;
+        double all = ScoreBases.Of(ScoreBasis.All, s.Killed, s.Survived, s.NoCoverage).Score;
+        bool both = s.NoCoverage > 0 && s.Killed + s.Survived > 0;
+        return s.Basis == ScoreBasis.All
+            ? $"{C(color, $"bold {scol}", $"{all:F1}%")} of all mutants · {C(color, scol, verdict)}"
+              + (both ? C(color, "dim", $" · {covered:F1}% covered ({s.NoCoverage:N0} no-cover)") : "")
+            : $"{C(color, $"bold {scol}", $"{covered:F1}%")} covered · {C(color, scol, verdict)}"
+              + (both ? C(color, "dim", $" · {all:F1}% of all mutants ({s.NoCoverage:N0} no-cover)") : "");
     }
 
     private static string TimeoutNote(RunSummary s) =>

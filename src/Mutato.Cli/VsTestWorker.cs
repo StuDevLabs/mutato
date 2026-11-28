@@ -37,6 +37,10 @@ internal sealed class VsTestHost : ITestHost
         byUid = cases.ToDictionary(VsTestWorker.Uid);
     }
 
+    /// <summary>What the worker's last words say when discovery came back empty: the parent reads it
+    /// (<see cref="WorkerPool.StartFailure"/>) to say so plainly instead of "worker failed to start".</summary>
+    internal const string DiscoveredNoTests = "discovered 0 tests in ";
+
     public static VsTestHost Create(string testDll, TestSelection? selection)
     {
         var (adapters, cases) = AdapterSet.LoadAndDiscover(
@@ -48,7 +52,7 @@ internal sealed class VsTestHost : ITestHost
             // A silent 0-case baseline would score everything Survived; die pre-READY so the
             // orchestrator surfaces this stderr instead ("worker failed to start").
             Console.Error.WriteLine(
-                $"VSTest host: [{adapters.Names}] discovered 0 tests in {Path.GetFileName(testDll)}"
+                $"VSTest host: [{adapters.Names}] {DiscoveredNoTests}{Path.GetFileName(testDll)}"
               + (selection is null ? "" : $" for {selection.Describe()}"));
             Environment.Exit(1);
         }
@@ -129,7 +133,13 @@ internal static class VsTestWorker
     // because execution is serial. Read by MutantContext.CurrentTestResolver at Hit time.
     private static string? currentUid;
 
-    internal static void SetCurrentUid(string? uid) => Volatile.Write(ref currentUid, uid);
+    // The uid is the same on every thread, so each change is a test boundary for the coverage memo:
+    // a hot loop then resolves each mutant once per test, not once per hit (#562).
+    internal static void SetCurrentUid(string? uid)
+    {
+        Volatile.Write(ref currentUid, uid);
+        MutantContext.TestChanged();
+    }
 
     internal static Func<string?> CurrentUidResolver
     {
@@ -150,6 +160,10 @@ internal static class VsTestWorker
     // test then reruns another and scores a false Survived. CollectDataForEachTestSeparately is
     // the standard VSTest switch for per-test data collection (Live Unit Testing sets it); the
     // NUnit adapter (3.15+) answers it with synchronous events, which is exactly that contract.
+    // AssemblySelectLimit: NUnit3TestAdapter runs the WHOLE assembly when it is handed more than
+    // 2,000 cases (its default), dropping the selection. A warm rerun of a mutant covered by
+    // 2,001 of NodaTime's 25,000 tests then ran all 25,000, and --exclude-test-class stopped
+    // excluding anything from a cold full-suite run (Markdig's MiscTests stress cases kept running).
     internal const string SettingsXml = """
         <RunSettings>
           <RunConfiguration>
@@ -159,6 +173,7 @@ internal static class VsTestWorker
           </RunConfiguration>
           <NUnit>
             <NumberOfTestWorkers>0</NumberOfTestWorkers>
+            <AssemblySelectLimit>2147483647</AssemblySelectLimit>
           </NUnit>
         </RunSettings>
         """;
@@ -214,11 +229,90 @@ internal static class VsTestWorker
         Action<ITestExecutor>? onExecutor = null)
     {
         var ctx = new StubRunContext(SettingsXml);
+        NUnit3TraceLatch.Reset();
         foreach (var group in run.GroupBy(adapters.ExecutorTypeFor))
         {
             var exec = (ITestExecutor)Activator.CreateInstance(group.Key)!;
             onExecutor?.Invoke(exec);
             exec.RunTests(group.ToList(), ctx, handle);
+        }
+    }
+}
+
+/// <summary>
+/// NUnit 3.x can load its framework only once per process (#642). <c>InternalTrace.Initialize</c>
+/// sets a static <c>Initialized</c> flag, and with tracing off (the adapter's default) it creates
+/// no writer; every later call takes the "already initialised" branch and writes to that null
+/// writer. Each FrameworkController calls it, and the adapter builds one per discovery and per
+/// RunTests, so the first run after discovery threw a NullReferenceException. testhost never
+/// noticed: it loads the framework once per process. This host loads it for discovery and again
+/// for the baseline, every mutant and every cold one-shot, so it clears the flag before each
+/// load, which leaves the framework exactly as a fresh process would. Only <c>Initialize</c> reads
+/// the flag. NUnit 4 made <c>Initialized</c> mean "has a writer" (a getter with no setter), so it
+/// is never touched.
+/// </summary>
+internal static class NUnit3TraceLatch
+{
+    private static readonly List<Action<bool>> setters = new();
+    private static int tracking;
+
+    /// <summary>Watch for NUnit framework loads in any load context, from now on and already done.</summary>
+    internal static void Track()
+    {
+        if (Interlocked.Exchange(ref tracking, 1) == 1)
+        {
+            return;
+        }
+
+        AppDomain.CurrentDomain.AssemblyLoad += (_, e) => Consider(e.LoadedAssembly);
+        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            Consider(asm);
+        }
+    }
+
+    /// <summary>Clear the latch on every NUnit 3 framework loaded so far; a no-op for any other framework.
+    /// Best-effort per copy: a reset that throws must not stop the others or fail the discovery or run
+    /// it precedes (it can only leave that copy as it was, which is the old NRE at worst).</summary>
+    internal static void Reset()
+    {
+        lock (setters)
+        {
+            foreach (var set in setters)
+            {
+                try
+                {
+                    set(false);
+                }
+                catch (Exception) { }
+            }
+        }
+    }
+
+    private static void Consider(Assembly asm)
+    {
+        if (!string.Equals(asm.GetName().Name, "nunit.framework", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            // NUnit 3: `public static bool Initialized { get; private set; }`. NUnit 4: getter only.
+            if (asm.GetType("NUnit.Framework.Internal.InternalTrace")?.GetProperty(
+                    "Initialized",
+                    BindingFlags.Public | BindingFlags.Static)?.GetSetMethod(nonPublic: true) is { } setter)
+            {
+                var set = setter.CreateDelegate<Action<bool>>();
+                lock (setters)
+                {
+                    setters.Add(set);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // A framework shape we don't recognise: leave it alone rather than fail the load.
         }
     }
 }
@@ -288,6 +382,7 @@ internal sealed class AdapterSet
         string testDll,
         TestSelection? selection)
     {
+        NUnit3TraceLatch.Track();
         var isolated = Load(testDir);
         var cases = isolated.Discover(testDll, selection);
         if (cases.Count > 0)
@@ -412,6 +507,7 @@ internal sealed class AdapterSet
         var sink = new CaseSink();
         var ctx = new StubDiscoveryContext(VsTestWorker.SettingsXml);
         var logger = new StderrLogger();
+        NUnit3TraceLatch.Reset();
         foreach (var d in discoverers)
         {
             d.DiscoverTests(new[] { testDll }, ctx, logger, sink);
@@ -464,7 +560,7 @@ internal sealed class RunHandle : IFrameworkHandle
     {
         var uid = VsTestWorker.Uid(testCase);
         VsTestWorker.SetCurrentUid(uid);
-        sink.CaseStarting(uid, testCase.DisplayName);
+        sink.CaseStarting(uid, testCase.DisplayName, AdapterSet.ClassOf(testCase));
     }
 
     public void RecordEnd(TestCase testCase, TestOutcome outcome)

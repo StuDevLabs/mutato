@@ -85,8 +85,56 @@ public sealed class Mutant
         get; init;
     }
 
+    /// <summary>
+    /// The mutant sits in a lazy initialization of a static field (<c>F ??= …</c>, <c>if (F == null) F = …</c>, #569).
+    /// The check runs on every call, but only its first evaluation decides anything, and a warm worker has made that
+    /// before the mutant is active. Routed to the cold phase with the <c>.cctor</c> mutants.
+    /// </summary>
+    public bool IsLazyInit
+    {
+        get; init;
+    }
+
+    /// <summary>
+    /// A hash of the code of the member the mutant sits in, from the rewriter: a method, constructor, property or
+    /// field with the lambdas and local functions inside it. The run history reuses a verdict only while it is
+    /// unchanged (<c>RunHistory.Covering</c>). Null from a front-end that doesn't compute one.
+    /// </summary>
+    public string? MemberHash
+    {
+        get; init;
+    }
+
+    /// <summary>
+    /// A recurring shape the rewriter recognised at the mutation site (<see cref="MutantIdioms"/>), so the reports
+    /// can group its survivors instead of listing each one: a class of fluent overloads yields one near-identical
+    /// survivor per overload (#575). Null for an ordinary mutant. Never part of the score.
+    /// </summary>
+    public string? Idiom
+    {
+        get; init;
+    }
+
+    /// <summary>This mutant under another id: a target's catalog numbers its mutants from 1, and a run with several
+    /// targets moves each target's ids up by its base (ADR 0002). Everything else is the same.</summary>
+    public Mutant WithId(int id) => new()
+    {
+        Id = id,
+        DeclaringType = DeclaringType,
+        MethodName = MethodName,
+        Operator = Operator,
+        Symbol = Symbol,
+        Replacement = Replacement,
+        IsData = IsData,
+        IsStaticInit = IsStaticInit,
+        IsLazyInit = IsLazyInit,
+        MemberHash = MemberHash,
+        Idiom = Idiom,
+        Source = Source,
+    };
+
     /// <summary>Whether a warm lane cannot execute this mutant, so only a cold one-shot can judge it.</summary>
-    public bool RunsOncePerProcess => MethodName == ".cctor" || IsStaticInit;
+    public bool RunsOncePerProcess => MethodName == ".cctor" || IsStaticInit || IsLazyInit;
 
     /// <summary>Source location + text (always present for source-rewritten mutants).</summary>
     public SourceInfo? Source
@@ -96,4 +144,21 @@ public sealed class Mutant
 
     public string Location => Source?.Where ?? $"{DeclaringType}.{MethodName}";
     public override string ToString() => $"#{Id} {Location}  {Operator}: {Symbol}";
+}
+
+/// <summary>The values of <see cref="Mutant.Idiom"/>.</summary>
+public static class MutantIdioms
+{
+    /// <summary>A Return mutant of <c>return this</c>, or of an extension method returning its receiver
+    /// (<c>return rule;</c>): a fluent overload handing back what it was called on. Each survives where no test
+    /// chains a call after that overload, so a fluent API yields one per overload.</summary>
+    public const string FluentReturn = "fluent-return";
+
+    /// <summary>The survivors the reports fold into one row per file: fluent returns, where a file holds at least
+    /// two of them (one alone is just a row). report.js applies the same rule.</summary>
+    public static IReadOnlyList<IGrouping<string, Mutant>> FluentGroups(IEnumerable<Mutant> survivors) =>
+        [.. survivors
+                .Where(m => m.Idiom == FluentReturn && m.Source is not null)
+                .GroupBy(m => m.Source!.File)
+                .Where(g => g.Count() >= 2)];
 }

@@ -13,16 +13,31 @@ public sealed class WorkerPool : IDisposable
     readonly string tests;
     readonly string self;
     readonly string? host;
+    readonly string? spawnHost;
     readonly TestSelection? selection;
     readonly string? workerRuntimeConfig;
 
-    public WorkerPool(string tests, string self, string? host, TestSelection? selection)
+    /// <param name="host">The host the run asked for (null: auto), as traces report it.</param>
+    /// <param name="effectiveHost">The host the parent's gate settled on, passed to every worker so none
+    /// re-derives it: auto-selection reads the suite's assemblies (#565), which is not free per spawn, and one
+    /// decision cannot drift between parent and child. Null: workers get <paramref name="host"/>.</param>
+    public WorkerPool(string tests, string self, string? host, TestSelection? selection, string? effectiveHost = null,
+        IdBases? idBases = null)
     {
+        IdBases = idBases;
         this.tests = tests;
         this.self = self;
         this.host = host;
+        spawnHost = effectiveHost ?? host;
         this.selection = selection;
         workerRuntimeConfig = BuildWorkerRuntimeConfig();
+    }
+
+    /// <summary>The id base of each instrumented assembly the tests load (ADR 0002), handed to every process that runs
+    /// the suite, the pool's and the cold phase's bare execs alike. Null: none, every base 0.</summary>
+    public IdBases? IdBases
+    {
+        get;
     }
 
     // The run-wide tally of unsolicited BIND notices (#334). It lives on the POOL rather than on
@@ -100,6 +115,38 @@ public sealed class WorkerPool : IDisposable
         }
     }
 
+    /// <summary>The stderr of the last worker that died before READY, already printed as a digest: what
+    /// <see cref="StartFailure"/> reads to say why. Null until one has.</summary>
+    public string? LastStartStderr
+    {
+        get; private set;
+    }
+
+    /// <summary>The line that follows a worker's stderr digest when it never started. A suite whose
+    /// discovery came back empty is the suite's own problem, not the worker's (#614: semver's xunit
+    /// adapter package has no asset for its TFMs, so NuGet hands it the .NET Framework build, which
+    /// throws in discovery on .NET), and plain <c>dotnet test</c> shows the same thing.</summary>
+    internal static string StartFailure(string? workerStderr, string? testsProject, TestSelection? selection,
+        string relativeTo)
+    {
+        if (workerStderr?.Contains(VsTestHost.DiscoveredNoTests, StringComparison.Ordinal) != true)
+        {
+            return "worker failed to start";
+        }
+        if (selection is not null)
+        {
+            return $"the suite discovers no tests for {selection.Describe()} — nothing to measure mutants against. "
+                + "check that --test-class and --exclude-test-class leave a class with tests.";
+        }
+        var project = testsProject is null ? null : Path.GetRelativePath(relativeTo, testsProject);
+        var dotnetTest = project is null ? "dotnet test"
+            : project.Any(char.IsWhiteSpace) ? $"dotnet test \"{project}\""
+                : $"dotnet test {project}";
+        return "the suite discovers no tests — nothing to measure mutants against.\n"
+            + $"check plain `{dotnetTest}`: when it runs no tests either, the cause is the suite's setup, not mutato "
+            + "(often a test adapter package with no build for this target framework, so NuGet picks its .NET Framework one).";
+    }
+
     /// <summary>The run trace's root, under which every worker's span goes: a worker can outlive any one
     /// phase. Null when nothing is tracing.</summary>
     internal Activity? TraceRun
@@ -164,6 +211,7 @@ public sealed class WorkerPool : IDisposable
             }
             catch { }
             var err = await errTask;
+            LastStartStderr = err;
             if (!string.IsNullOrWhiteSpace(err))
             {
                 Console.Error.WriteLine(Worker.StderrDigest(err));
@@ -228,10 +276,10 @@ public sealed class WorkerPool : IDisposable
         psi.ArgumentList.Add("--worker");
         psi.ArgumentList.Add("--tests");
         psi.ArgumentList.Add(tests);
-        if (host is not null)
+        if (spawnHost is not null)
         {
             psi.ArgumentList.Add("--host");
-            psi.ArgumentList.Add(host);
+            psi.ArgumentList.Add(spawnHost);
         }
         foreach (var a in selection?.WorkerArgs() ?? [])
         {
@@ -239,6 +287,7 @@ public sealed class WorkerPool : IDisposable
         }
         psi.Environment["TESTINGPLATFORM_TELEMETRY_OPTOUT"] = "1";
         TestHostEnv.Scrub(psi);
+        IdBases.ApplyTo(psi, IdBases);
         return psi;
     }
 
@@ -347,23 +396,66 @@ public sealed class Worker
         this.span = span;
     }
 
-    /// <summary>CPU this worker has used so far, and the most memory it has held. Null once it has exited.</summary>
-    internal (TimeSpan Cpu, long PeakBytes)? Usage()
+    /// <summary>CPU this worker has used so far, the most memory it has held, and what it holds now. Null once it has
+    /// exited.</summary>
+    internal (TimeSpan Cpu, long PeakBytes, long Bytes)? Usage()
     {
         try
         {
-            if (process.HasExited)
+            // Under the process's read lock: the run's meter reads the same process from the admission path.
+            return ProcessCpuMeter.Read(process, () =>
             {
-                return null;
-            }
+                if (process.HasExited)
+                {
+                    return ((TimeSpan, long, long)?)null;
+                }
 
-            process.Refresh();
-            return (process.TotalProcessorTime, process.PeakWorkingSet64);
+                process.Refresh();
+                return (process.TotalProcessorTime, process.PeakWorkingSet64, process.WorkingSet64);
+            });
         }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
             or NotSupportedException)
         {
             return null;
+        }
+    }
+
+    /// <summary>Resets the most memory this worker has held to what it holds now, so the next <see cref="Usage"/>'s peak
+    /// is what it reached since (#643): on Linux, through <c>/proc/&lt;pid&gt;/clear_refs</c>, which resets the
+    /// high-water mark the peak is read from. False where it can't, and the peak stays the worker's over its life.
+    /// </summary>
+    internal bool ResetPeak()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return false;
+        }
+
+        try
+        {
+            File.WriteAllText($"/proc/{process.Id}/clear_refs", "5");
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The exit code, if the process exits within <paramref name="waitMs"/>; null while it still runs. The wait
+    /// covers a worker whose closed pipe was read before its exit was. <see cref="int.MinValue"/> when it exited but
+    /// its code can't be read.</summary>
+    internal int? ExitCodeWithin(int waitMs)
+    {
+        try
+        {
+            return process.WaitForExit(waitMs) ? process.ExitCode : null;
+        }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException
+            or System.ComponentModel.Win32Exception)
+        {
+            return int.MinValue;
         }
     }
 

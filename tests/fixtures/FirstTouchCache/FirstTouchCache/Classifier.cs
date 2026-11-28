@@ -50,8 +50,8 @@ public static class Classifier
     }
 
     // The other real-world memo shape: a static Lazy<T> whose factory body runs on the first
-    // read of Threshold in the process and never again. NOTE: because the lambda is a static
-    // field initializer, mutato routes this mutant to the COLD (.cctor) lane — a fresh process
+    // read of Threshold in the process and never again. NOTE: because a static initializer builds
+    // the Lazy, mutato routes this mutant COLD (lazy static initialization) — a fresh process
     // per mutant — so it is the one first-touch mutant in this fixture that is already safe.
     // The ConcurrentDictionary region above is the warm-lane hazard.
     private static readonly Lazy<int> s_threshold = new(() =>

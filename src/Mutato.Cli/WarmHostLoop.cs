@@ -70,6 +70,10 @@ internal readonly record struct HostRunOutcome(bool? CancelledOverride = null, b
 /// </summary>
 internal static class WarmHostLoop
 {
+    /// <summary>The worker's exit when a test overstayed its own budget and didn't observe the cooperative kill: a hang
+    /// it inferred, not a crash (#612).</summary>
+    public const int OverstayExitCode = 87;
+
     /// <summary>The warm preamble, run BEFORE the host adapter is built: flip on the
     /// user-visible host flag, claim the real stdout for the IPC channel and re-route
     /// Console.Out to stderr (test chatter must not corrupt the protocol), and make a mutated
@@ -214,6 +218,8 @@ internal static class WarmHostLoop
         var names = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         var sink = new RunSink
         {
+            Classes = new(StringComparer.Ordinal),
+            Verdicts = recheck ? null : new(StringComparer.Ordinal),
             OnCaseStarting = (uid, displayName) =>
             {
                 names.TryAdd(uid, displayName);
@@ -263,6 +269,24 @@ internal static class WarmHostLoop
                 w.WriteLine($"{uid}\t{TestNames.Escape(name)}");
             }
         }
+        // Each case's class, where its host said (#573): a slow test's display name can be a bare method name
+        // (NUnit's), and the run suggests the class to exclude. Best-effort: it only shapes a hint, which falls back
+        // to reading the class off a qualified name, so failing to write it must not cost the coverage pass.
+        if (sink.Classes is { IsEmpty: false })
+        {
+            try
+            {
+                using var w = new StreamWriter(covFile + ".classes");
+                foreach (var (uid, cls) in sink.Classes)
+                {
+                    w.WriteLine($"{uid}\t{cls}");
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // A partial file is still read row by row; a test missing from it falls back like any other.
+            }
+        }
         // Per-test max magnitude reported through the cooperative envelope guard (only
         // non-empty when the target's tests installed an adapter, e.g. the
         // GuardedTimeProvider) -> per-mutant budget ceiling.
@@ -275,6 +299,10 @@ internal static class WarmHostLoop
                 w.WriteLine(FormattableString.Invariant($"{uid}\t{v:F1}"));
             }
         }
+
+        // The tests that ran but never passed or failed: they skip themselves at run time (#606). A mutant run's
+        // skips stand in for these, and only these, when the orchestrator checks that its covering tests ran.
+        File.WriteAllLines(covFile + ".skip", sink.Verdicts!.Where(kv => !kv.Value).Select(kv => kv.Key));
 
         if (sink.Failures.Count > 0) // diagnostics: why baseline isn't green
         {
@@ -344,6 +372,7 @@ internal static class WarmHostLoop
 
         var commandStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         var uids = cmd.Tests.Select(t => t.Uid).ToArray();
+        var requestedUids = new HashSet<string>(uids, StringComparer.Ordinal);
         var caseBudget = new Dictionary<string, int>();
         foreach (var (uid, budget) in cmd.Tests)
         {
@@ -384,6 +413,8 @@ internal static class WarmHostLoop
             var guardsAtStart = MutantContext.GuardFiredCount;
             var sink = new RunSink
             {
+                Requested = requestedUids,
+                SkipCredit = cmd.SkippedInBaseline,
                 OnFirstFailure = () =>
                 {
                     guardFirst = MutantContext.GuardFiredCount != guardsAtStart;
@@ -441,7 +472,7 @@ internal static class WarmHostLoop
                             await Task.Delay(500).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
                             {
-                                Environment.Exit(87);
+                                Environment.Exit(OverstayExitCode);
                             }
 
                             return;
@@ -472,7 +503,8 @@ internal static class WarmHostLoop
         // reaches the sink — the failure is dropped from BOTH the message stream and
         // (racily) the framework's verdict, which would score the mutant a spurious
         // SURVIVED (observed with TUnit --fail-fast). The airtight invariant: a genuine
-        // survivor PASSES every requested covering test. Any zero-failure run that ended
+        // survivor reports a pass (or, for a test that skips itself, a skip, #606) for every
+        // requested covering test. Any zero-failure run that ended
         // early is ambiguous -> re-run once without fail-fast for the definitive verdict
         // (rare, so the bail savings on kills are kept). A rerun that then outlives the
         // orchestrator's outer deadline is hard-killed and scored Killed — same as any
@@ -480,7 +512,7 @@ internal static class WarmHostLoop
         int requested = cmd.Tests.Count;
         if (host.FailFastMayDropFailure && requested > 0
             && outcome.CancelledOverride != true && !outcome.FrameworkSawFailure
-            && rsink.Failed == 0 && rsink.Passed < requested)
+            && rsink.Failed == 0 && rsink.AccountedTests < requested)
         {
             (outcome, rsink, tokenCancelled) = await RunOnce(failFast: false);
             testMs += rsink.TestMillis;
@@ -508,7 +540,7 @@ internal static class WarmHostLoop
             rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,
             System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds, testMs,
             rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null,
-            guardKill: guardFirst && failed > 0 && !cancelled));
+            guardKill: guardFirst && failed > 0 && !cancelled, skipped: rsink.CreditedSkips, passedTests: rsink.PassedTests));
     }
 }
 

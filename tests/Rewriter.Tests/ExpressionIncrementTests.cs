@@ -177,8 +177,10 @@ public class ExpressionIncrementTests
         await Expect("Local", "++ -> -- (stmt) => n--");
         await Expect("Run", "++ -> -- (value) => n--", "x++ -> ++x (value) => ++n");
         await Expect(".ctor", "++ -> -- (stmt) => _made--");
-        // A static field initializer's lambda is reported against the static constructor.
-        await Expect(".cctor", "-- -> ++ (stmt) => _ticks++");
+        // A lambda a static field initializer stores runs at call time: named by its field, not
+        // the static constructor (#608).
+        await Expect("Ticker", "-- -> ++ (stmt) => _ticks++");
+        await Expect(".cctor");
     }
 
     [Test]

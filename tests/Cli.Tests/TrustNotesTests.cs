@@ -58,6 +58,48 @@ public class TrustNotesTests
     }
 
     [Test]
+    public async Task First_touch_mutants_past_the_reroute_budget_are_named_by_id()
+    {
+        // #567: the count alone left the reader unable to tell WHICH verdicts to distrust. Four
+        // first-touch mutants against a 30 s cold run and a 60 s budget: two go cold (the lowest
+        // ids, so two runs of one catalog agree), and the other two are the ones left warm.
+        var pass2File = Path.GetTempFileName();
+        File.WriteAllLines(pass2File, ["9\tTestA"]);
+        try
+        {
+            var warm = new List<Mutant> { Mut(4), Mut(1), Mut(3), Mut(2), Mut(9) };
+            var cold = new List<Mutant>();
+            var scan = new FirstTouchScan(
+                new BaselineOutcomeView(
+                    Passed: 10,
+                    new RecheckResult(MutantsCovered: 5, Passed: 10, Failed: 0),
+                    pass2File),
+                pass1: new() { [1] = ["TestA"], [2] = ["TestA"], [3] = ["TestA"], [4] = ["TestA"], [9] = ["TestA"] },
+                warm: warm, cold: cold, workers: 1, coldRunMs: 30_000);
+            // Before Apply nothing has moved, so all of them are still warm, as the banner says.
+            await Assert.That(scan.LeftWarm).IsEquivalentTo(new[] { 1, 2, 3, 4 });
+
+            scan.Apply(new PlainRunUi());
+
+            await Assert.That(cold.Select(m => m.Id)).IsEquivalentTo(new[] { 1, 2 });
+            await Assert.That(scan.LeftWarm).IsEquivalentTo(new[] { 3, 4 });
+            await Assert.That(scan.LeftWarm.Count).IsEqualTo(scan.Found - scan.Rerouted);
+
+            // The banner counts what the reports mark: a cold run that went on to decide one of them takes it out,
+            // and with none left the sentence goes too.
+            await Assert.That(TrustNotes.For(null, scan).Single()).StartsWith(
+                "2 mutant(s) that only execute on first touch");
+            await Assert.That(TrustNotes.For(null, scan, leftWarm: new HashSet<int> { 4 }).Single())
+                .StartsWith("1 mutant(s) that only execute on first touch");
+            await Assert.That(TrustNotes.For(null, scan, leftWarm: new HashSet<int>())).IsEmpty();
+        }
+        finally
+        {
+            File.Delete(pass2File);
+        }
+    }
+
+    [Test]
     public async Task Audit_divergences_are_called_out_and_a_clean_audit_is_not()
     {
         var scan = Scan(recheck: null); // no --recheck this run

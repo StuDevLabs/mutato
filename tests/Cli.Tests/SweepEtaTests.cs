@@ -1,0 +1,387 @@
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// The sweep's time-left estimate (#573). Warm progress is weighed by each mutant's predicted cost rather than
+/// counted, because the warm queue runs longest-first: a count-based rate taken early reads the slowest mutants as
+/// typical and overstates the rest of the run many times over. Cold runs overlap the warm lanes, so time left is
+/// whichever of the two halves finishes last; while the lanes run, the cold runs share the CPU and crawl, and speed
+/// up to their own estimate once the lanes drain (a scoped Scriban run: an estimate that kept the crawl said 5 m with
+/// 2.9 m to go). Light mutants can cost far more than predicted (#610), so a per-mutant floor holds the estimate up,
+/// and it is only firm while the recent pace bears it out; <see cref="SweepEtaReplayTests"/> replays whole sweeps.
+/// </summary>
+public class SweepEtaTests
+{
+    private static Dictionary<int, double> Predicted(params (int Id, double Ms)[] rows) =>
+        rows.ToDictionary(r => r.Id, r => r.Ms);
+
+    // One wide mutant first (as LPT dispatches it), then forty cheap ones.
+    private static Dictionary<int, double> LptShape() =>
+        Predicted([(1, 600), .. Enumerable.Range(2, 40).Select(i => (i, 10.0))]);
+
+    [Test]
+    public async Task No_estimate_before_the_warm_lanes_have_shown_a_rate()
+    {
+        var eta = new SweepEta(LptShape(), coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        await Assert.That(eta.Remaining(nowMs: 60_000)).IsNull();
+
+        // Done a share of the predicted work, but too soon after the start to call it a rate.
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        await Assert.That(eta.Remaining(nowMs: 5_000)).IsNull();
+        await Assert.That(eta.Remaining(nowMs: 20_000)).IsNotNull();
+    }
+
+    [Test]
+    public async Task Warm_time_left_scales_by_predicted_cost_not_by_count()
+    {
+        var eta = new SweepEta(LptShape(), coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+
+        // 600 of 1000 predicted ms took 20 s, so the other 400 take ~13.3 s. Counting mutants would say 1 of 41
+        // took 20 s and predict 800 s.
+        var left = eta.Remaining(nowMs: 20_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsBetween(13.0, 13.7);
+    }
+
+    [Test]
+    public async Task A_requeued_mutant_gives_back_its_share()
+    {
+        var eta = new SweepEta(LptShape(), coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        eta.WarmFinished(2, lane: 0, nowMs: 0);
+        eta.WarmRequeued(2);
+
+        var left = eta.Remaining(nowMs: 20_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsBetween(13.0, 13.7);
+    }
+
+    [Test]
+    public async Task Unmeasured_predictions_fall_back_to_counting_mutants()
+    {
+        // No case was timed (a host that measured nothing): every prediction is zero.
+        var eta = new SweepEta(Predicted((1, 0), (2, 0), (3, 0), (4, 0)), coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+
+        var left = eta.Remaining(nowMs: 20_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsEqualTo(60);
+    }
+
+    [Test]
+    public async Task Cold_runs_before_any_finish_cost_the_estimate_spread_over_the_slots()
+    {
+        var eta = new SweepEta(LptShape(), coldCount: 9, coldRunMs: 10_000, coldSlots: 3);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+
+        // Warm says ~13 s; nine 10 s cold runs, three at a time, say 30 s. The halves overlap, so the later wins.
+        var left = eta.Remaining(nowMs: 20_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsEqualTo(30);
+    }
+
+    [Test]
+    public async Task Cold_runs_crawl_at_their_observed_rate_until_the_lanes_drain_then_run_at_their_estimate()
+    {
+        var eta = new SweepEta(LptShape(), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        eta.ColdStarted(1, nowMs: 0);
+        eta.ColdStarted(2, nowMs: 0);
+        eta.ColdFinished(1, nowMs: 10_000);
+        eta.ColdFinished(2, nowMs: 20_000);
+
+        // Warm has ~13.3 s left, in which cold finishes 1.33 more at 1 per 10 s. The other 6.67 then run two at a
+        // time at 10 s each: 4 rounds, 40 s. Holding the crawl would say 80 s.
+        var left = eta.Remaining(nowMs: 20_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsBetween(53.0, 53.7);
+    }
+
+    [Test]
+    public async Task A_cold_queue_the_crawl_clears_before_the_lanes_drain_takes_its_observed_rate()
+    {
+        var eta = new SweepEta(LptShape(), coldCount: 4, coldRunMs: 10_000, coldSlots: 2);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        eta.ColdStarted(1, nowMs: 0);
+        eta.ColdFinished(1, nowMs: 5_000);
+        eta.ColdStarted(2, nowMs: 5_000);
+        eta.ColdFinished(2, nowMs: 10_000);
+        eta.ColdStarted(3, nowMs: 10_000);
+        eta.ColdFinished(3, nowMs: 15_000);
+
+        // 1 left at 3 per 20 s: ~6.7 s, inside warm's ~13.3 s, which wins.
+        var left = eta.Remaining(nowMs: 15_000 + 5_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsBetween(13.0, 13.7);
+    }
+
+    [Test]
+    public async Task Just_after_the_lanes_drain_the_estimate_stands_until_a_round_of_slots_has_finished()
+    {
+        // The first runs to finish after the lanes drain started before it, so one quick finish is no rate.
+        var eta = new SweepEta(Predicted((1, 100)), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
+        eta.ColdStarted(1, nowMs: 0);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        eta.WarmPhaseDone(nowMs: 40_000);
+        eta.ColdFinished(1, nowMs: 41_000);
+
+        // 9 left, two at a time at 10 s: 5 rounds, 50 s. Reading 1 run in 1 s as the rate would say 9 s.
+        var left = eta.Remaining(nowMs: 41_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsEqualTo(50);
+    }
+
+    [Test]
+    public async Task A_warm_first_survivor_joining_the_cold_queue_adds_a_run()
+    {
+        var eta = new SweepEta(LptShape(), coldCount: 2, coldRunMs: 10_000, coldSlots: 1);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        eta.ColdQueued();
+
+        var left = eta.Remaining(nowMs: 20_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsEqualTo(30);
+    }
+
+    [Test]
+    public async Task After_the_warm_lanes_drain_the_cold_rate_is_read_from_then_on()
+    {
+        // During the warm phase the cold runs share the CPU and crawl; once the lanes drain they speed up, and the
+        // estimate should follow the new pace rather than average it with the old one.
+        var eta = new SweepEta(Predicted((1, 100)), coldCount: 6, coldRunMs: 1_000, coldSlots: 2);
+        eta.ColdStarted(1, nowMs: 0);
+        eta.ColdFinished(1, nowMs: 30_000);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        eta.WarmPhaseDone(nowMs: 40_000);
+        eta.ColdStarted(2, nowMs: 40_000);
+        eta.ColdStarted(3, nowMs: 40_000);
+        eta.ColdFinished(2, nowMs: 45_000);
+        eta.ColdFinished(3, nowMs: 50_000);
+
+        // 2 runs in the 10 s since the lanes drained, 3 to go: 15 s. The whole-run rate (3 in 50 s) would say 50 s.
+        var left = eta.Remaining(nowMs: 50_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsEqualTo(15);
+    }
+
+    [Test]
+    public async Task Runs_in_flight_when_the_lanes_drain_set_no_rate_when_they_finish()
+    {
+        // Both slots were busy when the lanes drained, and both finish a moment later. That is no reading of the
+        // uncontended pace: 8 runs left still take four 10 s rounds.
+        var eta = new SweepEta(Predicted((1, 100)), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
+        eta.ColdStarted(1, nowMs: 30_000);
+        eta.ColdStarted(2, nowMs: 35_000);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        eta.WarmPhaseDone(nowMs: 40_000);
+        eta.ColdFinished(1, nowMs: 40_001);
+        eta.ColdFinished(2, nowMs: 40_002);
+
+        var left = eta.Remaining(nowMs: 40_002)!.Value;
+        await Assert.That(left.TotalSeconds).IsEqualTo(40);
+    }
+
+    [Test]
+    public async Task The_post_drain_rate_is_read_from_when_the_overlapping_runs_finished()
+    {
+        var eta = new SweepEta(Predicted((1, 100)), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
+        eta.ColdStarted(1, nowMs: 30_000);
+        eta.ColdStarted(2, nowMs: 35_000);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        eta.WarmPhaseDone(nowMs: 40_000);
+        eta.ColdFinished(1, nowMs: 41_000);
+        eta.ColdFinished(2, nowMs: 42_000);
+        eta.ColdStarted(3, nowMs: 42_000);
+        eta.ColdStarted(4, nowMs: 42_000);
+        eta.ColdFinished(3, nowMs: 48_000);
+        eta.ColdFinished(4, nowMs: 54_000);
+
+        // 2 runs in the 12 s since the overlapping batch finished, 6 to go: 36 s.
+        var left = eta.Remaining(nowMs: 54_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsEqualTo(36);
+    }
+
+    [Test]
+    public async Task A_run_in_flight_at_the_drain_is_known_by_its_id_whatever_finishes_first()
+    {
+        // 1 and 2 were running when the lanes drained. 3 starts in 1's slot and beats 2 home, so counting the first
+        // two finishes as the drain's batch would end it at 43 s and read 2's finish, and 4's, as the new pace.
+        var eta = new SweepEta(Predicted((1, 100)), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
+        eta.ColdStarted(1, nowMs: 30_000);
+        eta.ColdStarted(2, nowMs: 35_000);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        eta.WarmPhaseDone(nowMs: 40_000);
+        eta.ColdFinished(1, nowMs: 41_000);
+        eta.ColdStarted(3, nowMs: 41_000);
+        eta.ColdFinished(3, nowMs: 43_000);
+        eta.ColdStarted(4, nowMs: 43_000);
+        eta.ColdFinished(2, nowMs: 50_000);
+        eta.ColdFinished(4, nowMs: 50_500);
+
+        // The drain's batch ended at 50 s, and 4 started before that, so no run yet lies wholly after it: 6 left on
+        // the estimate, 3 rounds of 10 s. The miscount would read 2 runs in 7.5 s and say 22.5 s.
+        var left = eta.Remaining(nowMs: 50_500)!.Value;
+        await Assert.That(left.TotalSeconds).IsEqualTo(30);
+    }
+
+    [Test]
+    public async Task Nothing_left_reads_zero()
+    {
+        var eta = new SweepEta(Predicted((1, 100)), coldCount: 1, coldRunMs: 1_000, coldSlots: 1);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        eta.WarmPhaseDone(nowMs: 20_000);
+        eta.ColdStarted(1, nowMs: 20_000);
+        eta.ColdFinished(1, nowMs: 21_000);
+
+        await Assert.That(eta.Remaining(nowMs: 21_000)).IsEqualTo(TimeSpan.Zero);
+    }
+
+    [Test]
+    public async Task Light_mutants_that_cost_more_than_predicted_raise_a_floor_under_the_estimate()
+    {
+        // Ten wide mutants cost what they were predicted to; then the light ones, predicted at 1 ms, take 2 s each
+        // (a replay, a fresh worker). By predicted cost the 80 left are 0.1% of the work, so the projection says
+        // nothing is left; 80 runs at 2 s each on one lane say 160 s.
+        var eta = new SweepEta(
+            Predicted([
+                .. Enumerable.Range(1, 10).Select(i => (i, 10_000.0)),
+                .. Enumerable.Range(11, 100).Select(i => (i, 1.0))
+            ]),
+            coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        double now = 0;
+        for (var id = 1; id <= 30; id++)
+        {
+            now += id <= 10 ? 10_000 : 2_000;
+            eta.WarmFinished(id, lane: 0, nowMs: now);
+        }
+
+        var left = eta.Remaining(now)!.Value;
+        await Assert.That(left.TotalSeconds).IsBetween(155.0, 160.0);
+    }
+
+    [Test]
+    public async Task The_floor_is_shared_by_the_lanes_still_finishing_not_every_lane_seen()
+    {
+        // Eight lanes run the wide mutants, then the sweep shrinks to one lane (memory), which runs the light ones at
+        // 2 s each. The 200 still queued take 400 s on that one lane; sharing the floor over the eight lanes once
+        // seen would say 50 s.
+        var eta = new SweepEta(
+            Predicted([
+                .. Enumerable.Range(1, 80).Select(i => (i, 10_000.0)),
+                .. Enumerable.Range(81, 300).Select(i => (i, 1.0))
+            ]),
+            coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        var id = 1;
+        for (var round = 1; round <= 10; round++)
+        {
+            for (var lane = 0; lane < 8; lane++)
+            {
+                eta.WarmFinished(id++, lane, nowMs: round * 10_000.0);
+            }
+        }
+
+        double now = 100_000;
+        for (var k = 0; k < 100; k++)
+        {
+            now += 2_000;
+            eta.WarmFinished(id++, lane: 0, nowMs: now);
+        }
+
+        var reading = eta.Read(now)!.Value;
+        await Assert.That(reading.Queued).IsEqualTo(200);
+        await Assert.That(reading.Left.TotalSeconds).IsBetween(390.0, 400.0);
+    }
+
+    [Test]
+    public async Task Mutants_queued_with_nothing_predicted_are_still_left_to_run()
+    {
+        // The light ones have no measured covering test, so all the predicted work is done once the wide ones are.
+        // The 80 still queued cost 2 s each all the same: that is 160 s, not a firm zero.
+        var eta = new SweepEta(
+            Predicted([
+                .. Enumerable.Range(1, 10).Select(i => (i, 10_000.0)),
+                .. Enumerable.Range(11, 100).Select(i => (i, 0.0))
+            ]),
+            coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        double now = 0;
+        for (var id = 1; id <= 30; id++)
+        {
+            now += id <= 10 ? 10_000 : 2_000;
+            eta.WarmFinished(id, lane: 0, nowMs: now);
+        }
+
+        var reading = eta.Read(now)!.Value;
+        await Assert.That(reading.Queued).IsEqualTo(80);
+        await Assert.That(reading.Left.TotalSeconds).IsBetween(155.0, 160.0);
+    }
+
+    [Test]
+    public async Task A_rate_the_recent_pace_does_not_bear_out_is_no_firm_estimate()
+    {
+        // The projection says 13 s for the forty cheap mutants left; the last 30 s saw one finish, so at that pace
+        // the forty would take 20 minutes. That is no time to promise: the line shows the queue.
+        var eta = new SweepEta(LptShape(), coldCount: 3, coldRunMs: 1_000, coldSlots: 3);
+        eta.WarmFinished(1, lane: 0, nowMs: 20_000);
+
+        var reading = eta.Read(nowMs: 20_000)!.Value;
+        await Assert.That(reading.Firm).IsFalse();
+        await Assert.That(reading.Queued).IsEqualTo(43);
+        await Assert.That(reading.Left.TotalSeconds).IsBetween(13.0, 13.7);
+    }
+
+    [Test]
+    public async Task An_estimate_far_over_the_recent_pace_is_no_firm_estimate()
+    {
+        // Ten mutants predicted at 1 s take 10 s each; then 4,000 of 10,000 predicted at 100 ms take 10 ms each. By
+        // predicted cost 205 s are left; the last 35 s finished 3,500, so at that pace the 6,000 queued take 60 s.
+        // Promising "~4m" would be over three times out.
+        var eta = new SweepEta(
+            Predicted([
+                .. Enumerable.Range(1, 10).Select(i => (i, 1_000.0)),
+                .. Enumerable.Range(11, 10_000).Select(i => (i, 100.0))
+            ]),
+            coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        double now = 0;
+        for (var id = 1; id <= 4_010; id++)
+        {
+            now += id <= 10 ? 10_000 : 10;
+            eta.WarmFinished(id, lane: 0, nowMs: now);
+        }
+
+        var reading = eta.Read(now)!.Value;
+        await Assert.That(reading.Left.TotalSeconds).IsBetween(200.0, 210.0);
+        await Assert.That(reading.Firm).IsFalse();
+        await Assert.That(SweepEta.Describe(reading)).IsEqualTo("6000 queued, ~4m by prediction");
+    }
+
+    [Test]
+    public async Task A_rate_the_recent_pace_bears_out_is_firm()
+    {
+        var eta = new SweepEta(Predicted([.. Enumerable.Range(1, 40).Select(i => (i, 100.0))]), coldCount: 0,
+            coldRunMs: 0, coldSlots: 1);
+        for (var id = 1; id <= 20; id++)
+        {
+            eta.WarmFinished(id, lane: 0, nowMs: id * 1_000.0);
+        }
+
+        // Half done in 20 s at an even pace: 20 s left, by cost and by pace alike.
+        var reading = eta.Read(nowMs: 20_000)!.Value;
+        await Assert.That(reading.Firm).IsTrue();
+        await Assert.That(reading.Left.TotalSeconds).IsEqualTo(20);
+    }
+
+    [Test]
+    [Arguments(25 * 60, true, 4786, "~25m left")]
+    [Arguments(7 * 60 + 1, false, 4786, "4786 queued, ~8m by prediction")]
+    [Arguments(65 * 60, false, 4786, "4786 queued, ~1h05m by prediction")]
+    [Arguments(42, false, 4786, "4786 queued")]
+    public async Task Describe_gives_a_firm_time_or_the_queue_and_the_prediction(
+        int seconds,
+        bool firm,
+        int queued,
+        string expected) =>
+        await Assert.That(SweepEta.Describe(new SweepEta.Reading(TimeSpan.FromSeconds(seconds), firm, queued)))
+            .IsEqualTo(expected);
+
+    [Test]
+    [Arguments(0, "<1m")]
+    [Arguments(42, "<1m")]
+    [Arguments(90, "~2m")]
+    [Arguments(25 * 60, "~25m")]
+    [Arguments(2 * 3600 + 7 * 60, "~2h07m")]
+    public async Task Format_rounds_to_what_a_reader_plans_around(int seconds, string expected) =>
+        await Assert.That(SweepEta.Format(TimeSpan.FromSeconds(seconds))).IsEqualTo(expected);
+}

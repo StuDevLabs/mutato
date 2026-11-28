@@ -21,7 +21,7 @@ public class UpToDateSkipWarningTests
         {
             Directory.CreateDirectory(Path.Combine(root, "obj", "mutato"));
             var objDll = Path.Combine(root, "obj", "mutato", "Debug", "net10.0", "SampleLib.dll");
-            await Assert.That(Orchestrator.UpToDateSkipPlausible(objDll)).IsFalse();
+            await Assert.That(Orchestrator.UpToDateSkipPlausible(objDll, "net10.0")).IsFalse();
         }
         finally
         {
@@ -32,6 +32,9 @@ public class UpToDateSkipWarningTests
     [Test]
     [Arguments("Debug/net8.0", "Debug/net10.0")]
     [Arguments("debug_net8.0", "debug_net10.0")]
+    // A RuntimeIdentifier puts the RID below the TFM; the TFM directory is still the one to swap.
+    [Arguments("Debug/net8.0/linux-x64", "Debug/net10.0/linux-x64")]
+    [Arguments("debug_net8.0_linux-x64", "debug_net10.0_linux-x64")]
     public async Task Forcing_the_compile_reaches_the_assembly_of_every_tfm(string asked, string built)
     {
         // #522: the tests' build compiles the target TFM they reference, not necessarily the one --tf names.
@@ -41,6 +44,16 @@ public class UpToDateSkipWarningTests
         await Assert.That(all).Contains($"/r/obj/mutato/{built}/SampleLib.dll");
         await Assert.That(all).Contains($"/r/obj/mutato/{asked}/SampleLib.dll");
         await Assert.That(all.Count).IsEqualTo(3);
+    }
+
+    [Test]
+    [Arguments("/r/obj/custom/SampleLib.dll")]
+    // A TFM-named directory above a TFM-less output tree is someone else's, not this target's TFM.
+    [Arguments("/repo/net8.0/obj/custom/SampleLib.dll")]
+    public async Task No_directory_naming_the_tfm_forces_only_the_assembly_itself(string objDll)
+    {
+        await Assert.That(Orchestrator.ObjAssembliesOfEveryTfm(objDll, "net8.0", ["net8.0", "net10.0"]).ToList())
+            .IsEquivalentTo(new[] { objDll });
     }
 
     [Test]
@@ -55,6 +68,67 @@ public class UpToDateSkipWarningTests
     }
 
     [Test]
+    [Arguments("debug", "net7.0")] // artifacts output, one TFM: no TFM in the pivot (Pidgin, #574)
+    [Arguments("debug_net10.0", "net10.0")] // artifacts output, several TFMs (Kevlar, #395)
+    public async Task Never_built_artifacts_tree_is_not_suspicious(string pivot, string tf)
+    {
+        // UseArtifactsOutput puts the configuration and TFM in ONE directory under obj/mutato, so the
+        // directory above it is obj/mutato itself, which exists before the first build ever runs.
+        var root = Directory.CreateTempSubdirectory("mutato-skip-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "obj", "mutato"));
+            var objDll = Path.Combine(root, "obj", "mutato", pivot, "SampleLib.dll");
+            await Assert.That(Orchestrator.UpToDateSkipPlausible(objDll, tf)).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments("debug", "net7.0", "debug")] // an earlier build left the pivot, but not the assembly
+    [Arguments("debug_net10.0", "net10.0", "debug_net8.0")] // a sibling TFM built (#78's shape)
+    [Arguments("debug_net10.0", "net10.0", "Debug_net9.0")] // pivots compare without case
+    public async Task Artifacts_outputs_of_this_configuration_keep_the_warning_armed(
+        string pivot,
+        string tf,
+        string built)
+    {
+        var root = Directory.CreateTempSubdirectory("mutato-skip-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "obj", "mutato", built));
+            var objDll = Path.Combine(root, "obj", "mutato", pivot, "SampleLib.dll");
+            await Assert.That(Orchestrator.UpToDateSkipPlausible(objDll, tf)).IsTrue();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments("debug_net10.0", "net10.0", "release_net10.0")]
+    [Arguments("debug", "net7.0", "release")]
+    public async Task Another_configurations_artifacts_do_not_arm_it(string pivot, string tf, string built)
+    {
+        // A Release build cannot make the Debug compile up to date, as in the standard layout.
+        var root = Directory.CreateTempSubdirectory("mutato-skip-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "obj", "mutato", built));
+            var objDll = Path.Combine(root, "obj", "mutato", pivot, "SampleLib.dll");
+            await Assert.That(Orchestrator.UpToDateSkipPlausible(objDll, tf)).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Sibling_tfm_outputs_keep_the_warning_armed()
     {
         // The genuine hazard (#78's shape): a previous build produced net9.0 outputs, the
@@ -65,7 +139,7 @@ public class UpToDateSkipWarningTests
         {
             Directory.CreateDirectory(Path.Combine(root, "obj", "mutato", "Debug", "net9.0"));
             var objDll = Path.Combine(root, "obj", "mutato", "Debug", "net10.0", "SampleLib.dll");
-            await Assert.That(Orchestrator.UpToDateSkipPlausible(objDll)).IsTrue();
+            await Assert.That(Orchestrator.UpToDateSkipPlausible(objDll, "net10.0")).IsTrue();
         }
         finally
         {

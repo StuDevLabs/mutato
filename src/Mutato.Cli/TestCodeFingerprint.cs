@@ -261,19 +261,19 @@ internal sealed class TestCodeFingerprint
         return Digest(lines);
     }
 
-    /// <summary>The test assembly and the project assemblies its deps.json names, without <paramref name="target"/>
-    /// (the file name of the assembly under mutation). Null, said on <paramref name="diag"/>, when the test assembly
+    /// <summary>The test assembly and the project assemblies its deps.json names, without <paramref name="targets"/>
+    /// (the file names of the assemblies under mutation, ADR 0002). Null, said on <paramref name="diag"/>, when the test assembly
     /// can't be read: the caller then reuses nothing. The checkout is found above the test assembly, or else above
     /// <paramref name="projectDir"/> (the test project's directory), for an assembly built outside the repo.</summary>
     public static TestCodeFingerprint? TryOpen(
         string testDll,
-        string? target,
+        IReadOnlyCollection<string>? targets,
         TextWriter diag,
         string? projectDir = null)
     {
         try
         {
-            return new TestCodeFingerprint(AssembliesOf(testDll, target),
+            return new TestCodeFingerprint(AssembliesOf(testDll, targets ?? []),
                 CheckoutOf(Path.GetDirectoryName(Path.GetFullPath(testDll)))
                 ?? (projectDir is null ? null : CheckoutOf(Path.GetFullPath(projectDir))));
         }
@@ -322,7 +322,7 @@ internal sealed class TestCodeFingerprint
         return "<root>/" + s[root.Length..].Replace('\\', '/');
     }
 
-    private static List<string> AssembliesOf(string testDll, string? target)
+    private static List<string> AssembliesOf(string testDll, IReadOnlyCollection<string> underMutation)
     {
         var paths = new List<string> { testDll };
         var dir = Path.GetDirectoryName(Path.GetFullPath(testDll))!;
@@ -352,7 +352,7 @@ internal sealed class TestCodeFingerprint
                 {
                     var name = Path.GetFileName(f.Name);
                     var path = Path.Combine(dir, name);
-                    if (File.Exists(path) && !string.Equals(name, target, StringComparison.OrdinalIgnoreCase)
+                    if (File.Exists(path) && !underMutation.Contains(name, StringComparer.OrdinalIgnoreCase)
                         && !paths.Contains(path, StringComparer.Ordinal)
                         && !string.Equals(name, Path.GetFileName(testDll), StringComparison.OrdinalIgnoreCase))
                     {

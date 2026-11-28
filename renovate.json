@@ -3,6 +3,9 @@
   "extends": [
     "config:recommended"
   ],
+  "timezone": "Europe/London",
+  "schedule": ["* 0-7 * * 1"],
+  "updateNotScheduled": false,
   "ignorePaths": [
     "**/node_modules/**",
     "experiments/**"
@@ -12,6 +15,24 @@
       "description": "experiments/ is an archive of finished spikes, kept as they were run so their recorded results stay reproducible; it is never built in CI, so updates there are churn. ignorePaths above did not stop Renovate extracting it (its csproj files still showed on the Dependency Dashboard and in PRs #315, #316, #324, #426), so disable every update under it here too, the same mechanism that already holds the pinned test fixtures below.",
       "matchFileNames": ["experiments/**"],
       "enabled": false
+    },
+    {
+      "description": "Every Renovate push reruns engine-tests (~12 min on the 4-vCPU Depot runner, billed at 2x), and one PR per package meant a run per package per release: the TUnit PR alone took 14 engine-tests runs in Oct-Nov 2026. Batch every non-major NuGet bump (packages, dotnet tools, global.json) into one weekly PR; with updateNotScheduled false above, it is only rebased or re-pushed inside the Monday window. Meziantou.Analyzer is left out so its monthly rule below keeps its own schedule.",
+      "matchManagers": ["nuget"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "matchPackageNames": ["!Meziantou.Analyzer"],
+      "groupName": "NuGet non-major"
+    },
+    {
+      "description": "web/ (the Astro site) is paths-ignored by engine-tests, so these bumps are cheap, but one weekly PR is still less churn than one per package.",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "web npm non-major"
+    },
+    {
+      "description": "Workflow edits trigger engine-tests too, so batch action bumps into one weekly PR. Majors are included: actions are pinned by major tag, so a major bump is the normal update.",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions"
     },
     {
       "description": "A Curb or Fantomas bump is a repo-wide reformat: it needs a separate reformat commit, its SHA in .git-blame-ignore-revs and a merge commit (docs/agents/updating-curb.md), and curb-cli must stay last in dotnet-tools.json. A Renovate PR can do none of that and would only fail the format check, so bumps go through the checklist by hand.",
@@ -45,6 +66,11 @@
     {
       "description": "MsTestClassic deliberately pins MSTest 3.x — the fixture exists to exercise the legacy Microsoft.VisualStudio.TestPlatform.* assembly names that MSTest 4.x renamed (guarded by VsTestHostTests).",
       "matchFileNames": ["tests/fixtures/MsTestClassic/**"],
+      "enabled": false
+    },
+    {
+      "description": "NUnit3VsTest deliberately pins NUnit 3.14.0 with NUnit3TestAdapter 4.6.0 and Test.Sdk 17.10.0 (the versions NCrontab ships): the fixture exists to prove the in-process VSTest host can load an NUnit 3 framework more than once per process, which NUnit 4 changed (#642, guarded by VsTestHostTests).",
+      "matchFileNames": ["tests/fixtures/NUnit3VsTest/**"],
       "enabled": false
     }
   ]

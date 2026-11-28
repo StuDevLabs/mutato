@@ -16,13 +16,15 @@ public static class CliApp
         {
             Description = "config file (default: .mutato/config.json, else the legacy ./mutation-config.json); CLI flags override its values"
         };
-        var project = new Option<string?>("--project", "--source-project")
-        { Description = "project to mutate (config / auto-discovered if omitted)" };
+        var project = new Option<string[]>("--project", "--source-project")
+        {
+            Description = "project to mutate (config / auto-discovered if omitted). Repeatable: every target the tests project reaches is mutated and scored in one run"
+        };
         var tests = new Option<string?>("--tests")
         { Description = "test assembly (.dll) that exercises the target" };
-        var testsProject = new Option<string?>("--tests-project")
+        var testsProject = new Option<string[]>("--tests-project")
         {
-            Description = "single-pass build: build the test project through csc-mutato (target instrumented, rest passthrough+incremental) and locate the test assembly from it — no separate instrument build"
+            Description = "single-pass build: build the test project through csc-mutato (target instrumented, rest passthrough+incremental) and locate the test assembly from it — no separate instrument build. Repeatable: each suite is scored in turn, and a mutant one kills is not run by the next"
         };
         var tf = new Option<string?>("--tf")
         { Description = "target framework to build (default: auto-detect, matched to the test assembly's runtime)" };
@@ -60,7 +62,7 @@ public static class CliApp
         { Description = "per-mutant budget ceiling in seconds (default 10)" };
         var recheck = new Option<bool>("--recheck")
         {
-            Description = "run the unmutated suite a SECOND time at baseline and diff it (#170): reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. Costs one extra serial suite run, plus a cold run per rerouted mutant"
+            Description = "run the unmutated suite a SECOND time at baseline and diff it: reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. Costs one extra serial suite run, plus a cold run per rerouted mutant"
         };
         var noRecheck = new Option<bool>("--no-recheck")
         {
@@ -68,7 +70,7 @@ public static class CliApp
         };
         var audit = new Option<int?>("--audit")
         {
-            Description = "isolation audit (#170): re-decide this PERCENT of the warm mutants in a second pass with different lane composition, and report any whose verdict changed — proof that the code under test (or a dependency) leaks state between mutants. Costs roughly that share of the warm phase again. Try --audit 25. Default: off"
+            Description = "isolation audit: re-decide this PERCENT of the warm mutants in a second pass with different lane composition, and report any whose verdict changed — proof that the code under test (or a dependency) leaks state between mutants. Costs roughly that share of the warm phase again. Try --audit 25. Default: off"
         };
         var numericLiterals = new Option<bool>("--numeric-literals")
         { Description = "also mutate numeric literals (noisy; off by default)" };
@@ -102,35 +104,35 @@ public static class CliApp
         };
         var guardRemoval = new Option<bool>("--" + GatedOperators.GuardRemoval)
         {
-            Description = "C#: also DELETE guard clauses — an else-less `if` whose whole body is a throw or return (if (x is null) throw …;). Not the same mutant as flipping the condition, which ships already: a flipped guard fires on VALID input so any happy-path test kills it, while a REMOVED guard is killable only by a test that asserts the rejection. Off by default on the noise floor (#357): survivors run at roughly twice the shipped set's rate, and fast-path guards — where both paths agree by design — are equivalents no carve-out can spot"
+            Description = "C#: also DELETE guard clauses — an else-less `if` whose whole body is a throw or return (if (x is null) throw …;). Not the same mutant as flipping the condition, which ships already: a flipped guard fires on VALID input so any happy-path test kills it, while a REMOVED guard is killable only by a test that asserts the rejection. Off by default on the noise floor: survivors run at roughly twice the shipped set's rate, and fast-path guards — where both paths agree by design — are equivalents no carve-out can spot"
         };
         var assignmentRemoval = new Option<bool>("--" + GatedOperators.AssignmentRemoval)
         {
-            Description = "C#: also DELETE simple assignment statements (_x = x; this.Prop = value; items[i] = v;) — the largest shape no shipped operator reaches (#354: 12.4 sites/kLOC, present in every corpus target). Locals are removed only where they are already definitely assigned, so no mutant can read an unassigned variable. Off by default on the noise floor (#361), a close call: survivors run at the shipped set's own rate, but on an assertion library most of them are one idiom — a value re-normalised only to appear in a failure message — that no carve-out can spot, and an options object whose defaults the tests never read survives every one of them"
+            Description = "C#: also DELETE simple assignment statements (_x = x; this.Prop = value; items[i] = v;) — the largest shape no shipped operator reaches (12.4 sites/kLOC, present in every corpus target). Locals are removed only where they are already definitely assigned, so no mutant can read an unassigned variable. Off by default on the noise floor, a close call: survivors run at the shipped set's own rate, but on an assertion library most of them are one idiom — a value re-normalised only to appear in a failure message — that no carve-out can spot, and an options object whose defaults the tests never read survives every one of them"
         };
         var callRemoval = new Option<bool>("--" + GatedOperators.CallRemoval)
         {
-            Description = "C#: also DELETE call statements whose result is discarded (list.Remove(x); sb.Append(y); dict.TryAdd(k, v);) — BlockRemoval's statement-position rule extended past void calls. Diagnostic calls in the carve-out registry, awaited calls and calls that declare a variable are left alone. Off by default on the noise floor (#418): survivors run at half the shipped set's rate, but most of them repeat state another statement already sets — a builder cleared on both rent and return, a reader advanced to the token it is on, a stack popped before it is dropped — which no carve-out can spot. Fluent calls whose result is unused (sb.Append(x);) are almost all killed"
+            Description = "C#: also DELETE call statements whose result is discarded (list.Remove(x); sb.Append(y); dict.TryAdd(k, v);) — BlockRemoval's statement-position rule extended past void calls. Diagnostic calls in the carve-out registry, awaited calls and calls that declare a variable are left alone. Off by default on the noise floor: survivors run at half the shipped set's rate, but most of them repeat state another statement already sets — a builder cleared on both rent and return, a reader advanced to the token it is on, a stack popped before it is dropped — which no carve-out can spot. Fluent calls whose result is unused (sb.Append(x);) are almost all killed"
         };
         var linqUnwrap = new Option<bool>("--" + GatedOperators.LinqUnwrap)
         {
-            Description = "C#: also unwrap Enumerable.Where / Distinct / Reverse to their receiver (xs.Where(p) -> xs) where the receiver already has the call's type. Off by default on the noise floor (#415): measured on four full suites, survivors run at three times the shipped set's rate (6 of 11 covered against 17%), and five of the six are filters whose removal no test can see — a Where(s => s.Length != 0) before an Append, a Where(t => t != null) after a lookup that never misses"
+            Description = "C#: also unwrap Enumerable.Where / Distinct / Reverse to their receiver (xs.Where(p) -> xs) where the receiver already has the call's type. Off by default on the noise floor: measured on four full suites, survivors run at three times the shipped set's rate (6 of 11 covered against 17%), and five of the six are filters whose removal no test can see — a Where(s => s.Length != 0) before an Append, a Where(t => t != null) after a lookup that never misses"
         };
         var mathMethods = new Option<bool>("--" + GatedOperators.MathMethods)
         {
-            Description = "C#: also swap System.Math and System.MathF methods for their opposite (Min/Max, Floor/Ceiling, Round/Truncate), only where the resolved overload has a twin, so Round(x, digits) and Round(x, MidpointRounding) are left alone and every mutant compiles. Off by default on the noise floor (#419): survivors run well above the shipped set's rate, a third of covered mutants against a fifth, though nearly all of them are genuine gaps (a length bound or batch cap no test drives past)"
+            Description = "C#: also swap System.Math and System.MathF methods for their opposite (Min/Max, Floor/Ceiling, Round/Truncate), only where the resolved overload has a twin, so Round(x, digits) and Round(x, MidpointRounding) are left alone and every mutant compiles. Off by default on the noise floor: survivors run well above the shipped set's rate, a third of covered mutants against a fifth, though nearly all of them are genuine gaps (a length bound or batch cap no test drives past)"
         };
         var dateTimeUnits = new Option<bool>("--" + GatedOperators.DateTimeUnits)
         {
-            Description = "C#: also swap the unit of DateTime/DateTimeOffset adders (AddDays/AddHours, AddMinutes/AddSeconds, AddMilliseconds->AddSeconds, AddYears/AddMonths) and TimeSpan factories (FromDays/FromHours, FromMinutes/FromSeconds, FromMilliseconds->FromSeconds). Float-taking and int-taking units never cross, and a zero amount is left alone. Off by default on the noise floor (#420): most covered mutants survive, and most of those survivors are default or constant timeouts (a visibility timeout, a retention period, a timer interval) that no test reads"
+            Description = "C#: also swap the unit of DateTime/DateTimeOffset adders (AddDays/AddHours, AddMinutes/AddSeconds, AddMilliseconds->AddSeconds, AddYears/AddMonths) and TimeSpan factories (FromDays/FromHours, FromMinutes/FromSeconds, FromMilliseconds->FromSeconds). Float-taking and int-taking units never cross, and a zero amount is left alone. Off by default on the noise floor: most covered mutants survive, and most of those survivors are default or constant timeouts (a visibility timeout, a retention period, a timer interval) that no test reads"
         };
         var numericUnary = new Option<bool>("--" + GatedOperators.NumericUnary)
         {
-            Description = "C#: also flip the sign of a numeric operand (-x <-> +x) and drop a bitwise complement (~x -> x), reported as Unary beside !x -> x. Unsigned operands and constants that only convert because they are constant are left alone. Off by default on the noise floor (#417): survivors run at the shipped set's own rate, but on five corpus targets every sign flip it offered was a -1 literal, so it acts as the opt-in numeric-literal operator, and its survivors are -1 sentinels overwritten or guarded before they are read"
+            Description = "C#: also flip the sign of a numeric operand (-x <-> +x) and drop a bitwise complement (~x -> x), reported as Unary beside !x -> x. Unsigned operands and constants that only convert because they are constant are left alone. Off by default on the noise floor: survivors run at the shipped set's own rate, but on five corpus targets every sign flip it offered was a -1 literal, so it acts as the opt-in numeric-literal operator, and its survivors are -1 sentinels overwritten or guarded before they are read"
         };
         var forIncrements = new Option<bool>("--" + GatedOperators.ForIncrements)
         {
-            Description = "C#: also swap ++ and -- in a for loop's incrementor (for (...; ...; i++) -> i--). Off by default on the value floor (#527): on six corpus targets none of 88 covered survived and four in five died of an index fault or the loop budget rather than a failed assertion, so a kill says the loop ran, which coverage already says. ++ and -- everywhere else (a statement, buf[pos++], if (--refs == 0)) are mutated by default"
+            Description = "C#: also swap ++ and -- in a for loop's incrementor (for (...; ...; i++) -> i--). Off by default on the value floor: on six corpus targets none of 88 covered survived and four in five died of an index fault or the loop budget rather than a failed assertion, so a kill says the loop ran, which coverage already says. ++ and -- everywhere else (a statement, buf[pos++], if (--refs == 0)) are mutated by default"
         };
         var includeGenerated = new Option<bool>("--include-generated")
         {
@@ -156,6 +158,10 @@ public static class CliApp
         {
             Description = "fail the run (exit 2) when the mutation score is below this percentage, 0-100 (overrides thresholds.break in the config; Stryker's flag of the same name). Default: no gate — a completed run exits 0 whatever its score"
         };
+        var thresholdBasis = new Option<string?>("--threshold-basis")
+        {
+            Description = "the score the verdict and --threshold-break read: 'covered' (default; mutants no test reaches are left out) or 'all' (they count as survived, as in Stryker's score) (overrides thresholds.basis in the config)"
+        };
         var history = new Option<string?>("--history")
         {
             Description = "the run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and merged back when the run ends (default: in the user's cache, shared by every worktree of the clone; MUTATO_CACHE_DIR moves the cache)"
@@ -164,11 +170,15 @@ public static class CliApp
         { Description = "neither read nor write the run history" };
         var noReuse = new Option<bool>("--no-reuse")
         {
-            Description = "re-run every mutant instead of taking steady verdicts from the run history. By default a survivor, a mutant a named test killed two runs running, or one that hung three runs running is not run again when its source lines, the names and code of its covering tests, mutato's version and the host are all unchanged and its verdict has never flipped; the report says which verdicts were reused"
+            Description = "re-run every mutant instead of taking steady verdicts from the run history. By default a survivor, a mutant a named test killed two runs running, or one that hung three runs running (two, if each ran five times its tests' own time or more, or crashed the test process) is not run again when its source lines, the names and code of its covering tests, mutato's verdict epoch and the host are all unchanged and its verdict has never flipped; the report says which verdicts were reused"
         };
         var noAwaitGuard = new Option<bool>("--no-await-guard")
         {
             Description = "don't route the target's waits on a task (await, .Wait(), .Result, .GetAwaiter().GetResult()) through mutato's deadline guard. By default a mutant that leaves a task forever incomplete is unwound in-process when its time runs out, instead of the worker being killed and respawned"
+        };
+        var noPrecompile = new Option<bool>("--no-precompile")
+        {
+            Description = "don't precompile the suite's assemblies to native code before the run. By default crossgen2 (downloaded once through your NuGet sources) compiles them after the build, so the run's test processes don't each JIT-compile the same code; only optimized assemblies are compiled (a Debug build is left to the JIT), and images are cached across runs"
         };
         var sharedOutput = new Option<bool>("--shared-output")
         {
@@ -181,8 +191,20 @@ public static class CliApp
         var worker = new Option<bool>("--worker") { Hidden = true };
         var coldRun = new Option<bool>("--cold-run") { Hidden = true };
 
-        var root = new RootCommand(RootDescription)
+        // Detached runs (#641): start the run in the background and return its id at once.
+        var detach = new Option<bool>("--detach")
         {
+            Description = "start the run in the background and print its id: it outlives this shell, and mutato status / mutato cancel follow and stop it (.mutato/runs/<id>/ holds its status, log and report). With no --since/--files/--filter here or in the config, it mutates only the working tree's changes against the default branch; --all widens it. One run at a time per clone"
+        };
+        var all = new Option<bool>("--all")
+        {
+            Description = "with --detach: mutate the whole repo instead of the default scope (the changes against the default branch)"
+        };
+        // Set by a detached run's supervisor: report to this run folder.
+        var runDir = new Option<string?>(DetachedRun.RunDirOption) { Hidden = true };
+
+        Option[] mutateOptions =
+        [
             config,
             project,
             tests,
@@ -225,34 +247,46 @@ public static class CliApp
             wrapper,
             sharedOutput,
             thresholdBreak,
+            thresholdBasis,
             history,
             noHistory,
             noReuse,
             noAwaitGuard,
-            worker,
-            coldRun,
-        };
-        root.SetAction(async (pr, _) =>
+            noPrecompile,
+            detach,
+            all,
+            runDir,
+        ];
+        var root = new RootCommand(RootDescription) { worker, coldRun };
+        // `mutato run` is `mutato`: the same flags and the same run, named for scripts and for --detach.
+        var runCommand = new Command("run", "Run mutation testing (the same as mutato with no command).");
+        foreach (var o in mutateOptions)
         {
-            if (pr.GetValue(worker))
+            root.Options.Add(o);
+            runCommand.Options.Add(o);
+        }
+
+        async Task<int> Mutate(ParseResult pr)
+        {
+            if (pr.GetValue(detach))
             {
-                if (pr.GetValue(tests) is not { } workerTests)
-                {
-                    Console.Error.WriteLine("--worker requires --tests <dll>");
-                    return 1;
-                }
-                return await WorkerEntry.RunAsync(
-                    workerTests,
-                    pr.GetValue(host),
-                    TestSelection.From(pr.GetValue(testClass), pr.GetValue(excludeTestClass)),
-                    pr.GetValue(coldRun));
+                return RunCommands.StartDetached(
+                    RunCommands.ForwardedArgs(pr, detach, all),
+                    new RunCommands.ScopeFlags(pr.GetValue(since), pr.GetValue(files), pr.GetValue(filter),
+                        pr.GetValue(all), pr.GetValue(config)));
+            }
+            if (pr.GetValue(all))
+            {
+                Console.Error.WriteLine(
+                    "--all only applies with --detach (a run in the foreground already mutates everything in scope)");
+                return ExitCodes.NoResult;
             }
 
             var opts = new MutateOptions(
                 Config: pr.GetValue(config),
-                Project: pr.GetValue(project),
+                Project: pr.GetValue(project) is { Length: > 0 } projects ? projects : null,
                 Tests: pr.GetValue(tests),
-                TestsProject: pr.GetValue(testsProject),
+                TestsProject: pr.GetValue(testsProject) is { Length: > 0 } suites ? suites : null,
                 Tf: pr.GetValue(tf),
                 Configuration: pr.GetValue(configuration),
                 Target: pr.GetValue(target),
@@ -291,13 +325,52 @@ public static class CliApp
                 Wrapper: pr.GetValue(wrapper),
                 SharedOutput: pr.GetValue(sharedOutput),
                 ThresholdBreak: pr.GetValue(thresholdBreak),
+                ThresholdBasis: pr.GetValue(thresholdBasis),
                 History: pr.GetValue(history),
                 NoHistory: pr.GetValue(noHistory),
                 NoReuse: pr.GetValue(noReuse),
-                NoAwaitGuard: pr.GetValue(noAwaitGuard));
+                NoAwaitGuard: pr.GetValue(noAwaitGuard),
+                NoPrecompile: pr.GetValue(noPrecompile));
+            if (pr.GetValue(runDir) is { } reportTo)
+            {
+                using var reporter = RunReporter.Start(reportTo);
+                return await Orchestrator.RunAsync(opts);
+            }
             return await Orchestrator.RunAsync(opts);
-        });
+        }
 
+        root.SetAction(async (pr, _) =>
+        {
+            if (pr.GetValue(worker))
+            {
+                if (pr.GetValue(tests) is not { } workerTests)
+                {
+                    Console.Error.WriteLine("--worker requires --tests <dll>");
+                    return 1;
+                }
+                return await WorkerEntry.RunAsync(
+                    workerTests,
+                    pr.GetValue(host),
+                    TestSelection.From(pr.GetValue(testClass), pr.GetValue(excludeTestClass)),
+                    pr.GetValue(coldRun));
+            }
+            return await Mutate(pr);
+        });
+        runCommand.SetAction((pr, _) => Mutate(pr));
+
+        root.Subcommands.Add(runCommand);
+        root.Subcommands.Add(RunCommands.BuildStatusCommand());
+        root.Subcommands.Add(RunCommands.BuildCancelCommand());
+        root.Subcommands.Add(RunCommands.BuildSurvivorsCommand());
+        root.Subcommands.Add(RunCommands.BuildSetupCommand());
+        root.Subcommands.Add(RunCommands.BuildMutantCommand());
+        root.Subcommands.Add(RunCommands.BuildRecheckCommand());
+        var mcp = new Command("mcp",
+            "Serve mutato to a coding agent over MCP (stdio): describe the setup, start a detached run, follow it, list "
+          + "its survivors, read one, recheck them after new tests, cancel it. Runs outlive the server. Set up with e.g. `claude mcp add mutato -- dnx --yes dotnet-mutato mcp`.");
+        mcp.SetAction((_, _) => McpServer.RunOnStdioAsync());
+        root.Subcommands.Add(mcp);
+        root.Subcommands.Add(RunCommands.BuildSuperviseCommand());
         root.Subcommands.Add(BuildInitCommand());
         root.Subcommands.Add(BuildProbeCommand());
 
@@ -310,17 +383,23 @@ public static class CliApp
     // `mutato init` — the one-command repo on-ramp (docs/ERGONOMICS.md).
     static Command BuildInitCommand()
     {
-        var project = new Option<string?>("--project")
-        { Description = "project to mutate (auto-discovered if omitted)" };
-        var testsProject = new Option<string?>("--tests-project")
-        { Description = "its test project (auto-discovered if omitted)" };
+        var project = new Option<string[]>("--project")
+        {
+            Description = "project to mutate (picked from a list, or discovered, if omitted). Repeatable: one run mutates every target given"
+        };
+        var testsProject = new Option<string[]>("--tests-project")
+        {
+            Description = "a test project to run against them (picked from a list of those that reach the targets, or discovered, if omitted). Repeatable"
+        };
         var source = new Option<string?>("--source")
         { Description = "extra NuGet source for the package add (e.g. a local artifacts folder while unpublished)" };
         var hooks = new Option<bool>("--hooks")
-        { Description = "also add the optional Mutato.Testing hooks package to the test project (off by default)" };
+        {
+            Description = "also add the optional Mutato.Testing hooks package to every chosen test project (off by default)"
+        };
         var plain = new Option<bool>("--plain")
         {
-            Description = "never prompt: when the project/test pair is ambiguous, print the ranked candidates as pasteable commands and exit. Automatic when output is redirected, stdin is not a terminal, or NO_COLOR/CI is set"
+            Description = "never prompt: when the targets or test projects need choosing, print the suggestion as a pasteable command, with the test project → target table to edit it from, and exit. Automatic when output is redirected, stdin is not a terminal, or NO_COLOR/CI is set"
         };
         var mascot = new Option<string?>("--mascot")
         {
@@ -333,16 +412,22 @@ public static class CliApp
         };
         var noStryker = new Option<bool>("--no-stryker")
         { Description = "leave an existing Stryker.NET config alone: don't ask, don't import" };
+        var yes = new Option<bool>("--yes", "-y")
+        {
+            Description = "when the targets or test projects need choosing, take the suggestion (the boxes checked by default) instead of asking (or, without a terminal, printing it and exiting). Decides nothing else: a Stryker.NET config is still left alone unless --from-stryker"
+        };
 
         var init = new Command("init",
             "Set a repo up for mutation testing: create the .mutato/ home (a starter config.json, "
           + "plus a .gitignore that keeps reports/ untracked; a legacy mutation-config.json is "
           + "migrated) and suggest "
-          + "a pinned tool manifest for CI. With no --project/--tests-project it discovers the pair, "
-          + "and on a terminal it offers a pick-list when the repo is ambiguous. Pass --hooks to also "
-          + "add the optional Mutato.Testing hooks package to the test project. A Stryker.NET config "
-          + "(stryker-config.json) is offered for import on a terminal; --from-stryker / --no-stryker decide without asking.")
-        { project, testsProject, source, hooks, plain, mascot, fromStryker, noStryker };
+          + "a pinned tool manifest for CI. With no --project/--tests-project it asks for the projects to mutate, "
+          + "then for the test projects that reach them, as two checklists with suggestions checked (a repo with one "
+          + "of each asks nothing). Pass --hooks to also "
+          + "add the optional Mutato.Testing hooks package to the test projects. A Stryker.NET config "
+          + "(stryker-config.json) is offered for import on a terminal; --from-stryker / --no-stryker decide without asking. "
+          + "--yes takes the suggestions without asking.")
+        { project, testsProject, source, hooks, plain, mascot, fromStryker, noStryker, yes };
         init.Validators.Add(r =>
         {
             if (r.GetResult(fromStryker) is not null && r.GetValue(noStryker))
@@ -356,7 +441,7 @@ public static class CliApp
             stryker: pr.GetResult(fromStryker) is not null ? InitCommand.StrykerMode.Import
                 : pr.GetValue(noStryker) ? InitCommand.StrykerMode.Skip
                     : InitCommand.StrykerMode.Ask,
-            strykerPath: pr.GetValue(fromStryker)));
+            strykerPath: pr.GetValue(fromStryker), yes: pr.GetValue(yes)));
         return init;
     }
 
@@ -409,7 +494,8 @@ public static class CliApp
         Exit codes:
           0    the run completed, whatever the score (survivors are not a failure)
           1    no trustworthy result: red or empty baseline, build/instrumentation failure, bad flag
-          2    the score is below the break threshold (--threshold-break, or thresholds.break in config)
+          2    the score is below the break threshold (--threshold-break, or thresholds.break in config;
+               --threshold-basis/thresholds.basis picks the covered or the all-mutants score)
           130  aborted with Ctrl-C; the partial results are still reported
 
         e.g.  mutato --project src/Polly.Core/Polly.Core.csproj \

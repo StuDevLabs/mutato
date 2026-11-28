@@ -55,6 +55,76 @@ public class ProjectDiscoveryTests : IDisposable
     }
 
     [Test]
+    public async Task Benchmark_and_sample_projects_rank_after_every_other_pair()
+    {
+        // #614, YamlDotNet's shape: a samples app that references xunit and the library alone
+        // outscored a real suite that references the library among others.
+        var lib = Project("YamlDotNet", "YamlDotNet");
+        var gen = Project("YamlDotNet.Generator", "YamlDotNet.Generator");
+        var suite = Project("YamlDotNet.Test", "YamlDotNet.Test", ["xunit"], [lib, gen]);
+        var fsharp = Project("YamlDotNet.Fsharp.Test", "YamlDotNet.Fsharp.Test", ["xunit"], [lib, gen]);
+        var samples = Project("YamlDotNet.Samples", "YamlDotNet.Samples", ["xunit"], [lib, suite]);
+        // Parlot's shape: the suite references a benchmarks console app, which is no test project.
+        var bench = Project("YamlDotNet.Benchmarks", "YamlDotNet.Benchmarks", ["BenchmarkDotNet"], [lib]);
+        File.WriteAllText(suite, File.ReadAllText(suite).Replace(
+            "</ItemGroup>", $"<ProjectReference Include=\"../YamlDotNet.Benchmarks/YamlDotNet.Benchmarks.csproj\" /></ItemGroup>"));
+        // A library whose name merely ends in lower-case "sample" is no harness.
+        var resample = Project("YamlDotNet.Resample", "YamlDotNet.Resample");
+        Project("YamlDotNet.Resample.Tests", "YamlDotNet.Resample.Tests", ["xunit"], [resample, lib]);
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsNull();
+        await Assert.That(a.Candidates[0].Pair).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+        var harness = a
+            .Candidates
+            .Where(c => c.Reason.Contains("benchmark/sample project"))
+            .Select(c => c.Pair)
+            .ToList();
+        await Assert.That(harness).IsEquivalentTo(
+            new[] { new ProjectDiscovery.Pair(lib, samples), new ProjectDiscovery.Pair(bench, suite) });
+        await Assert.That(a.Candidates.TakeLast(harness.Count).Select(c => c.Pair)).IsEquivalentTo(harness);
+        await Assert.That(a.Candidates.Select(c => c.Pair)).Contains(new ProjectDiscovery.Pair(lib, fsharp));
+    }
+
+    [Test]
+    public async Task A_sole_reference_benchmarks_suite_does_not_block_the_auto_pick()
+    {
+        // #614, Superpower's shape: the benchmarks reference xunit and the library alone, as the suite does.
+        var lib = Project("src/Superpower", "Superpower");
+        var suite = Project("test/Superpower.Tests", "Superpower.Tests", ["xunit"], [lib]);
+        Project("test/Superpower.Benchmarks", "Superpower.Benchmarks", ["xunit", "BenchmarkDotNet"], [lib]);
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+    }
+
+    [Test]
+    public async Task A_lone_benchmarks_suite_is_offered_not_auto_picked()
+    {
+        var lib = Project("src/Foo", "Foo");
+        var bench = Project("bench/Foo.Benchmarks", "Foo.Benchmarks", ["xunit", "BenchmarkDotNet"], [lib]);
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsNull();
+        await Assert.That(a.Candidates.Select(c => c.Pair)).IsEquivalentTo(new[]
+        {
+            new ProjectDiscovery.Pair(lib, bench)
+        });
+    }
+
+    [Test]
+    public async Task A_lone_suite_and_a_lone_library_are_still_auto_picked()
+    {
+        var lib = Project("src/Foo", "Foo");
+        var suite = Project("test/Checks", "Checks", ["xunit"]);
+
+        await Assert.That(ProjectDiscovery.Analyze(_root).Auto).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+    }
+
+    [Test]
     public async Task A_sole_reference_suite_named_for_its_target_is_still_picked()
     {
         var lib = Project("src/Foo", "Foo");
@@ -93,6 +163,68 @@ public class ProjectDiscoveryTests : IDisposable
 
         await Assert.That(a.Auto).IsNull();
         await Assert.That(a.Candidates[0].Pair).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+    }
+
+    [Test]
+    public async Task A_suite_named_for_a_target_it_reaches_through_a_sibling_picks_that_target()
+    {
+        // FluentValidation 5903fa6 (#570): the suite references only the DI extensions, which
+        // reference the core library. The sole direct reference used to win and the extensions
+        // were mutated; the suite's name, and what it compiles against, both say the core.
+        var core = Project("src/FluentValidation", "FluentValidation");
+        var di = Project(
+            "src/FluentValidation.DependencyInjectionExtensions", "FluentValidation.DependencyInjectionExtensions",
+            refs: [core]);
+        var suite = Project(
+            "src/FluentValidation.Tests",
+            "FluentValidation.Tests",
+            ["xunit", "Microsoft.NET.Test.Sdk"],
+            [di]);
+        // A console app with no test framework: a target, as far as discovery can tell.
+        Project(
+            "src/FluentValidation.Tests.Benchmarks",
+            "FluentValidation.Tests.Benchmarks",
+            ["BenchmarkDotNet"],
+            [core]);
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsEqualTo(new ProjectDiscovery.Pair(core, suite));
+        // --tests-project alone (the hooks package's /t:Mutate) derives the same target.
+        await Assert.That(ProjectDiscovery.TargetForTests(suite)).IsEqualTo(core);
+    }
+
+    [Test]
+    public async Task A_suite_named_for_a_target_it_cannot_reach_asks_with_the_name_match_first()
+    {
+        // The name and the sole reference disagree and nothing links them (Foo may come in as a
+        // package): neither is safe to commit to, so offer both, the name first.
+        var lib = Project("src/Foo", "Foo");
+        var plugin = Project("src/Foo.Plugin", "Foo.Plugin");
+        var suite = Project("tests/Foo.Tests", "Foo.Tests", ["xunit.v3"], [plugin]);
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsNull();
+        await Assert.That(a.Candidates.Select(c => c.Pair)).IsEquivalentTo(
+            [new ProjectDiscovery.Pair(lib, suite), new ProjectDiscovery.Pair(plugin, suite)]);
+        await Assert.That(a.Candidates[0].Pair).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+        await Assert.That(ProjectDiscovery.TargetForTests(suite)).IsEqualTo(plugin);
+    }
+
+    [Test]
+    public async Task A_suite_with_several_references_also_offers_the_target_its_name_reaches_indirectly()
+    {
+        var core = Project("src/Foo", "Foo");
+        var di = Project("src/Foo.DI", "Foo.DI", refs: [core]);
+        var json = Project("src/Foo.Json", "Foo.Json", refs: [core]);
+        var suite = Project("tests/Foo.Tests", "Foo.Tests", ["NUnit"], [di, json]);
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsNull();
+        await Assert.That(a.Candidates[0].Pair).IsEqualTo(new ProjectDiscovery.Pair(core, suite));
+        await Assert.That(a.Candidates[0].Reason).IsEqualTo("name match · indirect reference");
     }
 
     [Test]

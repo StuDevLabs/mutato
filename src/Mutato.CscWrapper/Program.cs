@@ -52,6 +52,14 @@ try
     // with — see InstrumentationRequest (source-linked from src/Shared).
     var request = InstrumentationRequest.FromEnvironment(Environment.GetEnvironmentVariable);
 
+    // A run that names its targets in a list (ADR 0002): this compile's own entry, in the single-target keys the rest
+    // reads; a compile the list doesn't name passes through, as one MUTATO_ONLY doesn't name does.
+    if (request.ForCompile(parsed.OutputFileName) is not { } scoped)
+    {
+        return Passthrough(argv);
+    }
+    request = scoped;
+
     // Scope to the intended output only: MSBuild flows CscToolPath down to project
     // REFERENCES, so without this a dependency project would be rewritten too —
     // baking mutants into an assembly the runner never swaps in (phantom survivors).
@@ -59,6 +67,37 @@ try
     if (request.OnlyAssembly.Length > 0
         && !string.Equals(parsed.OutputFileName, request.OnlyAssembly, StringComparison.OrdinalIgnoreCase))
     {
+        return Passthrough(argv);
+    }
+
+    // The same assembly compiled for another framework passes through too (#605): a test project can reach a
+    // multi-targeted target twice (Parlot.Tests -> a netstandard2.0 source generator -> Parlot), and that
+    // second compile's mutant ids diverge from the first #if on — instrumented, it overwrote the catalog of the
+    // build the tests load. Matched on the compile's own TargetFrameworkAttribute, not its output path. Either
+    // way the compile goes in the ledger the CLI reads after the build. A compile with no attribute to read is
+    // instrumented as before; the ledger still shows the CLI if a second one shared its catalog.
+    var framework = TargetCompiles.FrameworkOf(parsed.SourceFiles.Select(sf => Path.GetFullPath(sf.Path, baseDir)));
+    trace["framework"] = framework;
+    var compiledDll = parsed.OutputFileName is { } built
+        ? Path.GetFullPath(Path.Combine(parsed.OutputDirectory, built))
+        : parsed.OutputDirectory;
+    var otherFramework = request.OnlyTargetFramework.Length > 0 && framework.Length > 0
+        && !string.Equals(framework, request.OnlyTargetFramework, StringComparison.OrdinalIgnoreCase);
+    if (request.CatalogPath.Length > 0)
+    {
+        TargetCompiles.Record(request.CatalogPath, new TargetCompile(!otherFramework, framework, compiledDll));
+        if (!otherFramework)
+        {
+            // Persisted with the catalog this compile is about to write, so a run that reuses both can still
+            // check it against the assembly the tests load.
+            TargetCompiles.WriteCatalogFramework(request.CatalogPath, framework);
+        }
+    }
+
+    if (otherFramework)
+    {
+        Log(
+            $"[csc-mutato] {parsed.OutputFileName} for {framework}: not {request.OnlyTargetFramework}, passing through");
         return Passthrough(argv);
     }
 
@@ -172,8 +211,22 @@ try
         return false;
     }
 
-    var allSources = parsed.SourceFiles.Select(s => Path.GetFullPath(s.Path, baseDir)).ToList();
+    var allSources = parsed.SourceFiles.Select(sf => Path.GetFullPath(sf.Path, baseDir)).ToList();
     var userSources = allSources.Where(IsUserSource).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    // Files from NuGet packages (a source-only package's contentFiles, #645) are compiled but never mutated: the code
+    // is the package's, nobody in the repo can act on its survivors. Recorded beside the catalog for the CLI's one-line
+    // note; the record is rewritten (or cleared) on every compile, like the generated-files sidecar below.
+    var packageSources = PackageSources.Find(userSources);
+    userSources.ExceptWith(packageSources.Select(p => p.File));
+    if (PackageSources.Summary(packageSources) is { } skippedPackages)
+    {
+        Log($"[csc-mutato] {skippedPackages}");
+    }
+    if (request.CatalogPath.Length > 0)
+    {
+        PackageSources.Write(request.CatalogPath, packageSources);
+    }
 
     // Drop generated files unless the caller opts back in (--include-generated). Done before
     // the --files glob so re-inclusion composes: --include-generated brings them back, then
@@ -219,11 +272,10 @@ try
     // mutation to source files whose name or path matches. Complements MUTATO_FILTER for
     // libraries that put everything in one partial type (LINQ/Humanizer-shape) where a
     // type-prefix can't sub-scope. Comma-separated; empty = every user source.
-    var fileGlobs = (request.FileGlobs ?? "")
-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    var fileGlobs = FileGlob.Split(request.FileGlobs);
     if (fileGlobs.Length > 0)
     {
-        userSources = userSources.Where(p => fileGlobs.Any(g => FileGlobMatches(g, p)))
+        userSources = userSources.Where(p => fileGlobs.Any(g => FileGlob.Matches(g, p)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -306,7 +358,7 @@ try
     phase.Restart();
     // Add generator output (LoggerMessage partials etc.) so the semantic model and the
     // backstop see the same program csc will compile — see Generators for the failure mode.
-    comp = Generators.Run(comp, parsed, baseDir, (CSharpParseOptions)parseOptions, Log);
+    (comp, var generatorRun) = Generators.Run(comp, parsed, baseDir, (CSharpParseOptions)parseOptions, Log);
     Log($"[csc-mutato] phase generators {phase.ElapsedMilliseconds}ms");
     trace["generators_ms"] = phase.ElapsedMilliseconds;
 
@@ -433,7 +485,7 @@ try
     {
         phase.Restart();
         var dropped = Backstop.Prune(comp, mutatedTrees, backstopRefs, compOptions,
-            runtimeTree, catalog, Log, ledger);
+            runtimeTree, catalog, Log, ledger, generatorRun);
         if (dropped > 0)
         {
             Log($"[csc-mutato] backstop dropped {dropped} uncompilable mutant(s)");
@@ -562,9 +614,17 @@ try
     // under it: if it was ever wrong the build simply broke, because the wrapper had
     // already returned. A failed mutated compile is now a slow pass-through instead.
     //
+    // An error in the injected runtime is mutato's own, never a mutant's or the target's
+    // (#607: a target pinned below the runtime's language version). Named first, ahead of
+    // whatever else failed, so the bail says whose fault it was.
+    var injectedError = code == 0 || injectedRuntimePath is null
+        ? null
+        : Injected.FirstErrorIn(output, injectedRuntimePath);
+
     // Guarded on having actually rewritten something: with nothing rewritten the retry
-    // would fail identically, and the user's own diagnostics must reach them.
-    if (code != 0 && rewrittenMap.Count > 0)
+    // would fail identically, and the user's own diagnostics must reach them. Unless the
+    // injected runtime is what failed: the original sources don't carry it.
+    if (code != 0 && (rewrittenMap.Count > 0 || injectedError is not null))
     {
         // Deliberately NOT replayed: csc's task scrapes tool output for error-shaped
         // lines, so replaying a failed attempt would fail the build we just rescued.
@@ -580,7 +640,9 @@ try
             .Select(l => l.Trim())
             .FirstOrDefault(l => l.Contains(": error ")) ?? $"exit {code}";
         Bail(
-            ledger.BackstopVerdict is { } verdict ? $"{verdict}: {firstError}" : $"mutated compile failed: {firstError}");
+            injectedError is not null ? $"injected runtime failed to compile: {injectedError}"
+                : ledger.BackstopVerdict is { } verdict ? $"{verdict}: {firstError}"
+                    : $"mutated compile failed: {firstError}");
         return Passthrough(argv);
     }
 
@@ -789,16 +851,6 @@ static string Quote(string s) => "\"" + s + "\"";
 // `**` = across segments, `?` = one char. Matches against the bare file name AND as a
 // path suffix, so "Window*.cs" hits ".../WindowLeft.cs" and "Retry/*.cs" hits a nested
 // dir — without the caller needing to know the absolute layout.
-static bool FileGlobMatches(string g, string path)
-{
-    var norm = path.Replace('\\', '/');
-    var name = norm[(norm.LastIndexOf('/') + 1)..];
-    var body = Regex.Escape(g.Replace('\\', '/'))
-        .Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*").Replace(@"\?", ".");
-    return Regex.IsMatch(name, "^" + body + "$", RegexOptions.IgnoreCase)
-        || Regex.IsMatch(norm, "(^|/)" + body + "$", RegexOptions.IgnoreCase);
-}
-
 static class ResponseFileExtensions
 {
 }

@@ -49,7 +49,12 @@ public sealed class InstrumentCache
 
     InstrumentCache() => CatalogPath = Path.GetTempFileName();
 
-    internal InstrumentCache(string cacheDir, string stamp, string configuration = BuildTooling.DefaultConfiguration)
+    /// <param name="compiled">The assembly the stamp vouches for (the target's obj assembly), when known. Compiled
+    /// after the stamp was written means something built it without the wrapper's say: a run for another target of the
+    /// same tests' graph recompiles this one plain whenever that graph's inputs change (#628), and its stamp and catalog
+    /// still read as current.</param>
+    internal InstrumentCache(string cacheDir, string stamp, string configuration = BuildTooling.DefaultConfiguration,
+        string? compiled = null)
     {
         Directory.CreateDirectory(cacheDir);
         // One stamp + catalog pair PER configuration (#389): the instrumented assemblies of
@@ -58,15 +63,15 @@ public sealed class InstrumentCache
         // historical unsuffixed names, so the default layout does not move. Siblings in
         // obj/mutato rather than a subdirectory: a premature obj/mutato/<cfg>/ would read
         // as "this target has built here before" to the up-to-date-skip warning.
-        var suffix = string.Equals(configuration, BuildTooling.DefaultConfiguration, StringComparison.OrdinalIgnoreCase)
-            ? "" : "." + configuration;
+        var suffix = Suffix(configuration);
         CatalogPath = Path.Combine(cacheDir, $"mutants{suffix}.json");
-        stampPath = Path.Combine(cacheDir, $"instrument{suffix}.stamp");
+        stampPath = StampPath(cacheDir, configuration);
         this.stamp = stamp;
         try
         {
             CanReuse = File.Exists(stampPath) && File.ReadAllText(stampPath) == stamp
-                && File.Exists(CatalogPath) && new FileInfo(CatalogPath).Length > 0;
+                && File.Exists(CatalogPath) && new FileInfo(CatalogPath).Length > 0
+                && !CompiledSince(compiled, stampPath);
         }
         catch (IOException)
         {
@@ -75,6 +80,29 @@ public sealed class InstrumentCache
     }
 
     public static InstrumentCache Disabled() => new();
+
+    static string Suffix(string configuration) =>
+        string.Equals(configuration, BuildTooling.DefaultConfiguration, StringComparison.OrdinalIgnoreCase)
+            ? "" : "." + configuration;
+
+    /// <summary>Where a project's stamp for <paramref name="configuration"/> lives in its <paramref name="cacheDir"/>
+    /// (obj/mutato): present when a run instrumented it as its target and nothing has invalidated that since.</summary>
+    internal static string StampPath(string cacheDir, string configuration) =>
+        Path.Combine(cacheDir, $"instrument{Suffix(configuration)}.stamp");
+
+    // Commit writes the stamp after the build that compiled the assembly, so a stamp newer than its assembly is the
+    // normal case; an assembly newer than its stamp came from a build after it. A missing assembly is no evidence:
+    // MSBuild compiles it through the wrapper, which rewrites the catalog.
+    static bool CompiledSince(string? compiled, string stampPath) =>
+        compiled is not null && File.Exists(compiled)
+        && File.GetLastWriteTimeUtc(compiled) > File.GetLastWriteTimeUtc(stampPath);
+
+    /// <summary>Whether <paramref name="compiled"/> was compiled after the stamp that vouches for the catalog: read
+    /// after a build that recorded no compile of the target, it means the build compiled it without the wrapper
+    /// instrumenting it (an unreadable target list), and the catalog describes the build before. False with no stamp:
+    /// a forced compile deleted it, and the catalog with it.</summary>
+    public bool CompiledSinceStamp(string compiled) =>
+        stampPath is not null && File.Exists(stampPath) && CompiledSince(compiled, stampPath);
 
     public void Invalidate()
     {
@@ -95,8 +123,18 @@ public sealed class InstrumentCache
             // build being invalidated, and a forced build that dies mid-way must not leave
             // one behind to be read as this run's.
             File.Delete(InstrumentationRecovery.PathFor(CatalogPath));
+            // And the framework the catalog was written for (#605), which goes with the catalog.
+            File.Delete(TargetCompiles.FrameworkPathFor(CatalogPath));
         }
         catch (IOException) { /* best-effort: a leftover catalog without a stamp is inert */ }
+
+        // And the NuGet package files it left unmutated (#645), on its own: the wrapper rewrites this record on every
+        // compile anyway, so it must never cost the records above their cleanup, nor stop the forced rebuild.
+        try
+        {
+            File.Delete(PackageSources.PathFor(CatalogPath));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     public void Commit()

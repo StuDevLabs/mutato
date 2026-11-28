@@ -13,23 +13,53 @@
   // Icons are CSS masks keyed off a status class (see .ic in report.css) — text
   // glyphs like "⚠" get emoji-substituted by the platform font at random sizes.
   const icon = (k = "") => `<i class="ic${k ? " " + k : ""}"></i>`;
+  // First-touch mutants left in a warm lane (#567): the verdict stands, but it depends on lane order.
+  const FT_TITLE = "Only runs on first touch, but was left in a warm lane past the reroute budget: this verdict "
+    + "depends on what ran before it in the same worker, so it may not reproduce. Scope the run (--filter/--files) "
+    + "to decide it in a fresh process.";
+  // Tests are named once, in R.testNames; a mutant's killedBy and coveredBy index into it (#646).
+  const testName = i => R.testNames?.[i] ?? String(i);
+  const testsLine = m => {
+    if (m.killedBy != null) {
+      const t = testName(m.killedBy);
+      return `<span class="cov" title="${esc(t)}">killed by ${esc(t)}</span>`;
+    }
+    if (!m.coveredBy) return "";
+    // coveredBy holds the first 20; m.tests counts them all.
+    const names = m.coveredBy.map(testName), total = Math.max(m.tests || 0, names.length);
+    const title = names.join("\n") + (total > names.length ? `\n… ${total - names.length} more` : "");
+    // Only the names give way to a narrow row: the count of the rest stays in view.
+    return `<span class="cov split" title="${esc(title)}"><span class="tnames">covered by ${names.slice(0, 3).map(esc).join(", ")}</span>${total > 3 ? `<span class="tmore">+${total - 3} more</span>` : ""}</span>`;
+  };
+  const ftBadge = m => m.firstTouch ? ` <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>` : "";
 
   function counts(ms) {
-    let k = 0, s = 0, n = 0, p = 0, d = 0;
+    let k = 0, s = 0, n = 0, p = 0, d = 0, f = 0, fs = 0;
     for (const m of ms) {
+      if (m.firstTouch && !m.data) { f++; if (m.status === "Survived") fs++; }
       if (m.data) d++;
       else if (KILLED(m.status)) k++;
       else if (m.status === "Survived") s++;
       else if (m.status === "NoCoverage") n++;
       else p++;
     }
-    return { k, s, n, p, d, score: k + s ? 100 * k / (k + s) : 100 };
+    return { k, s, n, p, d, f, fs, score: k + s ? 100 * k / (k + s) : 100 };
   }
   const fc = R.files.map(f => counts(f.mutants));
   const total = counts(R.files.flatMap(f => f.mutants));
+  // Fluent-return survivors fold into one row per file (#575), where a file holds at least two (the same rule as
+  // MutantIdioms.FluentGroups): `return this` → null once per overload is one gap, not N. The group's first
+  // member stands for it in n/p navigation, so stepping through survivors visits it once.
+  const FLUENT = m => m.status === "Survived" && !m.data && m.idiom === "fluent-return";
+  const groups = R.files.map(f => {
+    const g = f.mutants.filter(FLUENT);
+    return g.length >= 2 ? g : null;
+  });
+  const grouped = groups.reduce((a, g) => a + (g ? g.length : 0), 0);
   const survivors = [];
   R.files.forEach((f, fi) => f.mutants.forEach(m => {
-    if (m.status === "Survived" && !m.data) survivors.push({ fi, m });
+    if (m.status === "Survived" && !m.data && (!groups[fi] || !FLUENT(m) || groups[fi][0] === m))
+      survivors.push({ fi, m });
   }));
 
   // ── state ──
@@ -37,6 +67,7 @@
   let survOnly = false;
   let filter = "";
   let survPos = -1;
+  const openGroups = new Set(); // file indexes whose fluent-return group is expanded
   const active = new Map();    // `${fi}|${line}` -> mutant id
 
   const scoreCls = v => v >= 80 ? "good" : v >= 60 ? "warn" : "bad";
@@ -50,18 +81,38 @@
     return `<div class="meter"${h ? ` style="height:${h}px"` : ""}>${seg(c.k, "mk")}${seg(c.s, "ms")}${seg(c.n, "mn")}${seg(c.p, "mp")}</div>`;
   };
 
+  // The header leads with the score the verdict and the break gate read (R.basis, #575) and shows the other one
+  // under it whenever some mutants are covered and some aren't.
+  function headerScore() {
+    // The run's counts (R.totals), the ones the gate reads: they include scored mutants with no source to list,
+    // which the per-file counts don't.
+    const t = { k: R.totals.killed, s: R.totals.survived, n: R.totals.noCoverage };
+    t.score = t.k + t.s ? 100 * t.k / (t.k + t.s) : 100;
+    const all = t.k + t.s + t.n;
+    const allPct = all ? 100 * t.k / all : 0;
+    const both = t.n && t.k + t.s;
+    const allTitle = "the score Stryker headlines: mutants no test covers count as survived";
+    if (R.basis === "all") {
+      return `<div class="score${all ? " " + scoreCls(allPct) : ""}" title="${allTitle}">${all ? allPct.toFixed(1) + "%" : "–"}<small>score, no cover as survived</small></div>`
+        + (both ? `<div class="allscore"><b>${scoreTxt(t)}</b> covered score, leaving out ${t.n} no cover</div>` : "");
+    }
+    return `<div class="score${t.k + t.s ? " " + scoreCls(t.score) : ""}">${scoreTxt(t)}<small>covered score</small></div>`
+      + (both ? `<div class="allscore" title="${allTitle}"><b>${allPct.toFixed(1)}%</b> with ${t.n} no cover as survived</div>` : "");
+  }
+
   // ── skeleton ──
   document.getElementById("app").innerHTML = `
     <nav>
       <div class="brand"><span class="logo" aria-hidden="true">${window.LOGO || ""}</span><b>mutato</b><span class="sub">${esc(R.title)}</span></div>
       <div class="totals">
-        <div class="score ${scoreCls(total.score)}">${total.score.toFixed(1)}%<small>covered score</small></div>
+        ${headerScore()}
         <div id="totmeter">${meter(total, 0, true)}</div>
         <div class="chips">
           <span class="chip k"><b>${total.k}</b> killed</span>
           <span class="chip s"><b>${total.s}</b> survived</span>
           <span class="chip n"><b>${total.n}</b> no cover</span>
           ${total.d ? `<span class="chip"><b>${total.d}</b> data</span>` : ""}
+          ${total.f ? `<span class="chip f" title="${esc(FT_TITLE)}"><b>${total.f}</b> first touch</span>` : ""}
           ${total.p ? `<span class="chip"><b>${total.p}</b> pending</span>` : ""}
         </div>
       </div>
@@ -94,11 +145,13 @@
   function renderTree() {
     const q = filter.toLowerCase();
     let html = `<button class="f sum${sel === null ? " on" : ""}" data-f="-1"><div class="row"><span class="n"><i class="ic sum-ic"></i> Summary</span></div></button>`;
-    let dir = null;
+    let dir = null, tgt = null;
     R.files.forEach((f, fi) => {
       const c = fc[fi];
       if (survOnly && !c.s) return;
-      if (q && !f.path.toLowerCase().includes(q)) return;
+      if (q && !f.path.toLowerCase().includes(q) && !(f.target || "").toLowerCase().includes(q)) return;
+      // A run with several targets (ADR 0002): each target's files under its name.
+      if (f.target && f.target !== tgt) { html += `<div class="tgt">${esc(f.target)}</div>`; tgt = f.target; dir = null; }
       const d = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "";
       if (d !== dir) { if (d) html += `<div class="dir">${esc(d)}</div>`; dir = d; }
       html += `<button class="f${sel === fi ? " on" : ""}" data-f="${fi}">
@@ -118,14 +171,14 @@
     const hero = total.s === 0 && total.k > 0
       ? `<div class="hero Killed">${icon()}<span>No surviving mutants — every covered mutant was killed.</span></div>`
       : total.s > 0
-        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.</span></div>`
+        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${grouped ? ` ${grouped} of them are fluent returns, one row per file.` : ""}${total.fs ? ` ${total.fs} of them are marked <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>: these may not reproduce.` : ""}</span></div>`
         : "";
     document.getElementById("main").innerHTML = `<div class="pad">
       <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants</div>
       ${hero}
       <table><tr><th>File</th><th></th><th class="r">Score</th><th class="r">Killed</th><th class="r">Survived</th><th class="r">No cover</th><th class="r">Mutants</th></tr>
       ${rows.map(({ f, fi, c }) => `<tr class="click" data-f="${fi}">
-        <td><span class="fp">${esc(f.path)}</span></td>
+        <td><span class="fp">${f.target ? `${esc(f.target)} · ` : ""}${esc(f.path)}</span></td>
         <td>${meter(c, 5)}</td>
         <td class="r">${scoreTxt(c)}</td>
         <td class="r">${c.k}</td><td class="r${c.s ? " s" : ""}">${c.s}</td>
@@ -165,9 +218,9 @@
     const group = f.mutants.filter(x => x.line === m.line && x.ml);
     return `<div class="mrow">${group.map(x => `
       <button class="${cls(x)}${x.id === m.id ? " on" : ""}" data-m="${x.id}" data-line="${x.line}"
-        title="#${x.id} ${esc(x.op)} — ${label(x)}${x.tests ? `, ${x.tests} covering test${x.tests > 1 ? "s" : ""}` : ""}">
+        title="#${x.id} ${esc(x.op)} — ${label(x)}${x.firstTouch ? " (first touch: may not reproduce)" : ""}${x.tests ? `, ${x.tests} covering test${x.tests > 1 ? "s" : ""}` : ""}">
         ${icon()}<span class="id">#${x.id}</span><span class="ch">${esc(x.desc)}</span><span
-          >${label(x)}${x.tests ? ` · ${x.tests} test${x.tests > 1 ? "s" : ""}` : ""}</span></button>`).join("")}
+          >${label(x)}${x.firstTouch ? " · first touch" : ""}${x.tests ? ` · ${x.tests} test${x.tests > 1 ? "s" : ""}` : ""}</span></button>`).join("")}
       <button class="revert" data-revert="${m.line}">restore original</button></div>`;
   }
 
@@ -190,7 +243,7 @@
     const f = R.files[fi], c = fc[fi];
     document.getElementById("main").innerHTML = `
       <div class="filehead">
-        <div class="grow"><h2>${esc(f.path.split("/").pop())}</h2><div class="path">${esc(f.path)}</div></div>
+        <div class="grow"><h2>${esc(f.path.split("/").pop())}</h2><div class="path">${f.target ? `${esc(f.target)} · ` : ""}${esc(f.path)}</div></div>
         <span class="stat">
           <span style="color:var(--${c.score >= 80 ? "killed" : c.score >= 60 ? "nocov" : "survived"})">${scoreTxt(c)}</span>
           <span class="k Killed">${icon()}${c.k}</span>
@@ -203,16 +256,36 @@
       <div class="pad" style="padding-top:0">
         <div class="code" id="code"></div>
         <table><tr><th></th><th class="r">Line</th><th>Mutator</th><th>Change</th><th class="r">Tests</th><th></th></tr>
-        ${f.mutants.map(m => `<tr class="click" data-line="${m.line}">
-          <td><span class="badge ${cls(m)}">${icon()}${label(m)}</span></td>
-          <td class="r">${m.line}</td>
-          <td class="d">${esc(m.op)}</td>
-          <td><span class="d">${esc(m.desc)}</span>${m.coveredBy ? `<span class="cov" title="${esc(m.coveredBy.join("\n"))}">covered by ${m.coveredBy.slice(0, 3).map(esc).join(", ")}${m.coveredBy.length > 3 ? ` +${m.coveredBy.length - 3} more` : ""}</span>` : ""}</td>
-          <td class="r">${m.tests || ""}</td>
-          <td>${m.ml ? `<button class="viewbtn" data-m="${m.id}" data-line="${m.line}">view</button>` : ""}</td>
-        </tr>`).join("")}
+        ${f.mutants.map(m => !groups[fi] || !FLUENT(m) ? mutRow(m, "")
+          : groups[fi][0] === m ? groupRow(fi) + groups[fi].map(x => mutRow(x, " gm" + (openGroups.has(fi) ? " open" : ""))).join("")
+            : "").join("")}
         </table></div>`;
     renderCode(fi);
+  }
+
+  function mutRow(m, extra) {
+    return `<tr class="click${extra}" data-line="${m.line}">
+          <td><span class="badge ${cls(m)}">${icon()}${label(m)}</span>${ftBadge(m)}</td>
+          <td class="r">${m.line}</td>
+          <td class="d">${esc(m.op)}</td>
+          <td><span class="d">${esc(m.desc)}</span>${testsLine(m)}</td>
+          <td class="r">${m.tests || ""}</td>
+          <td>${m.ml ? `<button class="viewbtn" data-m="${m.id}" data-line="${m.line}">view</button>` : ""}</td>
+        </tr>`;
+  }
+
+  // The row a file's fluent-return group shows where its first member would sit. Its members follow it directly
+  // as `gm` rows, hidden until the group is expanded.
+  function groupRow(fi) {
+    const g = groups[fi], m = g[0];
+    const lines = [...new Set(g.map(x => x.line))];
+    const open = openGroups.has(fi);
+    return `<tr class="click grp" tabindex="0" role="button" aria-expanded="${open}" data-grp="${fi}" data-line="${m.line}" title="${open ? "collapse" : "expand"} the ${g.length} survivors">
+      <td><span class="badge Survived">${icon()}survived ×${g.length}</span></td>
+      <td class="r">${lines[0]}</td>
+      <td class="d">${esc(m.op)}</td>
+      <td><span class="d"><span class="caret">${open ? "▾" : "▸"}</span> fluent return → null</span><span class="cov" title="each overload hands back what it was called on, and no test chains a call after it">lines ${lines.slice(0, 12).join(", ")}${lines.length > 12 ? ` +${lines.length - 12} more` : ""} · no test chains a call after these overloads</span></td>
+      <td class="r"></td><td></td></tr>`;
   }
 
   function renderMain() {
@@ -281,8 +354,27 @@
       if (mu && mu.ml) toggle(sel, mu.line, mu.id);  // the span ships an id only; its line comes from the payload
       return;
     }
+    const grp = t.closest("tr[data-grp]");
+    if (grp) {
+      // Toggled in place rather than re-rendered, so the table keeps its scroll position.
+      const fi = +grp.dataset.grp;
+      const open = !openGroups.has(fi);
+      if (open) openGroups.add(fi); else openGroups.delete(fi);
+      document.querySelectorAll("#main tr.gm").forEach(r => r.classList.toggle("open", open));
+      grp.querySelector(".caret").textContent = open ? "▾" : "▸";
+      grp.setAttribute("aria-expanded", String(open));
+      return;
+    }
     const row = t.closest("tr[data-line]");
     if (row) jumpToLine(+row.dataset.line);
+  });
+
+  // A group row is a button: Enter or Space toggles it like a click.
+  document.addEventListener("keydown", e => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("tr[data-grp]")) {
+      e.preventDefault();
+      e.target.click();
+    }
   });
 
   document.addEventListener("keydown", e => {

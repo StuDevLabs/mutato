@@ -48,7 +48,9 @@ dotnet tool install -g --add-source artifacts dotnet-mutato --prerelease
 Then, from the root of the repository you want to test:
 
 ```bash
-mutato init      # discover the target/test pair, write .mutato/config.json
+mutato init      # pick the projects to mutate, then the test projects that reach them,
+                 # and write .mutato/config.json (two checklists with suggestions checked;
+                 # a repo with one of each asks nothing; --yes takes the suggestions)
 mutato           # your first mutation score
 ```
 
@@ -73,28 +75,31 @@ That's the demo above, in `--plain` form — what CI and pipes get:
 ```
   discovered: SampleLib/SampleLib.csproj  (tests: SampleLib.Tests/SampleLib.Tests.csproj)
   single-pass: building SampleLib.Tests.csproj (net10.0) + instrumented SampleLib.dll (net10.0) via csc-mutato …
-  built + instrumented in 2.7s -> SampleLib.Tests.dll
-mutato: 43 mutants (43 source-mapped) in all types — 43 warm, 0 cold(.cctor), 11 workers
+  built + instrumented in 5.6s -> SampleLib.Tests.dll
+mutato: 67 mutants (67 source-mapped) in all types — 67 warm, 0 cold(.cctor), 8 workers
   baseline green (22 tests)
 
-  score     88.0% covered · nice and tight
+  score     90.9% covered · nice and tight where tested · 44.8% of all mutants (34 no-cover)
+  untested  34 of 67 mutants (51%) have no covering test — Operators.cs 34
 
-  mutants   ✓ killed       22  ████████████████████████
-            ✗ survived      3  ███▎
-            ○ no-cover     18  ███████████████████▋
+  mutants   ✓ killed       30  █████████████████████▏
+            ✗ survived      3  ██▏
+            ○ no-cover     34  ████████████████████████
 
-  phases    build        3.8s  ████████████████████████  61%
-            coverage     0.3s  █▉                         5%
-            warm         2.1s  █████████████▏            34%
-            wall         6.3s
+  phases    build        7.4s  ████████████████████████  89%
+            coverage     0.3s  █                          4%
+            warm         0.5s  █▊                         7%
+            wall         8.3s
 
-  workers   11 warm lanes · 25 mutants @ ~540 ms · 0 cold
+  workers   8 warm lanes · 33 mutants @ ~47 ms · 0 cold
   report    .mutato/reports/mutation-report.html · 3 survivors inside
 ```
 
-The three survivors are all in `Maths.Discount`, which the sample suite calls but never really
-asserts on. Every line of it runs under test, and yet `if (qty > 10)` can become `if (qty <= 10)`
-without a single test noticing. That is the whole point of the tool in one method.
+The covered score is about the code the tests reach. `Operators.cs` has no tests at all, so the
+`untested` line names it and the all-mutants score counts its 34 mutants as survived. The three
+survivors are all in `Maths.Discount`, which the sample suite calls but never really asserts on.
+Every line of it runs under test, and yet `if (qty > 10)` can become `if (qty <= 10)` without a
+single test noticing. That is the whole point of the tool in one method.
 
 Every run also writes a self-contained **`.mutato/reports/mutation-report.html`** (gitignored by
 default): each survivor as an exact source diff, rendered through the standard
@@ -156,9 +161,11 @@ the matching value; relative paths resolve against the folder holding `.mutato/`
 any other config file.)
 
 Coming from Stryker.NET? `mutato init` finds a `stryker-config.json` (here, or in the test
-project's folder) and offers to import it: `thresholds.high`/`break`, the `since` target,
+project's folder) and offers to import it: `thresholds.high`/`break` (with `thresholds.basis: "all"`,
+since Stryker's score counts uncovered mutants as survived), the `since` target,
 `concurrency` → `workers`, `configuration`, `target-framework` → `tf`, `ignore-methods` as-is, and
-the `mutate` globs that mean the same as `files`. Everything else is listed as not imported. mutato
+the `mutate` globs that mean the same as `files`. Its `test-projects` are the test projects `init`
+checks by default. Everything else is listed as not imported. mutato
 doesn't read `// Stryker disable` comments. `init` lists each one: a region that covers whole
 declarations gets a suggested `[ExcludeFromCodeCoverage(Justification = "<reason>")]`, and any
 other region is named with the reason it has no equivalent. `init` never edits your source. On a terminal it asks; pass
@@ -206,12 +213,13 @@ either. Full option reference:
 | --- | --- |
 | `--filter <prefix>` / `--files <glob>` | Scope by type/namespace, or by source file when one partial type holds everything. |
 | `--since <git-ref>` | Mutate only what changed since a ref (merge-base semantics, uncommitted edits included) — what a PR gate wants. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
-| `--host <xunit\|mtp\|tunit-direct\|tunit-runner\|vstest>` | Override host selection (default: auto-detect). TUnit suites default to `tunit-runner`, TUnit's own engine in-process; `tunit-direct` is a few percent faster on suites it can run and falls back to MTP on the rest. |
+| `--host <xunit\|mtp\|tunit-direct\|tunit-runner\|vstest>` | Override host selection (default: auto-detect). TUnit suites default to `tunit-runner`, TUnit's own engine in-process; `tunit-direct` is a few percent faster on suites it can run and falls back to MTP on the rest. An xUnit v3 suite that ships another version of an assembly mutato carries itself, and uses its internals (Roslyn scripting, say), runs on `mtp`: the in-process xUnit host would bind mutato's copy in place of the suite's. |
 | `--workers <n>` / `--timeout <s>` | Warm lane count and per-mutant timeout ceiling. |
 | `--configuration <name>` | Build configuration (default `Debug`). Use `Release` for a suite that is only green optimised — and to stop scoring `#if DEBUG` code. |
 | `--json` / `--html` / `--no-html` | Report outputs. |
 | `--plain` | Byte-stable, non-interactive output for CI and pipes. |
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
+| `--threshold-basis covered\|all` | The score the verdict and the break read (overrides `thresholds.basis`). `covered` (default) leaves out mutants no test reaches; `all` counts them as survived, as Stryker's score does. The summary prints both scores either way. |
 
 ### Run history
 
@@ -219,6 +227,9 @@ Each run records every mutant's verdict and the test that killed it, and the nex
 test first. Every kill is still observed in the run that reports it. The history lives in your
 user cache (`~/.cache/mutato`, `~/Library/Caches/mutato` or `%LOCALAPPDATA%\mutato`), shared by
 every worktree of a clone, so it never needs committing. `--no-history` skips it for one run.
+A run lists the mutants whose verdict moved between survived and killed since the last run with
+nothing that decides them changed (same code, same covering tests): one of the two runs got each
+one wrong, through a flaky test or state an earlier mutant left in a worker.
 
 In CI, cache it between runs by pointing `MUTATO_CACHE_DIR` at a cached directory. On GitHub
 Actions:
@@ -256,7 +267,7 @@ whatever its score unless you set a break threshold.
 | --- | --- |
 | `0` | The run completed (and the score cleared `thresholds.break`, if one is set). |
 | `1` | No trustworthy result: red or empty baseline, build or instrumentation failure, bad flag or config. |
-| `2` | The score is below `thresholds.break` / `--threshold-break`. A run with no covered mutants is never below break. |
+| `2` | The score is below `thresholds.break` / `--threshold-break`. On the default `covered` basis a run with no covered mutants is never below break; with `thresholds.basis: "all"` only an empty run is. |
 | `130` | Aborted with Ctrl-C; the partial results are still reported. |
 
 ### Trusting the score
@@ -273,7 +284,7 @@ one passed out as a method group or delegate, one named by `nameof` or a string 
 non-private, virtual or interface member, or a lambda that may run later all stay warm and are
 left to the checks below.
 
-Two checks measure the rest instead of assuming it away:
+Three checks measure the rest instead of assuming it away:
 
 - **The second baseline pass (on by default; `--no-recheck` skips it)** runs the unmutated suite
   twice at baseline. If pass 2 fails, the suite isn't idempotent in-process and no verdict in the
@@ -287,6 +298,20 @@ Two checks measure the rest instead of assuming it away:
   (`--no-recheck`, or the default standing down) saves that run, but first-touch
   mutants the static routing above cannot see (a memo, a `Lazy<T>`, state in a dependency) then
   read as false survivors.
+- **The clean replay (on by default)** runs a warm kill's failing test again in the same worker
+  with no mutant active. If it fails there too, something an earlier mutant left in the worker
+  failed it (most often a cache built while that mutant was active), so the worker is replaced and
+  the mutant re-decided in a fresh one. A kill decided in a fresh worker whose replay fails stands,
+  but its worker is replaced, since the mutant poisoned it for the next one. On VSTest suites it
+  costs about 6–11% more warm-lane time; on Microsoft.Testing.Platform suites, where each run pays
+  a fixed request overhead, about 20–26%. A repeat run skips the replay for kills the
+  [run history](#run-history) saw last run by the same test. `MUTATO_CLEAN_REPLAY=0` turns it off.
+- **The shared-failure check (on by default on the MTP host)** re-decides a kill in a fresh worker when its
+  failing test failed word for word the same way for another mutant, in another file or the same worker, until a
+  fresh worker shows the failure is the mutants' own. It exists for a line xUnit's MTP adapter writes at a session's
+  teardown ("Waiting 10 seconds for foreground threads to exit.") that lands in the next run's captured console and
+  fails a test that was passing. A run stops checking new failures after 40 checks with none overturned.
+  `MUTATO_SHARED_FAILURES=0` turns it off; `=1` turns it on for any host.
 - **`--audit <percent>`** (opt-in) re-decides a deterministic slice of the warm mutants in a second pass with
   different lane composition and reports any whose verdict changed on execution order alone.
 
@@ -308,6 +333,37 @@ timeout always catches those, but referencing the optional **`Mutato.Testing`** 
 (`mutato init --hooks`) lets test authors convert many into fast in-process kills by reporting
 operation magnitudes where the tests already control time. The library is inert under a normal test
 run. See [mutato.dev/docs/hooks](https://mutato.dev/docs/hooks).
+
+## Use with an agent
+
+Mutato has a built-in MCP server, so an agent can operate it with no setup beyond one line:
+
+```bash
+claude mcp add mutato -- dnx --yes dotnet-mutato mcp
+```
+
+On Windows, where `dnx` is a `.cmd` shim, start it through `cmd`:
+`claude mcp add mutato -- cmd /c dnx --yes dotnet-mutato mcp`.
+
+Its tools describe the setup, start a run, wait on it, list the survivors, show one, recheck them
+after new tests, and cancel a run. The server never edits your code: the agent writes the tests.
+
+An agent with a shell (or a script) can use the same commands directly. A run takes minutes to
+hours, so it starts in the background and is checked on later:
+
+```bash
+mutato run --detach            # prints the run id; scoped to your changes against the default branch
+mutato status --wait 60        # phase, progress, time left; the outcome in words once it ends
+mutato survivors               # once the run has ended: survived / untrusted / no-coverage, a page at a time, each with a stable handle
+mutato mutant <handle>         # one mutant: the diff with context, why, and the covering tests
+mutato recheck <handle>...     # after writing tests: look at just those mutants again
+mutato cancel                  # stop it as Ctrl-C would; the partial results stay readable
+```
+
+A detached run outlives the shell that started it and keeps its status, log and report in
+`.mutato/runs/<id>/`. With no `--since`/`--files`/`--filter` it mutates only the working tree's
+changes against the default branch (`--all` for the whole repo), and a clone runs one at a time.
+See [mutato.dev/docs/agents](https://mutato.dev/docs/agents).
 
 ## How it works
 

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <PackageReference Include="xunit.v3.core.mtp-v2" Version="3.2.2" />
+    <PackageReference Include="xunit.v3.assert" Version="3.2.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The target at net10.0, the build the tests load. -->
+    <ProjectReference Include="..\TwoTfmTarget\TwoTfmTarget.csproj" />
+    <!-- Built, not referenced: like an analyzer reference, it only makes the build compile the target a
+         second time, for net8.0, and nothing of it reaches the tests' output. -->
+    <ProjectReference Include="..\TwoTfmTarget.Helper\TwoTfmTarget.Helper.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

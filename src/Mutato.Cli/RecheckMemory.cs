@@ -75,15 +75,20 @@ internal static class RecheckMemory
 
     /// <summary>The record a run can take instead of running the pass, or null: same build, engine, host and setup,
     /// never failed, clean <see cref="CleanStreakToSkip"/> times in a row, and run within the last <see cref="RunEvery"/>
-    /// history runs and <see cref="RunHistory.RefreshDays"/> days.</summary>
+    /// history runs and <see cref="RunHistory.RefreshDays"/> days. Histories read as one (several targets, ADR 0002) can
+    /// hold a record of the build from each, and nothing orders observations across files (a record keeps only its own
+    /// file's run and the day), so every one of them must allow it: a failure or a restarted streak in any target's file
+    /// runs the pass. The answer taken is then every record's first-touch set together.</summary>
     public static RecheckRecord? Skippable(RunHistory history, ulong build, string engine, string host, string setup,
         int today) =>
-        history.Rechecks.FirstOrDefault(r => r.SameKey(build, engine, host, setup)) is { } r
-        && !r.Failed
-        && r.CleanStreak >= CleanStreakToSkip
-        && (long)history.Runs - r.SeenRun < RunEvery
-        && today - r.SeenDay <= RunHistory.RefreshDays
-            ? r
+        history.Rechecks.Where(r => r.SameKey(build, engine, host, setup)).ToList() is { Count: > 0 } same
+        && same.TrueForAll(r => !r.Failed
+            && r.CleanStreak >= CleanStreakToSkip
+            && (long)history.Runs - r.SeenRun < RunEvery
+            && today - r.SeenDay <= RunHistory.RefreshDays)
+            ? same.Count == 1
+                ? same[0]
+                : same.MaxBy(r => r.SeenDay)! with { FirstTouch = [.. same.SelectMany(r => r.FirstTouch).Distinct()] }
             : null;
 
     /// <summary>The records after <paramref name="observed"/>, run at history run <paramref name="runs"/>: a clean pass

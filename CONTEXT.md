@@ -6,6 +6,24 @@ worker processes (or cold one-shots) and reports which survived.
 
 ## Language
 
+### Run setup
+
+**Target**:
+A project under mutation: its compilation goes through csc-mutato or fsc-mutato and its mutants are what a run
+scores. A run has one or more (`project`, ADR 0002).
+_Avoid_: source project (the `--source-project` alias), project under test
+
+**Suite**:
+A test project a run builds and runs against its targets (`tests-project`). A run has one or more, scored one
+after another; a mutant an earlier suite killed is not run by a later one (ADR 0002).
+_Avoid_: test assembly (that is the suite's build output, `--tests`)
+
+**Reach**:
+A suite reaches a target when the target is in the suite's `ProjectReference` closure. A suite tests every
+target of its run that it reaches; nothing declares the pairing (ADR 0002). A reference marked
+`ReferenceOutputAssembly="false"` is no part of that closure: it orders the build, and the suite never loads
+what it builds.
+
 ### Scoring
 
 **Verdict**:
@@ -44,7 +62,9 @@ The weave that routes every wait on a task in target code (`await`, `.Wait()`, `
 a task unwinds in-process when its budget runs out instead of costing a hard kill and a
 respawn. Not reached: an await with `ConfigureAwaitOptions.SuppressThrowing` swallows the
 guard's exception and runs on, though the run still scores as a timeout if no test fails.
-Adds no mutant; inert unless a mutant is active. `--no-await-guard` turns it off.
+Adds no mutant; inert unless a mutant is active. `--no-await-guard` turns it off. The
+backstop also turns it off, file by file, where a source generator copies a guarded body into
+code that doesn't compile with it (a sync twin, #564).
 
 ### Worker health
 
@@ -55,13 +75,22 @@ health is an assumption the engine must police rather than trust.
 **Cold one-shot**:
 A fresh process scoring exactly one mutant against the whole suite. A correctness route,
 never a speed route — it exists for the mutants a warm lane cannot judge (`.cctor`
-bodies and the private helpers only they reach, mutants covered outside any test context,
-first-touch rechecks), and it is the
+bodies and the private helpers only they reach, lazy static initializations such as
+`F ??= …`, mutants covered outside any test context, first-touch rechecks), and it is the
 structurally more expensive way to score anything else: it pays process startup plus the
 whole suite where a warm rerun pays a filtered subset plus milliseconds. Cold beating
 warm on wall is therefore a symptom that the warm lane is sick, not a routing
 opportunity (#299).
 _Avoid_: cold lane (as a performance mode — it is not one)
+
+**Precompiled suite**:
+The tests' output folder after crossgen2 has compiled its assemblies to native code (ReadyToRun), between the
+build and the coverage pass. Every warm worker and cold one-shot of the run then starts from that code instead of
+JIT-compiling the same methods again: a fresh process's cost is its JIT, not its start. Only optimized assemblies
+are compiled (packages, and a Release build's own); a Debug build is left to the JIT, so it runs as it always has.
+An image keeps its IL, so what runs is unchanged. Images are cached across runs by content. `--no-precompile` turns
+it off.
+_Avoid_: pre-JIT, warm-up (no process is started early: see the warm spare pool that wasn't)
 
 **Off-flow hit**:
 A coverage hit where its test's async flow doesn't reach (a pool thread under
@@ -70,6 +99,16 @@ which test is running. It is attributed to that test, and its mutant is scored w
 one-shot; a kill is read a second time in a fresh worker. A hit with no test running stays `*`,
 outside any test context, and still owes the cold one-shot.
 _Avoid_: star hit (that is the hit with no test running)
+
+**Clean replay**:
+After a warm kill, its failing test run again alone in the same worker with no mutant active (#568). A failure
+there means the worker fails that test whatever runs, usually because an earlier mutant was active while a cached
+object was first built, so the worker is replaced and the mutant re-decided in a fresh one. After a kill decided in a
+fresh worker, a failure means the mutant left the worker failing its own killer: the verdict stands and the worker is
+replaced before the next mutant runs in it. Skipped for a kill the run history saw last run by the same test, and for a
+test that fails when run twice alone in a fresh worker with no mutant active. `MUTATO_CLEAN_REPLAY=0` turns it off; a
+warm kill recorded then names no test, so no later run reuses it or skips its replay.
+_Avoid_: kill recheck (the off-flow, warm-first and survivor rechecks re-run the mutant, not the test)
 
 **Run trace**:
 The JSON-lines record of what one run did and when: phases, workers, warm readings, cold attempts.
@@ -95,6 +134,9 @@ loaded from elsewhere (a shared framework other than the one mutato runs on) isn
 every mutant instrumented in that build, and `--filter`, `--files` and `--since` change what is instrumented, so they
 change the fingerprint too. Taken only by the default recheck, after two clean passes in a row under that build, never once one has failed, and the pass still
 runs one run in five. Named as such in the run's notes and on the trust banner.
+Each mutant a pass found first-touch only also gets a **first-touch mark** in the run history (#611), kept against its
+own member and the whole suite by name and code: a run's first-touch set is its pass's answer plus every mark that
+still holds, since which test fills a cache first, and so what the pass sees, can change between runs.
 _Avoid_: skipped recheck (that is the default standing down on a slow coverage pass)
 
 **Known killer**:
@@ -112,18 +154,33 @@ several and a miss delays the cold run; shelved once most of its tries miss.
 _Avoid_: cold runner, direct cold host
 
 **Reused verdict**:
-A survivor, kill or hang taken from the run history instead of re-run: same key, same covering tests by name and
-by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same engine and host,
+A survivor, kill or hang taken from the run history instead of re-run: same key, same code in the rest of the
+mutant's own member (a method, property or field, with its lambdas and local functions), same covering tests by name
+and by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same verdict epoch and host,
 the same test selection, and for a mutant any test can reach, the same suite.
 A kill needs a named test to have killed it two runs in a row, since a wrong kill inflates the score; a hang needs three in
-a row, since a busy machine can fake one; nothing that has flipped between survived and
+a row, since a busy machine can fake one, or two when each ran at least five times its tests' unmutated time, which
+no busy machine has come near, or crashed the worker on its own, as a stack overflow does (#612); nothing that has flipped between survived and
 killed under its current covering tests is reused; and a rotating twentieth of what could be reused is re-run each run as a check. Named as such
 in its status reason and on the trust banner, because it was not observed in the run that reports it.
 A kill of a mutant that survived last run is read a second time in a fresh worker, so a lane's leftovers aren't
-recorded as a flip.
+recorded as a flip. A survivor of a mutant last run saw killed under the same code and tests is read
+again in a fresh worker too (#611), so a cache a lane filled first doesn't turn a kill into a false survivor. Its kill
+stands only if the failing test passes with no mutant active, in that worker or alone twice in a new one (the clean
+replay's vet); otherwise a cold full-suite run decides, and the history keeps that as a cold verdict.
 A run that reuses verdicts last run over 30 days ago suggests a periodic full run (`--no-reuse`), since reuse can't see
 package versions or files the tests read.
 _Avoid_: cached verdict
+
+**Verdict epoch**:
+The number every reuse rule compares in place of mutato's build (`VerdictEpoch.Value`, stored as `epoch-<n>`, #668), so a
+new build keeps what the last one learned. It is bumped by hand when a change can alter the verdict of a mutant whose key
+the change leaves alone: a guard, a host, a budget, how a kill or hang is classified, what the rewriter emits around an
+existing mutant. A change to the mutants themselves needs no bump, since it changes their keys. A Cli.Tests guard pins a
+hash of the source in that scope (`tests/Cli.Tests/VerdictSource.cs`, without comments or layout) and fails until the
+author updates the pin and decides on the bump.
+_Avoid_: engine version (the build's informational version, which carries the commit: it stays in the report and the
+trace, out of the history's keys)
 
 **Prediction**:
 What one healthy rerun of a mutant's covering tests should cost — their baselines plus
@@ -191,6 +248,53 @@ lane can time out on the opening rerun alone and the retry lands in a now-warm w
 A run-level annotation naming anything that qualifies how far the printed score can be
 trusted (audits, recycles, requeues). The anti-invisibility surface: the engine never
 absorbs a health event silently.
+
+### Agent workflow
+
+**Detached run**:
+A run started with `mutato run --detach` (#641): it leads its own session and process group under a small
+supervisor process, so it outlives the shell or agent that started it, and it returns its id at once. One at a
+time per clone, by a lock every worktree shares. With no scope given (flag or config) it mutates only the working
+tree's changes against the default branch; `--all` widens it. `mutato cancel` stops it as Ctrl-C would.
+_Avoid_: background job, daemon (nothing stays running once the run ends)
+
+**Run state**:
+What a detached run says about itself in `.mutato/runs/<id>/status.json`: phase, progress, time left, scope, its
+supervisor's pid and, once it has ended, the exit code and its meaning in words. Written only by the run's own
+processes, always whole; every surface (`mutato status`, the MCP tools) only reads it. A run that hasn't ended but
+whose supervisor is gone reads as failed.
+_Avoid_: run status (that is one field of it, the phase)
+
+**Mutant handle**:
+A 12-hex name for one mutant that a later run gives the same mutant (#641), so an agent can write tests and then
+recheck exactly the mutants it aimed at. A hash of the run history's own key for the mutant (file relative to the
+repo, containing member, operator, the change, and the source lines its span covers with columns, plus an ordinal
+among identical mutants in one member), taken over the whole build as those keys are, plus the target's assembly
+name, as the history is kept per target: a linked file gives its mutant one handle in each target, whichever other
+targets a run has. No line numbers and no test
+code are in it, so adding tests or editing elsewhere in the file leaves it alone; editing the mutant's own lines
+makes it a different mutant. The one edit elsewhere that moves a handle is adding an identical copy of a mutant
+earlier in the same member: identical mutants are told apart only by order, so the copy takes the handle (a recheck
+shows it found the handle somewhere else). Catalog ids, by contrast, are positions in
+one build and move.
+_Avoid_: mutant id (that is the catalog id, per build)
+
+**Handle recheck**:
+A detached run started for a list of mutant handles (`mutato recheck`, the `recheck` tool; #641): it mutates only the
+files those mutants are in, with the command-line flags and scope of the run they came from (the config is read as it
+is then), and its status gives each handle's verdict
+before and now, with where it is now when that moved; a handle it has no result for is "gone" when its own code
+changed and "outOfScope" when it didn't (every line its span covers, as the handle's key reads them), told from what
+the recheck kept as it started. What an agent runs after
+writing tests, instead of a fresh run; the
+run history makes it quick.
+_Avoid_: recheck on its own (that is the second unmutated pass, `--recheck`), rerun
+
+**Untrusted verdict**:
+A verdict mutato itself would not stand behind, listed apart from the survivors: a mutant never scored (Pending),
+a kill inferred from a budget rather than a failing test (a coop-timeout or hang) or ended by a deadline guard, a
+verdict the isolation audit got differently in another order, or a verdict decided warm on a mutant that only runs on
+first touch. No test should be written against one.
 
 ### Emission
 

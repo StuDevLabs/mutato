@@ -101,10 +101,18 @@ public class HtmlReportTests
             await Assert.That(m["ml"]!.AsArray().Count > 0).IsTrue();
         }
 
-        // Survivors name the tests that covered-but-missed them (the actionable bit).
+        // Survivors name the tests that covered-but-missed them (the actionable bit), and kills the test that scored
+        // them: indexes into the payload's one table of names (#646).
+        var names = payload["testNames"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
         await Assert.That(mutants.Any(m =>
             m["status"]!.GetValue<string>() == "Survived" && m["coveredBy"] is JsonArray { Count: > 0 })).IsTrue()
             .Because("no survivor carries coveredBy test names");
+        await Assert.That(mutants.Any(m => m["killedBy"] is not null)).IsTrue().Because("no kill names its test");
+        var shown = mutants.SelectMany(m => (m["coveredBy"]?.AsArray() ?? []).Append(m["killedBy"]))
+            .OfType<JsonNode>().Select(i => names[i.GetValue<int>()]).ToList();
+        await Assert.That(
+                shown.Where(n => !n.StartsWith("KnownVerdicts.Tests.VerdictsTests.", StringComparison.Ordinal)))
+            .IsEmpty();
 
         // Survivors by design -> still exit 0 (#394) with the HTML path on.
         await Assert.That(r.ExitCode).IsEqualTo(0);

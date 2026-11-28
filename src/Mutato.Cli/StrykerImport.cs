@@ -65,8 +65,9 @@ public static class StrykerImport
     /// <summary>
     /// What a Stryker config maps to. <see cref="Config"/> holds only the imported keys;
     /// <see cref="Imported"/> describes them for init's output; <see cref="NotImported"/> is every
-    /// other key the file set. <see cref="ProjectName"/> / <see cref="TestProjects"/> are not
-    /// imported as values — mutato keeps its own discovery — but init checks the pair against them.
+    /// other key the file set. <see cref="ProjectName"/> is not imported as a value — mutato keeps its own discovery —
+    /// but init checks the pair against it and <see cref="TestProjects"/>, as written; test-projects is also imported
+    /// whole, rebased to the init root, as <c>tests-project</c>.
     /// </summary>
     public sealed record Mapping(
         MutationConfig Config,
@@ -132,9 +133,13 @@ public static class StrykerImport
     /// Map Stryker <paramref name="options"/> (the "stryker-config" object) into mutato config keys.
     /// <paramref name="projectDir"/> is the target project's directory relative to the init root
     /// (forward slashes; "" when the project sits at the root): Stryker's mutate globs are
-    /// project-relative, mutato's files globs are path suffixes, so rooting needs it.
+    /// project-relative, mutato's files globs are path suffixes, so rooting needs it. Null when init set up several
+    /// targets and the Stryker project names none of them: then the globs aren't mapped, since they are relative to
+    /// one project's folder and there is no telling which.
+    /// <paramref name="configDir"/> is the Stryker config's own directory relative to the init root, in the same form:
+    /// its test-projects are relative to it, mutato's tests-project to the root.
     /// </summary>
-    public static Mapping Map(JsonElement options, string projectDir)
+    public static Mapping Map(JsonElement options, string? projectDir, string configDir = "")
     {
         var cfg = new MutationConfig();
         var imported = new List<string>();
@@ -176,6 +181,14 @@ public static class StrykerImport
                         {
                             dropped.Add(new(key, "not a whole number"));
                         }
+                    }
+                    // Stryker's thresholds compare against its score, which counts NoCoverage as survived;
+                    // mutato's default basis leaves NoCoverage out, so the same break would gate a higher number
+                    // (#575: Stateless 89.6% covered against 67.4% overall).
+                    if (cfg.Thresholds is { } th && (th.High is not null || th.Break is not null))
+                    {
+                        th.Basis = "all";
+                        imported.Add("thresholds.basis all (Stryker's score counts uncovered mutants as survived)");
                     }
                     break;
 
@@ -234,14 +247,22 @@ public static class StrykerImport
                     imported.Add($"tf {cfg.Tf} (from target-framework)");
                     break;
 
-                // Not imported as values: init checks its discovered pair against them.
+                // Not imported as a value: init checks its discovered pair against it.
                 case "project" when v.ValueKind == JsonValueKind.String:
                     projectName = v.GetString();
                     break;
 
+                // Imported whole (ADR 0002): a run takes several test projects, in the order given.
                 case "test-projects" when v.ValueKind == JsonValueKind.Array:
                     testProjects.AddRange(
                         v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!));
+                    if (testProjects.Count > 0)
+                    {
+                        cfg.TestsProject = [
+                            .. testProjects.Select(t => Rooted(configDir, t)).Distinct(StringComparer.Ordinal)
+                        ];
+                        imported.Add($"tests-project {string.Join(", ", cfg.TestsProject)} (from test-projects)");
+                    }
                     break;
 
                 default:
@@ -330,11 +351,28 @@ public static class StrykerImport
     // would quietly mutate LESS than Stryker did.
     internal static void MapMutate(
         IEnumerable<string> patterns,
-        string projectDir,
+        string? projectDir,
         MutationConfig cfg,
         List<string> imported,
         List<Dropped> dropped)
     {
+        if (projectDir is null)
+        {
+            // Several targets: the globs were written against one project's folder, and files would apply them to every
+            // target of the run, leaving the others with nothing to mutate. Anything but "everything" (mutato's default
+            // too) is left for the user to set.
+            var narrowing = patterns.Select(p => p.Replace('\\', '/').Trim())
+                .Where(p => !p.StartsWith('!') && p is not ("**/*" or "**/*.cs" or "**" or "./**/*" or "./**/*.cs"))
+                .ToList();
+            if (narrowing.Count > 0)
+            {
+                dropped.Add(new("mutate", "its globs are relative to one project's folder, and init set up several "
+                    + "targets, which files would scope alike — set files by hand"));
+                return;
+            }
+            projectDir = "";
+        }
+
         // The rooting prefix. The wrapper matches globs against absolute source paths, where a ".."
         // segment never appears, so a project outside the init root (init run from the tests dir:
         // ../../src/Foo) anchors on what is left after the parent hops — still the project's own
@@ -421,11 +459,68 @@ public static class StrykerImport
     /// <summary>Does <paramref name="pair"/> agree with the Stryker config's project / test-projects?
     /// Null when the config names neither. <paramref name="configDir"/> anchors test-projects.</summary>
     public static bool? Agrees(Mapping m, string configDir, ProjectDiscovery.Pair pair) =>
+        Agrees(m, configDir, [pair.Project], [pair.TestsProject]);
+
+    /// <summary>As the pair overload, for a run of several targets and suites: its project names one of
+    /// <paramref name="targets"/>, and one of its test-projects is among <paramref name="suites"/>.</summary>
+    public static bool? Agrees(
+        Mapping m,
+        string configDir,
+        IReadOnlyList<string> targets,
+        IReadOnlyList<string> suites) =>
         m.ProjectName is null && m.TestProjects.Count == 0
             ? null
-            : (m.ProjectName is null || NameMatches(m.ProjectName, pair.Project))
+            : (m.ProjectName is null || targets.Any(t => NameMatches(m.ProjectName, t)))
               && (m.TestProjects.Count == 0 || m.TestProjects.Any(
-                  t => SamePath(Path.Combine(configDir, t), pair.TestsProject)));
+                  t => suites.Any(s => SamePath(Path.Combine(configDir, t), s))));
+
+    /// <summary><paramref name="path"/>, relative to <paramref name="dir"/>, as a path relative to the root
+    /// <paramref name="dir"/> is relative to: forward slashes, <c>.</c> and <c>..</c> segments folded in. A rooted path
+    /// is kept as it is. A rooted <paramref name="dir"/> (the config on another drive or a UNC share, which a relative
+    /// path can't reach) keeps its root, so the result stays rooted there.</summary>
+    internal static string Rooted(string dir, string path)
+    {
+        var portable = path.Replace('\\', '/');
+        if (Path.IsPathRooted(portable) || (portable.Length > 1 && portable[1] == ':'))
+        {
+            return portable;
+        }
+
+        var from = dir.Replace('\\', '/');
+        var root = from.StartsWith("//", StringComparison.Ordinal) ? UncRoot(from)
+            : from.Length > 1 && from[1] == ':' ? from[..2] + "/"
+                : from.StartsWith('/') ? "/"
+                    : "";
+        var segments = new List<string>();
+        foreach (var segment in ((from.Length > root.Length ? from[root.Length..] : "") + "/" + portable).Split(
+            '/',
+            StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment == ".")
+            {
+                continue;
+            }
+            if (segment == ".." && segments.Count > 0 && segments[^1] != "..")
+            {
+                segments.RemoveAt(segments.Count - 1);
+                continue;
+            }
+            // Nothing is above a root.
+            if (segment == ".." && root.Length > 0)
+            {
+                continue;
+            }
+            segments.Add(segment);
+        }
+        return root + string.Join('/', segments);
+    }
+
+    // A UNC path's root is its server and share (//server/share/): nothing above the share is a directory.
+    static string UncRoot(string path)
+    {
+        var parts = path[2..].Split('/', 3);
+        return parts.Length >= 2 ? $"//{parts[0]}/{parts[1]}/" : $"//{parts[0]}/";
+    }
 
     static bool NameMatches(string name, string project) =>
         string.Equals(

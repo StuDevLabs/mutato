@@ -204,6 +204,61 @@ public class WorkerProtocolTests
     }
 
     [Test]
+    public async Task A_credited_skip_counts_as_ran()
+    {
+        // #606: Scriban's ScriptRewriterTests exercise the parser, then Assert.Ignore. They cover the mutant and can
+        // never pass. The worker reports only the skips of tests the baseline skipped too, each once.
+        await Assert.That(new RunResult(1, 1119, 0, false, Skipped: 84).UnderRan(1203)).IsFalse();
+        await Assert.That(new RunResult(1, 0, 0, false, Skipped: 1).UnderRan(1)).IsFalse(); // covered by a skip alone
+        // A worker that ran nothing (#585) has no skips to credit either.
+        await Assert.That(new RunResult(1, 0, 0, false).UnderRan(3)).IsTrue();
+        await Assert.That(new RunResult(1, 1119, 0, false, Skipped: 84).Ran).IsEqualTo(1203);
+    }
+
+    [Test]
+    public async Task Run_command_marks_the_tests_the_baseline_skipped()
+    {
+        var line = RunCommand.Format(3, 30_000, 500, 0, new[] { ("A", 100), ("B", 200) },
+            new HashSet<string> { "B", "not covering" });
+        await Assert.That(line).IsEqualTo($"RUN 3 30000 500 0\tA{Us}100\tB{Us}200{Us}s");
+
+        var cmd = RunCommand.Parse(line)!;
+        await Assert.That(cmd.Tests).IsEquivalentTo(new[] { ("A", 100), ("B", 200) });
+        await Assert.That(cmd.SkippedInBaseline).IsEquivalentTo(new[] { "B" });
+        await Assert.That(RunCommand.Parse($"RUN 3 30000 500 0\tA{Us}100")!.SkippedInBaseline).IsEmpty();
+    }
+
+    [Test]
+    public async Task Res_skip_count_rides_last_with_placeholders_before_it()
+    {
+        var full = WorkerProtocol.FormatRes(9, 3, 0, cancelled: false, runMs: 12.34, testMs: 5.5, messageHash: "abc",
+            skipped: 4);
+        await Assert.That(full).IsEqualTo("RES 9 3 0 0 0 12.3 5.5 abc 4");
+        await Assert.That(RunResult.Parse(full)!.Value.Skipped).IsEqualTo(4);
+
+        var noHash = WorkerProtocol.FormatRes(9, 3, 0, cancelled: false, runMs: 1, testMs: 2, skipped: 4);
+        await Assert.That(noHash).IsEqualTo("RES 9 3 0 0 0 1.0 2.0 - 4");
+        await Assert.That(RunResult.Parse(noHash)!.Value.MessageHash).IsNull();
+        await Assert.That(RunResult.Parse(noHash)!.Value.Skipped).IsEqualTo(4);
+
+        var untimed = WorkerProtocol.FormatRes(9, 3, 0, cancelled: false, skipped: 4);
+        await Assert.That(untimed).IsEqualTo("RES 9 3 0 0 0 - - - 4");
+        await Assert.That(RunResult.Parse(untimed)!.Value).IsEqualTo(new RunResult(9, 3, 0, false, Skipped: 4));
+
+        // No skips: the line is what it always was.
+        await Assert.That(WorkerProtocol.FormatRes(9, 3, 0, cancelled: false)).IsEqualTo("RES 9 3 0 0 0");
+        await Assert.That(RunResult.Parse("RES 9 3 0 0 0 1.0 2.0 abc")!.Value.Skipped).IsEqualTo(0);
+
+        // The passed tests ride last: the covering tests with a pass, each once, which is what Ran counts.
+        var counted = WorkerProtocol.FormatRes(9, 5, 0, cancelled: false, runMs: 1, testMs: 2, passedTests: 2);
+        await Assert.That(counted).IsEqualTo("RES 9 5 0 0 0 1.0 2.0 - - 2");
+        var parsed = RunResult.Parse(counted)!.Value;
+        await Assert.That((parsed.Passed, parsed.PassedTests, parsed.Skipped, parsed.Ran)).IsEqualTo((5, 2, 0, 2));
+        // A line without them (no worker run writes one) falls back to the passing results.
+        await Assert.That(RunResult.Parse("RES 9 5 0 0 0 1.0 2.0 - 1")!.Value.Ran).IsEqualTo(6);
+    }
+
+    [Test]
     public async Task Covered_and_rechecked_round_trip_and_stay_distinct()
     {
         var covered = CoverageResult.Parse(WorkerProtocol.FormatCovered(120, 400, 2));

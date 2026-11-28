@@ -26,11 +26,13 @@ public class SerialSuiteTests
         await Assert.That(await BaselineCount(mutate)).IsEqualTo(8);
     }
 
+    /// <summary>The passing results the baseline reports: "(N tests)", or "(N tests, R passing results)" when a host
+    /// runs a theory as one case with a result per row (#574), where R is the count.</summary>
     internal static async Task<int> BaselineCount(ProcResult mutate)
     {
-        var m = Regex.Match(mutate.StdOut, @"baseline green \((\d+) tests\)");
+        var m = Regex.Match(mutate.StdOut, @"baseline green \((\d+) tests(?:, (\d+) passing results)?\)");
         await Assert.That(m.Success).IsTrue().Because("no baseline-green count line in:\n" + mutate.StdOut);
-        return int.Parse(m.Groups[1].Value);
+        return int.Parse(m.Groups[2].Success ? m.Groups[2].Value : m.Groups[1].Value);
     }
 }
 

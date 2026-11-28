@@ -78,7 +78,7 @@ internal static class HostGate
                     Console.Error.WriteLine(
                         $"--host xunit: the in-process xUnit v3 hosts cover xunit.v3 {hostCore.Major}.x and {TestHostRegistry.XunitDriverMajor}.x and this suite "
                       + $"deploys xunit.v3 {deployed.ToString(3)} — across a major a host loads a second xunit.v3.core beside its own and "
-                      + "discovers none of the suite's tests (#363).");
+                      + "discovers none of the suite's tests.");
                     Console.Error.WriteLine(
                         "  Fix: drop --host (auto-selection routes this suite to the MTP host), or --host mtp explicitly; "
                       + "the suite needs xunit.v3.core.mtp-v2 (xunit.v3.mtp-v2.dll beside the tests) for that.");
@@ -86,15 +86,40 @@ internal static class HostGate
                 }
                 if (host is null)
                 {
-                    Console.WriteLine(
+                    SetupLog.Host(
                         $"  host: {effHost} — xunit.v3 {deployed.ToString(3)} beside the tests, and the in-process xUnit hosts cover "
-                      + $"{hostCore.Major}.x and {TestHostRegistry.XunitDriverMajor}.x (#363: across a major they discover nothing), so this suite runs on the {effHost} host");
+                      + $"{hostCore.Major}.x and {TestHostRegistry.XunitDriverMajor}.x (across a major they discover nothing), so this suite runs on the {effHost} host");
                 }
             }
             else if (host is null && effHost == "xunit" && TestHostRegistry.UsesXunitDriver(deployed))
             {
-                Console.WriteLine(
+                SetupLog.Host(
                     $"  host: xunit — xunit.v3 {deployed.ToString(3)} beside the tests, in process on the suite's own xUnit (--host mtp runs it through MTP instead)");
+            }
+        }
+
+        // #565: a suite assembly built into the internals of another version of one mutato deploys. Under the
+        // 3.x xUnit host mutato's copy wins the bind, so auto-selection moved the suite to the isolated MTP host
+        // when it could; say so, or say what will break when it could not.
+        if (hasXunitV3 && (effHost == "mtp" || effHost == "xunit")
+            && !TestHostRegistry.UsesXunitDriver(TestHostRegistry.DeployedXunitV3Core(testDir))
+            && TestHostRegistry.XunitV3HostCanServe(testDir)
+            && TestHostRegistry.ShadowedInternals(testDir) is { } split)
+        {
+            var clash = $"{split.Consumer} reaches into the internals of {split.Shadowed} {split.Wants}, and the in-process "
+                + $"xUnit host binds mutato's own {split.Shadowed} {split.Gets} in its place";
+            if (effHost == "mtp" && host is null)
+            {
+                SetupLog.Host(
+                    $"  host: mtp — {clash}, so this suite runs on the isolated MTP host, which binds the suite's own copy");
+            }
+            else if (effHost == "xunit")
+            {
+                Console.Error.WriteLine($"  ! {clash}: tests that touch it may fail with MissingMethodException.");
+                // With no MTP 2 adapter, neither dropping --host nor --host mtp gets the suite there.
+                Console.Error.WriteLine(!TestHostRegistry.MtpCanServeXunit(testDir)
+                    ? "    Fix: reference xunit.v3.mtp-v2 (MTP 2.x) in the test project, so mutato can run it on its isolated MTP host."
+                    : "    Fix: drop --host xunit (or pass --host mtp) to run the suite on the isolated MTP host, which binds its own copy.");
             }
         }
         if (info.RequiresVsTestAdapters)
@@ -105,7 +130,7 @@ internal static class HostGate
                 Console.Error.WriteLine("--host vstest: no VSTest adapter (*.TestAdapter.dll) found beside the tests");
                 return default;
             }
-            Console.WriteLine(
+            SetupLog.Host(
                 $"  host: vstest — in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
         }
 

@@ -6,7 +6,7 @@ namespace Engine.Tests;
 /// <summary>
 /// The cold phase's timeouts are derived from ONE measurement, and this fixture pins WHICH. Its suite
 /// takes ~1s of wall but ~12s of summed test time (12 one-second tests across 12 collections, run in
-/// parallel), so the two candidate sizings are far apart: a 20s deadline / 25s hard kill off the wall,
+/// parallel), so the two candidate sizings are far apart: a 10s deadline / 15s hard kill off the wall,
 /// versus 53s / 58s off the sum.
 /// <para>
 /// mutato used the sum. On a real target the factor is the parallelism of the suite — Polly measures
@@ -46,7 +46,7 @@ public class ColdBudgetTests
             + "whose tests land ~1s apart:\n" + r.Merged);
 
         // "  2 cold full-suite run(s), 11 at a time: ~2.6s each · stops at first failure · 5s stall
-        //  guard, 20s deadline, 25s hard kill" — the middle segment lists whichever early exits the
+        //  guard, 10s deadline, 15s hard kill" — the middle segment lists whichever early exits the
         //  host supports, so it is matched loosely; the numbers either side are the contract.
         var m = Regex.Match(r.Merged,
             @"cold full-suite run\(s\).*?~(?<est>[\d.]+)s each ·.*?(?<deadline>\d+)s deadline, (?<kill>\d+)s hard kill");
@@ -63,15 +63,25 @@ public class ColdBudgetTests
         await Assert.That(est).IsLessThan(6.0).Because(
             $"the per-run estimate ({est}s) looks like the SUM of this fixture's test times (~12s), not the "
             + "wall of one parallel run (~1s)");
-        await Assert.That(deadline).IsEqualTo(20).Because(
-            $"expected the 20s floor off a ~1s suite; {deadline}s is what sizing off the ~12s sum produces:\n" + r.Merged);
+        // The deadline is 4 × wall + 5 s, floored at 10 s (ColdBudgetTests in Cli.Tests pins the floor and
+        // cap branches). The estimate printed above is wall + 1.5 s to a tenth, so recover the wall from it
+        // rather than assume it stays under the ~1.25 s where the floor decides: on a loaded box it can
+        // land past that, and the deadline then grows with it. Both printed numbers are rounded, hence
+        // the range. Off the ~12s sum the deadline would be 53s.
+        static int DeadlineSeconds(double wallSec) => (int)(Math.Clamp(4 * wallSec + 5, 10, 110));
+
+        var wall = est - 1.5;
+        var (lo, hi) = (DeadlineSeconds(wall - 0.05), DeadlineSeconds(wall + 0.05));
+        await Assert.That(deadline >= lo && deadline <= hi).IsTrue().Because(
+            $"expected a {lo}–{hi}s deadline off the ~{wall:F1}s wall the estimate implies; {deadline}s is not "
+            + "sized off that wall (off the ~12s sum it would be 53s):\n" + r.Merged);
         // The hard kill trails the deadline instead of being a flat constant, so the worst case stays
         // proportional to the suite: 58s here would mean a hung cold mutant holds a 1-second suite
         // open for two minutes.
-        await Assert.That(hardKill).IsEqualTo(25).Because(r.Merged);
+        await Assert.That(hardKill).IsEqualTo(deadline + 5).Because(r.Merged);
 
         // …and the tail must keep talking while it waits. The surviving mutant's cold one-shot runs
-        // ~8s (8 sequential cold-only tests) against a 5s heartbeat, so a beat has to land AFTER the
+        // ~6s (6 sequential cold-only tests) against a 5s heartbeat, so a beat has to land AFTER the
         // warm lanes have drained — the window that used to go completely silent, which is what made
         // a working run look hung. `running: 1` is the other cold mutant having already exited at its
         // first failing test, which is the behaviour that made this fixture need a survivor at all.
@@ -85,6 +95,6 @@ public class ColdBudgetTests
         // tell you what it is running.
         await Assert.That(beat.Groups["where"].Value).Contains(".cs:");
         // Clocked against the wall it will actually be killed at, so the wait has a visible end.
-        await Assert.That(beat.Groups["budget"].Value).IsEqualTo("25");
+        await Assert.That(beat.Groups["budget"].Value).IsEqualTo(hardKill.ToString(CultureInfo.InvariantCulture));
     }
 }

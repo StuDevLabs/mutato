@@ -7,9 +7,19 @@ internal static class TrustNotes
 {
     public static List<string> For(IsolationAudit? audit, FirstTouchScan firstTouch,
         InstrumentationRecovery? recovery = null, WarmRecycles recycles = default,
-        BindRecurrence binds = default, ReuseSummary? reuse = null)
+        BindRecurrence binds = default, ReuseSummary? reuse = null, IReadOnlySet<int>? leftWarm = null,
+        string? linked = null)
     {
+        // The mutants the reports mark (#567): the scan's left-warm set, less any a cold run went on to decide.
+        var marked = (leftWarm ?? firstTouch.LeftWarm).Count;
         var notes = new List<string>();
+        // Not a verdict problem but a reading one (#572): the verdicts on those files are right about the target,
+        // and wrong about what the tests check. LinkedSources has the sentence; the console prints the same one.
+        if (linked is not null)
+        {
+            notes.Add(linked);
+        }
+
         // Not suspect, but not observed in this run either, and a reader should know which verdicts those are (#502).
         if (reuse is { } ru && ru.Total > 0)
         {
@@ -54,11 +64,11 @@ internal static class TrustNotes
                 + "mutants or not, and no verdict in this report is reproducible.");
         }
 
-        if (firstTouch.Rerouted < firstTouch.Found)
+        if (marked > 0)
         {
-            notes.Add($"{firstTouch.Found - firstTouch.Rerouted} mutant(s) that only execute on first touch "
+            notes.Add($"{marked} mutant(s) that only execute on first touch "
                 + "were left in warm lanes (rerouting them all exceeded the wall budget). Their verdicts depend "
-                + "on what else ran in the same worker first.");
+                + "on what else ran in the same worker first, and each one is marked \"first touch\".");
         }
 
         // #297 drift watch. Not "these verdicts are wrong" — a run that COMPLETED did so inside a
@@ -107,7 +117,7 @@ internal static class TrustNotes
                 + $"worst: {binds.WorstName}, at least {binds.WorstCount:N0} times in one worker. A failed bind is never "
                 + "cached as an answer, so every reflection touch re-fails and the runtime pins a fresh exception "
                 + "per attempt; that is the shape that made reruns get slower and slower until the host started "
-                + "fabricating timeout kills (#298). Usually a VERSION SKEW — the name above is the version that "
+                + "fabricating timeout kills. Usually a VERSION SKEW — the name above is the version that "
                 + "was asked for. "
                 + (recycled > 0
                     ? $"{recycled} worker(s) were also recycled for drifting, so this run was already slow enough to notice."

@@ -106,8 +106,53 @@ module internal MutantContext =
                     set.Add test |> ignore
                     coverage.[mutantId] <- set)
 
+    // This assembly's id base (ADR 0002), the C# copy's IdBaseOf: the woven ids are local to the assembly, and the
+    // run keeps its targets' ranges apart by base, since every copy shares one active id. 0 with no map, as outside a
+    // run; a map without this assembly throws, so a target an earlier run instrumented fails its tests rather than
+    // scoring under another target's ids.
+    let private idBase: int =
+        let map = Environment.GetEnvironmentVariable "MUTATO_ID_BASES"
+        let assembly = Reflection.Assembly.GetExecutingAssembly().GetName().Name
+
+        if String.IsNullOrEmpty map then
+            0
+        else
+            let found =
+                map.Split '|'
+                |> Array.tryPick (fun entry ->
+                    let colon = entry.LastIndexOf ':'
+
+                    if
+                        colon > 0
+                        && String.Equals(entry.Substring(0, colon), assembly, StringComparison.OrdinalIgnoreCase)
+                    then
+                        match
+                            Int32.TryParse(
+                                entry.Substring(colon + 1),
+                                Globalization.NumberStyles.None,
+                                Globalization.CultureInfo.InvariantCulture
+                            )
+                        with
+                        | true, b -> Some b
+                        | _ -> None
+                    else
+                        None)
+
+            match found with
+            | Some b -> b
+            | None ->
+                raise (
+                    InvalidOperationException(
+                        "mutato: "
+                        + assembly
+                        + " carries mutants this run didn't instrument (MUTATO_ID_BASES has no base for it). "
+                        + "An earlier run instrumented it; rebuild it, or delete its obj/mutato."
+                    )
+                )
+
     /// The schemata's single call: records coverage and returns the active id the
-    /// if-chain selects on — `(if Sel id = id then mutated else original)`.
+    /// if-chain selects on — `(if Sel id = id then mutated else original)`. The woven id is local to this assembly;
+    /// what is recorded and compared is the run's global one, base plus it.
     let Sel (mutantId: int) : int =
-        Hit mutantId
-        activeId.[0]
+        Hit(mutantId + idBase)
+        activeId.[0] - idBase

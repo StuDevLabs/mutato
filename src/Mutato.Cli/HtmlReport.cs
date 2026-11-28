@@ -22,22 +22,29 @@ public static class HtmlReport
         RunOutcome outcome,
         string title,
         IReadOnlyDictionary<int, string[]>? coveredBy = null,
-        IReadOnlyList<string>? trustNotes = null)
+        IReadOnlyList<string>? trustNotes = null,
+        ScoreBasis basis = ScoreBasis.Covered,
+        Func<Mutant, string>? targetOf = null,
+        ReportTests? tests = null)
     {
+        tests ??= ReportTests.None;
         // CompileError mutants are engine artifacts (backstop-reverted), not test
         // gaps — same exclusion as the console report and the old HTML.
+        // A run with several targets (ADR 0002) lists each target's files under it: a source file compiled into two
+        // (a linked file) appears under each, with that target's own mutants.
         var reportable = outcome.Catalog
             .Where(m => m.Source is not null && outcome.StatusOf(m) != MutantStatus.CompileError)
-            .GroupBy(m => m.Source!.File)
-            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .GroupBy(m => (Target: targetOf?.Invoke(m), m.Source!.File))
+            .OrderBy(g => g.Key.Target, StringComparer.Ordinal)
+            .ThenBy(g => g.Key.File, StringComparer.Ordinal)
             .ToList();
 
         var sources = new Dictionary<string, string>();
-        foreach (var g in reportable)
+        foreach (var file in reportable.Select(g => g.Key.File).Distinct())
         {
-            if (File.Exists(g.Key))
+            if (File.Exists(file))
             {
-                sources[g.Key] = File.ReadAllText(g.Key).Replace("\r\n", "\n");
+                sources[file] = File.ReadAllText(file).Replace("\r\n", "\n");
             }
         }
 
@@ -52,6 +59,18 @@ public static class HtmlReport
             w.WriteString("title", title);
             w.WriteString("generated", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
             w.WriteString("tool", ToolVersion());
+            // Which score leads the header (#575): the one the verdict and the break gate read. The header scores
+            // come from the run's own counts, not from the mutants below: a mutant with no source location is
+            // scored but not listed, and the header must show the number the gate reads (CodeRabbit).
+            if (basis == ScoreBasis.All)
+            {
+                w.WriteString("basis", "all");
+            }
+            w.WriteStartObject("totals");
+            w.WriteNumber("killed", outcome.Killed);
+            w.WriteNumber("survived", outcome.Survived);
+            w.WriteNumber("noCoverage", outcome.NoCoverage);
+            w.WriteEndObject();
             // Trust notes (#170): whatever the run learned about whether these verdicts can be
             // believed — an isolation-audit divergence, a suite that is not idempotent in-process.
             // They have to live HERE and not only on stdout: this report is where mutants are
@@ -65,15 +84,24 @@ public static class HtmlReport
                 }
                 w.WriteEndArray();
             }
+            // Each test the mutants name, once (#646): a mutant refers to its tests by their index here, so a name used by
+            // a thousand mutants costs its bytes once.
+            var names = new TestNameTable(tests);
             w.WriteStartArray("files");
             foreach (var g in reportable)
             {
-                if (!sources.TryGetValue(g.Key, out var text))
+                if (!sources.TryGetValue(g.Key.File, out var text))
                 {
                     continue;
                 }
 
-                WriteFile(w, Rel(g.Key, root), text, [.. g], outcome, coveredBy);
+                WriteFile(w, Rel(g.Key.File, root), text, [.. g], outcome, coveredBy, names, g.Key.Target);
+            }
+            w.WriteEndArray();
+            w.WriteStartArray("testNames");
+            foreach (var n in names.Names)
+            {
+                w.WriteStringValue(n);
             }
             w.WriteEndArray();
             w.WriteEndObject();
@@ -103,7 +131,8 @@ public static class HtmlReport
 
     private static void WriteFile(
         Utf8JsonWriter w, string relPath, string text, List<Mutant> fileMutants,
-        RunOutcome outcome, IReadOnlyDictionary<int, string[]>? coveredBy)
+        RunOutcome outcome, IReadOnlyDictionary<int, string[]>? coveredBy, TestNameTable names,
+        string? target = null)
     {
         var lineStarts = LineStarts(text);
         var hl = Classify(text);
@@ -117,6 +146,10 @@ public static class HtmlReport
 
         w.WriteStartObject();
         w.WriteString("path", relPath);
+        if (target is not null)
+        {
+            w.WriteString("target", target);
+        }
         w.WriteStartArray("lines");
         foreach (var line in RenderLines(text, hl, spans))
         {
@@ -138,16 +171,29 @@ public static class HtmlReport
             {
                 w.WriteBoolean("data", true);
             }
-            // Covering-test names only for survivors — that's the actionable case
-            // ("these tests execute the line but don't pin it") and keeps the
-            // payload flat on multi-thousand-mutant runs.
+            // Left in a warm lane though it only runs on first touch (#567): the app badges it.
+            if (outcome.FirstTouchLeftWarm.Contains(m.Id))
+            {
+                w.WriteBoolean("firstTouch", true);
+            }
+            if (m.Idiom is { } idiom)
+            {
+                w.WriteString("idiom", idiom);
+            }
+            // The test that killed it, and covering tests only for survivors — that's the actionable case ("these tests
+            // execute the line but don't pin it") and keeps the payload flat on multi-thousand-mutant runs. Both as
+            // indexes into the payload's testNames.
+            if (outcome.Of(m).KilledBy is { } killer)
+            {
+                w.WriteNumber("killedBy", names.IndexOf(killer));
+            }
             if (outcome.StatusOf(m) == MutantStatus.Survived && coveredBy is not null
                 && coveredBy.TryGetValue(m.Id, out var cov) && cov.Length > 0)
             {
                 w.WriteStartArray("coveredBy");
                 foreach (var t in cov.Take(20))
                 {
-                    w.WriteStringValue(PrettyTestName(t));
+                    w.WriteNumberValue(names.IndexOf(t));
                 }
                 w.WriteEndArray();
             }
@@ -459,9 +505,27 @@ public static class HtmlReport
     /// drop control separators and all-numeric dotted segments — C# member names
     /// can't be purely numeric, so real name parts always survive.
     /// </summary>
-    private static string PrettyTestName(string uid) =>
-        string.Join(".", uid.Replace('\u001f', '.').Split('.')
-            .Where(seg => seg.Length > 0 && !seg.All(char.IsDigit)));
+    /// <summary>The payload's test names, each once, in the order the mutants first name them.</summary>
+    private sealed class TestNameTable(ReportTests tests)
+    {
+        private readonly Dictionary<string, int> indexOf = new(StringComparer.Ordinal);
+
+        public List<string> Names
+        {
+            get;
+        } = [];
+
+        public int IndexOf(string id)
+        {
+            var name = tests.NameOf(id);
+            if (!indexOf.TryGetValue(name, out var i))
+            {
+                indexOf[name] = i = Names.Count;
+                Names.Add(name);
+            }
+            return i;
+        }
+    }
 
     private static string CommonRoot(IEnumerable<string> paths)
     {

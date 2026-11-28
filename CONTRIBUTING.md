@@ -30,8 +30,9 @@ dotnet run --project src/Mutato.Cli -c Debug -- \
 
 ## Tests
 
-Two suites, layered by what they exercise. Both are TUnit, and both run in CI on macOS + Linux
-([`engine-tests.yml`](.github/workflows/engine-tests.yml)).
+Two suites, layered by what they exercise. Both are TUnit, and both run in CI
+([`engine-tests.yml`](.github/workflows/engine-tests.yml)): on Linux for every PR and push to
+`main`, and on macOS nightly when `main` has changed (or on demand via `workflow_dispatch`).
 
 `dotnet test --project tests/<Suite>` works too (`global.json` selects the Microsoft.Testing.Platform runner).
 
@@ -125,7 +126,7 @@ For pull requests:
 
 - Keep the change focused, and add the regression to the **cheapest** suite that can hold it —
   a `Rewriter.Tests` snippet before an `Engine.Tests` fixture.
-- Run both suites locally before pushing; CI runs them on macOS and Linux.
+- Run both suites locally before pushing; CI runs them on Linux per PR and on macOS nightly.
 - Match the surrounding style (the repo's `.editorconfig` is authoritative) and keep comments
   explaining *why*, which is the convention throughout this codebase.
 - C# layout is [Curb](https://github.com/nullean/curb)'s job, pinned in `dotnet-tools.json`: run

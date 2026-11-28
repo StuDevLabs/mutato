@@ -45,6 +45,7 @@ export default defineConfig({
             { label: 'How it works', slug: 'docs/how-it-works' },
             { label: 'Configuration', slug: 'docs/configuration' },
             { label: 'Cooperative hooks', slug: 'docs/hooks' },
+            { label: 'Agents and background runs', slug: 'docs/agents' },
           ],
         },
       ],

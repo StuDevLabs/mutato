@@ -28,8 +28,47 @@ resolve against the folder holding `.mutato/`.
 `filter` is a type or namespace prefix to mutate and `timeout` is the per-mutant
 timeout in seconds. `thresholds` colour the score in the run summary, and
 `break` also gates the exit code (see [Exit codes](#exit-codes) below;
-`--threshold-break <n>` overrides it). Unknown keys print a warning rather than
+`--threshold-break <n>` overrides it). `thresholds.basis` picks the score they
+compare against: `"covered"` (the default) leaves out mutants no test reaches,
+and `"all"` counts them as survived, as Stryker's score does. The summary prints
+both scores either way, and when more than 10% of mutants have no covering test
+it names the files they are in. Unknown keys print a warning rather than
 failing the run.
+
+### Several projects and test projects
+
+`project` and `tests-project` each take a string or an array, and `--project`
+and `--tests-project` can be given more than once (a flag replaces the config's
+list). A test project tests every project under mutation that it references,
+directly or through another project; nothing pairs them by hand. Every project
+under mutation must be referenced by at least one test project, and every test
+project must reference at least one of them, or the run stops before building.
+Each test project is built once, and a project two of them reference compiles
+once.
+
+Each test project's suite runs once unmutated first, and all of them must pass
+before any mutant runs. Then each test project runs the mutants of the projects
+it references, in the order given, skipping any that an earlier one killed. A
+mutant counts as killed if any test project killed it, and as survived only if
+it survived every test project that covers it. The run has one score over every
+project's mutants, and `thresholds.break` gates it. The summary prints a line
+for each project and each test project under it, and the reports prefix each
+covering or killing test with its test project's name.
+
+```json
+"project": ["src/Lib/Lib.csproj", "src/Lib.Extras/Lib.Extras.csproj"],
+"tests-project": ["test/Lib.Tests/Lib.Tests.csproj", "test/Lib.Integration.Tests/Lib.Integration.Tests.csproj"]
+```
+
+Given projects but no test projects, the run takes every test project that
+references one of them and is named for one of them (`Lib.Tests` for `Lib`) or
+references one directly; one named for a project the others depend on goes
+first. It looks for them in the git checkout of the first project listed (the
+working directory, outside git), and nowhere else: list `tests-project`
+yourself when a test project lives outside it. Two test projects that load a
+project built for different target frameworks are refused, since each loads the
+framework its own reference picks and `--tf` can't change that: make their
+references agree, or run them apart.
 
 ### Leaving code out
 
@@ -83,7 +122,7 @@ What maps, and what doesn't:
 
 | Stryker key | In mutato |
 | --- | --- |
-| `thresholds.high`, `thresholds.break` | `thresholds.high`, `thresholds.break`. |
+| `thresholds.high`, `thresholds.break` | `thresholds.high`, `thresholds.break`, plus `thresholds.basis: "all"`: Stryker's score counts uncovered mutants as survived, and mutato's default basis leaves them out. |
 | `thresholds.low` | Not imported: mutato's thresholds have only `high` and `break`. |
 | `since` (enabled — an object without `enabled: false`) | `since` = `since.target` (Stryker's default: `master`). Note mutato diffs the working tree against `merge-base(<target>, HEAD)` and scopes to changed **lines**; Stryker diffs against the target's tree and mutates changed files. |
 | `since.ignore-changes-in` | Not imported (no equivalent). |
@@ -91,7 +130,8 @@ What maps, and what doesn't:
 | `configuration` | `configuration`. |
 | `target-framework` | `tf`. |
 | `mutate` | `files`, where the glob means the same files: a leading `**/` is kept as-is, a project-relative path is rooted at the project's folder, match-everything (`**/*`) needs no key. `!` exclusions, `{start..end}` spans and a `**` mid-path are listed as not imported — and if any include can't be mapped, none are, since a partial list would mutate less than Stryker did. |
-| `project`, `test-projects` | Checked against the discovered pair (and used to settle an ambiguous one); discovery or your flags win a disagreement, and init says so. |
+| `test-projects` | `tests-project`, the whole list in its order, each path rebased from the Stryker config's folder. A `--tests-project` given to init wins. |
+| `project` | Checked against the discovered pair (and used to settle an ambiguous one, as `test-projects` is); discovery or your flags win a disagreement, and init says so. |
 | `solution` | Not imported: mutato builds the target/test pair. |
 | `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of measured test time isn't mutato's per-mutant ceiling (`timeout`). |
 | `ignore-methods` | `ignore-methods`, as-is: the glob syntax is the same. |
@@ -119,7 +159,7 @@ what to do about it:
 | Flag | Purpose |
 | --- | --- |
 | `--project <csproj>` | The project to mutate (code under test). |
-| `--tests-project <csproj>` | The test project to build and run. |
+| `--tests-project <csproj>` | The test project to build and run. Repeat it to run several against one project, in that order. |
 | `--tests <dll>` | Use a prebuilt test assembly and skip the build. |
 | `--filter <prefix>` | Restrict mutation to a type or namespace prefix. |
 | `--test-class <classes>` | Run only these test classes. See [Choosing the tests](#choosing-the-tests). |
@@ -131,9 +171,11 @@ what to do about it:
 | `--html <path>` | Write an HTML report. |
 | `--config <file>` | Read a specific config file. |
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
+| `--threshold-basis covered\|all` | The score the verdict and the break read (overrides `thresholds.basis`). `covered` (default) leaves out mutants no test reaches; `all` counts them as survived, as Stryker's score does. The summary prints both scores either way. |
 | `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by the clone's worktrees). |
 | `--no-history` | Neither read nor write the run history. |
 | `--no-reuse` | Re-run every mutant instead of reusing its verdict from the run history. |
+| `--no-precompile` | Don't [precompile](#precompiling-the-suite) the suite before the run. |
 
 Start with a narrow `--filter` on a single type; widen it once the baseline is
 green and the score looks sane.
@@ -202,7 +244,9 @@ If last run's killer no longer fails, the mutant is decided exactly as it would
 be without a history.
 
 **Steady verdicts are reused.** A mutant isn't run again when nothing that
-decided it has changed: its own source lines, the tests that cover it, how it
+decided it has changed: its own source lines, the rest of the method, property
+or field it sits in (an edit to a comment or to spacing doesn't count; in F#
+indentation and line breaks do), the tests that cover it, how it
 was run (warm or cold), mutato's version, the test host, the test project, the
 target framework the tests ran against, the configuration, the
 [test selection](#choosing-the-tests), and for a hang the
@@ -217,9 +261,9 @@ checked against all the test code. A mutant that runs outside any test, or in
 a static initializer, also needs the whole suite's test names and code
 unchanged, since any test can reach it.
 
-What isn't checked: a change elsewhere in the project under mutation that
-alters what a test sees, files a test reads (snapshots, data files), and
-package versions. Pass `--no-reuse` after changing those. Three kinds of
+What isn't checked: a change to code outside the mutant's own method,
+property or field (another method, or a field it reads) that alters what a
+test sees, files a test reads (snapshots, data files), and package versions. Pass `--no-reuse` after changing those. Three kinds of
 verdict qualify:
 
 - **Survivors**, the expensive part of a run, since a survivor runs every
@@ -230,7 +274,9 @@ verdict qualify:
   evidence than a survivor does.
 - **Hangs**, which each cost a timeout and a fresh worker. A hang is inferred
   from a time budget, and a busy machine can fake one, so it needs three runs
-  in a row.
+  in a row. Two are enough when each ran at least five times as long as its
+  tests take unmutated (a busy machine slows a run by two or three times, not
+  five), or crashed the test process on its own, as a stack overflow does.
 
 A kill that mutato normally reads twice (one hit outside a test, or off its
 test's flow) is read once when last run saw the same test kill it.
@@ -238,6 +284,13 @@ The other way round, a kill of a mutant that survived last run is read a
 second time in a fresh worker. A test can fail on what an earlier mutant left
 behind in the same worker, and such a kill doesn't repeat there, so it isn't
 recorded as a flip.
+And a survivor of a mutant last run saw killed, under the same code and tests,
+is read again in a fresh worker before it's reported: a cache an earlier mutant
+filled in the warm worker can hide what the mutant changes. A kill there counts
+only if its failing test passes with no mutant active, in that worker or alone
+in a new one; a test that fails alone either way (it needs another test's
+set-up) leaves the mutant to a cold full-suite run, and its
+verdict is kept as a cold one.
 
 A mutant whose verdict has ever flipped between survived and killed under the
 same covering tests is never reused: it's run every time. A verdict that
@@ -272,6 +325,14 @@ run still has a chance to show up, and once it does, that build never skips
 the pass again. The run says when it took the answer, and so does the
 trust banner. `--recheck` always runs the pass, and `--no-reuse` takes nothing
 from the history.
+
+Which mutants a pass finds first-touch only can change between runs of a suite
+that runs its tests in parallel: whichever test fills a cache first decides
+what the second pass sees. So the history also marks each mutant a pass found,
+and a run's first-touch set is its own answer plus every mark that still holds.
+A mark holds until the mutant's own method, property or field changes, or any
+test's name or code does, or mutato's version, the test host or the test
+project, target framework, configuration or test selection.
 
 Replayed across 29 consecutive commits of two real projects, the survivor rule
 reused 92–94% of survivors and the kill rule over 36,000 kills, and every
@@ -346,6 +407,41 @@ on:
           MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
 ```
 
+## Precompiling the suite
+
+A run starts many test processes: the coverage pass, a worker per lane and a
+fresh one each time a mutant hangs or crashes it, and a cold run for each mutant
+that needs a fresh process. Each would JIT-compile the same framework, test and
+target code. So after the build, mutato compiles the assemblies in the tests'
+output folder to native code (ReadyToRun) with crossgen2, once for the whole
+run. The run prints how many it precompiled and how long that took.
+
+- **Only optimized assemblies.** Packages are compiled, and so are your own
+  assemblies when you build Release (`-c Release`). A Debug build is left to the
+  JIT: the runtime never recompiles a Debug assembly's code, so precompiled
+  Debug code would run slower in hot loops than the JIT's, and left alone it
+  behaves exactly as it always has. The IL stays in each file, and the runtime
+  compiles any method whose native code it can't use.
+- **Images are cached** in mutato's cache, by content, so a run only compiles
+  assemblies it hasn't seen before or the build changed. An image no run has
+  used for 30 days is deleted. In CI, the cache directory from
+  [above](#in-ci) keeps them too.
+- **It pays off with many fresh processes.** Suites whose mutants hang, crash
+  or need cold runs often start many test processes and gain the most (10–30%
+  CPU in our measurements); a suite that runs in a few long-lived lanes gains
+  little. With everything cached, it costs a fraction of a second.
+- **crossgen2 comes from NuGet.** It isn't part of the SDK (the SDK downloads it
+  when a project publishes with `PublishReadyToRun`). mutato uses the one in your
+  NuGet packages folder, or downloads the version matching your .NET runtime
+  through your own NuGet sources the first time. If that fails (offline, a
+  source that doesn't carry it), the run goes on without precompiling, says why,
+  and tries again a day later.
+- **Only in mutato's own build output.** With `--tests` (a prebuilt test
+  assembly) or `--shared-output`, the folder is yours, and mutato leaves it
+  alone.
+
+Pass `--no-precompile`, or set `"precompile": false`, to turn it off.
+
 ## Exit codes
 
 Survivors are the normal output of mutation testing, not a failure: a completed
@@ -355,7 +451,7 @@ run exits 0 whatever its score unless you set a break threshold.
 | --- | --- |
 | `0` | The run completed (and the score cleared `thresholds.break`, if one is set). |
 | `1` | No trustworthy result: red or empty baseline, build or instrumentation failure, bad flag or config. |
-| `2` | The score is below `thresholds.break` / `--threshold-break`. A run with no covered mutants is never below break. |
+| `2` | The score is below `thresholds.break` / `--threshold-break`. On the default `covered` basis a run with no covered mutants is never below break; with `thresholds.basis: "all"` only an empty run is. |
 | `130` | Aborted with Ctrl-C; the partial results are still reported. |
 
 ## TUnit hosts

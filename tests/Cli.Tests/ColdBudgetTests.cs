@@ -13,14 +13,28 @@ namespace Cli.Tests;
 public class ColdBudgetTests
 {
     [Test]
-    public async Task Fast_suite_sits_on_the_generous_floor()
+    public async Task Fast_suite_sits_on_the_floor()
     {
-        // A ~1s suite: 4×1s + 5s slack = 9s, below the 20s floor — the guard must
+        // A ~1s suite: 4×1s + 5s slack = 9s, below the 10s floor — the guard must
         // never fire on ordinary variance, so the floor wins. These are the exact
-        // "20 s deadline / 25 s hard kill" numbers the #172 fixture pins end-to-end.
+        // "10 s deadline / 15 s hard kill" numbers the #172 fixture pins end-to-end.
         var b = ColdBudget.For(1_000);
-        await Assert.That(b.DeadlineMs).IsEqualTo(20_000);
-        await Assert.That(b.HardKillMs).IsEqualTo(25_000);
+        await Assert.That(b.DeadlineMs).IsEqualTo(10_000);
+        await Assert.That(b.HardKillMs).IsEqualTo(15_000);
+    }
+
+    [Test]
+    public async Task A_hung_cold_run_on_a_small_suite_waits_out_the_wall_based_budget_not_a_fixed_twenty_seconds()
+    {
+        // Stateless (#566): a 1.2 s coverage pass, and one cold mutant that hangs every async test. It
+        // waited out a 20 s floor, half the run. 4 × wall + 5 s is under 10 s, so the floor decides it.
+        var b = ColdBudget.For(1_189);
+        await Assert.That(b.DeadlineMs).IsEqualTo(10_000);
+        await Assert.That(b.HardKillMs).IsEqualTo(15_000);
+
+        // Past the floor the wall decides: a 3.7 s suite (Kevlar's TUnit runs, whose slowest green cold run
+        // took 11 s) keeps the ~20 s it always had.
+        await Assert.That(ColdBudget.For(3_740).DeadlineMs).IsEqualTo(19_960);
     }
 
     [Test]
@@ -36,11 +50,27 @@ public class ColdBudgetTests
     [Test]
     public async Task Slow_suite_hits_the_cap_not_a_runaway_multiple()
     {
-        // 60s wall: 4×60s + 5s = 245s uncapped — past the cap, waiting longer is worse
-        // than scoring a timeout. The hard kill trails the CAPPED deadline.
-        var b = ColdBudget.For(60_000);
+        // 30s wall: 4×30s + 5s = 125s uncapped — past the 110s cap, waiting longer is worse than
+        // scoring a timeout. The hard kill trails the CAPPED deadline.
+        var b = ColdBudget.For(30_000);
         await Assert.That(b.DeadlineMs).IsEqualTo(110_000);
         await Assert.That(b.HardKillMs).IsEqualTo(115_000);
+    }
+
+    [Test]
+    public async Task A_suite_whose_clean_cold_run_nears_the_cap_gets_three_times_its_estimate()
+    {
+        // NodaTime (#566): a 163 s coverage pass. A fixed 110 s cap sat BELOW one clean cold run, so
+        // 38 of its first 40 cold mutants were hard-killed and scored timeouts whether they survived or
+        // not. The cap lifts to 3 × the 164.85 s estimate: the slowest green cold run in this box's
+        // traces on suites estimated at 20 s or more took 2.27 × its estimate.
+        var b = ColdBudget.For(163_350);
+        await Assert.That(b.EstimatedRunMs).IsEqualTo(164_850);
+        await Assert.That(b.DeadlineMs).IsEqualTo(494_550);
+        await Assert.That(b.HardKillMs).IsEqualTo(499_550);
+
+        // Still under 4 × wall + slack (658 s here): the lifted cap only bounds the big suites.
+        await Assert.That(ColdBudget.For(60_000).DeadlineMs).IsEqualTo(184_500);
     }
 
     [Test]
@@ -50,7 +80,7 @@ public class ColdBudgetTests
         // (past it the deadline fires first anyway).
         await Assert.That(ColdBudget.For(1_000).StallMs).IsEqualTo(5_000); // floor
         await Assert.That(ColdBudget.For(10_000).StallMs).IsEqualTo(20_000); // 2× wall
-        await Assert.That(ColdBudget.For(60_000).StallMs).IsEqualTo(110_000); // deadline cap
+        await Assert.That(ColdBudget.For(60_000).StallMs).IsEqualTo(120_000); // under a lifted cap
     }
 
     [Test]
@@ -60,7 +90,7 @@ public class ColdBudgetTests
         // quiet stretches would turn survivors into false kills.
         var b = ColdBudget.For(0);
         await Assert.That(b.StallMs).IsEqualTo(0);
-        await Assert.That(b.DeadlineMs).IsEqualTo(20_000); // floor still applies
+        await Assert.That(b.DeadlineMs).IsEqualTo(10_000); // floor still applies
 
         var negative = ColdBudget.For(-500); // defensive: clamped to 0, same contract
         await Assert.That(negative.StallMs).IsEqualTo(0);

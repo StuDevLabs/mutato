@@ -5,9 +5,12 @@ namespace Mutato.Cli;
 // config file (CLI always wins) and applies defaults.
 public sealed record MutateOptions(
     string? Config,
-    string? Project,
+    /// <summary>The targets (--project, repeatable; ADR 0002); null when none was given.</summary>
+    string[]? Project,
     string? Tests,
-    string? TestsProject,
+    /// <summary>The suites (--tests-project, repeatable; ADR 0002), in the order given; null when none was given.
+    /// </summary>
+    string[]? TestsProject,
     string? Tf,
     string? Configuration,
     string? Target,
@@ -47,6 +50,8 @@ public sealed record MutateOptions(
     bool SharedOutput,
     int? ThresholdBreak,
     string? History = null,
+    string? ThresholdBasis = null,
     bool NoHistory = false,
     bool NoReuse = false,
-    bool NoAwaitGuard = false);
+    bool NoAwaitGuard = false,
+    bool NoPrecompile = false);

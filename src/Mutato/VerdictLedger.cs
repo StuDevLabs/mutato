@@ -6,12 +6,17 @@ namespace Mutato;
 /// when the verdict was inferred from a budget rather than observed from a test — the reason.
 /// <see cref="KilledBy"/> is the test whose failure scored a kill and <see cref="Reason"/> says, in
 /// a line, which path decided the verdict and on what evidence (#467) — the report's provenance,
-/// never an input to the score.
+/// never an input to the score. <see cref="Overrun"/>, on a hang, is how many whole times its tests' unmutated
+/// time the deciding run ran (0 when unknown), so the run history can tell one far past that time from one a busy
+/// machine could have caused (#612).
 /// The default value reads as an unscored <see cref="MutantStatus.Pending"/>, which is exactly
 /// what an unrecorded mutant is.</summary>
 public readonly record struct Verdict(MutantStatus Status, long Millis, string? InferredReason,
-    string? KilledBy = null, string? Reason = null)
+    string? KilledBy = null, string? Reason = null, int Overrun = 0, bool DeadlineEnded = false)
 {
+    // DeadlineEnded: a warm kill whose failure came from a deadline guard stopping a wait (a guard kill, or a failure
+    // naming MutationTimeoutException), not from an assertion. Read only by the reports that say how far a verdict can
+    // be trusted (#641): unlike InferredReason it moves nothing in the run history or the isolation audit.
     /// <summary>Scored on the conservative "an untrusted run is not a survivor" principle (a hang
     /// past its budget, a cooperative timeout, an under-ran covering set) rather than on a watched
     /// test result. Timing-dependent by construction — the isolation audit must not read a flip in
@@ -35,8 +40,8 @@ public sealed class VerdictLedger
     private readonly ConcurrentDictionary<int, Verdict> verdicts = new();
 
     public void Record(int mutantId, MutantStatus status, long millis = 0, string? inferredReason = null,
-        string? killedBy = null, string? reason = null) =>
-        verdicts[mutantId] = new Verdict(status, millis, inferredReason, killedBy, reason);
+        string? killedBy = null, string? reason = null, int overrun = 0, bool deadlineEnded = false) =>
+        verdicts[mutantId] = new Verdict(status, millis, inferredReason, killedBy, reason, overrun, deadlineEnded);
 
     /// <summary>The verdict so far; an unrecorded mutant is Pending.</summary>
     public Verdict this[int mutantId] => verdicts.GetValueOrDefault(mutantId);
@@ -108,6 +113,36 @@ public sealed record RunOutcome(
         return new RunOutcome(catalog, verdicts, scored, killed, survived, nocov, pending,
             denom == 0 ? 0 : 100.0 * killed / denom, dataKilled, dataDenom);
     }
+
+    /// <summary>The <c>statusReason</c> lead for a mutant in <see cref="FirstTouchLeftWarm"/>.</summary>
+    public const string FirstTouchLeftWarmReason =
+        "first touch only, left in a warm lane past the reroute budget: this verdict depends on what ran before it in "
+        + "the same worker, so it may not reproduce";
+
+    /// <summary>Mutants that only execute on first touch but were left in a warm lane, past the reroute budget (#567):
+    /// a later one finds the cache already filled and goes inert, the first one can freeze a mutated cache that kills
+    /// whatever follows. Their verdicts stand in the score; every report marks them so a reader knows which to
+    /// distrust.</summary>
+    public IReadOnlySet<int> FirstTouchLeftWarm
+    {
+        get; init;
+    } = new HashSet<int>();
+
+    /// <summary>The score with NoCoverage counted as survived, the one Stryker headlines (#575). 0 when nothing
+    /// was scored.</summary>
+    public double ScoreAll => Killed + Survived + NoCoverage == 0
+        ? 0
+        : 100.0 * Killed / (Killed + Survived + NoCoverage);
+
+    /// <summary>The files holding the most NoCoverage mutants, most first: where a test would reach the most
+    /// untested mutants (#575). Keyed by source path, or by declaring type for a mutant without one.</summary>
+    public IReadOnlyList<(string File, int Count)> UntestedByFile() =>
+        [.. Catalog
+                .Where(m => !m.IsData && StatusOf(m) == MutantStatus.NoCoverage)
+                .GroupBy(m => m.Source?.File ?? m.DeclaringType)
+                .Select(g => (g.Key, g.Count()))
+                .OrderByDescending(x => x.Item2)
+                .ThenBy(x => x.Key, StringComparer.Ordinal)];
 
     public Verdict Of(Mutant m) => Verdicts.GetValueOrDefault(m.Id);
     public MutantStatus StatusOf(Mutant m) => Of(m).Status;

@@ -41,3 +41,33 @@ public static class Untouched
 
     private static int MakeSeed() => 2 + 3;
 }
+
+// Pidgin's Parser.ReturnUnit shape (#569): a lazy static. The null check runs on every call, but
+// only the first decides anything. Label is declared first, so its unasserted mutant takes the
+// lower id and runs first in the one lane: it fills _unit unmutated, and a check or body mutant
+// left warm after it would find the field set and falsely survive.
+public static class Units
+{
+    public static string LastLabel { get; private set; } = "";
+
+    public static string Label()
+    {
+        LastLabel = "unit";
+        return Unit;
+    }
+
+    private static string? _unit;
+
+    private static string Unit
+    {
+        get
+        {
+            if (_unit == null)
+            {
+                _unit = "()";
+            }
+
+            return _unit;
+        }
+    }
+}

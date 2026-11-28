@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Mutato;
 
 namespace Mutato.Cli;
@@ -147,6 +148,133 @@ public sealed class BuildTooling
         ];
     }
 
+    // #571: a build step that hardcodes bin/$(Configuration) instead of $(OutDir) can't follow the
+    // redirect. Markdig runs `dotnet ../SpecFileGen/bin/$(Configuration)/$(TargetFramework)/
+    // SpecFileGen.dll` before compiling its tests, so on a fresh clone the build fails on a file
+    // that only mutato's tree holds, and a plain `dotnet build` first makes it pass. Say so when
+    // the errors name a missing bin/<config>/ path whose bin/mutato-<config>/ counterpart exists:
+    // that shape is the redirect's doing, not the target's. Building the tool project normally is
+    // safe (no wrapper, so no mutants), but mutato leaves the user's own output to the user.
+    // The command it suggests is a plain build of <paramref name="builtProject"/>, the project whose
+    // build failed, rather than of each project the errors name (#614): MSBuild stops at the first
+    // missing file, so Parlot asked for src/Parlot, then on the rerun for src/Samples. One plain
+    // build of the project mutato built writes the output of every project it references; an owner
+    // outside that graph is still named on its own.
+    internal static string? OutputRedirectHint(string buildErrors, string configuration, string relativeTo,
+        string? builtProject = null, bool? ignoreCase = null)
+    {
+        // A path may hold spaces ("My Repo/…", "Code Gen.dll") and share a quoted command with
+        // other paths, so no pattern can say where it starts or ends. Try each path start before a
+        // bin/<config>/ segment and each word end after it; the filesystem picks the one meant. A
+        // path that opens a quote ends only at the closing quote. A relative path (a Copy task names
+        // its source item as written) resolves against the project MSBuild names in the line's
+        // trailing brackets, else against the file the diagnostic came from; it may itself open at
+        // bin/ ("bin/Debug/…" in a project's own copy step).
+        // Windows and macOS file systems ignore case by default, so BIN\Debug there is bin\Debug.
+        var segment = new Regex($@"(?<=^|[\\/\s""'=(\[-])bin[\\/]{Regex.Escape(configuration)}[\\/]",
+            ignoreCase ?? (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+                ? RegexOptions.IgnoreCase
+                : RegexOptions.None);
+        var origin = new Regex(@"^\s*(?:\d+>)?(?<file>\S.*?)\(\d+(?:,\d+)*\)\s*:");
+        var project = new Regex(@"\[(?<file>[^\[\]]+?\.\w*proj)(?:::[^\]]*)?\]\s*$");
+        var missing = new List<(string Path, string Owner)>();
+        foreach (var line in buildErrors.Split('\n'))
+        {
+            string[] bases = [.. new[] { project.Match(line), origin.Match(line) }
+                    .Where(b => b.Success)
+                    .Select(b => Path.GetDirectoryName(Path.GetFullPath(b.Groups["file"].Value.Replace('\\', '/')))!)
+                    .Distinct()];
+            foreach (Match m in segment.Matches(line))
+            {
+                var hit = (from start in PathStarts(line, m.Index, relative: bases.Length > 0)
+                           let text = line[start..m.Index].Replace('\\', '/')
+                           from owner in Rooted(line, start) ? [text] : bases.Select(b => Path.Combine(b, text))
+                           from to in Ends(line, start, m.Index + m.Length)
+                           let full = Path.GetFullPath(owner)
+                           let rest = line[(m.Index + m.Length)..to].TrimEnd('.', ',', ';', ':', ')').Replace('\\', '/')
+                           select (Path: Path.Combine(full, "bin", configuration, rest), Owner: full,
+                               Ours: Path.Combine(full, IsolatedOutputPrefix + configuration, rest)))
+                    .FirstOrDefault(c => !Exists(c.Path) && Exists(c.Ours));
+                if (hit.Path is not null && missing.All(x => x.Path != hit.Path))
+                {
+                    missing.Add((hit.Path, hit.Owner));
+                }
+            }
+        }
+
+        if (missing.Count == 0)
+        {
+            return null;
+        }
+
+        var owners = missing.Select(x => x.Owner).Distinct()
+            .Select(owner => ProjectFiles(owner) is [var project] ? project : null);
+        // An owner the built project doesn't reference gets its own build: a plain build of the built
+        // project writes no output of a project outside its graph, hardcoded path or not.
+        var reach = builtProject is null
+            ? null
+            : ProjectDiscovery.ReferenceClosure([Path.GetFullPath(builtProject)], built: true);
+        var outside = reach is null ? [] : owners.Where(p => p is null || !reach.Contains(p)).ToList();
+        // Those come first: the built project's own build step is what reads their output.
+        var builds = (builtProject is null ? owners : outside.Append(builtProject))
+            .Select(project => project is not null
+                ? $"dotnet build {Arg(Path.GetRelativePath(relativeTo, project))} -c {Arg(configuration)}"
+                : $"dotnet build -c {Arg(configuration)}").Distinct();
+        return string.Join(Environment.NewLine,
+        [
+            $"  hint: the build looked for output under bin/{configuration}/ that isn't there:",
+            .. missing.Select(x => "    " + Path.GetRelativePath(relativeTo, x.Path)),
+            $"  mutato builds every project into {IsolatedOutputPrefix}{configuration}/ instead, so mutants never reach",
+            "  your real build output, and a build step that hardcodes bin/$(Configuration) can't follow it.",
+            builtProject is null
+                ? "  Build it normally once, then rerun mutato:"
+                : outside.Count > 0
+                    ? $"  Build these normally once, in order ({Path.GetFileName(builtProject)}, last, writes the bin/{configuration}/"
+                    + " output of every project it references), then rerun mutato:"
+                    : $"  Build {Path.GetFileName(builtProject)} normally once, which writes the bin/{configuration}/ output of"
+                    + " every project it references, then rerun mutato:",
+            .. builds.Select(b => "    " + b),
+        ]);
+
+        static bool Boundary(string line, int i) =>
+            i == 0 || char.IsWhiteSpace(line[i - 1]) || line[i - 1] is '"' or '\'' or '-' or '=' or '(' or '[';
+
+        static bool Rooted(string line, int i) =>
+            line[i] is '/' or '\\'
+            || (char.IsAsciiLetter(line[i]) && i + 2 < line.Length && line[i + 1] == ':' && line[i + 2] is '/' or '\\');
+
+        // Where a path can begin: at the start of a word, and rooted unless the line names the file
+        // a relative one would resolve against. A start whose text crosses a quote is no path.
+        static IEnumerable<int> PathStarts(string line, int before, bool relative) => Enumerable.Range(0, before + 1)
+            .Where(
+                i => Boundary(line, i) && (relative || Rooted(line, i)) && line.IndexOfAny(
+                        ['"', '\''],
+                        i,
+                        before - i) < 0);
+
+        static IEnumerable<int> Ends(string line, int start, int after)
+        {
+            if (start > 0 && line[start - 1] is '"' or '\'')
+            {
+                var close = line.IndexOf(line[start - 1], after);
+                return close >= 0 ? [close] : [];
+            }
+
+            return Enumerable.Range(after + 1, line.Length - after)
+                .Where(i => i == line.Length || char.IsWhiteSpace(line[i]) || line[i] is '"' or '\'');
+        }
+
+        static bool Exists(string p) => File.Exists(p) || Directory.Exists(p);
+
+        static string Arg(string s) => s.Any(char.IsWhiteSpace) ? $"\"{s}\"" : s;
+
+        static string[] ProjectFiles(string dir) => Directory.Exists(dir)
+            ? Directory.GetFiles(dir, "*.*proj")
+                .Where(f => Path.GetExtension(f) is ".csproj" or ".fsproj" or ".vbproj")
+                .ToArray()
+            : [];
+    }
+
     static void WriteIfChanged(string path, string content)
     {
         try
@@ -169,7 +297,9 @@ public sealed class BuildTooling
     // injected runtime source) so a dev-loop rebuild busts the cache without a version bump;
     // the stamp is stored verbatim, not hashed, so `cat obj/mutato/instrument.stamp` answers
     // "why did the cache bust".
-    internal InstrumentCache CreateCache(string proj, string projTf, InstrumentationRequest request)
+    /// <param name="compiled">The target's obj assembly, when known: a stamp older than it doesn't vouch for it.</param>
+    internal InstrumentCache CreateCache(string proj, string projTf, InstrumentationRequest request,
+        string? compiled = null)
     {
         if (isolation.Length == 0)
         {
@@ -178,7 +308,8 @@ public sealed class BuildTooling
 
         proj = PathCanon.Full(proj);
         var stamp = Stamp(EngineHash(), cscDll, proj, projTf, Configuration, request);
-        return new InstrumentCache(Path.Combine(Path.GetDirectoryName(proj)!, "obj", "mutato"), stamp, Configuration);
+        return new InstrumentCache(Path.Combine(Path.GetDirectoryName(proj)!, "obj", "mutato"), stamp, Configuration,
+            compiled);
     }
 
     internal static string Stamp(string engine, string csc, string proj, string projTf, string configuration,
@@ -229,7 +360,7 @@ public sealed class BuildTooling
         isolation.Length > 0
         && path.Replace('\\', '/').Contains("/" + IsolatedOutputPrefix, StringComparison.Ordinal);
 
-    static void Say(string s) => Console.WriteLine(s);
+    static void Say(string s) => SetupLog.Line(s);
 
     /// <summary>Which compiler wrapper instruments this target — the presentational name of
     /// <see cref="InstrumentationRequest.FrontEndFor"/>'s answer.</summary>
@@ -245,8 +376,18 @@ public sealed class BuildTooling
     // bust, so it can never outlive the build it describes). For the disabled cache the
     // catalog is a per-run temp with no reusing run to serve, so delete the sidecar after
     // reporting rather than leaking one per run.
-    public static void ReportSkippedGenerated(string catFile, bool persisted = true)
+    // Files from NuGet packages (#645) take the same route through their own sidecar.
+    public static void ReportSkippedSources(string catFile, bool persisted = true)
     {
+        if (PackageSources.Summary(PackageSources.Read(catFile)) is { } packages)
+        {
+            Say("  " + packages);
+        }
+        if (!persisted)
+        {
+            TryDelete(PackageSources.PathFor(catFile));
+        }
+
         var sidecar = catFile + ".generated";
         if (!File.Exists(sidecar))
         {
@@ -270,7 +411,7 @@ public sealed class BuildTooling
     /// reports the verdict instead of a per-file breakdown.
     /// <para><paramref name="persisted"/> false is the disabled (--shared-output) cache,
     /// whose catalog is a per-run temp with no reusing run to serve: the sidecar is deleted
-    /// once read, exactly like <see cref="ReportSkippedGenerated"/>'s. Both wrappers write a
+    /// once read, exactly like <see cref="ReportSkippedSources"/>'s. Both wrappers write a
     /// record on every run, clean ones included, so without this each such invocation would
     /// leave another <c>&lt;temp catalog&gt;.recovery</c> behind.</para></summary>
     public static InstrumentationRecovery? ReportRecovery(string catFile, bool persisted = true)
@@ -292,6 +433,40 @@ public sealed class BuildTooling
         }
 
         return recovery;
+    }
+
+    /// <summary>The compiles of the target the build just ran, read off the wrapper's ledger beside
+    /// <paramref name="catFile"/> and then deleted: it describes one build, and each wrapper only appends.</summary>
+    internal static IReadOnlyList<TargetCompile> TakeCompiles(string catFile)
+    {
+        var compiles = TargetCompiles.Read(catFile);
+        TargetCompiles.Reset(catFile);
+        return compiles;
+    }
+
+    /// <summary>The guard for #605: more than one compile of the target was instrumented in one build, and
+    /// each wrote the one catalog, so it describes whichever finished last, not necessarily the assembly the
+    /// tests load. Says so and returns true; the caller refuses the run rather than report verdicts against
+    /// mutants that may not be the ones that ran.</summary>
+    internal static bool SayCompeting(IReadOnlyList<TargetCompile> compiles, string targetFileName)
+    {
+        if (TargetCompiles.CompetingOutputs(compiles) is not { Count: > 0 } outputs)
+        {
+            return false;
+        }
+
+        // The run ends here: the setup it kept for the cards prints first, above the reason.
+        SetupLog.FlushUnclaimed();
+        Console.Error.WriteLine($"the build instrumented {outputs.Count} compiles of {targetFileName}, and they share one "
+            + "mutant catalog: it describes whichever finished last, which may not be the build the tests load:");
+        foreach (var c in compiles.Where(c => c.Instrumented))
+        {
+            Console.Error.WriteLine($"  {c.Output} ({(c.Framework.Length > 0 ? c.Framework : "framework unknown")})");
+        }
+
+        Console.Error.WriteLine("  their frameworks could not be told apart (no TargetFrameworkAttribute, or the same one); "
+            + "test through a project that reaches the target once");
+        return true;
     }
 
     /// <summary>The wrapper bailed to pass-through: nothing was instrumented and the
@@ -326,17 +501,35 @@ public sealed class BuildTooling
     /// (the reason travels as free text from another process) gets no gloss at all: the
     /// line above already states it verbatim.</summary>
     internal static string? ExplainBail(string reason) =>
-        reason.StartsWith("error outside mutated files", StringComparison.Ordinal)
-            ? "This is the engine failing open on a compile error it could not attribute to any one mutant."
-            : reason.StartsWith("backstop did not converge", StringComparison.Ordinal)
-                ? "The backstop was still dropping mutants when it ran out of passes, so the mutated sources were never confirmed clean and were not forwarded."
-                : reason.StartsWith("backstop made no progress", StringComparison.Ordinal)
-                    ? "The errors landed in mutated files, but no remaining mutant could be blamed for them."
-                    : reason.StartsWith("mutated compile failed", StringComparison.Ordinal)
-                        ? "The real compiler rejected mutated sources the backstop had let through, so the wrapper compiled the original sources instead."
-                        : reason.StartsWith("wrapper error", StringComparison.Ordinal)
-                            ? "The wrapper itself failed, so it compiled the original sources rather than break the build."
-                            : null;
+        reason.StartsWith("injected runtime failed to compile", StringComparison.Ordinal)
+            ? IsLanguageVersionError(reason)
+                ? "mutato's own runtime, compiled into the target as __MutantContext.g.cs, uses a C# feature this project's LangVersion doesn't have. " +
+                  "That is a mutato bug, not yours: please report it. Raising <LangVersion> in the project works around it."
+                : "mutato's own runtime, compiled into the target as __MutantContext.g.cs, failed to compile there. That is a mutato bug, not the target's or a mutant's: please report it."
+            : reason.StartsWith("error outside mutated files", StringComparison.Ordinal)
+                ? "This is the engine failing open on a compile error it could not attribute to any one mutant."
+                : reason.StartsWith("backstop did not converge", StringComparison.Ordinal)
+                    ? "The backstop was still dropping mutants when it ran out of passes, so the mutated sources were never confirmed clean and were not forwarded."
+                    : reason.StartsWith("backstop made no progress", StringComparison.Ordinal)
+                        ? "The errors landed in mutated files, but no remaining mutant could be blamed for them."
+                        : reason.StartsWith("mutated compile failed", StringComparison.Ordinal)
+                            ? "The real compiler rejected mutated sources the backstop had let through, so the wrapper compiled the original sources instead."
+                            : reason.StartsWith("wrapper error", StringComparison.Ordinal)
+                                ? "The wrapper itself failed, so it compiled the original sources rather than break the build."
+                                : null;
+
+    // Roslyn's "feature not available in C# N" errors (ERR_FeatureNotAvailableInVersion1..14),
+    // its preview-feature error, and the two version-gated modifier/member errors. The list grows
+    // with each C# release, so the shared message tail is matched too.
+    private static readonly string[] LanguageVersionErrors =
+    [
+        "CS8022", "CS8023", "CS8024", "CS8025", "CS8026", "CS8059", "CS8107", "CS8302", "CS8320", "CS8370",
+        "CS8400", "CS8652", "CS8703", "CS8706", "CS8773", "CS8936", "CS9058", "CS9202", "CS9260", "CS9327",
+    ];
+
+    internal static bool IsLanguageVersionError(string error) =>
+        LanguageVersionErrors.Any(code => error.Contains($"error {code}:", StringComparison.Ordinal))
+        || error.Contains("Please use language version", StringComparison.Ordinal);
 
     // Instrumentation: build the target project through the csc wrapper, which does a
     // type-aware Roslyn schemata rewrite and emits a mutant catalog. The produced
@@ -361,8 +554,14 @@ public sealed class BuildTooling
         }
 
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
+        TargetCompiles.Reset(catFile);
         BuildViaWrapper(proj, projTf, request.ToEnvironment(), noIncremental: !cache.CanReuse);
-        ReportSkippedGenerated(catFile, cache.Persisted);
+        if (SayCompeting(TakeCompiles(catFile), request.OnlyAssembly))
+        {
+            cache.Invalidate(); // the overwritten catalog must not be reused by an unchanged next run
+            return null;
+        }
+        ReportSkippedSources(catFile, cache.Persisted);
         var recovery = ReportRecovery(catFile, cache.Persisted);
         if (recovery is { Bailed: true } bailed)
         {
@@ -385,9 +584,12 @@ public sealed class BuildTooling
         var catalog = LoadCatalog(catFile);
         cache.Commit();
         var reused = cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == catBefore;
-        Say(reused
+        SetupLog.Fact(SetupFact.Build, reused
             ? $"  build up-to-date in {bsw.Elapsed.TotalSeconds:F1}s — reused instrumented {request.OnlyAssembly} + mutant catalog -> {Path.GetFileName(outTarget)}"
-            : $"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}");
+            : $"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}",
+            reused
+                ? $"up to date · reused instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} and its mutant catalog [{RunCards.Faint}]· {bsw.Elapsed.TotalSeconds:F1}s[/]"
+                : $"instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} via {WrapperNameFor(proj)} [{RunCards.Faint}]· {bsw.Elapsed.TotalSeconds:F1}s[/]");
 
         return (catalog, recovery);
     }
@@ -405,6 +607,9 @@ public sealed class BuildTooling
             Replacement = w.Replacement,
             IsData = w.Data,
             IsStaticInit = w.StaticInit,
+            IsLazyInit = w.LazyInit,
+            MemberHash = w.Member,
+            Idiom = w.Idiom,
             Source = new SourceInfo(w.File, w.StartLine, w.StartColumn, w.EndLine, w.EndColumn, w.LineText)
         }).ToList();
     }
@@ -462,7 +667,7 @@ public sealed class BuildTooling
 
     // Ctrl-C during the build is a user decision, not a build failure — FailBuild's "here is why
     // your build broke" banner would be actively misleading. Same exit code as the sweep's abort.
-    static void AbortedOrFail(
+    void AbortedOrFail(
         string proj,
         int exitCode,
         string stdout,
@@ -559,6 +764,9 @@ public sealed class BuildTooling
         // The await guard is default-on, so the request carries only its opt-out: one inherited
         // from the caller's shell would turn the weave off under a stamp that says it is on.
         psi.Environment.Remove(InstrumentationRequest.NoAwaitGuardKey);
+        // The target list wins over the single-target keys in the wrappers, so one inherited from the caller's shell
+        // would decide what a two-step build instruments and where its catalog goes. Only the request sets it.
+        psi.Environment.Remove(InstrumentationRequest.TargetsKey);
         foreach (var (k, v) in extraEnv)
         {
             psi.Environment[k] = v;
@@ -609,7 +817,7 @@ public sealed class BuildTooling
     // itself flagged, and a pointer to the full captured output parked on disk. A target that
     // simply won't build (its own compile error, a shallow-clone versioning task that throws,
     // …) then reads as such, instead of a wall of MSBuild output ending in a terse line.
-    static void FailBuild(string proj, int exitCode, string stdout, string stderr, string errorsFile)
+    void FailBuild(string proj, int exitCode, string stdout, string stderr, string errorsFile)
     {
         var full = (stdout + Environment.NewLine + stderr).TrimEnd();
 
@@ -637,7 +845,18 @@ public sealed class BuildTooling
         Console.Error.WriteLine();
         // The distilled errors when MSBuild produced any; otherwise the raw output, so a
         // failure that emits no error-level diagnostic is never silently swallowed.
-        Console.Error.WriteLine(errors.Length > 0 ? errors : full);
+        var shown = errors.Length > 0 ? errors : full;
+        Console.Error.WriteLine(shown);
+        // The hint reads MSBuild's error diagnostics only: raw output can name a bin/<config>/
+        // path in an informational line, and a build that failed without an error diagnostic
+        // didn't fail on a missing file.
+        if (isolation.Length > 0
+            && OutputRedirectHint(errors, Configuration, Environment.CurrentDirectory, proj) is { } hint)
+        {
+            Console.Error.WriteLine();
+            Console.Error.WriteLine(hint);
+        }
+
         if (logPath.Length > 0)
         {
             Console.Error.WriteLine();
@@ -1014,4 +1233,4 @@ public sealed class BuildTooling
 
 record WrapMutant(int Id, string DeclaringType, string MethodName, string Category, string Symbol, string Replacement,
     string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText, bool Data = false,
-    bool StaticInit = false);
+    bool StaticInit = false, string? Member = null, string? Idiom = null, bool LazyInit = false);

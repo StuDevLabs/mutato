@@ -220,4 +220,56 @@ public class VerdictLedgerTests
             dir.Delete(recursive: true);
         }
     }
+
+    [Test]
+    public async Task First_touch_mutants_left_warm_are_marked_in_both_reports()
+    {
+        // #567: the run said "N left in warm lanes … verdicts NOT reproducible" and then marked
+        // none of them, so a reader couldn't tell which survivors to distrust. The caveat leads
+        // the statusReason (it qualifies everything after it); the HTML carries a flag for its badge.
+        var dir = Directory.CreateTempSubdirectory("verdict-ledger-first-touch");
+        try
+        {
+            var src = Path.Combine(dir.FullName, "Calc.cs");
+            await File.WriteAllTextAsync(src, "class Calc { int Add(int a, int b) => a + b; }\n");
+            var catalog = new[] { M(1, file: src), M(2, file: src), M(3, file: src) };
+            var ledger = new VerdictLedger();
+            ledger.Record(1, MutantStatus.Survived, reason: "warm lane: all 3 covering test(s) passed");
+            ledger.Record(2, MutantStatus.Survived);
+            ledger.Record(3, MutantStatus.Killed, killedBy: "T.A", reason: "warm lane: T.A — boom");
+            var outcome = ledger.Snapshot(catalog) with { FirstTouchLeftWarm = new HashSet<int> { 1, 2 } };
+
+            // The score is untouched: marking is not re-scoring.
+            await Assert.That(outcome.Survived).IsEqualTo(2);
+
+            var json = JsonNode.Parse(ReportSchema.BuildReport(outcome))!;
+            var byId = json["files"]!.AsObject()
+                .SelectMany(f => f.Value!["mutants"]!.AsArray())
+                .ToDictionary(m => m!["id"]!.GetValue<string>(), m => m!);
+            await Assert.That(byId["1"]["status"]!.GetValue<string>()).IsEqualTo("Survived");
+            await Assert.That(byId["1"]["statusReason"]!.GetValue<string>())
+                .IsEqualTo(RunOutcome.FirstTouchLeftWarmReason + "; warm lane: all 3 covering test(s) passed");
+            await Assert.That(byId["2"]["statusReason"]!.GetValue<string>())
+                .IsEqualTo(RunOutcome.FirstTouchLeftWarmReason);
+            await Assert.That(byId["3"]["statusReason"]!.GetValue<string>()).IsEqualTo("warm lane: T.A — boom");
+            await Assert.That(RunOutcome.FirstTouchLeftWarmReason).Contains("may not reproduce");
+
+            var html = HtmlReport.Render(outcome, "Calc");
+            int start = html.IndexOf("window.REPORT=", StringComparison.Ordinal) + "window.REPORT=".Length;
+            int end = html.IndexOf(";</script>", start, StringComparison.Ordinal);
+            var payload = JsonNode.Parse(html[start..end])!;
+            var htmlById = payload["files"]!.AsArray()
+                .SelectMany(f => f!["mutants"]!.AsArray())
+                .ToDictionary(m => m!["id"]!.GetValue<int>(), m => m!);
+            await Assert.That(htmlById[1]["firstTouch"]!.GetValue<bool>()).IsTrue();
+            await Assert.That(htmlById[2]["firstTouch"]!.GetValue<bool>()).IsTrue();
+            await Assert.That(htmlById[3]["firstTouch"]).IsNull();
+            // The badge text the app shows, and its explanation, ship in the app itself.
+            await Assert.That(html).Contains("first touch");
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
 }

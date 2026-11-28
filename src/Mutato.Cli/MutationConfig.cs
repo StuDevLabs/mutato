@@ -19,9 +19,10 @@ public sealed class MutationConfig
     /// Besides completion and validation it carries VS Code's <c>allowComments</c> and
     /// <c>allowTrailingCommas</c>, so the JSONC the loader accepts isn't flagged as an error.
     /// The version is the config FORMAT's, not mutato's: a new key goes into v1 in place;
-    /// only a breaking change (a key removed or renamed, a type changed) starts v2 — this
-    /// constant moves to it, and v1 stays published for repos whose committed config still
-    /// links it.</summary>
+    /// only a breaking change (a key removed or renamed, a type narrowed or changed) starts v2 —
+    /// this constant moves to it, and v1 stays published for repos whose committed config still
+    /// links it. A type widened so that every v1 config stays valid (<c>project</c> and
+    /// <c>tests-project</c> taking an array too, ADR 0002) stays in v1.</summary>
     public const string SchemaUrl = "https://mutato.dev/schema/v1/config.json";
 
     /// <summary>The `$schema` key: for editors only, ignored by the loader.</summary>
@@ -30,11 +31,17 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    public string? Project
+    /// <summary>The targets: one path, or several (ADR 0002). Written back as a plain string when there is one, so a
+    /// config with one target reads as it always has.</summary>
+    [JsonConverter(typeof(StringOrArrayConverter))]
+    public string[]? Project
     {
         get; set;
     }
-    public string? TestsProject
+    /// <summary>The suites: one test project, or several, scored one after another in this order (ADR 0002). Written
+    /// back as a plain string when there is one.</summary>
+    [JsonConverter(typeof(StringOrArrayConverter))]
+    public string[]? TestsProject
     {
         get; set;
     }
@@ -201,6 +208,11 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>Precompile the suite's assemblies with crossgen2 before the run (<see cref="Mutato.Cli.Precompile"/>). Default: on.</summary>
+    public bool? Precompile
+    {
+        get; set;
+    }
     public ThresholdConfig? Thresholds
     {
         get; set;
@@ -213,6 +225,12 @@ public sealed class MutationConfig
             get; set;
         }
         public int? Break
+        {
+            get; set;
+        }
+        /// <summary>The score <c>high</c> and <c>break</c> compare against: <c>covered</c> (the default) or
+        /// <c>all</c>, which counts NoCoverage as survived as Stryker does (#575). See <see cref="ScoreBasis"/>.</summary>
+        public string? Basis
         {
             get; set;
         }
@@ -299,14 +317,44 @@ public sealed class MutationConfig
         {
             dir = Path.GetDirectoryName(dir) is { Length: > 0 } parent ? parent : dir;
         }
-        cfg.Project = Abs(cfg.Project, dir);
-        cfg.TestsProject = Abs(cfg.TestsProject, dir);
+        cfg.Project = cfg.Project?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is { Length: > 0 } projects
+            ? projects
+            : null;
+        cfg.TestsProject = cfg.TestsProject?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is
+        {
+            Length: > 0
+        } suites
+            ? suites
+            : null;
         cfg.Tests = Abs(cfg.Tests, dir);
         cfg.Json = Abs(cfg.Json, dir);
         cfg.Html = Abs(cfg.Html, dir);
         cfg.History = Abs(cfg.History, dir);
         loadedFrom = path;
         return cfg;
+    }
+
+    /// <summary>The config a run in <paramref name="baseDir"/> would read, without any of <see cref="Load"/>'s exits or
+    /// warnings: for a caller that only peeks at it (a detached start asking whether it names a scope, #641). Null when
+    /// there is none, or it can't be read.</summary>
+    internal static MutationConfig? TryPeek(string? explicitPath, string baseDir)
+    {
+        var path = explicitPath is not null
+            ? Path.GetFullPath(explicitPath, baseDir)
+            : File.Exists(MutatoDir.ConfigPath(baseDir))
+                ? MutatoDir.ConfigPath(baseDir)
+                : Path.Combine(baseDir, LegacyFileName);
+        try
+        {
+            return File.Exists(path)
+                ? Deserialize(File.ReadAllText(path),
+                    string.Equals(Path.GetFileName(path), LegacyFileName, StringComparison.OrdinalIgnoreCase))
+                : null;
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     static MutationConfig? Deserialize(string json, bool legacy) => legacy
@@ -366,3 +414,46 @@ internal sealed partial class ConfigJsonContext : JsonSerializerContext;
     AllowTrailingCommas = true)]
 [JsonSerializable(typeof(MutationConfig))]
 internal sealed partial class LegacyConfigJsonContext : JsonSerializerContext;
+
+/// <summary>A key that takes one string or an array of them (ADR 0002): read as an array either way, written as a plain
+/// string when it holds one, so every config written before the array existed reads, and writes, as it did.</summary>
+internal sealed class StringOrArrayConverter : JsonConverter<string[]>
+{
+    public override string[] Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            return [reader.GetString()!];
+        }
+
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            throw new JsonException("expected a string or an array of strings");
+        }
+
+        var values = new List<string>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            values.Add(reader.TokenType == JsonTokenType.String
+                ? reader.GetString()!
+                : throw new JsonException("expected a string or an array of strings"));
+        }
+        return [.. values];
+    }
+
+    public override void Write(Utf8JsonWriter writer, string[] value, JsonSerializerOptions options)
+    {
+        if (value.Length == 1)
+        {
+            writer.WriteStringValue(value[0]);
+            return;
+        }
+
+        writer.WriteStartArray();
+        foreach (var v in value)
+        {
+            writer.WriteStringValue(v);
+        }
+        writer.WriteEndArray();
+    }
+}

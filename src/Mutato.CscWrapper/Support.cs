@@ -16,7 +16,16 @@ record Mutant(
     bool Data = false,
     // True when the mutant sits in a function that only static initializers reach
     // (StaticInitReach): it runs once per process, like a .cctor body, so it is routed cold.
-    bool StaticInit = false);
+    bool StaticInit = false,
+    // A hash of the code of the member the mutant sits in (see SchemataRewriter.MemberHash): the run history
+    // reuses a verdict only while it is unchanged.
+    string? Member = null,
+    // A recurring shape the reports group survivors by (Mutato.MutantIdioms, #575): "fluent-return" for a Return
+    // mutant of `return this` or of an extension method returning its receiver. Null otherwise.
+    string? Idiom = null,
+    // True when the mutant sits in a lazy initialization of a static field (LazyStaticInit, #569): only the first
+    // evaluation decides anything, and a warm worker has made it before the mutant is active, so it is routed cold.
+    bool LazyInit = false);
 
 static class ResponseFile
 {
@@ -204,6 +213,18 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
     public override SyntaxNode? VisitBinaryExpression(BinaryExpressionSyntax node)
     {
+        // A long || chain of constant ranges is a data table (#613, RangeTables.cs). A directive
+        // inside it would leave the collapse unemitted (Schemata), so that chain mutates per term.
+        if (AsRangeTable(node) is { } table && ExprMutable(node) && !HasInnerDirective(node))
+        {
+            return EmitRangeTable(node, table, () => (ExpressionSyntax)MutateBinary(node));
+        }
+
+        return MutateBinary(node);
+    }
+
+    private SyntaxNode MutateBinary(BinaryExpressionSyntax node)
+    {
         var rewritten = (BinaryExpressionSyntax)base.VisitBinaryExpression(node)!;
         if (TypeTestFlip(node, rewritten) is { } typeTest)
         {
@@ -247,7 +268,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        // Bitwise (#417): its rows join the same schema as Logical's & <-> |, after it, so
+        // Bitwise (#417): its rows join the same schema as the & <-> | swap, after it, so
         // the shipped rows keep their shape.
         // csc lexes the schema's text, so a bare binary operand of a Bitwise swap is
         // parenthesised: ^ -> & binds tighter than the ^ it replaces.
@@ -492,20 +513,37 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private SyntaxNode EmitDataTable(ExpressionSyntax node, int count,
         Func<ExpressionSyntax> reduce, Func<ExpressionSyntax> baseVisit)
     {
+        var sym = $"data table ({count} entries) -> (1 entry)";
+        return EmitCollapsed(node, baseVisit, new() { (reduce(), sym, sym) });
+    }
+
+    // The collapse mutants of a table (a collection here, a range chain in RangeTables.cs), around
+    // either the untouched table or, under --data-detail, its Data-tagged per-element mutants.
+    private SyntaxNode EmitCollapsed(ExpressionSyntax node, Func<ExpressionSyntax> baseVisit,
+        List<(ExpressionSyntax mut, string sym, string repl)> collapse)
+    {
         ExpressionSyntax original;
         if (_dataDetail)
         {
+            // Restore, don't clear: a table nested in an entry of another (an Add-style
+            // `{ key, new List<T> { … } }`) would otherwise untag the outer entries after it.
+            bool outer = _inDataTable;
             _inDataTable = true;
-            original = baseVisit();
-            _inDataTable = false;
+            try
+            {
+                original = baseVisit();
+            }
+            finally
+            {
+                _inDataTable = outer;
+            }
         }
         else
         {
             original = node;
         }
 
-        var sym = $"data table ({count} entries) -> (1 entry)";
-        return Schemata(node, original, "DataTable", new() { (reduce(), sym, sym) });
+        return Schemata(node, original, "DataTable", collapse);
     }
 
     // A single static-data-table entry counts as immutable DATA when it is a literal, a
@@ -524,6 +562,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         // `[key] = value` dictionary/indexer initializer (ImplicitElementAccess LHS). Property
         // initializers (`Prop = x`, an IdentifierName LHS) are deliberately NOT matched.
         AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax } a => IsDataEntry(a.Right),
+        // `{ key, value }` Add-style entry (new Dictionary<K, V> { { "a", "b" }, … }, or any
+        // collection type with a multi-argument Add): data when every argument is.
+        InitializerExpressionSyntax c when c.IsKind(SyntaxKind.ComplexElementInitializerExpression) =>
+            c.Expressions.All(IsDataEntry),
         // new(...) / new T(...) { ... } — every constructor argument and initializer value is data.
         BaseObjectCreationExpressionSyntax oc =>
             (oc.ArgumentList is null || oc.ArgumentList.Arguments.All(a => IsDataEntry(a.Expression)))
@@ -940,14 +982,14 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        // Two sites where the swapped call is fine but the schema around it is not, refused
-        // for the tables after Linq (whose emission predates them and is pinned as is):
-        // inside a `?.` chain the receiver is a member BINDING (`s?.Trim().ToUpper()`), which
-        // a ternary cannot carry out of the chain; and a discarded result (`s.ToUpper();`,
+        // Two sites where the swapped call is fine but the schema around it is not: inside a
+        // `?.` chain the receiver is a member BINDING (`s?.Trim().ToUpper()`), which a ternary
+        // cannot carry out of the chain (CS1525); and a discarded result (`s.ToUpper();`,
         // `() => s.ToUpper()` as an Action) is a statement a ternary cannot be (CS0201) — an
-        // equivalent mutant besides.
-        if ((table.Kind != SiblingKind.Extension || table == SiblingSwap.LinqExtended)
-            && (IsDiscarded(node) || InConditionalAccessChain(node)))
+        // equivalent mutant besides. Every table, the original Linq one included (#547): its
+        // emission at these sites never compiled, and the backstop's revert took the whole
+        // file's mutants with it.
+        if (IsDiscarded(node) || InConditionalAccessChain(node))
         {
             return rewritten;
         }
@@ -1743,8 +1785,37 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return null;
         }
 
+        var admitsNull = declared.IsReferenceType && declared.TypeKind != TypeKind.Dynamic
+            && declared.NullableAnnotation != NullableAnnotation.NotAnnotated && !IsTask(declared);
+
+        // A constant in place of the value skips the value's evaluation, so an `out`
+        // parameter the value assigns (`return Generate(out hash);`, `=> hash = …`) is
+        // unassigned at the return: CS0177, reported on the statement and pinned by the
+        // backstop on whatever schema encloses it (Cake.Core's PropertyAliasGenerator lost an
+        // `if`'s Equality and Logical mutants that way on the second corpus pass). A local
+        // has no such hazard: nothing after a return reads it. Asked last, because it is the
+        // one region analysis per site.
+        if (DefaultValue(e, rw, declared, actual, admitsNull, "return e -> return ") is not var (mut, sym, repl)
+            || _model.AnalyzeDataFlow(e) is not { Succeeded: true } flow
+            || flow.WrittenInside.Any(v => v is IParameterSymbol { RefKind: RefKind.Out }))
+        {
+            return null;
+        }
+
+        return Schemata(e, rw, "Return", new() { (mut, sym, repl) });
+    }
+
+    // The Return family's type table, shared with InitializerValue (#553): the value of
+    // `declared` a slot of that type gets in place of `e`, or null where the family has none.
+    // `!(e)` for bool, a typed zero for numbers, "" for string, and null where the caller
+    // says the slot admits it. The value already being that default, or a shipped operator
+    // already offering the same mutant, is refused here, once for both sites. `site` is the
+    // Symbol's prefix ("return e -> return "), completed by the replacement's shape.
+    private (ExpressionSyntax Mutant, string Symbol, string Replacement)? DefaultValue(
+        ExpressionSyntax e, ExpressionSyntax rw, ITypeSymbol declared, ITypeSymbol actual, bool admitsNull,
+        string site)
+    {
         var bare = Unparenthesize(e);
-        (ExpressionSyntax Mutant, string Symbol, string Replacement)? m = null;
         if (declared.SpecialType == SpecialType.System_Boolean)
         {
             // A call to a [DoesNotReturn] method never hands back a value, and the negation
@@ -1755,10 +1826,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             if (actual.SpecialType == SpecialType.System_Boolean && !NegationShipped(bare) && !DeclaresVariable(e)
                 && !NeverReturns(bare))
             {
-                m = (PrefixUnaryExpression(
+                return (PrefixUnaryExpression(
                     SyntaxKind.LogicalNotExpression,
                     ParenthesizedExpression(rw.WithoutTrivia())),
-                    "return e -> return !(e)", $"!({e})");
+                    site + "!(e)", $"!({e})");
             }
         }
         else if (IsNumeric(declared))
@@ -1766,43 +1837,28 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             if (IsNumeric(actual) && !IsConstantZero(e))
             {
                 var zero = TypedZero(declared.SpecialType);
-                m = (ParseExpression(zero), "return e -> return 0", zero);
+                return (ParseExpression(zero), site + "0", zero);
             }
         }
         else if (declared.SpecialType == SpecialType.System_String)
         {
             if (actual.SpecialType == SpecialType.System_String && !IsEmptyOrLiteralString(bare))
             {
-                m = (LiteralExpression(
+                return (LiteralExpression(
                     SyntaxKind.StringLiteralExpression,
-                    Literal("")), "return e -> return \"\"", "\"\"");
+                    Literal("")), site + "\"\"", "\"\"");
             }
         }
-        else if (declared.IsReferenceType && declared.TypeKind != TypeKind.Dynamic
-            && declared.NullableAnnotation != NullableAnnotation.NotAnnotated && !IsTask(declared))
+        else if (admitsNull)
         {
             if (actual.IsReferenceType && actual.TypeKind != TypeKind.Dynamic
                 && _model.GetConstantValue(e) is not { HasValue: true, Value: null })
             {
-                m = (LiteralExpression(SyntaxKind.NullLiteralExpression), "return e -> return null", "null");
+                return (LiteralExpression(SyntaxKind.NullLiteralExpression), site + "null", "null");
             }
         }
 
-        // A constant in place of the value skips the value's evaluation, so an `out`
-        // parameter the value assigns (`return Generate(out hash);`, `=> hash = …`) is
-        // unassigned at the return: CS0177, reported on the statement and pinned by the
-        // backstop on whatever schema encloses it (Cake.Core's PropertyAliasGenerator lost an
-        // `if`'s Equality and Logical mutants that way on the second corpus pass). A local
-        // has no such hazard: nothing after a return reads it. Asked last, because it is the
-        // one region analysis per site.
-        if (m is not var (mut, sym, repl)
-            || _model.AnalyzeDataFlow(e) is not { Succeeded: true } flow
-            || flow.WrittenInside.Any(v => v is IParameterSymbol { RefKind: RefKind.Out }))
-        {
-            return null;
-        }
-
-        return Schemata(e, rw, "Return", new() { (mut, sym, repl) });
+        return null;
     }
 
     // The value reaches the return type by identity, a reference or numeric widening, or as
@@ -2012,6 +2068,16 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private ExpressionSyntax Schemata(SyntaxNode loc, ExpressionSyntax original,
         List<(string category, ExpressionSyntax mut, string sym, string repl)> mutants)
     {
+        // A schema repeats the site once per arm. A directive inside the site (`a || b #if NET
+        // || c #endif`, an operand split across #if/#else) would repeat with it and unbalance
+        // the file (CS1027), and the backstop could only revert the whole file: CsvHelper's
+        // CsvWriter.cs lost all 791 mutants that way. Leave such a site alone; the operands
+        // inside it are separate sites and keep their own mutants.
+        if (HasInnerDirective(original))
+        {
+            return original;
+        }
+
         var (type, method) = Describe(loc);
         var ids = mutants.Select(_ => _nextId()).ToList();
         for (int i = 0; i < mutants.Count; i++)
@@ -2027,6 +2093,27 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         return ParenthesizedExpression(chain).WithTriviaFrom((SyntaxNode)original);
+    }
+
+    // A directive in the trivia of any token of the node but its first token's leading trivia,
+    // which the schema keeps once (WithTriviaFrom).
+    private static bool HasInnerDirective(SyntaxNode n)
+    {
+        if (!n.ContainsDirectives)
+        {
+            return false;
+        }
+
+        var first = n.GetFirstToken(includeZeroWidth: true);
+        foreach (var t in n.DescendantTokens())
+        {
+            if ((t != first && t.LeadingTrivia.Any(x => x.IsDirective)) || t.TrailingTrivia.Any(x => x.IsDirective))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Marks the ternary a schema builds, so a mutant arm can drop the schemata nested in it.
@@ -2133,7 +2220,62 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _catalog.Add(new Mutant(id, type, method, category, symbol, replacement, _file,
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
             span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable,
-            _staticInit.Covers(loc, _model)));
+            _staticInit.Covers(loc, _model), MemberHash(loc), Idiom(loc, category, replacement),
+            LazyStaticInit.Covers(loc, _model, _staticInit)));
+    }
+
+    // The report groups a fluent overload's Return survivors (#575): `return this;`, or an extension method handing
+    // back its receiver (`return rule;` in FluentValidation's DefaultValidatorOptions). Each `→ null` survives where
+    // no test chains a call after that overload, so a fluent API yields one near-identical survivor per overload:
+    // 17 of Stateless's 76 survivors and 22 of FluentValidation's 164. The value matches Mutato.MutantIdioms.
+    // Only the `→ null` replacement: a receiver of a value type or string (`this int n` returning `n`) gets `0` or `""`,
+    // an ordinary mutant the report shouldn't fold under "fluent return → null" (CodeRabbit).
+    private string? Idiom(SyntaxNode loc, string category, string replacement)
+    {
+        if (category != "Return" || replacement != "null" || loc is not ExpressionSyntax e)
+        {
+            return null;
+        }
+
+        var bare = Unparenthesize(e);
+        return bare is ThisExpressionSyntax
+            || bare is IdentifierNameSyntax && _model.GetSymbolInfo(bare).Symbol is IParameterSymbol
+            {
+                Ordinal: 0, ContainingSymbol: IMethodSymbol { IsExtensionMethod: true }
+            }
+            ? "fluent-return"
+            : null;
+    }
+
+    private readonly Dictionary<SyntaxNode, string> _memberHashes = new();
+
+    /// <summary>
+    /// A hash of the code of the member <paramref name="loc"/> sits in: its tokens, so an edit to a comment or to
+    /// whitespace leaves it alone and any other edit to the member changes it. The run history reuses a verdict
+    /// only while it is unchanged: a change elsewhere in the mutant's own method can decide whether a test notices
+    /// it, though the mutant's own lines are untouched. A member is a method,
+    /// constructor, property, field, event or operator, with the lambdas and local functions inside it; a mutant
+    /// outside any member (a primary constructor's base arguments) takes its type, and top-level statements take
+    /// the whole file, since they are one method.
+    /// </summary>
+    private string MemberHash(SyntaxNode loc)
+    {
+        var root = loc.SyntaxTree.GetRoot();
+        SyntaxNode member = root.FindToken(loc.SpanStart).Parent?.AncestorsAndSelf()
+            .FirstOrDefault(n => n is MemberDeclarationSyntax and not BaseNamespaceDeclarationSyntax) ?? root;
+        if (member is GlobalStatementSyntax)
+        {
+            member = root;
+        }
+
+        if (!_memberHashes.TryGetValue(member, out var hash))
+        {
+            var tokens = string.Join("\u0001", member.DescendantTokens().Select(t => t.Text));
+            hash = Convert.ToHexStringLower(
+                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(tokens)), 0, 8);
+            _memberHashes[member] = hash;
+        }
+        return hash;
     }
 
     private static ExpressionSyntax SelEq(int id) =>
@@ -2165,9 +2307,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             case SyntaxKind.LogicalOrExpression:
                 return ("Logical", new() { SyntaxKind.LogicalAndExpression });
             case SyntaxKind.BitwiseAndExpression:
-                return ("Logical", new() { SyntaxKind.BitwiseOrExpression });
+                return (AndOrCategory(node), new() { SyntaxKind.BitwiseOrExpression });
             case SyntaxKind.BitwiseOrExpression:
-                return ("Logical", new() { SyntaxKind.BitwiseAndExpression });
+                return (AndOrCategory(node), new() { SyntaxKind.BitwiseAndExpression });
         }
 
         // Arithmetic & relational require NUMERIC operands. Ask the model.
@@ -2208,6 +2350,22 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 }),
             _ => ("", new())
         };
+    }
+
+    // & <-> | is the same swap on every operand type, but on integers and flags enums (nullable or not) it is a bit
+    // operation, which the by-operator summary reports as Bitwise; on bools, and a user type's own operator, Logical.
+    private string AndOrCategory(BinaryExpressionSyntax node)
+    {
+        if (_model.GetSymbolInfo(node).Symbol is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator })
+        {
+            return "Logical";
+        }
+        var t = _model.GetTypeInfo(node.Left).ConvertedType;
+        if (t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            t = nullable.TypeArguments[0];
+        }
+        return IsIntegral(t) || t?.TypeKind == TypeKind.Enum ? "Bitwise" : "Logical";
     }
 
     // Bitwise (#417) on integral operands only: bool & / | / ^ are Logical's (it already swaps
@@ -2522,10 +2680,12 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private (string Type, string Method) Describe(SyntaxNode node)
     {
         var sym = _model.GetEnclosingSymbol(node.SpanStart);
+        var nested = false;
         while (sym is IMethodSymbol lm && lm.MethodKind is MethodKind.LambdaMethod
                or MethodKind.LocalFunction or MethodKind.AnonymousFunction)
         {
             sym = sym.ContainingSymbol;
+            nested = true;
         }
 
         string method = sym switch
@@ -2540,6 +2700,21 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             IPropertySymbol p => p.IsStatic ? ".cctor" : ".ctor",
             _ => "?"
         };
+        // ".cctor" routes a mutant cold, so it is only for code that runs during type initialization.
+        // A lambda or local function a static initializer only builds runs at call time, every time
+        // (Superpower's `IntegerInt64 { get; } = input => …`, #608): it keeps the member's own name
+        // and is scored warm. StaticInitReach decides both, so the two cannot drift. Instance
+        // initializers need no such split: ".ctor" is only a name, and routes nothing.
+        if (nested && method == ".cctor" && !StaticInitReach.RunsDuringTypeInit(node, _model))
+        {
+            // An auto-property's initializer belongs to its backing field: name the property.
+            method = sym switch
+            {
+                IFieldSymbol { AssociatedSymbol: { } prop } => prop.Name,
+                IFieldSymbol or IPropertySymbol => sym.Name,
+                _ => "<.cctor>",
+            };
+        }
         return (sym?.ContainingType?.ToDisplayString() ?? "?", method);
     }
 }
@@ -2611,7 +2786,9 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(
+                node.ExpressionBody!,
+                v.SemicolonToken))
         {
             return v.WithBody(
                     ArrowToBlock(
@@ -2632,7 +2809,9 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(
+                node.ExpressionBody!,
+                v.SemicolonToken))
         {
             return v.WithBody(
                     ArrowToBlock(
@@ -2653,7 +2832,9 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(
+                node.ExpressionBody!,
+                v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning: false, v.SemicolonToken))
                 .WithExpressionBody(null).WithSemicolonToken(default);
@@ -2670,7 +2851,9 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(
+                node.ExpressionBody!,
+                v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning: true, v.SemicolonToken))
                 .WithExpressionBody(null).WithSemicolonToken(default);
@@ -2687,7 +2870,9 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(
+                node.ExpressionBody!,
+                v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning: true, v.SemicolonToken))
                 .WithExpressionBody(null).WithSemicolonToken(default);
@@ -2706,7 +2891,9 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(
+                node.ExpressionBody!,
+                v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning, v.SemicolonToken))
                 .WithExpressionBody(null).WithSemicolonToken(default);
@@ -2753,8 +2940,13 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
     // A `;` with directives in its LEADING trivia is shared by alternative declarations
     // (`#if A … => x #else … => y #endif ;`). Dropping it drops the `#else`/`#endif` (CS1027),
     // so such a member keeps its arrow body: its mutants still run, without the recursion
-    // guard, which is hardening rather than correctness.
-    private static bool Blockable(SyntaxToken semicolon) => !semicolon.LeadingTrivia.Any(t => t.IsDirective);
+    // guard, which is hardening rather than correctness. The same goes for a directive inside
+    // the arrow clause: the conversion drops the `=>` token and resets the expression's leading
+    // trivia, so an `#endif` closing an `#if` around the constraint clause (CsvHelper's CsvRow)
+    // or an `#if` splitting the body (CsvValue's `=> #if NET false; #else … #endif`) was lost,
+    // and the backstop reverted the whole file.
+    private static bool Blockable(ArrowExpressionClauseSyntax arrow, SyntaxToken semicolon) =>
+        !semicolon.LeadingTrivia.Any(t => t.IsDirective) && !arrow.DescendantTrivia().Any(t => t.IsDirective);
 
     // The `;` the conversion drops carries the line's trailing newline. Without it on the
     // block's `}`, a directive that follows the member (`#endif` closing an `#if NET`

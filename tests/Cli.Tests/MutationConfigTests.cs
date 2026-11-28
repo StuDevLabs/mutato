@@ -67,6 +67,7 @@ public class MutationConfigTests : IDisposable
               "for-increments": true,
               "include-generated": true,
               "shared-output": true,
+              "precompile": false,
               "thresholds": { "high": 80, "break": 60 }
             }
             """);
@@ -74,8 +75,10 @@ public class MutationConfigTests : IDisposable
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
 
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
-        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
-        await Assert.That(cfg.TestsProject).IsEqualTo(Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj"));
+        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
+        await Assert.That(cfg.TestsProject).IsEquivalentTo([
+            Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj")
+        ]);
         await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
         await Assert.That(cfg.TestClass).IsEqualTo("Foo.Tests.BarTests");
         await Assert.That(cfg.ExcludeTestClass).IsEqualTo("*EndToEnd*,SlowTests");
@@ -110,6 +113,7 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.ForIncrements).IsTrue();
         await Assert.That(cfg.IncludeGenerated).IsTrue();
         await Assert.That(cfg.SharedOutput).IsTrue();
+        await Assert.That(cfg.Precompile).IsFalse();
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
     }
@@ -131,7 +135,7 @@ public class MutationConfigTests : IDisposable
 
         var cfg = MutationConfig.Load(null, _root, out _);
 
-        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
+        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
         await Assert.That(cfg.Html).IsEqualTo(Path.Combine(_root, ".mutato", "reports", "my.html"));
         await Assert.That(cfg.Json).IsEqualTo(Path.Combine(_root, ".mutato", "reports", "my.json"));
     }
@@ -153,7 +157,7 @@ public class MutationConfigTests : IDisposable
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom, diag);
 
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, "mutation-config.json"));
-        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
+        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
         await Assert.That(cfg.Workers).IsEqualTo(2);
         await Assert
             .That(diag.ToString())
@@ -183,9 +187,9 @@ public class MutationConfigTests : IDisposable
         var fromLegacy = MutationConfig.Load(legacy, _root, out _, new StringWriter());
 
         await Assert.That(fromCurrent.Workers).IsEqualTo(6);
-        await Assert.That(fromCurrent.TestsProject).IsEqualTo(Path.Combine(_root, "elsewhere", "T.csproj"));
+        await Assert.That(fromCurrent.TestsProject).IsEquivalentTo([Path.Combine(_root, "elsewhere", "T.csproj")]);
         await Assert.That(fromLegacy.Workers).IsEqualTo(3);
-        await Assert.That(fromLegacy.TestsProject).IsEqualTo(Path.Combine(_root, "elsewhere", "T.csproj"));
+        await Assert.That(fromLegacy.TestsProject).IsEquivalentTo([Path.Combine(_root, "elsewhere", "T.csproj")]);
     }
 
     [Test]

@@ -283,8 +283,8 @@ public static class WorkerEntry
 
             return resolved;
         };
-        // Explicit --host wins; otherwise the registry's precedence ladder — the SAME rule
-        // the orchestrator's gates apply, from the same module, so the two sides can't drift.
+        // The parent passes the host its gate settled on (WorkerPool), so this is normally explicit;
+        // auto-selection here is the registry's precedence ladder, the SAME rule the gate applies.
         var hostKind = TestHostRegistry.Resolve(wDir, host);
 
         // Cold one-shot: run the suite once and exit with the verdict (see ColdVerdict).

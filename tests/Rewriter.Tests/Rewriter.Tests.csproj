@@ -24,8 +24,11 @@
     <Compile Include="..\..\src\Mutato.CscWrapper\Support.cs" Link="Rewrite\Support.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\SiblingSwap.cs" Link="Rewrite\SiblingSwap.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Patterns.cs" Link="Rewrite\Patterns.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\InitializerValue.cs" Link="Rewrite\InitializerValue.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\RangeTables.cs" Link="Rewrite\RangeTables.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\AwaitGuard.cs" Link="Rewrite\AwaitGuard.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\StaticInitReach.cs" Link="Rewrite\StaticInitReach.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\LazyStaticInit.cs" Link="Rewrite\LazyStaticInit.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\CarveOuts.cs" Link="Rewrite\CarveOuts.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\IgnoredMethods.cs" Link="Rewrite\IgnoredMethods.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Backstop.cs" Link="Rewrite\Backstop.cs" />
