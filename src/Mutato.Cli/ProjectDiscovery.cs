@@ -15,7 +15,8 @@ namespace Mutato.Cli;
 //     target instead (#570).
 //   * a benchmark or sample project (Foo.Benchmarks, Samples) is never auto-picked as the suite,
 //     and any pair with one on either side ranks last (#614).
-// Anything ambiguous → no auto-selection. Discover() prints the candidates and gives up;
+// Anything ambiguous → no auto-selection. Discover() prints the candidates and gives up (a run takes what `mutato init
+// --yes` would set up instead, ProjectPicker.ForRun);
 // Analyze() hands back a ranked shortlist so `mutato init` can offer them (see ProjectPicker).
 public static class ProjectDiscovery
 {

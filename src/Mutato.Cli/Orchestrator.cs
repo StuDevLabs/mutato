@@ -1413,19 +1413,30 @@ public static partial class Orchestrator
         IReadOnlyList<string>? testsProjects = opts.TestsProject ?? config.TestsProject;
         var testsProject = testsProjects?.FirstOrDefault();
 
-        // Zero-config first run: nothing specified anywhere → discover a target/test pair.
+        // Zero-config first run: nothing specified anywhere → discover a target/test pair, or, where none stands out,
+        // take what `mutato init --yes` would set up and say how to pin it (#647).
         if (project is null && tests is null && testsProject is null)
         {
-            if (ProjectDiscovery.Discover(cwd, Console.Error) is { } pair)
+            if (ProjectPicker.ForRun(cwd, Console.Error) is { } picked)
             {
-                project = pair.Project;
-                projects = [project];
-                testsProject = pair.TestsProject;
-                testsProjects = [testsProject];
+                projects = [.. picked.Targets];
+                project = projects[0];
+                testsProjects = picked.Suites;
+                testsProject = testsProjects[0];
+
+                string Rel(IEnumerable<string> paths) => string.Join(
+                    ", ",
+                    paths.Select(p => Path.GetRelativePath(cwd, p)));
+
                 SetupLog.Fact(SetupFact.Discovered,
-                    $"  discovered: {Path.GetRelativePath(cwd, project)}  " +
-                    $"(tests: {Path.GetRelativePath(cwd, testsProject)})",
-                    "target and tests discovered");
+                    $"  discovered: {Rel(projects)}  (tests: {Rel(testsProjects)})",
+                    projects.Length == 1 && testsProjects.Count == 1
+                        ? "target and tests discovered"
+                        : $"{projects.Length} target(s) and {testsProjects.Count} test project(s) discovered");
+                if (ProjectPicker.PinNote(cwd, picked) is { } pin)
+                {
+                    SetupLog.Line(pin);
+                }
             }
         }
         // --tests-project alone (e.g. the hooks package's /t:Mutate target): the target is
