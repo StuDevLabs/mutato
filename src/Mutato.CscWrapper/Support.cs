@@ -490,7 +490,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         var elems = node.Elements;
         if (elems.Count > DataTableMinElements
             && elems.All(e => e is ExpressionElementSyntax ee && IsDataEntry(ee.Expression))
-            && IsDataContext(node) && !HasInnerDirective(node) && !FirstAssignsOuterVariable(node))
+            && IsDataContext(node) && !HasInnerDirective(node) && !DeclaresVariable(node)
+            && !FirstAssignsOuterVariable(node))
         {
             return EmitDataTable(node, elems.Count,
                 () => node.WithElements(SingletonSeparatedList(elems[0])),
@@ -508,14 +509,15 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
     // A "data context" holding > threshold all-data elements. Such a table keeps its per-element
     // mutants instead when the collapse can't stand in for it: a directive inside makes Schemata
-    // leave the site alone while the default arm skips the entries, and a key that is a variable's
-    // first write (`[last = 1] = "b"` with `out int last`) would leave it unassigned (CS0177).
+    // leave the site alone while the default arm skips the entries, a key that is a variable's
+    // first write (`[last = 1] = "b"` with `out int last`) would leave it unassigned (CS0177), and
+    // one that declares a variable (`[Key(out var k)]`) would declare it again in the arm (CS0128).
     private bool IsDataTable(SyntaxNode node, SeparatedSyntaxList<ExpressionSyntax>? elems, out int count)
     {
         count = elems?.Count ?? 0;
         return elems is { } e && e.Count > DataTableMinElements
             && e.All(IsDataEntry) && IsDataContext(node) && !HasInnerDirective(node)
-            && !FirstAssignsOuterVariable(node);
+            && !DeclaresVariable(node) && !FirstAssignsOuterVariable(node);
     }
 
     // One collapse HOM (scored, cold). Default: the "off" arm is the untouched table, so

@@ -112,11 +112,20 @@ public class TableFactoryTests
                 [0] = "a", [last = 1] = "b", [2] = "c", [3] = "d", [4] = "e",
                 [5] = "f", [6] = "g", [7] = "h", [8] = "i",
             };
+
+            // A key that declares a variable: the one-entry arm would declare it a second time.
+            public static System.Collections.Generic.Dictionary<int, string> Declared() => new()
+            {
+                [Key(out var k)] = "a", [1] = "b", [2] = "c", [3] = "d", [4] = "e",
+                [5] = "f", [6] = "g", [7] = "h", [8] = "i",
+            };
+
+            private static int Key(out int k) => k = 0;
         }
         """;
 
     [Test]
-    public async Task A_mixed_type_array_a_directive_or_an_assigning_key_keeps_a_mutant_for_its_data()
+    public async Task A_table_the_collapse_cannot_stand_in_for_keeps_a_mutant_for_its_data()
     {
         var r = Snippets.Rewrite(Awkward);
         await Snippets.AssertMutatedCompiles(r);
@@ -129,6 +138,8 @@ public class TableFactoryTests
         await Assert.That(r.In("Conditional").Count(m => m.Category == "String")).IsEqualTo(9).Because(r.Dump());
         await Assert.That(r.In("Keyed").Where(m => m.Category == "DataTable")).IsEmpty().Because(r.Dump());
         await Assert.That(r.In("Keyed").Count(m => m.Category == "String")).IsEqualTo(9).Because(r.Dump());
+        await Assert.That(r.In("Declared").Where(m => m.Category == "DataTable")).IsEmpty().Because(r.Dump());
+        await Assert.That(r.In("Declared").Count(m => m.Category == "String")).IsEqualTo(9).Because(r.Dump());
     }
 
     [Test]
