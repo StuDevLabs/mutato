@@ -434,10 +434,12 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         return base.VisitImplicitArrayCreationExpression(node);
     }
 
+    // Target-typed entries (`new(1)`, `default`) report the array's type but give none alone.
     private ExpressionSyntax? EntryOfArrayType(ImplicitArrayCreationExpressionSyntax node) =>
         _model.GetTypeInfo(node).Type is IArrayTypeSymbol { ElementType: var element }
             ? node.Initializer.Expressions.FirstOrDefault(e =>
-                SymbolEqualityComparer.Default.Equals(_model.GetTypeInfo(e).Type, element))
+                e is not ImplicitObjectCreationExpressionSyntax && !e.IsKind(SyntaxKind.DefaultLiteralExpression)
+                && SymbolEqualityComparer.Default.Equals(_model.GetTypeInfo(e).Type, element))
             : null;
 
     public override SyntaxNode? VisitArrayCreationExpression(ArrayCreationExpressionSyntax node)

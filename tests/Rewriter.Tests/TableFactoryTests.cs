@@ -121,7 +121,15 @@ public class TableFactoryTests
             };
 
             private static int Key(out int k) => k = 0;
+
+            // An entry typed by its array, not by itself: `new[] { new(1) }` alone has no type.
+            public static Item[] Items() => new[]
+            {
+                new(1), default, new Item(3), new Item(4), new Item(5), new Item(6), new Item(7), new Item(8), new Item(9),
+            };
         }
+
+        public record Item(int Value);
         """;
 
     [Test]
@@ -138,6 +146,7 @@ public class TableFactoryTests
         await Assert.That(r.In("Conditional").Count(m => m.Category == "String")).IsEqualTo(9).Because(r.Dump());
         await Assert.That(r.In("Keyed").Where(m => m.Category == "DataTable")).IsEmpty().Because(r.Dump());
         await Assert.That(r.In("Keyed").Count(m => m.Category == "String")).IsEqualTo(9).Because(r.Dump());
+        await Assert.That(r.In("Items").Count(m => m.Category == "DataTable")).IsEqualTo(1).Because(r.Dump());
         await Assert.That(r.In("Declared").Where(m => m.Category == "DataTable")).IsEmpty().Because(r.Dump());
         await Assert.That(r.In("Declared").Count(m => m.Category == "String")).IsEqualTo(9).Because(r.Dump());
     }
