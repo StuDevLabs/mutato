@@ -2861,8 +2861,12 @@ public static partial class Orchestrator
         private readonly SharedFailures<Mutant> sharedFailures = new();
         public int SharedRedecided, SharedOverturned;
 
-        public static readonly bool SharedFailuresOn = Environment.GetEnvironmentVariable(
-            "MUTATO_SHARED_FAILURES") != "0";
+        /// <summary>Whether this sweep checks repeated failures (<see cref="SharedFailureRecheck.OnFor"/>); set for the
+        /// scoring sweep from the host its workers run.</summary>
+        public bool SharedFailuresOn
+        {
+            get; init;
+        }
         public readonly ConcurrentBag<Mutant> SharedSuspects = new();
         private int recycleWarned, requeueWarned, carriedWarned;
         // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that coop-times
@@ -3535,8 +3539,11 @@ public static partial class Orchestrator
                 ui.Note(
                     $"  note      : {SharedRedecided} kill(s) failed the same test with the same message as another mutant's kill, in another file or the same worker, and were re-decided in a fresh worker; {SharedOverturned} of them survived there"
                     + (SharedSuspects.IsEmpty
-                        ? "."
-                        : $", so {SharedSuspects.Count} earlier kill(s) with those failures are re-decided after the sweep."));
+                        ? ""
+                        : $", so {SharedSuspects.Count} earlier kill(s) with those failures are re-decided after the sweep")
+                    + (sharedFailures.Stopped
+                        ? $"; stopped after {SharedFailures<Mutant>.StopAfter} checks with none overturned (MUTATO_SHARED_FAILURES=0 turns the check off, =1 on for any host)."
+                        : "."));
             }
         }
 

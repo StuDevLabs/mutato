@@ -31,6 +31,11 @@ namespace Mutato.Cli;
 /// repeats before it is vouched for: Pidgin's warm phase went from ~27 s to ~37 s, a short suite whose isolated MTP
 /// workers are slow to start.
 /// </para>
+/// <para>
+/// Bounded twice, after it cost 30–50% of FluentValidation's and Scriban's runs (VSTest) for no verdict change: it
+/// runs by default only on the MTP host (<see cref="SharedFailureRecheck.OnFor"/>), and a run stops checking new
+/// failures after <see cref="StopAfter"/> checks with none overturned. It mitigates #598's leak, which it doesn't fix.
+/// </para>
 /// Thread-safe: lanes report as they finish.
 /// </summary>
 /// <typeparam name="T">What a kill is kept as, to be handed back.</typeparam>
@@ -44,6 +49,25 @@ internal sealed class SharedFailures<T>
 
     private readonly Dictionary<(string Killer, string Hash), Failure> failures = new();
     private readonly object gate = new();
+    private int checks, overturns;
+
+    /// <summary>The checks a run makes of failures not yet in doubt before it stops checking new ones, when none of
+    /// them was overturned (#647): on FluentValidation and Scriban every repeated failure was the mutants' own, and
+    /// checking each cost 30–50% of the run.</summary>
+    public const int StopAfter = 40;
+
+    /// <summary>The run has made <see cref="StopAfter"/> checks and none was overturned, so new failures stand as
+    /// read. A failure already suspect is still re-decided.</summary>
+    public bool Stopped
+    {
+        get
+        {
+            lock (gate)
+            {
+                return checks >= StopAfter && overturns == 0;
+            }
+        }
+    }
 
     /// <summary>A first reading's kill, by <paramref name="killer"/> with a message hashing to <paramref name="hash"/>,
     /// of a mutant in <paramref name="file"/>, read in <paramref name="worker"/>. True when it is to be re-decided in a
@@ -53,9 +77,14 @@ internal sealed class SharedFailures<T>
         lock (gate)
         {
             var f = Get(killer, hash);
-            if (f.Suspect || (!f.Vouched && f.TakenAsRead.Any(k =>
-                    k.Worker == worker || !string.Equals(k.File, file, StringComparison.Ordinal))))
+            if (f.Suspect)
             {
+                return true;
+            }
+            if (!f.Vouched && !(checks >= StopAfter && overturns == 0) && f.TakenAsRead.Any(k =>
+                    k.Worker == worker || !string.Equals(k.File, file, StringComparison.Ordinal)))
+            {
+                checks++;
                 return true;
             }
             // Kept even once vouched for: another lane's fresh reading of the same failure may still be running, and
@@ -87,6 +116,10 @@ internal sealed class SharedFailures<T>
         lock (gate)
         {
             var f = Get(killer, hash);
+            if (!f.Suspect)
+            {
+                overturns++;
+            }
             f.Suspect = true;
             f.Vouched = false;
             var back = f.TakenAsRead.Select(k => k.Kill).ToList();
@@ -105,9 +138,24 @@ internal sealed class SharedFailures<T>
     }
 }
 
-/// <summary>The first step of re-deciding the kills a suspect failure handed back (#647).</summary>
+/// <summary>The first step of re-deciding the kills a suspect failure handed back (#647), and which runs check at all.
+/// </summary>
 internal static class SharedFailureRecheck
 {
+    /// <summary>Whether a sweep on <paramref name="host"/> checks repeated failures. On by default only for the MTP host
+    /// family (<c>mtp</c>, <c>mtp-isolated</c>, <c>mtp-inproc</c>): the one host that runs a whole MTP test application
+    /// per mutant, through the suite's own adapter, and xUnit's MTP adapter is what writes "Waiting 10 seconds for
+    /// foreground threads to exit." at a session's teardown (#598). The <c>xunit</c> host drives xUnit's in-process
+    /// front controller, which writes no such line; VSTest and the TUnit hosts run no MTP session per mutant. On
+    /// FluentValidation and Scriban (VSTest) the check overturned nothing and cost 30–50% of the run.
+    /// <paramref name="env"/> is <c>MUTATO_SHARED_FAILURES</c>: <c>0</c> turns it off, <c>1</c> on for any host.</summary>
+    public static bool OnFor(string host, string? env) => env switch
+    {
+        "0" => false,
+        "1" => true,
+        _ => host is "mtp" or "mtp-isolated" or "mtp-inproc",
+    };
+
     /// <summary>Withdraws each of <paramref name="suspects"/>' verdicts, even on an abort, so one the recheck never
     /// reaches (no worker for its lane, an abort) is left unscored, not Killed on a reading its failure has put in
     /// doubt. Its snapshot kill leaves <paramref name="snapshotKills"/> with the verdict, and is kept in

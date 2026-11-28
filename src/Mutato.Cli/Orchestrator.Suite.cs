@@ -955,7 +955,12 @@ public static partial class Orchestrator
                 trustedKills: trustedKills,
                 survivedLastRun: survivedLastRun,
                 replayTrusted: killsSeenBefore,
-                killedLastRun: killedLastRun);
+                killedLastRun: killedLastRun)
+            {
+                // The host the workers really built, since a TUnit host can fall back to the MTP one.
+                SharedFailuresOn = SharedFailureRecheck.OnFor(historyHost,
+                    Environment.GetEnvironmentVariable("MUTATO_SHARED_FAILURES")),
+            };
             Sweep = sweep;
             // The prediction's second term, said out loud (#326). It is measured per run, so it is
             // the one budget input that varies with the machine the coverage pass happened to land

@@ -137,4 +137,55 @@ public class SharedFailuresTests
         await Assert.That(SharedFailureRecheck.Withdraw([], ledger, snapshotKills, withdrawn, CancellationToken.None))
             .IsTrue();
     }
+
+    /// <summary>After <see cref="SharedFailures{T}.StopAfter"/> checks with none overturned, new failures stand as read:
+    /// on VSTest suites every one checked was the mutants' own, at 30–50% of the run.</summary>
+    [Test]
+    public async Task It_stops_checking_new_failures_after_forty_checks_with_none_overturned()
+    {
+        var f = new SharedFailures<int>();
+        for (var i = 0; i < SharedFailures<int>.StopAfter; i++)
+        {
+            f.Redecide(Doc, $"message {i}", 2 * i, "A.cs", worker: 1);
+            await Assert.That(f.Redecide(Doc, $"message {i}", 2 * i + 1, "B.cs", worker: 2)).IsTrue();
+            f.Vouch(Doc, $"message {i}");
+        }
+
+        await Assert.That(f.Stopped).IsTrue();
+        f.Redecide(Doc, "late", 1000, "A.cs", worker: 1);
+        await Assert.That(f.Redecide(Doc, "late", 1001, "B.cs", worker: 2)).IsFalse();
+    }
+
+    /// <summary>One overturn keeps it checking, and a failure already suspect is re-decided whatever the count.</summary>
+    [Test]
+    public async Task An_overturn_keeps_it_checking_and_a_suspect_failure_is_always_redecided()
+    {
+        var f = new SharedFailures<int>();
+        f.Redecide(Doc, Leaked, 1, "A.cs", worker: 1);
+        f.Redecide(Doc, Leaked, 2, "B.cs", worker: 2);
+        f.Overturned(Doc, Leaked);
+        for (var i = 0; i < SharedFailures<int>.StopAfter; i++)
+        {
+            f.Redecide(Doc, $"message {i}", 10 + 2 * i, "A.cs", worker: 1);
+            f.Redecide(Doc, $"message {i}", 11 + 2 * i, "B.cs", worker: 2);
+        }
+
+        await Assert.That(f.Stopped).IsFalse();
+        await Assert.That(f.Redecide(Doc, Leaked, 500, "C.cs", worker: 7)).IsTrue();
+    }
+
+    [Test]
+    [Arguments("mtp", null, true)]
+    [Arguments("mtp-isolated", null, true)]
+    [Arguments("mtp-inproc", null, true)]
+    [Arguments("xunit", null, false)]
+    [Arguments("vstest", null, false)]
+    [Arguments("tunit-direct", null, false)]
+    [Arguments("tunit-runner", null, false)]
+    [Arguments("mtp", "0", false)]
+    [Arguments("vstest", "1", true)]
+    public async Task It_runs_on_the_mtp_hosts_unless_the_switch_says_otherwise(string host, string? env, bool on)
+    {
+        await Assert.That(SharedFailureRecheck.OnFor(host, env)).IsEqualTo(on);
+    }
 }
