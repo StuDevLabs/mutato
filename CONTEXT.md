@@ -239,6 +239,22 @@ A run-level annotation naming anything that qualifies how far the printed score 
 trusted (audits, recycles, requeues). The anti-invisibility surface: the engine never
 absorbs a health event silently.
 
+### Agent workflow
+
+**Detached run**:
+A run started with `mutato run --detach` (#641): it leads its own session and process group under a small
+supervisor process, so it outlives the shell or agent that started it, and it returns its id at once. One at a
+time per clone, by a lock every worktree shares. With no scope given (flag or config) it mutates only the working
+tree's changes against the default branch; `--all` widens it. `mutato cancel` stops it as Ctrl-C would.
+_Avoid_: background job, daemon (nothing stays running once the run ends)
+
+**Run state**:
+What a detached run says about itself in `.mutato/runs/<id>/status.json`: phase, progress, time left, scope, its
+supervisor's pid and, once it has ended, the exit code and its meaning in words. Written only by the run's own
+processes, always whole; every surface (`mutato status`, the MCP tools) only reads it. A run that hasn't ended but
+whose supervisor is gone reads as failed.
+_Avoid_: run status (that is one field of it, the phase)
+
 ### Emission
 
 **Site**:

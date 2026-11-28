@@ -191,8 +191,20 @@ public static class CliApp
         var worker = new Option<bool>("--worker") { Hidden = true };
         var coldRun = new Option<bool>("--cold-run") { Hidden = true };
 
-        var root = new RootCommand(RootDescription)
+        // Detached runs (#641): start the run in the background and return its id at once.
+        var detach = new Option<bool>("--detach")
         {
+            Description = "start the run in the background and print its id: it outlives this shell, and mutato status / mutato cancel follow and stop it (.mutato/runs/<id>/ holds its status, log and report). With no --since/--files/--filter here or in the config, it mutates only the working tree's changes against the default branch; --all widens it. One run at a time per clone"
+        };
+        var all = new Option<bool>("--all")
+        {
+            Description = "with --detach: mutate the whole repo instead of the default scope (the changes against the default branch)"
+        };
+        // Set by a detached run's supervisor: report to this run folder.
+        var runDir = new Option<string?>(DetachedRun.RunDirOption) { Hidden = true };
+
+        Option[] mutateOptions =
+        [
             config,
             project,
             tests,
@@ -241,23 +253,33 @@ public static class CliApp
             noReuse,
             noAwaitGuard,
             noPrecompile,
-            worker,
-            coldRun,
-        };
-        root.SetAction(async (pr, _) =>
+            detach,
+            all,
+            runDir,
+        ];
+        var root = new RootCommand(RootDescription) { worker, coldRun };
+        // `mutato run` is `mutato`: the same flags and the same run, named for scripts and for --detach.
+        var runCommand = new Command("run", "Run mutation testing (the same as mutato with no command).");
+        foreach (var o in mutateOptions)
         {
-            if (pr.GetValue(worker))
+            root.Options.Add(o);
+            runCommand.Options.Add(o);
+        }
+
+        async Task<int> Mutate(ParseResult pr)
+        {
+            if (pr.GetValue(detach))
             {
-                if (pr.GetValue(tests) is not { } workerTests)
-                {
-                    Console.Error.WriteLine("--worker requires --tests <dll>");
-                    return 1;
-                }
-                return await WorkerEntry.RunAsync(
-                    workerTests,
-                    pr.GetValue(host),
-                    TestSelection.From(pr.GetValue(testClass), pr.GetValue(excludeTestClass)),
-                    pr.GetValue(coldRun));
+                return RunCommands.StartDetached(
+                    RunCommands.ForwardedArgs(pr, detach, all),
+                    new RunCommands.ScopeFlags(pr.GetValue(since), pr.GetValue(files), pr.GetValue(filter),
+                        pr.GetValue(all), pr.GetValue(config)));
+            }
+            if (pr.GetValue(all))
+            {
+                Console.Error.WriteLine(
+                    "--all only applies with --detach (a run in the foreground already mutates everything in scope)");
+                return ExitCodes.NoResult;
             }
 
             var opts = new MutateOptions(
@@ -309,9 +331,37 @@ public static class CliApp
                 NoReuse: pr.GetValue(noReuse),
                 NoAwaitGuard: pr.GetValue(noAwaitGuard),
                 NoPrecompile: pr.GetValue(noPrecompile));
+            if (pr.GetValue(runDir) is { } reportTo)
+            {
+                using var reporter = RunReporter.Start(reportTo);
+                return await Orchestrator.RunAsync(opts);
+            }
             return await Orchestrator.RunAsync(opts);
-        });
+        }
 
+        root.SetAction(async (pr, _) =>
+        {
+            if (pr.GetValue(worker))
+            {
+                if (pr.GetValue(tests) is not { } workerTests)
+                {
+                    Console.Error.WriteLine("--worker requires --tests <dll>");
+                    return 1;
+                }
+                return await WorkerEntry.RunAsync(
+                    workerTests,
+                    pr.GetValue(host),
+                    TestSelection.From(pr.GetValue(testClass), pr.GetValue(excludeTestClass)),
+                    pr.GetValue(coldRun));
+            }
+            return await Mutate(pr);
+        });
+        runCommand.SetAction((pr, _) => Mutate(pr));
+
+        root.Subcommands.Add(runCommand);
+        root.Subcommands.Add(RunCommands.BuildStatusCommand());
+        root.Subcommands.Add(RunCommands.BuildCancelCommand());
+        root.Subcommands.Add(RunCommands.BuildSuperviseCommand());
         root.Subcommands.Add(BuildInitCommand());
         root.Subcommands.Add(BuildProbeCommand());
 

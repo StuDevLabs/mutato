@@ -334,6 +334,29 @@ public sealed class MutationConfig
         return cfg;
     }
 
+    /// <summary>The config a run in <paramref name="baseDir"/> would read, without any of <see cref="Load"/>'s exits or
+    /// warnings: for a caller that only peeks at it (a detached start asking whether it names a scope, #641). Null when
+    /// there is none, or it can't be read.</summary>
+    internal static MutationConfig? TryPeek(string? explicitPath, string baseDir)
+    {
+        var path = explicitPath is not null
+            ? Path.GetFullPath(explicitPath, baseDir)
+            : File.Exists(MutatoDir.ConfigPath(baseDir))
+                ? MutatoDir.ConfigPath(baseDir)
+                : Path.Combine(baseDir, LegacyFileName);
+        try
+        {
+            return File.Exists(path)
+                ? Deserialize(File.ReadAllText(path),
+                    string.Equals(Path.GetFileName(path), LegacyFileName, StringComparison.OrdinalIgnoreCase))
+                : null;
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     static MutationConfig? Deserialize(string json, bool legacy) => legacy
         ? JsonSerializer.Deserialize(json, LegacyConfigJsonContext.Default.MutationConfig)
         : JsonSerializer.Deserialize(json, ConfigJsonContext.Default.MutationConfig);

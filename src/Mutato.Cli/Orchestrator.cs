@@ -80,6 +80,14 @@ public static partial class Orchestrator
         // Ctrl-C = graceful abort from here on: stop scheduling, finish in-flight work,
         // report the partial results (exit 130). A second Ctrl-C kills outright.
         using var abort = new AbortSignal();
+        // A detached run cancelled before this process could hear the interrupt (it started after the signal) reads the
+        // request here, and stops before building anything.
+        if (RunReporter.Current is { CancelRequested: true })
+        {
+            Console.Error.WriteLine("aborted (cancelled) — nothing was mutated or scored.");
+            return 130;
+        }
+        RunReporter.Current?.Enter(RunPhase.Build);
 
         var sw = Stopwatch.StartNew();
 
@@ -5248,7 +5256,8 @@ public static partial class Orchestrator
         // artifact store). Nothing is created on disk until the report is written below.
         var htmlPath = plan.NoHtml
             ? null
-            : plan.Html ?? MutatoDir.DefaultHtmlReportPath(Directory.GetCurrentDirectory());
+            : plan.Html ?? RunReporter.Current?.DefaultHtmlReport
+                ?? MutatoDir.DefaultHtmlReportPath(Directory.GetCurrentDirectory());
         // Every suite's scan (ADR 0002): the suite is idempotent only if each that ran its second pass is, and the trust
         // banner speaks for the scan that has the most to say.
         var scans = ctx.FirstTouches ?? [ctx.FirstTouch];
@@ -5486,6 +5495,7 @@ public static partial class Orchestrator
                 plan.ThresholdBasis,
                 ctx.TargetOf,
                 ctx.Tests));
+            RunReporter.Current?.ReportWritten(hf);
         }
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak, plan.ThresholdBasis);
     }
