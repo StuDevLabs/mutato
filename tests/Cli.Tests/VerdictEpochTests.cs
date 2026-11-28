@@ -207,6 +207,8 @@ public class VerdictEpochTests
         "class B\n{\n    int P\n    {\n#if FEATURE\n        get => 3;\n#else\n        get => 2;\n#endif\n    }\n}\n")]
     [Arguments("src/Guarded/Budget.cs", "class B\n{\n    int M()\n    {\n#if FEATURE\n        return 1;\n#endif\n        return 2;\n    }\n}\n",
         "class B\n{\n    int M()\n    {\n#if FEATURE\n        return 3;\n#endif\n        return 2;\n    }\n}\n")]
+    [Arguments("src/Guarded/Emit.fs", "let r = a - b\n", "let r = a -b\n")]
+    [Arguments("src/Guarded/Emit.fs", "let r = f (x) - 1\n", "let r = f (x) -1\n")]
     [Arguments("src/Guarded/Emit.fs", "let f x = x + 1\nlet fx = 0\nlet x = 1\nlet budget = f x\n",
         "let f x = x + 1\nlet fx = 0\nlet x = 1\nlet budget = fx\n")]
     [Arguments("src/Guarded/Emit.fs", "let s = \"let[<A>]x\"\n", "let s = \"[<A>] letx\"\n")]

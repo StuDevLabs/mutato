@@ -324,7 +324,8 @@ internal static partial class VerdictSource
     }
 
     /// <summary>F#: the text with comments, whitespace and semicolons taken out, except inside string and character
-    /// literals, and kept as one space between two names, so <c>f x</c> (an application) is not <c>fx</c>. Fantomas
+    /// literals, and kept as one space between two names, so <c>f x</c> (an application) is not <c>fx</c>, and before
+    /// a prefix sign, so <c>a -b</c> (another application) is not <c>a - b</c>. Fantomas
     /// moves line breaks and indentation and trades a list's semicolons for line breaks, so none of the three may count.
     /// The price: an indentation-only edit that changes what F# code means, or <c>[ a; b ]</c> becoming
     /// <c>[ a b ]</c>, goes unseen.</summary>
@@ -420,6 +421,14 @@ internal static partial class VerdictSource
             else if (char.IsWhiteSpace(c) || c == ';' || (c == '|' && LeadingBar(i)))
             {
                 gap = true;
+                i++;
+            }
+            else if (c is '-' or '+' && gap && sb.Length > 0 && (IsIdentifier(sb[^1]) || sb[^1] is ')' or ']' or '}')
+                && i + 1 < text.Length && (char.IsLetterOrDigit(text[i + 1]) || text[i + 1] is '(' or '[' or '_' or '"'))
+            {
+                // f -1 applies f to -1 where f - 1 subtracts: a prefix sign keeps the space before it.
+                sb.Append(' ').Append(c);
+                gap = false;
                 i++;
             }
             else
