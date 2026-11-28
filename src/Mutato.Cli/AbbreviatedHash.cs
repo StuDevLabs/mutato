@@ -309,6 +309,14 @@ public static class AbbreviatedHash
 
     static void ReadPacked(string idxPath, string prefix, SortedSet<string> found, bool ownStore)
     {
+        // The pack is read before its index: one missing now was gone before the search, and is skipped as git skips
+        // it. A repack that removes both after this point takes the index too, so opening it throws, naming it,
+        // rather than the search quietly dropping its names.
+        if (PackObjectCount(Path.ChangeExtension(idxPath, ".pack")) is not { } packed)
+        {
+            return;
+        }
+
         using var f = new FileStream(
             idxPath,
             FileMode.Open,
@@ -326,12 +334,7 @@ public static class AbbreviatedHash
         var fanout = ReadFanout(f, idxPath);
 
         // The total, checked against the pack's own header: a fan-out that undercounts at the top end has no name
-        // after its last bucket to give it away. An index whose pack is gone is skipped, as git skips it.
-        if (PackObjectCount(Path.ChangeExtension(idxPath, ".pack")) is not { } packed)
-        {
-            return;
-        }
-
+        // after its last bucket to give it away.
         if (packed != (uint)fanout[255])
         {
             throw new InvalidDataException(

@@ -836,6 +836,18 @@ public class GitScopeTests
     }
 
     [Test]
+    public async Task Expand_skips_an_index_whose_pack_is_gone()
+    {
+        // Git ignores an .idx left without its .pack; so does the search, rather than failing every short hash.
+        var (dir, types) = DensePackedRepo("short-hash-orphan-idx");
+        var pack = Directory.GetFiles(Path.Combine(dir, ".git", "objects", "pack"), "*.pack").Single();
+        File.SetAttributes(pack, FileAttributes.Normal); // git writes packs read-only
+        File.Delete(pack);
+
+        await Assert.That(AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..7])).IsEmpty();
+    }
+
+    [Test]
     public async Task Expand_throws_on_a_pack_index_whose_fan_out_falls()
     {
         // A bucket read from a fan-out that falls could leave a competing match out, so the index is refused.
