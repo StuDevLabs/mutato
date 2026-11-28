@@ -4153,6 +4153,17 @@ public static partial class Orchestrator
                         {
                             sharedFailures.Vouch(sharedKiller, sharedHash);
                         }
+
+                        // As for any kill decided in a fresh worker: the kill stands, but a replay of its test that
+                        // fails with no mutant active means the mutant poisoned this worker, which goes before the next
+                        // mutant inherits it.
+                        if (CleanReplayOn && !abort.IsCancellationRequested
+                            && res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } freshFailed }
+                            && replayable.GetValueOrDefault(freshFailed, true) && !await ReplayCleanAsync(freshFailed))
+                        {
+                            Interlocked.Increment(ref CleanReplayRecycles);
+                            poisonedBy ??= freshFailed;
+                        }
                     }
                 }
 
