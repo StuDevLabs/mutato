@@ -1076,7 +1076,10 @@ public static partial class Orchestrator
         foreach (var m in suspects)
         {
             ledger.Record(m.Id, MutantStatus.Pending);
-            sweep.SnapshotKills.TryRemove(m.Id, out _);
+            if (sweep.SnapshotKills.TryRemove(m.Id, out var stale))
+            {
+                sweep.SnapshotWithdrawn.Add(stale);
+            }
         }
         if (abort.IsCancellationRequested)
         {
@@ -1093,6 +1096,11 @@ public static partial class Orchestrator
         {
             sweep.SnapshotKills[id] = kill;
         }
+        // And a hard kill there is the run's, for the summary's hard-kill breakdown.
+        foreach (var hard in recheck.HardKills)
+        {
+            sweep.HardKills.Add(hard);
+        }
         var survived = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Survived);
         var left = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Pending);
         ui.Note($"  note      : {suspects.Count - left} kill(s) taken as read before their failure turned out suspect, "
@@ -1108,8 +1116,17 @@ public static partial class Orchestrator
     {
         var warm = sweep.SnapshotKills.Values.OrderBy(k => k.M.Id).ToList();
         var cold = coldOutcome.SnapshotKills.OrderBy(k => k.M.Id).ToList();
-        if (!SnapshotFiles.RecheckEnabled || abort.IsCancellationRequested || warm.Count + cold.Count == 0)
+        // What withdrawn kills saw still says which tests write which files, so a survivor a collision passed is
+        // still looked for, though they are no kills to re-decide.
+        var withdrawn = sweep.SnapshotWithdrawn.ToList();
+        if (!SnapshotFiles.RecheckEnabled || abort.IsCancellationRequested || warm.Count + cold.Count + withdrawn.Count == 0)
         {
+            return;
+        }
+        if (warm.Count + cold.Count == 0)
+        {
+            await RecheckSnapshotSurvivorsAsync(sweep, withdrawn, new HashSet<int>(), warmCovered, coldMutants, coverage,
+                plan, budget, ledger, route, TimeSpan.FromSeconds(Math.Max(60, runSoFar.TotalSeconds)), ui, abort);
             return;
         }
 
@@ -1211,7 +1228,7 @@ public static partial class Orchestrator
         // and a collision there could have passed the test that should kill it. Nor was a pass among the cold
         // suites run side by side.
         var settledAlone = warm.Select(k => k.M.Id).Concat(unclear.Select(m => m.Id)).ToHashSet();
-        await RecheckSnapshotSurvivorsAsync(sweep, [.. warm, .. cold], settledAlone, warmCovered, coldMutants, coverage,
+        await RecheckSnapshotSurvivorsAsync(sweep, [.. warm, .. cold, .. withdrawn], settledAlone, warmCovered, coldMutants, coverage,
             plan, budget, ledger, route, coldLimit, ui, abort);
     }
 
@@ -2863,6 +2880,10 @@ public static partial class Orchestrator
         /// <summary>By mutant id: one entry each, so a later sweep's reading of a mutant (the shared-failure recheck)
         /// replaces its earlier one.</summary>
         public readonly ConcurrentDictionary<int, SnapshotKill> SnapshotKills = new();
+
+        /// <summary>Snapshot kills the shared-failure recheck withdrew, kept for what they saw: which tests wrote
+        /// which files, for the snapshot survivors' recheck. No longer kills to re-decide.</summary>
+        public readonly ConcurrentBag<SnapshotKill> SnapshotWithdrawn = new();
         public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
         public readonly ConcurrentDictionary<int, int> BudgetOf = new(); // mutant id -> adaptive budget used (ms)
 
