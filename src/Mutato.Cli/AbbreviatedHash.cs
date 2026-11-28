@@ -33,19 +33,40 @@ public static class AbbreviatedHash
         }
 
         prefix = prefix.ToLowerInvariant();
-        var found = new SortedSet<string>(StringComparer.Ordinal);
-        var stores = ObjectStores(gitDir);
-        for (var i = 0; i < stores.Count; i++)
+        for (var attempt = 1; ; attempt++)
         {
-            AddLoose(stores[i], prefix, found);
-            foreach (var idx in Files(Path.Combine(stores[i], "pack"), "*.idx"))
+            var found = new SortedSet<string>(StringComparer.Ordinal);
+            var stores = ObjectStores(gitDir);
+            var listed = new List<string[]>();
+            for (var i = 0; i < stores.Count; i++)
             {
-                AddPacked(idx, prefix, found, ownStore: i == 0); // the repository's own store comes first
+                AddLoose(stores[i], prefix, found);
+                var indexes = Files(Path.Combine(stores[i], "pack"), "*.idx");
+                listed.Add(indexes);
+                foreach (var idx in indexes)
+                {
+                    AddPacked(idx, prefix, found, ownStore: i == 0); // the repository's own store comes first
+                }
+            }
+
+            // A repack during the search installs packs this listing never saw and removes ones it did (with their
+            // loose objects), so names can move out of sight. The same pack set before and after means they didn't.
+            if (stores.Select((store, i) => Files(Path.Combine(store, "pack"), "*.idx").SequenceEqual(listed[i]))
+                    .All(same => same))
+            {
+                return [.. found];
+            }
+
+            if (attempt == MaxSearches)
+            {
+                throw new IOException(
+                    $"the object store changed under {MaxSearches} searches in a row (a repack running?); run again");
             }
         }
-
-        return [.. found];
     }
+
+    /// <summary>Searches tried before giving up on an object store that keeps changing under them.</summary>
+    const int MaxSearches = 3;
 
     /// <summary>Whether the repository reads objects from a store besides its own, through
     /// <c>objects/info/alternates</c> (<c>git clone --shared</c> or <c>--reference</c>). Reads only this repository's own alternates file, so the error path that asks never walks the chain.</summary>
@@ -309,19 +330,24 @@ public static class AbbreviatedHash
 
     static void ReadPacked(string idxPath, string prefix, SortedSet<string> found, bool ownStore)
     {
-        // The pack is read before its index: one missing now was gone before the search, and is skipped as git skips
-        // it. A repack that removes both after this point takes the index too, so opening it throws, naming it,
-        // rather than the search quietly dropping its names.
+        // An index without its pack is skipped, as git skips it. So is one that vanished since the listing: Expand
+        // relists the pack dirs after the search, and a repack that removed it shows there and the search reruns.
         if (PackObjectCount(Path.ChangeExtension(idxPath, ".pack")) is not { } packed)
         {
             return;
         }
 
-        using var f = new FileStream(
-            idxPath,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete);
+        FileStream f;
+        try
+        {
+            f = new FileStream(idxPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return;
+        }
+
+        using var _ = f;
         Span<byte> head = stackalloc byte[8];
         if (IndexVersion(f, head) is var version and not 2)
         {
@@ -467,12 +493,15 @@ public static class AbbreviatedHash
     static uint ReadBigEndian(ReadOnlySpan<byte> b) =>
         (uint)b[0] << 24 | (uint)b[1] << 16 | (uint)b[2] << 8 | b[3];
 
-    /// <summary>A directory's matching files; none when it isn't there, but an error when it can't be listed.</summary>
+    /// <summary>A directory's matching files in ordinal order, so two listings compare; none when it isn't there,
+    /// but an error when it can't be listed.</summary>
     static string[] Files(string dir, string pattern)
     {
         try
         {
-            return Directory.GetFiles(dir, pattern);
+            var files = Directory.GetFiles(dir, pattern);
+            Array.Sort(files, StringComparer.Ordinal);
+            return files;
         }
         catch (DirectoryNotFoundException)
         {
