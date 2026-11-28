@@ -622,15 +622,18 @@ public sealed class BuildTooling
     // (/warnaserror- + a severity=none analyzerconfig), but the test project and its sibling deps build
     // unrewritten. Global /p: values beat project-set ones, so these cover every project in the build.
     //
-    // RunAnalyzers=false hands csc /skipanalyzers+: no diagnostic analyzer or suppressor runs at all,
-    // while source generators still do (they may emit symbols the compile needs). The severity=none
-    // config only HID diagnostics, the analyzers still ran, and they cost: full test-project rebuilds
-    // took 22-51% less CPU without them (MoreLINQ, NodaTime, Scriban, Markdig), and Parlot's build
-    // fell from 56 s to 27 s wall (one third-party analyzer spent 125 s on Parlot.Tests). It also
-    // covers what the demotions can't: an explicit `severity = error` in an .editorconfig.
-    // Skipped suppressors bring back the warnings they used to hide, so the per-ID WarningsAsErrors
-    // list is cleared too: TreatWarningsAsErrors=false leaves it in force. Real compiler errors
-    // (CSxxxx) still fail the build.
+    // RunAnalyzers=false hands csc /skipanalyzers+: no diagnostic analyzer runs, while source
+    // generators and diagnostic SUPPRESSORS still do (checked on SDK 8.0.424, 9.0.317 and 10.0.403:
+    // NUnit.Analyzers' CS8618 suppressor still hides a CS8618 an .editorconfig raised to error), so a
+    // warning a suppressor hid stays hidden. The severity=none config only HID analyzer diagnostics,
+    // the analyzers still ran, and they cost: full test-project rebuilds took 22-51% less CPU without
+    // them (MoreLINQ, NodaTime, Scriban, Markdig), and Parlot's build fell from 56 s to 27 s wall (one
+    // third-party analyzer spent 125 s on Parlot.Tests). Skipping them also covers an analyzer rule an
+    // .editorconfig sets to `severity = error`, which the demotions below can't reach.
+    // TreatWarningsAsErrors=false leaves a per-ID WarningsAsErrors list (`nullable`, CS-numbers) in
+    // force, and a newer SDK's new warnings in it fail the build the same way, so it is cleared too.
+    // A compiler warning an .editorconfig raises to error still fails, as it does in the repo's own
+    // build. Real compiler errors (CSxxxx) still fail the build.
     internal static readonly string[] NonAuthoritative =
     [
         "/p:RunAnalyzers=false",

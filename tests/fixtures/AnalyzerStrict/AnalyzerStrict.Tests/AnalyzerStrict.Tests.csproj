@@ -15,9 +15,8 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <!-- Named warnings made fatal on their own, which TreatWarningsAsErrors=false leaves in
-         force. Skipping analyzers also skips diagnostic SUPPRESSORS, so a warning a suppressor
-         used to hide comes back; listed here it would fail the build. mutato clears the list:
-         the deliberate CS0219 in CalcTests.cs stands in for such a warning. -->
+         force: a newer SDK's new warning in such a list fails the build like a warnaserror one.
+         mutato clears the list; the deliberate CS0219 in CalcTests.cs stands in for that warning. -->
     <WarningsAsErrors>CS0219</WarningsAsErrors>
   </PropertyGroup>
 
