@@ -61,7 +61,9 @@ public class ShadowedInternalsTests : IDisposable
         await Assert.That(said).Contains("host: mtp");
         await Assert.That(said).Contains(Consumer);
         await Assert.That(said).Contains($"{Core} {Suites}");
-        await Assert.That(said).Contains("#565");
+        await Assert.That(said).Contains("binds mutato's own");
+        // No internal issue number in what the user reads.
+        await Assert.That(said).DoesNotContain("#");
     }
 
     [Test]

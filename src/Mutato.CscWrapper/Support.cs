@@ -268,7 +268,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        // Bitwise (#417): its rows join the same schema as Logical's & <-> |, after it, so
+        // Bitwise (#417): its rows join the same schema as the & <-> | swap, after it, so
         // the shipped rows keep their shape.
         // csc lexes the schema's text, so a bare binary operand of a Bitwise swap is
         // parenthesised: ^ -> & binds tighter than the ^ it replaces.
@@ -2307,9 +2307,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             case SyntaxKind.LogicalOrExpression:
                 return ("Logical", new() { SyntaxKind.LogicalAndExpression });
             case SyntaxKind.BitwiseAndExpression:
-                return ("Logical", new() { SyntaxKind.BitwiseOrExpression });
+                return (AndOrCategory(node), new() { SyntaxKind.BitwiseOrExpression });
             case SyntaxKind.BitwiseOrExpression:
-                return ("Logical", new() { SyntaxKind.BitwiseAndExpression });
+                return (AndOrCategory(node), new() { SyntaxKind.BitwiseAndExpression });
         }
 
         // Arithmetic & relational require NUMERIC operands. Ask the model.
@@ -2350,6 +2350,22 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 }),
             _ => ("", new())
         };
+    }
+
+    // & <-> | is the same swap on every operand type, but on integers and flags enums (nullable or not) it is a bit
+    // operation, which the by-operator summary reports as Bitwise; on bools, and a user type's own operator, Logical.
+    private string AndOrCategory(BinaryExpressionSyntax node)
+    {
+        if (_model.GetSymbolInfo(node).Symbol is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator })
+        {
+            return "Logical";
+        }
+        var t = _model.GetTypeInfo(node.Left).ConvertedType;
+        if (t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            t = nullable.TypeArguments[0];
+        }
+        return IsIntegral(t) || t?.TypeKind == TypeKind.Enum ? "Bitwise" : "Logical";
     }
 
     // Bitwise (#417) on integral operands only: bool & / | / ^ are Logical's (it already swaps
