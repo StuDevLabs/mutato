@@ -12,8 +12,11 @@ namespace Mutato;
 /// The default value reads as an unscored <see cref="MutantStatus.Pending"/>, which is exactly
 /// what an unrecorded mutant is.</summary>
 public readonly record struct Verdict(MutantStatus Status, long Millis, string? InferredReason,
-    string? KilledBy = null, string? Reason = null, int Overrun = 0)
+    string? KilledBy = null, string? Reason = null, int Overrun = 0, bool DeadlineEnded = false)
 {
+    // DeadlineEnded: a warm kill whose failure came from a deadline guard stopping a wait (a guard kill, or a failure
+    // naming MutationTimeoutException), not from an assertion. Read only by the reports that say how far a verdict can
+    // be trusted (#641): unlike InferredReason it moves nothing in the run history or the isolation audit.
     /// <summary>Scored on the conservative "an untrusted run is not a survivor" principle (a hang
     /// past its budget, a cooperative timeout, an under-ran covering set) rather than on a watched
     /// test result. Timing-dependent by construction — the isolation audit must not read a flip in
@@ -37,8 +40,8 @@ public sealed class VerdictLedger
     private readonly ConcurrentDictionary<int, Verdict> verdicts = new();
 
     public void Record(int mutantId, MutantStatus status, long millis = 0, string? inferredReason = null,
-        string? killedBy = null, string? reason = null, int overrun = 0) =>
-        verdicts[mutantId] = new Verdict(status, millis, inferredReason, killedBy, reason, overrun);
+        string? killedBy = null, string? reason = null, int overrun = 0, bool deadlineEnded = false) =>
+        verdicts[mutantId] = new Verdict(status, millis, inferredReason, killedBy, reason, overrun, deadlineEnded);
 
     /// <summary>The verdict so far; an unrecorded mutant is Pending.</summary>
     public Verdict this[int mutantId] => verdicts.GetValueOrDefault(mutantId);

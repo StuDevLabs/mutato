@@ -44,6 +44,41 @@ mutation at all … fix the failing tests first*. A failed run also shows the en
 of its log. A run whose process died without saying how it ended (killed, out of
 memory) reads as failed, with the signal when there was one.
 
+## Read the survivors
+
+```bash
+mutato survivors               # the latest run: a page of each group
+mutato survivors --group survived --offset 10 --limit 10
+mutato survivors --files "Parser*.cs" --json
+mutato setup                   # what a run here would use; nothing is built
+```
+
+`survivors` lists the run's mutants in three groups, a page at a time (10 per
+group by default, 100 at most):
+
+- **survived**: covering tests ran and all passed with the mutant active. These are
+  the gaps a test could close.
+- **untrusted**: verdicts Mutato doesn't stand behind. Some were never scored, some
+  timed out instead of failing a test, and some were decided where an earlier
+  mutant could have filled a cache first. Don't write tests for these.
+- **noCoverage**: mutants no test runs at all.
+
+Each entry gives the mutant's **handle**, `file:line`, operator, the change on one
+line (`qty > 10 → qty >= 10`), the containing member, and the names of the
+covering tests. The handle is stable across runs: adding tests, or editing
+elsewhere in the file, leaves it alone, and editing the mutant's own lines makes
+it a different mutant. The totals and the score come first.
+
+A survivor is a signal, not a hard rule. Some mutants change the code without
+changing what it does (equivalent mutants), and no test can kill them; leave
+those alone. A test that exists only to pin an implementation detail is worse
+than a survivor.
+
+`setup` (and `setup --json`) shows what a run here would use, without building
+anything: the config, the targets and test projects (from the config, or
+discovered), whether the tests reference `Mutato.Testing`, what a detached run
+with no scope would mutate, and any run in progress.
+
 ## Stop it
 
 ```bash
@@ -65,6 +100,7 @@ Each detached run has a folder, `.mutato/runs/<id>/`:
 | `status.json` | The run state: phase, progress, time left, scope, pid, and at the end the exit code and its meaning. Always written whole, so a reader never sees half of one. |
 | `run.log` | Everything the run printed (what `--plain` prints in a terminal). |
 | `mutation-report.html` | The report, unless `--html` or the config sends it elsewhere. |
+| `results.json` | Every mutant with its handle, change, verdict and covering tests: what `survivors` reads. |
 
 The folder hides itself from git. A new run deletes the oldest ended runs beyond
 the latest 20.

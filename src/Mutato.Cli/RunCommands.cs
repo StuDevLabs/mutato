@@ -212,6 +212,81 @@ internal static class RunCommands
         return cmd;
     }
 
+    public static Command BuildSurvivorsCommand()
+    {
+        var id = new Argument<string?>("id")
+        {
+            Arity = ArgumentArity.ZeroOrOne,
+            Description = "the run (default: the latest)"
+        };
+        var files = new Option<string?>("--files")
+        { Description = "only mutants in source files matching these globs (comma-separated; the --files rule)" };
+        var group = new Option<string?>("--group")
+        { Description = "one group only: survived, untrusted or noCoverage (default: a page of each)" };
+        var offset = new Option<int>("--offset") { Description = "skip this many in each group" };
+        var limit = new Option<int>("--limit")
+        {
+            Description = $"at most this many per group (default {RunQueries.DefaultLimit}, at most {RunQueries.MaxLimit})",
+            DefaultValueFactory = _ => RunQueries.DefaultLimit,
+        };
+        var json = new Option<bool>("--json") { Description = "print the page as JSON" };
+        var cmd = new Command("survivors",
+            "List a detached run's survivors, a page at a time: each with its handle, file:line, operator, the change, "
+          + "the containing member and the covering tests. Mutants no test reaches, and verdicts mutato doesn't stand "
+          + "behind (never scored, timed out), are listed as their own groups.")
+        { id, files, group, offset, limit, json };
+        cmd.SetAction(pr =>
+        {
+            var (page, error) = RunQueries.Survivors(Directory.GetCurrentDirectory(), pr.GetValue(id),
+                pr.GetValue(files), pr.GetValue(group), pr.GetValue(offset), pr.GetValue(limit));
+            if (page is null)
+            {
+                Console.Error.WriteLine($"mutato: {error}");
+                return ExitCodes.NoResult;
+            }
+            if (pr.GetValue(json))
+            {
+                Console.WriteLine(JsonSerializer.Serialize(page, RunQueriesJsonContext.Default.SurvivorsPage));
+            }
+            else
+            {
+                foreach (var line in RunQueries.Describe(page))
+                {
+                    Console.WriteLine(line);
+                }
+            }
+            return ExitCodes.Completed;
+        });
+        return cmd;
+    }
+
+    public static Command BuildSetupCommand()
+    {
+        var json = new Option<bool>("--json") { Description = "print the setup as JSON" };
+        var cmd = new Command("setup",
+            "Show what a run here would use, without building anything: the config, the targets and test projects "
+          + "(from the config, or discovered), whether the tests reference Mutato.Testing, what a detached run with no "
+          + "scope would mutate, and any run in progress.")
+        { json };
+        cmd.SetAction(pr =>
+        {
+            var setup = RunQueries.DescribeSetup(Directory.GetCurrentDirectory());
+            if (pr.GetValue(json))
+            {
+                Console.WriteLine(JsonSerializer.Serialize(setup, RunQueriesJsonContext.Default.SetupDescription));
+            }
+            else
+            {
+                foreach (var line in RunQueries.Describe(setup))
+                {
+                    Console.WriteLine(line);
+                }
+            }
+            return ExitCodes.Completed;
+        });
+        return cmd;
+    }
+
     public static Command BuildSuperviseCommand()
     {
         var dir = new Argument<string>("run-dir");
