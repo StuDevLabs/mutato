@@ -41,11 +41,14 @@ public static class AbbreviatedHash
             var complete = true;
             for (var i = 0; i < stores.Count; i++)
             {
-                AddLoose(stores[i], prefix, found);
+                // The packs are listed before the loose objects are read: a repack that loosens a replaced pack's
+                // unreachable objects (-A) after this point changes the pack set, so the pass reruns; one that
+                // finished before it left them loose, where AddLoose finds them.
                 var packDir = Path.Combine(stores[i], "pack");
                 var indexes = Files(packDir, "*.idx");
                 var packs = new HashSet<string>(Files(packDir, "*.pack"), StringComparer.Ordinal);
                 listed.Add(indexes);
+                AddLoose(stores[i], prefix, found);
                 foreach (var idx in indexes)
                 {
                     // An index whose pack wasn't listed is left over, and skipped as git skips it. One whose pack was
