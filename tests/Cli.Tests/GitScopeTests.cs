@@ -695,7 +695,8 @@ public class GitScopeTests
         var pack = Path.ChangeExtension(idx, ".pack");
         File.WriteAllText(Path.ChangeExtension(idx, ".keep"), "");
         Git(dir, "config", "pack.indexVersion", "1");
-        await Assert.That(AbbreviatedHash.ReindexCommand(idx)).IsEqualTo($"git index-pack --index-version=2 \"{pack}\"");
+        await Assert.That(AbbreviatedHash.ReindexCommand(idx)).IsEqualTo(
+            $"git index-pack --index-version=2 \"{pack}\"");
         Git(dir, "index-pack", "--index-version=2", pack);
 
         await Assert.That(GitScope.LayoutHint(dir)).IsEmpty();
