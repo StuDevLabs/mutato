@@ -282,6 +282,22 @@ public class MemoryAdmissionTests
         await Assert.That(oneUp).IsEqualTo(none);
     }
 
+    /// <summary>The cold runs memory lets run at once once the lanes have drained (#647): what the time-left estimate
+    /// spreads the cold tail over, rather than the CPU's slots alone. NodaTime's 16 GB run fit 7 of 1.6 GB, not 16.
+    /// </summary>
+    [Test]
+    public async Task Cold_runs_alone_are_as_many_as_fit_the_budget_and_no_more_than_the_slots()
+    {
+        var plan = MemoryPlan.Size(8, false, 16 * Gb, 500 * Mb, 1600 * Mb, null);
+
+        await Assert.That(plan.ColdRunsAlone(16)).IsEqualTo(7);
+        await Assert.That(plan.ColdRunsAlone(4)).IsEqualTo(4);
+        // One always runs, whatever it weighs.
+        await Assert.That(MemoryPlan.Size(1, false, 4 * Gb, 500 * Mb, 6000 * Mb, null).ColdRunsAlone(16)).IsEqualTo(1);
+        // Nothing measured: the slots stand.
+        await Assert.That(MemoryPlan.Size(8, false, 16 * Gb, 500 * Mb, 0, null).ColdRunsAlone(16)).IsEqualTo(16);
+    }
+
     [Test]
     public async Task Lanes_stop_being_held_room_for_once_started_or_the_sweep_ends()
     {
