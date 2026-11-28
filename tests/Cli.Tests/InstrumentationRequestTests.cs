@@ -46,6 +46,7 @@ public class InstrumentationRequestTests
         IgnoreMethods = ["*Exception.ctor", "Lib.*.Throw*"],
         // Default-on: the full payload is the one that carries the opt-out.
         AwaitGuard = false,
+        Optimize = true,
     };
 
     static InstrumentationRequest RoundTrip(InstrumentationRequest req)
@@ -74,6 +75,7 @@ public class InstrumentationRequestTests
         await Assert.That(back.IncludeGenerated).IsEqualTo(req.IncludeGenerated);
         await Assert.That(back.IgnoreMethods.SequenceEqual(req.IgnoreMethods)).IsTrue();
         await Assert.That(back.AwaitGuard).IsEqualTo(req.AwaitGuard);
+        await Assert.That(back.Optimize).IsEqualTo(req.Optimize);
     }
 
     [Test]
@@ -99,7 +101,7 @@ public class InstrumentationRequestTests
     }
 
     [Test]
-    public async Task The_payload_is_exactly_the_twelve_documented_keys()
+    public async Task The_payload_is_exactly_the_thirteen_documented_keys()
     {
         var keys = Full().ToEnvironment().Keys.ToHashSet();
 
@@ -117,6 +119,7 @@ public class InstrumentationRequestTests
             InstrumentationRequest.IncludeGeneratedKey,
             InstrumentationRequest.IgnoreMethodsKey,
             InstrumentationRequest.NoAwaitGuardKey,
+            InstrumentationRequest.OptimizeKey,
         ])).IsTrue().Because($"got: {string.Join(", ", keys)}");
     }
 
@@ -208,6 +211,8 @@ public class InstrumentationRequestTests
             // Adds no mutant, but changes the woven code: a cached build woven without the
             // guard must not be reused for a run that wants it.
             ("AwaitGuard", baseline with { AwaitGuard = true }),
+            // Adds no mutant either, but compiles the woven assembly another way.
+            ("Optimize", baseline with { Optimize = false }),
         ];
 
         foreach (var (field, variant) in variants)

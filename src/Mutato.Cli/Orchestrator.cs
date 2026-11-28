@@ -1436,6 +1436,9 @@ public static partial class Orchestrator
             IncludeGenerated = IncludeGenerated,
             IgnoreMethods = Config.IgnoreMethods ?? [],
             AwaitGuard = AwaitGuard,
+            // Opt-in until it's measured across the corpus: MUTATO_OPTIMIZE=1 compiles the instrumented
+            // projects with /optimize+ (Markdig: wall 19:35 -> 8:55, verdicts within run-to-run noise).
+            Optimize = Environment.GetEnvironmentVariable("MUTATO_OPTIMIZE") == "1",
         };
     }
 
