@@ -176,6 +176,10 @@
       "type": "boolean",
       "description": "Precompile the suite's assemblies to native code (ReadyToRun) after the build, so the run's test processes don't each JIT-compile the same code (default: true). crossgen2 is downloaded once through your NuGet sources; images are cached across runs in mutato's cache; Debug builds are left to the JIT. `--no-precompile` turns it off for one run."
     },
+    "optimize": {
+      "type": "boolean",
+      "description": "C#: compile the projects under mutation with optimizations (/optimize+), keeping the configuration's defines (DEBUG, so Debug.Assert still runs) and building the test projects as usual (default: true). Instrumented Debug code runs several times slower, and its larger stack frames can overflow deep-recursion tests that pass in your own build. Verdicts are kept separately in the run history for each setting. `--no-optimize` turns it off for one run."
+    },
     "history": {
       "type": "string",
       "description": "The run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and merged back when the run ends. Default: in the user's cache, shared by every worktree of the clone (`MUTATO_CACHE_DIR` moves the cache). Relative to the folder holding `.mutato/`. `--no-history` turns it off for one run."

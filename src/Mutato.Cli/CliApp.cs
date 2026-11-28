@@ -180,6 +180,10 @@ public static class CliApp
         {
             Description = "don't precompile the suite's assemblies to native code before the run. By default crossgen2 (downloaded once through your NuGet sources) compiles them after the build, so the run's test processes don't each JIT-compile the same code; only optimized assemblies are compiled (a Debug build is left to the JIT), and images are cached across runs"
         };
+        var noOptimize = new Option<bool>("--no-optimize")
+        {
+            Description = "compile the instrumented C# projects without optimizations, as the configuration builds them. By default mutato compiles them with /optimize+ and keeps the configuration's defines (DEBUG, so Debug.Assert still runs) and the test projects as built: instrumented Debug code runs several times slower, and its larger stack frames can overflow deep-recursion tests that pass in your own build"
+        };
         var sharedOutput = new Option<bool>("--shared-output")
         {
             Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato-<config> tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them"
@@ -253,6 +257,7 @@ public static class CliApp
             noReuse,
             noAwaitGuard,
             noPrecompile,
+            noOptimize,
             detach,
             all,
             runDir,
@@ -330,7 +335,8 @@ public static class CliApp
                 NoHistory: pr.GetValue(noHistory),
                 NoReuse: pr.GetValue(noReuse),
                 NoAwaitGuard: pr.GetValue(noAwaitGuard),
-                NoPrecompile: pr.GetValue(noPrecompile));
+                NoPrecompile: pr.GetValue(noPrecompile),
+                NoOptimize: pr.GetValue(noOptimize));
             if (pr.GetValue(runDir) is { } reportTo)
             {
                 using var reporter = RunReporter.Start(reportTo);

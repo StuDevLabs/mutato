@@ -156,7 +156,7 @@ public static partial class Orchestrator
             get; private set;
         } = [];
         /// <summary>The suite-wide records (the second unmutated pass, the memory measured) go by the setup of the first
-        /// target it reaches.</summary>
+        /// target it reaches, optimized when any target it reaches is.</summary>
         public string HistorySetup
         {
             get; private set;
@@ -431,6 +431,14 @@ public static partial class Orchestrator
             get; init;
         }
 
+        /// <summary>Whether <paramref name="t"/> was compiled with /optimize+: only csc-mutato acts on the switch.</summary>
+        private bool Optimized(BuiltTarget t) =>
+            Plan.Optimize && InstrumentationRequest.FrontEndFor(t.Project) == InstrumentationFrontEnd.Csc;
+
+        /// <summary>Whether a target this suite reaches was compiled optimized: what makes <c>--no-optimize</c> worth
+        /// naming when its baseline is red. An F#-only suite's isn't, whatever the run's other suites test.</summary>
+        private bool ReachesOptimized => Reach.Any(k => Optimized(Targets[k]));
+
         /// <summary>This suite's setups, and what the second unmutated pass can take from the run history (#549).
         /// <paramref name="historyFile"/> is the history as the run read it at the start.</summary>
         public void PrepareHistory(RunHistory? historyFile)
@@ -438,12 +446,18 @@ public static partial class Orchestrator
             var suiteId = Plan.TestsProject is { } setupProject
                 ? HistoryStore.SuiteId(setupProject)
                 : Path.GetFileName(Tests);
-            Setups = Targets.Select(t => RunHistory.SetupOf(
+
+            string Setup(BuiltTarget t, bool optimized) => RunHistory.SetupOf(
                 suiteId,
                 RunHistory.TargetFrameworkOf(Path.Combine(TestDir, t.TargetFileName)),
                 Plan.Bt.Configuration,
-                Plan.Selection)).ToArray();
-            HistorySetup = Setups[Reach[0]];
+                Plan.Selection,
+                optimized);
+
+            Setups = Targets.Select(t => Setup(t, Optimized(t))).ToArray();
+            // The suite-wide records describe every target it reaches, so they are optimized when any of those is: a
+            // suite that reaches an F# target first and a C# one after must not read the memory measured unoptimized.
+            HistorySetup = Setup(Targets[Reach[0]], ReachesOptimized);
 
             TestBuild = historyFile is not null && Plan.Recheck != RecheckMode.Off ? BuiltFingerprint : null;
             // Only the default recheck takes the history's answer: --recheck asks for the pass itself. The files are read
@@ -540,7 +554,7 @@ public static partial class Orchestrator
                 }
                 Console.Error.WriteLine(
                     "fix or exclude the failing tests (--exclude-test-class <class>), then rerun; --baseline-only re-checks without mutating.");
-                if (ConfigurationHint(Plan.Bt.Configuration) is { } hint)
+                if (ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
                 {
                     Console.Error.WriteLine(hint);
                 }
@@ -641,7 +655,7 @@ public static partial class Orchestrator
                     Console.WriteLine("    " + l);
                 }
             }
-            if (baseline.Failed != 0 && ConfigurationHint(Plan.Bt.Configuration) is { } hint)
+            if (baseline.Failed != 0 && ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
             {
                 Console.WriteLine("  " + hint);
             }

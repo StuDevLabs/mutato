@@ -176,6 +176,7 @@ what to do about it:
 | `--no-history` | Neither read nor write the run history. |
 | `--no-reuse` | Re-run every mutant instead of reusing its verdict from the run history. |
 | `--no-precompile` | Don't [precompile](#precompiling-the-suite) the suite before the run. |
+| `--no-optimize` | Compile the code under test [without optimizations](#optimized-code-under-test), as its configuration builds it. |
 
 Start with a narrow `--filter` on a single type; widen it once the baseline is
 green and the score looks sane.
@@ -417,7 +418,9 @@ output folder to native code (ReadyToRun) with crossgen2, once for the whole
 run. The run prints how many it precompiled and how long that took.
 
 - **Only optimized assemblies.** Packages are compiled, and so are your own
-  assemblies when you build Release (`-c Release`). A Debug build is left to the
+  assemblies when you build Release (`-c Release`) and the code under test,
+  which mutato [compiles optimized](#optimized-code-under-test) by default. A
+  Debug build of anything else (your test project) is left to the
   JIT: the runtime never recompiles a Debug assembly's code, so precompiled
   Debug code would run slower in hot loops than the JIT's, and left alone it
   behaves exactly as it always has. The IL stays in each file, and the runtime
@@ -441,6 +444,33 @@ run. The run prints how many it precompiled and how long that took.
   alone.
 
 Pass `--no-precompile`, or set `"precompile": false`, to turn it off.
+
+## Optimized code under test
+
+mutato compiles the projects it mutates with optimizations (`/optimize+`),
+whatever the configuration. Everything else about the build stays as configured:
+the configuration's defines (so `#if DEBUG` code and `Debug.Assert` still run in
+a Debug build), and your test projects, which are built as usual.
+
+- **It's faster.** Instrumented Debug code runs several times slower than
+  optimized code. On a survey of 22 open-source libraries, suites with heavy
+  tests ran 10–40% faster with it (Markdig 39%, Cronos 31%), and none got slower
+  beyond noise.
+- **It's closer to your own build in one way.** Instrumentation makes Debug
+  stack frames larger. Unoptimized, a test that recurses deeply can overflow the
+  stack under mutato alone, crashing the run's coverage pass or killing mutants
+  that your own test run would let survive.
+- **It can differ from Debug in others.** Optimized code ends a local
+  variable's lifetime at its last use rather than at the end of the method, and
+  compiles async methods to structs that don't allocate when they complete
+  synchronously. A test that depends on the Debug behaviour, such as an object
+  staying alive until the method returns, goes red. A red Debug baseline
+  suggests `--no-optimize` for this reason.
+
+Pass `--no-optimize`, or set `"optimize": false`, to build the code under test
+exactly as its configuration says. Each choice keeps its own run history:
+verdicts decided with optimized code are not reused without it, and the other
+way round. F# targets are always built as configured.
 
 ## Exit codes
 

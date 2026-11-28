@@ -213,6 +213,12 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>Compile the instrumented C# projects with optimizations, keeping the configuration's defines
+    /// (<see cref="Mutato.InstrumentationRequest.Optimize"/>). Default: on.</summary>
+    public bool? Optimize
+    {
+        get; set;
+    }
     public ThresholdConfig? Thresholds
     {
         get; set;

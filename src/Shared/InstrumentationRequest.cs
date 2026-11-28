@@ -49,7 +49,7 @@ internal sealed record InstrumentationRequest
     public const string IncludeGeneratedKey = "MUTATO_INCLUDE_GENERATED";
     public const string IgnoreMethodsKey = "MUTATO_IGNORE_METHODS";
     public const string NoAwaitGuardKey = "MUTATO_NO_AWAIT_GUARD";
-    public const string OptimizeKey = "MUTATO_OPTIMIZE_TARGET";
+    public const string NoOptimizeKey = "MUTATO_NO_OPTIMIZE";
     public const string TargetsKey = "MUTATO_TARGETS";
 
     // ignore-methods travels as one value: `|` can't appear in a method name or a glob.
@@ -148,11 +148,13 @@ internal sealed record InstrumentationRequest
     /// defines. Debug code runs every Sel/Hit call and the target's own code unoptimized: Markdig's test bodies took
     /// ~1.8 ms a test instrumented against 0.18 ms plain, and an optimized assembly is also one precompile takes.
     /// Only the compiles the wrapper instruments change; the tests' own assemblies stay as built. It changes the
-    /// woven assembly, so it is in the stamp. C# only.</summary>
+    /// woven assembly, so it is in the stamp. On by default; --no-optimize (or config <c>optimize: false</c>) turns it
+    /// off. C# only: an F# target builds as its configuration says, which is what off does, so it isn't reported as
+    /// unhonoured.</summary>
     public bool Optimize
     {
         get; init;
-    }
+    } = true;
 
     /// <summary>The run's targets, when it names them in a list (ADR 0002): each compile looks itself up in it
     /// (<see cref="ForCompile"/>), and one that isn't there passes through. It replaces <see cref="OnlyAssembly"/>,
@@ -261,15 +263,15 @@ internal sealed record InstrumentationRequest
             env[IgnoreMethodsKey] = string.Join(IgnoreMethodsSeparator, IgnoreMethods);
         }
 
-        // Default-on, so the key carries the opt-out: a bare wrapper invocation guards too.
+        // Default-on, so the keys carry the opt-outs: a bare wrapper invocation guards and optimizes too.
         if (!AwaitGuard)
         {
             env[NoAwaitGuardKey] = "1";
         }
 
-        if (Optimize)
+        if (!Optimize)
         {
-            env[OptimizeKey] = "1";
+            env[NoOptimizeKey] = "1";
         }
 
         return env;
@@ -402,7 +404,7 @@ internal sealed record InstrumentationRequest
                 IgnoreMethodsSeparator,
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             AwaitGuard = env(NoAwaitGuardKey) != "1",
-            Optimize = env(OptimizeKey) == "1",
+            Optimize = env(NoOptimizeKey) != "1",
             Targets = env(TargetsKey) is { Length: > 0 } targets ? ReadTargets(targets) : null,
         };
     }
@@ -475,11 +477,6 @@ internal sealed record InstrumentationRequest
             if (IgnoreMethods.Count > 0)
             {
                 flags.Add("ignore-methods");
-            }
-
-            if (Optimize)
-            {
-                flags.Add("MUTATO_OPTIMIZE");
             }
         }
         // Each gated row names the front-ends that act on it (GatedOperators.HonouredBy);

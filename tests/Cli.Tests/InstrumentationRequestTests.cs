@@ -44,9 +44,9 @@ public class InstrumentationRequestTests
         },
         IncludeGenerated = true,
         IgnoreMethods = ["*Exception.ctor", "Lib.*.Throw*"],
-        // Default-on: the full payload is the one that carries the opt-out.
+        // Default-on: the full payload is the one that carries the opt-outs.
         AwaitGuard = false,
-        Optimize = true,
+        Optimize = false,
     };
 
     static InstrumentationRequest RoundTrip(InstrumentationRequest req)
@@ -96,8 +96,9 @@ public class InstrumentationRequestTests
         await Assert.That(back.Gated).IsEmpty();
         await Assert.That(back.IncludeGenerated).IsFalse();
         await Assert.That(back.IgnoreMethods).IsEmpty();
-        // The await guard is on by default, so an empty request (a bare wrapper run) guards.
+        // The await guard and optimization are on by default, so an empty request (a bare wrapper run) has both.
         await Assert.That(back.AwaitGuard).IsTrue();
+        await Assert.That(back.Optimize).IsTrue();
     }
 
     [Test]
@@ -119,7 +120,7 @@ public class InstrumentationRequestTests
             InstrumentationRequest.IncludeGeneratedKey,
             InstrumentationRequest.IgnoreMethodsKey,
             InstrumentationRequest.NoAwaitGuardKey,
-            InstrumentationRequest.OptimizeKey,
+            InstrumentationRequest.NoOptimizeKey,
         ])).IsTrue().Because($"got: {string.Join(", ", keys)}");
     }
 
@@ -212,7 +213,7 @@ public class InstrumentationRequestTests
             // guard must not be reused for a run that wants it.
             ("AwaitGuard", baseline with { AwaitGuard = true }),
             // Adds no mutant either, but compiles the woven assembly another way.
-            ("Optimize", baseline with { Optimize = false }),
+            ("Optimize", baseline with { Optimize = true }),
         ];
 
         foreach (var (field, variant) in variants)
@@ -256,23 +257,22 @@ public class InstrumentationRequestTests
         };
 
         // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/GATED; the C#-only knobs must surface,
-        // config-only ignore-methods (#466) by its key, as it has no flag, and the opt-in optimized
-        // build by its environment variable.
+        // and config-only ignore-methods (#466) by its key, as it has no flag.
         // --since is deliberately absent: the CLI re-filters line-level after
         // instrumentation, so on F# it is wasted work, not a wrong answer.
         // --guard-removal, --assignment-removal, --call-removal, --linq-unwrap, --math-methods,
         // --date-time-units, --numeric-unary and --for-increments ride along because they are csc rows
         // (#357, #361, #418, #415, #419, #420, #417, #527) — on an F# target they buy nothing, exactly as an fsc row buys
         // nothing on a C# one. --pattern-constants is on neither list: both front-ends honour it.
-        // --no-await-guard (set in Full) is on neither: fsc-mutato weaves no await guard, so
-        // off is what it already does.
+        // --no-await-guard and --no-optimize (both set in Full) are on neither: fsc-mutato weaves no
+        // await guard and doesn't optimize, so off is what it already does; optimize, on by default, is
+        // not reported either, or every F# run would warn about a switch nobody set.
         await Assert.That(req.UnhonouredBy(InstrumentationFrontEnd.Fsc).SequenceEqual(
             [
                 "--numeric-literals",
                 "--data-detail",
                 "--include-generated",
                 "ignore-methods",
-                "MUTATO_OPTIMIZE",
                 "--guard-removal",
                 "--assignment-removal",
                 "--call-removal",

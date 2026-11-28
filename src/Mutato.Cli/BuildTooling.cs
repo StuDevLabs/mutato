@@ -781,8 +781,8 @@ public sealed class BuildTooling
         // The target list wins over the single-target keys in the wrappers, so one inherited from the caller's shell
         // would decide what a two-step build instruments and where its catalog goes. Only the request sets it.
         psi.Environment.Remove(InstrumentationRequest.TargetsKey);
-        // Likewise the optimize switch: an inherited one would compile optimized under a stamp that says it is not.
-        psi.Environment.Remove(InstrumentationRequest.OptimizeKey);
+        // Likewise the optimize opt-out: an inherited one would compile unoptimized under a stamp that says optimized.
+        psi.Environment.Remove(InstrumentationRequest.NoOptimizeKey);
         foreach (var (k, v) in extraEnv)
         {
             psi.Environment[k] = v;
