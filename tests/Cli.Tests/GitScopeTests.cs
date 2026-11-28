@@ -71,6 +71,32 @@ public class GitScopeTests
         return stdout;
     }
 
+    /// <summary>Runs <paramref name="command"/> through bash in <paramref name="dir"/>, as a user pasting it would,
+    /// with the same machine-independent git config as <see cref="Git"/>.</summary>
+    static void Shell(string dir, string command)
+    {
+        var psi = new ProcessStartInfo("bash")
+        {
+            WorkingDirectory = dir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        psi.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
+        psi.Environment["GIT_CONFIG_SYSTEM"] = "/dev/null";
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(command);
+        using var p = Process.Start(psi)!;
+        var stdoutTask = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEnd();
+        stdoutTask.GetAwaiter().GetResult();
+        p.WaitForExit();
+        if (p.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"{command} failed in {dir}: {stderr}");
+        }
+    }
+
     static void Write(string dir, string relPath, string content)
     {
         var p = Path.Combine(dir, relPath);
@@ -689,15 +715,22 @@ public class GitScopeTests
             .Throws<InvalidDataException>();
         // GitReader fails on HEAD before any short hash is expanded, so the run's error names the fix itself.
         await Assert.That(GitScope.Compute("HEAD", dir)).IsNull();
-        await Assert.That(GitScope.LayoutHint(dir)).Contains(idx).And.Contains(AbbreviatedHash.ReindexCommand(idx));
+        var command = AbbreviatedHash.ReindexCommand(idx)!;
+        await Assert.That(GitScope.LayoutHint(dir)).Contains(idx).And.Contains(command);
+        await Assert.That(command).DoesNotContain(dir); // no repository path to be read as shell code
 
-        // The suggested index-pack fixes the index even where a repack wouldn't: a kept pack, or pack.indexVersion=1.
-        var pack = Path.ChangeExtension(idx, ".pack");
+        // The suggested command, pasted into a shell inside the repository, fixes the index even where a repack
+        // wouldn't: a kept pack, under pack.indexVersion=1.
         File.WriteAllText(Path.ChangeExtension(idx, ".keep"), "");
         Git(dir, "config", "pack.indexVersion", "1");
-        await Assert.That(AbbreviatedHash.ReindexCommand(idx)).IsEqualTo(
-            $"git index-pack --index-version=2 \"{pack}\"");
-        Git(dir, "index-pack", "--index-version=2", pack);
+        if (!OperatingSystem.IsWindows())
+        {
+            Shell(dir, command);
+        }
+        else
+        {
+            Git(dir, "index-pack", "--index-version=2", Path.ChangeExtension(idx, ".pack"));
+        }
 
         await Assert.That(GitScope.LayoutHint(dir)).IsEmpty();
         await Assert.That(GitScope.Compute("HEAD", dir)).IsNotNull();
@@ -716,7 +749,37 @@ public class GitScopeTests
         }
 
         await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..6]))
-            .Throws<IOException>();
+            .Throws<InvalidDataException>();
+    }
+
+    [Test]
+    [Arguments("pack-$(touch pwned).idx")]
+    [Arguments("pack-`id`.idx")]
+    [Arguments("pack-.idx")]
+    [Arguments("other.idx")]
+    public async Task Reindex_command_is_offered_only_for_git_pack_names(string fileName)
+    {
+        // Anything but git's pack-<hex> name could carry shell syntax into the pasted command, so none is offered.
+        await Assert.That(AbbreviatedHash.ReindexCommand(Path.Combine("objects", "pack", fileName))).IsNull();
+        await Assert.That(AbbreviatedHash.ReindexAdvice(Path.Combine("objects", "pack", fileName)))
+            .Contains("git index-pack --index-version=2");
+    }
+
+    [Test]
+    public async Task Expand_throws_on_a_pack_index_whose_fan_out_falls()
+    {
+        // A bucket read from a fan-out that falls could leave a competing match out, so the index is refused.
+        var (dir, types) = DensePackedRepo("short-hash-bad-fanout");
+        var idx = Directory.GetFiles(Path.Combine(dir, ".git", "objects", "pack"), "*.idx").Single();
+        File.SetAttributes(idx, FileAttributes.Normal); // git writes packs read-only
+        using (var f = new FileStream(idx, FileMode.Open, FileAccess.Write))
+        {
+            f.Position = 8; // fan-out[0]: past every later count
+            f.Write([0x7F, 0xFF, 0xFF, 0xFF]);
+        }
+
+        await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..6]))
+            .Throws<InvalidDataException>();
     }
 
     [Test]

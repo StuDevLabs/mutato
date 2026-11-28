@@ -51,10 +51,26 @@ public static class AbbreviatedHash
     public static bool BorrowsObjects(string gitDir) =>
         AlternateEntries(Path.Combine(CommonDir(gitDir), "objects")).Count > 0;
 
-    /// <summary>Rewrites one pack's index as version 2 in place. Not <c>git repack</c>: it leaves a pack with a
-    /// <c>.keep</c> file as it is, and under <c>pack.indexVersion=1</c> writes v1 again.</summary>
-    public static string ReindexCommand(string idxPath) =>
-        $"git index-pack --index-version=2 \"{Path.ChangeExtension(idxPath, ".pack")}\"";
+    /// <summary>Rewrites one pack's index as version 2 in place, run from inside the repository. Not
+    /// <c>git repack</c>: it leaves a pack with a <c>.keep</c> file as it is, and under <c>pack.indexVersion=1</c>
+    /// writes v1 again. The command holds no path from the repository, only git's own <c>pack-&lt;hex&gt;</c> name,
+    /// so pasting it into a shell can't run anything a directory name smuggles in; null for any other name.
+    /// </summary>
+    public static string? ReindexCommand(string idxPath)
+    {
+        var name = Path.GetFileNameWithoutExtension(idxPath);
+        return name.StartsWith("pack-", StringComparison.Ordinal)
+            && name.Length > 5
+            && name[5..].All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f')
+            ? $"git index-pack --index-version=2 \"$(git rev-parse --git-common-dir)/objects/pack/{name}.pack\""
+            : null;
+    }
+
+    /// <summary>How to fix a v1 index, as the tail of a sentence.</summary>
+    internal static string ReindexAdvice(string idxPath) =>
+        ReindexCommand(idxPath) is { } command
+            ? $"`{command}` rewrites it as version 2"
+            : "`git index-pack --index-version=2` on its pack rewrites it as version 2";
 
     /// <summary>The pack indexes in the repository's own store that aren't version 2. GitReader can't read one, so
     /// every ref fails, long before an abbreviated hash is expanded.</summary>
@@ -301,15 +317,15 @@ public static class AbbreviatedHash
         {
             throw new InvalidDataException(
                 $"pack index {idxPath} is version {version}, which mutato can't read (only version 2); "
-              + $"`{ReindexCommand(idxPath)}` rewrites it");
+              + ReindexAdvice(idxPath));
         }
 
-        const long fanoutAt = 8;
-        const long namesAt = fanoutAt + 256 * 4;
+        const long namesAt = 8 + 256 * 4;
+        var fanout = ReadFanout(f, idxPath);
 
         var firstByte = Convert.ToByte(prefix[..2], 16);
-        var lo = firstByte == 0 ? 0 : ReadFanout(f, fanoutAt, firstByte - 1);
-        var hi = ReadFanout(f, fanoutAt, firstByte);
+        var lo = firstByte == 0 ? 0 : fanout[firstByte - 1];
+        var hi = fanout[firstByte];
 
         // Lower bound of the prefix among the names in the first-byte bucket, then read forward while they match.
         var key = PrefixKey(prefix);
@@ -346,12 +362,34 @@ public static class AbbreviatedHash
     /// nibble, so <c>abc</c> searches from <c>abc0</c>, past the <c>ab0</c>..<c>abb</c> names it doesn't match.</summary>
     static byte[] PrefixKey(string prefix) => Convert.FromHexString(prefix.Length % 2 == 0 ? prefix : prefix + "0");
 
-    static int ReadFanout(FileStream f, long fanoutAt, int index)
+    /// <summary>A v2 index's fan-out, checked against the file before any bucket is trusted: counts never fall, and
+    /// the file holds the names, CRCs, offsets and two trailing hashes that the last count implies. A malformed index
+    /// is an error, since a bucket read from it could leave out a competing match.</summary>
+    static int[] ReadFanout(FileStream f, string idxPath)
     {
-        Span<byte> b = stackalloc byte[4];
-        f.Position = fanoutAt + index * 4L;
-        f.ReadExactly(b);
-        return checked((int)ReadBigEndian(b));
+        Span<byte> raw = stackalloc byte[256 * 4];
+        f.Position = 8;
+        f.ReadExactly(raw);
+        var fanout = new int[256];
+        for (var i = 0; i < 256; i++)
+        {
+            var count = ReadBigEndian(raw[(i * 4)..]);
+            if (count > int.MaxValue || (i > 0 && count < fanout[i - 1]))
+            {
+                throw new InvalidDataException($"pack index {idxPath} is malformed: its fan-out isn't ascending");
+            }
+
+            fanout[i] = (int)count;
+        }
+
+        var needed = 8 + 256 * 4 + (long)fanout[255] * (HashBytes + 4 + 4) + 2 * HashBytes;
+        if (f.Length < needed)
+        {
+            throw new InvalidDataException(
+                $"pack index {idxPath} is malformed: {f.Length} bytes, too short for its {fanout[255]} objects");
+        }
+
+        return fanout;
     }
 
     static void ReadName(FileStream f, long at, byte[] into)
