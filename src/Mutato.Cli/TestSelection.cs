@@ -157,7 +157,9 @@ public sealed class TestSelection
             var dot = full.LastIndexOf('.');
             return (Full: full, Bare: dot < 0 ? full : full[(dot + 1)..]);
         }).ToList();
+
         bool None(string p) => !names.Any(n => PatternMatches(p, n.Full, n.Bare));
+
         return
         [
             .. Include.Where(None).Select(p => $"--test-class {p}"),
