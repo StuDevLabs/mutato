@@ -675,6 +675,21 @@ public class GitScopeTests
     }
 
     [Test]
+    public async Task Expand_throws_on_a_version_1_pack_index()
+    {
+        // GitReader can't read a v1 index whatever the ref, so a name found in one would only fail later.
+        var (dir, types) = DensePackedRepo("short-hash-v1-idx");
+        var packDir = Path.Combine(dir, ".git", "objects", "pack");
+        var idx = Directory.GetFiles(packDir, "*.idx").Single();
+        File.SetAttributes(idx, FileAttributes.Normal); // git writes packs read-only
+        File.Delete(idx);
+        Git(packDir, "index-pack", "--index-version=1", "-o", idx, Path.ChangeExtension(idx, ".pack"));
+
+        await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..6]))
+            .Throws<InvalidDataException>();
+    }
+
+    [Test]
     public async Task Expand_throws_on_a_truncated_pack_index()
     {
         // A pack index it can't read might hold a second match, so the search fails rather than answer short.

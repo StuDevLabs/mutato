@@ -91,9 +91,9 @@ public sealed class GitScope
                 + "`git repack -a -d` copies them into this repository"
                 : "";
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception)
         {
-            return "";
+            return ""; // only a hint on an error path: it must never replace the error it explains
         }
     }
 

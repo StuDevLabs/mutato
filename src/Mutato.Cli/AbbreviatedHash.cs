@@ -241,8 +241,9 @@ public static class AbbreviatedHash
         }
     }
 
-    /// <summary>Pack index v2 (<c>\377tOc</c>, version 2) or the headerless v1: a 256-entry cumulative fan-out by
-    /// first byte, then the sorted names — packed back to back in v2, each after a 4-byte offset in v1.</summary>
+    /// <summary>Pack index v2 (<c>\377tOc</c>, version 2): a 256-entry cumulative fan-out by first byte, then the
+    /// sorted names back to back. Any other index is an error: GitReader can't read the headerless v1 either, so a
+    /// name found there would only fail later, and skipping the index could make a prefix look unique.</summary>
     static void AddPacked(string idxPath, string prefix, SortedSet<string> found)
     {
         try
@@ -265,16 +266,16 @@ public static class AbbreviatedHash
             FileShare.ReadWrite | FileShare.Delete);
         Span<byte> head = stackalloc byte[8];
         f.ReadExactly(head);
-        var v2 = head[0] == 0xFF && head[1] == (byte)'t' && head[2] == (byte)'O' && head[3] == (byte)'c';
-        if (v2 && ReadBigEndian(head[4..]) != 2)
+        var headed = head[0] == 0xFF && head[1] == (byte)'t' && head[2] == (byte)'O' && head[3] == (byte)'c';
+        if (!headed || ReadBigEndian(head[4..]) != 2)
         {
-            throw new InvalidDataException($"pack index {idxPath} is version {ReadBigEndian(head[4..])}, not 2");
+            throw new InvalidDataException(
+                $"pack index {idxPath} is version {(headed ? ReadBigEndian(head[4..]) : 1)}, which mutato can't read "
+              + "(only version 2); `git repack -a -d` rewrites it");
         }
 
-        long fanoutAt = v2 ? 8 : 0;
-        long namesAt = fanoutAt + 256 * 4;
-        int stride = v2 ? HashBytes : 4 + HashBytes;
-        int nameOffset = v2 ? 0 : 4;
+        const long fanoutAt = 8;
+        const long namesAt = fanoutAt + 256 * 4;
 
         var firstByte = Convert.ToByte(prefix[..2], 16);
         var lo = firstByte == 0 ? 0 : ReadFanout(f, fanoutAt, firstByte - 1);
@@ -287,7 +288,7 @@ public static class AbbreviatedHash
         while (a < b)
         {
             var mid = a + (b - a) / 2;
-            ReadName(f, namesAt + (long)mid * stride + nameOffset, name);
+            ReadName(f, namesAt + (long)mid * HashBytes, name);
             if (name.AsSpan().SequenceCompareTo(key) < 0)
             {
                 a = mid + 1;
@@ -300,7 +301,7 @@ public static class AbbreviatedHash
 
         for (var i = a; i < hi; i++)
         {
-            ReadName(f, namesAt + (long)i * stride + nameOffset, name);
+            ReadName(f, namesAt + (long)i * HashBytes, name);
             var hex = Convert.ToHexStringLower(name);
             if (!hex.StartsWith(prefix, StringComparison.Ordinal))
             {
