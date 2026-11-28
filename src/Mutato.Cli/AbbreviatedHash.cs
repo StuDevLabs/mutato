@@ -325,6 +325,19 @@ public static class AbbreviatedHash
         const long namesAt = 8 + 256 * 4;
         var fanout = ReadFanout(f, idxPath);
 
+        // The total, checked against the pack's own header: a fan-out that undercounts at the top end has no name
+        // after its last bucket to give it away. An index whose pack is gone is skipped, as git skips it.
+        if (PackObjectCount(Path.ChangeExtension(idxPath, ".pack")) is not { } packed)
+        {
+            return;
+        }
+
+        if (packed != (uint)fanout[255])
+        {
+            throw new InvalidDataException(
+                $"pack index {idxPath} is malformed: it counts {fanout[255]} objects, its pack {packed}");
+        }
+
         var firstByte = Convert.ToByte(prefix[..2], 16);
         var lo = firstByte == 0 ? 0 : fanout[firstByte - 1];
         var hi = fanout[firstByte];
@@ -413,6 +426,33 @@ public static class AbbreviatedHash
         }
 
         return fanout;
+    }
+
+    /// <summary>The object count in a pack's header (<c>PACK</c>, version, count), or null when the pack isn't
+    /// there.</summary>
+    static uint? PackObjectCount(string packPath)
+    {
+        FileStream f;
+        try
+        {
+            f = new FileStream(packPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+
+        using (f)
+        {
+            Span<byte> head = stackalloc byte[12];
+            f.ReadExactly(head);
+            if (head[0] != (byte)'P' || head[1] != (byte)'A' || head[2] != (byte)'C' || head[3] != (byte)'K')
+            {
+                throw new InvalidDataException($"pack {packPath} has no PACK header");
+            }
+
+            return ReadBigEndian(head[8..]);
+        }
     }
 
     static void ReadName(FileStream f, long at, byte[] into)

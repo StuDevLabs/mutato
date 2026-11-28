@@ -766,13 +766,17 @@ public class GitScopeTests
     }
 
     [Test]
-    public async Task Expand_throws_on_a_fan_out_miscount_that_still_ascends()
+    [Arguments("first")]
+    [Arguments("ff")]
+    public async Task Expand_throws_on_a_fan_out_miscount_that_still_ascends(string bucket)
     {
-        // One count off by one keeps the table ascending but drops the bucket's last name; the names either side of
-        // the bucket give it away.
-        var (dir, types) = DensePackedRepo("short-hash-miscount-fanout");
+        // One count off by one keeps the table ascending but drops the bucket's last name. The names either side of
+        // the bucket give it away, and for the top bucket (whose count is the total) the pack's own count does.
+        var (dir, types) = DensePackedRepo($"short-hash-miscount-fanout-{bucket}");
         var idx = Directory.GetFiles(Path.Combine(dir, ".git", "objects", "pack"), "*.idx").Single();
-        var target = types.Keys.First();
+        var target = bucket == "ff"
+            ? types.Keys.First(k => k.StartsWith("ff", StringComparison.Ordinal))
+            : types.Keys.First();
         var at = 8 + Convert.ToByte(target[..2], 16) * 4;
         File.SetAttributes(idx, FileAttributes.Normal); // git writes packs read-only
         using (var f = new FileStream(idx, FileMode.Open, FileAccess.ReadWrite))
