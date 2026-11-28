@@ -208,7 +208,8 @@ internal static partial class VerdictSource
     /// <summary>
     /// The choices Curb makes beyond layout, each written one way: braces around every statement a loop, an <c>if</c>,
     /// a <c>using</c> or a <c>lock</c> controls, and an expression body for a body that is one expression (Curb turns
-    /// <c>{ return x; }</c> into <c>=&gt; x</c> when it fits a line, and back when it doesn't).
+    /// <c>{ return x; }</c> into <c>=&gt; x</c> when it fits a line, and back when it doesn't). Nothing that holds a
+    /// directive is collapsed: the tokens it drops would take an <c>#if</c> and the code it turns off with them.
     /// </summary>
     private sealed class CurbForms : CSharpSyntaxRewriter
     {
@@ -287,7 +288,7 @@ internal static partial class VerdictSource
         public override SyntaxNode? VisitPropertyDeclaration(PropertyDeclarationSyntax node)
         {
             var visited = (PropertyDeclarationSyntax)base.VisitPropertyDeclaration(node)!;
-            return visited.AccessorList is { Accessors: [var get] }
+            return visited.AccessorList is { Accessors: [var get], ContainsDirectives: false }
                 && get.IsKind(SyntaxKind.GetAccessorDeclaration)
                 && get is { AttributeLists.Count: 0, Modifiers.Count: 0, ExpressionBody: { } body }
                 ? visited.WithAccessorList(null).WithExpressionBody(body).WithSemicolonToken(Semicolon)
@@ -299,7 +300,7 @@ internal static partial class VerdictSource
         /// <c>() =&gt; P()</c>.</summary>
         private static ExpressionSyntax? Returned(BlockSyntax? block) =>
             block?.Statements is [ReturnStatementSyntax { Expression: { } x }]
-            && !block.OpenBraceToken.ContainsDirectives && !block.CloseBraceToken.ContainsDirectives
+            && !block.ContainsDirectives
                 ? x
                 : null;
 
@@ -310,7 +311,7 @@ internal static partial class VerdictSource
         /// <summary>The one expression a block body is: its only statement, a <c>return x;</c>, an expression or a
         /// <c>throw</c>.</summary>
         private static ArrowExpressionClauseSyntax? Arrow(BlockSyntax? body) => body?.Statements is [var only]
-            && !body.OpenBraceToken.ContainsDirectives && !body.CloseBraceToken.ContainsDirectives
+            && !body.ContainsDirectives
             && only switch
             {
                 ReturnStatementSyntax { Expression: { } x } => x,
