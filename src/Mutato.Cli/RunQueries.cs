@@ -55,7 +55,8 @@ internal sealed record SetupDescription
     {
         get; init;
     }
-    /// <summary>Where the projects come from: "config", "discovered", or "none".</summary>
+    /// <summary>Where the projects come from: "config", "discovered" (the one pair discovery settles on), "defaults"
+    /// (what `mutato init --yes` would set up, which a run takes when discovery settles nothing), or "none".</summary>
     public required string Source
     {
         get; init;
@@ -267,16 +268,20 @@ internal static class RunQueries
         IReadOnlyList<string>? candidates = null;
         if (targets.Count == 0 && suites.Count == 0 && config?.Tests is null)
         {
-            var analysis = ProjectDiscovery.Analyze(repoDir);
-            if (analysis.Auto is { } pair)
+            // As a run picks (#647): the pair discovery settles on its own, else what `mutato init --yes` would set up.
+            var why = new StringWriter();
+            if (ProjectPicker.ForRun(repoDir, why) is { } picked)
             {
-                targets = [PathCanon.Full(pair.Project)];
-                suites = [PathCanon.Full(pair.TestsProject)];
+                targets = [.. picked.Targets.Select(PathCanon.Full)];
+                suites = [.. picked.Suites.Select(PathCanon.Full)];
+                source = picked.Paired ? "discovered" : "defaults";
             }
             else
             {
                 source = "none";
+                var analysis = ProjectDiscovery.Analyze(repoDir);
                 problem ??= analysis.Error
+                    ?? (why.ToString().Trim() is { Length: > 0 } said ? said : null)
                     ?? "no target/test project pair could be picked: pass project and testsProject, or run `mutato init`";
                 candidates = [.. analysis.Tests.Concat(analysis.Targets).Select(p => RunResults.Relative(repoDir, p))];
             }
