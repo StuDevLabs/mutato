@@ -190,13 +190,25 @@ public class VerdictEpochTests
         await Assert.That(repo.Hash()).IsNotEqualTo(pin);
     }
 
+    /// <summary>Edits the normalising must not take for layout: code an <c>#if</c> turns off, a string in it, a lambda
+    /// that stops returning its call (another overload), and an F# application that becomes a name.</summary>
     [Test]
-    public async Task Code_an_if_turns_off_counts_too()
+    [Arguments("src/Guarded/Budget.cs", "class B\n{\n#if NEVER\n    int Limit => 4;\n#endif\n}\n",
+        "class B\n{\n#if NEVER\n    int Limit => 5;\n#endif\n}\n")]
+    [Arguments("src/Guarded/Budget.cs", "class B\n{\n#if NEVER\n    string S => \"a b\";\n#endif\n}\n",
+        "class B\n{\n#if NEVER\n    string S => \"ab\";\n#endif\n}\n")]
+    [Arguments("src/Guarded/Budget.cs", "class B { void M() => Score(() => { Probe(); }); }",
+        "class B { void M() => Score(() => { return Probe(); }); }")]
+    [Arguments("src/Guarded/Budget.cs", "class B { void M() => Score(x => { Probe(x); }); }",
+        "class B { void M() => Score(x => { return Probe(x); }); }")]
+    [Arguments("src/Guarded/Emit.fs", "let f x = x + 1\nlet fx = 0\nlet x = 1\nlet budget = f x\n",
+        "let f x = x + 1\nlet fx = 0\nlet x = 1\nlet budget = fx\n")]
+    public async Task A_change_that_looks_like_layout_but_is_not_moves_it(string path, string before, string after)
     {
         using var repo = new Repo();
-        repo.Write("src/Guarded/Budget.cs", "class Budget\n{\n#if NEVER\n    int Limit => 4;\n#endif\n}\n");
+        repo.Write(path, before);
         var pin = repo.Hash();
-        repo.Write("src/Guarded/Budget.cs", "class Budget\n{\n#if NEVER\n    int Limit => 5;\n#endif\n}\n");
+        repo.Write(path, after);
         await Assert.That(repo.Hash()).IsNotEqualTo(pin);
     }
 

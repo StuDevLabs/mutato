@@ -167,8 +167,8 @@ internal static partial class VerdictSource
     };
 
     /// <summary>C#: Roslyn's tokens, one per line, with no trivia but the preprocessor's, after
-    /// <see cref="CurbForms"/>. Code an <c>#if</c> turns off is trivia too, so it is kept with its whitespace taken
-    /// out.</summary>
+    /// <see cref="CurbForms"/>. Code an <c>#if</c> turns off is trivia too, so it is read as tokens of its
+    /// own.</summary>
     private static string CSharp(string text)
     {
         var sb = new StringBuilder();
@@ -195,7 +195,10 @@ internal static partial class VerdictSource
                 }
                 else if (t.IsKind(SyntaxKind.DisabledTextTrivia))
                 {
-                    sb.Append(string.Concat(t.ToString().Where(c => !char.IsWhiteSpace(c)))).Append('\n');
+                    foreach (var d in SyntaxFactory.ParseTokens(t.ToString()))
+                    {
+                        sb.Append(d.Text).Append('\n');
+                    }
                 }
             }
         }
@@ -270,13 +273,13 @@ internal static partial class VerdictSource
                 : node);
 
         public override SyntaxNode? VisitParenthesizedLambdaExpression(ParenthesizedLambdaExpressionSyntax node) =>
-            base.VisitParenthesizedLambdaExpression(Arrow(node.Block) is { } e
-                ? node.WithBlock(null).WithExpressionBody(e.Expression)
+            base.VisitParenthesizedLambdaExpression(Returned(node.Block) is { } e
+                ? node.WithBlock(null).WithExpressionBody(e)
                 : node);
 
         public override SyntaxNode? VisitSimpleLambdaExpression(SimpleLambdaExpressionSyntax node) =>
-            base.VisitSimpleLambdaExpression(Arrow(node.Block) is { } e
-                ? node.WithBlock(null).WithExpressionBody(e.Expression)
+            base.VisitSimpleLambdaExpression(Returned(node.Block) is { } e
+                ? node.WithBlock(null).WithExpressionBody(e)
                 : node);
 
         // int P { get => x; } and int P => x.
@@ -289,6 +292,15 @@ internal static partial class VerdictSource
                 ? visited.WithAccessorList(null).WithExpressionBody(body).WithSemicolonToken(Semicolon)
                 : visited;
         }
+
+        /// <summary>The expression a lambda's block returns, when returning it is all the block does. Not a block that
+        /// only calls: <c>() =&gt; { P(); }</c> converts to an <c>Action</c> alone, and an overload can tell it from
+        /// <c>() =&gt; P()</c>.</summary>
+        private static ExpressionSyntax? Returned(BlockSyntax? block) =>
+            block?.Statements is [ReturnStatementSyntax { Expression: { } x }]
+            && !block.OpenBraceToken.ContainsDirectives && !block.CloseBraceToken.ContainsDirectives
+                ? x
+                : null;
 
         private static SyntaxToken Semicolon => SyntaxFactory.Token(SyntaxKind.SemicolonToken);
 
@@ -310,8 +322,10 @@ internal static partial class VerdictSource
     }
 
     /// <summary>F#: the text with comments, whitespace and semicolons taken out, except inside string and character
-    /// literals. Fantomas moves line breaks and indentation, and trades a list's semicolons for line breaks, so none of
-    /// the three may count; that an indentation-only edit can change what F# code means is the price.</summary>
+    /// literals, and kept as one space between two names, so <c>f x</c> (an application) is not <c>fx</c>. Fantomas
+    /// moves line breaks and indentation and trades a list's semicolons for line breaks, so none of the three may count.
+    /// The price: an indentation-only edit that changes what F# code means, or <c>[ a; b ]</c> becoming
+    /// <c>[ a b ]</c>, goes unseen.</summary>
     private static string FSharp(string text)
     {
         var sb = new StringBuilder(text.Length);
@@ -319,11 +333,15 @@ internal static partial class VerdictSource
         // Where in sb the last identifier or keyword began: with the whitespace gone, sb alone can't tell "with" from
         // the end of "startswith".
         var word = -1;
+        // Whether layout, a semicolon or a comment came since the last thing kept: between two names it stays as one
+        // space, so f x (an application) is not fx (a name).
+        var gap = false;
         while (i < text.Length)
         {
             var c = text[i];
             if (c == '/' && At(i + 1, '/'))
             {
+                gap = true;
                 while (i < text.Length && text[i] != '\n')
                 {
                     i++;
@@ -331,6 +349,7 @@ internal static partial class VerdictSource
             }
             else if (c == '(' && At(i + 1, '*') && !At(i + 2, ')'))
             {
+                gap = true;
                 // Block comments nest; (*) is the multiplication operator, not one.
                 var depth = 0;
                 do
@@ -385,27 +404,38 @@ internal static partial class VerdictSource
                     }
                 }
                 sb.Append(text, start, Math.Min(i, text.Length) - start);
+                gap = false;
             }
             else if (c == '\'' && CharLiteralLength(i) is var n and > 0)
             {
                 sb.Append(text, i, n);
                 i += n;
+                gap = false;
+            }
+            else if (char.IsWhiteSpace(c) || c == ';' || (c == '|' && LeadingBar(i)))
+            {
+                gap = true;
+                i++;
             }
             else
             {
-                if (!char.IsWhiteSpace(c) && c != ';' && !(c == '|' && LeadingBar(i)))
+                if (IsIdentifier(c) && (i == 0 || !IsIdentifier(text[i - 1])))
                 {
-                    if (IsIdentifier(c) && (i == 0 || !IsIdentifier(text[i - 1])))
+                    // After an attribute too, so [<Literal>] let x reads the same wherever the attribute sits.
+                    if (gap && sb.Length > 0 && (IsIdentifier(
+                            sb[^1]) || sb[^1] == ']' && sb.Length > 1 && sb[^2] == '>'))
                     {
-                        word = sb.Length;
+                        sb.Append(' ');
                     }
-                    sb.Append(c);
+                    word = sb.Length;
                 }
+                sb.Append(c);
+                gap = false;
                 i++;
             }
         }
         // let [<Literal>] x and [<Literal>] let x: Fantomas writes the second.
-        return LetAttributes().Replace(sb.ToString(), "$1let");
+        return LetAttributes().Replace(sb.ToString(), "$1 let");
 
         bool At(int at, char ch) => at < text.Length && text[at] == ch;
 
@@ -443,7 +473,8 @@ internal static partial class VerdictSource
         }
     }
 
-    [GeneratedRegex(@"let((?:\[<.*?>\])+)")]
+    // The let, with the space that parted it from a name before it: the attribute needs none.
+    [GeneratedRegex(@"(?:(?<=[\w']) |(?<![\w' ]))let((?:\[<.*?>\])+)")]
     private static partial Regex LetAttributes();
 
     /// <summary>Project and build files: the elements and attributes, without comments or layout.</summary>
