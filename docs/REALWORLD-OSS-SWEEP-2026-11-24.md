@@ -290,6 +290,10 @@ report size unchanged), #598 (5 of Pidgin's 6 run-1 errors).
 
 ## Re-running
 
+The sweep scripts (`series.sh`, `analyze.py`, `mkset.sh`, `gt.sh`, `gtsum.py`, `batch-*.sh`) are not in the
+repo. They live on the dev box in `~/realworld/runs/sweep-1124`, beside the run logs and reports, as for the
+first sweep. The ground-truth steps wrap `scripts/realworld/groundtruth.py`; copy that directory to repeat the sweep.
+
 ```bash
 M=$(scripts/realworld/install-mutato.sh)                  # ~/realworld/tools/mutato-1a6e80895
 R=~/realworld/runs/sweep-1124; C=~/realworld/clones/sweep-1124
