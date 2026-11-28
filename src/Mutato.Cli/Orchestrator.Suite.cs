@@ -156,7 +156,7 @@ public static partial class Orchestrator
             get; private set;
         } = [];
         /// <summary>The suite-wide records (the second unmutated pass, the memory measured) go by the setup of the first
-        /// target it reaches.</summary>
+        /// target it reaches, optimized when any target it reaches is.</summary>
         public string HistorySetup
         {
             get; private set;
@@ -446,13 +446,18 @@ public static partial class Orchestrator
             var suiteId = Plan.TestsProject is { } setupProject
                 ? HistoryStore.SuiteId(setupProject)
                 : Path.GetFileName(Tests);
-            Setups = Targets.Select(t => RunHistory.SetupOf(
+
+            string Setup(BuiltTarget t, bool optimized) => RunHistory.SetupOf(
                 suiteId,
                 RunHistory.TargetFrameworkOf(Path.Combine(TestDir, t.TargetFileName)),
                 Plan.Bt.Configuration,
                 Plan.Selection,
-                Optimized(t))).ToArray();
-            HistorySetup = Setups[Reach[0]];
+                optimized);
+
+            Setups = Targets.Select(t => Setup(t, Optimized(t))).ToArray();
+            // The suite-wide records describe every target it reaches, so they are optimized when any of those is: a
+            // suite that reaches an F# target first and a C# one after must not read the memory measured unoptimized.
+            HistorySetup = Setup(Targets[Reach[0]], ReachesOptimized);
 
             TestBuild = historyFile is not null && Plan.Recheck != RecheckMode.Off ? BuiltFingerprint : null;
             // Only the default recheck takes the history's answer: --recheck asks for the pass itself. The files are read
