@@ -579,6 +579,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     //   (b) a collection the author DECLARED immutable by target type (ReadOnlySpan<T>,
     //       IReadOnlyList<T>, ImmutableArray<T>, FrozenSet<T>, …) — "effectively immutable"
     //       by construction, so it can't be an accumulator/buffer, wherever it lives.
+    //   (c) a table factory: the collection is the whole body of a non-void member, its only
+    //       statement `return <table>;` or its expression body `=> <table>`. The member is the
+    //       table spelled as a call (Markdig's EmojiMapping.GetDefaultEmojiShortcodeToUnicode(),
+    //       1,603 pairs), so its entries are as much data as a static initializer's.
     // A bare `int[]`/`List<T>` local that merely HAPPENS never to be mutated is NOT covered:
     // proving that needs whole-method flow analysis, and mutable-typed locals are a weaker
     // proxy for reference data (more likely an algorithm table whose entries are tested).
@@ -586,7 +590,24 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // collapse is still a mutant in its enclosing type, so a --filter run must not emit
     // tables from unrelated types (they inflate the cold .cctor phase and pollute survivors).
     private bool IsDataContext(SyntaxNode node) =>
-        _typeMatches(Describe(node).Type) && (InStaticDataMember(node) || IsReadOnlyCollectionTarget(node));
+        _typeMatches(Describe(node).Type)
+        && (InStaticDataMember(node) || IsReadOnlyCollectionTarget(node) || IsTableFactoryBody(node));
+
+    // The table is everything its member does. A lambda is not a member (it may run long after,
+    // over captured state), a void body only keeps an initializer's Add side effects, and a table
+    // inside a larger returned expression (`new[] { … }[i]`) is a lookup in logic, not a factory.
+    private bool IsTableFactoryBody(SyntaxNode node)
+    {
+        var owner = node.Parent switch
+        {
+            ArrowExpressionClauseSyntax arrow => arrow.Parent,
+            ReturnStatementSyntax { Parent: BlockSyntax { Statements.Count: 1 } block } => block.Parent,
+            _ => null,
+        };
+        return owner is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or AccessorDeclarationSyntax
+                or PropertyDeclarationSyntax or IndexerDeclarationSyntax
+            && _model.GetEnclosingSymbol(node.SpanStart) is IMethodSymbol { ReturnsVoid: false };
+    }
 
     // The literal's directly-enclosing symbol is a static field/property (i.e. its
     // initializer runs in the type's .cctor). Lazy forms (a lambda in the initializer)

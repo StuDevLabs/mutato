@@ -1,0 +1,122 @@
+namespace Rewriter.Tests;
+
+/// <summary>
+/// A member whose whole body returns a literal collection is a table factory: data, like a static
+/// field initializer. Markdig's <c>EmojiMapping.GetDefaultEmojiShortcodeToUnicode()</c> is
+/// <c>return new Dictionary&lt;string, string&gt;(1603) { { ":100:", "💯" }, … };</c>, and its two
+/// factories made 3,348 per-entry String mutants, 32% of the run's catalog, each killed by the one
+/// test that renders that emoji.
+/// </summary>
+public class TableFactoryTests
+{
+    private const string Factories = """
+        using System;
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public class Tables
+        {
+            // A static method returning a dictionary built with Add-style entries and a capacity.
+            public static IDictionary<string, string> Emojis()
+            {
+                return new Dictionary<string, string>(9)
+                {
+                    { ":a:", "1" }, { ":b:", "2" }, { ":c:", "3" }, { ":d:", "4" }, { ":e:", "5" },
+                    { ":f:", "6" }, { ":g:", "7" }, { ":h:", "8" }, { ":i:", "9" },
+                };
+            }
+
+            // An expression-bodied instance method returning an array.
+            public string[] Names() => new[] { "a", "b", "c", "d", "e", "f", "g", "h", "i" };
+
+            // An expression-bodied property returning a list.
+            public static List<int> Ports => new List<int> { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+
+            // A getter with a block body returning a target-typed new.
+            public HashSet<string> Words
+            {
+                get { return new() { "a", "b", "c", "d", "e", "f", "g", "h", "i" }; }
+            }
+
+            // A local function returning a collection expression.
+            public static int Count()
+            {
+                return Local().Length;
+
+                static string[] Local() => ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+            }
+        }
+        """;
+
+    // Each shape keeps its per-element mutants: the table is not the member's whole body.
+    private const string NotFactories = """
+        using System;
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public sealed class Registry : IEnumerable<string>
+        {
+            public static readonly List<string> Seen = new();
+            public void Add(string s) => Seen.Add(s);
+            public IEnumerator<string> GetEnumerator() => Seen.GetEnumerator();
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+
+        public class Logic
+        {
+            // Another statement runs before the return.
+            public static string[] Prefixed(string p)
+            {
+                Console.WriteLine(p);
+                return new[] { "a", "b", "c", "d", "e", "f", "g", "h", "i" };
+            }
+
+            // The table is indexed: the returned value is an element, not the table.
+            public static string Name(int i) => new[] { "a", "b", "c", "d", "e", "f", "g", "h", "i" }[i];
+
+            // A void body discards the collection: only its Add calls' side effects remain.
+            public static void Register() => new Registry { "a", "b", "c", "d", "e", "f", "g", "h", "i" };
+
+            // A lambda is not a member: it may close over and run after anything.
+            public static Func<string[]> Later() => () => new[] { "a", "b", "c", "d", "e", "f", "g", "h", "i" };
+        }
+        """;
+
+    [Test]
+    public async Task A_member_that_only_returns_a_literal_table_collapses_to_one_data_table_mutant()
+    {
+        var r = Snippets.Rewrite(Factories);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(5).Because(r.Dump());
+        await Assert.That(r.Catalog.Where(m => m.Category is "String" or "Literal")).IsEmpty().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task Data_detail_restores_a_factorys_entries_as_data()
+    {
+        var r = Snippets.Rewrite(Factories, dataDetail: true);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(5).Because(r.Dump());
+        // Emojis' 18 strings, Names' 9 and Words' 9; the int and the collection-expression entries
+        // only become String mutants when they are strings, so Local adds 9 and Ports none.
+        await Assert.That(r.Catalog.Count(m => m.Category == "String" && m.Data)).IsEqualTo(45).Because(r.Dump());
+        await Assert.That(r.Catalog.Where(m => m.Category == "String" && !m.Data)).IsEmpty().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task A_table_that_is_not_the_members_whole_body_keeps_its_per_element_mutants()
+    {
+        var r = Snippets.Rewrite(NotFactories);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Catalog.Where(m => m.Category == "DataTable")).IsEmpty().Because(r.Dump());
+        foreach (var method in new[] { "Prefixed", "Name", "Register", "Later" })
+        {
+            await Assert
+                .That(r.Catalog.Count(m => m.Category == "String" && m.MethodName == method))
+                .IsEqualTo(9)
+                .Because(method + ":\n" + r.Dump());
+        }
+    }
+}
