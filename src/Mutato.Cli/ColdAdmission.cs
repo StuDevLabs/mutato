@@ -364,6 +364,11 @@ internal sealed class ProcessCpuMeter
         }
     }
 
+    /// <summary>A fresh try's worker is being killed: until it exits it still counts at what it holds, but no longer
+    /// stands for an admitted try, since the kill doesn't wait for the exit and a try admitted meanwhile must keep
+    /// its own room (#626).</summary>
+    public void Retire(Process process) => freshTry.TryUpdate(process, false, true);
+
     /// <summary>The most any cold run has held. Read on its own clock, not only when an admission waits: a run's
     /// one cold mutant is admitted without a reading, and the history keeps this as the next run's cold size.
     /// </summary>

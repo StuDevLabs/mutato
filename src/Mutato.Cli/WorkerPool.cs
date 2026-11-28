@@ -207,6 +207,7 @@ public sealed class WorkerPool : IDisposable
         {
             // The worker died before signalling READY — surface its stderr (swallowed
             // otherwise) so startup failures aren't just an opaque "worker failed to start".
+            Cpu.Retire(wp);
             try
             {
                 wp.Kill(entireProcessTree: true);
@@ -228,6 +229,7 @@ public sealed class WorkerPool : IDisposable
         {
             ReportedHost = line.Host,
             OnBindNotice = b => RecordBind(identity, b),
+            OnKill = freshTry ? () => Cpu.Retire(wp) : null,
         };
         var readyMs = Stopwatch.GetElapsedTime(spawned).TotalMilliseconds;
         // The first one is the coverage worker, started on a machine nothing else is using yet.
@@ -506,9 +508,17 @@ public sealed class Worker
     public Task<string?> ReadUntilAsync(string prefix, int timeoutMs) =>
         ReadUntil(process, prefix, timeoutMs, OnBindNotice);
 
+    /// <summary>Runs as a kill starts: a fresh try's worker stops standing for its try (<see
+    /// cref="ProcessCpuMeter.Retire"/>).</summary>
+    internal Action? OnKill
+    {
+        get; init;
+    }
+
     /// <param name="why">Why it's being killed, for the run trace.</param>
     public void Kill(string why = "killed")
     {
+        OnKill?.Invoke();
         // Before the kill: a worker that had already died is what makes this a crash, not a kill.
         EndSpan(why);
         try

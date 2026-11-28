@@ -652,6 +652,25 @@ public class MemoryAdmissionTests
     }
 
     [Test]
+    public async Task A_killed_try_s_worker_still_exiting_does_not_stand_for_the_next_try()
+    {
+        // A kill doesn't wait for the exit: the finished try's worker is still readable when the next try is
+        // admitted, and must not cancel that try's room.
+        var meter = new ProcessCpuMeter();
+        var admitted = 1;
+
+        long Projected() => meter.ProjectedBytes(3400 * Mb, 3400 * Mb, admittedFresh: () => admitted);
+
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        meter.Track(self, freshTry: true);
+        var tracked = Projected();
+
+        // The first try ends and the next is admitted before the worker has gone.
+        meter.Retire(self);
+        await Assert.That(Math.Abs(Projected() - tracked - 3400 * Mb)).IsLessThan(64 * Mb);
+    }
+
+    [Test]
     public async Task The_one_more_process_for_a_try_is_a_lane_not_a_cold_run()
     {
         var cold = MemoryProjection.Project(500 * Mb, [Lane(400)], 3400 * Mb, 4800 * Mb, laneBytes: 3400 * Mb);
