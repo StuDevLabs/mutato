@@ -1059,6 +1059,27 @@ public static partial class Orchestrator
         }
     }
 
+    /// <summary>The kills taken as read whose failure turned out suspect (<see cref="SharedFailures{T}"/>, #647), each
+    /// decided again in a fresh worker, on no more lanes than the sweep ran.</summary>
+    private static async Task RecheckSharedFailuresAsync(WarmSweep sweep, WorkerPool pool, RunUi ui, CoverageData coverage,
+        RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort, Activity? run)
+    {
+        var suspects = sweep.SharedSuspects.DistinctBy(m => m.Id).OrderBy(m => m.Id).ToList();
+        if (abort.IsCancellationRequested || suspects.Count == 0)
+        {
+            return;
+        }
+
+        using var phase = RunTrace.Phase(run, "shared-failure");
+        var recheck = new WarmSweep(pool, ui, coverage, suspects, plan.TimeoutSec, suiteWallMs, abort, ledger,
+            SweepKind.SharedFailureRecheck)
+        { TracePhase = phase };
+        await recheck.RunAsync(Math.Clamp(sweep.LanesMax, 1, suspects.Count));
+        var survived = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Survived);
+        ui.Note($"  note      : {suspects.Count} kill(s) taken as read before their failure turned out suspect, re-decided "
+            + $"in a fresh worker; {survived} of them survived there.");
+    }
+
     private static async Task RecheckSnapshotKillsAsync(WarmSweep sweep, ColdPhaseOutcome coldOutcome, WorkerPool pool,
         RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, int baselinePassed, string effHost, string tests, string testDir,
         ColdAdmission admission, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, TimeSpan runSoFar,
@@ -2669,7 +2690,10 @@ public static partial class Orchestrator
         /// <summary>The isolation audit: its own ledger, in the opposite order.</summary>
         Audit,
         /// <summary>Kills that named a snapshot file, decided again with nothing else running.</summary>
-        SnapshotRecheck
+        SnapshotRecheck,
+        /// <summary>Kills taken as read whose failure a fresh worker later failed to repeat for another mutant
+        /// (<see cref="SharedFailures{T}"/>), each decided again in a fresh worker.</summary>
+        SharedFailureRecheck
     }
 
     private sealed class WarmSweep
@@ -2681,6 +2705,7 @@ public static partial class Orchestrator
         {
             SweepKind.Audit => SweepTags.Audit,
             SweepKind.SnapshotRecheck => SweepTags.Snapshot,
+            SweepKind.SharedFailureRecheck => SweepTags.SharedFailure,
             _ => SweepTags.Scoring
         };
 
@@ -2801,6 +2826,15 @@ public static partial class Orchestrator
         // worker because the first reading failed on an exception an earlier mutant threw, and
         // how many of those the fresh reading overturned.
         public int CarriedRedecided, CarriedOverturned;
+        // The same watch for a failure repeated word for word (#647): kills re-decided in a fresh worker because
+        // another mutant's kill, in another file or the same worker, had failed the same test with the same message,
+        // and how many of those the fresh reading overturned. SharedSuspects: kills taken as read whose failure turned out suspect, for the recheck.
+        private readonly SharedFailures<Mutant> sharedFailures = new();
+        public int SharedRedecided, SharedOverturned;
+
+        public static readonly bool SharedFailuresOn = Environment.GetEnvironmentVariable(
+            "MUTATO_SHARED_FAILURES") != "0";
+        public readonly ConcurrentBag<Mutant> SharedSuspects = new();
         private int recycleWarned, requeueWarned, carriedWarned;
         // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that coop-times
         // out gets exactly one confirmation rerun, wherever it lands next.
@@ -3461,6 +3495,14 @@ public static partial class Orchestrator
                 ui.Note(
                     $"  note      : {CarriedRedecided} kill(s) failed on an exception carried over from an earlier mutant in the same worker (a cached Lazy<T>, a faulted Task) and were re-decided in a fresh worker; {CarriedOverturned} of them survived there.");
             }
+            if (SharedRedecided > 0)
+            {
+                ui.Note(
+                    $"  note      : {SharedRedecided} kill(s) failed the same test with the same message as another mutant's kill, in another file or the same worker, and were re-decided in a fresh worker; {SharedOverturned} of them survived there"
+                    + (SharedSuspects.IsEmpty
+                        ? "."
+                        : $", so {SharedSuspects.Count} earlier kill(s) with those failures are re-decided after the sweep."));
+            }
         }
 
         /// <summary>Re-reads memory every second while the sweep runs, and moves the lane count toward
@@ -3821,6 +3863,14 @@ public static partial class Orchestrator
                     return true;
                 }
 
+                // A shared-failure recheck decides each mutant where nothing has run before it: a lane's first worker
+                // is, any later one is replaced first.
+                if (sweepKind == SweepKind.SharedFailureRecheck && ReferenceEquals(worker, lastSized)
+                    && !await MoveToFreshWorkerAsync("shared-failure"))
+                {
+                    return;
+                }
+
                 SizeBefore();
                 var res = await RunGated();
 
@@ -3991,6 +4041,63 @@ public static partial class Orchestrator
                     }
                 }
 
+                // A failure another mutant's kill already had word for word (#647): the same test, the same whole
+                // message, from another file or this worker. Usually the test covers both and fails alike, but on Pidgin
+                // it was a line from an earlier run's teardown in the same worker, written into a console a test was
+                // capturing, which neither the carried-exception watch nor the clean replay sees. So such a kill is
+                // re-decided in a fresh worker, and the fresh reading says whether the failure can be trusted
+                // (SharedFailures). Fresh readings vouch for theirs; a kill the history trusts, or one decided fresh, is
+                // not re-decided. MUTATO_SHARED_FAILURES=0 turns it off.
+                bool sharedRedecided = false;
+                if (SharedFailuresOn && sweepKind == SweepKind.Scoring && !abort.IsCancellationRequested
+                    && m.Source?.File is { } sharedFile
+                    && res is
+                    {
+                        Failed: > 0,
+                        Cancelled: false,
+                        GuardKill: false,
+                        KilledBy: { } sharedKiller,
+                        MessageHash: { } sharedHash
+                    })
+                {
+                    // Not a survivor's fresh read (#611): its kill has a vet of its own to pass.
+                    if (carriedFrom > 0 || warmFirstRecheck || offFlowRecheck || survivorRecheck || cleanReplayed)
+                    {
+                        sharedFailures.Vouch(sharedKiller, sharedHash);
+                    }
+                    else if (!killRecheck && !seenBefore && !replaySkippedTrusted && poisonedBy is null
+                        && sharedFailures.Redecide(sharedKiller, sharedHash, m, sharedFile, worker.TraceId))
+                    {
+                        Interlocked.Increment(ref SharedRedecided);
+                        sharedRedecided = true;
+                        if (!await MoveToFreshWorkerAsync("shared-failure"))
+                        {
+                            return;
+                        }
+
+                        res = await RunGated();
+                        if (res is { Failed: 0, Cancelled: false } passed && !passed.UnderRan(tests.Length))
+                        {
+                            Interlocked.Increment(ref SharedOverturned);
+                            foreach (var taken in sharedFailures.Overturned(sharedKiller, sharedHash))
+                            {
+                                SharedSuspects.Add(taken);
+                            }
+                        }
+                        else if (res is
+                            {
+                                Failed: > 0,
+                                Cancelled: false,
+                                KilledBy: { } freshKiller,
+                                MessageHash: { } freshHash
+                            }
+                            && freshKiller == sharedKiller && freshHash == sharedHash)
+                        {
+                            sharedFailures.Vouch(sharedKiller, sharedHash);
+                        }
+                    }
+                }
+
                 // The fresh read of a survivor (#611) is the one fresh reading that turns a warm pass into a kill, so its
                 // kill stands only with a run that shows the test needed the mutant. A clean replay that passed in this
                 // worker shows it. One that failed, or didn't run, can't: the mutant may have built a cache in this worker
@@ -4081,23 +4188,25 @@ public static partial class Orchestrator
                 // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
                 var path = cleanReplayed
                     ? "fresh worker, re-decided after its failing test failed again with no mutant active"
-                    : carriedFrom > 0
-                        ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
-                        : warmFirstRecheck
-                            ? "fresh worker, a warm-first kill read a second time"
-                            : offFlowRecheck
-                                ? "fresh worker, a kill hit off its test's flow read a second time"
-                                : survivorRecheck
-                                    ? "fresh worker, a kill of last run's survivor read a second time"
-                                    : killRecheck
-                                        ? "fresh worker, a survivor of last run's kill read a second time"
-                                        : seenBefore || replaySkippedTrusted
-                                            ? "warm lane, the kill the run history saw last run, by the same test"
-                                            : requeuedOnce.ContainsKey(m.Id)
-                                                ? "warm lane, re-scored after a cooperative timeout"
-                                                : sweepKind == SweepKind.SnapshotRecheck
-                                                    ? "warm lane, re-decided alone after failing on a snapshot file"
-                                                    : "warm lane";
+                    : sharedRedecided || sweepKind == SweepKind.SharedFailureRecheck
+                        ? "fresh worker, re-decided after failing word for word as another mutant's kill did"
+                        : carriedFrom > 0
+                            ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
+                            : warmFirstRecheck
+                                ? "fresh worker, a warm-first kill read a second time"
+                                : offFlowRecheck
+                                    ? "fresh worker, a kill hit off its test's flow read a second time"
+                                    : survivorRecheck
+                                        ? "fresh worker, a kill of last run's survivor read a second time"
+                                        : killRecheck
+                                            ? "fresh worker, a survivor of last run's kill read a second time"
+                                            : seenBefore || replaySkippedTrusted
+                                                ? "warm lane, the kill the run history saw last run, by the same test"
+                                                : requeuedOnce.ContainsKey(m.Id)
+                                                    ? "warm lane, re-scored after a cooperative timeout"
+                                                    : sweepKind == SweepKind.SnapshotRecheck
+                                                        ? "warm lane, re-decided alone after failing on a snapshot file"
+                                                        : "warm lane";
 
                 void TraceVerdict(
                     MutantStatus verdict,

@@ -1,0 +1,93 @@
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// Kills that fail word for word alike (#647). A repeat is checked in a fresh worker when the earlier kill was in
+/// another file or the same worker. The failure is trusted if the fresh worker agrees. If it doesn't, the failure is
+/// re-decided wherever it turns up, including the kills already taken as read.
+/// </summary>
+public class SharedFailuresTests
+{
+    private const string Doc = "DocumentationTests.TestDocumentation";
+    private const string Leaked = "hash-of-Expected-42069-Actual-Waiting";
+
+    [Test]
+    public async Task Repeats_in_one_file_across_workers_stand_as_read()
+    {
+        var f = new SharedFailures<int>();
+
+        await Assert.That(f.Redecide(Doc, Leaked, 487, "Parser.Number.cs", worker: 1)).IsFalse();
+        await Assert.That(f.Redecide(Doc, Leaked, 488, "Parser.Number.cs", worker: 2)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_repeat_in_another_file_is_redecided()
+    {
+        var f = new SharedFailures<int>();
+        f.Redecide(Doc, Leaked, 487, "Parser.Number.cs", worker: 1);
+
+        await Assert.That(f.Redecide(Doc, Leaked, 563, "Parser.OneOf.cs", worker: 2)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_repeat_in_the_same_worker_is_redecided_even_in_one_file()
+    {
+        var f = new SharedFailures<int>();
+        f.Redecide(Doc, Leaked, 969, "PooledList.cs", worker: 3);
+
+        await Assert.That(f.Redecide(Doc, Leaked, 1037, "PooledList.cs", worker: 3)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_fresh_worker_agreeing_vouches_for_the_failure()
+    {
+        var f = new SharedFailures<int>();
+        f.Redecide(Doc, "same-message", 1, "A.cs", worker: 1);
+        await Assert.That(f.Redecide(Doc, "same-message", 2, "B.cs", worker: 2)).IsTrue();
+
+        f.Vouch(Doc, "same-message");
+
+        await Assert.That(f.Redecide(Doc, "same-message", 3, "C.cs", worker: 1)).IsFalse();
+        // Nothing was taken back: the fresh worker agreed.
+        await Assert.That(f.Overturned(Doc, "another-message")).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_fresh_pass_makes_the_failure_suspect_and_hands_back_what_was_taken_as_read()
+    {
+        var f = new SharedFailures<int>();
+        f.Redecide(Doc, Leaked, 487, "Parser.Number.cs", worker: 1);
+        f.Redecide(Doc, Leaked, 488, "Parser.Number.cs", worker: 2);
+
+        await Assert.That(f.Redecide(Doc, Leaked, 1032, "PooledList.cs", worker: 3)).IsTrue();
+        await Assert.That(f.Overturned(Doc, Leaked)).IsEquivalentTo([487, 488]);
+
+        // From now on every kill with it is re-decided, and each is handed back once only.
+        await Assert.That(f.Redecide(Doc, Leaked, 489, "Parser.Number.cs", worker: 5)).IsTrue();
+        await Assert.That(f.Overturned(Doc, Leaked)).IsEmpty();
+        // A later fresh kill with it doesn't clear it: one fresh pass is enough to doubt the rest.
+        f.Vouch(Doc, Leaked);
+        await Assert.That(f.Redecide(Doc, Leaked, 563, "Parser.OneOf.cs", worker: 6)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_failure_a_fresh_reading_produced_is_trusted_from_the_start()
+    {
+        var f = new SharedFailures<int>();
+        f.Vouch(Doc, "same-message");
+
+        await Assert.That(f.Redecide(Doc, "same-message", 1, "A.cs", worker: 1)).IsFalse();
+        await Assert.That(f.Redecide(Doc, "same-message", 2, "B.cs", worker: 1)).IsFalse();
+    }
+
+    [Test]
+    public async Task Another_test_or_message_is_another_failure()
+    {
+        var f = new SharedFailures<int>();
+        f.Redecide(Doc, Leaked, 1, "A.cs", worker: 1);
+
+        await Assert.That(f.Redecide("OtherTest", Leaked, 2, "B.cs", worker: 1)).IsFalse();
+        await Assert.That(f.Redecide(Doc, "another-message", 3, "B.cs", worker: 1)).IsFalse();
+    }
+}
