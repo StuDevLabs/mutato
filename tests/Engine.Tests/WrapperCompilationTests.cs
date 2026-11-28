@@ -64,8 +64,10 @@ public class AnalyzerStrictTests
         // one newer-SDK analyzer-severity bump then fails the whole build over style rules
         // its own CI never flagged (Dekaf: no global.json to pin the SDK, latest-recommended
         // turned IDE0008/IDE0300 into warnaserror). Here the test project makes IDE0008 fatal
-        // deterministically; the run must still reach a green baseline because the CLI demotes
-        // analyzer strictness across the whole build. Direct mutato invocation, NOT Parity —
+        // deterministically, plus a CA1822 raised to error (NetAnalyzers run whatever
+        // EnforceCodeStyleInBuild says) and a CS0219 named in WarningsAsErrors; the run must still
+        // reach a green baseline because the CLI skips analyzers and demotes warnings across the
+        // whole build (BuildTooling.NonAuthoritative). Direct mutato invocation, NOT Parity —
         // a plain pristine build of this project fails by construction.
         Harness.CleanFixture("AnalyzerStrict");
         var fx = Harness.Fixture("AnalyzerStrict");
@@ -76,7 +78,7 @@ public class AnalyzerStrictTests
 
         await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
         await Assert.That(mutate.ExitCode == 0).IsTrue().Because(
-            $"--baseline-only exited {mutate.ExitCode} (0 = green); a fatal IDE0008 in the test project "
+            $"--baseline-only exited {mutate.ExitCode} (0 = green); a fatal IDE0008/CA1822/CS0219 in the test project "
             + "bricked the build:\n" + mutate.Merged);
         await Assert.That(mutate.StdOut).Contains("baseline green");
     }
