@@ -1065,26 +1065,33 @@ public static partial class Orchestrator
         RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort, Activity? run)
     {
         var suspects = sweep.SharedSuspects.DistinctBy(m => m.Id).OrderBy(m => m.Id).ToList();
-        if (abort.IsCancellationRequested || suspects.Count == 0)
+        if (suspects.Count == 0)
+        {
+            return;
+        }
+
+        // Withdrawn first, even on an abort: a suspect the recheck never reaches (no worker for its lane, an abort) is
+        // left unscored, not Killed on a reading its failure has put in doubt. Its scoring-time snapshot kill goes with
+        // the verdict; the recheck's own reading replaces it.
+        foreach (var m in suspects)
+        {
+            ledger.Record(m.Id, MutantStatus.Pending);
+            sweep.SnapshotKills.TryRemove(m.Id, out _);
+        }
+        if (abort.IsCancellationRequested)
         {
             return;
         }
 
         using var phase = RunTrace.Phase(run, "shared-failure");
-        // Withdrawn first: a suspect the recheck never reaches (no worker for its lane, an abort) is left unscored,
-        // not Killed on a reading its failure has put in doubt.
-        foreach (var m in suspects)
-        {
-            ledger.Record(m.Id, MutantStatus.Pending);
-        }
         var recheck = new WarmSweep(pool, ui, coverage, suspects, plan.TimeoutSec, suiteWallMs, abort, ledger,
             SweepKind.SharedFailureRecheck)
         { TracePhase = phase };
         await recheck.RunAsync(Math.Clamp(sweep.LanesMax, 1, suspects.Count));
         // Its kills that named a snapshot file are decided again with the sweep's, after this.
-        foreach (var kill in recheck.SnapshotKills)
+        foreach (var (id, kill) in recheck.SnapshotKills)
         {
-            sweep.SnapshotKills.Add(kill);
+            sweep.SnapshotKills[id] = kill;
         }
         var survived = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Survived);
         var left = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Pending);
@@ -1099,7 +1106,7 @@ public static partial class Orchestrator
         IReadOnlySet<int> warmFirstIds, IReadOnlySet<int> offFlowIds, IReadOnlyList<Mutant> warmCovered,
         IReadOnlyList<Mutant> coldMutants, CancellationToken abort, Activity? run)
     {
-        var warm = sweep.SnapshotKills.OrderBy(k => k.M.Id).ToList();
+        var warm = sweep.SnapshotKills.Values.OrderBy(k => k.M.Id).ToList();
         var cold = coldOutcome.SnapshotKills.OrderBy(k => k.M.Id).ToList();
         if (!SnapshotFiles.RecheckEnabled || abort.IsCancellationRequested || warm.Count + cold.Count == 0)
         {
@@ -2853,7 +2860,9 @@ public static partial class Orchestrator
         // out gets exactly one confirmation rerun, wherever it lands next.
         private readonly ConcurrentDictionary<int, byte> requeuedOnce = new();
         /// <summary>Kills whose failure named a snapshot file: provisional until decided alone.</summary>
-        public readonly ConcurrentBag<SnapshotKill> SnapshotKills = new();
+        /// <summary>By mutant id: one entry each, so a later sweep's reading of a mutant (the shared-failure recheck)
+        /// replaces its earlier one.</summary>
+        public readonly ConcurrentDictionary<int, SnapshotKill> SnapshotKills = new();
         public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
         public readonly ConcurrentDictionary<int, int> BudgetOf = new(); // mutant id -> adaptive budget used (ms)
 
@@ -4377,8 +4386,8 @@ public static partial class Orchestrator
                     if (sweepKind is SweepKind.Scoring or SweepKind.SharedFailureRecheck && status == MutantStatus.Killed
                         && r.SnapshotFile is { } file)
                     {
-                        SnapshotKills.Add(
-                            new SnapshotKill(m, r.KilledBy is { } uid ? [(uid, file)] : [], SuiteFinished: false));
+                        SnapshotKills[m.Id] =
+                            new SnapshotKill(m, r.KilledBy is { } uid ? [(uid, file)] : [], SuiteFinished: false);
                     }
                 }
                 if (!auditPass)
