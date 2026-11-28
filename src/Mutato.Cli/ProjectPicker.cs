@@ -165,13 +165,15 @@ public static class ProjectPicker
 
     /// <summary>The targets and suites init sets up (ADR 0002), suites in sweep order. <see cref="Why"/>: the reason
     /// the top-ranked pair scored, when <c>--yes</c> took a pair from the pair shortlist. <see cref="Paired"/>: the pair
-    /// discovery settles on its own, with no list or shortlist behind it (<see cref="ForRun"/>).</summary>
+    /// discovery settles on its own, with no list or shortlist behind it (<see cref="ForRun"/>). <see cref="ShapedBy"/>:
+    /// the Stryker config that made <see cref="ForRun"/>'s pick differ from what it would be without one.</summary>
     public sealed record Selection(
         IReadOnlyList<string> Targets,
         IReadOnlyList<string> Suites,
         How How,
         string? Why = null,
-        bool Paired = false);
+        bool Paired = false,
+        string? ShapedBy = null);
 
     /// <summary>A Stryker config's say in the defaults: the project file it names, and its test-projects as full
     /// paths.</summary>
@@ -332,10 +334,23 @@ public static class ProjectPicker
         }
         // Init's own answer under --yes: it prompts for nothing and, when it settles nothing, says so only in what it
         // writes to err, which the candidates below replace.
-        if (ResolveSets(root, null, null, plain: true, TextWriter.Null,
-                InitCommand.StrykerHint(StrykerImport.Find(root)), yes: true) is { } defaults)
+        var stryker = StrykerImport.Find(root);
+        var hint = InitCommand.StrykerHint(stryker);
+        if (ResolveSets(root, null, null, plain: true, TextWriter.Null, hint, yes: true) is { } defaults)
         {
-            return defaults;
+            // The config gets the credit only where it changed the pick: under --yes it can shape the defaults
+            // without settling them, and a hint nothing satisfies changes nothing.
+            var without = hint is null
+                ? defaults
+                : ResolveSets(root, null, null, plain: true, TextWriter.Null, yes: true);
+
+            bool Same(IReadOnlyList<string> a, IReadOnlyList<string> b) => a.SequenceEqual(b, PathCanon.Comparer);
+
+            return without is not null && Same(without.Targets, defaults.Targets) && Same(
+                without.Suites,
+                defaults.Suites)
+                ? defaults
+                : defaults with { ShapedBy = Path.GetRelativePath(root, stryker!) };
         }
         ProjectDiscovery.Discover(root, err);
         return null;
@@ -349,13 +364,11 @@ public static class ProjectPicker
         {
             return null;
         }
-        var how = picked.How switch
-        {
-            How.Hinted when StrykerImport.Find(root) is { } stryker
-                => $", as {Path.GetRelativePath(root, stryker)}'s project/test-projects pick it",
-            How.TookDefaults when picked.Why is { } why => $" (its top suggestion: {why})",
-            _ => "",
-        };
+        var how = picked.ShapedBy is { } stryker
+            ? $", as {stryker}'s project/test-projects pick it"
+            : picked.How == How.TookDefaults && picked.Why is { } why
+                ? $" (its top suggestion: {why})"
+                : "";
         return $"  discovery : no one project/test pair stands out, so this run takes what `mutato init --yes` sets up{how}. "
             + $"To pin it, or choose again: {CommandFor(root, picked.Targets, picked.Suites)}";
     }

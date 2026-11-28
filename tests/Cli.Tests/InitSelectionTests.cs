@@ -328,6 +328,33 @@ public class InitSelectionTests : IDisposable
         await Assert.That(ProjectPicker.PinNote(_root, picked)).Contains("stryker-config.json");
     }
 
+    /// <summary>A Stryker config that shapes init's defaults without settling them (one target, two of three suites)
+    /// still gets the credit; one that changes nothing doesn't.</summary>
+    [Test]
+    public async Task The_note_credits_a_stryker_config_only_where_it_changed_the_pick()
+    {
+        var foo = Project("src/Foo", "Foo");
+        var bar = Project("src/Bar", "Bar");
+        var fooTests = Project("test/Foo.Tests", "Foo.Tests", foo);
+        var slowTests = Project("test/Foo.Slow.Tests", "Foo.Slow.Tests", foo);
+        Project("test/Foo.Bar.Tests", "Foo.Bar.Tests", foo, bar);
+        Project("test/Bar.Tests", "Bar.Tests", bar);
+        var config = Path.Combine(_root, "stryker-config.json");
+        File.WriteAllText(config, """
+            { "stryker-config": { "project": "Foo.csproj",
+              "test-projects": [ "test/Foo.Tests/Foo.Tests.csproj", "test/Foo.Slow.Tests/Foo.Slow.Tests.csproj" ] } }
+            """);
+
+        var shaped = ProjectPicker.ForRun(_root, new StringWriter())!;
+        await Assert.That(shaped.Targets).IsEquivalentTo([foo]);
+        await Assert.That(string.Join(", ", shaped.Suites)).IsEqualTo($"{fooTests}, {slowTests}");
+        await Assert.That(ProjectPicker.PinNote(_root, shaped)).Contains("stryker-config.json's project/test-projects");
+
+        File.WriteAllText(config, """{ "stryker-config": { "project": "Nowhere.csproj" } }""");
+        var unshaped = ProjectPicker.ForRun(_root, new StringWriter())!;
+        await Assert.That(ProjectPicker.PinNote(_root, unshaped)).DoesNotContain("stryker");
+    }
+
     [Test]
     public async Task One_target_and_one_suite_never_ask()
     {

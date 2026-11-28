@@ -1419,7 +1419,11 @@ public static partial class Orchestrator
                 project = projects[0];
                 testsProjects = picked.Suites;
                 testsProject = testsProjects[0];
-                string Rel(IEnumerable<string> paths) => string.Join(", ", paths.Select(p => Path.GetRelativePath(cwd, p)));
+
+                string Rel(IEnumerable<string> paths) => string.Join(
+                    ", ",
+                    paths.Select(p => Path.GetRelativePath(cwd, p)));
+
                 SetupLog.Fact(SetupFact.Discovered,
                     $"  discovered: {Rel(projects)}  (tests: {Rel(testsProjects)})",
                     projects.Length == 1 && testsProjects.Count == 1
