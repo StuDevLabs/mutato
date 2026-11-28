@@ -254,6 +254,19 @@ public static partial class Orchestrator
                 return 1;
             }
         }
+        // A pattern no suite has a class for selects or leaves out nothing, which a misspelled one (or a test's id given
+        // as its class) would otherwise do without a word (#647).
+        // An assembly that can't be read has no classes to go by, rather than none that match.
+        if (suites[0].Plan.Selection is { } selection
+            && suites.SelectMany(s => SuiteRun.Classes(s.Tests)).ToList() is { Count: > 0 } classes
+            && selection.Unmatched(classes) is { Count: > 0 } unmatched)
+        {
+            foreach (var pattern in unmatched)
+            {
+                ui.Note($"  ! {pattern} matches no test class{(pattern.StartsWith("--exclude", StringComparison.Ordinal) ? ", so it leaves nothing out" : "")}: "
+                    + "a pattern is a class's full name or, with no dot, its bare name, * for any run of characters");
+            }
+        }
         foreach (var s in suites.Where(s => s.Skipped is null))
         {
             s.OpenPool(run, ui);
