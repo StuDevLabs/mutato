@@ -172,8 +172,10 @@ public sealed class WorkerPool : IDisposable
     /// <param name="deadlineMs">A cooperative deadline armed from process start, as a cold one-shot's is, so a mutant
     /// that hangs static initialization stops at its checkpoints instead of running out the READY wait (0: none).
     /// The first run re-arms it with its own budget.</param>
+    /// <param name="freshTry">A fresh worker's try ahead of a cold run, which cold admission counts apart (#626).
+    /// </param>
     public async Task<Worker?> SpawnAsync(int? activeMutant = null, string why = "lane", int readyTimeoutMs = 120000,
-        int deadlineMs = 0)
+        int deadlineMs = 0, bool freshTry = false)
     {
         var traceId = Interlocked.Increment(ref workerIds);
         var span = RunTrace.Worker(TraceRun, traceId, why, activeMutant, host);
@@ -190,7 +192,7 @@ public sealed class WorkerPool : IDisposable
 
         var wp = Process.Start(psi)!;
         span?.SetTag("pid", wp.Id);
-        Cpu.Track(wp);
+        Cpu.Track(wp, freshTry: freshTry);
         var errTask = Task.Run(() => wp.StandardError.ReadToEnd());
         // Discovery runs before READY and is one of the places the failed binds come from, so a
         // worker can cross the threshold before there is a Worker to attribute it to — and a

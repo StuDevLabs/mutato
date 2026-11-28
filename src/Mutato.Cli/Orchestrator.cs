@@ -3127,7 +3127,7 @@ public static partial class Orchestrator
             rest = ColdProbePlan.Within(rest, caseMs, cold.EstimatedRunMs);
             for (var set = 0; set < ColdProbePlan.SetRuns && rest.Length > 0; set++)
             {
-                var (started, r) = await RunFreshAsync(m.Id, rest, "cold-probe-set", span, cold, boundedStart: true);
+                var (started, r) = await RunFreshAsync(m.Id, rest, "cold-probe-set", span, cold, coldTry: true);
                 if (!started)
                 {
                     span?.SetTag("probe", "not tried");
@@ -3248,7 +3248,7 @@ public static partial class Orchestrator
                 return (Alone.Untrusted, null);
             }
 
-            var (started, r) = await RunFreshAsync(m.Id, uids, why, span, cold, boundedStart: true);
+            var (started, r) = await RunFreshAsync(m.Id, uids, why, span, cold, coldTry: true);
             if (!started)
             {
                 return (Alone.NotTried, null);
@@ -3275,7 +3275,7 @@ public static partial class Orchestrator
         private async Task<bool?> PassesAloneAsync(string[] uids, ColdBudget cold)
         {
             var (started, r) = await RunFreshAsync(0, uids, "known-killer-control", TracePhase, cold,
-                boundedStart: true);
+                coldTry: true);
             if (!started)
             {
                 return null;
@@ -3340,17 +3340,18 @@ public static partial class Orchestrator
         /// <summary>One run of <paramref name="uids"/> in a worker of its own, started with <paramref name="mutantId"/>
         /// active (0: none) and killed afterwards. <c>Started</c> is false when no worker could be started, so the
         /// tests never ran; a started worker that dies or never answers ran them and has a null result.</summary>
-        /// <param name="boundedStart">The worker gets <see cref="ColdProbePlan.ReadyTimeoutMs"/> to start, not the cold
-        /// run's hard kill: for a try whose cold run follows if it doesn't start.</param>
+        /// <param name="coldTry">A try ahead of a cold run, which follows if the worker doesn't start: it gets <see
+        /// cref="ColdProbePlan.ReadyTimeoutMs"/> to start, not the cold run's hard kill, and memory counts it as one of
+        /// the tries cold admission let through (#626).</param>
         private async Task<(bool Started, RunResult? Result)> RunFreshAsync(int mutantId, string[] uids, string why,
-            Activity? span, ColdBudget? cold = null, bool boundedStart = false)
+            Activity? span, ColdBudget? cold = null, bool coldTry = false)
         {
             var worker = cold is { } c
                 ? await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why,
-                    readyTimeoutMs: boundedStart
+                    readyTimeoutMs: coldTry
                         ? ColdProbePlan.ReadyTimeoutMs(pool.FirstReadyMs, c.HardKillMs)
                         : c.HardKillMs,
-                    deadlineMs: c.DeadlineMs)
+                    deadlineMs: c.DeadlineMs, freshTry: coldTry)
                 : await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why);
             if (worker is null)
             {
@@ -4764,8 +4765,9 @@ public static partial class Orchestrator
                 // observed like any other, and costs a test or a few where the run below costs the suite. Anything else
                 // falls through to that run. A fresh worker runs one test at a time, as a lane does, so it waits for a
                 // probe slot and not for the admission below, which prices every process as a whole-suite run: behind
-                // that, Kevlar's probes ran one at a time at 24 lanes and outlasted the warm phase by 58 s. A mutant
-                // that gets no try doesn't wait for a probe slot at all.
+                // that, Kevlar's probes ran one at a time at 24 lanes and outlasted the warm phase by 58 s. Only where
+                // the lanes don't fit at their expected size does it also wait for memory, as one more lane (#626). A
+                // mutant that gets no try waits for neither.
                 var started = false;
                 if (freshKill is not null && !abort.IsCancellationRequested)
                 {
@@ -4775,8 +4777,15 @@ public static partial class Orchestrator
                         if (freshKill(m, coldSpan) is { } attempt)
                         {
                             await probeGate.WaitAsync(abort);
+                            var freshAdmitted = false;
                             try
                             {
+                                var freshWait = await admission.AdmitFreshAsync(abort);
+                                freshAdmitted = true;
+                                if (freshWait >= TimeSpan.FromMilliseconds(1))
+                                {
+                                    coldSpan?.SetTag("fresh_memory_ms", freshWait.TotalMilliseconds);
+                                }
                                 if (!quiet)
                                 {
                                     ui.ColdStarted(m);
@@ -4786,6 +4795,10 @@ public static partial class Orchestrator
                             }
                             finally
                             {
+                                if (freshAdmitted)
+                                {
+                                    admission.FreshFinished();
+                                }
                                 probeGate.Release();
                             }
                         }

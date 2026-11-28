@@ -140,7 +140,8 @@ internal sealed record MemoryPlan(
 
 /// <summary>What cold admission projects its processes' memory at (#609): each lane at what it holds now, or more
 /// where the lanes don't fit at their expected size (<see cref="MemoryPlan.WarmFloor"/>), each cold run at the largest
-/// a cold run grows, the run's own process, and one more cold run.</summary>
+/// a cold run grows, the run's own process, and one more cold run, or one more warm process for a fresh worker's try
+/// (#626).</summary>
 internal static class MemoryProjection
 {
     /// <param name="ownBytes">This process.</param>
@@ -155,10 +156,13 @@ internal static class MemoryProjection
     /// processes: a fresh worker trying a known killer is warm too, and running beside the lanes, not instead of one.
     /// </param>
     /// <param name="laneBytes">The plan's lane size.</param>
+    /// <param name="nextWarm">The one more is a warm process, a fresh worker, at <paramref name="laneBytes"/> or the
+    /// floor if larger: it runs a lane's few tests, not the suite.</param>
     public static long Project(long ownBytes, IEnumerable<(bool Cold, long Current, long Peak)> processes,
-        long warmFloor, long coldBytes, int unstartedLanes = 0, long laneBytes = 0)
+        long warmFloor, long coldBytes, int unstartedLanes = 0, long laneBytes = 0, bool nextWarm = false)
     {
-        var total = ownBytes + coldBytes + (long)Math.Max(0, unstartedLanes) * Math.Max(laneBytes, warmFloor);
+        var warmSize = Math.Max(laneBytes, warmFloor);
+        var total = ownBytes + (nextWarm ? warmSize : coldBytes) + (long)Math.Max(0, unstartedLanes) * warmSize;
         foreach (var (cold, current, peak) in processes)
         {
             total += cold ? Math.Max(peak, coldBytes) : Math.Max(current, warmFloor);
