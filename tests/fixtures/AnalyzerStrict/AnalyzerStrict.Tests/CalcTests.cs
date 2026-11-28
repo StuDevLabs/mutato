@@ -20,4 +20,19 @@ public class CalcTests
         Assert.True(Calc.IsPositive(1));
         Assert.False(Calc.IsPositive(-1));
     }
+
+    // Deliberate CA1822 (raised to error in the .editorconfig): a private helper that
+    // touches no instance state. Fails the build only if analyzers run.
+    private int Negate(int n)
+    {
+        return -n;
+    }
+
+    [Fact]
+    public void Negate_flips_sign()
+    {
+        // Deliberate CS0219 (listed in WarningsAsErrors): assigned, never read.
+        int unused = 0;
+        Assert.Equal(-2, Negate(2));
+    }
 }

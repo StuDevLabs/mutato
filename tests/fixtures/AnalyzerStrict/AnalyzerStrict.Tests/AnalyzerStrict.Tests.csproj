@@ -14,6 +14,10 @@
          .editorconfig) fails this compile and reverts the run to nothing. -->
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Named warnings made fatal on their own, which TreatWarningsAsErrors=false leaves in
+         force: a newer SDK's new warning in such a list fails the build like a warnaserror one.
+         mutato clears the list; the deliberate CS0219 in CalcTests.cs stands in for that warning. -->
+    <WarningsAsErrors>CS0219</WarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
