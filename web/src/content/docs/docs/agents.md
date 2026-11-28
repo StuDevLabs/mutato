@@ -8,6 +8,33 @@ starts one shouldn't have to sit on it, and shouldn't lose it when its own
 session ends. A **detached run** goes on in the background, writes its state to
 disk, and every other command reads that state.
 
+## The MCP server
+
+`mutato mcp` is an MCP server on stdio. Add it to an agent with one line, e.g. for
+Claude Code:
+
+```bash
+claude mcp add mutato -- dnx --yes dotnet-mutato mcp
+```
+
+On Windows, where `dnx` is a `.cmd` shim, start it through `cmd`:
+`claude mcp add mutato -- cmd /c dnx --yes dotnet-mutato mcp`.
+
+| Tool | What it does | CLI |
+| --- | --- | --- |
+| `describe_setup` | What a run would use (targets, test projects, config), and any run in progress. Nothing is built. | `mutato setup --json` |
+| `start_run` | Starts a detached run and returns its id at once. Scope: `since`, `files`, `filter`, or `scope: "all"`; with none, the working tree's changes against the default branch. | `mutato run --detach` |
+| `run_status` | Phase, progress, time left, and the outcome in words. `waitSeconds` (up to 50) waits for the run to end. | `mutato status --wait` |
+| `list_survivors` | The survivors, a page at a time, in three groups. | `mutato survivors --json` |
+| `cancel_run` | Stops a run; the partial results stay readable. | `mutato cancel` |
+
+Every tool takes an optional `path`, the repo directory; the default is the
+directory the server started in. Runs are detached: ending the agent's session
+leaves a run going, and the next session's server picks it up. The server only
+reads and runs, and never edits code. It describes this workflow to the agent
+when they connect (start narrow, wait rather than poll, treat a survivor as a
+signal, not a hard rule).
+
 ## Start a run in the background
 
 ```bash
