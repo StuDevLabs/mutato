@@ -113,20 +113,20 @@ public class VsTestHostTests
     public async Task NUnit_on_MTP_failing_test_is_a_fast_kill_not_a_watchdog_hang()
     {
         // #83: NUnit3TestAdapter 6.x (the MTP-2.0 runner: EnableNUnitRunner + Exe, as NSubstitute
-        // ships) hangs RunTests when a covering test FAILS — OnFirstFailure calls
-        // ITestExecutor.Cancel(), which maps to MasterTestRunner.StopRun whose
-        // WorkItemTracker.WaitForCompletion deadlocks under our serial (NumberOfTestWorkers=0)
-        // in-process config. Every kill then degrades to a watchdog timeout + respawn. The fix
-        // skips Cancel() for NUnit and lets the run finish. This pins the WARM kill (a failing
-        // test) as a FAST kill: verdicts stay exact AND no hard-kill tail appears. Revert the fix
-        // and the warm kill still scores Killed (via hard-kill) — but the "hard-kill tail" line
-        // returns, so this assertion fails on the pre-fix engine.
+        // ships). OnFirstFailure fires inside RecordResult, on NUnit's test thread, and NUnit's
+        // ITestExecutor.Cancel() waits for the run it stops to wind down. Called on that thread,
+        // it waited on itself: RunTests stalled or never returned, and every kill degraded to a
+        // watchdog timeout + respawn. Cancel() now runs off-thread. This pins the WARM kill (a
+        // failing test) as a FAST kill: exact verdicts, no hard-kill tail, and a run that bails
+        // at its first failure instead of failing every covering test.
         Harness.CleanFixture("NUnitMtp");
         var fx = Harness.Fixture("NUnitMtp");
         var scratch = Harness.ScratchDir("nunit-mtp-host");
         var report = Path.Combine(scratch, "report.json");
+        var traceFile = Path.Combine(scratch, "trace.jsonl");
 
         var r = Harness.Mutate("NUnitMtp",
+            new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
             "--project", Path.Combine(fx, "NUnitMtp", "NUnitMtp.csproj"),
             "--tests-project", Path.Combine(fx, "NUnitMtp.Tests", "NUnitMtp.Tests.csproj"),
             "--json", report,
@@ -154,6 +154,17 @@ public class VsTestHostTests
         await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // warm kill via a FAILING test (the #83 path)
         await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — NUnit one-shot
+
+        // The bail: 33 tests cover Add and every one fails under "a - b". A run that can't cancel
+        // NUnit fails all 33 (each on the poisoned deadline); one that cancels stops within a test
+        // or two of the first failure. This is the assertion that reverts.
+        var addId = (string)Harness.ReportMutantNodes(report).Single(m => (string?)m["replacement"] == "a - b")["id"]!;
+        var killRuns = RunTraceTests.Trace.Read(traceFile)
+            .Spans("mutato.warm.run")
+            .Where(s => s["id"]?.ToString() == addId && (int?)s["failed"] > 0)
+            .ToList();
+        await Assert.That(killRuns).IsNotEmpty().Because(r.Merged);
+        await Assert.That(killRuns.Max(s => (int)s["failed"]!)).IsLessThanOrEqualTo(5);
     }
 
     [Test, NotInParallel("fixture:MsTestMtpHost")]

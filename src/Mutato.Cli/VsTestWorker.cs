@@ -86,41 +86,51 @@ internal sealed class VsTestHost : ITestHost
         // failure before the bail cancels, so (unlike TUnit --fail-fast) the verdict can't be
         // dropped by the teardown; no defensive re-run is needed.
         ITestExecutor? currentExec = null;
+        Task? cancelling = null;
 
         void CancelRun()
         {
-            // NUnit's ITestExecutor.Cancel() maps to MasterTestRunner.StopRun, whose
-            // WorkItemTracker.WaitForCompletion DEADLOCKS under our serial
-            // (NumberOfTestWorkers=0) in-process config — RunTests then never returns and
-            // every kill degrades to a watchdog timeout + respawn (#83, NUnit3TestAdapter
-            // 6.x). So skip Cancel() for the NUnit adapter and let RunTests finish: the
-            // failure is already recorded (bail is a perf optimisation, not correctness),
-            // and the poisoned woven deadline makes the remaining covering tests'
-            // mutated code abort fast, so the run returns in ~test time. xUnit v2 / MSTest
-            // honour Cancel() without latching, so they still bail early.
+            // Cancel() runs OFF the thread that fired the token, as vstest.console calls it. The
+            // first-failure bail fires inside RecordResult, on the adapter's own test thread, and
+            // NUnit's Cancel() blocks until the run it stops has wound down: StopRun waits, up to
+            // 5 s, for the engine's WorkItemTracker to see every started test finish. Inline, that
+            // wait held the one thread that would finish them, so each kill stalled 5 s and
+            // RunTests sometimes never returned (#83). NUnit then skipped Cancel() and ran every
+            // covering test instead, each failing on the poisoned deadline: a Markdig kill that
+            // failed at its third test still ran 7,200 more.
             var exec = Volatile.Read(ref currentExec);
-            if (exec is not null && !VsTestWorker.CancelDeadlocks(exec))
+            if (exec is not null)
             {
-                try
+                Volatile.Write(ref cancelling, Task.Run(() =>
                 {
-                    exec.Cancel();
-                }
-                catch { }
+                    try
+                    {
+                        exec.Cancel();
+                    }
+                    catch { }
+                }));
             }
             MutantContext.ArmDeadline(1);
         }
 
-        using var reg = ct.Register(CancelRun);
-        try
+        // Disposed before the wait below: a callback already running finishes, and none starts.
+        using (ct.Register(CancelRun))
         {
-            // Quiet: mutant runs fail tests by design — no adapter log passthrough.
-            VsTestWorker.RunCases(
-                adapters,
-                run,
-                new RunHandle(sink, quiet: true),
-                ex => Volatile.Write(ref currentExec, ex));
+            try
+            {
+                // Quiet: mutant runs fail tests by design — no adapter log passthrough.
+                VsTestWorker.RunCases(
+                    adapters,
+                    run,
+                    new RunHandle(sink, quiet: true),
+                    ex => Volatile.Write(ref currentExec, ex),
+                    ct);
+            }
+            catch (OperationCanceledException) { }
         }
-        catch (OperationCanceledException) { }
+        // The next run must not meet this one's cancel. NUnit's returns as the run it stopped
+        // ends; the bound only keeps an adapter whose Cancel() hangs from stalling the lane.
+        Volatile.Read(ref cancelling)?.Wait(VsTestWorker.CancelSettleMs);
         return Task.FromResult(default(HostRunOutcome));
     }
 }
@@ -214,19 +224,17 @@ internal static class VsTestWorker
         }
     }
 
-    /// <summary>True for executors whose <see cref="ITestExecutor.Cancel"/> deadlocks under our
-    /// serial in-process driving (NUnit's StopRun → WorkItemTracker.WaitForCompletion never
-    /// completes with NumberOfTestWorkers=0). Such adapters must not be Cancel()-bailed — the run
-    /// is let to finish instead (#83).</summary>
-    internal static bool CancelDeadlocks(ITestExecutor exec) =>
-        exec.GetType().FullName is { } n && n.StartsWith("NUnit.", StringComparison.Ordinal);
+    /// <summary>How long a run waits, after RunTests returns, for its own Cancel() to finish.</summary>
+    internal const int CancelSettleMs = 5000;
 
     /// <summary>Run <paramref name="run"/> through the owning executor(s) — a FRESH instance
     /// per call, because Cancel() latches on some adapters. RunTests blocks until the group
     /// completes; unexpected executor exceptions propagate (the worker dies, the orchestrator
-    /// respawns and scores the mutant Killed — same policy as the xUnit v3 host).</summary>
+    /// respawns and scores the mutant Killed — same policy as the xUnit v3 host). Once
+    /// <paramref name="ct"/> is cancelled no further group starts: the token's own callback
+    /// cancels the executor already running.</summary>
     internal static void RunCases(AdapterSet adapters, IReadOnlyList<TestCase> run, RunHandle handle,
-        Action<ITestExecutor>? onExecutor = null)
+        Action<ITestExecutor>? onExecutor = null, CancellationToken ct = default)
     {
         var ctx = new StubRunContext(SettingsXml);
         NUnit3TraceLatch.Reset();
@@ -234,6 +242,10 @@ internal static class VsTestWorker
         {
             var exec = (ITestExecutor)Activator.CreateInstance(group.Key)!;
             onExecutor?.Invoke(exec);
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
             exec.RunTests(group.ToList(), ctx, handle);
         }
     }

@@ -557,6 +557,11 @@ try
     // these win over any earlier /warn or /warnaserror tokens from the original rsp.
     newTokens.Add("/warn:0");
     newTokens.Add("/warnaserror-");
+    // Last /optimize wins: optimized code, the configuration's defines (DEBUG) untouched.
+    if (request.Optimize)
+    {
+        newTokens.Add("/optimize+");
+    }
 
     // /warn:0 only governs COMPILER warnings; third-party ANALYZER diagnostics (CAxxxx,
     // MAxxxx, IDExxxx, xUnit…) keep their own effective severity, and an analyzer firing at
