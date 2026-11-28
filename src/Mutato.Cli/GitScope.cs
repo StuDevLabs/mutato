@@ -16,8 +16,8 @@ namespace Mutato.Cli;
 // needed. The two things it doesn't do are hand-rolled here: merge-base (a paint-down
 // walk over the commit graph) and the content diff (LineDiff). Known v1 trade-offs vs
 // `git diff`: no rename detection (a renamed file comes back as all-new → whole file in
-// scope, over-inclusive but safe), and refs are limited to branch/tag/full-hash plus
-// ~N/^N suffixes (no reflog/@{u}/date expressions).
+// scope, over-inclusive but safe), and refs are limited to branch/tag/commit hash (full or
+// abbreviated) plus ~N/^N suffixes (no reflog/@{u}/date expressions).
 public sealed class GitScope
 {
     public string SinceRef
@@ -71,8 +71,41 @@ public sealed class GitScope
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"--since {sinceRef}: {e.Message}");
+            Console.Error.WriteLine($"--since {sinceRef}: {e.Message}{LayoutHint(anchorDir)}");
             return null;
+        }
+    }
+
+    /// <summary>Two repository layouts GitReader can't read fail whatever the ref, usually while resolving HEAD and
+    /// with a message that doesn't say why: objects borrowed through <c>objects/info/alternates</c> (it reads only
+    /// the repository's own store) and a version 1 pack index. Names whichever applies, and the fix.</summary>
+    internal static string LayoutHint(string anchorDir)
+    {
+        try
+        {
+            var root = FindRepoRoot(PathCanon.Full(anchorDir));
+            var gitDir = root is null ? null : GitDir(root);
+            if (gitDir is null)
+            {
+                return "";
+            }
+
+            if (AbbreviatedHash.OldPackIndexes(gitDir) is [var idx, .. var more])
+            {
+                return $" — pack index {idx} is an old version (1) that mutato can't read; "
+                    + AbbreviatedHash.ReindexAdvice(idx)
+                    + (more.Count > 0 ? $" (and {more.Count} more pack index(es) need the same)" : "");
+            }
+
+            return AbbreviatedHash.BorrowsObjects(gitDir)
+                ? " — this repository borrows objects from another store through objects/info/alternates "
+                + "(git clone --shared or --reference), which mutato can't read; "
+                + "`git repack -a -d` copies them into this repository"
+                : "";
+        }
+        catch (Exception)
+        {
+            return ""; // only a hint on an error path: it must never replace the error it explains
         }
     }
 
@@ -124,7 +157,7 @@ public sealed class GitScope
             return null;
         }
 
-        var target = await ResolveCommitAsync(repo, sinceRef);
+        var target = await ResolveCommitAsync(repo, GitDir(repoRoot), sinceRef);
         if (target is null)
         {
             return null; // ResolveCommitAsync printed why
@@ -244,10 +277,7 @@ public sealed class GitScope
             return await branch.GetHeadCommitAsync();
         }
 
-        var gitPath = Path.Combine(repoRoot, ".git");
-        var gitDir = Directory.Exists(gitPath)
-            ? gitPath
-            : ReadGitFileIndirection(gitPath);
+        var gitDir = GitDir(repoRoot);
         if (gitDir is null)
         {
             return null;
@@ -261,6 +291,14 @@ public sealed class GitScope
 
         var content = File.ReadAllText(headFile).Trim();
         return Hash.TryParse(content, out var hash) ? await repo.GetCommitAsync(hash) : null;
+    }
+
+    /// <summary>The worktree's own gitdir: <c>.git</c> itself, or where a <c>.git</c> file points (a linked
+    /// worktree or submodule).</summary>
+    static string? GitDir(string repoRoot)
+    {
+        var gitPath = Path.Combine(repoRoot, ".git");
+        return Directory.Exists(gitPath) ? gitPath : ReadGitFileIndirection(gitPath);
     }
 
     static string? ReadGitFileIndirection(string gitFile)
@@ -281,9 +319,11 @@ public sealed class GitScope
         return Path.GetFullPath(target, Path.GetDirectoryName(gitFile)!);
     }
 
-    // Supported ref forms: branch (local or remote-tracking), tag, full commit hash, HEAD —
-    // each with optional ~N / ^N suffixes. Anything fancier needs real rev-parse machinery.
-    static async Task<Commit?> ResolveCommitAsync(StructuredRepository repo, string sinceRef)
+    // Supported ref forms: branch (local or remote-tracking), tag, commit hash (full, or
+    // abbreviated to at least 4 hex digits), HEAD — each with optional ~N / ^N suffixes.
+    // Anything fancier needs real rev-parse machinery. As in git, a ref of the same name
+    // beats an abbreviated hash.
+    static async Task<Commit?> ResolveCommitAsync(StructuredRepository repo, string? gitDir, string sinceRef)
     {
         var (baseName, ops) = SplitRevOps(sinceRef);
         Commit? commit = null;
@@ -312,17 +352,34 @@ public sealed class GitScope
             commit = await repo.GetCommitAsync(hash);
         }
 
+        if (commit is null && gitDir is not null && AbbreviatedHash.IsCandidate(baseName))
+        {
+            var (resolved, ok) = await ResolveAbbreviatedAsync(repo, gitDir, baseName);
+            if (!ok)
+            {
+                return null; // ResolveAbbreviatedAsync printed why
+            }
+
+            commit = resolved;
+        }
+
         if (commit is null)
         {
             Console.Error.WriteLine(
                 $"--since: unknown ref '{baseName}' — supported forms: branch (main, origin/main), "
-              + "tag, full commit hash, HEAD, each with optional ~N/^N (e.g. main~2). "
+              + $"tag, commit hash (full or at least {AbbreviatedHash.MinLength} hex digits), HEAD, "
+              + "each with optional ~N/^N (e.g. main~2). "
               + "If the ref lives on a remote, fetch it first: git fetch origin <ref>.");
             return null;
         }
 
         foreach (var (parentIndex, count) in ops)
         {
+            if (parentIndex == 0)
+            {
+                continue; // ^0 is the commit itself
+            }
+
             for (var i = 0; i < count && commit is not null; i++)
             {
                 if (parentIndex <= 1)
@@ -343,6 +400,52 @@ public sealed class GitScope
         }
 
         return commit;
+    }
+
+    /// <summary>The one commit an abbreviated hash names. Like git reading a commit-ish, objects that aren't
+    /// commits (blobs, trees) don't count against it. Not ok, after printing why, when two or more commits
+    /// share the prefix; ok with no commit when nothing matches, so the caller reports an unknown ref. A match that
+    /// can't be read throws: it might be a second commit, so the prefix can't be called unique without it.</summary>
+    static async Task<(Commit? Commit, bool Ok)> ResolveAbbreviatedAsync(StructuredRepository repo, string gitDir,
+        string prefix)
+    {
+        var commits = new List<Hash>();
+        foreach (var hex in AbbreviatedHash.Expand(gitDir, prefix))
+        {
+            var hash = Hash.Parse(hex);
+            ObjectStreamResult raw;
+            try
+            {
+                raw = await repo.OpenRawObjectStreamAsync(hash);
+            }
+            catch (Exception e)
+            {
+                throw new InvalidOperationException(
+                    $"short hash '{prefix}' matches object {hex}, which can't be read ({e.Message})", e);
+            }
+
+            using (raw.Stream)
+            {
+                if (raw.Type == ObjectTypes.Commit)
+                {
+                    commits.Add(hash);
+                }
+            }
+        }
+
+        switch (commits.Count)
+        {
+            case 0:
+                return (null, true);
+            case 1:
+                return (await repo.GetCommitAsync(commits[0]), true);
+            default:
+                Console.Error.WriteLine(
+                    $"--since: short hash '{prefix}' is ambiguous — it matches {commits.Count} commits ("
+                  + string.Join(", ", commits.Select(h => h.ToString()[..12]))
+                  + "). Give more digits.");
+                return (null, false);
+        }
     }
 
     // "main~2^2~1" → ("main", [(1,2), (2,1), (1,1)]): ~N = N primary-parent steps,

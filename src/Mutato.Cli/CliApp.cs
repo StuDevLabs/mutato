@@ -42,7 +42,7 @@ public static class CliApp
         };
         var since = new Option<string?>("--since")
         {
-            Description = "only mutate code changed since this git ref (branch, tag, commit hash, optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The report and score cover only the changed code"
+            Description = "only mutate code changed since this git ref (branch, tag, commit hash — full or abbreviated to 4+ digits — optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The report and score cover only the changed code"
         };
         var testClass = new Option<string[]>("--test-class")
         {
