@@ -423,15 +423,22 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
     public override SyntaxNode? VisitImplicitArrayCreationExpression(ImplicitArrayCreationExpressionSyntax node)
     {
-        if (IsDataTable(node, node.Initializer?.Expressions, out int n))
+        // `new[]` takes its element type from every entry, so the kept entry must have that type
+        // itself: `new[] { 1, 2L, … }` is long[], `new[] { 1 }` int[]. No such entry, no collapse.
+        if (IsDataTable(node, node.Initializer?.Expressions, out int n) && EntryOfArrayType(node) is { } kept)
         {
             return EmitDataTable(node, n,
-                () => node.WithInitializer(
-                    node.Initializer!.WithExpressions(SingletonSeparatedList(node.Initializer!.Expressions[0]))),
+                () => node.WithInitializer(node.Initializer!.WithExpressions(SingletonSeparatedList(kept))),
                 () => (ExpressionSyntax)base.VisitImplicitArrayCreationExpression(node)!);
         }
         return base.VisitImplicitArrayCreationExpression(node);
     }
+
+    private ExpressionSyntax? EntryOfArrayType(ImplicitArrayCreationExpressionSyntax node) =>
+        _model.GetTypeInfo(node).Type is IArrayTypeSymbol { ElementType: var element }
+            ? node.Initializer.Expressions.FirstOrDefault(e =>
+                SymbolEqualityComparer.Default.Equals(_model.GetTypeInfo(e).Type, element))
+            : null;
 
     public override SyntaxNode? VisitArrayCreationExpression(ArrayCreationExpressionSyntax node)
     {
@@ -483,7 +490,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         var elems = node.Elements;
         if (elems.Count > DataTableMinElements
             && elems.All(e => e is ExpressionElementSyntax ee && IsDataEntry(ee.Expression))
-            && IsDataContext(node))
+            && IsDataContext(node) && !HasInnerDirective(node))
         {
             return EmitDataTable(node, elems.Count,
                 () => node.WithElements(SingletonSeparatedList(elems[0])),
@@ -499,12 +506,14 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private static bool IsTableInitializer(InitializerExpressionSyntax init) =>
         init.IsKind(SyntaxKind.CollectionInitializerExpression) || init.IsKind(SyntaxKind.ObjectInitializerExpression);
 
-    // A "data context" holding > threshold all-data elements.
+    // A "data context" holding > threshold all-data elements. A directive inside the table would
+    // make Schemata leave the site alone, and the default arm skips the entries, so such a table
+    // keeps its per-element mutants instead.
     private bool IsDataTable(SyntaxNode node, SeparatedSyntaxList<ExpressionSyntax>? elems, out int count)
     {
         count = elems?.Count ?? 0;
         return elems is { } e && e.Count > DataTableMinElements
-            && e.All(IsDataEntry) && IsDataContext(node);
+            && e.All(IsDataEntry) && IsDataContext(node) && !HasInnerDirective(node);
     }
 
     // One collapse HOM (scored, cold). Default: the "off" arm is the untouched table, so

@@ -256,7 +256,8 @@ public class InstrumentationRequestTests
         };
 
         // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/GATED; the C#-only knobs must surface,
-        // config-only ignore-methods (#466) by its key, as it has no flag.
+        // config-only ignore-methods (#466) by its key, as it has no flag, and the opt-in optimized
+        // build by its environment variable.
         // --since is deliberately absent: the CLI re-filters line-level after
         // instrumentation, so on F# it is wasted work, not a wrong answer.
         // --guard-removal, --assignment-removal, --call-removal, --linq-unwrap, --math-methods,
@@ -271,6 +272,7 @@ public class InstrumentationRequestTests
                 "--data-detail",
                 "--include-generated",
                 "ignore-methods",
+                "MUTATO_OPTIMIZE",
                 "--guard-removal",
                 "--assignment-removal",
                 "--call-removal",

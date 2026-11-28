@@ -84,6 +84,40 @@ public class TableFactoryTests
         }
         """;
 
+    // Shapes the collapse must not lose: before, both kept the untouched table and recorded nothing.
+    private const string Awkward = """
+        namespace Probe;
+
+        public class Tables
+        {
+            // `new[]` infers its element type from every entry: `new[] { 1 }` alone is int[], not long[].
+            public static long[] Values() => new[] { 1, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L };
+
+            // A schema repeats its site per arm, and a directive inside it can't repeat.
+            public static string[] Conditional() => new[]
+            {
+                "a", "b", "c", "d", "e", "f", "g", "h", "i",
+        #if NEVER
+                "z",
+        #endif
+            };
+        }
+        """;
+
+    [Test]
+    public async Task A_mixed_type_array_or_a_table_with_a_directive_keeps_a_mutant_for_its_data()
+    {
+        var r = Snippets.Rewrite(Awkward);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Recovery.Files.SelectMany(f => f.Losses)).IsEmpty().Because(r.Dump());
+        // The collapse keeps an entry of the array's own type.
+        var values = r.In("Values").Single(m => m.Category == "DataTable");
+        await Assert.That(values.Replacement).IsNotNull();
+        // A directive inside the table: no collapse, so each entry is a site of its own.
+        await Assert.That(r.In("Conditional").Where(m => m.Category == "DataTable")).IsEmpty().Because(r.Dump());
+        await Assert.That(r.In("Conditional").Count(m => m.Category == "String")).IsEqualTo(9).Because(r.Dump());
+    }
+
     [Test]
     public async Task A_member_that_only_returns_a_literal_table_collapses_to_one_data_table_mutant()
     {

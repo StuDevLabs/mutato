@@ -476,6 +476,11 @@ internal sealed record InstrumentationRequest
             {
                 flags.Add("ignore-methods");
             }
+
+            if (Optimize)
+            {
+                flags.Add("MUTATO_OPTIMIZE");
+            }
         }
         // Each gated row names the front-ends that act on it (GatedOperators.HonouredBy);
         // set on any other target it buys nothing. Asked
