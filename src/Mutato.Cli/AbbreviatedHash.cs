@@ -46,8 +46,14 @@ public static class AbbreviatedHash
                 // finished before it left them loose, where AddLoose finds them.
                 var packDir = Path.Combine(stores[i], "pack");
                 var indexes = Files(packDir, "*.idx");
-                var packs = new HashSet<string>(Files(packDir, "*.pack"), StringComparer.Ordinal);
-                listed.Add(indexes);
+                string[] packFiles;
+                using (AroundPackListing.Value?.Invoke(packDir))
+                {
+                    packFiles = Files(packDir, "*.pack");
+                }
+
+                var packs = new HashSet<string>(packFiles, StringComparer.Ordinal);
+                listed.Add([.. indexes, .. packFiles]);
                 AddLoose(stores[i], prefix, found);
                 foreach (var idx in indexes)
                 {
@@ -63,11 +69,13 @@ public static class AbbreviatedHash
 
             // A repack during the search installs packs this listing never saw and removes ones it did (with their
             // loose objects), so names can move out of sight. A pass that read every listed pack, and finds the same
-            // pack set after, saw them all: a pack's name hashes its contents, so a same-named pack holds the same
-            // objects even if a repack rewrote it in between (A -> B -> A). A pack skipped because it vanished isn't
-            // covered by that, however briefly it was gone, so its pass reruns.
+            // indexes and packs after, saw them all: a pack's name hashes its contents, so a same-named pack holds the
+            // same objects even if a repack rewrote it in between (A -> B -> A). A pack skipped because it vanished
+            // isn't covered by that, however briefly it was gone, so its pass reruns; and comparing the pack listing
+            // too catches one missing only from that listing (taken just after the index listing), which made its
+            // index look left over.
             if (complete
-                && stores.Select((store, i) => Files(Path.Combine(store, "pack"), "*.idx").SequenceEqual(listed[i]))
+                && stores.Select((store, i) => PackDirListing(Path.Combine(store, "pack")).SequenceEqual(listed[i]))
                     .All(same => same))
             {
                 return [.. found];
@@ -83,6 +91,13 @@ public static class AbbreviatedHash
 
     /// <summary>Searches tried before giving up on an object store that keeps changing under them.</summary>
     const int MaxSearches = 3;
+
+    /// <summary>A pack dir's indexes, then its packs, each in ordinal order: what a pass saw of it.</summary>
+    static string[] PackDirListing(string packDir) => [.. Files(packDir, "*.idx"), .. Files(packDir, "*.pack")];
+
+    /// <summary>A test seam around each pass's pack listing, which comes just after its index listing: called with
+    /// the pack dir before it, the returned handle disposed after it. Flows with the calling test only.</summary>
+    internal static readonly AsyncLocal<Func<string, IDisposable?>?> AroundPackListing = new();
 
     /// <summary>Whether the repository reads objects from a store besides its own, through
     /// <c>objects/info/alternates</c> (<c>git clone --shared</c> or <c>--reference</c>). Reads only this repository's own alternates file, so the error path that asks never walks the chain.</summary>

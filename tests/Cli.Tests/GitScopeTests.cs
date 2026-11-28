@@ -871,6 +871,27 @@ public class GitScopeTests
     }
 
     [Test]
+    public async Task Expand_reruns_a_pass_whose_pack_listing_missed_a_pack()
+    {
+        // The pack is gone for just the pack listing, which comes right after the index listing: its index looks
+        // left over and is skipped, and the index listings before and after still match. The pack listings don't.
+        var (dir, types) = DensePackedRepo("short-hash-aba-listing");
+        var target = types.Keys.First();
+        var listings = 0;
+        AbbreviatedHash.AroundPackListing.Value = packDir =>
+            ++listings == 1 ? new PackAway(Directory.GetFiles(packDir, "*.idx").Single()) : null;
+        try
+        {
+            await Assert.That(AbbreviatedHash.Expand(Path.Combine(dir, ".git"), target[..7])).Contains(target);
+            await Assert.That(listings).IsEqualTo(2);
+        }
+        finally
+        {
+            AbbreviatedHash.AroundPackListing.Value = null;
+        }
+    }
+
+    [Test]
     public async Task Expand_gives_up_on_a_pack_that_vanishes_every_pass()
     {
         var (dir, types) = DensePackedRepo("short-hash-aba-always");
