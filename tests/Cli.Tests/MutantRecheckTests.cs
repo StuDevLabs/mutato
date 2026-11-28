@@ -220,7 +220,8 @@ public class MutantRecheckTests
                     Handle = m.Handle,
                     Where = "src/Prices.cs:7",
                     Was = "survived",
-                    Span = new RecheckedSpan(m.File, m.Line, m.Column, m.EndLine, m.EndColumn, m.Original),
+                    Span = new RecheckedSpan(m.File, m.Line, m.Column, m.EndLine, m.EndColumn, m.Original,
+                        Lines: File.ReadAllLines(Path.Combine(dir, m.File))[m.Line - 1]),
                 },
             ],
         };
@@ -233,6 +234,10 @@ public class MutantRecheckTests
 
         // Its own line rewritten since: that one is gone.
         WriteSource(Source.Replace("qty > 10", "qty > 12"));
+        await Assert.That(MutantQueries.RecheckItems(recheck, RunStore.Read(recheck)!)!.Single().Now).IsEqualTo("gone");
+
+        // So is one whose line changed outside its span: the handle's key reads the whole line.
+        WriteSource(Source.Replace("if (qty > 10)", "if (qty > 10) // bulk"));
         await Assert.That(MutantQueries.RecheckItems(recheck, RunStore.Read(recheck)!)!.Single().Now).IsEqualTo("gone");
 
         // A recheck that kept no span can't tell, and says so rather than guess.

@@ -290,8 +290,7 @@ internal static class MutantQueries
                     Handle = h.Mutant.Handle,
                     Where = $"{h.Mutant.File}:{h.Mutant.Line}",
                     Was = h.Mutant.Status,
-                    Span = new RecheckedSpan(h.Mutant.File, h.Mutant.Line, h.Mutant.Column, h.Mutant.EndLine,
-                        h.Mutant.EndColumn, h.Mutant.Original),
+                    Span = SpanOf(repoDir, h.Mutant),
                 })],
         };
         var args = WithoutScope(source.Args).Append("--files").Append(files).ToList();
@@ -389,14 +388,34 @@ internal static class MutantQueries
                 + "(list the survivors again)");
         }
 
-        var path = Path.IsPathRooted(was.File) ? was.File : Path.Combine(repoDir, was.File);
-        var now = new RunResults.SourceLines().Span(
-            new SourceInfo(path, was.Line, was.Column, was.EndLine, was.EndColumn, ""));
-        return now == was.Original
+        // Every line the span covers, as the handle's key reads them: an edit anywhere on them makes another mutant.
+        var (span, lines) = Read(repoDir, was);
+        return was.Lines is not null && lines == was.Lines && span == was.Original
             ? ("outOfScope",
                 "not in the recheck, though its code is unchanged: the run's scope no longer reaches it (a --since base that "
                 + "moved can do that); start a run that covers it")
             : ("gone", "not in the recheck: the mutant's own code changed, so it is a different mutant now (list the survivors again)");
+    }
+
+    /// <summary>A rechecked mutant's span as the recheck starts: the earlier run's text, and the whole lines it covers
+    /// as the file holds them now, while its span still holds that text.</summary>
+    private static RecheckedSpan SpanOf(string repoDir, ResultMutant m)
+    {
+        var at = new RecheckedSpan(m.File, m.Line, m.Column, m.EndLine, m.EndColumn, m.Original);
+        var (span, lines) = Read(repoDir, at);
+        return at with { Lines = span == m.Original ? lines : null };
+    }
+
+    /// <summary>The text of <paramref name="at"/>'s span in the file now, and of the whole lines it covers; nulls when
+    /// the file no longer holds them.</summary>
+    private static (string? Span, string? Lines) Read(string repoDir, RecheckedSpan at)
+    {
+        var path = Path.IsPathRooted(at.File) ? at.File : Path.Combine(repoDir, at.File);
+        var sources = new RunResults.SourceLines();
+        var span = sources.Span(new SourceInfo(path, at.Line, at.Column, at.EndLine, at.EndColumn, ""));
+        return span is not null && sources.Of(path) is { } lines
+            ? (span, string.Join('\n', lines[(at.Line - 1)..at.EndLine]))
+            : (null, null);
     }
 
     /// <summary>The recheck's findings in a clause, for its outcome: "recheck: 2 of 3 now killed, 1 still survives".

@@ -119,10 +119,11 @@ unmutated durations.
 
 After writing tests, `recheck` the handles you aimed at rather than starting a
 fresh run. It is a detached run over just the files those mutants are in, with
-the setup and scope of the run they came from (a `--since` run's recheck
+the flags and scope of the run they came from (a `--since` run's recheck
 stays within that change), and the run history reuses everything
-nothing changed for, so it is quick. Once it ends, its status gives each
-handle's verdict before and now:
+nothing changed for, so it is quick. It reads `.mutato/config.json` as it is
+then, so a config edited in between applies to the recheck too. Once it ends,
+its status gives each handle's verdict before and now:
 
 ```
   outcome  : completed: score 100% (36 killed, 0 survived, 0 with no coverage); recheck of 3: 3 now killed

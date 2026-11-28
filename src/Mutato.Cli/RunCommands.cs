@@ -351,7 +351,7 @@ internal static class RunCommands
         var detach = new Option<bool>("--detach") { Hidden = true };
         var cmd = new Command("recheck",
             "After adding tests, look at the given mutants again: a detached run over the files they are in, with the "
-          + "setup and scope of the run they came from. The run history reuses what nothing changed for, so it is quick. Its "
+          + "flags and scope of the run they came from. The run history reuses what nothing changed for, so it is quick. Its "
           + "status says, for each handle, its verdict before and now.")
         { handles, run, wait, json, detach };
         cmd.SetAction(async (pr, ct) =>

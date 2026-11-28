@@ -218,8 +218,11 @@ internal sealed record RecheckedMutant
     }
 }
 
-/// <summary>Where a rechecked mutant was, and the text there (the file relative to the repo).</summary>
-internal sealed record RecheckedSpan(string File, int Line, int Column, int EndLine, int EndColumn, string Original);
+/// <summary>Where a rechecked mutant was, and the text there (the file relative to the repo). <see cref="Lines"/> is
+/// the whole of the lines its span covers as the recheck started, as its handle's key reads them; null when they no
+/// longer held the mutant then.</summary>
+internal sealed record RecheckedSpan(string File, int Line, int Column, int EndLine, int EndColumn, string Original,
+    string? Lines = null);
 
 /// <summary>What went wrong before any mutant was scored, as the run saw it: refines a "no result" exit's words.
 /// </summary>
