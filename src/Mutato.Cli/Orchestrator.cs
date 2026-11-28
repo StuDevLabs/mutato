@@ -5295,15 +5295,19 @@ public static partial class Orchestrator
             ui.Report("    verdict below is a coin flip, so treat it as unknown rather than as evidence:");
             foreach (var d in bad.Divergences.OrderBy(d => d.Mutant.Location).Take(20))
             {
+                // A recheck after the audit (a shared failure, a snapshot file) can re-decide a mutant it sampled.
+                var reported = outcome.StatusOf(d.Mutant);
                 ui.Report(
-                    $"      #{d.Mutant.Id,-5} {d.Mutant.Location,-32} {d.First} → {d.Second}   ({d.Mutant.Operator})");
+                    $"      #{d.Mutant.Id,-5} {d.Mutant.Location,-32} {d.First} → {d.Second}   ({d.Mutant.Operator})"
+                    + (reported != d.First ? $"   reported {reported}: re-decided after the audit" : ""));
             }
             if (bad.Divergences.Count > 20)
             {
                 ui.Report($"      … and {bad.Divergences.Count - 20} more");
             }
             ui.Report(
-                "    Reported verdicts are the first pass's, unchanged — the audit observes, it does not re-score.");
+                "    The audit observes, it does not re-score: reported verdicts are the first pass's, unless a recheck after it "
+                + "re-decided one, as marked.");
             ui.Report("    See docs/REALWORLD-CSLA-ISOLATION.md for the mechanisms and the mitigations.");
         }
         if (ctx.Audit is { Flaky.Count: > 0 } fl)
