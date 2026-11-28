@@ -403,9 +403,17 @@ internal static class MutantQueries
 
     /// <summary>A rechecked mutant's span as the recheck starts: the earlier run's text, and the whole lines it covers
     /// as the file holds them now, only while they are still the lines that run saw (its <see cref="ResultMutant.Lines"/>
-    /// hash): lines edited in between would make another mutant, which must read as gone, not out of scope.</summary>
-    internal static RecheckedSpan SpanOf(string repoDir, ResultMutant m)
+    /// hash): lines edited in between would make another mutant, which must read as gone, not out of scope. Null when
+    /// that run recorded no hash.</summary>
+    internal static RecheckedSpan? SpanOf(string repoDir, ResultMutant m)
     {
+        // A run that recorded no hash of the lines gives nothing to tell an edit from a moved scope by: no span is
+        // kept, and a missing handle reads as unknown rather than either.
+        if (m.Lines is null)
+        {
+            return null;
+        }
+
         var at = new RecheckedSpan(m.File, m.Line, m.Column, m.EndLine, m.EndColumn, m.Original);
         var (span, lines) = Read(repoDir, at);
         return at with

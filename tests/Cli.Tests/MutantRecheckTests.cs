@@ -254,12 +254,12 @@ public class MutantRecheckTests
         WriteSource();
         var line = File.ReadAllLines(Path.Combine(dir, "src", "Prices.cs"))[6];
         var m = Mutant("aaaaaaaaaaaa") with { Lines = RunResults.LinesHash(line) };
-        await Assert.That(MutantQueries.SpanOf(dir, m).Lines).IsEqualTo(line);
+        await Assert.That(MutantQueries.SpanOf(dir, m)!.Lines).IsEqualTo(line);
 
         // Edited before the recheck starts: the lines it would keep are not the ones the run saw.
         WriteSource(Source.Replace("if (qty > 10)", "if (qty > 10) // bulk"));
         var span = MutantQueries.SpanOf(dir, m);
-        await Assert.That(span.Lines).IsNull();
+        await Assert.That(span!.Lines).IsNull();
         var recheck = Run("20261102-000000-0000", RunPhase.Done, Results(), new RecheckTarget
         {
             OfRun = "20261101-000000-0000",
@@ -269,9 +269,19 @@ public class MutantRecheckTests
         });
         await Assert.That(MutantQueries.RecheckItems(recheck, RunStore.Read(recheck)!)!.Single().Now).IsEqualTo("gone");
 
-        // A run that recorded no lines gives nothing to trust either.
+        // A run that recorded no lines gives no evidence either way: the handle reads as unknown, not gone.
         WriteSource();
-        await Assert.That(MutantQueries.SpanOf(dir, m with { Lines = null }).Lines).IsNull();
+        var none = MutantQueries.SpanOf(dir, m with { Lines = null });
+        await Assert.That(none).IsNull();
+        var unknown = Run("20261103-000000-0000", RunPhase.Done, Results(), new RecheckTarget
+        {
+            OfRun = "20261101-000000-0000",
+            Mutants = [
+                new RecheckedMutant { Handle = m.Handle, Where = "src/Prices.cs:7", Was = "survived", Span = none }
+            ],
+        });
+        await Assert.That(MutantQueries.RecheckItems(unknown, RunStore.Read(unknown)!)!.Single().Now)
+            .IsEqualTo("unknown");
     }
 
     [Test]
