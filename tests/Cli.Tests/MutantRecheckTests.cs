@@ -140,9 +140,25 @@ public class MutantRecheckTests
                     "Shop",
                     "--all",
                     "-w",
-                    "4"
+                    "4",
+                    "--html",
+                    "/elsewhere/report.html",
+                    "--json=/elsewhere/report.json",
+                    "--shared-output",
+                    "--no-html"
                 ]))
-            .IsEquivalentTo(["run", "--project", "A.csproj", "--since", "main", "--filter", "Shop", "-w", "4"]);
+            .IsEquivalentTo([
+                "run",
+                "--project",
+                "A.csproj",
+                "--since",
+                "main",
+                "--filter",
+                "Shop",
+                "-w",
+                "4",
+                "--no-html"
+            ]);
     }
 
     [Test]
