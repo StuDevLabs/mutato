@@ -38,20 +38,33 @@ public static class AbbreviatedHash
             var found = new SortedSet<string>(StringComparer.Ordinal);
             var stores = ObjectStores(gitDir);
             var listed = new List<string[]>();
+            var complete = true;
             for (var i = 0; i < stores.Count; i++)
             {
                 AddLoose(stores[i], prefix, found);
-                var indexes = Files(Path.Combine(stores[i], "pack"), "*.idx");
+                var packDir = Path.Combine(stores[i], "pack");
+                var indexes = Files(packDir, "*.idx");
+                var packs = new HashSet<string>(Files(packDir, "*.pack"), StringComparer.Ordinal);
                 listed.Add(indexes);
                 foreach (var idx in indexes)
                 {
-                    AddPacked(idx, prefix, found, ownStore: i == 0); // the repository's own store comes first
+                    // An index whose pack wasn't listed is left over, and skipped as git skips it. One whose pack was
+                    // listed but is gone by the time it's read went in a repack: this pass is incomplete.
+                    if (packs.Contains(Path.ChangeExtension(idx, ".pack"))
+                        && !AddPacked(idx, prefix, found, ownStore: i == 0)) // the repository's own store comes first
+                    {
+                        complete = false;
+                    }
                 }
             }
 
             // A repack during the search installs packs this listing never saw and removes ones it did (with their
-            // loose objects), so names can move out of sight. The same pack set before and after means they didn't.
-            if (stores.Select((store, i) => Files(Path.Combine(store, "pack"), "*.idx").SequenceEqual(listed[i]))
+            // loose objects), so names can move out of sight. A pass that read every listed pack, and finds the same
+            // pack set after, saw them all: a pack's name hashes its contents, so a same-named pack holds the same
+            // objects even if a repack rewrote it in between (A -> B -> A). A pack skipped because it vanished isn't
+            // covered by that, however briefly it was gone, so its pass reruns.
+            if (complete
+                && stores.Select((store, i) => Files(Path.Combine(store, "pack"), "*.idx").SequenceEqual(listed[i]))
                     .All(same => same))
             {
                 return [.. found];
@@ -315,11 +328,18 @@ public static class AbbreviatedHash
     /// <summary>Pack index v2 (<c>\377tOc</c>, version 2): a 256-entry cumulative fan-out by first byte, then the
     /// sorted names back to back. Any other index is an error: GitReader can't read the headerless v1 either, so a
     /// name found there would only fail later, and skipping the index could make a prefix look unique.</summary>
-    static void AddPacked(string idxPath, string prefix, SortedSet<string> found, bool ownStore)
+    /// <summary>A test seam around each pack read: called with the index path before the read, and the returned
+    /// handle disposed after it, so a test can make a pack vanish for just that read. Flows with the calling
+    /// test only.</summary>
+    internal static readonly AsyncLocal<Func<string, IDisposable?>?> AroundPackRead = new();
+
+    /// <summary>False when the pack or its index vanished before it could be read.</summary>
+    static bool AddPacked(string idxPath, string prefix, SortedSet<string> found, bool ownStore)
     {
+        using var around = AroundPackRead.Value?.Invoke(idxPath);
         try
         {
-            ReadPacked(idxPath, prefix, found, ownStore);
+            return ReadPacked(idxPath, prefix, found, ownStore);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -328,13 +348,13 @@ public static class AbbreviatedHash
         }
     }
 
-    static void ReadPacked(string idxPath, string prefix, SortedSet<string> found, bool ownStore)
+    /// <summary>False when the pack or its index vanished since the listing (a repack): Expand reruns that pass.
+    /// </summary>
+    static bool ReadPacked(string idxPath, string prefix, SortedSet<string> found, bool ownStore)
     {
-        // An index without its pack is skipped, as git skips it. So is one that vanished since the listing: Expand
-        // relists the pack dirs after the search, and a repack that removed it shows there and the search reruns.
         if (PackObjectCount(Path.ChangeExtension(idxPath, ".pack")) is not { } packed)
         {
-            return;
+            return false;
         }
 
         FileStream f;
@@ -344,7 +364,7 @@ public static class AbbreviatedHash
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            return;
+            return false;
         }
 
         using var _ = f;
@@ -421,6 +441,8 @@ public static class AbbreviatedHash
 
             found.Add(hex);
         }
+
+        return true;
     }
 
     /// <summary>The smallest name the prefix matches, as far as its digits go: an odd prefix is padded with a zero

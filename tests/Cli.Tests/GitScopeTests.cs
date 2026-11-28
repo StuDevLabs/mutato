@@ -835,6 +835,57 @@ public class GitScopeTests
             .DoesNotContain("rev-parse");
     }
 
+    /// <summary>Moves a pack away for the length of one read, then back under the same name: what a repack that
+    /// rewrites the same objects (A -> B -> A) looks like to a search that reads it in between.</summary>
+    sealed class PackAway : IDisposable
+    {
+        readonly string pack;
+
+        public PackAway(string idx)
+        {
+            pack = Path.ChangeExtension(idx, ".pack");
+            File.Move(pack, pack + ".away");
+        }
+
+        public void Dispose() => File.Move(pack + ".away", pack);
+    }
+
+    [Test]
+    public async Task Expand_reruns_a_pass_whose_pack_vanished_and_came_back()
+    {
+        // The listing before and after the search match (A -> B -> A), but the pack was skipped while it was gone,
+        // so that pass mustn't count; the rerun reads it.
+        var (dir, types) = DensePackedRepo("short-hash-aba");
+        var target = types.Keys.First();
+        var reads = 0;
+        AbbreviatedHash.AroundPackRead.Value = idx => ++reads == 1 ? new PackAway(idx) : null;
+        try
+        {
+            await Assert.That(AbbreviatedHash.Expand(Path.Combine(dir, ".git"), target[..7])).Contains(target);
+            await Assert.That(reads).IsEqualTo(2);
+        }
+        finally
+        {
+            AbbreviatedHash.AroundPackRead.Value = null;
+        }
+    }
+
+    [Test]
+    public async Task Expand_gives_up_on_a_pack_that_vanishes_every_pass()
+    {
+        var (dir, types) = DensePackedRepo("short-hash-aba-always");
+        AbbreviatedHash.AroundPackRead.Value = idx => new PackAway(idx);
+        try
+        {
+            await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..7]))
+                .Throws<IOException>();
+        }
+        finally
+        {
+            AbbreviatedHash.AroundPackRead.Value = null;
+        }
+    }
+
     [Test]
     public async Task Expand_skips_an_index_whose_pack_is_gone()
     {
