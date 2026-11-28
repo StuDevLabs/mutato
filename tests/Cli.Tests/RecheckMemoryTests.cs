@@ -13,7 +13,7 @@ public class RecheckMemoryTests
     private const ulong Build = 0xB01D;
     private const string Host = "xunit";
     private const string Setup = "tests=T.csproj;tf=;configuration=Debug";
-    private static readonly string Engine = RunHistory.EngineVersion;
+    private static readonly string Engine = VerdictEpoch.Engine;
 
     private static RecheckObservation Saw(RecheckAnswer answer, params ulong[] firstTouch) =>
         new(Build, Engine, Host, Setup, answer, firstTouch);

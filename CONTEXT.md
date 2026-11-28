@@ -156,7 +156,7 @@ _Avoid_: cold runner, direct cold host
 **Reused verdict**:
 A survivor, kill or hang taken from the run history instead of re-run: same key, same code in the rest of the
 mutant's own member (a method, property or field, with its lambdas and local functions), same covering tests by name
-and by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same engine and host,
+and by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same verdict epoch and host,
 the same test selection, and for a mutant any test can reach, the same suite.
 A kill needs a named test to have killed it two runs in a row, since a wrong kill inflates the score; a hang needs three in
 a row, since a busy machine can fake one, or two when each ran at least five times its tests' unmutated time, which
@@ -171,6 +171,16 @@ replay's vet); otherwise a cold full-suite run decides, and the history keeps th
 A run that reuses verdicts last run over 30 days ago suggests a periodic full run (`--no-reuse`), since reuse can't see
 package versions or files the tests read.
 _Avoid_: cached verdict
+
+**Verdict epoch**:
+The number every reuse rule compares in place of mutato's build (`VerdictEpoch.Value`, stored as `epoch-<n>`, #668), so a
+new build keeps what the last one learned. It is bumped by hand when a change can alter the verdict of a mutant whose key
+the change leaves alone: a guard, a host, a budget, how a kill or hang is classified, what the rewriter emits around an
+existing mutant. A change to the mutants themselves needs no bump, since it changes their keys. A Cli.Tests guard pins a
+hash of the source in that scope (`tests/Cli.Tests/VerdictSource.cs`, without comments or layout) and fails until the
+author updates the pin and decides on the bump.
+_Avoid_: engine version (the build's informational version, which carries the commit: it stays in the report and the
+trace, out of the history's keys)
 
 **Prediction**:
 What one healthy rerun of a mutant's covering tests should cost — their baselines plus
@@ -254,6 +264,37 @@ supervisor's pid and, once it has ended, the exit code and its meaning in words.
 processes, always whole; every surface (`mutato status`, the MCP tools) only reads it. A run that hasn't ended but
 whose supervisor is gone reads as failed.
 _Avoid_: run status (that is one field of it, the phase)
+
+**Mutant handle**:
+A 12-hex name for one mutant that a later run gives the same mutant (#641), so an agent can write tests and then
+recheck exactly the mutants it aimed at. A hash of the run history's own key for the mutant (file relative to the
+repo, containing member, operator, the change, and the source lines its span covers with columns, plus an ordinal
+among identical mutants in one member), taken over the whole build as those keys are, plus the target's assembly
+name, as the history is kept per target: a linked file gives its mutant one handle in each target, whichever other
+targets a run has. No line numbers and no test
+code are in it, so adding tests or editing elsewhere in the file leaves it alone; editing the mutant's own lines
+makes it a different mutant. The one edit elsewhere that moves a handle is adding an identical copy of a mutant
+earlier in the same member: identical mutants are told apart only by order, so the copy takes the handle (a recheck
+shows it found the handle somewhere else). Catalog ids, by contrast, are positions in
+one build and move.
+_Avoid_: mutant id (that is the catalog id, per build)
+
+**Handle recheck**:
+A detached run started for a list of mutant handles (`mutato recheck`, the `recheck` tool; #641): it mutates only the
+files those mutants are in, with the command-line flags and scope of the run they came from (the config is read as it
+is then), and its status gives each handle's verdict
+before and now, with where it is now when that moved; a handle it has no result for is "gone" when its own code
+changed and "outOfScope" when it didn't (every line its span covers, as the handle's key reads them), told from what
+the recheck kept as it started. What an agent runs after
+writing tests, instead of a fresh run; the
+run history makes it quick.
+_Avoid_: recheck on its own (that is the second unmutated pass, `--recheck`), rerun
+
+**Untrusted verdict**:
+A verdict mutato itself would not stand behind, listed apart from the survivors: a mutant never scored (Pending),
+a kill inferred from a budget rather than a failing test (a coop-timeout or hang) or ended by a deadline guard, a
+verdict the isolation audit got differently in another order, or a verdict decided warm on a mutant that only runs on
+first touch. No test should be written against one.
 
 ### Emission
 

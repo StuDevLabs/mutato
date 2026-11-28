@@ -165,6 +165,20 @@ internal sealed class RunReporter : IDisposable
     /// <summary>The HTML report is on disk: only now is its path the run's to give out.</summary>
     public void ReportWritten(string path) => Update(s => s with { Report = Path.GetFullPath(path) }, force: true);
 
+    /// <summary>Writes the run's <c>results.json</c>. Never throws: the report is already written, and a results file
+    /// that can't be written must not change the run's exit code.</summary>
+    public void WriteResults(RunResults results)
+    {
+        try
+        {
+            results.Write(runDir);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"  ! run results not written: {e.Message}");
+        }
+    }
+
     public void Dispose()
     {
         // The last word is this flush's: a timer flush still running is waited for first.

@@ -170,7 +170,7 @@ public static class CliApp
         { Description = "neither read nor write the run history" };
         var noReuse = new Option<bool>("--no-reuse")
         {
-            Description = "re-run every mutant instead of taking steady verdicts from the run history. By default a survivor, a mutant a named test killed two runs running, or one that hung three runs running (two, if each ran five times its tests' own time or more, or crashed the test process) is not run again when its source lines, the names and code of its covering tests, mutato's version and the host are all unchanged and its verdict has never flipped; the report says which verdicts were reused"
+            Description = "re-run every mutant instead of taking steady verdicts from the run history. By default a survivor, a mutant a named test killed two runs running, or one that hung three runs running (two, if each ran five times its tests' own time or more, or crashed the test process) is not run again when its source lines, the names and code of its covering tests, mutato's verdict epoch and the host are all unchanged and its verdict has never flipped; the report says which verdicts were reused"
         };
         var noAwaitGuard = new Option<bool>("--no-await-guard")
         {
@@ -361,6 +361,15 @@ public static class CliApp
         root.Subcommands.Add(runCommand);
         root.Subcommands.Add(RunCommands.BuildStatusCommand());
         root.Subcommands.Add(RunCommands.BuildCancelCommand());
+        root.Subcommands.Add(RunCommands.BuildSurvivorsCommand());
+        root.Subcommands.Add(RunCommands.BuildSetupCommand());
+        root.Subcommands.Add(RunCommands.BuildMutantCommand());
+        root.Subcommands.Add(RunCommands.BuildRecheckCommand());
+        var mcp = new Command("mcp",
+            "Serve mutato to a coding agent over MCP (stdio): describe the setup, start a detached run, follow it, list "
+          + "its survivors, read one, recheck them after new tests, cancel it. Runs outlive the server. Set up with e.g. `claude mcp add mutato -- dnx --yes dotnet-mutato mcp`.");
+        mcp.SetAction((_, _) => McpServer.RunOnStdioAsync());
+        root.Subcommands.Add(mcp);
         root.Subcommands.Add(RunCommands.BuildSuperviseCommand());
         root.Subcommands.Add(BuildInitCommand());
         root.Subcommands.Add(BuildProbeCommand());

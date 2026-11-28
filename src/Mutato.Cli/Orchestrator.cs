@@ -494,6 +494,11 @@ public static partial class Orchestrator
                 ? swept.Select(
                     s => new SuiteTiming(s.Name, s.WarmCovered, s.Ledger, s.Sweep.Stats(), s.Coverage.Map)).ToList()
                 : null,
+            KeyCatalog: keyCatalog,
+            // Keyed as the reports' test ids are: led by the suite's name in a run with several.
+            Baselines: scored.SelectMany(s => s.Coverage.CaseMs.Select(kv => (
+                    Id: several ? SuiteVerdicts.Named(s.Name, kv.Key) : kv.Key, Ms: kv.Value)))
+                .GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Ms),
             // Each suite's tests by name (#646), with every test its verdicts name, reused ones included.
             Tests: new ReportTests(scored.ToDictionary(s => s.Name, s => (IReadOnlyList<ReportTest>)s.Coverage.TestsForReport(
                 catalog.Where(s.Considers).Select(m => s.Ledger[m.Id].KilledBy).OfType<string>(),
@@ -805,7 +810,7 @@ public static partial class Orchestrator
                 firstTouch.Add(key);
             }
         }
-        return new RecheckObservation(b, RunHistory.EngineVersion, host, setup, a, firstTouch);
+        return new RecheckObservation(b, VerdictEpoch.Engine, host, setup, a, firstTouch);
     }
 
     /// <summary>What a warm hard-kill is measured against (#612), by which limit ended it (<paramref name="exitCode"/>
@@ -4435,6 +4440,9 @@ public static partial class Orchestrator
                     status = (r.Failed > 0 || r.Cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds, r.Cancelled ? "cooperative timeout" : null,
                         killedBy: r.Cancelled ? null : r.KilledBy, reason: VerdictReason.Warm(path, r, tmo),
+                        deadlineEnded: status == MutantStatus.Killed && (IsGuardKill(r)
+                            || r is { Cancelled: false, Failed: > 0 }
+                            && r.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) == true),
                         overrun: r.Cancelled ? TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun()) : 0);
                     TraceVerdict(status, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed,
                         requeued: mutantSpan is not null && r.Cancelled && !requeuedOnce.ContainsKey(m.Id));
@@ -5234,6 +5242,10 @@ public static partial class Orchestrator
         IReadOnlyList<FirstTouchScan>? FirstTouches = null,
         // Each suite's warm sweep for the MUTATE_TIMING dump, in a run with several; null for a run's only suite.
         IReadOnlyList<SuiteTiming>? Timings = null,
+        // Every mutant the build made, in scope or not: a detached run's mutant handles are keyed over it (#641).
+        IReadOnlyList<Mutant>? KeyCatalog = null,
+        // Each test's unmutated duration, from every suite's coverage pass (the first suite's, for a uid two share).
+        IReadOnlyDictionary<string, double>? Baselines = null,
         // The tests the reports name (#646), by suite.
         ReportTests? Tests = null)
     {
@@ -5502,15 +5514,26 @@ public static partial class Orchestrator
             }
             // The summary's report row is the on-screen pointer; just write the file.
             WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, reportedCoverage ??= ctx.ReportedCoverage(),
-                TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
-                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm,
-                    ctx.Linked),
+                TrustNotesOf(),
                 plan.ThresholdBasis,
                 ctx.TargetOf,
                 ctx.Tests));
             RunReporter.Current?.ReportWritten(hf);
         }
+        // A detached run (#641) also keeps every mutant in a form its queries read: handle, change, verdict, tests.
+        if (RunReporter.Current is { } reporter)
+        {
+            reporter.WriteResults(RunResults.From(outcome, ctx.KeyCatalog ?? outcome.Catalog,
+                Directory.GetCurrentDirectory(), reportedCoverage ??= ctx.ReportedCoverage(),
+                ctx.Baselines ?? new Dictionary<string, double>(), ctx.Tests ?? ReportTests.None,
+                TrustNotesOf(), ctx.TargetOf, ctx.TargetFileName, sweep.TimeoutKilled + sweep.CrashKilled,
+                plan.ThresholdBasis,
+                ctx.Aborted, divergent: ctx.Audit?.Divergences.Select(d => d.Mutant.Id).ToList()));
+        }
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak, plan.ThresholdBasis);
+
+        IReadOnlyList<string> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
+            ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked);
     }
 
     private static void WriteArtifact(string path, string content)

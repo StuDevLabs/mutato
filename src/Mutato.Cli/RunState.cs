@@ -175,7 +175,60 @@ internal sealed record RunStatus
     {
         get; init;
     }
+    /// <summary>For a recheck: the mutants it was started to look at again, and how the earlier run saw them.</summary>
+    public RecheckTarget? Recheck
+    {
+        get; init;
+    }
 }
+
+/// <summary>What a recheck run was started for (#641): mutants by handle, from an earlier run.</summary>
+internal sealed record RecheckTarget
+{
+    public required string OfRun
+    {
+        get; init;
+    }
+    public required IReadOnlyList<RecheckedMutant> Mutants
+    {
+        get; init;
+    }
+    /// <summary>What the recheck found for each, as it was when the recheck ended: kept, so a later edit to the source
+    /// doesn't turn an ended recheck's outOfScope into gone. Null while it runs.</summary>
+    public IReadOnlyList<RecheckItem>? Found
+    {
+        get; init;
+    }
+}
+
+internal sealed record RecheckedMutant
+{
+    public required string Handle
+    {
+        get; init;
+    }
+    public required string Where
+    {
+        get; init;
+    }
+    /// <summary>Its verdict in <see cref="RecheckTarget.OfRun"/>.</summary>
+    public required string Was
+    {
+        get; init;
+    }
+    /// <summary>Its span and text as that run saw them, kept here so the recheck can tell whether its code changed
+    /// even once that run's folder has been pruned. Null in a status written before they were kept.</summary>
+    public RecheckedSpan? Span
+    {
+        get; init;
+    }
+}
+
+/// <summary>Where a rechecked mutant was, and the text there (the file relative to the repo). <see cref="Lines"/> is
+/// the whole of the lines its span covers as the recheck started, as its handle's key reads them; null when they no
+/// longer held the mutant then.</summary>
+internal sealed record RecheckedSpan(string File, int Line, int Column, int EndLine, int EndColumn, string Original,
+    string? Lines = null);
 
 /// <summary>What went wrong before any mutant was scored, as the run saw it: refines a "no result" exit's words.
 /// </summary>

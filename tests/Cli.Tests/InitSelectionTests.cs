@@ -266,6 +266,20 @@ public class InitSelectionTests : IDisposable
             + $"--tests-project {Native("test/Bar.Tests/Bar.Tests.csproj")} --tests-project {Native("test/Foo.Tests/Foo.Tests.csproj")}");
     }
 
+    /// <summary>`mutato setup` (#641) says what such a run would take, not that it would refuse.</summary>
+    [Test]
+    public async Task Setup_describes_inits_defaults_where_a_run_takes_them()
+    {
+        TwoLibrariesRepo();
+
+        var setup = RunQueries.DescribeSetup(_root);
+
+        await Assert.That(setup.Source).IsEqualTo("defaults");
+        await Assert.That(setup.Problem).IsNull();
+        await Assert.That(setup.Targets.Count).IsEqualTo(2);
+        await Assert.That(setup.Suites.Count).IsEqualTo(2);
+    }
+
     private (string Foo, string Bar, string FooTests, string BarTests) TwoLibrariesRepo()
     {
         var foo = Project("src/Foo", "Foo");
