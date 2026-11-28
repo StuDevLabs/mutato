@@ -252,8 +252,10 @@ internal sealed class RunHistory
                 Rechecks = file.Rechecks.Select(r => new RecheckRecord(r.Build, r.Engine, r.Host, r.Setup,
                     (int)Math.Min(r.CleanStreak, HistoryEntry.MaxCount), r.Failed, r.SeenRun, (int)r.SeenDay,
                     r.FirstTouch.ToArray())).ToList(),
+                // A record from before #643 has only lane_bytes, a worst lane's size, and no lane size is read
+                // from it: the next run sizes its lanes from its own coverage pass.
                 Memory = file.Memory.Select(m => new MemoryRecord(m.Setup, m.Heaviest,
-                    (long)Math.Min(m.LaneBytes, long.MaxValue), (long)Math.Min(m.ColdBytes, long.MaxValue),
+                    (long)Math.Min(m.LaneReachBytes, long.MaxValue), (long)Math.Min(m.ColdBytes, long.MaxValue),
                     (int)m.SeenDay)).ToList(),
             };
             foreach (var e in file.Entries)
@@ -372,7 +374,7 @@ internal sealed class RunHistory
             {
                 Setup = m.Setup,
                 Heaviest = m.Heaviest,
-                LaneBytes = (ulong)Math.Max(m.LaneBytes, 0),
+                LaneReachBytes = (ulong)Math.Max(m.LaneBytes, 0),
                 ColdBytes = (ulong)Math.Max(m.ColdBytes, 0),
                 SeenDay = (uint)Math.Max(m.SeenDay, 0),
             });
@@ -868,6 +870,20 @@ internal sealed class TestNames
 
     /// <summary>The uids a recorded <see cref="RunHistory.NameHash"/> can mean in this run.</summary>
     public string[] Resolve(uint nameHash) => uidsOfHash[nameHash].Order(StringComparer.Ordinal).ToArray();
+
+    /// <summary><see cref="Resolve(uint)"/> for a mutant <paramref name="covering"/> covers: a name several tests share
+    /// (TUnit's bare method name, in two classes) means the ones among them that cover it, where any does. A reused
+    /// kill names its killer only when one uid remains (#646).</summary>
+    public string[] Resolve(uint nameHash, IEnumerable<string>? covering)
+    {
+        var uids = Resolve(nameHash);
+        return uids.Length > 1 && covering is not null && uids.Intersect(covering, StringComparer.Ordinal).ToArray() is
+        {
+            Length: > 0
+        } covered
+            ? covered
+            : uids;
+    }
 
     /// <summary>The uids a name printed by a bare cold exec's runner can mean: an exact display name, and every test
     /// the runner's shorter form (the method, without class or arguments) could stand for. Both, because with

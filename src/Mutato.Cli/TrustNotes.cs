@@ -117,7 +117,7 @@ internal static class TrustNotes
                 + $"worst: {binds.WorstName}, at least {binds.WorstCount:N0} times in one worker. A failed bind is never "
                 + "cached as an answer, so every reflection touch re-fails and the runtime pins a fresh exception "
                 + "per attempt; that is the shape that made reruns get slower and slower until the host started "
-                + "fabricating timeout kills (#298). Usually a VERSION SKEW — the name above is the version that "
+                + "fabricating timeout kills. Usually a VERSION SKEW — the name above is the version that "
                 + "was asked for. "
                 + (recycled > 0
                     ? $"{recycled} worker(s) were also recycled for drifting, so this run was already slow enough to notice."

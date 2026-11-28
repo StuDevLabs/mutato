@@ -420,7 +420,7 @@ public static partial class Orchestrator
             Pool.OnFirstRecurringBind = b => ui.Note(
                 $"  ! a warm worker has asked for {b.Assembly} at least {b.Count:N0} times and never got it. Nothing caches a "
                 + "failed bind, so every reflection touch re-fails and the runtime pins an exception per attempt — "
-                + "the shape behind #298's rerun slowdown. Usually a version skew; the version above is the one asked for.");
+                + "the shape that slows reruns down. Usually a version skew; the version above is the one asked for.");
         }
 
         /// <summary>The fingerprint of the tests' output directory (<see cref="RecheckMemory.BuildFingerprint"/>), taken
@@ -583,6 +583,21 @@ public static partial class Orchestrator
                 or UnauthorizedAccessException)
             {
                 return null;
+            }
+        }
+
+        /// <summary>The classes in a suite's test assembly that could hold tests (<see cref="TestSelection.CandidateClasses"/>);
+        /// none when it can't be read.</summary>
+        public static IReadOnlyList<string> Classes(string tests)
+        {
+            try
+            {
+                return TestSelection.CandidateClasses(tests);
+            }
+            catch (Exception e) when (e is IOException or BadImageFormatException or InvalidOperationException
+                or UnauthorizedAccessException)
+            {
+                return [];
             }
         }
 
@@ -940,7 +955,12 @@ public static partial class Orchestrator
                 trustedKills: trustedKills,
                 survivedLastRun: survivedLastRun,
                 replayTrusted: killsSeenBefore,
-                killedLastRun: killedLastRun);
+                killedLastRun: killedLastRun)
+            {
+                // The host the workers really built, since a TUnit host can fall back to the MTP one.
+                SharedFailuresOn = SharedFailureRecheck.OnFor(historyHost,
+                    Environment.GetEnvironmentVariable("MUTATO_SHARED_FAILURES")),
+            };
             Sweep = sweep;
             // The prediction's second term, said out loud (#326). It is measured per run, so it is
             // the one budget input that varies with the machine the coverage pass happened to land
@@ -1031,7 +1051,9 @@ public static partial class Orchestrator
             }
 
             ui.SweepStarted(warmCovered.Count, NoCoverage, cold.Count, coldBudget.HardKillMs,
-                new SweepEta(sweep.PredictedCosts(), cold.Count, coldBudget.EstimatedRunMs, plan.ColdSlots));
+                new SweepEta(sweep.PredictedCosts(), cold.Count, coldBudget.EstimatedRunMs,
+                    // The cold tail runs as many at once as memory lets it once the lanes drain, not as the CPU would.
+                    Memory.ColdRunsAlone(plan.ColdSlots)));
             // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
             // each) overlap the warm phase instead of trailing it serially. They share nothing
             // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
@@ -1220,7 +1242,19 @@ public static partial class Orchestrator
                     + "in a fresh worker decided nothing");
             }
 
-            // 4c. Kills that name a snapshot file may be another process's doing. Everything that could
+            // 4c. Kills taken as read with a failure a fresh worker later didn't repeat for another mutant.
+            await RecheckSharedFailuresAsync(
+                sweep,
+                pool,
+                ui,
+                coverage,
+                plan,
+                baseline.SuiteWallMs,
+                ledger,
+                abort.Token,
+                run);
+
+            // 4d. Kills that name a snapshot file may be another process's doing. Everything that could
             // have collided has finished, so decide them again (see SnapshotFiles).
             await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
                 effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds,
@@ -1497,7 +1531,7 @@ public static partial class Orchestrator
                         break;
                 }
             }
-            ui.Report(head + $"{killed + survived + pending} mutants decided · {killed} killed · {survived} survived"
+            ui.Report(head + $"{killed + survived + pending} mutants decided · {killed} killed · {survived} not killed here"
                 + (pending > 0 ? $" · {pending} pending" : "")
                 + $" · {(s.CoverWall + s.SweepWall).TotalSeconds:F1}s");
         }

@@ -11,8 +11,9 @@ namespace Mutato.Cli;
 /// coverage pass peaked at 3.5 GB, each of 8 lanes grew past 3 GB in the first seconds of the sweep, and a 14 GB run
 /// was OOM-killed before any reading of the lanes could stop them. Which class it was can't be read off the coverage
 /// pass, whose host runs thousands of cases at once (Fluid's xUnit v3 had 4,000 in flight), so the lanes attribute it
-/// (<see cref="LaneMemory"/>) and the run history keeps it, with the largest a lane grew, for the next run to size from
-/// (<see cref="MemoryRecord"/>).
+/// (<see cref="LaneMemory"/>) and the run history keeps it, with what a fresh lane grew to running one of its mutants,
+/// for the next run to size from (<see cref="MemoryRecord"/>): a fresh Fluid lane grows by 3.4 GB on each mutant the
+/// class covers, so the next run is cut as the first was.
 /// </para>
 /// <para>
 /// The pass's peak overstates a lane where the suite's memory builds up over the whole pass (NodaTime: 1.1 GB, lanes
@@ -24,7 +25,10 @@ namespace Mutato.Cli;
 /// <para>
 /// A lane can also keep what its tests leave behind: Fluid's loads every template it compiles into the default load
 /// context, and one lane held 10 GB after a few hundred mutants. So a lane holding more than its share after a mutant
-/// is replaced before the next (<see cref="LaneCeilingBytes"/>), as a drifting one is.
+/// is replaced before the next (<see cref="LaneCeilingBytes"/>), as a drifting one is. What a lane keeps is therefore
+/// not what the next run sizes its lanes from, nor is one mutant that grew its lane far (#643): sized at the most a
+/// lane held, Parlot's runs after the first were cut from 6 lanes to 1, each kept more than the last, and none
+/// recovered.
 /// </para>
 /// </summary>
 /// <param name="LimitBytes">The memory the run's processes share (<see cref="MemoryLimit"/>).</param>
@@ -60,6 +64,13 @@ internal sealed record MemoryPlan(
     public long LaneCeilingBytes => ColdBytes > 0 && Lanes > 0
         ? Math.Max(ColdBytes, (BudgetBytes - OwnBytes - ColdBytes) / Lanes)
         : 0;
+
+    /// <summary>How many of <paramref name="slots"/> cold runs fit the budget at once with no lane beside them: what
+    /// the cold tail runs on after the lanes drain. At least one, which cold admission always lets through; all of
+    /// them when the plan has no sizes.</summary>
+    public int ColdRunsAlone(int slots) => ColdBytes <= 0
+        ? slots
+        : (int)Math.Clamp((BudgetBytes - OwnBytes) / ColdBytes, 1, Math.Max(1, slots));
 
     /// <summary>Whether the plan cut the lane count.</summary>
     public bool Capped => Lanes < Requested;
@@ -101,11 +112,13 @@ internal sealed record MemoryPlan(
             return null;
         }
 
-        var cls = Remembered?.Heaviest is { Length: > 0 } c ? c : null;
-        var why = cls is not null && Remembered!.LaneBytes >= LaneBytes
-            ? $"lanes grew to {Gb(LaneBytes)} last run, running {cls}"
-            : $"a test process grows to {Gb(LaneBytes)} running the suite"
-            + (cls is null ? "" : $" (last run's lanes grew most running {cls})");
+        // A class is named only where last run's lanes set the size (#643): where the coverage pass does, a run
+        // without the class would be cut the same, and the class is only the one that shared last run's growth.
+        var laneFromRecord = Remembered is { LaneBytes: > 0 } r && r.LaneBytes >= LaneBytes;
+        var cls = laneFromRecord && Remembered!.Heaviest is { Length: > 0 } c ? c : null;
+        var why = laneFromRecord
+            ? $"lanes grew to {Gb(LaneBytes)} last run" + (cls is null ? "" : $", running {cls}")
+            : $"a test process grows to {Gb(LaneBytes)} running the suite";
         var budget = $"{Gb(BudgetBytes)} ({ColdAdmission.MemoryShare * 100:F0}% of the {Gb(LimitBytes)} limit)";
         var head = $"  memory    : {why};";
         var exclude = cls is null ? "" : $"--exclude-test-class {cls}";
@@ -156,48 +169,101 @@ internal static class MemoryProjection
 }
 
 /// <summary>
-/// Which test class grows the warm lanes (#609), read from the lanes themselves: a lane runs one mutant's covering
-/// tests at a time, so what it holds before and after a mutant says what those tests grew it by. A growth of
-/// <see cref="GrowthBytes"/> or more counts against each class that covered the mutant, and the class named is the one
-/// whose runs grew a lane most often, since a class that covers most of the code (a parser's tests) shares every such
-/// run with the one that grows it, but also covers many that don't.
+/// What the warm lanes grow to and which test class grows them (#609), read from the lanes themselves: a lane runs one
+/// mutant's covering tests at a time, so what it holds before and after a mutant says what those tests grew it by.
+/// <para>
+/// The next run sizes every lane at what a fresh lane grows to running one mutant (<see cref="ReachBytes"/>), and only
+/// once <see cref="NameAfter"/> mutants have grown a lane that far (#643). Not at the most a lane held: a lane also
+/// keeps some of what each mutant leaves, which the lane ceiling deals with in the run (<see
+/// cref="MemoryPlan.LaneCeilingBytes"/>), and one mutant can grow its lane far (Parlot: 2.2 to 8.8 GB, once in 7,612).
+/// Sized at either, every lane of the next run was counted at 9 GB, which left one lane; that lane ran every mutant
+/// and kept more, and the run after was cut the same way.
+/// </para>
+/// <para>
+/// A growth of <see cref="GrowthBytes"/> or more counts against each class that covered the mutant, and the class named
+/// is the one whose runs grew a lane most often, since a class that covers most of the code (a parser's tests) shares
+/// every such run with the one that grows it, but also covers many that don't.
+/// </para>
 /// </summary>
 internal sealed class LaneMemory
 {
     /// <summary>A mutant that grew its lane by at least this much counts against its covering classes.</summary>
     public const long GrowthBytes = 256L << 20;
 
-    /// <summary>A class is named only after this many runs that grew a lane, so one collection's timing can't.</summary>
+    /// <summary>A class is named only after this many runs that grew a lane, so one collection's timing can't; and a
+    /// lane is sized at a growth only once this many mutants reached it, so one mutant can't.</summary>
     public const int NameAfter = 3;
 
     private readonly Dictionary<string, (int Runs, int Grew, long MostGrown)> classes = new(StringComparer.Ordinal);
+    private readonly List<long> freshBytes = [];
+    private readonly Dictionary<int, (long Reach, long Grown)> mutants = [];
     private long largestBytes;
 
     /// <summary>The most any lane has held.</summary>
     public long LargestBytes => Interlocked.Read(ref largestBytes);
 
-    /// <param name="before">What the lane held before the mutant.</param>
-    /// <param name="after">What it held after.</param>
-    /// <param name="peak">The most it has held so far.</param>
-    /// <param name="covering">The classes of the mutant's covering tests.</param>
-    public void Observe(long before, long after, long peak, IEnumerable<string> covering)
+    /// <summary>What a lane grows to running one mutant: what a fresh lane holds (the median over the run's workers)
+    /// plus the growth <see cref="NameAfter"/> of its mutants reached, each counted once however often it ran. 0 before
+    /// that many mutants, or without a fresh worker's reading.</summary>
+    public long ReachBytes
     {
-        var size = Math.Max(after, peak);
+        get
+        {
+            lock (classes)
+            {
+                if (mutants.Count < NameAfter || freshBytes.Count == 0)
+                {
+                    return 0;
+                }
+
+                var fresh = freshBytes.Order().ToList();
+                return fresh[(fresh.Count - 1) / 2] + mutants.Values.Select(v => v.Reach).OrderDescending()
+                    .ElementAt(NameAfter - 1);
+            }
+        }
+    }
+
+    /// <summary>What a lane worker holds before its first mutant: a fresh lane's size. Read apart from the mutant's
+    /// own reading, which a mutant moved on to another worker never gets.</summary>
+    public void ObserveFresh(long bytes)
+    {
+        lock (classes)
+        {
+            freshBytes.Add(bytes);
+        }
+    }
+
+    /// <param name="mutant">The mutant's id: one read again (a requeue, or a recheck in a fresh worker) counts once,
+    /// at its larger growth, both toward a lane's size and toward its covering classes.</param>
+    /// <param name="before">What the lane held before the mutant, and the most it had held by then.</param>
+    /// <param name="after">What it held after, and the most it has held so far.</param>
+    /// <param name="covering">The classes of the mutant's covering tests.</param>
+    public void Observe(int mutant, (long Bytes, long PeakBytes) before, (long Bytes, long PeakBytes) after,
+        IEnumerable<string> covering)
+    {
+        var size = Math.Max(after.Bytes, after.PeakBytes);
         var was = Interlocked.Read(ref largestBytes);
         while (size > was && Interlocked.CompareExchange(ref largestBytes, size, was) is var now && now != was)
         {
             was = now;
         }
 
-        var grown = after - before;
+        // The peak is the worker's since it was last reset, which the lanes do before each mutant where the platform
+        // can (Worker.ResetPeak); where it can't, it is this mutant's only where it rose during it.
+        var reached = after.PeakBytes > before.PeakBytes ? Math.Max(after.Bytes, after.PeakBytes) : after.Bytes;
+        var reach = Math.Max(0, reached - before.Bytes);
+        var grown = after.Bytes - before.Bytes;
         lock (classes)
         {
+            var first = !mutants.TryGetValue(mutant, out var seen);
+            var newlyGrew = grown >= GrowthBytes && (first || seen.Grown < GrowthBytes);
+            mutants[mutant] = first ? (reach, grown) : (Math.Max(seen.Reach, reach), Math.Max(seen.Grown, grown));
+
             foreach (var cls in covering)
             {
                 var (runs, grew, most) = classes.GetValueOrDefault(cls);
-                classes[cls] = grown >= GrowthBytes
-                    ? (runs + 1, grew + 1, Math.Max(most, grown))
-                    : (runs + 1, grew, most);
+                classes[cls] = (runs + (first ? 1 : 0), grew + (newlyGrew ? 1 : 0),
+                    grown >= GrowthBytes ? Math.Max(most, grown) : most);
             }
         }
     }
@@ -222,15 +288,15 @@ internal sealed class LaneMemory
     /// the flag that leaves it out. Null otherwise.</summary>
     public string? Note() => Heaviest() is { } h && h.GrownBytes >= MemoryPlan.NoteAbove
         ? $"  memory    : {h.Class} grew a warm lane by up to {MemoryPlan.Gb(h.GrownBytes)} per mutant (lanes reached "
-        + $"{MemoryPlan.Gb(LargestBytes)}); the next run sizes its lanes from that · a run without it: "
-        + $"--exclude-test-class {h.Class}"
+        + $"{MemoryPlan.Gb(LargestBytes)}); the next run sizes a lane at {MemoryPlan.Gb(ReachBytes)}, or its coverage "
+        + $"pass's if larger · a run without it: --exclude-test-class {h.Class}"
         : null;
 }
 
-/// <summary>What one run measured of its test processes' memory, as the run history keeps it per setup (#609): the
-/// most a lane held and the class that grew lanes most (<see cref="LaneMemory"/>), and the most a cold run or the
-/// coverage pass held. Each run writes its own measurement over the last one's, so a size that no longer holds lasts
-/// one run.</summary>
+/// <summary>What one run measured of its test processes' memory, as the run history keeps it per setup (#609): what a
+/// lane grows to running one mutant and the class that grew lanes most (<see cref="LaneMemory"/>), and the most a cold
+/// run or the coverage pass held. Each run writes its own measurement over the last one's, so a size that no longer
+/// holds lasts one run.</summary>
 internal sealed record MemoryRecord(string Setup, string Heaviest, long LaneBytes, long ColdBytes, int SeenDay)
 {
     /// <summary>Records kept, the most recently written first: setups differ per test project, framework and
@@ -247,8 +313,8 @@ internal sealed record MemoryRecord(string Setup, string Heaviest, long LaneByte
         long coldMeasuredBytes, int today)
     {
         var cold = Math.Max(passPeakBytes, coldMeasuredBytes > 0 ? coldMeasuredBytes : remembered?.ColdBytes ?? 0);
-        return lanes.LargestBytes > 0
-            ? new MemoryRecord(setup, lanes.Heaviest()?.Class ?? "", lanes.LargestBytes, cold, today)
+        return lanes.ReachBytes is var reach and > 0
+            ? new MemoryRecord(setup, lanes.Heaviest()?.Class ?? "", reach, cold, today)
             : new MemoryRecord(setup, remembered?.Heaviest ?? "", remembered?.LaneBytes ?? 0, cold, today);
     }
 

@@ -8,4 +8,9 @@
     <DebugType>portable</DebugType>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- How NuGet hands a source-only package's contentFiles to the compile (#645): a path into the package folder. -->
+    <Compile Include="../nuget-packages/vendored.shortcuts/1.0.0/contentFiles/cs/any/Shortcuts.cs" />
+  </ItemGroup>
+
 </Project>

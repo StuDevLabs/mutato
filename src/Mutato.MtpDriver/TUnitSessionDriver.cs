@@ -526,13 +526,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
             switch (state)
             {
                 case DiscoveredTestNodeStateProperty:
-                    var method = node.Properties.SingleOrDefault<TestMethodIdentifierProperty>();
-                    var className = method is null
-                        ? null
-                        : string.IsNullOrEmpty(method.Namespace)
-                            ? method.TypeName
-                            : $"{method.Namespace}.{method.TypeName}";
-                    Discovered[uid] = (node.DisplayName, className);
+                    Discovered[uid] = (node.DisplayName, TestNodeClass.Of(node));
                     break;
                 case InProgressTestNodeStateProperty:
                     lock (_running)
@@ -541,7 +535,8 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
                         _sole = _running.Count == 1 ? uid : null;
                     }
 
-                    sink?.CaseStarting(uid, driver.DisplayName(uid) ?? node.DisplayName);
+                    sink?.CaseStarting(uid, driver.DisplayName(uid) ?? node.DisplayName,
+                        driver._tests.TryGetValue(uid, out var test) ? test.ClassName : TestNodeClass.Of(node));
                     break;
                 case PassedTestNodeStateProperty:
                     Finish(uid, passed: true, detail: null);

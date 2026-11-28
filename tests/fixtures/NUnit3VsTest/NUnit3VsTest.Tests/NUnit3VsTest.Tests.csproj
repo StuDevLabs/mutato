@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- NUnit 3.x on the classic VSTest adapter, pinned (#642; Renovate leaves this fixture alone).
+         NUnit 3's InternalTrace.Initialize latches a static Initialized flag without creating a
+         trace writer when tracing is off, so the SECOND FrameworkController in one process threw
+         a NullReferenceException. vstest's testhost loads the framework once per process; the
+         in-process host loads it for discovery and again for every run. These are the versions
+         NCrontab ships. -->
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.10.0" />
+    <PackageReference Include="NUnit" Version="3.14.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NUnit3VsTest\NUnit3VsTest.csproj" />
+  </ItemGroup>
+
+</Project>

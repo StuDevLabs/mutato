@@ -214,6 +214,20 @@ try
     var allSources = parsed.SourceFiles.Select(sf => Path.GetFullPath(sf.Path, baseDir)).ToList();
     var userSources = allSources.Where(IsUserSource).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+    // Files from NuGet packages (a source-only package's contentFiles, #645) are compiled but never mutated: the code
+    // is the package's, nobody in the repo can act on its survivors. Recorded beside the catalog for the CLI's one-line
+    // note; the record is rewritten (or cleared) on every compile, like the generated-files sidecar below.
+    var packageSources = PackageSources.Find(userSources);
+    userSources.ExceptWith(packageSources.Select(p => p.File));
+    if (PackageSources.Summary(packageSources) is { } skippedPackages)
+    {
+        Log($"[csc-mutato] {skippedPackages}");
+    }
+    if (request.CatalogPath.Length > 0)
+    {
+        PackageSources.Write(request.CatalogPath, packageSources);
+    }
+
     // Drop generated files unless the caller opts back in (--include-generated). Done before
     // the --files glob so re-inclusion composes: --include-generated brings them back, then
     // --files can still sub-scope. A sidecar next to the catalog carries the count/list to
