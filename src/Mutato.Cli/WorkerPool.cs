@@ -172,8 +172,10 @@ public sealed class WorkerPool : IDisposable
     /// <param name="deadlineMs">A cooperative deadline armed from process start, as a cold one-shot's is, so a mutant
     /// that hangs static initialization stops at its checkpoints instead of running out the READY wait (0: none).
     /// The first run re-arms it with its own budget.</param>
+    /// <param name="freshTry">A fresh worker's try ahead of a cold run, which cold admission counts apart (#626).
+    /// </param>
     public async Task<Worker?> SpawnAsync(int? activeMutant = null, string why = "lane", int readyTimeoutMs = 120000,
-        int deadlineMs = 0)
+        int deadlineMs = 0, bool freshTry = false)
     {
         var traceId = Interlocked.Increment(ref workerIds);
         var span = RunTrace.Worker(TraceRun, traceId, why, activeMutant, host);
@@ -190,7 +192,7 @@ public sealed class WorkerPool : IDisposable
 
         var wp = Process.Start(psi)!;
         span?.SetTag("pid", wp.Id);
-        Cpu.Track(wp);
+        Cpu.Track(wp, freshTry: freshTry);
         var errTask = Task.Run(() => wp.StandardError.ReadToEnd());
         // Discovery runs before READY and is one of the places the failed binds come from, so a
         // worker can cross the threshold before there is a Worker to attribute it to — and a
@@ -200,11 +202,23 @@ public sealed class WorkerPool : IDisposable
         var identity = new object();
         // The whole of startup, not the silence between lines: a worker that prints through a stalled discovery
         // must not outlast the bound a fresh-worker try sets.
-        var ready = await Worker.ReadUntil(wp, "READY", readyTimeoutMs, b => RecordBind(identity, b), overall: true);
+        string? ready;
+        try
+        {
+            ready = await Worker.ReadUntil(wp, "READY", readyTimeoutMs, b => RecordBind(identity, b), overall: true);
+        }
+        catch
+        {
+            // A fault here unwinds past the kill below, and a worker left tagged would stand for another try (#626).
+            Cpu.Retire(wp);
+            throw;
+        }
+
         if (ready is null)
         {
             // The worker died before signalling READY — surface its stderr (swallowed
             // otherwise) so startup failures aren't just an opaque "worker failed to start".
+            Cpu.Retire(wp);
             try
             {
                 wp.Kill(entireProcessTree: true);
@@ -226,6 +240,7 @@ public sealed class WorkerPool : IDisposable
         {
             ReportedHost = line.Host,
             OnBindNotice = b => RecordBind(identity, b),
+            OnKill = freshTry ? () => Cpu.Retire(wp) : null,
         };
         var readyMs = Stopwatch.GetElapsedTime(spawned).TotalMilliseconds;
         // The first one is the coverage worker, started on a machine nothing else is using yet.
@@ -504,9 +519,17 @@ public sealed class Worker
     public Task<string?> ReadUntilAsync(string prefix, int timeoutMs) =>
         ReadUntil(process, prefix, timeoutMs, OnBindNotice);
 
+    /// <summary>Runs as a kill starts: a fresh try's worker stops standing for its try (<see
+    /// cref="ProcessCpuMeter.Retire"/>).</summary>
+    internal Action? OnKill
+    {
+        get; init;
+    }
+
     /// <param name="why">Why it's being killed, for the run trace.</param>
     public void Kill(string why = "killed")
     {
+        OnKill?.Invoke();
         // Before the kill: a worker that had already died is what makes this a crash, not a kill.
         EndSpan(why);
         try

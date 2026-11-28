@@ -522,6 +522,165 @@ public class MemoryAdmissionTests
         await Assert.That(changing - none).IsGreaterThan(7 * Gb);
     }
 
+    // ---- fresh workers' tries at cold mutants (#626) ----------------------------------------------------------------
+
+    [Test]
+    public async Task Where_the_lanes_do_not_fit_a_fresh_worker_s_try_waits_for_room_for_one_more_lane()
+    {
+        // Fluid at 14 GB: one 4.8 GB lane beside one 4.8 GB cold run. Its 4 probe slots let 4 tries start beside them,
+        // each able to grow like a lane. One try fits beside the lane; a second, or a cold run beside the first, would
+        // take the run past the limit. Scaled ten times: the projection counts the test host's own working set, which
+        // the suites running beside this test grow by gigabytes, and at Fluid's sizes that alone held the last
+        // waiter past its deadline in CI.
+        var plan = MemoryPlan.Size(8, false, 140 * Gb, 5000 * Mb, 48000 * Mb, null);
+        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan, () => new(0, 0));
+
+        await Assert.That(plan.Lanes).IsEqualTo(1);
+        await Assert.That(plan.Heavy).IsTrue();
+        await gate.AdmitFreshAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+        var second = gate.AdmitFreshAsync(CancellationToken.None);
+        var cold = gate.AdmitAsync(CancellationToken.None);
+        await Task.WhenAny(second, cold, Task.Delay(TimeSpan.FromMilliseconds(600)));
+
+        await Assert.That(second.IsCompleted).IsFalse();
+        await Assert.That(cold.IsCompleted).IsFalse();
+
+        // The first try ends: one of the two waiting gets its room, and the other waits on it.
+        gate.FreshFinished();
+        await Task.WhenAny(second, cold).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        await Assert.That(second.IsCompleted && cold.IsCompleted).IsFalse();
+        await Assert.That(gate.FreshActive + gate.Active).IsEqualTo(1);
+
+        if (second.IsCompleted)
+        {
+            gate.FreshFinished();
+        }
+        else
+        {
+            gate.Finished();
+        }
+        await Task.WhenAll(second, cold).WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Test]
+    public async Task Where_the_lanes_fit_fresh_workers_tries_go_without_a_reading()
+    {
+        // Kevlar: 8 lanes at 0.75 GB fit 16 GB with room to spare. Every probe slot's try goes at once, however many
+        // are running; a reading here only paced the probes (#626's constraint).
+        var plan = MemoryPlan.Size(8, false, 16 * Gb, 500 * Mb, 750 * Mb, null);
+        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan, () => new(0, 0));
+
+        await Assert.That(plan.Heavy).IsFalse();
+        for (var i = 0; i < 16; i++)
+        {
+            await Assert.That(gate.AdmitFreshAsync(CancellationToken.None).IsCompletedSuccessfully).IsTrue();
+        }
+        await Assert.That(gate.FreshActive).IsEqualTo(16);
+
+        // Nor does a gate without the coverage pass's sizes, or without a limit.
+        var unsized = ColdAdmission.ForMachine(new ProcessCpuMeter(), 8, MemoryPlan.Size(8, false, 16 * Gb, 500 * Mb, 0,
+            null));
+        var unlimited = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 0, memoryFreeRuns: 4,
+            () => Task.Delay(1), freshProjectedBytes: () => 2000);
+        await Assert.That(unsized.AdmitFreshAsync(CancellationToken.None).IsCompletedSuccessfully).IsTrue();
+        await Assert.That(unlimited.AdmitFreshAsync(CancellationToken.None).IsCompletedSuccessfully).IsTrue();
+    }
+
+    [Test]
+    public async Task A_try_that_never_fits_goes_once_the_sweep_has_ended_and_nothing_else_runs()
+    {
+        var gate = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 0, memoryFreeRuns: 4,
+            () => Task.Delay(1), limitBytes: 1000, freshProjectedBytes: () => 2000);
+
+        await gate.AdmitAsync(CancellationToken.None);
+        var waiting = gate.AdmitFreshAsync(CancellationToken.None);
+        await Task.Delay(50);
+        await Assert.That(waiting.IsCompleted).IsFalse();
+
+        // The lanes are done, but a cold run still holds memory it will give back.
+        gate.WarmFinished();
+        await Task.Delay(50);
+        await Assert.That(waiting.IsCompleted).IsFalse();
+
+        gate.Finished();
+        var wait = await waiting.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(wait).IsGreaterThan(TimeSpan.Zero);
+    }
+
+    [Test]
+    public async Task After_the_sweep_the_first_cold_run_still_waits_for_a_try_that_holds_memory()
+    {
+        // The first cold run goes whatever the reading once the lanes are done, since nothing else will free memory.
+        // A try in flight will, so the run waits for it where the two would cross the limit.
+        var gate = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 1100, memoryFreeRuns: 4,
+            () => Task.Delay(1), limitBytes: 1000, freshProjectedBytes: () => 500);
+        await gate.AdmitFreshAsync(CancellationToken.None);
+        gate.WarmFinished();
+
+        var waiting = gate.AdmitAsync(CancellationToken.None);
+        await Task.Delay(50);
+        await Assert.That(waiting.IsCompleted).IsFalse();
+
+        gate.FreshFinished();
+        var wait = await waiting.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(wait.Memory).IsGreaterThan(TimeSpan.Zero);
+    }
+
+    [Test]
+    public async Task An_admitted_try_counts_at_a_lane_s_size_until_its_worker_is_tracked()
+    {
+        // A try's control and its run are two workers, one after the other: between them, and before the first, it
+        // holds no process, and a cold run or another try read then would take its room.
+        var meter = new ProcessCpuMeter();
+        var admitted = 0;
+
+        long Projected() => meter.ProjectedBytes(3400 * Mb, 3400 * Mb, admittedFresh: () => admitted);
+
+        var none = Projected();
+        admitted = 2;
+        // This process's own working set moves between readings.
+        await Assert.That(Math.Abs(Projected() - none - 2 * 3400 * Mb)).IsLessThan(64 * Mb);
+
+        // Once its worker is up, the worker is what counts, at what it holds or the floor: not both.
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        meter.Track(self, freshTry: true);
+        admitted = 1;
+        var tracked = Projected();
+        admitted = 0;
+        await Assert.That(Math.Abs(tracked - Projected())).IsLessThan(64 * Mb);
+    }
+
+    [Test]
+    public async Task A_killed_try_s_worker_still_exiting_does_not_stand_for_the_next_try()
+    {
+        // A kill doesn't wait for the exit: the finished try's worker is still readable when the next try is
+        // admitted, and must not cancel that try's room.
+        var meter = new ProcessCpuMeter();
+        var admitted = 1;
+
+        long Projected() => meter.ProjectedBytes(3400 * Mb, 3400 * Mb, admittedFresh: () => admitted);
+
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        meter.Track(self, freshTry: true);
+        var tracked = Projected();
+
+        // The first try ends and the next is admitted before the worker has gone.
+        meter.Retire(self);
+        await Assert.That(Math.Abs(Projected() - tracked - 3400 * Mb)).IsLessThan(64 * Mb);
+    }
+
+    [Test]
+    public async Task The_one_more_process_for_a_try_is_a_lane_not_a_cold_run()
+    {
+        var cold = MemoryProjection.Project(500 * Mb, [Lane(400)], 3400 * Mb, 4800 * Mb, laneBytes: 3400 * Mb);
+        var fresh = MemoryProjection.Project(500 * Mb, [Lane(400)], 3400 * Mb, 4800 * Mb, laneBytes: 3400 * Mb,
+            nextWarm: true);
+
+        await Assert.That(cold).IsEqualTo((500 + 3400 + 4800) * Mb);
+        await Assert.That(fresh).IsEqualTo((500 + 3400 + 3400) * Mb);
+    }
+
     // ---- which class grows the lanes -------------------------------------------------------------------------------
 
     private const string Parser = "Fluid.Tests.ParserTests";

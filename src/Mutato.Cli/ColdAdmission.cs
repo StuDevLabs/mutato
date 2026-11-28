@@ -35,10 +35,20 @@ namespace Mutato.Cli;
 /// One cold run may always proceed, so cold can't starve however busy the sweep gets, except where it would cross a
 /// known cgroup limit while the warm sweep still holds memory: under a tight cap that one run is what OOM-kills the
 /// whole run, and the lanes will give their memory back. It waits for them then, and goes once the sweep ends whatever
-/// the reading, since nothing else will free memory, so cold still can't starve. The CPU reading
+/// the reading, since nothing else will free memory, so cold still can't starve; unless a fresh worker's try is in
+/// flight, which will (#626). The CPU reading
 /// stops counting when the warm sweep ends, since no budget is left to disturb; memory keeps counting.
 /// The gate decides only when a run starts. A cold verdict comes from its own fresh process, so the
 /// order can't change it.
+/// </para>
+/// <para>
+/// A fresh worker's try at a cold mutant (last run's killer, or the cold probe) doesn't go through that admission: it
+/// runs a lane's few tests, and behind admission, which prices every process as a whole-suite run, Kevlar's probes ran
+/// one at a time at 24 lanes and outlasted the warm phase by 58 s. Where the lanes don't fit at their expected size, a
+/// try still grows like a lane, and Fluid's probe slots let 4 such workers start beside a lane and a cold run that a
+/// 14 GB cap only had room for together (#626). So there, and only there, a try is held to the cgroup's limit as the
+/// runs up to one per lane are, at one more warm process of the lane's size (<see cref="AdmitFreshAsync"/>). Where the
+/// lanes fit, it goes without a reading, as before.
 /// </para>
 /// </summary>
 internal sealed class ColdAdmission
@@ -69,7 +79,11 @@ internal sealed class ColdAdmission
     // Admissions go through one at a time, so a burst of waiting runs can't all read the same idle
     // sample and start together.
     private readonly SemaphoreSlim turn = new(1);
+    private readonly SemaphoreSlim freshTurn = new(1);
+    private readonly Lock decide = new();
+    private readonly Func<long>? freshProjectedBytes;
     private int active;
+    private int freshActive;
     private volatile bool warmFinished;
 
     /// <param name="budgetCores">Cores in use above which cold runs wait.</param>
@@ -84,10 +98,13 @@ internal sealed class ColdAdmission
     /// <param name="plannedLanes">The warm lanes the sweep runs, until <see cref="WarmFinished"/>
     /// (<see cref="UnstartedLanes"/>).</param>
     /// <param name="lanes">How many lanes have started a worker, and how many are between workers.</param>
+    /// <param name="freshProjectedBytes">Memory the run is projected to use with one more fresh worker, which a try
+    /// waits to bring under <paramref name="limitBytes"/>; null, or no limit, and tries don't look at memory.</param>
     public ColdAdmission(double budgetCores, Func<double> coresInUse, long budgetBytes, Func<long> projectedBytes,
         int memoryFreeRuns, Func<Task> pause, long limitBytes = long.MaxValue, int plannedLanes = 0,
-        Func<LaneCount>? lanes = null)
+        Func<LaneCount>? lanes = null, Func<long>? freshProjectedBytes = null)
     {
+        this.freshProjectedBytes = limitBytes == long.MaxValue ? null : freshProjectedBytes;
         this.plannedLanes = plannedLanes;
         this.lanes = lanes;
         this.budgetCores = budgetCores;
@@ -118,19 +135,25 @@ internal sealed class ColdAdmission
         }
 
         // The cold phase starts before the lanes do, so a lane not yet started still counts, at its planned size:
-        // otherwise the runs admitted before it started would leave it no room (#609).
+        // otherwise the runs admitted before it started would leave it no room (#609). A fresh worker's try is held
+        // only where the lanes don't fit at their expected size (#626): elsewhere it holds what a lane between mutants
+        // does, and a reading would only slow the probes.
         ColdAdmission? gate = null;
         gate = new(
             MachineShare * Environment.ProcessorCount,
             meter.SampleCores,
             memory.BudgetBytes,
             () => meter.ProjectedBytes(memory.WarmFloor, memory.ColdBytes, () => gate!.UnstartedLanes,
-                memory.LaneBytes, () => gate!.Active),
+                memory.LaneBytes, () => gate!.Active, () => gate!.FreshActive),
             lanes,
             () => Task.Delay(DefaultInterval),
             memory.LimitBytes,
             lanes,
-            laneCount);
+            laneCount,
+            memory.Heavy
+                ? () => meter.ProjectedBytes(memory.WarmFloor, memory.ColdBytes, () => gate!.UnstartedLanes,
+                    memory.LaneBytes, () => gate!.Active, () => gate!.FreshActive, nextWarm: true)
+                : null);
         return gate;
     }
 
@@ -157,13 +180,16 @@ internal sealed class ColdAdmission
         TimeSpan cpuWait = default, memoryWait = default;
         try
         {
+            var entered = false;
             while (!abort.IsCancellationRequested)
             {
                 if (Volatile.Read(ref active) == 0)
                 {
                     // The one run that always proceeds, held only by a known limit and only while the sweep runs
-                    // (#609). Checked here on every pass, so a run that waited behind others is held too once they end.
-                    if (limitBytes == long.MaxValue || warmFinished || projectedBytes() < limitBytes)
+                    // (#609), or a fresh worker's try holds memory it will give back (#626). Checked here on every
+                    // pass, so a run that waited behind others is held too once they end.
+                    if (entered = EnterIf(() => limitBytes == long.MaxValue || warmFinished && FreshActive == 0
+                            || projectedBytes() < limitBytes, ref active))
                     {
                         break;
                     }
@@ -174,15 +200,16 @@ internal sealed class ColdAdmission
                     continue;
                 }
 
-                if (warmFinished && HasMemoryRoom())
+                if (entered = EnterIf(() => warmFinished && HasMemoryRoom(), ref active))
                 {
                     break;
                 }
 
                 var pausedAt = Stopwatch.GetTimestamp();
                 await pause();
-                var room = HasMemoryRoom();
-                if (room && (warmFinished || coresInUse() < budgetCores))
+                var room = false;
+                if (entered = EnterIf(() => (room = HasMemoryRoom()) && (warmFinished || coresInUse() < budgetCores),
+                        ref active))
                 {
                     break;
                 }
@@ -197,7 +224,10 @@ internal sealed class ColdAdmission
                 }
             }
 
-            Interlocked.Increment(ref active);
+            if (!entered)
+            {
+                Interlocked.Increment(ref active);
+            }
         }
         finally
         {
@@ -207,7 +237,69 @@ internal sealed class ColdAdmission
         return new AdmissionWait(turnWait, cpuWait, memoryWait);
     }
 
+    /// <summary>Counts one more run in <paramref name="count"/> if <paramref name="fits"/>, as one step: a cold run
+    /// and a fresh worker's try are admitted on turns of their own, and both reading the same room before either
+    /// counted would let both into it (#626).</summary>
+    private bool EnterIf(Func<bool> fits, ref int count)
+    {
+        lock (decide)
+        {
+            if (!fits())
+            {
+                return false;
+            }
+
+            Interlocked.Increment(ref count);
+            return true;
+        }
+    }
+
     public void Finished() => Interlocked.Decrement(ref active);
+
+    /// <summary>Waits until a fresh worker's try at a cold mutant may start (#626): at once, unless the gate holds tries
+    /// to the limit (<c>freshProjectedBytes</c>); then until one more warm process of the lane's size fits under it.
+    /// A try goes whatever the reading once the sweep has ended and nothing else is running, since nothing else will
+    /// free memory. Pair each call with <see cref="FreshFinished"/>.</summary>
+    /// <returns>How long memory held it.</returns>
+    public async Task<TimeSpan> AdmitFreshAsync(CancellationToken abort)
+    {
+        if (freshProjectedBytes is null)
+        {
+            Interlocked.Increment(ref freshActive);
+            return default;
+        }
+
+        // One at a time, as cold runs are: tries waiting together would all read the same room and start together.
+        // Timed from before the turn: a try queued behind one waiting for memory waited for memory too.
+        var started = Stopwatch.GetTimestamp();
+        await freshTurn.WaitAsync(abort);
+        try
+        {
+            while (true)
+            {
+                abort.ThrowIfCancellationRequested();
+                if (EnterIf(() => freshProjectedBytes() < limitBytes || warmFinished && FreshActive == 0 && Active == 0,
+                        ref freshActive))
+                {
+                    break;
+                }
+
+                await pause();
+            }
+        }
+        finally
+        {
+            freshTurn.Release();
+        }
+
+        return Stopwatch.GetElapsedTime(started);
+    }
+
+    public void FreshFinished() => Interlocked.Decrement(ref freshActive);
+
+    /// <summary>Fresh workers' tries admitted and not yet finished: each holds a warm process's room between its
+    /// workers too.</summary>
+    public int FreshActive => Volatile.Read(ref freshActive);
 
     /// <summary>Cold runs admitted and not yet finished, including those past the memory-free ones.</summary>
     public int Active => Volatile.Read(ref active);
@@ -246,6 +338,11 @@ internal sealed class ProcessCpuMeter
 {
     private readonly ConcurrentDictionary<Process, TimeSpan> seen = new();
     private readonly ConcurrentDictionary<Process, bool> cold = new();
+    private readonly ConcurrentDictionary<Process, bool> freshTry = new();
+    // A try's control worker is retired and its mutant's worker tracked one after the other: a projection reads every
+    // tag in one step under this, so it sees the try in one of them or neither, never the retired control alone
+    // beside a reservation already cancelled by it (#626).
+    private readonly Lock tags = new();
     private long lastSampleAt = Stopwatch.GetTimestamp();
     private long largestColdBytes;
 
@@ -255,16 +352,34 @@ internal sealed class ProcessCpuMeter
     /// <param name="cold">A cold run: it runs the whole suite, so a projection counts it at the largest a cold run
     /// grows, and its peak is read for as long as it runs. Anything else (a lane, a fresh worker) counts at what it
     /// holds.</param>
-    public void Track(Process process, bool cold = false)
+    /// <param name="freshTry">A fresh worker trying a cold mutant's likely killer (#626): it counts as a warm process,
+    /// and is what stands for one of the tries cold admission let through.</param>
+    public void Track(Process process, bool cold = false, bool freshTry = false)
     {
         if (TryCpu(process) is { } cpu)
         {
-            seen[process] = cpu;
-            this.cold[process] = cold;
+            lock (tags)
+            {
+                seen[process] = cpu;
+                this.cold[process] = cold;
+                this.freshTry[process] = freshTry;
+            }
+
             if (cold)
             {
                 _ = WatchColdPeakAsync(process);
             }
+        }
+    }
+
+    /// <summary>A fresh try's worker is being killed: until it exits it still counts at what it holds, but no longer
+    /// stands for an admitted try, since the kill doesn't wait for the exit and a try admitted meanwhile must keep
+    /// its own room (#626).</summary>
+    public void Retire(Process process)
+    {
+        lock (tags)
+        {
+            freshTry.TryUpdate(process, false, true);
         }
     }
 
@@ -306,8 +421,12 @@ internal sealed class ProcessCpuMeter
             }
             else
             {
-                seen.TryRemove(process, out _);
-                cold.TryRemove(process, out _);
+                lock (tags)
+                {
+                    seen.TryRemove(process, out _);
+                    cold.TryRemove(process, out _);
+                    freshTry.TryRemove(process, out _);
+                }
             }
         }
 
@@ -321,31 +440,45 @@ internal sealed class ProcessCpuMeter
     public long LargestBytes() => seen.Keys.Select(p => TryWorkingSet(p) ?? 0).DefaultIfEmpty(0).Max();
 
     /// <summary>
-    /// The memory the run would use with one more cold run, as <see cref="MemoryProjection"/> counts it: this process,
+    /// The memory the run would use with one more process, as <see cref="MemoryProjection"/> counts it: this process,
     /// each lane at what it holds or <paramref name="warmFloor"/>, each cold run at the largest of <paramref
     /// name="coldBytes"/> and what any cold run has held, and each of <paramref name="unstartedLanes"/> at <paramref
-    /// name="laneBytes"/>.
+    /// name="laneBytes"/>. The one more is a cold run, or with <paramref name="nextWarm"/> a warm process: a fresh
+    /// worker's try (#626).
     /// </summary>
     /// <remarks>The lanes are read on both sides of the process readings and the larger taken: a lane that retires
     /// or starts its replacement while they are read would otherwise drop out of both. Likewise each of <paramref
     /// name="admittedCold"/> without a live tracked process counts at <paramref name="coldBytes"/>: a run is admitted
-    /// before its process starts, and between its bailing pass and the confirmation it holds no process at all.
-    /// </remarks>
+    /// before its process starts, and between its bailing pass and the confirmation it holds no process at all. Each of
+    /// <paramref name="admittedFresh"/> without a live fresh worker counts at <paramref name="warmFloor"/> for the same
+    /// reasons: a try starts its worker after admission, and its control and its run are two workers one after the
+    /// other.</remarks>
     public long ProjectedBytes(long warmFloor, long coldBytes, Func<int>? unstartedLanes = null, long laneBytes = 0,
-        Func<int>? admittedCold = null)
+        Func<int>? admittedCold = null, Func<int>? admittedFresh = null, bool nextWarm = false)
     {
         var admittedBefore = admittedCold?.Invoke() ?? 0;
+        var freshBefore = admittedFresh?.Invoke() ?? 0;
         var lanesBefore = unstartedLanes?.Invoke() ?? 0;
         var readings = new List<(bool Cold, long Current, long Peak)>();
-        foreach (var process in seen.Keys)
+        var liveFresh = 0;
+        (Process Process, bool Cold, bool Fresh)[] tagged;
+        lock (tags)
         {
-            var isCold = cold.GetValueOrDefault(process);
+            tagged = [.. seen.Keys.Select(p => (p, cold.GetValueOrDefault(p), freshTry.GetValueOrDefault(p)))];
+        }
+
+        foreach (var (process, isCold, isFresh) in tagged)
+        {
             if (TryWorkingSet(process, peak: isCold) is { } bytes)
             {
                 readings.Add((isCold, bytes.Current, bytes.Peak));
                 if (isCold)
                 {
                     RaiseLargestCold(bytes.Peak);
+                }
+                else if (isFresh)
+                {
+                    liveFresh++;
                 }
             }
         }
@@ -356,8 +489,15 @@ internal sealed class ProcessCpuMeter
             readings.Add((true, 0, 0));
         }
 
+        var untrackedFresh = Math.Max(freshBefore, admittedFresh?.Invoke() ?? 0) - liveFresh;
+        for (var i = 0; i < untrackedFresh; i++)
+        {
+            readings.Add((false, 0, 0));
+        }
+
         return MemoryProjection.Project(Environment.WorkingSet, readings, warmFloor,
-            Math.Max(coldBytes, LargestColdBytes), Math.Max(lanesBefore, unstartedLanes?.Invoke() ?? 0), laneBytes);
+            Math.Max(coldBytes, LargestColdBytes), Math.Max(lanesBefore, unstartedLanes?.Invoke() ?? 0), laneBytes,
+            nextWarm);
     }
 
     /// <summary>
