@@ -54,6 +54,12 @@
       "enabled": false
     },
     {
+      "description": "Mutato.Cli's in-process xUnit v3 hosts are built on xunit.v3 3.x on purpose: a host only binds a suite of its own major (#363), and 4.x suites already go to Mutato.XunitDriver (pinned at 4.0.0 below). A major bump here moved the hosts to 4.x and sent every 3.x suite to the MTP host instead (PR #316, 8 Cli.Tests failures); in the fixtures it would turn the 3.x coverage into more 4.x coverage, which XunitV3Four already has. Minor and patch bumps still come in the weekly NuGet batch.",
+      "matchPackageNames": ["xunit.v3", "xunit.v3.*", "xunit.runner.visualstudio"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "Mutato.XunitDriver's xUnit pin is a compile-time floor: the driver binds the suite's own xUnit in a test-rooted load context, so a suite older than the pin can't bind. It stays at the first 4.x release.",
       "matchFileNames": ["src/Mutato.XunitDriver/**"],
       "enabled": false
