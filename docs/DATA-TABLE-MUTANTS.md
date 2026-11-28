@@ -131,14 +131,14 @@ A large all-literal collection is treated as data when it is either:
    sequence is fixed, so it applies **wherever the collection lives** — including a local inside a
    method — and can't be an accumulator/buffer. Confirmed safe: even a `ReadOnlySpan<T>` (ref
    struct) collapses through the schemata ternary and compiles.
-3. **The whole body of a table factory** — a non-void method, local function, or property or
+3. **The whole body of a table factory** — a value-returning method, local function, or property or
    indexer getter whose only statement is `return <table>;`, or whose expression body is
    `=> <table>`. The member is the table spelled as a call: Markdig's
    `EmojiMapping.GetDefaultEmojiShortcodeToUnicode()` is `return new Dictionary<string, string>(1603)
    { { ":100:", "💯" }, … };`, and its two factories made 3,348 per-entry String mutants, 32% of
    that run's catalog, each killed by the one test that renders that emoji. A lambda is not a
-   member (it can run long after, over captured state), a void body keeps only an initializer's
-   `Add` side effects, and a table inside a larger returned expression (`=> new[] { … }[i]`) or
+   member (it can run long after, over captured state), a void or `async Task` body keeps only an
+   initializer's `Add` side effects, and a table inside a larger returned expression (`=> new[] { … }[i]`) or
    after another statement is a lookup inside logic, so all of those stay per-element.
 
 ### What counts as a table "entry"

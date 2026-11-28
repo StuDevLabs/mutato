@@ -79,6 +79,10 @@ public class TableFactoryTests
             // A void body discards the collection: only its Add calls' side effects remain.
             public static void Register() => new Registry { "a", "b", "c", "d", "e", "f", "g", "h", "i" };
 
+            // So does an async body with no result: a Task is not the collection.
+            public static async System.Threading.Tasks.Task RegisterLater() =>
+                new Registry { "a", "b", "c", "d", "e", "f", "g", "h", "i" };
+
             // A lambda is not a member: it may close over and run after anything.
             public static Func<string[]> Later() => () => new[] { "a", "b", "c", "d", "e", "f", "g", "h", "i" };
         }
@@ -145,7 +149,7 @@ public class TableFactoryTests
         var r = Snippets.Rewrite(NotFactories);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(r.Catalog.Where(m => m.Category == "DataTable")).IsEmpty().Because(r.Dump());
-        foreach (var method in new[] { "Prefixed", "Name", "Register", "Later" })
+        foreach (var method in new[] { "Prefixed", "Name", "Register", "RegisterLater", "Later" })
         {
             await Assert
                 .That(r.Catalog.Count(m => m.Category == "String" && m.MethodName == method))

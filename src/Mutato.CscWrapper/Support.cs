@@ -588,7 +588,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     //   (b) a collection the author DECLARED immutable by target type (ReadOnlySpan<T>,
     //       IReadOnlyList<T>, ImmutableArray<T>, FrozenSet<T>, …) — "effectively immutable"
     //       by construction, so it can't be an accumulator/buffer, wherever it lives.
-    //   (c) a table factory: the collection is the whole body of a non-void member, its only
+    //   (c) a table factory: the collection is the whole body of a member that returns it, its only
     //       statement `return <table>;` or its expression body `=> <table>`. The member is the
     //       table spelled as a call (Markdig's EmojiMapping.GetDefaultEmojiShortcodeToUnicode(),
     //       1,603 pairs), so its entries are as much data as a static initializer's.
@@ -603,7 +603,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         && (InStaticDataMember(node) || IsReadOnlyCollectionTarget(node) || IsTableFactoryBody(node));
 
     // The table is everything its member does. A lambda is not a member (it may run long after,
-    // over captured state), a void body only keeps an initializer's Add side effects, and a table
+    // over captured state), a void or async Task body only keeps an initializer's Add side effects, and a table
     // inside a larger returned expression (`new[] { … }[i]`) is a lookup in logic, not a factory.
     private bool IsTableFactoryBody(SyntaxNode node)
     {
@@ -615,7 +615,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         };
         return owner is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or AccessorDeclarationSyntax
                 or PropertyDeclarationSyntax or IndexerDeclarationSyntax
-            && _model.GetEnclosingSymbol(node.SpanStart) is IMethodSymbol { ReturnsVoid: false };
+            && _model.GetEnclosingSymbol(node.SpanStart) is IMethodSymbol m && !ReturnsNoValue(m);
     }
 
     // The literal's directly-enclosing symbol is a static field/property (i.e. its
