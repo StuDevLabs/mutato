@@ -192,15 +192,20 @@ internal sealed record RunResults
     /// <summary>The results of a finished run, from what its report is made of.</summary>
     /// <param name="keyCatalog">Every mutant the build made, the run's scope or not: a handle's ordinal counts identical
     /// mutants in one member, so it is taken over the whole build, as the run history's keys are.</param>
+    /// <param name="reportTests">The tests by name, as the reports name them.</param>
     /// <param name="targetOf">Each mutant's target in a run with several; null with one, named by
     /// <paramref name="targetName"/>.</param>
+    /// <param name="divergent">The mutants the isolation audit got another verdict for in another order.</param>
     /// <param name="sourcesFrom">When the build read the sources: a file written since is not the one it built. The
     /// default is when this process started.</param>
     public static RunResults From(RunOutcome outcome, IReadOnlyList<Mutant> keyCatalog, string repoDir,
         IReadOnlyDictionary<int, string[]> coveredBy,
-        IReadOnlyDictionary<string, double> baselines, IReadOnlyList<string> trust, Func<Mutant, string>? targetOf,
-        string targetName, int timeouts, ScoreBasis basis, bool aborted, DateTime? sourcesFrom = null)
+        IReadOnlyDictionary<string, double> baselines, ReportTests reportTests, IReadOnlyList<string> trust,
+        Func<Mutant, string>? targetOf,
+        string targetName, int timeouts, ScoreBasis basis, bool aborted, DateTime? sourcesFrom = null,
+        IReadOnlyCollection<int>? divergent = null)
     {
+        var auditDivergent = divergent?.ToHashSet() ?? [];
         var handles = MutantHandles.For(keyCatalog, repoDir, targetOf ?? (_ => targetName));
         var runStarted = sourcesFrom ?? RunStartedUtc();
         var tests = new List<ResultTest>();
@@ -214,7 +219,7 @@ internal sealed record RunResults
                 testIndex[uid] = i;
                 tests.Add(new ResultTest
                 {
-                    Name = HtmlReport.PrettyTestName(uid),
+                    Name = reportTests.NameOf(uid),
                     BaselineMs = baselines.TryGetValue(uid, out var ms) ? Math.Round(ms, 1) : null,
                 });
             }
@@ -247,7 +252,8 @@ internal sealed record RunResults
                 Member = $"{m.DeclaringType}.{m.MethodName}",
                 Status = Status(verdict.Status),
                 Reason = verdict.Reason ?? verdict.InferredReason,
-                TrustNote = TrustNoteOf(verdict, outcome.FirstTouchLeftWarm.Contains(m.Id), aborted),
+                TrustNote = TrustNoteOf(verdict, outcome.FirstTouchLeftWarm.Contains(m.Id), aborted,
+                    auditDivergent.Contains(m.Id)),
                 KilledBy = verdict.KilledBy is { } k ? IndexOf(k) : null,
                 Tests = covering.Take(MaxTestsPerMutant).Select(IndexOf).ToList(),
                 TestCount = covering.Length,
@@ -276,9 +282,13 @@ internal sealed record RunResults
     }
 
     /// <summary>Why mutato wouldn't stand behind <paramref name="v"/>: a mutant never scored, a verdict inferred from a
-    /// budget rather than watched (a cooperative or hard timeout), or one decided where an earlier mutant could have
-    /// filled the cache it reads. Null for a verdict it does stand behind.</summary>
-    internal static string? TrustNoteOf(Verdict v, bool firstTouchLeftWarm, bool aborted) =>
+    /// budget rather than watched (a cooperative or hard timeout), one the isolation audit got another verdict for, or
+    /// one decided where an earlier mutant could have filled the cache it reads. Null for a verdict it does stand behind.</summary>
+    internal static string? TrustNoteOf(
+        Verdict v,
+        bool firstTouchLeftWarm,
+        bool aborted,
+        bool auditDivergent = false) =>
         v.Status == MutantStatus.Pending
             ? aborted
                 ? "never scored: the run was cancelled before it got here"
@@ -287,9 +297,11 @@ internal sealed record RunResults
                 ? $"timed out rather than failed a test ({v.InferredReason ?? "past its budget"}); a busy machine can cause that"
                 : v.DeadlineEnded
                     ? "killed when a deadline guard stopped a wait, not by a failing assertion; a busy machine can cause that"
-                    : firstTouchLeftWarm
-                        ? RunOutcome.FirstTouchLeftWarmReason
-                        : null;
+                    : auditDivergent
+                        ? "the isolation audit re-decided it in another order and got another verdict: treat it as unknown"
+                        : firstTouchLeftWarm
+                            ? RunOutcome.FirstTouchLeftWarmReason
+                            : null;
 
     private static string Cap(string s) => s.Length <= MaxText ? s : s[..MaxText] + "…";
 

@@ -445,7 +445,8 @@ public class DetachedRunTests
         await Assert.That(logFailed).IsTrue();
     }
 
-    [Test]
+    // NotInParallel: a reporter is the process's one RunReporter.Current.
+    [Test, NotInParallel("run-reporter")]
     public async Task A_suites_name_shows_only_with_its_own_sweeps_counts()
     {
         var runDir = RunStore.Create(dir, "20261101-000000-0000");
@@ -467,7 +468,8 @@ public class DetachedRunTests
         await Assert.That(progress.WarmTotal).IsEqualTo(6);
     }
 
-    [Test]
+    // NotInParallel: a reporter is the process's one RunReporter.Current.
+    [Test, NotInParallel("run-reporter")]
     public async Task The_reporter_keeps_the_status_current_through_the_runs_events()
     {
         var runDir = RunStore.Create(dir, "20261101-000000-0000");

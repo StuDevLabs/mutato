@@ -16,6 +16,10 @@ public interface IMutatoRunSink
     /// frameworks the uid is an opaque hash.</summary>
     void CaseStarting(string uid, string displayName);
 
+    /// <summary><see cref="CaseStarting(string, string)"/> from a driver that knows the case's class: its full name, or
+    /// null when the framework names none. The reports lead a bare method name with it (#646).</summary>
+    void CaseStarting(string uid, string displayName, string? className) => CaseStarting(uid, displayName);
+
     /// <summary>A test case reached any terminal state (after its
     /// <see cref="Result"/> call).</summary>
     void CaseFinished(string uid);

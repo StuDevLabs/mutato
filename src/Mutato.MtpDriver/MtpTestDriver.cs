@@ -299,7 +299,7 @@ internal sealed class MtpCollector : IDataConsumer
         var state = node.Properties.SingleOrDefault<TestNodeStateProperty>();
         if (state is InProgressTestNodeStateProperty)
         {
-            _sink.CaseStarting(node.Uid.Value, node.DisplayName);
+            _sink.CaseStarting(node.Uid.Value, node.DisplayName, TestNodeClass.Of(node));
             return Task.CompletedTask;
         }
         if (state is PassedTestNodeStateProperty)

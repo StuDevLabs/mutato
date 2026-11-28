@@ -291,6 +291,7 @@ internal sealed class RunTraceListener : IDisposable
         {
             SweepTags.Audit => "audit:",
             SweepTags.Snapshot => "snapshot:",
+            SweepTags.SharedFailure => "shared-failure:",
             _ => "",
         };
         lock (gate)
@@ -344,4 +345,5 @@ internal static class SweepTags
     public const string Scoring = "scoring";
     public const string Audit = "audit";
     public const string Snapshot = "snapshot";
+    public const string SharedFailure = "shared-failure";
 }

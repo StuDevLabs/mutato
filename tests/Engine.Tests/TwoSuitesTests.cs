@@ -93,7 +93,7 @@ public class TwoSuitesTests
 
         // A line per suite under the one score.
         await Assert.That(System.Text.RegularExpressions.Regex.IsMatch(r.StdOut,
-            @"suite +Lib\.Tests +\d+ mutants decided · \d+ killed · \d+ survived · [\d.]+s")).IsTrue().Because(
+            @"suite +Lib\.Tests +\d+ mutants decided · \d+ killed · \d+ not killed here · [\d.]+s")).IsTrue().Because(
             r.Merged);
         await Assert.That(System.Text.RegularExpressions.Regex.IsMatch(r.StdOut,
             @"suite +Lib\.Integration\.Tests +\d+ mutants decided")).IsTrue().Because(r.Merged);
