@@ -203,7 +203,7 @@ internal sealed class DriverMessageSink(
         {
             case ITestCaseStarting starting:
                 Interlocked.CompareExchange(ref firstStartedUid, starting.TestCaseUniqueID, null);
-                sink.CaseStarting(starting.TestCaseUniqueID, starting.TestCaseDisplayName);
+                sink.CaseStarting(starting.TestCaseUniqueID, starting.TestCaseDisplayName, starting.TestClassName);
                 break;
             case ITestCaseFinished finished:
                 sink.CaseFinished(finished.TestCaseUniqueID);

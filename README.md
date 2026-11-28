@@ -306,6 +306,12 @@ Three checks measure the rest instead of assuming it away:
   costs about 6–11% more warm-lane time; on Microsoft.Testing.Platform suites, where each run pays
   a fixed request overhead, about 20–26%. A repeat run skips the replay for kills the
   [run history](#run-history) saw last run by the same test. `MUTATO_CLEAN_REPLAY=0` turns it off.
+- **The shared-failure check (on by default on the MTP host)** re-decides a kill in a fresh worker when its
+  failing test failed word for word the same way for another mutant, in another file or the same worker, until a
+  fresh worker shows the failure is the mutants' own. It exists for a line xUnit's MTP adapter writes at a session's
+  teardown ("Waiting 10 seconds for foreground threads to exit.") that lands in the next run's captured console and
+  fails a test that was passing. A run stops checking new failures after 40 checks with none overturned.
+  `MUTATO_SHARED_FAILURES=0` turns it off; `=1` turns it on for any host.
 - **`--audit <percent>`** (opt-in) re-decides a deterministic slice of the warm mutants in a second pass with
   different lane composition and reports any whose verdict changed on execution order alone.
 

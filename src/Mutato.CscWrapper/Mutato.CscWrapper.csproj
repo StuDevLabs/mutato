@@ -21,6 +21,7 @@
     <Compile Include="..\Shared\GatedOperators.cs" Link="Shared\GatedOperators.cs" />
     <Compile Include="..\Shared\TargetCompiles.cs" Link="Shared\TargetCompiles.cs" />
     <Compile Include="..\Shared\FileGlob.cs" Link="Shared\FileGlob.cs" />
+    <Compile Include="..\Shared\PackageSources.cs" Link="Shared\PackageSources.cs" />
   </ItemGroup>
   <!-- The runtime that instrumented targets call into is INJECTED as source (not
        referenced as a dll): embed the single canonical MutantContext.cs so Injected.cs

@@ -111,6 +111,9 @@ public class SurvivorsQueryTests
 
         await Assert.That(note!).Contains("deadline guard");
         await Assert.That(RunResults.TrustNoteOf(new Verdict(MutantStatus.Killed, 5, null), false, false)).IsNull();
+        // Survived in the sweep, killed when the audit re-decided it: not a survivor to write a test for.
+        await Assert.That(RunResults.TrustNoteOf(new Verdict(MutantStatus.Survived, 5, null), false, false,
+            auditDivergent: true)!).Contains("isolation audit");
     }
 
     [Test]
@@ -124,7 +127,7 @@ public class SurvivorsQueryTests
         ledger.Record(catalog[0].Id, MutantStatus.Survived);
 
         var results = RunResults.From(ledger.Snapshot(catalog), catalog, dir, new Dictionary<int, string[]>(),
-            new Dictionary<string, double>(), [], null, "Calc.dll", 0, ScoreBasis.Covered, aborted: false);
+            new Dictionary<string, double>(), ReportTests.None, [], null, "Calc.dll", 0, ScoreBasis.Covered, aborted: false);
 
         await Assert.That(results.Mutants.Single(m => m.Member == "Calc.Add").Original).IsEqualTo("a + b");
     }
@@ -161,7 +164,7 @@ public class SurvivorsQueryTests
         var ledger = new VerdictLedger();
         ledger.Record(m.Id, MutantStatus.Survived);
         return RunResults.From(ledger.Snapshot([m]), [m], dir, new Dictionary<int, string[]>(),
-            new Dictionary<string, double>(), [], null, "Calc.dll", 0, ScoreBasis.Covered, aborted: false,
+            new Dictionary<string, double>(), ReportTests.None, [], null, "Calc.dll", 0, ScoreBasis.Covered, aborted: false,
             sourcesFrom: DateTime.UtcNow.AddMinutes(-1));
     }
 
@@ -202,7 +205,8 @@ public class SurvivorsQueryTests
             m => m.Id,
             m => new[] { $"Tests.CalcTests.Test{m.Id}", "Tests.CalcTests.Shared" });
         return RunResults.From(ledger.Snapshot(catalog), catalog, dir, cov,
-            new Dictionary<string, double> { ["Tests.CalcTests.Shared"] = 12.34 }, ["a trust note"], null,
+            new Dictionary<string, double> { ["Tests.CalcTests.Shared"] = 12.34 }, ReportTests.None,
+            ["a trust note"], null,
             "Calc.dll", 0, ScoreBasis.Covered, aborted: false);
     }
 
@@ -340,6 +344,21 @@ public class SurvivorsQueryTests
         await Assert.That(setup.Suites.Single().Project).IsEqualTo("test/Lib.Tests.csproj");
         // Neither project exists here: a run would refuse them, and the setup says so.
         await Assert.That(setup.Problem!).Contains("src/Lib.csproj doesn't exist");
+
+        // A test project alone, referencing two projects: no single target to derive, which a run refuses.
+        Directory.CreateDirectory(Path.Combine(dir, "test"));
+        File.WriteAllText(Path.Combine(dir, "test", "Lib.Tests.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <ProjectReference Include="../src/A/A.csproj" />
+                <ProjectReference Include="../src/B/B.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+        File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "tests-project": "test/Lib.Tests.csproj" }""");
+        setup = RunQueries.DescribeSetup(dir);
+        await Assert.That(setup.Targets).IsEmpty();
+        await Assert.That(setup.Problem!).Contains("no single target can be derived from test/Lib.Tests.csproj");
 
         File.WriteAllText(MutatoDir.ConfigPath(dir), "{ not json");
         await Assert.That(RunQueries.DescribeSetup(dir).ConfigProblem).IsNotNull();

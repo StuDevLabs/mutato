@@ -14,8 +14,11 @@ internal sealed class RunReporter : IDisposable
     /// <summary>The detached run this process is, or null for an ordinary run.</summary>
     public static RunReporter? Current
     {
-        get; private set;
+        get => Volatile.Read(ref current);
+        private set => Volatile.Write(ref current, value);
     }
+
+    private static RunReporter? current;
 
     private readonly string runDir;
     private readonly Lock gate = new();
@@ -41,9 +44,11 @@ internal sealed class RunReporter : IDisposable
     public static RunReporter Start(string runDir)
     {
         var initial = RunStore.Read(runDir) ?? throw new InvalidOperationException($"no run status in {runDir}");
-        Current = new RunReporter(runDir, initial with { Phase = RunPhase.Setup });
-        Current.Flush(force: true);
-        return Current;
+        // The new reporter is returned, never Current read back: another reporter's Dispose could clear it in between.
+        var reporter = new RunReporter(runDir, initial with { Phase = RunPhase.Setup });
+        Current = reporter;
+        reporter.Flush(force: true);
+        return reporter;
     }
 
     /// <summary>Where the run's HTML report goes when neither --html nor the config says.</summary>
@@ -185,7 +190,8 @@ internal sealed class RunReporter : IDisposable
             }
         }
         Flush(force: true);
-        Current = null;
+        // Only this reporter's own place: a later one set since stays.
+        _ = Interlocked.CompareExchange(ref current, null, this);
     }
 }
 

@@ -283,8 +283,14 @@ internal static class RunQueries
         }
         else if (targets.Count == 0 && suites.Count > 0)
         {
-            targets = suites.Select(ProjectDiscovery.TargetForTests).OfType<string>().Select(PathCanon.Full)
-                .Distinct(PathCanon.Comparer).ToList();
+            // As a run derives them: a test project with no single target to derive is refused, so it is a problem here.
+            var derived = suites.Where(File.Exists).Select(t => (Tests: t, Target: ProjectDiscovery.TargetForTests(t)))
+                .ToList();
+            targets = derived.Select(d => d.Target).OfType<string>().Select(PathCanon.Full).Distinct(PathCanon.Comparer)
+                .ToList();
+            problem ??= derived.FirstOrDefault(d => d.Target is null) is { Tests: { } underived }
+                ? $"no single target can be derived from {RunResults.Relative(repoDir, underived)}: set project in the config"
+                : null;
         }
         else if (targets.Count > 0 && suites.Count == 0 && config?.Tests is null)
         {
