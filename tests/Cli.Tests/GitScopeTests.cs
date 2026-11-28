@@ -689,11 +689,14 @@ public class GitScopeTests
             .Throws<InvalidDataException>();
         // GitReader fails on HEAD before any short hash is expanded, so the run's error names the fix itself.
         await Assert.That(GitScope.Compute("HEAD", dir)).IsNull();
-        await Assert.That(GitScope.LayoutHint(dir)).Contains(idx).And.Contains(AbbreviatedHash.RepackToV2);
+        await Assert.That(GitScope.LayoutHint(dir)).Contains(idx).And.Contains(AbbreviatedHash.ReindexCommand(idx));
 
-        // A plain `git repack -a -d` would write v1 again under this setting; the suggested command overrides it.
+        // The suggested index-pack fixes the index even where a repack wouldn't: a kept pack, or pack.indexVersion=1.
+        var pack = Path.ChangeExtension(idx, ".pack");
+        File.WriteAllText(Path.ChangeExtension(idx, ".keep"), "");
         Git(dir, "config", "pack.indexVersion", "1");
-        Git(dir, [.. AbbreviatedHash.RepackToV2.Split(' ').Skip(1)]);
+        await Assert.That(AbbreviatedHash.ReindexCommand(idx)).IsEqualTo($"git index-pack --index-version=2 \"{pack}\"");
+        Git(dir, "index-pack", "--index-version=2", pack);
 
         await Assert.That(GitScope.LayoutHint(dir)).IsEmpty();
         await Assert.That(GitScope.Compute("HEAD", dir)).IsNotNull();

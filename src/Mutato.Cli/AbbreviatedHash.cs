@@ -51,24 +51,27 @@ public static class AbbreviatedHash
     public static bool BorrowsObjects(string gitDir) =>
         AlternateEntries(Path.Combine(CommonDir(gitDir), "objects")).Count > 0;
 
-    /// <summary>Rewrites every pack index as version 2, whatever <c>pack.indexVersion</c> the repository sets.</summary>
-    public const string RepackToV2 = "git -c pack.indexVersion=2 repack -a -d";
+    /// <summary>Rewrites one pack's index as version 2 in place. Not <c>git repack</c>: it leaves a pack with a
+    /// <c>.keep</c> file as it is, and under <c>pack.indexVersion=1</c> writes v1 again.</summary>
+    public static string ReindexCommand(string idxPath) =>
+        $"git index-pack --index-version=2 \"{Path.ChangeExtension(idxPath, ".pack")}\"";
 
-    /// <summary>The first pack index in the repository's own store that isn't version 2, or null. GitReader can't
-    /// read one, so every ref fails, long before an abbreviated hash is expanded.</summary>
-    public static string? OldPackIndex(string gitDir)
+    /// <summary>The pack indexes in the repository's own store that aren't version 2. GitReader can't read one, so
+    /// every ref fails, long before an abbreviated hash is expanded.</summary>
+    public static List<string> OldPackIndexes(string gitDir)
     {
+        var old = new List<string>();
         Span<byte> head = stackalloc byte[8];
         foreach (var idx in Files(Path.Combine(CommonDir(gitDir), "objects", "pack"), "*.idx"))
         {
             using var f = new FileStream(idx, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             if (f.Length < head.Length || IndexVersion(f, head) != 2)
             {
-                return idx;
+                old.Add(idx);
             }
         }
 
-        return null;
+        return old;
     }
 
     /// <summary>A pack index's version: the one after its <c>\377tOc</c> header, or 1 for the headerless v1.</summary>
@@ -298,7 +301,7 @@ public static class AbbreviatedHash
         {
             throw new InvalidDataException(
                 $"pack index {idxPath} is version {version}, which mutato can't read (only version 2); "
-              + $"`{RepackToV2}` rewrites it");
+              + $"`{ReindexCommand(idxPath)}` rewrites it");
         }
 
         const long fanoutAt = 8;

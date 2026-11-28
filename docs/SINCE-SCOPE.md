@@ -53,7 +53,8 @@ Repository layouts GitReader can't read fail whatever the ref: a repository that
 objects through `objects/info/alternates` (`git clone --shared` or `--reference`) — the
 error says so, and `git repack -a -d` copies the objects in — and packs with a version 1
 index (`git pack-objects --index-version=1`; git hasn't written them by default since 1.5.2) —
-the error says so too, and `git -c pack.indexVersion=2 repack -a -d` rewrites them.
+the error names the index, and `git index-pack --index-version=2 <pack>` rewrites it in place
+(where `git repack` leaves a pack with a `.keep` file alone).
 
 ## Implementation notes
 
