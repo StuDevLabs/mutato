@@ -73,6 +73,13 @@ public class BitwiseTests
     private const string NotBitwise = """
         namespace Probe;
 
+        public readonly struct Mask
+        {
+            public static Mask operator &(int x, Mask y) => y;
+
+            public static Mask operator |(int x, Mask y) => y;
+        }
+
         [Flags]
         public enum Access { None = 0, Read = 1 << 0, Write = 1 << 1, Both = Read | Write }
 
@@ -142,6 +149,9 @@ public class BitwiseTests
 
             public static int? LiftedOr(int? a, int? b) => a | b;
 
+            // a user type's own operator, with an int on the left
+            public static Mask UserOperator(int a, Mask b) => a & b;
+
             public static int? LiftedShift(int? a) => a << 1;
 
             // index-from-end is a prefix ^, not an exclusive-or
@@ -210,6 +220,8 @@ public class BitwiseTests
         await Assert.That(Operators(bools, "LiftedOr")).IsEquivalentTo(new[] { "Bitwise |  ->  &" })
             .Because(bools.Dump());
         await Assert.That(Operators(bools, "BoolOr")).IsEquivalentTo(new[] { "Logical |  ->  &" })
+            .Because(bools.Dump());
+        await Assert.That(Operators(bools, "UserOperator")).IsEquivalentTo(new[] { "Logical &  ->  |" })
             .Because(bools.Dump());
         await Assert.That(Operators(ints, "Masked"))
             .IsEquivalentTo(new[] { "Assignment &= -> |=", "Assignment |= -> &=" }).Because(ints.Dump());

@@ -2356,6 +2356,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // operation, which the by-operator summary reports as Bitwise; on bools, and a user type's own operator, Logical.
     private string AndOrCategory(BinaryExpressionSyntax node)
     {
+        if (_model.GetSymbolInfo(node).Symbol is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator })
+        {
+            return "Logical";
+        }
         var t = _model.GetTypeInfo(node.Left).ConvertedType;
         if (t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
         {
