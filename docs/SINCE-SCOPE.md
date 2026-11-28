@@ -63,7 +63,8 @@ in `src/Mutato.Cli/GitScope.cs` unless noted:
 - **abbreviated hashes** (`src/Mutato.Cli/AbbreviatedHash.cs`): GitReader looks objects up by full hash
   only, so a prefix is expanded by reading the object store: the loose-object directory, and
   a binary search of each pack `.idx` name table. A linked worktree's objects come from the
-  common gitdir (`commondir`), plus any `objects/info/alternates` (C-quoted entries decoded,
+  common gitdir (`commondir`), plus any `objects/info/alternates`, nested up to 5 deep as in
+  git (C-quoted entries decoded,
   as git does). A store or index it can't read is an error, never an empty answer: a match
   missed there could make an ambiguous prefix look unique.
 - **merge-base**: a paint-down walk over the commit graph, newest-first by committer date.

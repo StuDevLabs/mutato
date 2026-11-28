@@ -571,6 +571,36 @@ public class GitScopeTests
     }
 
     [Test]
+    public async Task Expand_throws_on_an_alternate_store_it_cannot_search()
+    {
+        // Directory.Exists answers false for a store it can't stat, which would make a prefix shared with a commit
+        // in that store look unique; the search must fail instead.
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+        {
+            Skip.Test("needs Unix permissions that bind the test user");
+        }
+
+        var lender = NewRepo("short-hash-alt-locked-lender");
+        Write(lender, "A.cs", Lines("class A { }"));
+        Commit(lender, "base");
+        var head = GitOut(lender, "rev-parse", "HEAD");
+        var borrower = NewRepo("short-hash-alt-locked-borrower");
+        var lenderObjects = Path.Combine(lender, ".git", "objects");
+        Write(borrower, Path.Combine(".git", "objects", "info", "alternates"), lenderObjects + "\n");
+        var mode = File.GetUnixFileMode(lenderObjects);
+        File.SetUnixFileMode(lenderObjects, UnixFileMode.None);
+        try
+        {
+            await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(borrower, ".git"), head[..7]))
+                .Throws<UnauthorizedAccessException>();
+        }
+        finally
+        {
+            File.SetUnixFileMode(lenderObjects, mode); // so the next run can delete it
+        }
+    }
+
+    [Test]
     public async Task Expand_throws_on_a_truncated_pack_index()
     {
         // A pack index it can't read might hold a second match, so the search fails rather than answer short.

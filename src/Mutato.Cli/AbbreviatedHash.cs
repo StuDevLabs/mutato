@@ -47,49 +47,91 @@ public static class AbbreviatedHash
     }
 
     /// <summary>Whether the repository reads objects from a store besides its own, through
-    /// <c>objects/info/alternates</c> (<c>git clone --shared</c> or <c>--reference</c>).</summary>
-    public static bool BorrowsObjects(string gitDir) => ObjectStores(gitDir).Count > 1;
+    /// <c>objects/info/alternates</c> (<c>git clone --shared</c> or <c>--reference</c>). Reads only this repository's own alternates file, so the error path that asks never walks the chain.</summary>
+    public static bool BorrowsObjects(string gitDir) =>
+        AlternateEntries(Path.Combine(CommonDir(gitDir), "objects")).Count > 0;
+
+    /// <summary>Git's own cap on alternates nesting: stores linked deeper than this are ignored, by git too.</summary>
+    const int MaxAlternateDepth = 5;
 
     /// <summary>The objects directory a gitdir reads from (the common dir's, for a linked worktree), then its
-    /// alternates, transitively.</summary>
+    /// alternates, transitively. A store that isn't there is skipped, as git skips it; one that can't be checked
+    /// or read throws.</summary>
     static List<string> ObjectStores(string gitDir)
     {
-        var common = gitDir;
-        var commondirFile = Path.Combine(gitDir, "commondir");
-        if (File.Exists(commondirFile))
-        {
-            common = Path.GetFullPath(File.ReadAllText(commondirFile).Trim(), gitDir);
-        }
-
         var stores = new List<string>();
-        var pending = new Queue<string>([Path.Combine(common, "objects")]);
-        while (pending.TryDequeue(out var dir))
+        var pending = new Queue<(string Dir, int Depth)>([(Path.Combine(CommonDir(gitDir), "objects"), 0)]);
+        while (pending.TryDequeue(out var next))
         {
-            dir = Path.GetFullPath(dir);
-            if (stores.Contains(dir, StringComparer.Ordinal) || !Directory.Exists(dir))
+            var dir = Path.GetFullPath(next.Dir);
+            if (stores.Contains(dir, StringComparer.Ordinal) || !DirectoryExists(dir))
             {
                 continue;
             }
 
             stores.Add(dir);
-            var alternates = Path.Combine(dir, "info", "alternates");
-            if (!File.Exists(alternates))
+            if (next.Depth < MaxAlternateDepth)
             {
-                continue;
-            }
-
-            foreach (var line in File.ReadAllLines(alternates))
-            {
-                var alt = line.Trim();
-                if (alt.Length > 0 && !alt.StartsWith('#'))
+                foreach (var alt in AlternateEntries(dir))
                 {
-                    // Relative entries are relative to this objects dir.
-                    pending.Enqueue(Path.GetFullPath(UnquoteC(alt), dir));
+                    pending.Enqueue((alt, next.Depth + 1));
                 }
             }
         }
 
         return stores;
+    }
+
+    /// <summary>The gitdir holding shared state: a linked worktree's <c>commondir</c> names it.</summary>
+    static string CommonDir(string gitDir) =>
+        ReadIfPresent(Path.Combine(gitDir, "commondir")) is { } common
+            ? Path.GetFullPath(common.Trim(), gitDir)
+            : gitDir;
+
+    /// <summary>The stores an objects dir's <c>info/alternates</c> lists, as absolute paths; relative entries are
+    /// relative to the objects dir.</summary>
+    static List<string> AlternateEntries(string objectsDir)
+    {
+        var entries = new List<string>();
+        var text = ReadIfPresent(Path.Combine(objectsDir, "info", "alternates"));
+        foreach (var line in text?.Split('\n') ?? [])
+        {
+            var alt = line.Trim();
+            if (alt.Length > 0 && !alt.StartsWith('#'))
+            {
+                entries.Add(Path.GetFullPath(UnquoteC(alt), objectsDir));
+            }
+        }
+
+        return entries;
+    }
+
+    /// <summary>A file's text, or null when it isn't there. Not <see cref="File.Exists"/>, which also answers false
+    /// when the file can't be checked: an unreadable alternates file must fail the search, not shorten it.</summary>
+    static string? ReadIfPresent(string path)
+    {
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Like <see cref="Directory.Exists"/>, but a directory that can't be checked throws instead of
+    /// answering false.</summary>
+    static bool DirectoryExists(string dir)
+    {
+        try
+        {
+            return (File.GetAttributes(dir) & FileAttributes.Directory) != 0;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Git C-quotes an alternate path that needs escaping: <c>"..."</c> with <c>\"</c>, <c>\\</c>,
@@ -251,5 +293,16 @@ public static class AbbreviatedHash
     static uint ReadBigEndian(ReadOnlySpan<byte> b) =>
         (uint)b[0] << 24 | (uint)b[1] << 16 | (uint)b[2] << 8 | b[3];
 
-    static string[] Files(string dir, string pattern) => Directory.Exists(dir) ? Directory.GetFiles(dir, pattern) : [];
+    /// <summary>A directory's matching files; none when it isn't there, but an error when it can't be listed.</summary>
+    static string[] Files(string dir, string pattern)
+    {
+        try
+        {
+            return Directory.GetFiles(dir, pattern);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return [];
+        }
+    }
 }
