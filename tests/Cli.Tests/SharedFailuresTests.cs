@@ -190,4 +190,19 @@ public class SharedFailuresTests
     {
         await Assert.That(SharedFailureRecheck.OnFor(host, env)).IsEqualTo(on);
     }
+
+    /// <summary>On an abort no fresh worker starts: a kill with a suspect failure is to be withdrawn, and any other is
+    /// kept, so a fresh reading of its failure still running on another lane that passes later hands it back.</summary>
+    [Test]
+    public async Task On_an_abort_a_kill_is_withdrawn_if_suspect_and_otherwise_kept_for_a_later_pass()
+    {
+        var f = new SharedFailures<int>();
+        f.Redecide(Doc, Leaked, 487, "Parser.Number.cs", worker: 1);
+        await Assert.That(f.Redecide(Doc, Leaked, 563, "Parser.OneOf.cs", worker: 2)).IsTrue(); // in flight
+
+        await Assert.That(f.TakeOnAbort(Doc, Leaked, 837, "ParserExtensions.cs", worker: 3)).IsFalse();
+        await Assert.That(f.Overturned(Doc, Leaked)).IsEquivalentTo([487, 837]); // 563's fresh reading passed
+
+        await Assert.That(f.TakeOnAbort(Doc, Leaked, 1032, "PooledList.cs", worker: 4)).IsTrue();
+    }
 }

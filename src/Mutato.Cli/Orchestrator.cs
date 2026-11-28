@@ -4109,7 +4109,8 @@ public static partial class Orchestrator
                         // No fresh worker on the way out. A kill with a failure already in doubt goes with the ones
                         // handed back, which the run withdraws, so it is left unscored rather than Killed.
                         if (firstReading && carriedFrom == 0 && !warmFirstRecheck && !offFlowRecheck && !survivorRecheck
-                            && !cleanReplayed && sharedFailures.IsSuspect(sharedKiller, sharedHash))
+                            && !cleanReplayed
+                            && sharedFailures.TakeOnAbort(sharedKiller, sharedHash, m, sharedFile, worker.TraceId))
                         {
                             SharedSuspects.Add(m);
                         }

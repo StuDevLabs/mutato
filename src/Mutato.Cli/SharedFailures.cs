@@ -94,6 +94,23 @@ internal sealed class SharedFailures<T>
         }
     }
 
+    /// <summary>A first reading's kill while the run is aborting, when no fresh worker is started: true when its
+    /// failure is already suspect, so the kill is to be withdrawn. Otherwise it stands as read and is kept, in one
+    /// step with the check, so a fresh reading still running on another lane that passes later hands it back.</summary>
+    public bool TakeOnAbort(string killer, string hash, T kill, string file, int worker)
+    {
+        lock (gate)
+        {
+            var f = Get(killer, hash);
+            if (f.Suspect)
+            {
+                return true;
+            }
+            f.TakenAsRead.Add((kill, file, worker));
+            return false;
+        }
+    }
+
     /// <summary>Whether a fresh worker has passed a kill with this failure.</summary>
     public bool IsSuspect(string killer, string hash)
     {
