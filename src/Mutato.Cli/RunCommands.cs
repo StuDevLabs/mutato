@@ -27,6 +27,11 @@ internal sealed record RunStatusView
     {
         get; init;
     }
+    /// <summary>For a recheck: each mutant it was for, as the earlier run saw it and as this one does.</summary>
+    public IReadOnlyList<RecheckItem>? Recheck
+    {
+        get; init;
+    }
 
     public static RunStatusView Of(string runDir, RunStatus status)
     {
@@ -38,6 +43,7 @@ internal sealed record RunStatusView
             RunDir = runDir,
             Log = RunStore.LogPath(runDir),
             LogTail = live.Phase == RunPhase.Failed ? RunStore.LogTail(runDir) : null,
+            Recheck = MutantQueries.RecheckItems(runDir, live),
         };
     }
 }
@@ -291,6 +297,97 @@ internal static class RunCommands
         return cmd;
     }
 
+    public static Command BuildMutantCommand()
+    {
+        var handle = new Argument<string>("handle") { Description = "the mutant's handle, as survivors lists it" };
+        var run = new Option<string?>("--run") { Description = "the run to read (default: the newest that has it)" };
+        var json = new Option<bool>("--json") { Description = "print the mutant as JSON" };
+        var cmd = new Command("mutant",
+            "Show one mutant of a detached run in full: the change as a diff with context, the verdict and why, any "
+          + "trust note, and the covering tests with their unmutated durations.")
+        { handle, run, json };
+        cmd.SetAction(pr =>
+        {
+            var (detail, error) = MutantQueries.Mutant(Directory.GetCurrentDirectory(), pr.GetValue(handle)!,
+                pr.GetValue(run));
+            if (detail is null)
+            {
+                Console.Error.WriteLine($"mutato: {error}");
+                return ExitCodes.NoResult;
+            }
+            if (pr.GetValue(json))
+            {
+                Console.WriteLine(JsonSerializer.Serialize(detail, MutantQueriesJsonContext.Default.MutantDetail));
+            }
+            else
+            {
+                foreach (var line in MutantQueries.Describe(detail))
+                {
+                    Console.WriteLine(line);
+                }
+            }
+            return ExitCodes.Completed;
+        });
+        return cmd;
+    }
+
+    public static Command BuildRecheckCommand()
+    {
+        var handles = new Argument<string[]>("handles")
+        {
+            Arity = ArgumentArity.OneOrMore,
+            Description = "the handles of the mutants to look at again, as survivors lists them",
+        };
+        var run = new Option<string?>("--run")
+        {
+            Description = "the run they come from (default: the newest that has each)"
+        };
+        var wait = new Option<int?>("--wait")
+        {
+            Description = "wait up to this many seconds for the recheck, then report"
+        };
+        var json = new Option<bool>("--json") { Description = "print the run state as JSON" };
+        // A recheck always runs detached: accepted so `--detach` reads as the rest of the detached commands do.
+        var detach = new Option<bool>("--detach") { Hidden = true };
+        var cmd = new Command("recheck",
+            "After adding tests, look at the given mutants again: a detached run over the files they are in, with the "
+          + "flags and scope of the run they came from. The run history reuses what nothing changed for, so it is quick. Its "
+          + "status says, for each handle, its verdict before and now.")
+        { handles, run, wait, json, detach };
+        cmd.SetAction(async (pr, ct) =>
+        {
+            var repoDir = Directory.GetCurrentDirectory();
+            var (started, error) = MutantQueries.Recheck(repoDir, pr.GetValue(handles) ?? [], pr.GetValue(run));
+            if (started is null)
+            {
+                Console.Error.WriteLine($"mutato: {error}");
+                return ExitCodes.NoResult;
+            }
+
+            Console.Error.WriteLine(
+                $"mutato: started recheck {started.RunId} of {started.Mutants.Count} mutant(s) in {started.Files}");
+            var seconds = pr.GetValue(wait) ?? 0;
+            if (seconds <= 0 && pr.GetValue(json))
+            {
+                var runDir = RunStore.RunDir(repoDir, started.RunId);
+                Print(RunStatusView.Of(runDir, RunStore.Read(runDir)!), json: true);
+                return ExitCodes.Completed;
+            }
+            if (seconds <= 0)
+            {
+                Console.WriteLine(started.RunId);
+                Console.Error.WriteLine($"  follow : mutato status {started.RunId} --wait 60");
+                return ExitCodes.Completed;
+            }
+
+            var dir = RunStore.RunDir(repoDir, started.RunId);
+            var status = await DetachedRun.WaitAsync(dir, RunStore.Read(dir)!, TimeSpan.FromSeconds(seconds), ct);
+            Print(RunStatusView.Of(dir, status), pr.GetValue(json));
+            return ExitCodes.Completed;
+        });
+        return cmd;
+    }
+
     public static Command BuildSuperviseCommand()
     {
         var dir = new Argument<string>("run-dir");
@@ -356,6 +453,15 @@ internal static class RunCommands
             yield return $"  report   : {Relative(cwd, report)}";
         }
         yield return $"  log      : {Relative(cwd, view.Log)}";
+        if (view.Recheck is { Count: > 0 } recheck)
+        {
+            yield return $"  recheck  : {recheck.Count} mutant(s) from run {r.Recheck!.OfRun}";
+            foreach (var item in recheck)
+            {
+                var where = item.NowWhere is { } at && at != item.Where ? $"{item.Where} (now {at})" : item.Where;
+                yield return $"    {item.Handle}  {where}  {item.Was} → {item.Now}: {item.Note}";
+            }
+        }
         if (view.LogTail is { Count: > 0 } tail)
         {
             yield return "  end of the log:";

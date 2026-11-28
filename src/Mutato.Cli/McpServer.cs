@@ -459,8 +459,9 @@ internal sealed class McpServer
            first.
         4. list_survivors lists the run's survivors a page at a time, each with a handle, its place, the change and the
            tests that cover it.
-        5. Write the tests yourself (this server only reads and runs; it never edits code), then start a run scoped to
-           the files you aimed at to check that the survivors are now killed.
+        5. get_mutant shows one mutant in full: the diff with context, why it was judged so, and the covering tests.
+        6. Write the tests yourself (this server only reads and runs; it never edits code), then recheck the handles
+           you aimed at rather than starting a fresh run: run_status on the recheck gives each one's verdict now.
 
         A survivor is a signal, not a hard rule. Some mutants change the code without changing what it does
         (equivalent mutants), and no test can kill them: leave those alone. A test that exists only to pin an
@@ -671,7 +672,46 @@ internal sealed class McpTools(string defaultDir)
         Annotations = new ToolAnnotations { ReadOnlyHint = false, DestructiveHint = false, OpenWorldHint = false },
     };
 
-    public static readonly McpTool[] All = [DescribeSetup, StartRun, RunStatus, ListSurvivors, CancelRun];
+    public static readonly McpTool GetMutant = new()
+    {
+        Name = "get_mutant",
+        Description = "One mutant in full: the change as a diff with a few lines of context, the verdict and why, any "
+            + "trust note, and the covering tests with their unmutated durations. Read-only.",
+        InputSchema = new InputSchema
+        {
+            Properties = new()
+            {
+                ["path"] = PathArg,
+                ["handle"] = Str("the mutant's handle, from list_survivors"),
+                ["runId"] = Str("the run to read (default: the newest that has the mutant)"),
+            },
+            Required = ["handle"],
+        },
+        Annotations = new ToolAnnotations { ReadOnlyHint = true, OpenWorldHint = false },
+    };
+
+    public static readonly McpTool Recheck = new()
+    {
+        Name = "recheck",
+        Description = "After writing tests, look at the mutants you aimed at again: a background run over the files they "
+            + "are in, with the flags and scope of the run they came from (quick: what nothing changed for is reused). Returns its "
+            + "run id at once; once it ends, run_status gives each handle's verdict before and now. One run at a time "
+            + "per clone. Never edits code.",
+        InputSchema = new InputSchema
+        {
+            Properties = new()
+            {
+                ["path"] = PathArg,
+                ["handles"] = StrArray("the handles of the mutants to look at again, from list_survivors"),
+                ["runId"] = Str("the run they come from (default: the newest that has each)"),
+            },
+            Required = ["handles"],
+        },
+        Annotations = new ToolAnnotations { ReadOnlyHint = false, DestructiveHint = false, OpenWorldHint = false },
+    };
+
+    public static readonly McpTool[] All =
+        [DescribeSetup, StartRun, RunStatus, ListSurvivors, GetMutant, Recheck, CancelRun];
 
     private static readonly McpJsonContext Compact = new(new JsonSerializerOptions(McpJsonContext.Default.Options)
     {
@@ -691,6 +731,18 @@ internal sealed class McpTools(string defaultDir)
             "run_status" => await StatusAsync(repoDir, args, ct),
             "list_survivors" => Survivors(repoDir, args),
             "cancel_run" => await CancelAsync(repoDir, args, ct),
+            "get_mutant" => MutantQueries.Mutant(repoDir,
+                    args.String("handle") ?? throw new ToolArgumentException("'handle' is required"), args.String(
+                        "runId")) switch
+            {
+                ({ } detail, _) => Json(detail, Compact.MutantDetail),
+                (_, var error) => ToolResult.Error(error!),
+            },
+            "recheck" => MutantQueries.Recheck(repoDir, args.Strings("handles") ?? [], args.String("runId")) switch
+            {
+                ({ } started, _) => Json(started, Compact.RecheckStart),
+                (_, var error) => ToolResult.Error(error!),
+            },
             _ => throw new InvalidOperationException(name),
         };
     }
@@ -1149,5 +1201,7 @@ internal sealed record CancelRunResult
 [JsonSerializable(typeof(RunStatusView))]
 [JsonSerializable(typeof(SurvivorsPage))]
 [JsonSerializable(typeof(SetupDescription))]
+[JsonSerializable(typeof(MutantDetail))]
+[JsonSerializable(typeof(RecheckStart))]
 [JsonSerializable(typeof(string))]
 internal sealed partial class McpJsonContext : JsonSerializerContext;

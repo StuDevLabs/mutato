@@ -224,6 +224,9 @@ public class SurvivorsQueryTests
         await Assert.That(add.Replacement).IsEqualTo("a - b");
         await Assert.That(add.Status).IsEqualTo("survived");
         await Assert.That(add.TrustNote).IsNull();
+        // The lines it covers, as a hash a recheck checks them against.
+        await Assert.That(add.Lines).IsEqualTo(RunResults.LinesHash(
+            File.ReadAllLines(Path.Combine(dir, "src", "Calc.cs"))[add.Line - 1]));
         await Assert.That(add.Tests.Select(i => results.Tests[i].Name)).Contains("Tests.CalcTests.Shared");
         await Assert.That(results.Tests.Single(t => t.Name == "Tests.CalcTests.Shared").BaselineMs).IsEqualTo(12.3);
         await Assert.That(results.Trust).Contains("a trust note");

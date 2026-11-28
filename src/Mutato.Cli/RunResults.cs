@@ -67,6 +67,12 @@ internal sealed record ResultMutant
     {
         get; init;
     }
+    /// <summary>A hash of the whole lines its span covers, as its handle's key read them (<see cref="RunResults.LinesHash"/>):
+    /// what a recheck checks the lines against before it trusts them. Null when the file couldn't be read.</summary>
+    public string? Lines
+    {
+        get; init;
+    }
     /// <summary>The containing member, <c>Type.Member</c>.</summary>
     public required string Member
     {
@@ -248,6 +254,10 @@ internal sealed record RunResults
                 Operator = m.Operator,
                 Description = m.Symbol,
                 Original = Cap(BuildTimeSpan(sources, s, runStarted)),
+                Lines = sources.Of(s.File) is { } text && s.StartLine >= 1 && s.EndLine <= text.Length
+                    && s.EndLine >= s.StartLine
+                    ? LinesHash(string.Join('\n', text[(s.StartLine - 1)..s.EndLine]))
+                    : null,
                 Replacement = m.Replacement is { } r ? Cap(r) : null,
                 Member = $"{m.DeclaringType}.{m.MethodName}",
                 Status = Status(verdict.Status),
@@ -302,6 +312,11 @@ internal sealed record RunResults
                         : firstTouchLeftWarm
                             ? RunOutcome.FirstTouchLeftWarmReason
                             : null;
+
+    /// <summary>A short hash of source lines, for telling later whether they are the same.</summary>
+    internal static string LinesHash(string lines) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(lines)),
+            0, 8);
 
     private static string Cap(string s) => s.Length <= MaxText ? s : s[..MaxText] + "…";
 
