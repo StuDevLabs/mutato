@@ -242,6 +242,119 @@ public class InitSelectionTests : IDisposable
         await Assert.That(string.Join(", ", picked.Suites)).IsEqualTo($"{fooTests}, {integration}");
     }
 
+    // --- A run with nothing pinned (#647) ----------------------------------------------------------------
+
+    /// <summary>A run with no --project, --tests-project or config, where discovery pairs nothing on its own (two
+    /// libraries, each with its suite, as Ulid has): it takes what <c>mutato init --yes</c> would set up and says how to
+    /// pin it, rather than stopping at a list of paths.</summary>
+    [Test]
+    public async Task A_run_with_nothing_pinned_takes_inits_defaults_where_discovery_pairs_nothing()
+    {
+        var (foo, bar, fooTests, barTests) = TwoLibrariesRepo();
+        await Assert.That(ProjectDiscovery.Analyze(_root).Auto).IsNull();
+        var err = new StringWriter();
+
+        var picked = ProjectPicker.ForRun(_root, err);
+
+        await Assert.That(err.ToString()).IsEmpty();
+        await Assert.That(string.Join(", ", picked!.Targets)).IsEqualTo($"{bar}, {foo}");
+        await Assert.That(string.Join(", ", picked.Suites)).IsEqualTo($"{barTests}, {fooTests}");
+        var pin = ProjectPicker.PinNote(_root, picked)!;
+        await Assert.That(pin).Contains("`mutato init --yes`");
+        await Assert.That(pin).EndsWith(
+            $"mutato init --project {Native("src/Bar/Bar.csproj")} --project {Native("src/Foo/Foo.csproj")} "
+            + $"--tests-project {Native("test/Bar.Tests/Bar.Tests.csproj")} --tests-project {Native("test/Foo.Tests/Foo.Tests.csproj")}");
+    }
+
+    private (string Foo, string Bar, string FooTests, string BarTests) TwoLibrariesRepo()
+    {
+        var foo = Project("src/Foo", "Foo");
+        var bar = Project("src/Bar", "Bar");
+        return (foo, bar, Project("test/Foo.Tests", "Foo.Tests", foo), Project("test/Bar.Tests", "Bar.Tests", bar));
+    }
+
+    /// <summary>Where init's lists settle nothing either, the pair shortlist's top pair is the one <c>--yes</c> takes,
+    /// and the note says why it ranked first.</summary>
+    [Test]
+    public async Task A_run_with_nothing_pinned_takes_the_top_pair_and_says_why()
+    {
+        var foo = Project("src/Foo", "Foo");
+        Project("src/Foo.Benchmarks", "Foo.Benchmarks", foo);
+        var fooTests = Project("test/Foo.Tests", "Foo.Tests", foo, Project("src/Helpers", "Helpers"));
+        await Assert.That(ProjectDiscovery.Analyze(_root).Auto).IsNull();
+
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(picked!.Targets).IsEquivalentTo([foo]);
+        await Assert.That(picked.Suites).IsEquivalentTo([fooTests]);
+        await Assert.That(ProjectPicker.PinNote(_root, picked)).IsNotNull();
+    }
+
+    [Test]
+    public async Task A_run_where_discovery_pairs_one_needs_no_note()
+    {
+        var foo = Project("src/Foo", "Foo");
+        var fooTests = Project("test/Foo.Tests", "Foo.Tests", foo);
+
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(picked!.Targets).IsEquivalentTo([foo]);
+        await Assert.That(picked.Suites).IsEquivalentTo([fooTests]);
+        await Assert.That(ProjectPicker.PinNote(_root, picked)).IsNull();
+    }
+
+    [Test]
+    public async Task A_run_with_no_test_project_still_says_so()
+    {
+        Project("src/Foo", "Foo");
+        var err = new StringWriter();
+
+        await Assert.That(ProjectPicker.ForRun(_root, err)).IsNull();
+        await Assert.That(err.ToString()).Contains("no test project found");
+    }
+
+    /// <summary>A Stryker config beside the repo shapes the run's pick as it shapes init's.</summary>
+    [Test]
+    public async Task A_run_with_nothing_pinned_follows_a_stryker_config_as_init_does()
+    {
+        var (foo, _, fooTests, _) = TwoLibrariesRepo();
+        File.WriteAllText(Path.Combine(_root, "stryker-config.json"),
+            """{ "stryker-config": { "project": "Foo.csproj", "test-projects": [ "test/Foo.Tests/Foo.Tests.csproj" ] } }""");
+
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(picked!.Targets).IsEquivalentTo([foo]);
+        await Assert.That(picked.Suites).IsEquivalentTo([fooTests]);
+        await Assert.That(ProjectPicker.PinNote(_root, picked)).Contains("stryker-config.json");
+    }
+
+    /// <summary>A Stryker config that shapes init's defaults without settling them (one target, two of three suites)
+    /// still gets the credit; one that changes nothing doesn't.</summary>
+    [Test]
+    public async Task The_note_credits_a_stryker_config_only_where_it_changed_the_pick()
+    {
+        var foo = Project("src/Foo", "Foo");
+        var bar = Project("src/Bar", "Bar");
+        var fooTests = Project("test/Foo.Tests", "Foo.Tests", foo);
+        var slowTests = Project("test/Foo.Slow.Tests", "Foo.Slow.Tests", foo);
+        Project("test/Foo.Bar.Tests", "Foo.Bar.Tests", foo, bar);
+        Project("test/Bar.Tests", "Bar.Tests", bar);
+        var config = Path.Combine(_root, "stryker-config.json");
+        File.WriteAllText(config, """
+            { "stryker-config": { "project": "Foo.csproj",
+              "test-projects": [ "test/Foo.Tests/Foo.Tests.csproj", "test/Foo.Slow.Tests/Foo.Slow.Tests.csproj" ] } }
+            """);
+
+        var shaped = ProjectPicker.ForRun(_root, new StringWriter())!;
+        await Assert.That(shaped.Targets).IsEquivalentTo([foo]);
+        await Assert.That(string.Join(", ", shaped.Suites)).IsEqualTo($"{fooTests}, {slowTests}");
+        await Assert.That(ProjectPicker.PinNote(_root, shaped)).Contains("stryker-config.json's project/test-projects");
+
+        File.WriteAllText(config, """{ "stryker-config": { "project": "Nowhere.csproj" } }""");
+        var unshaped = ProjectPicker.ForRun(_root, new StringWriter())!;
+        await Assert.That(ProjectPicker.PinNote(_root, unshaped)).DoesNotContain("stryker");
+    }
+
     [Test]
     public async Task One_target_and_one_suite_never_ask()
     {

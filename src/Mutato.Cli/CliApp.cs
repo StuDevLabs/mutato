@@ -62,7 +62,7 @@ public static class CliApp
         { Description = "per-mutant budget ceiling in seconds (default 10)" };
         var recheck = new Option<bool>("--recheck")
         {
-            Description = "run the unmutated suite a SECOND time at baseline and diff it (#170): reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. Costs one extra serial suite run, plus a cold run per rerouted mutant"
+            Description = "run the unmutated suite a SECOND time at baseline and diff it: reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. Costs one extra serial suite run, plus a cold run per rerouted mutant"
         };
         var noRecheck = new Option<bool>("--no-recheck")
         {
@@ -70,7 +70,7 @@ public static class CliApp
         };
         var audit = new Option<int?>("--audit")
         {
-            Description = "isolation audit (#170): re-decide this PERCENT of the warm mutants in a second pass with different lane composition, and report any whose verdict changed — proof that the code under test (or a dependency) leaks state between mutants. Costs roughly that share of the warm phase again. Try --audit 25. Default: off"
+            Description = "isolation audit: re-decide this PERCENT of the warm mutants in a second pass with different lane composition, and report any whose verdict changed — proof that the code under test (or a dependency) leaks state between mutants. Costs roughly that share of the warm phase again. Try --audit 25. Default: off"
         };
         var numericLiterals = new Option<bool>("--numeric-literals")
         { Description = "also mutate numeric literals (noisy; off by default)" };
@@ -104,35 +104,35 @@ public static class CliApp
         };
         var guardRemoval = new Option<bool>("--" + GatedOperators.GuardRemoval)
         {
-            Description = "C#: also DELETE guard clauses — an else-less `if` whose whole body is a throw or return (if (x is null) throw …;). Not the same mutant as flipping the condition, which ships already: a flipped guard fires on VALID input so any happy-path test kills it, while a REMOVED guard is killable only by a test that asserts the rejection. Off by default on the noise floor (#357): survivors run at roughly twice the shipped set's rate, and fast-path guards — where both paths agree by design — are equivalents no carve-out can spot"
+            Description = "C#: also DELETE guard clauses — an else-less `if` whose whole body is a throw or return (if (x is null) throw …;). Not the same mutant as flipping the condition, which ships already: a flipped guard fires on VALID input so any happy-path test kills it, while a REMOVED guard is killable only by a test that asserts the rejection. Off by default on the noise floor: survivors run at roughly twice the shipped set's rate, and fast-path guards — where both paths agree by design — are equivalents no carve-out can spot"
         };
         var assignmentRemoval = new Option<bool>("--" + GatedOperators.AssignmentRemoval)
         {
-            Description = "C#: also DELETE simple assignment statements (_x = x; this.Prop = value; items[i] = v;) — the largest shape no shipped operator reaches (#354: 12.4 sites/kLOC, present in every corpus target). Locals are removed only where they are already definitely assigned, so no mutant can read an unassigned variable. Off by default on the noise floor (#361), a close call: survivors run at the shipped set's own rate, but on an assertion library most of them are one idiom — a value re-normalised only to appear in a failure message — that no carve-out can spot, and an options object whose defaults the tests never read survives every one of them"
+            Description = "C#: also DELETE simple assignment statements (_x = x; this.Prop = value; items[i] = v;) — the largest shape no shipped operator reaches (12.4 sites/kLOC, present in every corpus target). Locals are removed only where they are already definitely assigned, so no mutant can read an unassigned variable. Off by default on the noise floor, a close call: survivors run at the shipped set's own rate, but on an assertion library most of them are one idiom — a value re-normalised only to appear in a failure message — that no carve-out can spot, and an options object whose defaults the tests never read survives every one of them"
         };
         var callRemoval = new Option<bool>("--" + GatedOperators.CallRemoval)
         {
-            Description = "C#: also DELETE call statements whose result is discarded (list.Remove(x); sb.Append(y); dict.TryAdd(k, v);) — BlockRemoval's statement-position rule extended past void calls. Diagnostic calls in the carve-out registry, awaited calls and calls that declare a variable are left alone. Off by default on the noise floor (#418): survivors run at half the shipped set's rate, but most of them repeat state another statement already sets — a builder cleared on both rent and return, a reader advanced to the token it is on, a stack popped before it is dropped — which no carve-out can spot. Fluent calls whose result is unused (sb.Append(x);) are almost all killed"
+            Description = "C#: also DELETE call statements whose result is discarded (list.Remove(x); sb.Append(y); dict.TryAdd(k, v);) — BlockRemoval's statement-position rule extended past void calls. Diagnostic calls in the carve-out registry, awaited calls and calls that declare a variable are left alone. Off by default on the noise floor: survivors run at half the shipped set's rate, but most of them repeat state another statement already sets — a builder cleared on both rent and return, a reader advanced to the token it is on, a stack popped before it is dropped — which no carve-out can spot. Fluent calls whose result is unused (sb.Append(x);) are almost all killed"
         };
         var linqUnwrap = new Option<bool>("--" + GatedOperators.LinqUnwrap)
         {
-            Description = "C#: also unwrap Enumerable.Where / Distinct / Reverse to their receiver (xs.Where(p) -> xs) where the receiver already has the call's type. Off by default on the noise floor (#415): measured on four full suites, survivors run at three times the shipped set's rate (6 of 11 covered against 17%), and five of the six are filters whose removal no test can see — a Where(s => s.Length != 0) before an Append, a Where(t => t != null) after a lookup that never misses"
+            Description = "C#: also unwrap Enumerable.Where / Distinct / Reverse to their receiver (xs.Where(p) -> xs) where the receiver already has the call's type. Off by default on the noise floor: measured on four full suites, survivors run at three times the shipped set's rate (6 of 11 covered against 17%), and five of the six are filters whose removal no test can see — a Where(s => s.Length != 0) before an Append, a Where(t => t != null) after a lookup that never misses"
         };
         var mathMethods = new Option<bool>("--" + GatedOperators.MathMethods)
         {
-            Description = "C#: also swap System.Math and System.MathF methods for their opposite (Min/Max, Floor/Ceiling, Round/Truncate), only where the resolved overload has a twin, so Round(x, digits) and Round(x, MidpointRounding) are left alone and every mutant compiles. Off by default on the noise floor (#419): survivors run well above the shipped set's rate, a third of covered mutants against a fifth, though nearly all of them are genuine gaps (a length bound or batch cap no test drives past)"
+            Description = "C#: also swap System.Math and System.MathF methods for their opposite (Min/Max, Floor/Ceiling, Round/Truncate), only where the resolved overload has a twin, so Round(x, digits) and Round(x, MidpointRounding) are left alone and every mutant compiles. Off by default on the noise floor: survivors run well above the shipped set's rate, a third of covered mutants against a fifth, though nearly all of them are genuine gaps (a length bound or batch cap no test drives past)"
         };
         var dateTimeUnits = new Option<bool>("--" + GatedOperators.DateTimeUnits)
         {
-            Description = "C#: also swap the unit of DateTime/DateTimeOffset adders (AddDays/AddHours, AddMinutes/AddSeconds, AddMilliseconds->AddSeconds, AddYears/AddMonths) and TimeSpan factories (FromDays/FromHours, FromMinutes/FromSeconds, FromMilliseconds->FromSeconds). Float-taking and int-taking units never cross, and a zero amount is left alone. Off by default on the noise floor (#420): most covered mutants survive, and most of those survivors are default or constant timeouts (a visibility timeout, a retention period, a timer interval) that no test reads"
+            Description = "C#: also swap the unit of DateTime/DateTimeOffset adders (AddDays/AddHours, AddMinutes/AddSeconds, AddMilliseconds->AddSeconds, AddYears/AddMonths) and TimeSpan factories (FromDays/FromHours, FromMinutes/FromSeconds, FromMilliseconds->FromSeconds). Float-taking and int-taking units never cross, and a zero amount is left alone. Off by default on the noise floor: most covered mutants survive, and most of those survivors are default or constant timeouts (a visibility timeout, a retention period, a timer interval) that no test reads"
         };
         var numericUnary = new Option<bool>("--" + GatedOperators.NumericUnary)
         {
-            Description = "C#: also flip the sign of a numeric operand (-x <-> +x) and drop a bitwise complement (~x -> x), reported as Unary beside !x -> x. Unsigned operands and constants that only convert because they are constant are left alone. Off by default on the noise floor (#417): survivors run at the shipped set's own rate, but on five corpus targets every sign flip it offered was a -1 literal, so it acts as the opt-in numeric-literal operator, and its survivors are -1 sentinels overwritten or guarded before they are read"
+            Description = "C#: also flip the sign of a numeric operand (-x <-> +x) and drop a bitwise complement (~x -> x), reported as Unary beside !x -> x. Unsigned operands and constants that only convert because they are constant are left alone. Off by default on the noise floor: survivors run at the shipped set's own rate, but on five corpus targets every sign flip it offered was a -1 literal, so it acts as the opt-in numeric-literal operator, and its survivors are -1 sentinels overwritten or guarded before they are read"
         };
         var forIncrements = new Option<bool>("--" + GatedOperators.ForIncrements)
         {
-            Description = "C#: also swap ++ and -- in a for loop's incrementor (for (...; ...; i++) -> i--). Off by default on the value floor (#527): on six corpus targets none of 88 covered survived and four in five died of an index fault or the loop budget rather than a failed assertion, so a kill says the loop ran, which coverage already says. ++ and -- everywhere else (a statement, buf[pos++], if (--refs == 0)) are mutated by default"
+            Description = "C#: also swap ++ and -- in a for loop's incrementor (for (...; ...; i++) -> i--). Off by default on the value floor: on six corpus targets none of 88 covered survived and four in five died of an index fault or the loop budget rather than a failed assertion, so a kill says the loop ran, which coverage already says. ++ and -- everywhere else (a statement, buf[pos++], if (--refs == 0)) are mutated by default"
         };
         var includeGenerated = new Option<bool>("--include-generated")
         {

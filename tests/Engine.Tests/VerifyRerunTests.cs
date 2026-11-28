@@ -22,10 +22,12 @@ public class VerifyRerunTests
         var fx = Harness.Fixture("VerifyRerun");
         var report = Path.Combine(Harness.ScratchDir(key), "report.json");
         // The clean replay (#568) is off in every arm: a replay of a Verify test is itself a rerun, fails without the
-        // quirk, and moves the mutant to a fresh worker, so it would hide a false kill the quirk exists to prevent.
+        // quirk, and moves the mutant to a fresh worker, so it would hide a false kill the quirk exists to prevent. The
+        // shared-failure check (#647) is off for the same reason: the prefix failure repeats word for word.
         var withEnv = new Dictionary<string, string>(env ?? new Dictionary<string, string>())
         {
             ["MUTATO_CLEAN_REPLAY"] = "0",
+            ["MUTATO_SHARED_FAILURES"] = "0",
         };
         var r = Harness.Mutate("VerifyRerun", withEnv,
             "--project", Path.Combine(fx, "VerifyRerun", "VerifyRerun.csproj"),

@@ -78,7 +78,7 @@ internal static class HostGate
                     Console.Error.WriteLine(
                         $"--host xunit: the in-process xUnit v3 hosts cover xunit.v3 {hostCore.Major}.x and {TestHostRegistry.XunitDriverMajor}.x and this suite "
                       + $"deploys xunit.v3 {deployed.ToString(3)} — across a major a host loads a second xunit.v3.core beside its own and "
-                      + "discovers none of the suite's tests (#363).");
+                      + "discovers none of the suite's tests.");
                     Console.Error.WriteLine(
                         "  Fix: drop --host (auto-selection routes this suite to the MTP host), or --host mtp explicitly; "
                       + "the suite needs xunit.v3.core.mtp-v2 (xunit.v3.mtp-v2.dll beside the tests) for that.");
@@ -88,7 +88,7 @@ internal static class HostGate
                 {
                     SetupLog.Host(
                         $"  host: {effHost} — xunit.v3 {deployed.ToString(3)} beside the tests, and the in-process xUnit hosts cover "
-                      + $"{hostCore.Major}.x and {TestHostRegistry.XunitDriverMajor}.x (#363: across a major they discover nothing), so this suite runs on the {effHost} host");
+                      + $"{hostCore.Major}.x and {TestHostRegistry.XunitDriverMajor}.x (across a major they discover nothing), so this suite runs on the {effHost} host");
                 }
             }
             else if (host is null && effHost == "xunit" && TestHostRegistry.UsesXunitDriver(deployed))
@@ -107,7 +107,7 @@ internal static class HostGate
             && TestHostRegistry.ShadowedInternals(testDir) is { } split)
         {
             var clash = $"{split.Consumer} reaches into the internals of {split.Shadowed} {split.Wants}, and the in-process "
-                + $"xUnit host binds mutato's own {split.Shadowed} {split.Gets} in its place (#565)";
+                + $"xUnit host binds mutato's own {split.Shadowed} {split.Gets} in its place";
             if (effHost == "mtp" && host is null)
             {
                 SetupLog.Host(

@@ -421,6 +421,28 @@ public sealed class Worker
         }
     }
 
+    /// <summary>Resets the most memory this worker has held to what it holds now, so the next <see cref="Usage"/>'s peak
+    /// is what it reached since (#643): on Linux, through <c>/proc/&lt;pid&gt;/clear_refs</c>, which resets the
+    /// high-water mark the peak is read from. False where it can't, and the peak stays the worker's over its life.
+    /// </summary>
+    internal bool ResetPeak()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return false;
+        }
+
+        try
+        {
+            File.WriteAllText($"/proc/{process.Id}/clear_refs", "5");
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>The exit code, if the process exits within <paramref name="waitMs"/>; null while it still runs. The wait
     /// covers a worker whose closed pipe was read before its exit was. <see cref="int.MinValue"/> when it exited but
     /// its code can't be read.</summary>

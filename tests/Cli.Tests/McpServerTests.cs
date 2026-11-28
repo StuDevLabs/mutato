@@ -185,6 +185,56 @@ public class McpServerTests
     }
 
     [Test]
+    public async Task A_line_that_is_json_but_not_a_request_is_an_invalid_request()
+    {
+        var (r, raw) = await Exchange(
+            """{"jsonrpc":"1.0","id":1,"method":"ping"}""",
+            """{"jsonrpc":"2.0","id":2,"method":7}""",
+            """{"id":3,"method":"ping"}""",
+            """{"jsonrpc":"2.0","id":{"x":1},"method":"ping"}""");
+
+        await Assert.That(raw.Count).IsEqualTo(4);
+        foreach (var id in new[] { "1", "2", "3", "null" })
+        {
+            await Assert.That(r[id].GetProperty("error").GetProperty("code").GetInt32()).IsEqualTo(-32600);
+        }
+    }
+
+    [Test]
+    public async Task A_cancellation_finds_its_request_by_the_ids_value_not_its_spelling()
+    {
+        static string Of(string json) => McpServer.Key(JsonDocument.Parse(json).RootElement);
+
+        await Assert.That(Of("\"\\u00721\"")).IsEqualTo(Of("\"r1\""));
+        await Assert.That(Of("\"1\"")).IsNotEqualTo(Of("1"));
+    }
+
+    [Test]
+    public async Task The_end_of_input_ends_a_wait_still_going_and_answers_nothing_for_it()
+    {
+        using var self = Process.GetCurrentProcess();
+        var runDir = RunStore.Create(dir, "20261101-000000-0000");
+        RunStore.Write(runDir, new RunStatus
+        {
+            Id = "20261101-000000-0000",
+            Phase = RunPhase.Scoring,
+            Directory = dir,
+            Scope = "all types",
+            Args = ["run"],
+            StartedAt = DateTimeOffset.Now,
+            Pid = Environment.ProcessId,
+            PidStartedAt = new DateTimeOffset(self.StartTime),
+        });
+        var clock = Stopwatch.StartNew();
+
+        // The input ends straight after the call: the server exits promptly rather than wait the 30 s out.
+        var (_, raw) = await Exchange(Call(1, "run_status", """{"waitSeconds":30}"""));
+
+        await Assert.That(clock.Elapsed).IsLessThan(TimeSpan.FromSeconds(15));
+        await Assert.That(raw).IsEmpty();
+    }
+
+    [Test]
     public async Task Describe_setup_reads_the_repo_without_building()
     {
         Directory.CreateDirectory(Path.Combine(dir, ".mutato"));

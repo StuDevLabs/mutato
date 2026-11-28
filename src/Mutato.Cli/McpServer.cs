@@ -68,13 +68,16 @@ internal sealed class McpServer
     public async Task RunAsync(CancellationToken ct = default)
     {
         using var reader = new StreamReader(input, new UTF8Encoding(false));
+        // The connection's own lifetime: every request's token is linked to it, so the end of the input ends every
+        // wait at once, a request still queued included. It ends waits only: detached runs go on, they are not ours.
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var running = new List<Task>();
-        while (!ct.IsCancellationRequested)
+        while (true)
         {
             string? line;
             try
             {
-                line = await reader.ReadLineAsync(ct);
+                line = await reader.ReadLineAsync(lifetime.Token);
             }
             catch (OperationCanceledException)
             {
@@ -90,56 +93,113 @@ internal sealed class McpServer
             }
 
             running.RemoveAll(t => t.IsCompleted);
-            running.Add(Task.Run(() => HandleLineAsync(line), CancellationToken.None));
+            var parsed = Parse(line);
+            if (parsed.Request is not { } request)
+            {
+                running.Add(SendErrorAsync(parsed.Id, parsed.Code, parsed.Message, parsed.Data));
+                continue;
+            }
+            // Read in input order, here: a cancellation always finds the request sent before it.
+            if (request.Method == "notifications/cancelled")
+            {
+                Cancel(request);
+                continue;
+            }
+
+            // Registered before the next line is read, for the same reason.
+            // Two sources: the client's own cancellation, which also drops the response, and the work's, which the end
+            // of the input ends too, as it ends any wait, while a response already due is still written.
+            var key = request.Id is { } id ? Key(id) : null;
+            var client = new CancellationTokenSource();
+            var work = CancellationTokenSource.CreateLinkedTokenSource(client.Token, lifetime.Token);
+            if (key is not null)
+            {
+                inFlight[key] = client;
+            }
+            running.Add(Task.Run(() => HandleRequestAsync(request, key, client, work), CancellationToken.None));
         }
 
-        // The client has gone: what it asked for is no longer wanted. Detached runs go on; they are not ours.
-        foreach (var cts in inFlight.Values)
-        {
-            await cts.CancelAsync();
-        }
+        // The client has gone: what it asked for is no longer wanted.
+        await lifetime.CancelAsync();
         await Task.WhenAll(running);
     }
 
-    private async Task HandleLineAsync(string line)
+    /// <summary>A line as a JSON-RPC request, or the error it gets: -32700 for JSON that doesn't parse, -32600 for
+    /// JSON that isn't a request (no <c>"jsonrpc": "2.0"</c>, no method, an id that is neither string nor
+    /// number).</summary>
+    private static (JsonRpcRequest? Request, JsonElement? Id, int Code, string Message, JsonElement? Data) Parse(
+        string line)
     {
-        JsonRpcRequest? request;
+        JsonDocument doc;
         try
         {
-            using var doc = JsonDocument.Parse(line);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                await SendErrorAsync(null, InvalidRequest, "Invalid Request: expected one JSON-RPC object per line");
-                return;
-            }
-            request = doc.RootElement.Deserialize(McpJsonContext.Default.JsonRpcRequest);
+            doc = JsonDocument.Parse(line);
         }
         catch (JsonException e)
         {
-            await SendErrorAsync(null, ParseError, "Parse error", Data(e.Message));
-            return;
+            return (null, null, ParseError, "Parse error", Data(e.Message));
         }
 
-        if (request is null || string.IsNullOrEmpty(request.Method))
+        using (doc)
         {
-            await SendErrorAsync(request?.Id, InvalidRequest, "Invalid Request: no method");
-            return;
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return (null, null, InvalidRequest, "Invalid Request: expected one JSON-RPC object per line", null);
+            }
+            JsonElement? id = root.TryGetProperty("id", out var i) ? i.Clone() : null;
+            if (id is { ValueKind: not (JsonValueKind.String or JsonValueKind.Number) })
+            {
+                return (null, null, InvalidRequest, "Invalid Request: an id is a string or a number", null);
+            }
+            if (!root.TryGetProperty("jsonrpc", out var v) || v.ValueKind != JsonValueKind.String
+                || v.GetString() != "2.0")
+            {
+                return (null, id, InvalidRequest, "Invalid Request: jsonrpc must be \"2.0\"", null);
+            }
+            if (!root.TryGetProperty("method", out var m) || m.ValueKind != JsonValueKind.String
+                || string.IsNullOrEmpty(m.GetString()))
+            {
+                return (null, id, InvalidRequest, "Invalid Request: no method", null);
+            }
+            return (root.Deserialize(McpJsonContext.Default.JsonRpcRequest), id, 0, "", null);
         }
+    }
 
-        var key = request.Id is { } rid ? rid.GetRawText() : null;
-        using var cts = new CancellationTokenSource();
-        if (key is not null)
+    /// <summary>A request id as the key it is found by: by value, so <c>"r1"</c> and <c>"\u00721"</c> are one id, and
+    /// a string id never matches a number.</summary>
+    internal static string Key(JsonElement id) =>
+        id.ValueKind == JsonValueKind.String ? "s:" + id.GetString() : "n:" + id.GetRawText();
+
+    private void Cancel(JsonRpcRequest request)
+    {
+        if (request.Params is { ValueKind: JsonValueKind.Object } p
+            && p.TryGetProperty("requestId", out var cancelled)
+            && cancelled.ValueKind is JsonValueKind.String or JsonValueKind.Number
+            && inFlight.TryGetValue(Key(cancelled), out var cts))
         {
-            inFlight[key] = cts;
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // It finished as the cancellation came in: nothing is left to stop.
+            }
         }
+    }
+
+    private async Task HandleRequestAsync(JsonRpcRequest request, string? key, CancellationTokenSource client,
+        CancellationTokenSource work)
+    {
         try
         {
-            await HandleAsync(request, cts.Token);
+            await HandleAsync(request, work.Token, client.Token);
         }
         catch (Exception e)
         {
             log.WriteLine($"mutato mcp: {request.Method} failed: {e}");
-            if (request.Id is not null)
+            if (request.Id is not null && !work.IsCancellationRequested)
             {
                 await SendErrorAsync(request.Id, InternalError, "Internal error", Data(e.Message));
             }
@@ -148,12 +208,16 @@ internal sealed class McpServer
         {
             if (key is not null)
             {
-                inFlight.TryRemove(key, out _);
+                inFlight.TryRemove(new KeyValuePair<string, CancellationTokenSource>(key, client));
             }
+            work.Dispose();
+            client.Dispose();
         }
     }
 
-    private async Task HandleAsync(JsonRpcRequest request, CancellationToken ct)
+    /// <param name="ct">Ends the request's work: the client's cancellation, or the end of the input.</param>
+    /// <param name="clientCancelled">The client's cancellation alone, after which no response is written.</param>
+    private async Task HandleAsync(JsonRpcRequest request, CancellationToken ct, CancellationToken clientCancelled)
     {
         if (RequestedVersion(request) is { } version && version != ModernProtocolVersion)
         {
@@ -193,21 +257,14 @@ internal sealed class McpServer
                     McpJsonContext.Default.ToolsListResult);
                 break;
             case "tools/call":
-                await CallToolAsync(request, ct);
+                await CallToolAsync(request, ct, clientCancelled);
                 break;
             case "ping":
                 await SendResultAsync(request.Id, new EmptyResult(), McpJsonContext.Default.EmptyResult);
                 break;
-            case "notifications/cancelled":
-                if (request.Params is { ValueKind: JsonValueKind.Object } p
-                    && p.TryGetProperty("requestId", out var cancelled)
-                    && inFlight.TryGetValue(cancelled.GetRawText(), out var cts))
-                {
-                    await cts.CancelAsync();
-                }
-                break;
             case var m when m.StartsWith("notifications/", StringComparison.Ordinal):
-                // notifications/initialized and the rest: nothing to answer.
+                // notifications/initialized and the rest (notifications/cancelled is read as it arrives): nothing to
+                // answer.
                 break;
             default:
                 if (request.Id is not null)
@@ -239,7 +296,7 @@ internal sealed class McpServer
         };
     }
 
-    private async Task CallToolAsync(JsonRpcRequest request, CancellationToken ct)
+    private async Task CallToolAsync(JsonRpcRequest request, CancellationToken ct, CancellationToken clientCancelled)
     {
         if (request.Params is not { ValueKind: JsonValueKind.Object } p
             || !p.TryGetProperty("name", out var nameProp)
@@ -272,12 +329,13 @@ internal sealed class McpServer
             return; // the client cancelled the request: no response is due
         }
 
+        // Still skipped if the cancellation comes while this waits to write: no response is due for a cancelled call.
         await SendResultAsync(request.Id, new ToolCallResult
         {
             Content = [new TextContent { Text = result.Text }],
             IsError = result.IsError ? true : null,
             Meta = Meta(),
-        }, McpJsonContext.Default.ToolCallResult);
+        }, McpJsonContext.Default.ToolCallResult, clientCancelled);
     }
 
     private static string? RequestedVersion(JsonRpcRequest request) =>
@@ -306,13 +364,14 @@ internal sealed class McpServer
     private Task SendResultAsync<T>(
         JsonElement? id,
         T result,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info) =>
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info,
+        CancellationToken cancelled = default) =>
         SendAsync(w =>
         {
             WriteId(w, id);
             w.WritePropertyName("result");
             JsonSerializer.Serialize(w, result, info);
-        });
+        }, cancelled);
 
     private Task SendErrorAsync(JsonElement? id, int code, string message, JsonElement? data = null) =>
         SendAsync(w =>
@@ -336,8 +395,9 @@ internal sealed class McpServer
         }
     }
 
-    /// <summary>One response, one line, whole: responses from requests running side by side never interleave.</summary>
-    private async Task SendAsync(Action<Utf8JsonWriter> body)
+    /// <summary>One response, one line, whole: responses from requests running side by side never interleave. Nothing
+    /// is written once <paramref name="cancelled"/> is.</summary>
+    private async Task SendAsync(Action<Utf8JsonWriter> body, CancellationToken cancelled = default)
     {
         using var buffer = new MemoryStream();
         // Relaxed escaping: these lines go to a client, never into HTML, and \u0022 for every quote costs it tokens.
@@ -354,6 +414,10 @@ internal sealed class McpServer
         await writeGate.WaitAsync();
         try
         {
+            if (cancelled.IsCancellationRequested)
+            {
+                return;
+            }
             await output.WriteAsync(buffer.ToArray());
             await output.FlushAsync();
         }

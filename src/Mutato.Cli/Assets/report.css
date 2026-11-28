@@ -357,6 +357,10 @@ td .cov {
   font: 10.5px var(--mono); color: var(--faint); display: block; margin-top: 3px;
   max-width: 62ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* A survivor's covering tests (#646): the names ellipsize, the "+N more" after them never does. */
+td .cov.split { display: flex; gap: 1ch; text-overflow: clip }
+td .cov.split .tnames { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+td .cov.split .tmore { flex: none }
 .viewbtn {
   font: 11px var(--sans); padding: 3px 11px; border-radius: 6px;
   background: var(--panel2); border: 1px solid var(--line); color: var(--dim);

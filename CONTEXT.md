@@ -280,8 +280,9 @@ _Avoid_: recheck on its own (that is the second unmutated pass, `--recheck`), re
 
 **Untrusted verdict**:
 A verdict mutato itself would not stand behind, listed apart from the survivors: a mutant never scored (Pending),
-a kill inferred from a budget rather than a failing test (a coop-timeout or hang), or a verdict decided warm on a
-mutant that only runs on first touch. No test should be written against one.
+a kill inferred from a budget rather than a failing test (a coop-timeout or hang) or ended by a deadline guard, a
+verdict the isolation audit got differently in another order, or a verdict decided warm on a mutant that only runs on
+first touch. No test should be written against one.
 
 ### Emission
 

@@ -216,4 +216,23 @@ public class TestSelectionTests
     public class NestedFixture;
 
     public abstract class AbstractFixture;
+
+    /// <summary>A pattern no class in the run's test assemblies matches is named, so a typo, or a TUnit test id given
+    /// as a class (NCalc's slow-test hint, #647), doesn't go unnoticed: an exclude that matches nothing leaves nothing
+    /// out, and runs without a word otherwise.</summary>
+    [Test]
+    public async Task The_patterns_that_match_no_class_are_named_as_the_flags_spell_them()
+    {
+        var classes = new[] { "NCalc.Tests.MultiThreadTests", "NCalc.Tests.ParserTests" };
+        var selection = TestSelection.From(
+            "ParserTests,Lexer*",
+            "NCalc.Tests.MultiThreadTests.1.1.Should_Reuse_Compiled_Expressions_In_Multi_Threaded_Mode.1.1,*Thread*")!;
+
+        await Assert.That(selection.Unmatched(classes)).IsEquivalentTo(new[]
+        {
+            "--test-class Lexer*",
+            "--exclude-test-class NCalc.Tests.MultiThreadTests.1.1.Should_Reuse_Compiled_Expressions_In_Multi_Threaded_Mode.1.1",
+        });
+        await Assert.That(TestSelection.From("*Tests", "MultiThreadTests")!.Unmatched(classes)).IsEmpty();
+    }
 }

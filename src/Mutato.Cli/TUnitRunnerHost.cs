@@ -127,10 +127,12 @@ internal sealed class TUnitRunnerHost : ITestHost
     /// </summary>
     private sealed class RunningTestSink(IMutatoRunSink inner, Func<string?> runningTest) : IMutatoRunSink
     {
-        public void CaseStarting(string uid, string displayName)
+        public void CaseStarting(string uid, string displayName) => CaseStarting(uid, displayName, null);
+
+        public void CaseStarting(string uid, string displayName, string? className)
         {
             MutantContext.RunningTest = runningTest();
-            inner.CaseStarting(uid, displayName);
+            inner.CaseStarting(uid, displayName, className);
         }
 
         public void CaseFinished(string uid)
