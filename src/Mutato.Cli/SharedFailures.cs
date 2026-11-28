@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace Mutato.Cli;
 
 /// <summary>
@@ -100,5 +102,28 @@ internal sealed class SharedFailures<T>
             failures[(killer, hash)] = f = new Failure();
         }
         return f;
+    }
+}
+
+/// <summary>The first step of re-deciding the kills a suspect failure handed back (#647).</summary>
+internal static class SharedFailureRecheck
+{
+    /// <summary>Withdraws each of <paramref name="suspects"/>' verdicts, even on an abort, so one the recheck never
+    /// reaches (no worker for its lane, an abort) is left unscored, not Killed on a reading its failure has put in
+    /// doubt. Its snapshot kill leaves <paramref name="snapshotKills"/> with the verdict, and is kept in
+    /// <paramref name="withdrawn"/> for what it saw. False when the run is aborting, so no recheck is to start.
+    /// </summary>
+    public static bool Withdraw<TKill>(IEnumerable<int> suspects, VerdictLedger ledger,
+        ConcurrentDictionary<int, TKill> snapshotKills, ConcurrentBag<TKill> withdrawn, CancellationToken abort)
+    {
+        foreach (var id in suspects)
+        {
+            ledger.Record(id, MutantStatus.Pending);
+            if (snapshotKills.TryRemove(id, out var stale))
+            {
+                withdrawn.Add(stale);
+            }
+        }
+        return !abort.IsCancellationRequested;
     }
 }

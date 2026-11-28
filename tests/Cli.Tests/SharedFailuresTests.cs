@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using Mutato;
 using Mutato.Cli;
 
 namespace Cli.Tests;
@@ -107,5 +109,32 @@ public class SharedFailuresTests
         // 837's fresh reading passed.
         await Assert.That(f.Overturned(Doc, Leaked)).IsEquivalentTo([487, 1032]);
         await Assert.That(f.Redecide(Doc, Leaked, 1037, "PooledList.cs", worker: 5)).IsTrue();
+    }
+
+    /// <summary>An abort after the suspects are found and before their recheck: each is withdrawn all the same, so
+    /// none keeps a Killed its failure has put in doubt, and no recheck is to start.</summary>
+    [Test]
+    public async Task An_abort_before_the_recheck_still_leaves_the_suspects_unscored()
+    {
+        var ledger = new VerdictLedger();
+        ledger.Record(487, MutantStatus.Killed);
+        ledger.Record(1032, MutantStatus.Killed);
+        ledger.Record(9, MutantStatus.Killed);
+        var snapshotKills = new ConcurrentDictionary<int, string> { [487] = "487 on Doc.received.txt", [9] = "9 on X" };
+        var withdrawn = new ConcurrentBag<string>();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var go = SharedFailureRecheck.Withdraw([487, 1032], ledger, snapshotKills, withdrawn, cts.Token);
+
+        await Assert.That(go).IsFalse();
+        await Assert.That(ledger.StatusOf(487)).IsEqualTo(MutantStatus.Pending);
+        await Assert.That(ledger.StatusOf(1032)).IsEqualTo(MutantStatus.Pending);
+        await Assert.That(ledger.StatusOf(9)).IsEqualTo(MutantStatus.Killed);
+        // The withdrawn kill's snapshot reading is kept for what it saw, no longer as a kill.
+        await Assert.That(snapshotKills.Keys).IsEquivalentTo([9]);
+        await Assert.That(withdrawn).IsEquivalentTo(["487 on Doc.received.txt"]);
+        await Assert.That(SharedFailureRecheck.Withdraw([], ledger, snapshotKills, withdrawn, CancellationToken.None))
+            .IsTrue();
     }
 }

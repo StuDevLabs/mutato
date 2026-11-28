@@ -1070,18 +1070,8 @@ public static partial class Orchestrator
             return;
         }
 
-        // Withdrawn first, even on an abort: a suspect the recheck never reaches (no worker for its lane, an abort) is
-        // left unscored, not Killed on a reading its failure has put in doubt. Its scoring-time snapshot kill goes with
-        // the verdict; the recheck's own reading replaces it.
-        foreach (var m in suspects)
-        {
-            ledger.Record(m.Id, MutantStatus.Pending);
-            if (sweep.SnapshotKills.TryRemove(m.Id, out var stale))
-            {
-                sweep.SnapshotWithdrawn.Add(stale);
-            }
-        }
-        if (abort.IsCancellationRequested)
+        if (!SharedFailureRecheck.Withdraw(suspects.Select(m => m.Id), ledger, sweep.SnapshotKills, sweep.SnapshotWithdrawn,
+                abort))
         {
             return;
         }
