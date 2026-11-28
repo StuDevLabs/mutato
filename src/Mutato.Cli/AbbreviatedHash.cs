@@ -91,23 +91,41 @@ public static class AbbreviatedHash
             : gitDir;
 
     /// <summary>The stores an objects dir's <c>info/alternates</c> lists, as absolute paths; relative entries are
-    /// relative to the objects dir.</summary>
+    /// relative to the objects dir. Parsed the way git's <c>parse_alt_odb_entry</c> does: an entry starting with
+    /// <c>#</c> is a comment to the end of the line; one starting with a quote that decodes is the path up to the
+    /// closing quote, and the character after that is skipped as the separator (so a CRLF's <c>\r</c> goes, and
+    /// the <c>\n</c> becomes an empty entry); anything else, broken quoting included, is the raw line, spaces and
+    /// <c>\r</c> and all.</summary>
     static List<string> AlternateEntries(string objectsDir)
     {
         var entries = new List<string>();
-        var text = ReadIfPresent(Path.Combine(objectsDir, "info", "alternates"));
-        foreach (var line in text?.Split('\n') ?? [])
+        var text = ReadIfPresent(Path.Combine(objectsDir, "info", "alternates")) ?? "";
+        var i = 0;
+        while (i < text.Length)
         {
-            // As git reads it: the raw line, spaces and any \r included (git doesn't strip a CRLF's either, so
-            // neither finds that store); # in column 0 is a comment.
-            if (line.Length > 0 && line[0] != '#')
+            string? entry = null;
+            int end;
+            if (text[i] == '#')
             {
-                entries.Add(Path.GetFullPath(UnquoteC(line), objectsDir));
+                end = LineEnd(text, i);
+            }
+            else if (text[i] != '"' || !TryUnquoteC(text, i, out entry, out end))
+            {
+                end = LineEnd(text, i);
+                entry = text[i..end];
+            }
+
+            i = end < text.Length ? end + 1 : end;
+            if (!string.IsNullOrEmpty(entry))
+            {
+                entries.Add(Path.GetFullPath(entry, objectsDir));
             }
         }
 
         return entries;
     }
+
+    static int LineEnd(string text, int from) => text.IndexOf('\n', from) is var n and >= 0 ? n : text.Length;
 
     /// <summary>A file's text, or null when it isn't there. Not <see cref="File.Exists"/>, which also answers false
     /// when the file can't be checked: an unreadable alternates file must fail the search, not shorten it.</summary>
@@ -137,43 +155,54 @@ public static class AbbreviatedHash
         }
     }
 
-    /// <summary>Git C-quotes an alternate path that needs escaping: <c>"..."</c> with <c>\"</c>, <c>\\</c>,
-    /// <c>\t</c>-style escapes and <c>\ooo</c> octal bytes, which together spell UTF-8. Anything else is as written.
-    /// </summary>
-    internal static string UnquoteC(string s)
+    /// <summary>Git's <c>unquote_c_style</c>: decodes the C-quoted string opening at <paramref name="start"/>
+    /// (<c>\"</c>, <c>\\</c>, <c>\a</c> <c>\b</c> <c>\f</c> <c>\n</c> <c>\r</c> <c>\t</c> <c>\v</c>, and
+    /// <c>\ooo</c> octal bytes, which together spell UTF-8) up to its closing quote, and sets
+    /// <paramref name="end"/> just past that quote. False for broken quoting: an unknown escape, a short octal, or
+    /// no closing quote.</summary>
+    internal static bool TryUnquoteC(string s, int start, out string value, out int end)
     {
-        if (s.Length < 2 || s[0] != '"' || s[^1] != '"')
-        {
-            return s;
-        }
-
+        value = "";
+        end = start;
         var bytes = new List<byte>();
-        var end = s.Length - 1;
-        for (var i = 1; i < end;)
+        for (var i = start + 1; i < s.Length;)
         {
-            if (s[i] != '\\')
+            var c = s[i];
+            if (c == '"')
             {
-                var next = s.IndexOf('\\', i, end - i);
-                var run = next < 0 ? end : next;
+                value = Encoding.UTF8.GetString([.. bytes]);
+                end = i + 1;
+                return true;
+            }
+
+            if (c != '\\')
+            {
+                var next = s.IndexOfAny(['"', '\\'], i);
+                var run = next < 0 ? s.Length : next;
                 bytes.AddRange(Encoding.UTF8.GetBytes(s[i..run]));
                 i = run;
                 continue;
             }
 
-            if (++i >= end)
+            if (i + 1 >= s.Length)
             {
-                break; // a trailing lone backslash: nothing to escape
+                return false;
             }
 
-            var c = s[i];
-            if (c is >= '0' and <= '3' && i + 2 < end && IsOctal(s[i + 1]) && IsOctal(s[i + 2]))
+            var e = s[i + 1];
+            if (e is >= '0' and <= '3')
             {
-                bytes.Add((byte)((c - '0') << 6 | (s[i + 1] - '0') << 3 | (s[i + 2] - '0')));
-                i += 3;
+                if (i + 3 >= s.Length || !IsOctal(s[i + 2]) || !IsOctal(s[i + 3]))
+                {
+                    return false;
+                }
+
+                bytes.Add((byte)((e - '0') << 6 | (s[i + 2] - '0') << 3 | (s[i + 3] - '0')));
+                i += 4;
                 continue;
             }
 
-            bytes.Add(c switch
+            byte? b = e switch
             {
                 'a' => 7,
                 'b' => 8,
@@ -182,12 +211,19 @@ public static class AbbreviatedHash
                 'v' => 11,
                 'f' => 12,
                 'r' => 13,
-                _ => (byte)c,
-            });
-            i++;
+                '\\' or '"' => (byte)e,
+                _ => null,
+            };
+            if (b is null)
+            {
+                return false;
+            }
+
+            bytes.Add(b.Value);
+            i += 2;
         }
 
-        return Encoding.UTF8.GetString([.. bytes]);
+        return false;
     }
 
     static bool IsOctal(char c) => c is >= '0' and <= '7';

@@ -555,19 +555,45 @@ public class GitScopeTests
     [Test]
     public async Task Expand_follows_a_c_quoted_alternates_entry()
     {
-        // Git C-quotes an alternate path that needs escaping; non-ASCII comes out as octal UTF-8 bytes.
+        // Git C-quotes an alternate path that needs escaping; non-ASCII comes out as octal UTF-8 bytes. The entry
+        // ends at its closing quote, so a CRLF's \r after it is the separator, and the next entry still counts.
         var lender = NewRepo("short-hash-alt pool é");
         Write(lender, "A.cs", Lines("class A { }"));
         Commit(lender, "base");
         var head = GitOut(lender, "rev-parse", "HEAD");
+        var second = NewRepo("short-hash-alt-second");
+        Write(second, "B.cs", Lines("class B { }"));
+        Commit(second, "base");
+        var secondHead = GitOut(second, "rev-parse", "HEAD");
         var borrower = NewRepo("short-hash-alt-borrower");
         var quoted = Path.Combine(lender, ".git", "objects").Replace("\\", "\\\\").Replace("é", "\\303\\251");
-        Write(borrower, Path.Combine(".git", "objects", "info", "alternates"), $"\"{quoted}\"\n");
+        Write(borrower, Path.Combine(".git", "objects", "info", "alternates"),
+            $"\"{quoted}\"\r\n{Path.Combine(second, ".git", "objects")}\n");
 
         var gitDir = Path.Combine(borrower, ".git");
 
         await Assert.That(AbbreviatedHash.BorrowsObjects(gitDir)).IsTrue();
         await Assert.That(AbbreviatedHash.Expand(gitDir, head[..7])).Contains(head);
+        await Assert.That(AbbreviatedHash.Expand(gitDir, secondHead[..7])).Contains(secondHead);
+    }
+
+    [Test]
+    [Arguments("\"a\\\"b\"\r\n", true, "a\"b", 6)]
+    [Arguments("\"caf\\303\\251\"", true, "café", 13)]
+    [Arguments("\"tab\\there\"", true, "tab\there", 11)]
+    [Arguments("\"a\\qb\"", false, "", 0)] // unknown escape
+    [Arguments("\"a\\30\"", false, "", 0)] // short octal
+    [Arguments("\"no closing quote", false, "", 0)]
+    public async Task Unquote_matches_git(string text, bool ok, string value, int end)
+    {
+        var decoded = AbbreviatedHash.TryUnquoteC(text, 0, out var got, out var gotEnd);
+
+        await Assert.That(decoded).IsEqualTo(ok);
+        if (ok)
+        {
+            await Assert.That(got).IsEqualTo(value);
+            await Assert.That(gotEnd).IsEqualTo(end);
+        }
     }
 
     [Test]
