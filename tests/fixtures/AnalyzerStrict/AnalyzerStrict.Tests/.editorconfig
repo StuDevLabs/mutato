@@ -12,5 +12,11 @@ csharp_style_var_when_type_is_apparent = false
 csharp_style_var_elsewhere = false
 dotnet_diagnostic.IDE0008.severity = error
 
+# A quality ANALYZER rule made fatal too (CA1822, "member can be static"). Unlike IDE
+# rules, NetAnalyzers run on every build whatever EnforceCodeStyleInBuild says, and an
+# explicit severity = error outranks TreatWarningsAsErrors=false. mutato skips analyzers
+# outright (RunAnalyzers=false), so the private helper in CalcTests.cs must not fail it.
+dotnet_diagnostic.CA1822.severity = error
+
 # Fixture source is asserted on as written: keep Curb off it (see the repo-root .editorconfig).
 dotnet_diagnostic.IDE0055.severity = none

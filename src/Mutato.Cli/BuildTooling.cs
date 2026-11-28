@@ -614,6 +614,32 @@ public sealed class BuildTooling
         }).ToList();
     }
 
+    // A mutato build is private and non-authoritative: it only has to compile to valid IL and run.
+    // Analyzer and code-style feedback on it is meaningless, and a repo that runs TreatWarningsAsErrors
+    // is one newer-SDK analyzer-severity bump away from a build that fails on rules its own CI never
+    // flagged: with no global.json to pin the SDK, latest-recommended turned IDE0008/IDE0300 into
+    // warnaserror across the WHOLE build (Dekaf). The wrapper shields the instrumented target itself
+    // (/warnaserror- + a severity=none analyzerconfig), but the test project and its sibling deps build
+    // unrewritten. Global /p: values beat project-set ones, so these cover every project in the build.
+    //
+    // RunAnalyzers=false hands csc /skipanalyzers+: no diagnostic analyzer or suppressor runs at all,
+    // while source generators still do (they may emit symbols the compile needs). The severity=none
+    // config only HID diagnostics, the analyzers still ran, and they cost: full test-project rebuilds
+    // took 22-51% less CPU without them (MoreLINQ, NodaTime, Scriban, Markdig), and Parlot's build
+    // fell from 56 s to 27 s wall (one third-party analyzer spent 125 s on Parlot.Tests). It also
+    // covers what the demotions can't: an explicit `severity = error` in an .editorconfig.
+    // Skipped suppressors bring back the warnings they used to hide, so the per-ID WarningsAsErrors
+    // list is cleared too: TreatWarningsAsErrors=false leaves it in force. Real compiler errors
+    // (CSxxxx) still fail the build.
+    internal static readonly string[] NonAuthoritative =
+    [
+        "/p:RunAnalyzers=false",
+        "/p:TreatWarningsAsErrors=false",
+        "/p:WarningsAsErrors=",
+        "/p:EnforceCodeStyleInBuild=false",
+        "/p:CodeAnalysisTreatWarningsAsErrors=false",
+    ];
+
     // Plain (incremental) build — used for the TEST project, which is never instrumented.
     public void Build(string proj, string projTf)
     {
@@ -625,8 +651,8 @@ public sealed class BuildTooling
             UseShellExecute = false,
             WorkingDirectory = projectDir
         };
-        foreach (var a in new[] { "build", proj, "-c", Configuration, "-f", projTf, ErrorsOnlyLogger(errFile) }.Concat(
-            isolation))
+        foreach (var a in new[] { "build", proj, "-c", Configuration, "-f", projTf, ErrorsOnlyLogger(errFile) }
+            .Concat(NonAuthoritative).Concat(isolation))
         {
             psi.ArgumentList.Add(a);
         }
@@ -715,23 +741,8 @@ public sealed class BuildTooling
             $"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}",
             "/p:CscToolExe=" + Path.GetFileName(wrapperExe),
             "/p:UseSharedCompilation=false",
-            // A mutato build is private and non-authoritative: it only has to compile to valid
-            // IL and run. Analyzer/code-style feedback on it is meaningless, and a repo that runs
-            // TreatWarningsAsErrors is one newer-SDK analyzer-severity bump away from a build that
-            // fails on style rules its own CI never flagged — e.g. an SDK with no global.json to
-            // pin it, where latest-recommended turns IDE0008/IDE0300 into warnaserror across the
-            // WHOLE build (Dekaf). The wrapper already neutralises this on the instrumented target
-            // (via /warnaserror- + a severity=none analyzerconfig), but the test project and its
-            // sibling deps build unrewritten and would still brick. Demote at the MSBuild layer so
-            // every project in the build is covered; a global /p: overrides project-set values.
-            // Real compiler errors (CSxxxx) still fail; source generators still run.
-            // Note: analyzers/generators still RUN (generators share the analyzer pipeline and
-            // may emit symbols the compile needs) — only their power to fail the build is removed.
-            "/p:TreatWarningsAsErrors=false",
-            "/p:EnforceCodeStyleInBuild=false",
-            "/p:CodeAnalysisTreatWarningsAsErrors=false",
             ErrorsOnlyLogger(errFile)
-        }.Concat(isolation))
+        }.Concat(NonAuthoritative).Concat(isolation))
         {
             psi.ArgumentList.Add(a);
         }
