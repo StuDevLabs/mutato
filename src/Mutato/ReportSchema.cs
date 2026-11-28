@@ -36,11 +36,13 @@ public static class ReportSchema
     }
 
     /// <summary>Build the full report JSON for the mutants that mapped to source. Statuses come
-    /// from the <paramref name="outcome"/>'s verdicts — the same snapshot every other sink reads.</summary>
+    /// from the <paramref name="outcome"/>'s verdicts — the same snapshot every other sink reads. <paramref name="tests"/>
+    /// names the tests <c>killedBy</c> and <c>coveredBy</c> refer to, as the schema's <c>testFiles</c> (#646).</summary>
     public static string BuildReport(
         RunOutcome outcome,
         int? high = null, int? low = null,
-        IReadOnlyDictionary<int, string[]>? coveredBy = null)
+        IReadOnlyDictionary<int, string[]>? coveredBy = null,
+        ReportTests? tests = null)
     {
         // The run's thresholds.high and break are the schema's high and low; unset, the schema's
         // own defaults (80 / 60), with low clamped so a viewer never reads high below it. An unset
@@ -129,6 +131,20 @@ public static class ReportSchema
             ["thresholds"] = new JsonObject { ["high"] = reportHigh, ["low"] = reportLow },
             ["files"] = files,
         };
+        if (tests is { Files.Count: > 0 })
+        {
+            var testFiles = new JsonObject();
+            foreach (var (file, inFile) in tests.Files)
+            {
+                testFiles[file] = new JsonObject
+                {
+                    ["tests"] = new JsonArray(inFile
+                        .Select(t => (JsonNode)new JsonObject { ["id"] = t.Id, ["name"] = t.Name })
+                        .ToArray()),
+                };
+            }
+            report["testFiles"] = testFiles;
+        }
         return report.ToJsonString(new JsonSerializerOptions { WriteIndented = false });
     }
 

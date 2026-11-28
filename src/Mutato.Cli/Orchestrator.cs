@@ -470,7 +470,11 @@ public static partial class Orchestrator
             Timings: several
                 ? swept.Select(
                     s => new SuiteTiming(s.Name, s.WarmCovered, s.Ledger, s.Sweep.Stats(), s.Coverage.Map)).ToList()
-                : null));
+                : null,
+            // Each suite's tests by name (#646), with every test its verdicts name, reused ones included.
+            Tests: new ReportTests(scored.ToDictionary(s => s.Name, s => (IReadOnlyList<ReportTest>)s.Coverage.TestsForReport(
+                catalog.Where(s.Considers).Select(m => s.Ledger[m.Id].KilledBy).OfType<string>(),
+                several ? s.Name : null)))));
         if (targets.Count > 1)
         {
             ReportTargets(ui, targets, outcome);
@@ -651,7 +655,7 @@ public static partial class Orchestrator
         {
             if (keys.TryGetValue(m.Id, out var key) && file.Entries.TryGetValue(key, out var e)
                 && e is { Verdict: HistoryVerdict.Killed, Killer: { } name }
-                && coverage.Names.Resolve(name) is { Length: > 0 } uids)
+                && coverage.Names.Resolve(name, coverage.Map.GetValueOrDefault(m.Id)) is { Length: > 0 } uids)
             {
                 known[m.Id] = uids;
             }
@@ -4996,7 +5000,16 @@ public static partial class Orchestrator
         // FirstTouch.
         IReadOnlyList<FirstTouchScan>? FirstTouches = null,
         // Each suite's warm sweep for the MUTATE_TIMING dump, in a run with several; null for a run's only suite.
-        IReadOnlyList<SuiteTiming>? Timings = null);
+        IReadOnlyList<SuiteTiming>? Timings = null,
+        // The tests the reports name (#646), by suite.
+        ReportTests? Tests = null)
+    {
+        /// <summary>Each mutant's covering tests as the reports list them: the "*" of a hit with no test running names
+        /// no test.</summary>
+        public Dictionary<int, string[]> ReportedCoverage() => CovMap.ToDictionary(kv => kv.Key,
+            kv => kv.Value.Where(u => u != CoverageMap.Sentinel
+                && !u.EndsWith(": " + CoverageMap.Sentinel, StringComparison.Ordinal)).ToArray());
+    }
 
     /// <summary>One suite's warm sweep as the timing dump reads it: its own ledger, budgets and covering tests.</summary>
     private sealed record SuiteTiming(string Suite, IReadOnlyList<Mutant> WarmCovered, VerdictLedger Ledger,
@@ -5225,6 +5238,7 @@ public static partial class Orchestrator
             ui.Report($"  timing TSV: {timingFile}");
         }
 
+        Dictionary<int, string[]>? reportedCoverage = null;
         var survivors = outcome.Survivors.ToList();
         if (survivors.Count > 0 && htmlPath is null)
         {
@@ -5236,7 +5250,8 @@ public static partial class Orchestrator
         if (plan.Json is { } jf)
         {
             WriteArtifact(jf, ReportSchema.BuildReport(
-                outcome, plan.Config.Thresholds?.High, plan.ThresholdBreak, ctx.CovMap));
+                outcome, plan.Config.Thresholds?.High, plan.ThresholdBreak, reportedCoverage ??= ctx.ReportedCoverage(),
+                ctx.Tests));
             ui.Report($"  Stryker JSON: {jf}");
         }
         if (htmlPath is { } hf)
@@ -5248,12 +5263,13 @@ public static partial class Orchestrator
                 MutatoDir.EnsureCreated(Directory.GetCurrentDirectory());
             }
             // The summary's report row is the on-screen pointer; just write the file.
-            WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap,
+            WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, reportedCoverage ??= ctx.ReportedCoverage(),
                 TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
                     ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm,
                     ctx.Linked),
                 plan.ThresholdBasis,
-                ctx.TargetOf));
+                ctx.TargetOf,
+                ctx.Tests));
         }
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak, plan.ThresholdBasis);
     }

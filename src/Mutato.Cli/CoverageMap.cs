@@ -43,6 +43,39 @@ internal sealed record CoverageData(
     {
         get; init;
     } = new HashSet<string>();
+
+    /// <summary>A test's name in the reports (#646): its host's display name, led by its class where the host named a
+    /// class the name leaves out (NUnit's and TUnit's display name is the bare method); for a test its host named by
+    /// its uid alone, or not at all, the uid as <see cref="ReportTests.WithoutIndexSegments"/> reads it. Display only:
+    /// the history and the reports' ids keep the uid.</summary>
+    public string ReportNameOf(string uid)
+    {
+        var name = Names.NameOf(uid);
+        if (name == uid)
+        {
+            return ReportTests.WithoutIndexSegments(uid);
+        }
+
+        return Classes.GetValueOrDefault(uid) is { Length: > 0 } cls
+            && !name.StartsWith(cls + ".", StringComparison.Ordinal)
+            ? $"{cls}.{name}"
+            : name;
+    }
+
+    /// <summary>Every test this suite's reports can name: each the coverage pass ran or saw cover a mutant, and each in
+    /// <paramref name="killers"/> (the tests its verdicts name), as <see cref="ReportNameOf"/> names it. With
+    /// <paramref name="suite"/>, each id is led by it, as a run with several suites ids its tests
+    /// (<see cref="SuiteVerdicts.Named"/>).</summary>
+    public List<ReportTest> TestsForReport(IEnumerable<string> killers, string? suite = null) => Names.Uids
+        .Concat(CaseMs.Keys)
+        .Concat(Map.Values.SelectMany(u => u))
+        .Concat(killers)
+        .Where(u => u != CoverageMap.Sentinel)
+        .Distinct(StringComparer.Ordinal)
+        .Select(u => new ReportTest(suite is null ? u : SuiteVerdicts.Named(suite, u), ReportNameOf(u)))
+        .OrderBy(t => t.Name, StringComparer.Ordinal)
+        .ThenBy(t => t.Id, StringComparer.Ordinal)
+        .ToList();
 }
 
 /// <summary>Parsing and partitioning of the coverage pass's artifacts — the tab-separated
