@@ -165,6 +165,7 @@ public class VerdictEpochTests
                                               | v -> v
 
                                           let [<Literal>] Max = 4
+                                          let [<Obsolete("x y")>] Old = 1
                                           """);
         repo.Write("src/Guarded/Guarded.csproj", """
                                                  <Project Sdk="Microsoft.NET.Sdk">
@@ -248,6 +249,8 @@ public class VerdictEpochTests
                                          let pick x = match x with null -> "" | v -> v
                                          [<Literal>]
                                          let Max = 4
+                                         [<Obsolete("x y")>]
+                                         let Old = 1
                                          """);
             Write("src/Guarded/Guarded.csproj",
                 "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><Nullable>enable</Nullable></PropertyGroup></Project>");
