@@ -191,10 +191,16 @@ public class McpServerTests
             """{"jsonrpc":"1.0","id":1,"method":"ping"}""",
             """{"jsonrpc":"2.0","id":2,"method":7}""",
             """{"id":3,"method":"ping"}""",
-            """{"jsonrpc":"2.0","id":{"x":1},"method":"ping"}""");
+            """{"jsonrpc":"2.0","id":{"x":1},"method":"ping"}""",
+            // The checks read the last "method", deserialising reads the first.
+            """{"jsonrpc":"2.0","id":5,"method":7,"method":"ping"}""",
+            // A notification sent with an id is refused, not taken as a cancellation.
+            """{"jsonrpc":"2.0","id":6,"method":"notifications/cancelled","params":{"requestId":1}}""",
+            """{"jsonrpc":"2.0","id":7,"method":"ping"}""");
 
-        await Assert.That(raw.Count).IsEqualTo(4);
-        foreach (var id in new[] { "1", "2", "3", "null" })
+        await Assert.That(raw.Count).IsEqualTo(7);
+        await Assert.That(r["7"].TryGetProperty("result", out _)).IsTrue();
+        foreach (var id in new[] { "1", "2", "3", "null", "5", "6" })
         {
             await Assert.That(r[id].GetProperty("error").GetProperty("code").GetInt32()).IsEqualTo(-32600);
         }
@@ -314,11 +320,16 @@ public class McpServerTests
     public async Task A_start_with_no_scope_never_widens_past_the_default_branch()
     {
         // No git here, so there is no default branch to scope to: the start is refused rather than mutating everything.
-        var (r, _) = await Exchange(Call(1, "start_run"));
+        var (r, _) = await Exchange(Call(1, "start_run"), Call(2, "start_run", """{"files":""}"""),
+            Call(3, "start_run", """{"files":[""]}"""));
 
-        var (text, isError) = ToolText(r["1"]);
-        await Assert.That(isError).IsTrue();
-        await Assert.That(text).Contains("default branch");
+        // An empty file selection is no selection: each start falls back to the default scope and is refused alike.
+        foreach (var id in new[] { "1", "2", "3" })
+        {
+            var (text, isError) = ToolText(r[id]);
+            await Assert.That(isError).IsTrue();
+            await Assert.That(text).Contains("default branch");
+        }
         await Assert.That(Directory.Exists(RunStore.RunsDir(dir))).IsFalse();
     }
 

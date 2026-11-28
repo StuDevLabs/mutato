@@ -367,7 +367,7 @@ public static class CliApp
         root.Subcommands.Add(RunCommands.BuildRecheckCommand());
         var mcp = new Command("mcp",
             "Serve mutato to a coding agent over MCP (stdio): describe the setup, start a detached run, follow it, list "
-          + "its survivors, read one, recheck them after new tests, cancel it. Runs outlive the server. Set up with e.g. `claude mcp add mutato -- dnx dotnet-mutato mcp`.");
+          + "its survivors, read one, recheck them after new tests, cancel it. Runs outlive the server. Set up with e.g. `claude mcp add mutato -- dnx --yes dotnet-mutato mcp`.");
         mcp.SetAction((_, _) => McpServer.RunOnStdioAsync());
         root.Subcommands.Add(mcp);
         root.Subcommands.Add(RunCommands.BuildSuperviseCommand());

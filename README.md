@@ -339,7 +339,7 @@ run. See [mutato.dev/docs/hooks](https://mutato.dev/docs/hooks).
 Mutato has a built-in MCP server, so an agent can operate it with no setup beyond one line:
 
 ```bash
-claude mcp add mutato -- dnx dotnet-mutato mcp
+claude mcp add mutato -- dnx --yes dotnet-mutato mcp
 ```
 
 Its tools describe the setup, start a run, wait on it, list the survivors, show one, recheck them
