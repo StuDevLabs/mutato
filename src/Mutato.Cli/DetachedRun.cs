@@ -498,6 +498,14 @@ internal static class DetachedRun
             _ when cancelRequested || killedAfterGrace => RunPhase.Cancelled,
             _ => RunPhase.Failed,
         };
+        // A recheck's findings are kept as they are now: read again later, a source edited since would change them.
+        if (last.Recheck is { } recheck)
+        {
+            last = last with
+            {
+                Recheck = recheck with { Found = MutantQueries.RecheckItems(runDir, last with { Phase = phase }) },
+            };
+        }
         RunStore.Write(runDir, last with
         {
             Phase = phase,

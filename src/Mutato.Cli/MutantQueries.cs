@@ -346,6 +346,10 @@ internal static class MutantQueries
         }
 
         var ended = RunPhase.IsFinal(status.Phase);
+        if (ended && target.Found is { } found)
+        {
+            return found;
+        }
         var results = RunResults.Read(runDir);
         return [.. target.Mutants.Select(t =>
         {

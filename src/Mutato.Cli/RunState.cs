@@ -193,6 +193,12 @@ internal sealed record RecheckTarget
     {
         get; init;
     }
+    /// <summary>What the recheck found for each, as it was when the recheck ended: kept, so a later edit to the source
+    /// doesn't turn an ended recheck's outOfScope into gone. Null while it runs.</summary>
+    public IReadOnlyList<RecheckItem>? Found
+    {
+        get; init;
+    }
 }
 
 internal sealed record RecheckedMutant

@@ -275,6 +275,36 @@ public class MutantRecheckTests
     }
 
     [Test]
+    public async Task An_ended_recheck_keeps_what_it_found_when_the_source_changes_after()
+    {
+        WriteSource();
+        var m = Mutant("aaaaaaaaaaaa");
+        var target = new RecheckTarget
+        {
+            OfRun = "20261101-000000-0000",
+            Mutants =
+            [
+                new RecheckedMutant
+                {
+                    Handle = m.Handle,
+                    Where = "src/Prices.cs:7",
+                    Was = "survived",
+                    Span = new RecheckedSpan(m.File, m.Line, m.Column, m.EndLine, m.EndColumn, m.Original,
+                        Lines: File.ReadAllLines(Path.Combine(dir, m.File))[m.Line - 1]),
+                },
+            ],
+        };
+        var recheck = Run("20261102-000000-0000", RunPhase.Scoring, Results(), target);
+
+        DetachedRun.Finish(recheck, 0, cancelRequested: false);
+        WriteSource(Source.Replace("qty > 10", "qty > 12"));
+
+        var status = RunStore.Read(recheck)!;
+        await Assert.That(MutantQueries.RecheckItems(recheck, status)!.Single().Now).IsEqualTo("outOfScope");
+        await Assert.That(status.Outcome!).Contains("1 out of scope");
+    }
+
+    [Test]
     public async Task A_mutants_text_carries_the_runs_trust_notes()
     {
         WriteSource();
