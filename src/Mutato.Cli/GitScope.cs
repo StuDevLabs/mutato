@@ -71,21 +71,32 @@ public sealed class GitScope
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"--since {sinceRef}: {e.Message}{BorrowedObjectsHint(anchorDir)}");
+            Console.Error.WriteLine($"--since {sinceRef}: {e.Message}{LayoutHint(anchorDir)}");
             return null;
         }
     }
 
-    /// <summary>GitReader reads only the repository's own object store, so in a repository that borrows objects
-    /// (<c>objects/info/alternates</c>) any object kept only in the other store fails to read, whatever the ref.
-    /// Names that cause, and the fix, when it may be the one.</summary>
-    static string BorrowedObjectsHint(string anchorDir)
+    /// <summary>Two repository layouts GitReader can't read fail whatever the ref, usually while resolving HEAD and
+    /// with a message that doesn't say why: objects borrowed through <c>objects/info/alternates</c> (it reads only
+    /// the repository's own store) and a version 1 pack index. Names whichever applies, and the fix.</summary>
+    internal static string LayoutHint(string anchorDir)
     {
         try
         {
             var root = FindRepoRoot(PathCanon.Full(anchorDir));
             var gitDir = root is null ? null : GitDir(root);
-            return gitDir is not null && AbbreviatedHash.BorrowsObjects(gitDir)
+            if (gitDir is null)
+            {
+                return "";
+            }
+
+            if (AbbreviatedHash.OldPackIndex(gitDir) is { } idx)
+            {
+                return $" — pack index {idx} is an old version (1) that mutato can't read; "
+                    + $"`{AbbreviatedHash.RepackToV2}` rewrites it as version 2";
+            }
+
+            return AbbreviatedHash.BorrowsObjects(gitDir)
                 ? " — this repository borrows objects from another store through objects/info/alternates "
                 + "(git clone --shared or --reference), which mutato can't read; "
                 + "`git repack -a -d` copies them into this repository"

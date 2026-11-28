@@ -687,6 +687,16 @@ public class GitScopeTests
 
         await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..6]))
             .Throws<InvalidDataException>();
+        // GitReader fails on HEAD before any short hash is expanded, so the run's error names the fix itself.
+        await Assert.That(GitScope.Compute("HEAD", dir)).IsNull();
+        await Assert.That(GitScope.LayoutHint(dir)).Contains(idx).And.Contains(AbbreviatedHash.RepackToV2);
+
+        // A plain `git repack -a -d` would write v1 again under this setting; the suggested command overrides it.
+        Git(dir, "config", "pack.indexVersion", "1");
+        Git(dir, [.. AbbreviatedHash.RepackToV2.Split(' ').Skip(1)]);
+
+        await Assert.That(GitScope.LayoutHint(dir)).IsEmpty();
+        await Assert.That(GitScope.Compute("HEAD", dir)).IsNotNull();
     }
 
     [Test]

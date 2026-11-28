@@ -51,6 +51,35 @@ public static class AbbreviatedHash
     public static bool BorrowsObjects(string gitDir) =>
         AlternateEntries(Path.Combine(CommonDir(gitDir), "objects")).Count > 0;
 
+    /// <summary>Rewrites every pack index as version 2, whatever <c>pack.indexVersion</c> the repository sets.</summary>
+    public const string RepackToV2 = "git -c pack.indexVersion=2 repack -a -d";
+
+    /// <summary>The first pack index in the repository's own store that isn't version 2, or null. GitReader can't
+    /// read one, so every ref fails, long before an abbreviated hash is expanded.</summary>
+    public static string? OldPackIndex(string gitDir)
+    {
+        Span<byte> head = stackalloc byte[8];
+        foreach (var idx in Files(Path.Combine(CommonDir(gitDir), "objects", "pack"), "*.idx"))
+        {
+            using var f = new FileStream(idx, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (f.Length < head.Length || IndexVersion(f, head) != 2)
+            {
+                return idx;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>A pack index's version: the one after its <c>\377tOc</c> header, or 1 for the headerless v1.</summary>
+    static uint IndexVersion(FileStream f, Span<byte> head)
+    {
+        f.Position = 0;
+        f.ReadExactly(head);
+        var headed = head[0] == 0xFF && head[1] == (byte)'t' && head[2] == (byte)'O' && head[3] == (byte)'c';
+        return headed ? ReadBigEndian(head[4..]) : 1;
+    }
+
     /// <summary>Git's own cap on alternates nesting: it reads the alternates of stores up to this many links from the
     /// repository's own (which is depth 0), so a chain reaches six links; stores further out are ignored, by git
     /// too.</summary>
@@ -265,13 +294,11 @@ public static class AbbreviatedHash
             FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete);
         Span<byte> head = stackalloc byte[8];
-        f.ReadExactly(head);
-        var headed = head[0] == 0xFF && head[1] == (byte)'t' && head[2] == (byte)'O' && head[3] == (byte)'c';
-        if (!headed || ReadBigEndian(head[4..]) != 2)
+        if (IndexVersion(f, head) is var version and not 2)
         {
             throw new InvalidDataException(
-                $"pack index {idxPath} is version {(headed ? ReadBigEndian(head[4..]) : 1)}, which mutato can't read "
-              + "(only version 2); `git repack -a -d` rewrites it");
+                $"pack index {idxPath} is version {version}, which mutato can't read (only version 2); "
+              + $"`{RepackToV2}` rewrites it");
         }
 
         const long fanoutAt = 8;

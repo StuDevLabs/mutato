@@ -52,7 +52,8 @@ digits. A branch or tag spelled like the prefix wins over it.
 Repository layouts GitReader can't read fail whatever the ref: a repository that borrows
 objects through `objects/info/alternates` (`git clone --shared` or `--reference`) — the
 error says so, and `git repack -a -d` copies the objects in — and packs with a version 1
-index (`git pack-objects --index-version=1`; git hasn't written them by default since 1.5.2).
+index (`git pack-objects --index-version=1`; git hasn't written them by default since 1.5.2) —
+the error says so too, and `git -c pack.indexVersion=2 repack -a -d` rewrites them.
 
 ## Implementation notes
 
