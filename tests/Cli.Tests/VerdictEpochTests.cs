@@ -191,7 +191,8 @@ public class VerdictEpochTests
     }
 
     /// <summary>Edits the normalising must not take for layout: code an <c>#if</c> turns off, a string in it, a lambda
-    /// that stops returning its call (another overload), and an F# application that becomes a name.</summary>
+    /// that stops returning its call (another overload), an F# application that becomes a name, and an F# string that
+    /// holds what an attribute move looks like.</summary>
     [Test]
     [Arguments("src/Guarded/Budget.cs", "class B\n{\n#if NEVER\n    int Limit => 4;\n#endif\n}\n",
         "class B\n{\n#if NEVER\n    int Limit => 5;\n#endif\n}\n")]
@@ -203,6 +204,7 @@ public class VerdictEpochTests
         "class B { void M() => Score(x => { return Probe(x); }); }")]
     [Arguments("src/Guarded/Emit.fs", "let f x = x + 1\nlet fx = 0\nlet x = 1\nlet budget = f x\n",
         "let f x = x + 1\nlet fx = 0\nlet x = 1\nlet budget = fx\n")]
+    [Arguments("src/Guarded/Emit.fs", "let s = \"let[<A>]x\"\n", "let s = \"[<A>] letx\"\n")]
     public async Task A_change_that_looks_like_layout_but_is_not_moves_it(string path, string before, string after)
     {
         using var repo = new Repo();

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -329,6 +330,9 @@ internal static partial class VerdictSource
     private static string FSharp(string text)
     {
         var sb = new StringBuilder(text.Length);
+        // String and character literals, kept aside while the code around them is normalised: sb holds a placeholder
+        // for each, so nothing below rewrites what is inside one.
+        var literals = new List<string>();
         var i = 0;
         // Where in sb the last identifier or keyword began: with the whitespace gone, sb alone can't tell "with" from
         // the end of "startswith".
@@ -403,12 +407,12 @@ internal static partial class VerdictSource
                         }
                     }
                 }
-                sb.Append(text, start, Math.Min(i, text.Length) - start);
+                Literal(text[start..Math.Min(i, text.Length)]);
                 gap = false;
             }
             else if (c == '\'' && CharLiteralLength(i) is var n and > 0)
             {
-                sb.Append(text, i, n);
+                Literal(text.Substring(i, n));
                 i += n;
                 gap = false;
             }
@@ -435,7 +439,14 @@ internal static partial class VerdictSource
             }
         }
         // let [<Literal>] x and [<Literal>] let x: Fantomas writes the second.
-        return LetAttributes().Replace(sb.ToString(), "$1 let");
+        return Placeholder().Replace(LetAttributes().Replace(sb.ToString(), "$1 let"),
+            m => literals[int.Parse(m.Groups[1].ValueSpan, CultureInfo.InvariantCulture)]);
+
+        void Literal(string literal)
+        {
+            sb.Append('\u0001').Append(literals.Count.ToString(CultureInfo.InvariantCulture)).Append('\u0002');
+            literals.Add(literal);
+        }
 
         bool At(int at, char ch) => at < text.Length && text[at] == ch;
 
@@ -476,6 +487,9 @@ internal static partial class VerdictSource
     // The let, with the space that parted it from a name before it: the attribute needs none.
     [GeneratedRegex(@"(?:(?<=[\w']) |(?<![\w' ]))let((?:\[<.*?>\])+)")]
     private static partial Regex LetAttributes();
+
+    [GeneratedRegex("\u0001([0-9]+)\u0002")]
+    private static partial Regex Placeholder();
 
     /// <summary>Project and build files: the elements and attributes, without comments or layout.</summary>
     private static string Xml(string text)
