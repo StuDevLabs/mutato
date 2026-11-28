@@ -336,10 +336,17 @@ internal static class MutantQueries
                 i++; // and its value
                 continue;
             }
-            if (args[i] is "--all" or "--detach" or "--shared-output"
-                || args[i].StartsWith("--files=", StringComparison.Ordinal)
-                || args[i].StartsWith("--json=", StringComparison.Ordinal)
-                || args[i].StartsWith("--html=", StringComparison.Ordinal))
+            if (args[i] is "--all" or "--detach" or "--shared-output")
+            {
+                // A switch can be given its value as the next token: that goes with it.
+                if (i + 1 < args.Count && bool.TryParse(args[i + 1], out _))
+                {
+                    i++;
+                }
+                continue;
+            }
+            if (new[] { "--files=", "--json=", "--html=", "--all=", "--detach=", "--shared-output=" }
+                    .Any(p => args[i].StartsWith(p, StringComparison.Ordinal)))
             {
                 continue;
             }

@@ -145,6 +145,8 @@ public class MutantRecheckTests
                     "/elsewhere/report.html",
                     "--json=/elsewhere/report.json",
                     "--shared-output",
+                    "true",
+                    "--detach=true",
                     "--no-html"
                 ]))
             .IsEquivalentTo([
