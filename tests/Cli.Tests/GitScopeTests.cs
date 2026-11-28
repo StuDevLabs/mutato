@@ -766,6 +766,72 @@ public class GitScopeTests
     }
 
     [Test]
+    public async Task Expand_throws_on_a_fan_out_miscount_that_still_ascends()
+    {
+        // One count off by one keeps the table ascending but drops the bucket's last name; the names either side of
+        // the bucket give it away.
+        var (dir, types) = DensePackedRepo("short-hash-miscount-fanout");
+        var idx = Directory.GetFiles(Path.Combine(dir, ".git", "objects", "pack"), "*.idx").Single();
+        var target = types.Keys.First();
+        var at = 8 + Convert.ToByte(target[..2], 16) * 4;
+        File.SetAttributes(idx, FileAttributes.Normal); // git writes packs read-only
+        using (var f = new FileStream(idx, FileMode.Open, FileAccess.ReadWrite))
+        {
+            var count = new byte[4];
+            f.Position = at;
+            f.ReadExactly(count);
+            var lowered = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(count) - 1;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(count, lowered);
+            f.Position = at;
+            f.Write(count);
+        }
+
+        await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), target[..6]))
+            .Throws<InvalidDataException>();
+    }
+
+    [Test]
+    public async Task V1_index_in_an_alternate_store_gets_general_advice()
+    {
+        // The concrete command names this repository's own pack dir, which doesn't hold the alternate's pack.
+        var lender = NewRepo("short-hash-alt-v1-lender");
+        Write(lender, "A.cs", Lines("class A { }"));
+        Commit(lender, "base");
+        var head = GitOut(lender, "rev-parse", "HEAD");
+        Git(lender, "repack", "-a", "-d", "-q");
+        var packDir = Path.Combine(lender, ".git", "objects", "pack");
+        var idx = Directory.GetFiles(packDir, "*.idx").Single();
+        File.SetAttributes(idx, FileAttributes.Normal); // git writes packs read-only
+        File.Delete(idx);
+        Git(packDir, "index-pack", "--index-version=1", "-o", idx, Path.ChangeExtension(idx, ".pack"));
+        var borrower = NewRepo("short-hash-alt-v1-borrower");
+        Write(
+            borrower,
+            Path.Combine(".git", "objects", "info", "alternates"),
+            Path.Combine(lender, ".git", "objects") + "\n");
+
+        string MessageFrom(string repo)
+        {
+            try
+            {
+                AbbreviatedHash.Expand(Path.Combine(repo, ".git"), head[..7]);
+                return "";
+            }
+            catch (InvalidDataException e)
+            {
+                return e.Message;
+            }
+        }
+
+        await Assert.That(MessageFrom(lender)).Contains(AbbreviatedHash.ReindexCommand(idx)!);
+        await Assert
+            .That(MessageFrom(borrower))
+            .Contains("git index-pack --index-version=2")
+            .And
+            .DoesNotContain("rev-parse");
+    }
+
+    [Test]
     public async Task Expand_throws_on_a_pack_index_whose_fan_out_falls()
     {
         // A bucket read from a fan-out that falls could leave a competing match out, so the index is refused.

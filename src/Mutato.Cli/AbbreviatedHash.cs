@@ -34,12 +34,13 @@ public static class AbbreviatedHash
 
         prefix = prefix.ToLowerInvariant();
         var found = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var objects in ObjectStores(gitDir))
+        var stores = ObjectStores(gitDir);
+        for (var i = 0; i < stores.Count; i++)
         {
-            AddLoose(objects, prefix, found);
-            foreach (var idx in Files(Path.Combine(objects, "pack"), "*.idx"))
+            AddLoose(stores[i], prefix, found);
+            foreach (var idx in Files(Path.Combine(stores[i], "pack"), "*.idx"))
             {
-                AddPacked(idx, prefix, found);
+                AddPacked(idx, prefix, found, ownStore: i == 0); // the repository's own store comes first
             }
         }
 
@@ -66,9 +67,10 @@ public static class AbbreviatedHash
             : null;
     }
 
-    /// <summary>How to fix a v1 index, as the tail of a sentence.</summary>
-    internal static string ReindexAdvice(string idxPath) =>
-        ReindexCommand(idxPath) is { } command
+    /// <summary>How to fix a v1 index, as the tail of a sentence. The concrete command names the repository's own
+    /// store, so an index in an alternate store gets the general advice: the command would miss its pack.</summary>
+    internal static string ReindexAdvice(string idxPath, bool ownStore = true) =>
+        ownStore && ReindexCommand(idxPath) is { } command
             ? $"`{command}` rewrites it as version 2"
             : "`git index-pack --index-version=2` on its pack rewrites it as version 2";
 
@@ -292,11 +294,11 @@ public static class AbbreviatedHash
     /// <summary>Pack index v2 (<c>\377tOc</c>, version 2): a 256-entry cumulative fan-out by first byte, then the
     /// sorted names back to back. Any other index is an error: GitReader can't read the headerless v1 either, so a
     /// name found there would only fail later, and skipping the index could make a prefix look unique.</summary>
-    static void AddPacked(string idxPath, string prefix, SortedSet<string> found)
+    static void AddPacked(string idxPath, string prefix, SortedSet<string> found, bool ownStore)
     {
         try
         {
-            ReadPacked(idxPath, prefix, found);
+            ReadPacked(idxPath, prefix, found, ownStore);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -305,7 +307,7 @@ public static class AbbreviatedHash
         }
     }
 
-    static void ReadPacked(string idxPath, string prefix, SortedSet<string> found)
+    static void ReadPacked(string idxPath, string prefix, SortedSet<string> found, bool ownStore)
     {
         using var f = new FileStream(
             idxPath,
@@ -317,7 +319,7 @@ public static class AbbreviatedHash
         {
             throw new InvalidDataException(
                 $"pack index {idxPath} is version {version}, which mutato can't read (only version 2); "
-              + ReindexAdvice(idxPath));
+              + ReindexAdvice(idxPath, ownStore));
         }
 
         const long namesAt = 8 + 256 * 4;
@@ -326,10 +328,31 @@ public static class AbbreviatedHash
         var firstByte = Convert.ToByte(prefix[..2], 16);
         var lo = firstByte == 0 ? 0 : fanout[firstByte - 1];
         var hi = fanout[firstByte];
+        var name = new byte[HashBytes];
+
+        // The bucket's bounds, checked against the names on either side of it: with the names sorted, that makes it
+        // exactly the names starting with this byte, so a miscounted fan-out can't hide one even while it ascends.
+        if (lo > 0)
+        {
+            ReadName(f, namesAt + (long)(lo - 1) * HashBytes, name);
+            if (name[0] >= firstByte)
+            {
+                throw new InvalidDataException(
+                    $"pack index {idxPath} is malformed: fan-out {firstByte - 1:x2} is too high");
+            }
+        }
+
+        if (hi < fanout[255])
+        {
+            ReadName(f, namesAt + (long)hi * HashBytes, name);
+            if (name[0] <= firstByte)
+            {
+                throw new InvalidDataException($"pack index {idxPath} is malformed: fan-out {firstByte:x2} is too low");
+            }
+        }
 
         // Lower bound of the prefix among the names in the first-byte bucket, then read forward while they match.
         var key = PrefixKey(prefix);
-        var name = new byte[HashBytes];
         var (a, b) = (lo, hi);
         while (a < b)
         {
