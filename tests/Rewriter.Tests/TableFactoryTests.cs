@@ -105,11 +105,18 @@ public class TableFactoryTests
                 "z",
         #endif
             };
+
+            // A key that assigns an out parameter: the one-entry table would never assign it.
+            public static System.Collections.Generic.Dictionary<int, string> Keyed(out int last) => new()
+            {
+                [0] = "a", [last = 1] = "b", [2] = "c", [3] = "d", [4] = "e",
+                [5] = "f", [6] = "g", [7] = "h", [8] = "i",
+            };
         }
         """;
 
     [Test]
-    public async Task A_mixed_type_array_or_a_table_with_a_directive_keeps_a_mutant_for_its_data()
+    public async Task A_mixed_type_array_a_directive_or_an_assigning_key_keeps_a_mutant_for_its_data()
     {
         var r = Snippets.Rewrite(Awkward);
         await Snippets.AssertMutatedCompiles(r);
@@ -120,6 +127,8 @@ public class TableFactoryTests
         // A directive inside the table: no collapse, so each entry is a site of its own.
         await Assert.That(r.In("Conditional").Where(m => m.Category == "DataTable")).IsEmpty().Because(r.Dump());
         await Assert.That(r.In("Conditional").Count(m => m.Category == "String")).IsEqualTo(9).Because(r.Dump());
+        await Assert.That(r.In("Keyed").Where(m => m.Category == "DataTable")).IsEmpty().Because(r.Dump());
+        await Assert.That(r.In("Keyed").Count(m => m.Category == "String")).IsEqualTo(9).Because(r.Dump());
     }
 
     [Test]
