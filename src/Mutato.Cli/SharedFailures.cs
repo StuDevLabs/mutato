@@ -94,6 +94,15 @@ internal sealed class SharedFailures<T>
         }
     }
 
+    /// <summary>Whether a fresh worker has passed a kill with this failure.</summary>
+    public bool IsSuspect(string killer, string hash)
+    {
+        lock (gate)
+        {
+            return failures.TryGetValue((killer, hash), out var f) && f.Suspect;
+        }
+    }
+
     /// <summary>A fresh worker failed <paramref name="killer"/> with this message: the failure is the mutants' own,
     /// unless a fresh worker has already passed one of its kills. The kills taken as read stay kept, since a fresh
     /// reading of another of them may still pass.</summary>

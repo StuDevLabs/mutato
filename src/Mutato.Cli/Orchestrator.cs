@@ -4091,7 +4091,7 @@ public static partial class Orchestrator
                 // (SharedFailures). Fresh readings vouch for theirs; a kill the history trusts, or one decided fresh, is
                 // not re-decided. MUTATO_SHARED_FAILURES=0 turns it off.
                 bool sharedRedecided = false;
-                if (SharedFailuresOn && sweepKind == SweepKind.Scoring && !abort.IsCancellationRequested
+                if (SharedFailuresOn && sweepKind == SweepKind.Scoring
                     && m.Source?.File is { } sharedFile
                     && res is
                     {
@@ -4102,13 +4102,28 @@ public static partial class Orchestrator
                         MessageHash: { } sharedHash
                     })
                 {
+                    var firstReading = !killRecheck && !seenBefore && !replaySkippedTrusted && poisonedBy is null;
                     // Not a survivor's fresh read (#611): its kill has a vet of its own to pass.
-                    if (carriedFrom > 0 || warmFirstRecheck || offFlowRecheck || survivorRecheck || cleanReplayed)
+                    if (abort.IsCancellationRequested)
+                    {
+                        // No fresh worker on the way out. A kill with a failure already in doubt goes with the ones
+                        // handed back, which the run withdraws, so it is left unscored rather than Killed.
+                        if (firstReading && carriedFrom == 0 && !warmFirstRecheck && !offFlowRecheck && !survivorRecheck
+                            && !cleanReplayed && sharedFailures.IsSuspect(sharedKiller, sharedHash))
+                        {
+                            SharedSuspects.Add(m);
+                        }
+                    }
+                    else if (carriedFrom > 0 || warmFirstRecheck || offFlowRecheck || survivorRecheck || cleanReplayed)
                     {
                         sharedFailures.Vouch(sharedKiller, sharedHash);
                     }
-                    else if (!killRecheck && !seenBefore && !replaySkippedTrusted && poisonedBy is null
-                        && sharedFailures.Redecide(sharedKiller, sharedHash, m, sharedFile, worker.TraceId))
+                    else if (firstReading && sharedFailures.Redecide(
+                            sharedKiller,
+                            sharedHash,
+                            m,
+                            sharedFile,
+                            worker.TraceId))
                     {
                         Interlocked.Increment(ref SharedRedecided);
                         sharedRedecided = true;

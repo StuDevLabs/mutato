@@ -64,6 +64,8 @@ public class SharedFailuresTests
 
         await Assert.That(f.Redecide(Doc, Leaked, 1032, "PooledList.cs", worker: 3)).IsTrue();
         await Assert.That(f.Overturned(Doc, Leaked)).IsEquivalentTo([487, 488]);
+        await Assert.That(f.IsSuspect(Doc, Leaked)).IsTrue();
+        await Assert.That(f.IsSuspect(Doc, "another-message")).IsFalse();
 
         // From now on every kill with it is re-decided, and each is handed back once only.
         await Assert.That(f.Redecide(Doc, Leaked, 489, "Parser.Number.cs", worker: 5)).IsTrue();
