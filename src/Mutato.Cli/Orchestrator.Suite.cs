@@ -955,7 +955,12 @@ public static partial class Orchestrator
                 trustedKills: trustedKills,
                 survivedLastRun: survivedLastRun,
                 replayTrusted: killsSeenBefore,
-                killedLastRun: killedLastRun);
+                killedLastRun: killedLastRun)
+            {
+                // The host the workers really built, since a TUnit host can fall back to the MTP one.
+                SharedFailuresOn = SharedFailureRecheck.OnFor(historyHost,
+                    Environment.GetEnvironmentVariable("MUTATO_SHARED_FAILURES")),
+            };
             Sweep = sweep;
             // The prediction's second term, said out loud (#326). It is measured per run, so it is
             // the one budget input that varies with the machine the coverage pass happened to land
@@ -1237,7 +1242,19 @@ public static partial class Orchestrator
                     + "in a fresh worker decided nothing");
             }
 
-            // 4c. Kills that name a snapshot file may be another process's doing. Everything that could
+            // 4c. Kills taken as read with a failure a fresh worker later didn't repeat for another mutant.
+            await RecheckSharedFailuresAsync(
+                sweep,
+                pool,
+                ui,
+                coverage,
+                plan,
+                baseline.SuiteWallMs,
+                ledger,
+                abort.Token,
+                run);
+
+            // 4d. Kills that name a snapshot file may be another process's doing. Everything that could
             // have collided has finished, so decide them again (see SnapshotFiles).
             await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
                 effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds,
