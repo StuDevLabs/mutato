@@ -571,6 +571,54 @@ public class GitScopeTests
     }
 
     [Test]
+    public async Task Expand_follows_six_alternate_links_and_no_more()
+    {
+        // Git reads the alternates of stores up to depth 5 (the repository's own is 0), so a chain R0 -> ... -> R6
+        // reaches R6, and R7 one link further is ignored.
+        var repos = Enumerable.Range(0, 8).Select(i => NewRepo($"short-hash-alt-chain-{i}")).ToArray();
+        for (var i = 0; i < 7; i++)
+        {
+            Write(repos[i], Path.Combine(".git", "objects", "info", "alternates"),
+                Path.Combine(repos[i + 1], ".git", "objects") + "\n");
+        }
+
+        string HeadOf(string dir, string file)
+        {
+            Write(dir, file, Lines($"class {Path.GetFileNameWithoutExtension(file)} {{ }}"));
+            Commit(dir, "base");
+            return GitOut(dir, "rev-parse", "HEAD");
+        }
+
+        var sixth = HeadOf(repos[6], "Six.cs");
+        var seventh = HeadOf(repos[7], "Seven.cs");
+        var gitDir = Path.Combine(repos[0], ".git");
+
+        await Assert.That(AbbreviatedHash.Expand(gitDir, sixth[..7])).Contains(sixth);
+        await Assert.That(AbbreviatedHash.Expand(gitDir, seventh[..7])).DoesNotContain(seventh);
+    }
+
+    [Test]
+    public async Task Expand_keeps_spaces_in_an_unquoted_alternates_entry()
+    {
+        // Git takes an unquoted entry as the raw line, so a store whose name ends in a space is that store.
+        if (OperatingSystem.IsWindows())
+        {
+            Skip.Test("Windows drops trailing spaces from path names");
+        }
+
+        var lender = NewRepo("short-hash-alt-trailing-lender");
+        Write(lender, "A.cs", Lines("class A { }"));
+        Commit(lender, "base");
+        var head = GitOut(lender, "rev-parse", "HEAD");
+        var pool = Path.Combine(lender, "pool "); // the store itself is named with the trailing space
+        Directory.Move(Path.Combine(lender, ".git", "objects"), pool);
+        var borrower = NewRepo("short-hash-alt-trailing-borrower");
+        Write(borrower, Path.Combine(".git", "objects", "info", "alternates"), "# a comment line\r\n" + pool + "\r\n");
+
+        await Assert.That(AbbreviatedHash.Expand(Path.Combine(borrower, ".git"), head[..7])).Contains(head);
+    }
+
+    [Test]
     public async Task Expand_throws_on_an_alternate_store_it_cannot_search()
     {
         // Directory.Exists answers false for a store it can't stat, which would make a prefix shared with a commit

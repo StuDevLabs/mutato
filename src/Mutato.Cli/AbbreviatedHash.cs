@@ -51,7 +51,9 @@ public static class AbbreviatedHash
     public static bool BorrowsObjects(string gitDir) =>
         AlternateEntries(Path.Combine(CommonDir(gitDir), "objects")).Count > 0;
 
-    /// <summary>Git's own cap on alternates nesting: stores linked deeper than this are ignored, by git too.</summary>
+    /// <summary>Git's own cap on alternates nesting: it reads the alternates of stores up to this many links from the
+    /// repository's own (which is depth 0), so a chain reaches six links; stores further out are ignored, by git
+    /// too.</summary>
     const int MaxAlternateDepth = 5;
 
     /// <summary>The objects directory a gitdir reads from (the common dir's, for a linked worktree), then its
@@ -70,7 +72,7 @@ public static class AbbreviatedHash
             }
 
             stores.Add(dir);
-            if (next.Depth < MaxAlternateDepth)
+            if (next.Depth <= MaxAlternateDepth)
             {
                 foreach (var alt in AlternateEntries(dir))
                 {
@@ -96,8 +98,9 @@ public static class AbbreviatedHash
         var text = ReadIfPresent(Path.Combine(objectsDir, "info", "alternates"));
         foreach (var line in text?.Split('\n') ?? [])
         {
-            var alt = line.Trim();
-            if (alt.Length > 0 && !alt.StartsWith('#'))
+            // As git reads it: the raw line, spaces and all (only a CRLF's \r dropped); # in column 0 is a comment.
+            var alt = line.TrimEnd('\r');
+            if (alt.Length > 0 && alt[0] != '#')
             {
                 entries.Add(Path.GetFullPath(UnquoteC(alt), objectsDir));
             }
