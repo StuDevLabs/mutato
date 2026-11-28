@@ -286,7 +286,7 @@ public class SeveralSuitesTests : IDisposable
     }
 
     private static HistorySource Source(string setup) =>
-        new("", RunHistory.EngineVersion, "tunit-runner", 1, 10, setup);
+        new("", VerdictEpoch.Engine, "tunit-runner", 1, 10, setup);
 
     [Test]
     public async Task A_survivor_of_several_suites_is_reused_only_under_the_same_set_of_setups()
@@ -349,7 +349,7 @@ public class SeveralSuitesTests : IDisposable
         var next = new RunHistory().Next(observed, a, 100,
             recheck: new RecheckObservation(
                 11,
-                RunHistory.EngineVersion,
+                VerdictEpoch.Engine,
                 "tunit-runner",
                 "tests=A",
                 RecheckAnswer.Clean,
@@ -358,7 +358,7 @@ public class SeveralSuitesTests : IDisposable
             otherSuites: [
                 (new RecheckObservation(
                     22,
-                    RunHistory.EngineVersion,
+                    VerdictEpoch.Engine,
                     "tunit-runner",
                     "tests=B",
                     RecheckAnswer.Clean,
