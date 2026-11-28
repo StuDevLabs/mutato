@@ -1,0 +1,468 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Mutato;
+
+namespace Mutato.Cli;
+
+/// <summary>One covering test, as the results file lists it once for every mutant that names it.</summary>
+internal sealed record ResultTest
+{
+    public required string Name
+    {
+        get; init;
+    }
+    /// <summary>Its unmutated duration, from the coverage pass; null when the host didn't time it.</summary>
+    public double? BaselineMs
+    {
+        get; init;
+    }
+}
+
+/// <summary>One mutant of a detached run, as <c>results.json</c> keeps it (#641).</summary>
+internal sealed record ResultMutant
+{
+    /// <summary>The <see cref="MutantHandles">mutant handle</see>: stable across edits to tests and to other code.
+    /// </summary>
+    public required string Handle
+    {
+        get; init;
+    }
+    /// <summary>The source file, relative to the repo directory, with forward slashes.</summary>
+    public required string File
+    {
+        get; init;
+    }
+    public int Line
+    {
+        get; init;
+    }
+    public int Column
+    {
+        get; init;
+    }
+    public int EndLine
+    {
+        get; init;
+    }
+    public int EndColumn
+    {
+        get; init;
+    }
+    public required string Operator
+    {
+        get; init;
+    }
+    /// <summary>The operator's own description of the change (<c>&gt;  -&gt;  &gt;=</c>).</summary>
+    public required string Description
+    {
+        get; init;
+    }
+    /// <summary>The source text the mutant replaces, capped at <see cref="RunResults.MaxText"/> characters.</summary>
+    public required string Original
+    {
+        get; init;
+    }
+    /// <summary>What replaces it when the mutant is active ("" when the code is removed).</summary>
+    public string? Replacement
+    {
+        get; init;
+    }
+    /// <summary>A hash of the whole lines its span covers, as its handle's key read them (<see cref="RunResults.LinesHash"/>):
+    /// what a recheck checks the lines against before it trusts them. Null when the file couldn't be read.</summary>
+    public string? Lines
+    {
+        get; init;
+    }
+    /// <summary>The containing member, <c>Type.Member</c>.</summary>
+    public required string Member
+    {
+        get; init;
+    }
+    /// <summary><see cref="RunResults.Status"/>.</summary>
+    public required string Status
+    {
+        get; init;
+    }
+    /// <summary>Which path decided the verdict and on what evidence.</summary>
+    public string? Reason
+    {
+        get; init;
+    }
+    /// <summary>Why mutato doesn't stand behind this verdict (never scored, a timeout inferred from a budget, a
+    /// first-touch verdict left warm); null for one it does.</summary>
+    public string? TrustNote
+    {
+        get; init;
+    }
+    /// <summary>The test that scored the kill, as an index into <see cref="RunResults.Tests"/>.</summary>
+    public int? KilledBy
+    {
+        get; init;
+    }
+    /// <summary>The covering tests, as indices into <see cref="RunResults.Tests"/>: at most
+    /// <see cref="RunResults.MaxTestsPerMutant"/>, and <see cref="TestCount"/> says how many there were.</summary>
+    public IReadOnlyList<int> Tests
+    {
+        get; init;
+    } = [];
+    public int TestCount
+    {
+        get; init;
+    }
+    /// <summary>The target project the mutant belongs to, in a run with several.</summary>
+    public string? Target
+    {
+        get; init;
+    }
+}
+
+/// <summary>The run's totals, as the summary counts them.</summary>
+internal sealed record ResultTotals
+{
+    public int Killed
+    {
+        get; init;
+    }
+    public int Survived
+    {
+        get; init;
+    }
+    public int NoCoverage
+    {
+        get; init;
+    }
+    public int Timeouts
+    {
+        get; init;
+    }
+    public int Pending
+    {
+        get; init;
+    }
+    public double Score
+    {
+        get; init;
+    }
+    public string Basis
+    {
+        get; init;
+    } = "covered";
+}
+
+/// <summary>
+/// A detached run's <c>results.json</c> (#641): every mutant with its handle, place, change, verdict and covering
+/// tests, written beside the report when the run ends (or is cancelled). The query surfaces (<c>mutato survivors</c>,
+/// <c>mutato mutant</c>, the MCP tools) read only this and the source, and only ever return a bounded slice of it.
+/// </summary>
+internal sealed record RunResults
+{
+    public const string FileName = "results.json";
+    public const int MaxText = 2000;
+    public const int MaxTestsPerMutant = 100;
+
+    public required ResultTotals Totals
+    {
+        get; init;
+    }
+    /// <summary>The run's trust notes, as the report's banner shows them.</summary>
+    public IReadOnlyList<string> Trust
+    {
+        get; init;
+    } = [];
+    public bool Aborted
+    {
+        get; init;
+    }
+    public IReadOnlyList<ResultTest> Tests
+    {
+        get; init;
+    } = [];
+    public IReadOnlyList<ResultMutant> Mutants
+    {
+        get; init;
+    } = [];
+
+    public static string PathIn(string runDir) => Path.Combine(runDir, FileName);
+
+    /// <summary>A verdict as the results name it.</summary>
+    public static string Status(MutantStatus s) => s switch
+    {
+        MutantStatus.Killed => "killed",
+        MutantStatus.Survived => "survived",
+        MutantStatus.NoCoverage => "noCoverage",
+        MutantStatus.Timeout => "timeout",
+        MutantStatus.CompileError => "compileError",
+        _ => "pending",
+    };
+
+    /// <summary>The results of a finished run, from what its report is made of.</summary>
+    /// <param name="keyCatalog">Every mutant the build made, the run's scope or not: a handle's ordinal counts identical
+    /// mutants in one member, so it is taken over the whole build, as the run history's keys are.</param>
+    /// <param name="reportTests">The tests by name, as the reports name them.</param>
+    /// <param name="targetOf">Each mutant's target in a run with several; null with one, named by
+    /// <paramref name="targetName"/>.</param>
+    /// <param name="divergent">The mutants the isolation audit got another verdict for in another order.</param>
+    /// <param name="sourcesFrom">When the build read the sources: a file written since is not the one it built. The
+    /// default is when this process started.</param>
+    public static RunResults From(RunOutcome outcome, IReadOnlyList<Mutant> keyCatalog, string repoDir,
+        IReadOnlyDictionary<int, string[]> coveredBy,
+        IReadOnlyDictionary<string, double> baselines, ReportTests reportTests, IReadOnlyList<string> trust,
+        Func<Mutant, string>? targetOf,
+        string targetName, int timeouts, ScoreBasis basis, bool aborted, DateTime? sourcesFrom = null,
+        IReadOnlyCollection<int>? divergent = null)
+    {
+        var auditDivergent = divergent?.ToHashSet() ?? [];
+        var handles = MutantHandles.For(keyCatalog, repoDir, targetOf ?? (_ => targetName));
+        var runStarted = sourcesFrom ?? RunStartedUtc();
+        var tests = new List<ResultTest>();
+        var testIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        int IndexOf(string uid)
+        {
+            if (!testIndex.TryGetValue(uid, out var i))
+            {
+                i = tests.Count;
+                testIndex[uid] = i;
+                tests.Add(new ResultTest
+                {
+                    Name = reportTests.NameOf(uid),
+                    BaselineMs = baselines.TryGetValue(uid, out var ms) ? Math.Round(ms, 1) : null,
+                });
+            }
+            return i;
+        }
+
+        var sources = new SourceLines();
+        var mutants = new List<ResultMutant>();
+        foreach (var m in outcome.Catalog)
+        {
+            if (m.IsData || m.Source is not { } s || !handles.TryGetValue(m.Id, out var handle))
+            {
+                continue;
+            }
+
+            var verdict = outcome.Of(m);
+            var covering = coveredBy.GetValueOrDefault(m.Id)?.Where(u => u != CoverageMap.Sentinel).ToArray() ?? [];
+            mutants.Add(new ResultMutant
+            {
+                Handle = handle,
+                File = Relative(repoDir, s.File),
+                Line = s.StartLine,
+                Column = s.StartColumn,
+                EndLine = s.EndLine,
+                EndColumn = s.EndColumn,
+                Operator = m.Operator,
+                Description = m.Symbol,
+                Original = Cap(BuildTimeSpan(sources, s, runStarted)),
+                Lines = sources.Of(s.File) is { } text && s.StartLine >= 1 && s.EndLine <= text.Length
+                    && s.EndLine >= s.StartLine
+                    ? LinesHash(string.Join('\n', text[(s.StartLine - 1)..s.EndLine]))
+                    : null,
+                Replacement = m.Replacement is { } r ? Cap(r) : null,
+                Member = $"{m.DeclaringType}.{m.MethodName}",
+                Status = Status(verdict.Status),
+                Reason = verdict.Reason ?? verdict.InferredReason,
+                TrustNote = TrustNoteOf(verdict, outcome.FirstTouchLeftWarm.Contains(m.Id), aborted,
+                    auditDivergent.Contains(m.Id)),
+                KilledBy = verdict.KilledBy is { } k ? IndexOf(k) : null,
+                Tests = covering.Take(MaxTestsPerMutant).Select(IndexOf).ToList(),
+                TestCount = covering.Length,
+                Target = targetOf?.Invoke(m),
+            });
+        }
+
+        return new RunResults
+        {
+            Totals = new ResultTotals
+            {
+                Killed = outcome.Killed,
+                Survived = outcome.Survived,
+                NoCoverage = outcome.NoCoverage,
+                Timeouts = timeouts,
+                Pending = outcome.Pending,
+                Score = Math.Round(basis == ScoreBasis.All ? outcome.ScoreAll : outcome.Score, 1),
+                Basis = basis == ScoreBasis.All ? "all" : "covered",
+            },
+            Trust = trust,
+            Aborted = aborted,
+            Tests = tests,
+            Mutants = mutants.OrderBy(x => x.File, StringComparer.Ordinal).ThenBy(x => x.Line).ThenBy(x => x.Column)
+                .ToList(),
+        };
+    }
+
+    /// <summary>Why mutato wouldn't stand behind <paramref name="v"/>: a mutant never scored, a verdict inferred from a
+    /// budget rather than watched (a cooperative or hard timeout), one the isolation audit got another verdict for, or
+    /// one decided where an earlier mutant could have filled the cache it reads. Null for a verdict it does stand behind.</summary>
+    internal static string? TrustNoteOf(
+        Verdict v,
+        bool firstTouchLeftWarm,
+        bool aborted,
+        bool auditDivergent = false) =>
+        v.Status == MutantStatus.Pending
+            ? aborted
+                ? "never scored: the run was cancelled before it got here"
+                : "never scored: mutato reached no verdict"
+            : v.Status == MutantStatus.Timeout || v.Inferred
+                ? $"timed out rather than failed a test ({v.InferredReason ?? "past its budget"}); a busy machine can cause that"
+                : v.DeadlineEnded
+                    ? "killed when a deadline guard stopped a wait, not by a failing assertion; a busy machine can cause that"
+                    : auditDivergent
+                        ? "the isolation audit re-decided it in another order and got another verdict: treat it as unknown"
+                        : firstTouchLeftWarm
+                            ? RunOutcome.FirstTouchLeftWarmReason
+                            : null;
+
+    /// <summary>A short hash of source lines, for telling later whether they are the same.</summary>
+    internal static string LinesHash(string lines) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(lines)),
+            0, 8);
+
+    private static string Cap(string s) => s.Length <= MaxText ? s : s[..MaxText] + "…";
+
+    /// <summary>The mutant's source text as the build saw it. The build records a one-line span's text whole. Of a span
+    /// over several lines it records only the first line, so the rest is read from the file, and only from a file not
+    /// written since the run started: a run can take long enough for the file to be edited meanwhile, on any of the
+    /// span's lines. Otherwise it is the first line, marked as cut.</summary>
+    private static string BuildTimeSpan(SourceLines sources, SourceInfo s, DateTime runStartedUtc) =>
+        s.StartLine == s.EndLine
+            ? s.SpanText
+            : UnwrittenSince(s.File, runStartedUtc) && sources.Span(s) is { } live
+                ? live
+                : s.LineText.Trim() + " …";
+
+    private static bool UnwrittenSince(string file, DateTime utc)
+    {
+        try
+        {
+            return File.Exists(file) && File.GetLastWriteTimeUtc(file) < utc;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static DateTime RunStartedUtc()
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        return self.StartTime.ToUniversalTime();
+    }
+
+    internal static string Relative(string repoDir, string path)
+    {
+        var rel = Path.GetRelativePath(repoDir, path);
+        return (rel.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(rel) ? path : rel).Replace(
+            '\\',
+            '/');
+    }
+
+    public void Write(string runDir)
+    {
+        var path = PathIn(runDir);
+        var tmp = $"{path}.{Environment.ProcessId}.tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(this, RunResultsJsonContext.Default.RunResults));
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    public static RunResults? Read(string runDir)
+    {
+        try
+        {
+            var path = PathIn(runDir);
+            return File.Exists(path)
+                ? JsonSerializer.Deserialize(File.ReadAllText(path), RunResultsJsonContext.Default.RunResults)
+                : null;
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The source files' lines, read once each.</summary>
+    internal sealed class SourceLines
+    {
+        private readonly Dictionary<string, string[]?> files = new(StringComparer.Ordinal);
+
+        public string[]? Of(string file)
+        {
+            if (!files.TryGetValue(file, out var lines))
+            {
+                try
+                {
+                    lines = File.Exists(file)
+                        ? File.ReadAllText(file).Split('\n').Select(l => l.TrimEnd('\r')).ToArray()
+                        : null;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    lines = null;
+                }
+                files[file] = lines;
+            }
+            return lines;
+        }
+
+        /// <summary>The exact text of a span, across lines; null when the file no longer holds it.</summary>
+        public string? Span(SourceInfo s)
+        {
+            if (Of(s.File) is not { } lines || s.StartLine < 1 || s.EndLine > lines.Length || s.EndLine < s.StartLine)
+            {
+                return null;
+            }
+
+            var first = lines[s.StartLine - 1];
+            var last = lines[s.EndLine - 1];
+            var startCol = Math.Clamp(s.StartColumn - 1, 0, first.Length);
+            var endCol = Math.Clamp(s.EndColumn - 1, 0, last.Length);
+            if (s.StartLine == s.EndLine)
+            {
+                return endCol >= startCol ? first[startCol..endCol] : first.Trim();
+            }
+
+            return string.Join('\n',
+                [first[startCol..], .. lines[s.StartLine..(s.EndLine - 1)], last[..endCol]]);
+        }
+    }
+}
+
+/// <summary>
+/// The mutant handle (#641): a name for one mutant that a later run gives the same mutant, so an agent can write
+/// tests and then recheck exactly the mutants it aimed at. It is a short hash of the run history's own key for the
+/// mutant (<see cref="MutantKeys"/>): the file, the containing member, the operator, the mutant's change, and the
+/// source lines its span covers, with columns, plus an ordinal for identical mutants in one member. So test code
+/// never moves a handle, and neither does an edit elsewhere in the file (no line numbers are in it); an edit to the
+/// mutant's own lines makes it a different mutant, with a different handle. The file is taken relative to the repo
+/// directory, and the target's name (its assembly file) is part of the hash, so a file compiled into two targets (a
+/// linked file) gives each of its mutants one handle per target, whichever targets a run has.
+/// </summary>
+internal static class MutantHandles
+{
+    public const int Length = 12;
+
+    /// <summary>Every mutant's handle, keyed by its id; <paramref name="targetOf"/> names the target (the assembly
+    /// file) each one is compiled into.</summary>
+    public static Dictionary<int, string> For(IReadOnlyList<Mutant> catalog, string repoDir,
+        Func<Mutant, string> targetOf) =>
+        // Keyed target by target, with the target's name in the hash, as the run history keeps one history per target:
+        // a file linked into two targets has a mutant in each with the same key, and neither takes an ordinal from the
+        // other, so a handle depends neither on the catalog's order nor on which other targets the run had.
+        catalog.GroupBy(targetOf, StringComparer.Ordinal)
+            .SelectMany(
+                g => MutantKeys.Readable(g, repoDir).Select(kv => (Id: kv.Key, Handle: Hash($"{g.Key}|{kv.Value}"))))
+            .ToDictionary(x => x.Id, x => x.Handle);
+
+    /// <summary>True for a string shaped like a handle.</summary>
+    public static bool IsHandle(string s) => s.Length == Length && s.All(char.IsAsciiHexDigitLower);
+
+    private static string Hash(string key) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)), 0,
+            Length / 2);
+}
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(RunResults))]
+internal sealed partial class RunResultsJsonContext : JsonSerializerContext;

@@ -272,11 +272,10 @@ try
     // mutation to source files whose name or path matches. Complements MUTATO_FILTER for
     // libraries that put everything in one partial type (LINQ/Humanizer-shape) where a
     // type-prefix can't sub-scope. Comma-separated; empty = every user source.
-    var fileGlobs = (request.FileGlobs ?? "")
-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    var fileGlobs = FileGlob.Split(request.FileGlobs);
     if (fileGlobs.Length > 0)
     {
-        userSources = userSources.Where(p => fileGlobs.Any(g => FileGlobMatches(g, p)))
+        userSources = userSources.Where(p => fileGlobs.Any(g => FileGlob.Matches(g, p)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -857,16 +856,6 @@ static string Quote(string s) => "\"" + s + "\"";
 // `**` = across segments, `?` = one char. Matches against the bare file name AND as a
 // path suffix, so "Window*.cs" hits ".../WindowLeft.cs" and "Retry/*.cs" hits a nested
 // dir — without the caller needing to know the absolute layout.
-static bool FileGlobMatches(string g, string path)
-{
-    var norm = path.Replace('\\', '/');
-    var name = norm[(norm.LastIndexOf('/') + 1)..];
-    var body = Regex.Escape(g.Replace('\\', '/'))
-        .Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*").Replace(@"\?", ".");
-    return Regex.IsMatch(name, "^" + body + "$", RegexOptions.IgnoreCase)
-        || Regex.IsMatch(norm, "(^|/)" + body + "$", RegexOptions.IgnoreCase);
-}
-
 static class ResponseFileExtensions
 {
 }

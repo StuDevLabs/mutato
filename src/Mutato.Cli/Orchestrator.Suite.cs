@@ -455,7 +455,7 @@ public static partial class Orchestrator
                 ? host =>
                 {
                     RecheckRecord? Taken(
-                        RunHistory h) => RecheckMemory.Skippable(h, builtTests, RunHistory.EngineVersion,
+                        RunHistory h) => RecheckMemory.Skippable(h, builtTests, VerdictEpoch.Engine,
                         host ?? EffHost, HistorySetup, RunHistory.Today);
 
                     return Taken(historyFile!) is null
@@ -1293,7 +1293,7 @@ public static partial class Orchestrator
         /// <summary>What the history records of the run this suite's verdicts came from: target <paramref name="k"/>'s
         /// suite fingerprint and setup.</summary>
         public HistorySource SourceFor(int k) =>
-            new(History!.Commit, RunHistory.EngineVersion, HistoryHost, SuiteNamesOf[k], Plan.TimeoutSec, Setups[k]);
+            new(History!.Commit, VerdictEpoch.Engine, HistoryHost, SuiteNamesOf[k], Plan.TimeoutSec, Setups[k]);
 
         /// <summary>What the history records of the run this suite's verdict on <paramref name="m"/> came from: its
         /// target's source.</summary>

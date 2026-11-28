@@ -334,6 +334,37 @@ timeout always catches those, but referencing the optional **`Mutato.Testing`** 
 operation magnitudes where the tests already control time. The library is inert under a normal test
 run. See [mutato.dev/docs/hooks](https://mutato.dev/docs/hooks).
 
+## Use with an agent
+
+Mutato has a built-in MCP server, so an agent can operate it with no setup beyond one line:
+
+```bash
+claude mcp add mutato -- dnx --yes dotnet-mutato mcp
+```
+
+On Windows, where `dnx` is a `.cmd` shim, start it through `cmd`:
+`claude mcp add mutato -- cmd /c dnx --yes dotnet-mutato mcp`.
+
+Its tools describe the setup, start a run, wait on it, list the survivors, show one, recheck them
+after new tests, and cancel a run. The server never edits your code: the agent writes the tests.
+
+An agent with a shell (or a script) can use the same commands directly. A run takes minutes to
+hours, so it starts in the background and is checked on later:
+
+```bash
+mutato run --detach            # prints the run id; scoped to your changes against the default branch
+mutato status --wait 60        # phase, progress, time left; the outcome in words once it ends
+mutato survivors               # once the run has ended: survived / untrusted / no-coverage, a page at a time, each with a stable handle
+mutato mutant <handle>         # one mutant: the diff with context, why, and the covering tests
+mutato recheck <handle>...     # after writing tests: look at just those mutants again
+mutato cancel                  # stop it as Ctrl-C would; the partial results stay readable
+```
+
+A detached run outlives the shell that started it and keeps its status, log and report in
+`.mutato/runs/<id>/`. With no `--since`/`--files`/`--filter` it mutates only the working tree's
+changes against the default branch (`--all` for the whole repo), and a clone runs one at a time.
+See [mutato.dev/docs/agents](https://mutato.dev/docs/agents).
+
 ## How it works
 
 1. **Mutate** — during a normal build, `csc-mutato` rewrites your sources into one assembly carrying

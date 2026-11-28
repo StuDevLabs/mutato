@@ -58,12 +58,7 @@ internal static class HistoryStore
         string repoDir, projectId;
         if (FindCheckout(Path.GetDirectoryName(full)!) is { } checkout)
         {
-            var common = PathCanon.Full(checkout.CommonDir);
-            // The main worktree's folder name: <clone>/.git → <clone>. A bare clone's own folder otherwise.
-            var repoName = Path.GetFileName(common) == ".git"
-                ? Path.GetFileName(Path.GetDirectoryName(common))
-                : Path.GetFileName(common);
-            repoDir = $"{Safe(repoName ?? "repo")}-{ShortHash(common)}";
+            repoDir = CloneKey(checkout);
             projectId = Path.GetRelativePath(checkout.Root, full).Replace('\\', '/');
         }
         else
@@ -72,6 +67,24 @@ internal static class HistoryStore
             projectId = full;
         }
         return Path.Combine(CacheRoot(), "history", repoDir, $"{name}-{ShortHash(projectId)}.bin");
+    }
+
+    /// <summary>A name for the clone holding <paramref name="dir"/> that every worktree of it shares (the
+    /// <c>&lt;repo&gt;-&lt;hash&gt;</c> folder of <see cref="DefaultPath"/>), or one for the directory itself outside
+    /// git. What the one-run-per-clone lock of a detached run is named by (#641).</summary>
+    public static string CloneKey(string dir) =>
+        FindCheckout(PathCanon.Full(dir)) is { } checkout
+            ? CloneKey(checkout)
+            : $"no-git-{ShortHash(PathCanon.Full(dir))}";
+
+    private static string CloneKey(Checkout checkout)
+    {
+        var common = PathCanon.Full(checkout.CommonDir);
+        // The main worktree's folder name: <clone>/.git → <clone>. A bare clone's own folder otherwise.
+        var repoName = Path.GetFileName(common) == ".git"
+            ? Path.GetFileName(Path.GetDirectoryName(common))
+            : Path.GetFileName(common);
+        return $"{Safe(repoName ?? "repo")}-{ShortHash(common)}";
     }
 
     /// <summary>How a run's setup names its test project (<see cref="RunHistory.SetupOf"/>): its path within the
@@ -84,6 +97,12 @@ internal static class HistoryStore
             ? Path.GetRelativePath(checkout.Root, full).Replace('\\', '/')
             : full.Replace('\\', '/');
     }
+
+    /// <summary>The git common directory of the clone holding <paramref name="dir"/>, which every worktree of the clone
+    /// shares; null outside git.</summary>
+    public static string? CommonDir(string dir) => FindCheckout(PathCanon.Full(dir))?.CommonDir is { } c
+        ? PathCanon.Full(c)
+        : null;
 
     /// <summary>The root of the git checkout holding <paramref name="dir"/> (the directory with its <c>.git</c>), or
     /// null outside one.</summary>
@@ -133,6 +152,57 @@ internal static class HistoryStore
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return "";
+        }
+    }
+
+    /// <summary>The clone's default branch as a ref <see cref="GitScope"/> resolves (<c>origin/main</c>), for a detached
+    /// run given no scope (#641): what <c>origin/HEAD</c> names, else the first of <c>origin/main</c>,
+    /// <c>origin/master</c>, <c>main</c> and <c>master</c> the clone has. Null outside git or when none exists.</summary>
+    public static string? DefaultBranch(string dir)
+    {
+        try
+        {
+            if (FindCheckout(PathCanon.Full(dir)) is not { } c)
+            {
+                return null;
+            }
+
+            var originHead = Path.Combine(c.CommonDir, "refs", "remotes", "origin", "HEAD");
+            if (File.Exists(originHead)
+                && File.ReadAllText(originHead).Trim() is var target
+                && target.StartsWith("ref: refs/remotes/", StringComparison.Ordinal))
+            {
+                return target["ref: refs/remotes/".Length..];
+            }
+
+            string[] candidates = [
+                "refs/remotes/origin/main",
+                "refs/remotes/origin/master",
+                "refs/heads/main",
+                "refs/heads/master"
+            ];
+            var packedPath = Path.Combine(c.CommonDir, "packed-refs");
+            var packed = File.Exists(packedPath)
+                ? File
+                    .ReadLines(packedPath)
+                    .Select(l => l.IndexOf(' ') is > 0 and var i ? l[(i + 1)..] : "")
+                    .ToHashSet()
+                : [];
+            foreach (var r in candidates)
+            {
+                if (File.Exists(
+                        Path.Combine(c.CommonDir, r.Replace('/', Path.DirectorySeparatorChar))) || packed.Contains(r))
+                {
+                    return r.StartsWith("refs/remotes/", StringComparison.Ordinal)
+                        ? r["refs/remotes/".Length..]
+                        : r["refs/heads/".Length..];
+                }
+            }
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 
