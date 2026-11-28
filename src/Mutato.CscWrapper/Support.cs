@@ -423,15 +423,24 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
     public override SyntaxNode? VisitImplicitArrayCreationExpression(ImplicitArrayCreationExpressionSyntax node)
     {
-        if (IsDataTable(node, node.Initializer?.Expressions, out int n))
+        // `new[]` takes its element type from every entry, so the kept entry must have that type
+        // itself: `new[] { 1, 2L, … }` is long[], `new[] { 1 }` int[]. No such entry, no collapse.
+        if (IsDataTable(node, node.Initializer?.Expressions, out int n) && EntryOfArrayType(node) is { } kept)
         {
             return EmitDataTable(node, n,
-                () => node.WithInitializer(
-                    node.Initializer!.WithExpressions(SingletonSeparatedList(node.Initializer!.Expressions[0]))),
+                () => node.WithInitializer(node.Initializer!.WithExpressions(SingletonSeparatedList(kept))),
                 () => (ExpressionSyntax)base.VisitImplicitArrayCreationExpression(node)!);
         }
         return base.VisitImplicitArrayCreationExpression(node);
     }
+
+    // Target-typed entries (`new(1)`, `default`) report the array's type but give none alone.
+    private ExpressionSyntax? EntryOfArrayType(ImplicitArrayCreationExpressionSyntax node) =>
+        _model.GetTypeInfo(node).Type is IArrayTypeSymbol { ElementType: var element }
+            ? node.Initializer.Expressions.FirstOrDefault(e =>
+                e is not ImplicitObjectCreationExpressionSyntax && !e.IsKind(SyntaxKind.DefaultLiteralExpression)
+                && SymbolEqualityComparer.Default.Equals(_model.GetTypeInfo(e).Type, element))
+            : null;
 
     public override SyntaxNode? VisitArrayCreationExpression(ArrayCreationExpressionSyntax node)
     {
@@ -483,7 +492,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         var elems = node.Elements;
         if (elems.Count > DataTableMinElements
             && elems.All(e => e is ExpressionElementSyntax ee && IsDataEntry(ee.Expression))
-            && IsDataContext(node))
+            && IsDataContext(node) && !HasInnerDirective(node) && !DeclaresVariable(node)
+            && !FirstAssignsOuterVariable(node))
         {
             return EmitDataTable(node, elems.Count,
                 () => node.WithElements(SingletonSeparatedList(elems[0])),
@@ -499,12 +509,17 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private static bool IsTableInitializer(InitializerExpressionSyntax init) =>
         init.IsKind(SyntaxKind.CollectionInitializerExpression) || init.IsKind(SyntaxKind.ObjectInitializerExpression);
 
-    // A "data context" holding > threshold all-data elements.
+    // A "data context" holding > threshold all-data elements. Such a table keeps its per-element
+    // mutants instead when the collapse can't stand in for it: a directive inside makes Schemata
+    // leave the site alone while the default arm skips the entries, a key that is a variable's
+    // first write (`[last = 1] = "b"` with `out int last`) would leave it unassigned (CS0177), and
+    // one that declares a variable (`[Key(out var k)]`) would declare it again in the arm (CS0128).
     private bool IsDataTable(SyntaxNode node, SeparatedSyntaxList<ExpressionSyntax>? elems, out int count)
     {
         count = elems?.Count ?? 0;
         return elems is { } e && e.Count > DataTableMinElements
-            && e.All(IsDataEntry) && IsDataContext(node);
+            && e.All(IsDataEntry) && IsDataContext(node) && !HasInnerDirective(node)
+            && !DeclaresVariable(node) && !FirstAssignsOuterVariable(node);
     }
 
     // One collapse HOM (scored, cold). Default: the "off" arm is the untouched table, so
@@ -579,6 +594,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     //   (b) a collection the author DECLARED immutable by target type (ReadOnlySpan<T>,
     //       IReadOnlyList<T>, ImmutableArray<T>, FrozenSet<T>, …) — "effectively immutable"
     //       by construction, so it can't be an accumulator/buffer, wherever it lives.
+    //   (c) a table factory: the collection is the whole body of a member that returns it, its only
+    //       statement `return <table>;` or its expression body `=> <table>`. The member is the
+    //       table spelled as a call (Markdig's EmojiMapping.GetDefaultEmojiShortcodeToUnicode(),
+    //       1,603 pairs), so its entries are as much data as a static initializer's.
     // A bare `int[]`/`List<T>` local that merely HAPPENS never to be mutated is NOT covered:
     // proving that needs whole-method flow analysis, and mutable-typed locals are a weaker
     // proxy for reference data (more likely an algorithm table whose entries are tested).
@@ -586,7 +605,24 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // collapse is still a mutant in its enclosing type, so a --filter run must not emit
     // tables from unrelated types (they inflate the cold .cctor phase and pollute survivors).
     private bool IsDataContext(SyntaxNode node) =>
-        _typeMatches(Describe(node).Type) && (InStaticDataMember(node) || IsReadOnlyCollectionTarget(node));
+        _typeMatches(Describe(node).Type)
+        && (InStaticDataMember(node) || IsReadOnlyCollectionTarget(node) || IsTableFactoryBody(node));
+
+    // The table is everything its member does. A lambda is not a member (it may run long after,
+    // over captured state), a void or async Task body only keeps an initializer's Add side effects, and a table
+    // inside a larger returned expression (`new[] { … }[i]`) is a lookup in logic, not a factory.
+    private bool IsTableFactoryBody(SyntaxNode node)
+    {
+        var owner = node.Parent switch
+        {
+            ArrowExpressionClauseSyntax arrow => arrow.Parent,
+            ReturnStatementSyntax { Parent: BlockSyntax { Statements.Count: 1 } block } => block.Parent,
+            _ => null,
+        };
+        return owner is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or AccessorDeclarationSyntax
+                or PropertyDeclarationSyntax or IndexerDeclarationSyntax
+            && _model.GetEnclosingSymbol(node.SpanStart) is IMethodSymbol m && !ReturnsNoValue(m);
+    }
 
     // The literal's directly-enclosing symbol is a static field/property (i.e. its
     // initializer runs in the type's .cctor). Lazy forms (a lambda in the initializer)
