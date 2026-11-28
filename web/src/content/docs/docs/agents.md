@@ -14,7 +14,7 @@ disk, and every other command reads that state.
 Claude Code:
 
 ```bash
-claude mcp add mutato -- dnx dotnet-mutato mcp
+claude mcp add mutato -- dnx --yes dotnet-mutato mcp
 ```
 
 | Tool | What it does | CLI |

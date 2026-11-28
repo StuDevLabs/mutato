@@ -102,7 +102,16 @@ internal sealed class McpServer
             // Read in input order, here: a cancellation always finds the request sent before it.
             if (request.Method == "notifications/cancelled")
             {
-                Cancel(request);
+                // A notification has no id: one sent with an id is refused, and cancels nothing.
+                if (request.Id is not null)
+                {
+                    running.Add(SendErrorAsync(request.Id, InvalidRequest,
+                        "Invalid Request: notifications/cancelled is a notification and carries no id"));
+                }
+                else
+                {
+                    Cancel(request);
+                }
                 continue;
             }
 
@@ -162,7 +171,15 @@ internal sealed class McpServer
             {
                 return (null, id, InvalidRequest, "Invalid Request: no method", null);
             }
-            return (root.Deserialize(McpJsonContext.Default.JsonRpcRequest), id, 0, "", null);
+            try
+            {
+                return (root.Deserialize(McpJsonContext.Default.JsonRpcRequest), id, 0, "", null);
+            }
+            catch (JsonException e)
+            {
+                // A key given twice can pass the checks above (they read the last) and fail here (it reads the first).
+                return (null, id, InvalidRequest, "Invalid Request", Data(e.Message));
+            }
         }
     }
 
@@ -519,7 +536,10 @@ internal sealed class ToolArgs
     public string[]? Strings(string name) => Get(name) switch
     {
         null => null,
-        { ValueKind: JsonValueKind.String } v => [v.GetString()!],
+        // Empty is no selection, as an array of empty strings is: never a --files "" that would widen the scope.
+        {
+            ValueKind: JsonValueKind.String
+        } v => v.GetString() is { Length: > 0 } one ? [one] : null,
         { ValueKind: JsonValueKind.Array } v => v.EnumerateArray()
             .Select(e => e.ValueKind == JsonValueKind.String
                 ? e.GetString()!
