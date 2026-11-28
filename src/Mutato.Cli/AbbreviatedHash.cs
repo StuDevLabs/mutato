@@ -98,11 +98,11 @@ public static class AbbreviatedHash
         var text = ReadIfPresent(Path.Combine(objectsDir, "info", "alternates"));
         foreach (var line in text?.Split('\n') ?? [])
         {
-            // As git reads it: the raw line, spaces and all (only a CRLF's \r dropped); # in column 0 is a comment.
-            var alt = line.TrimEnd('\r');
-            if (alt.Length > 0 && alt[0] != '#')
+            // As git reads it: the raw line, spaces and any \r included (git doesn't strip a CRLF's either, so
+            // neither finds that store); # in column 0 is a comment.
+            if (line.Length > 0 && line[0] != '#')
             {
-                entries.Add(Path.GetFullPath(UnquoteC(alt), objectsDir));
+                entries.Add(Path.GetFullPath(UnquoteC(line), objectsDir));
             }
         }
 

@@ -598,22 +598,22 @@ public class GitScopeTests
     }
 
     [Test]
-    public async Task Expand_keeps_spaces_in_an_unquoted_alternates_entry()
+    public async Task Expand_takes_an_unquoted_alternates_entry_as_the_raw_line()
     {
-        // Git takes an unquoted entry as the raw line, so a store whose name ends in a space is that store.
+        // Git takes an unquoted entry as the raw line, so a store whose name ends in a space and a CR is that store.
         if (OperatingSystem.IsWindows())
         {
-            Skip.Test("Windows drops trailing spaces from path names");
+            Skip.Test("Windows path names can't end in a space or hold a CR");
         }
 
         var lender = NewRepo("short-hash-alt-trailing-lender");
         Write(lender, "A.cs", Lines("class A { }"));
         Commit(lender, "base");
         var head = GitOut(lender, "rev-parse", "HEAD");
-        var pool = Path.Combine(lender, "pool "); // the store itself is named with the trailing space
+        var pool = Path.Combine(lender, "pool \r"); // the store itself is named with the trailing space and CR
         Directory.Move(Path.Combine(lender, ".git", "objects"), pool);
         var borrower = NewRepo("short-hash-alt-trailing-borrower");
-        Write(borrower, Path.Combine(".git", "objects", "info", "alternates"), "# a comment line\r\n" + pool + "\r\n");
+        Write(borrower, Path.Combine(".git", "objects", "info", "alternates"), "# a comment line\n" + pool + "\n");
 
         await Assert.That(AbbreviatedHash.Expand(Path.Combine(borrower, ".git"), head[..7])).Contains(head);
     }
