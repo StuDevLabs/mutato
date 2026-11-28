@@ -17,6 +17,9 @@ Claude Code:
 claude mcp add mutato -- dnx --yes dotnet-mutato mcp
 ```
 
+On Windows, where `dnx` is a `.cmd` shim, start it through `cmd`:
+`claude mcp add mutato -- cmd /c dnx --yes dotnet-mutato mcp`.
+
 | Tool | What it does | CLI |
 | --- | --- | --- |
 | `describe_setup` | What a run would use (targets, test projects, config), and any run in progress. Nothing is built. | `mutato setup --json` |

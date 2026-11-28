@@ -342,6 +342,9 @@ Mutato has a built-in MCP server, so an agent can operate it with no setup beyon
 claude mcp add mutato -- dnx --yes dotnet-mutato mcp
 ```
 
+On Windows, where `dnx` is a `.cmd` shim, start it through `cmd`:
+`claude mcp add mutato -- cmd /c dnx --yes dotnet-mutato mcp`.
+
 Its tools describe the setup, start a run, wait on it, list the survivors and cancel it. The server
 never edits your code: the agent writes the tests.
 
