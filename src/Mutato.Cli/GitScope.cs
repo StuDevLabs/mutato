@@ -71,8 +71,29 @@ public sealed class GitScope
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"--since {sinceRef}: {e.Message}");
+            Console.Error.WriteLine($"--since {sinceRef}: {e.Message}{BorrowedObjectsHint(anchorDir)}");
             return null;
+        }
+    }
+
+    /// <summary>GitReader reads only the repository's own object store, so in a repository that borrows objects
+    /// (<c>objects/info/alternates</c>) any object kept only in the other store fails to read, whatever the ref.
+    /// Names that cause, and the fix, when it may be the one.</summary>
+    static string BorrowedObjectsHint(string anchorDir)
+    {
+        try
+        {
+            var root = FindRepoRoot(PathCanon.Full(anchorDir));
+            var gitDir = root is null ? null : GitDir(root);
+            return gitDir is not null && AbbreviatedHash.BorrowsObjects(gitDir)
+                ? " — this repository borrows objects from another store through objects/info/alternates "
+                + "(git clone --shared or --reference), which mutato can't read; "
+                + "`git repack -a -d` copies them into this repository"
+                : "";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return "";
         }
     }
 
@@ -342,6 +363,11 @@ public sealed class GitScope
 
         foreach (var (parentIndex, count) in ops)
         {
+            if (parentIndex == 0)
+            {
+                continue; // ^0 is the commit itself
+            }
+
             for (var i = 0; i < count && commit is not null; i++)
             {
                 if (parentIndex <= 1)
@@ -366,7 +392,8 @@ public sealed class GitScope
 
     /// <summary>The one commit an abbreviated hash names. Like git reading a commit-ish, objects that aren't
     /// commits (blobs, trees) don't count against it. Not ok, after printing why, when two or more commits
-    /// share the prefix; ok with no commit when nothing matches, so the caller reports an unknown ref.</summary>
+    /// share the prefix; ok with no commit when nothing matches, so the caller reports an unknown ref. A match that
+    /// can't be read throws: it might be a second commit, so the prefix can't be called unique without it.</summary>
     static async Task<(Commit? Commit, bool Ok)> ResolveAbbreviatedAsync(StructuredRepository repo, string gitDir,
         string prefix)
     {
@@ -374,7 +401,17 @@ public sealed class GitScope
         foreach (var hex in AbbreviatedHash.Expand(gitDir, prefix))
         {
             var hash = Hash.Parse(hex);
-            var raw = await repo.OpenRawObjectStreamAsync(hash);
+            ObjectStreamResult raw;
+            try
+            {
+                raw = await repo.OpenRawObjectStreamAsync(hash);
+            }
+            catch (Exception e)
+            {
+                throw new InvalidOperationException(
+                    $"short hash '{prefix}' matches object {hex}, which can't be read ({e.Message})", e);
+            }
+
             using (raw.Stream)
             {
                 if (raw.Type == ObjectTypes.Commit)

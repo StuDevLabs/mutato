@@ -49,6 +49,11 @@ git reading a commit-ish, a prefix names the single *commit* it matches: blobs a
 sharing it don't make it ambiguous, but two commits do, and the run stops and asks for more
 digits. A branch or tag spelled like the prefix wins over it.
 
+Repository layouts GitReader can't read fail whatever the ref: a repository that borrows
+objects through `objects/info/alternates` (`git clone --shared` or `--reference`) — the
+error says so, and `git repack -a -d` copies the objects in — and packs with a version 1
+index (`git pack-objects --index-version=1`; git hasn't written them by default since 1.5.2).
+
 ## Implementation notes
 
 Git is read with [GitReader](https://github.com/kekyo/GitReader) — 100% managed, read-only;
@@ -57,8 +62,10 @@ in `src/Mutato.Cli/GitScope.cs` unless noted:
 
 - **abbreviated hashes** (`src/Mutato.Cli/AbbreviatedHash.cs`): GitReader looks objects up by full hash
   only, so a prefix is expanded by reading the object store: the loose-object directory, and
-  a binary search of each pack `.idx` name table (v1 and v2). A linked worktree's objects
-  come from the common gitdir (`commondir`), plus any `objects/info/alternates`.
+  a binary search of each pack `.idx` name table. A linked worktree's objects come from the
+  common gitdir (`commondir`), plus any `objects/info/alternates` (C-quoted entries decoded,
+  as git does). A store or index it can't read is an error, never an empty answer: a match
+  missed there could make an ambiguous prefix look unique.
 - **merge-base**: a paint-down walk over the commit graph, newest-first by committer date.
   Skewed dates (rebases) can pick a slightly older ancestor — over-inclusive, never
   under-inclusive.

@@ -536,6 +536,57 @@ public class GitScopeTests
     }
 
     [Test]
+    public async Task Caret_zero_is_the_commit_itself()
+    {
+        var dir = NewRepo("caret-zero");
+        Write(dir, "A.cs", Lines("class A", "{", "}"));
+        Commit(dir, "one");
+        Write(dir, "A.cs", Lines("class A", "{", "    int X;", "}"));
+        Commit(dir, "two");
+        var two = GitOut(dir, "rev-parse", "HEAD");
+
+        var scope = GitScope.Compute("HEAD^0", dir);
+
+        await Assert.That(scope).IsNotNull();
+        await Assert.That(scope!.BaseSha).IsEqualTo(two);
+        await Assert.That(scope.IsEmpty).IsTrue();
+    }
+
+    [Test]
+    public async Task Expand_follows_a_c_quoted_alternates_entry()
+    {
+        // Git C-quotes an alternate path that needs escaping; non-ASCII comes out as octal UTF-8 bytes.
+        var lender = NewRepo("short-hash-alt pool é");
+        Write(lender, "A.cs", Lines("class A { }"));
+        Commit(lender, "base");
+        var head = GitOut(lender, "rev-parse", "HEAD");
+        var borrower = NewRepo("short-hash-alt-borrower");
+        var quoted = Path.Combine(lender, ".git", "objects").Replace("\\", "\\\\").Replace("é", "\\303\\251");
+        Write(borrower, Path.Combine(".git", "objects", "info", "alternates"), $"\"{quoted}\"\n");
+
+        var gitDir = Path.Combine(borrower, ".git");
+
+        await Assert.That(AbbreviatedHash.BorrowsObjects(gitDir)).IsTrue();
+        await Assert.That(AbbreviatedHash.Expand(gitDir, head[..7])).Contains(head);
+    }
+
+    [Test]
+    public async Task Expand_throws_on_a_truncated_pack_index()
+    {
+        // A pack index it can't read might hold a second match, so the search fails rather than answer short.
+        var (dir, types) = DensePackedRepo("short-hash-truncated-idx");
+        var idx = Directory.GetFiles(Path.Combine(dir, ".git", "objects", "pack"), "*.idx").Single();
+        File.SetAttributes(idx, FileAttributes.Normal); // git writes packs read-only
+        using (var f = new FileStream(idx, FileMode.Open, FileAccess.Write))
+        {
+            f.SetLength(8 + 256 * 4); // header and fan-out only: the name table is gone
+        }
+
+        await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..6]))
+            .Throws<IOException>();
+    }
+
+    [Test]
     public async Task Unknown_ref_returns_null()
     {
         var dir = NewRepo("unknown-ref");
