@@ -49,7 +49,7 @@ public class SharedFailuresTests
         f.Vouch(Doc, "same-message");
 
         await Assert.That(f.Redecide(Doc, "same-message", 3, "C.cs", worker: 1)).IsFalse();
-        // Nothing was taken back: the fresh worker agreed.
+        // Another failure's pass takes nothing of this one's back.
         await Assert.That(f.Overturned(Doc, "another-message")).IsEmpty();
     }
 
@@ -89,5 +89,23 @@ public class SharedFailuresTests
 
         await Assert.That(f.Redecide("OtherTest", Leaked, 2, "B.cs", worker: 1)).IsFalse();
         await Assert.That(f.Redecide(Doc, "another-message", 3, "B.cs", worker: 1)).IsFalse();
+    }
+
+    /// <summary>Two lanes check the same failure at once: one fresh reading repeats it, the other passes. The pass
+    /// still hands back every kill taken as read, before the vouch and after it.</summary>
+    [Test]
+    public async Task A_pass_after_a_vouch_still_hands_back_every_kill_taken_as_read()
+    {
+        var f = new SharedFailures<int>();
+        f.Redecide(Doc, Leaked, 487, "Parser.Number.cs", worker: 1);
+        await Assert.That(f.Redecide(Doc, Leaked, 563, "Parser.OneOf.cs", worker: 2)).IsTrue();
+        await Assert.That(f.Redecide(Doc, Leaked, 837, "ParserExtensions.cs", worker: 3)).IsTrue();
+
+        f.Vouch(Doc, Leaked); // 563's fresh reading repeated it
+        await Assert.That(f.Redecide(Doc, Leaked, 1032, "PooledList.cs", worker: 4)).IsFalse();
+
+        // 837's fresh reading passed.
+        await Assert.That(f.Overturned(Doc, Leaked)).IsEquivalentTo([487, 1032]);
+        await Assert.That(f.Redecide(Doc, Leaked, 1037, "PooledList.cs", worker: 5)).IsTrue();
     }
 }

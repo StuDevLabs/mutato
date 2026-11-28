@@ -12,7 +12,7 @@ namespace Mutato.Cli;
 /// failure (a killing test and the hash of its whole message) is checked once, then trusted. A first reading of a kill
 /// is re-decided in a fresh worker when its failure was already taken as read for another mutant <b>in another file, or
 /// in the same worker</b>. If the fresh worker fails it the same way, the failure is <b>vouched</b> for, and its later
-/// kills stand as read. If it passes there, the failure is <b>suspect</b>: every later kill with it is re-decided too,
+/// kills stand as read (still kept, in case a fresh reading another lane has under way passes). If it passes there, the failure is <b>suspect</b>: every later kill with it is re-decided too,
 /// and the ones already taken as read are handed back to be re-decided after the sweep. A failure any fresh reading
 /// produced (a carried exception's re-decision, a recheck) is vouched for from the start.
 /// </para>
@@ -51,22 +51,21 @@ internal sealed class SharedFailures<T>
         lock (gate)
         {
             var f = Get(killer, hash);
-            if (f.Vouched)
-            {
-                return false;
-            }
-            if (f.Suspect || f.TakenAsRead.Any(k =>
-                    k.Worker == worker || !string.Equals(k.File, file, StringComparison.Ordinal)))
+            if (f.Suspect || (!f.Vouched && f.TakenAsRead.Any(k =>
+                    k.Worker == worker || !string.Equals(k.File, file, StringComparison.Ordinal))))
             {
                 return true;
             }
+            // Kept even once vouched for: another lane's fresh reading of the same failure may still be running, and
+            // a pass there makes this kill as doubtful as the rest.
             f.TakenAsRead.Add((kill, file, worker));
             return false;
         }
     }
 
     /// <summary>A fresh worker failed <paramref name="killer"/> with this message: the failure is the mutants' own,
-    /// unless a fresh worker has already passed one of its kills.</summary>
+    /// unless a fresh worker has already passed one of its kills. The kills taken as read stay kept, since a fresh
+    /// reading of another of them may still pass.</summary>
     public void Vouch(string killer, string hash)
     {
         lock (gate)
@@ -75,7 +74,6 @@ internal sealed class SharedFailures<T>
             if (!f.Suspect)
             {
                 f.Vouched = true;
-                f.TakenAsRead.Clear();
             }
         }
     }

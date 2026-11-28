@@ -1071,13 +1071,26 @@ public static partial class Orchestrator
         }
 
         using var phase = RunTrace.Phase(run, "shared-failure");
+        // Withdrawn first: a suspect the recheck never reaches (no worker for its lane, an abort) is left unscored,
+        // not Killed on a reading its failure has put in doubt.
+        foreach (var m in suspects)
+        {
+            ledger.Record(m.Id, MutantStatus.Pending);
+        }
         var recheck = new WarmSweep(pool, ui, coverage, suspects, plan.TimeoutSec, suiteWallMs, abort, ledger,
             SweepKind.SharedFailureRecheck)
         { TracePhase = phase };
         await recheck.RunAsync(Math.Clamp(sweep.LanesMax, 1, suspects.Count));
+        // Its kills that named a snapshot file are decided again with the sweep's, after this.
+        foreach (var kill in recheck.SnapshotKills)
+        {
+            sweep.SnapshotKills.Add(kill);
+        }
         var survived = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Survived);
-        ui.Note($"  note      : {suspects.Count} kill(s) taken as read before their failure turned out suspect, re-decided "
-            + $"in a fresh worker; {survived} of them survived there.");
+        var left = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Pending);
+        ui.Note($"  note      : {suspects.Count - left} kill(s) taken as read before their failure turned out suspect, "
+            + $"re-decided in a fresh worker; {survived} of them survived there"
+            + (left > 0 ? $"; {left} not re-decided (the run stopped first), left unscored." : "."));
     }
 
     private static async Task RecheckSnapshotKillsAsync(WarmSweep sweep, ColdPhaseOutcome coldOutcome, WorkerPool pool,
@@ -4360,7 +4373,9 @@ public static partial class Orchestrator
                         overrun: r.Cancelled ? TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun()) : 0);
                     TraceVerdict(status, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed,
                         requeued: mutantSpan is not null && r.Cancelled && !requeuedOnce.ContainsKey(m.Id));
-                    if (sweepKind == SweepKind.Scoring && status == MutantStatus.Killed && r.SnapshotFile is { } file)
+                    // A shared-failure recheck runs lanes side by side too, so its snapshot kills go to the same recheck.
+                    if (sweepKind is SweepKind.Scoring or SweepKind.SharedFailureRecheck && status == MutantStatus.Killed
+                        && r.SnapshotFile is { } file)
                     {
                         SnapshotKills.Add(
                             new SnapshotKill(m, r.KilledBy is { } uid ? [(uid, file)] : [], SuiteFinished: false));
