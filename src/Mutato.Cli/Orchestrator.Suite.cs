@@ -433,6 +433,10 @@ public static partial class Orchestrator
 
         /// <summary>This suite's setups, and what the second unmutated pass can take from the run history (#549).
         /// <paramref name="historyFile"/> is the history as the run read it at the start.</summary>
+        /// <summary>Whether <paramref name="t"/> was compiled with /optimize+: only csc-mutato acts on the switch.</summary>
+        private bool Optimized(BuiltTarget t) =>
+            Plan.Optimize && InstrumentationRequest.FrontEndFor(t.Project) == InstrumentationFrontEnd.Csc;
+
         public void PrepareHistory(RunHistory? historyFile)
         {
             var suiteId = Plan.TestsProject is { } setupProject
@@ -442,7 +446,8 @@ public static partial class Orchestrator
                 suiteId,
                 RunHistory.TargetFrameworkOf(Path.Combine(TestDir, t.TargetFileName)),
                 Plan.Bt.Configuration,
-                Plan.Selection)).ToArray();
+                Plan.Selection,
+                Optimized(t))).ToArray();
             HistorySetup = Setups[Reach[0]];
 
             TestBuild = historyFile is not null && Plan.Recheck != RecheckMode.Off ? BuiltFingerprint : null;
@@ -540,7 +545,7 @@ public static partial class Orchestrator
                 }
                 Console.Error.WriteLine(
                     "fix or exclude the failing tests (--exclude-test-class <class>), then rerun; --baseline-only re-checks without mutating.");
-                if (ConfigurationHint(Plan.Bt.Configuration) is { } hint)
+                if (ConfigurationHint(Plan.Bt.Configuration, Targets.Any(Optimized)) is { } hint)
                 {
                     Console.Error.WriteLine(hint);
                 }
@@ -641,7 +646,7 @@ public static partial class Orchestrator
                     Console.WriteLine("    " + l);
                 }
             }
-            if (baseline.Failed != 0 && ConfigurationHint(Plan.Bt.Configuration) is { } hint)
+            if (baseline.Failed != 0 && ConfigurationHint(Plan.Bt.Configuration, Targets.Any(Optimized)) is { } hint)
             {
                 Console.WriteLine("  " + hint);
             }

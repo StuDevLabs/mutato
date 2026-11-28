@@ -54,4 +54,5 @@ public sealed record MutateOptions(
     bool NoHistory = false,
     bool NoReuse = false,
     bool NoAwaitGuard = false,
-    bool NoPrecompile = false);
+    bool NoPrecompile = false,
+    bool NoOptimize = false);

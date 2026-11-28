@@ -923,7 +923,7 @@ public class RunHistorySetupTests
         Covering: 1, Source: new HistorySource("", VerdictEpoch.Engine, "xunit", 5, Setup: setup));
 
     [Test]
-    public async Task A_verdict_is_reused_only_by_its_own_test_project_framework_and_configuration()
+    public async Task A_verdict_is_reused_only_by_its_own_test_project_framework_configuration_and_optimization()
     {
         var h = new RunHistory();
         await Assert.That(h.CanReuse(Survivor(Unit), 1, HistoryRoute.Warm, "xunit", 5, setup: Unit)).IsTrue();
@@ -932,6 +932,7 @@ public class RunHistorySetupTests
             RunHistory.SetupOf("../tests/Integration/Integration.csproj", ".NETCoreApp,Version=v10.0", "Debug"),
             RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v8.0", "Debug"),
             RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Release"),
+            RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug", optimized: true),
         })
         {
             await Assert.That(h.CanReuse(Survivor(Unit), 1, HistoryRoute.Warm, "xunit", 5, setup: other)).IsFalse();
@@ -959,6 +960,21 @@ public class RunHistorySetupTests
 
         // No selection is spelled as before #548, so histories written before it carry over.
         await Assert.That(Setup(null, null)).IsEqualTo(Unit);
+    }
+
+    [Test]
+    public async Task An_optimized_target_is_its_own_setup_and_an_unoptimized_one_reads_as_before()
+    {
+        // Optimized code can decide a mutant differently (Parlot: an instrumented Debug recursion that overflows only
+        // unoptimized), so neither build reuses the other's verdicts. --no-optimize spells the setup as runs did before
+        // optimization was the default, so their history carries over to it.
+        var optimized = RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug",
+            optimized: true);
+        await Assert.That(optimized).IsEqualTo(Unit + ";optimize");
+        var h = new RunHistory();
+        await Assert.That(h.CanReuse(Survivor(optimized), 1, HistoryRoute.Warm, "xunit", 5, setup: optimized)).IsTrue();
+        await Assert.That(h.CanReuse(Survivor(Unit), 1, HistoryRoute.Warm, "xunit", 5, setup: optimized)).IsFalse();
+        await Assert.That(h.CanReuse(Survivor(optimized), 1, HistoryRoute.Warm, "xunit", 5, setup: Unit)).IsFalse();
     }
 
     [Test]

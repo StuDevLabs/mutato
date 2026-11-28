@@ -692,12 +692,16 @@ internal sealed class RunHistory
 
     /// <summary>The test project (as <see cref="HistoryStore.SuiteId"/> names it: within the checkout, so every worktree
     /// and every target of a run agrees), the target framework
-    /// the tests ran against, the configuration and the test selection (#548), as one string a verdict is reused only
-    /// under (#521). A run without a selection spells it as it always did, so its history carries over.</summary>
+    /// the tests ran against, the configuration, the test selection (#548) and whether the target was compiled with
+    /// /optimize+ (<see cref="InstrumentationRequest.Optimize"/>), as one string a verdict is reused only under (#521).
+    /// Optimized code can decide a mutant differently (a deep recursion that overflows only unoptimized, an async state
+    /// machine that allocates only unoptimized), so a verdict from one build is not reused by the other. A run without a
+    /// selection or optimization spells it as it did before them, so its history carries over to --no-optimize.</summary>
     public static string SetupOf(string testsProject, string targetFramework, string configuration,
-        TestSelection? selection = null) =>
+        TestSelection? selection = null, bool optimized = false) =>
         $"tests={testsProject.Replace('\\', '/')};tf={targetFramework};configuration={configuration}"
-        + (selection is null ? "" : $";selection={selection.Key()}");
+        + (selection is null ? "" : $";selection={selection.Key()}")
+        + (optimized ? ";optimize" : "");
 
     /// <summary>The framework an assembly was built for, from its <c>[TargetFramework]</c>
     /// (<c>.NETCoreApp,Version=v10.0</c>), or empty when it can't be read: the target the tests load can be another

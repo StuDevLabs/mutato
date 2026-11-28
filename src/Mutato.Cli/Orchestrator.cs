@@ -1429,7 +1429,10 @@ public static partial class Orchestrator
         bool AwaitGuard,
         /// <summary>Precompile the suite before the run (<see cref="Cli.Precompile"/>): on unless --no-precompile or
         /// config precompile: false, and never in a folder mutato didn't build into (--tests, --shared-output).</summary>
-        bool Precompile)
+        bool Precompile,
+        /// <summary>Compile the instrumented C# projects with /optimize+ (<see cref="InstrumentationRequest.Optimize"/>):
+        /// on unless --no-optimize or config optimize: false. It is part of each C# target's history setup.</summary>
+        bool Optimize)
     {
         /// <summary>The instrumentation payload for the target — the ONE place it is
         /// assembled (arch #2). BuildTooling.CreateCache and ToEnvironment consume the same
@@ -1449,9 +1452,7 @@ public static partial class Orchestrator
             IncludeGenerated = IncludeGenerated,
             IgnoreMethods = Config.IgnoreMethods ?? [],
             AwaitGuard = AwaitGuard,
-            // Opt-in until it's measured across the corpus: MUTATO_OPTIMIZE=1 compiles the instrumented
-            // projects with /optimize+ (Markdig: wall 19:35 -> 8:55, verdicts within run-to-run noise).
-            Optimize = Environment.GetEnvironmentVariable("MUTATO_OPTIMIZE") == "1",
+            Optimize = Optimize,
         };
     }
 
@@ -1717,7 +1718,8 @@ public static partial class Orchestrator
                 : HistoryPathFor(project, targets.Count, opts.History is { } h ? Path.GetFullPath(h) : config.History),
             Reuse: !opts.NoReuse && (config.Reuse ?? true),
             AwaitGuard: !opts.NoAwaitGuard && (config.AwaitGuard ?? true),
-            Precompile: !opts.NoPrecompile && (config.Precompile ?? true) && tests is null && !sharedOutput);
+            Precompile: !opts.NoPrecompile && (config.Precompile ?? true) && tests is null && !sharedOutput,
+            Optimize: !opts.NoOptimize && (config.Optimize ?? true));
 
         // A set flag the target's front-end cannot act on must say so BEFORE anything
         // builds — the alternative is a run that reports success while the flag silently
@@ -2425,15 +2427,18 @@ public static partial class Orchestrator
             || n!.StartsWith(cfg + "_", StringComparison.OrdinalIgnoreCase));
     }
 
-    // The one red-baseline cause that is not a broken test and that the failure list cannot
+    // The red-baseline causes that are not a broken test and that the failure list cannot
     // reveal on its own: a suite only green optimised (#389 — Kevlar's GC-lifetime test,
     // Dekaf's zero-allocation ValueTask assertion; Debug extends local lifetimes and its async
-    // state machines are classes). Offered only under the default, since a user who already
-    // chose a configuration has already been down this road.
-    internal static string? ConfigurationHint(string configuration) =>
-        string.Equals(configuration, BuildTooling.DefaultConfiguration, StringComparison.OrdinalIgnoreCase)
-            ? "built in Debug: if the suite's own CI tests Release (allocation, GC-lifetime or timing assertions), try --configuration Release."
-            : null;
+    // state machines are classes), and, since the code under test is compiled optimized by
+    // default, a test only green UNoptimized (a debugger-length lifetime, an exact stack depth or
+    // trace). Offered only under the default configuration, since a user who already chose one
+    // has already been down this road.
+    internal static string? ConfigurationHint(string configuration, bool optimized) =>
+        !string.Equals(configuration, BuildTooling.DefaultConfiguration, StringComparison.OrdinalIgnoreCase) ? null
+            : optimized
+                ? "built in Debug with the code under test optimized: if a test needs unoptimized code (an object kept alive to the end of its method, an exact stack depth or trace), try --no-optimize; if the suite's own CI tests Release, try --configuration Release."
+                : "built in Debug: if the suite's own CI tests Release (allocation, GC-lifetime or timing assertions), try --configuration Release.";
 
     // The TFMs the host runtime cannot load, named once for both projects. The target's list only
     // goes through TfmPolicy.Pick without an explicit --tf; the tests' always does.

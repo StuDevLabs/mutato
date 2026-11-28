@@ -68,6 +68,7 @@ public class MutationConfigTests : IDisposable
               "include-generated": true,
               "shared-output": true,
               "precompile": false,
+              "optimize": false,
               "thresholds": { "high": 80, "break": 60 }
             }
             """);
@@ -114,6 +115,7 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.IncludeGenerated).IsTrue();
         await Assert.That(cfg.SharedOutput).IsTrue();
         await Assert.That(cfg.Precompile).IsFalse();
+        await Assert.That(cfg.Optimize).IsFalse();
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
     }

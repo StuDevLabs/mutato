@@ -5,13 +5,15 @@ namespace Engine.Tests;
 /// green optimised could not be run at all (Kevlar's GC-lifetime test, Dekaf's zero-allocation
 /// ValueTask assertion: both red in Debug, green in Release, both correct for their targets).
 /// The ReleaseOnlyGreen fixture is that shape in one test. One sequence pins the whole feature:
-///  - default (Debug)  -> red baseline, and the abort names --configuration Release as a
+///  - Debug, --no-optimize -> red baseline, and the abort names --configuration Release as a
 ///                        candidate cause (the one line that would have saved the Kevlar dig),
 ///  - Release          -> green; build and property reads follow it into bin/mutato-Release,
 ///                        and the Debug catalog is NOT reused for it (#393's shape),
 ///  - Debug again      -> a cache hit: the two configurations' catalogs coexist instead of
-///                        clobbering each other on every switch.
-/// Runs on a scratch copy: it churns cache state across three runs.
+///                        clobbering each other on every switch,
+///  - default (Debug, the code under test optimized) -> green: /optimize+ makes the async state
+///                        machine a struct, as Release does, while the build stays Debug.
+/// Runs on a scratch copy: it churns cache state across four runs.
 /// </summary>
 public class ReleaseOnlyGreenTests
 {
@@ -37,7 +39,7 @@ public class ReleaseOnlyGreenTests
     {
         var root = Harness.CopyFixture("ReleaseOnlyGreen", "release-only-green");
 
-        var debug = Run(root);
+        var debug = Run(root, "--no-optimize");
         await Assert.That(debug.TimedOut).IsFalse().Because("mutato timed out:\n" + debug.Merged);
         await Assert.That(debug.ExitCode).IsEqualTo(1).Because("Debug must leave this suite red:\n" + debug.Merged);
         await Assert.That(debug.StdOut).Contains("baseline NOT green: 0 passed, 1 failed");
@@ -62,9 +64,18 @@ public class ReleaseOnlyGreenTests
                 "ReleaseOnlyGreen.Tests.dll")))
             .IsTrue().Because("the build and the TargetPath read must both follow --configuration");
 
-        var debugAgain = Run(root);
+        var debugAgain = Run(root, "--no-optimize");
         await Assert.That(debugAgain.ExitCode).IsEqualTo(1).Because("Debug again:\n" + debugAgain.Merged);
         await Assert.That(debugAgain.StdOut).Contains(Reused)
             .Because("the Release run must not have clobbered the Debug catalog:\n" + debugAgain.Merged);
+
+        var optimized = Run(root);
+        await Assert.That(optimized.TimedOut).IsFalse().Because("mutato timed out:\n" + optimized.Merged);
+        await Assert.That(optimized.ExitCode).IsEqualTo(0)
+            .Because(
+                "the default optimizes the code under test, which greens this suite in Debug:\n" + optimized.Merged);
+        await Assert.That(optimized.StdOut).Contains("baseline green (1 tests)");
+        await Assert.That(optimized.StdOut).DoesNotContain(Reused)
+            .Because("an optimized build must never reuse the unoptimized catalog:\n" + optimized.Merged);
     }
 }
