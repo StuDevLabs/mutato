@@ -351,7 +351,7 @@ hours, so it starts in the background and is checked on later:
 ```bash
 mutato run --detach            # prints the run id; scoped to your changes against the default branch
 mutato status --wait 60        # phase, progress, time left; the outcome in words once it ends
-mutato survivors               # survived / untrusted / no-coverage, a page at a time, each with a stable handle
+mutato survivors               # once the run has ended: survived / untrusted / no-coverage, a page at a time, each with a stable handle
 mutato mutant <handle>         # one mutant: the diff with context, why, and the covering tests
 mutato recheck <handle>...     # after writing tests: look at just those mutants again
 mutato cancel                  # stop it as Ctrl-C would; the partial results stay readable

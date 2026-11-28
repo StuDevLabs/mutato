@@ -495,8 +495,10 @@ public static partial class Orchestrator
                     s => new SuiteTiming(s.Name, s.WarmCovered, s.Ledger, s.Sweep.Stats(), s.Coverage.Map)).ToList()
                 : null,
             KeyCatalog: keyCatalog,
-            Baselines: scored.SelectMany(s => s.Coverage.CaseMs).GroupBy(kv => kv.Key)
-                .ToDictionary(g => g.Key, g => g.First().Value),
+            // Keyed as the reports' test ids are: led by the suite's name in a run with several.
+            Baselines: scored.SelectMany(s => s.Coverage.CaseMs.Select(kv => (
+                    Id: several ? SuiteVerdicts.Named(s.Name, kv.Key) : kv.Key, Ms: kv.Value)))
+                .GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Ms),
             // Each suite's tests by name (#646), with every test its verdicts name, reused ones included.
             Tests: new ReportTests(scored.ToDictionary(s => s.Name, s => (IReadOnlyList<ReportTest>)s.Coverage.TestsForReport(
                 catalog.Where(s.Considers).Select(m => s.Ledger[m.Id].KilledBy).OfType<string>(),
