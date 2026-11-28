@@ -1046,7 +1046,9 @@ public static partial class Orchestrator
             }
 
             ui.SweepStarted(warmCovered.Count, NoCoverage, cold.Count, coldBudget.HardKillMs,
-                new SweepEta(sweep.PredictedCosts(), cold.Count, coldBudget.EstimatedRunMs, plan.ColdSlots));
+                new SweepEta(sweep.PredictedCosts(), cold.Count, coldBudget.EstimatedRunMs,
+                    // The cold tail runs as many at once as memory lets it once the lanes drain, not as the CPU would.
+                    Memory.ColdRunsAlone(plan.ColdSlots)));
             // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
             // each) overlap the warm phase instead of trailing it serially. They share nothing
             // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.

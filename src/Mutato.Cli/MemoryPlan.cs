@@ -65,6 +65,13 @@ internal sealed record MemoryPlan(
         ? Math.Max(ColdBytes, (BudgetBytes - OwnBytes - ColdBytes) / Lanes)
         : 0;
 
+    /// <summary>How many of <paramref name="slots"/> cold runs fit the budget at once with no lane beside them: what
+    /// the cold tail runs on after the lanes drain. At least one, which cold admission always lets through; all of
+    /// them when the plan has no sizes.</summary>
+    public int ColdRunsAlone(int slots) => ColdBytes <= 0
+        ? slots
+        : (int)Math.Clamp((BudgetBytes - OwnBytes) / ColdBytes, 1, Math.Max(1, slots));
+
     /// <summary>Whether the plan cut the lane count.</summary>
     public bool Capped => Lanes < Requested;
 
