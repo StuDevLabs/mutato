@@ -810,7 +810,7 @@ public static partial class Orchestrator
                 firstTouch.Add(key);
             }
         }
-        return new RecheckObservation(b, RunHistory.EngineVersion, host, setup, a, firstTouch);
+        return new RecheckObservation(b, VerdictEpoch.Engine, host, setup, a, firstTouch);
     }
 
     /// <summary>What a warm hard-kill is measured against (#612), by which limit ended it (<paramref name="exitCode"/>

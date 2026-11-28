@@ -18,6 +18,12 @@ tickets run in parallel, also read [`delegating.md`](delegating.md).
 - `src/Mutato.FscWrapper/RewriteCore.fs` mirrors the registry and the string, DateTime and
   Math tables by hand, because the front-ends share no assembly. When you change a C# table,
   change the F# one, or list the difference in its M5 comment ("Not yet mirrored here: …").
+- Both rewriter folders are under the verdict guard (#668), so the Cli.Tests case
+  `VerdictEpochTests.The_source_that_decides_verdicts_matches_its_pin` fails on any change to
+  them that isn't a comment or layout. A new operator only adds mutants, which are new keys in
+  the run history, so set `VerdictEpoch.SourcePin` to the hash the failure prints and leave
+  `VerdictEpoch.Value` alone. Bump the epoch too when the change alters what the rewriter emits
+  for mutants that already exist (the schema wrapper, a guard, a shared helper).
 
 ## 2. Tests (TDD seam)
 

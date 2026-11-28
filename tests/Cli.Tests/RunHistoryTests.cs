@@ -390,7 +390,7 @@ public class RunHistoryTests
     private static RunHistory Written() => new();
 
     /// <summary>The run that last observed a reusable entry: this engine, on xUnit, with suite fingerprint 5.</summary>
-    private static readonly HistorySource Reusable = new("", RunHistory.EngineVersion, "xunit", 5);
+    private static readonly HistorySource Reusable = new("", VerdictEpoch.Engine, "xunit", 5);
 
     [Test]
     public async Task A_survivor_is_reused_only_with_everything_that_decided_it_unchanged()
@@ -411,7 +411,7 @@ public class RunHistoryTests
         await Assert.That(h.CanReuse(anyTest, 1, HistoryRoute.WarmFirst, "xunit", 6)).IsFalse();
         // A mutant that has ever flipped is decided afresh, every run.
         await Assert.That(h.CanReuse(e with { Flips = 1 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
-        // Observed by another engine build, or by no recorded run at all.
+        // Observed under another verdict epoch, or by no recorded run at all.
         await Assert.That(
                 h.CanReuse(e with { Source = Reusable with { Engine = "0.0.1" } }, 1, HistoryRoute.Warm, "xunit", 5))
             .IsFalse();
@@ -770,7 +770,7 @@ public class RunHistoryFlipTests
         }
     }
 
-    private static readonly HistorySource Source = new("", RunHistory.EngineVersion, "xunit", 5);
+    private static readonly HistorySource Source = new("", VerdictEpoch.Engine, "xunit", 5);
 
     [Test]
     public async Task A_survivor_killed_by_a_newly_added_test_is_reused_again_once_steady()
@@ -920,7 +920,7 @@ public class RunHistorySetupTests
         "Debug");
 
     private static HistoryEntry Survivor(string setup) => new(HistoryVerdict.Survived, Route: HistoryRoute.Warm,
-        Covering: 1, Source: new HistorySource("", RunHistory.EngineVersion, "xunit", 5, Setup: setup));
+        Covering: 1, Source: new HistorySource("", VerdictEpoch.Engine, "xunit", 5, Setup: setup));
 
     [Test]
     public async Task A_verdict_is_reused_only_by_its_own_test_project_framework_and_configuration()

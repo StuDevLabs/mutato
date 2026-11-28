@@ -17,7 +17,7 @@ public class FirstTouchMarkTests
     private const string Host = "xunit";
     private const string Setup = "tests=T.csproj;tf=;configuration=Debug";
     private const uint Suite = 0x5117E;
-    private static readonly HistorySource Source = new("", RunHistory.EngineVersion, Host, Suite, Setup: Setup);
+    private static readonly HistorySource Source = new("", VerdictEpoch.Engine, Host, Suite, Setup: Setup);
 
     private static Mutant Mut(int id, string member = "hash-of-M") => new()
     {

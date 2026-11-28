@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using Google.Protobuf;
@@ -36,8 +35,8 @@ internal enum HistoryVerdict : byte
     Hung = 2,
 }
 
-/// <summary>The run that last observed an entry: the commit it ran at (empty outside git), the mutato build, the
-/// warm host, and the <see cref="RunHistory.Fingerprint"/> of the suite's test names. One history file is shared by
+/// <summary>The run that last observed an entry: the commit it ran at (empty outside git), the
+/// <see cref="VerdictEpoch.Engine"/> it decided under (before #668, the mutato build's version), the warm host, and the <see cref="RunHistory.Fingerprint"/> of the suite's test names. One history file is shared by
 /// every worktree of a clone, so its entries come from runs on different commits and branches, and each says
 /// which. <see cref="TimeoutSec"/> is the --timeout ceiling a hang was inferred against (0 when unknown).
 /// <see cref="Setup"/> names the test project, the target framework the tests ran against and the configuration
@@ -572,7 +571,7 @@ internal sealed class RunHistory
         && e.Covering == covering
         && e.Route == route
         && e.Source is { } src
-        && src.Engine == EngineVersion
+        && src.Engine == VerdictEpoch.Engine
         && src.Host == host
         && src.Setup == setup;
 
@@ -587,7 +586,7 @@ internal sealed class RunHistory
         string host, string setup, uint? firstTouchKey = null) =>
         e.Verdict != HistoryVerdict.Survived
         && e.Source is { } src
-        && src.Engine == EngineVersion
+        && src.Engine == VerdictEpoch.Engine
         && src.Host == host
         && src.Setup == setup
         && ((firstTouchKey is not null && e.FirstTouch == firstTouchKey)
@@ -639,7 +638,7 @@ internal sealed class RunHistory
     public static bool MarkedFirstTouch(HistoryEntry e, uint firstTouchKey, string host, string setup) =>
         e.FirstTouch == firstTouchKey
         && e.Source is { } src
-        && src.Engine == EngineVersion
+        && src.Engine == VerdictEpoch.Engine
         && src.Host == host
         && src.Setup == setup;
 
@@ -655,7 +654,7 @@ internal sealed class RunHistory
         && e.Covering == covering
         && e.Route == route
         && e.Source is { } src
-        && src.Engine == EngineVersion
+        && src.Engine == VerdictEpoch.Engine
         && src.Host == host
         && src.Setup == setup
         && (route == HistoryRoute.Warm || src.Suite == suite);
@@ -776,12 +775,6 @@ internal sealed class RunHistory
 
     private static uint Hash32(string s) =>
         BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
-
-    public static string EngineVersion
-    {
-        get;
-    } =
-        typeof(RunHistory).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
 }
 
 /// <summary>

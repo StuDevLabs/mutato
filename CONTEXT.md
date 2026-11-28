@@ -156,7 +156,7 @@ _Avoid_: cold runner, direct cold host
 **Reused verdict**:
 A survivor, kill or hang taken from the run history instead of re-run: same key, same code in the rest of the
 mutant's own member (a method, property or field, with its lambdas and local functions), same covering tests by name
-and by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same engine and host,
+and by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same verdict epoch and host,
 the same test selection, and for a mutant any test can reach, the same suite.
 A kill needs a named test to have killed it two runs in a row, since a wrong kill inflates the score; a hang needs three in
 a row, since a busy machine can fake one, or two when each ran at least five times its tests' unmutated time, which
@@ -171,6 +171,16 @@ replay's vet); otherwise a cold full-suite run decides, and the history keeps th
 A run that reuses verdicts last run over 30 days ago suggests a periodic full run (`--no-reuse`), since reuse can't see
 package versions or files the tests read.
 _Avoid_: cached verdict
+
+**Verdict epoch**:
+The number every reuse rule compares in place of mutato's build (`VerdictEpoch.Value`, stored as `epoch-<n>`, #668), so a
+new build keeps what the last one learned. It is bumped by hand when a change can alter the verdict of a mutant whose key
+the change leaves alone: a guard, a host, a budget, how a kill or hang is classified, what the rewriter emits around an
+existing mutant. A change to the mutants themselves needs no bump, since it changes their keys. A Cli.Tests guard pins a
+hash of the source in that scope (`tests/Cli.Tests/VerdictSource.cs`, without comments or layout) and fails until the
+author updates the pin and decides on the bump.
+_Avoid_: engine version (the build's informational version, which carries the commit: it stays in the report and the
+trace, out of the history's keys)
 
 **Prediction**:
 What one healthy rerun of a mutant's covering tests should cost — their baselines plus
