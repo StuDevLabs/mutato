@@ -536,18 +536,21 @@ internal sealed class ToolArgs
     public string[]? Strings(string name) => Get(name) switch
     {
         null => null,
-        // Empty is no selection, as an array of empty strings is: never a --files "" that would widen the scope.
+        // A value with no pattern in it (empty, blanks, commas) is no selection: never a --files that names nothing,
+        // which would replace the default scope.
         {
             ValueKind: JsonValueKind.String
-        } v => v.GetString() is { Length: > 0 } one ? [one] : null,
+        } v => HasPattern(v.GetString()!) ? [v.GetString()!] : null,
         { ValueKind: JsonValueKind.Array } v => v.EnumerateArray()
             .Select(e => e.ValueKind == JsonValueKind.String
                 ? e.GetString()!
                 : throw new ToolArgumentException($"'{name}' must be an array of strings"))
-            .Where(s => s.Length > 0)
+            .Where(HasPattern)
             .ToArray() is { Length: > 0 } values ? values : null,
         _ => throw new ToolArgumentException($"'{name}' must be an array of strings"),
     };
+
+    private static bool HasPattern(string value) => value.Split(',').Any(p => p.Trim().Length > 0);
 
     public int? Int(string name, int min, int max) => Get(name) switch
     {

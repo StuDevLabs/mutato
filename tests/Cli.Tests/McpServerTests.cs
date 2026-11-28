@@ -299,10 +299,12 @@ public class McpServerTests
     {
         // No git here, so there is no default branch to scope to: the start is refused rather than mutating everything.
         var (r, _) = await Exchange(Call(1, "start_run"), Call(2, "start_run", """{"files":""}"""),
-            Call(3, "start_run", """{"files":[""]}"""));
+            Call(3, "start_run", """{"files":[""]}"""), Call(4, "start_run", """{"files":" , "}"""),
+            Call(5, "start_run", """{"files":[" ", ","]}"""));
 
-        // An empty file selection is no selection: each start falls back to the default scope and is refused alike.
-        foreach (var id in new[] { "1", "2", "3" })
+        // A file selection with no pattern in it is no selection: each start falls back to the default scope and is
+        // refused alike.
+        foreach (var id in new[] { "1", "2", "3", "4", "5" })
         {
             var (text, isError) = ToolText(r[id]);
             await Assert.That(isError).IsTrue();
