@@ -8,8 +8,8 @@ namespace BuiltUpState;
 // sees, but a later test that only reads the pool does: the whole suite kills it, its covering test alone doesn't. Like
 // Handlebars' pooled dictionary that is never cleared, whose damage shows in tests that never reach the clear.
 //
-// Unmark's removal mutant leaves marks behind. It comes first in the file, so it runs first in a lane (their budgets
-// tie), and it fails the next run of Recycle_leaves_no_marks in that worker whatever mutant is active. So the Recycle
+// Unmark's removal mutant leaves marks behind. Its covering tests take a while, so its budget is the longest and it
+// runs first in a lane (the queue is longest budget first), and it fails the next run of Recycle_leaves_no_marks in that worker whatever mutant is active. So the Recycle
 // mutant's warm kill fails its clean replay too, and is re-decided in a fresh worker, where its covering test passes.
 public static class Pool
 {

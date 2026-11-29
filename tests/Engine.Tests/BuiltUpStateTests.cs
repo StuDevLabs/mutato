@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Engine.Tests;
 
 /// <summary>
@@ -16,9 +18,12 @@ public class BuiltUpStateTests
     public async Task A_fresh_pass_after_a_failed_clean_replay_goes_to_a_cold_full_suite_run()
     {
         var root = Harness.CopyFixture("BuiltUpState", "built-up-state");
-        var report = Path.Combine(Harness.ScratchDir("built-up-state-out"), "report.json");
+        var scratch = Harness.ScratchDir("built-up-state-out");
+        var report = Path.Combine(scratch, "report.json");
+        var trace = Path.Combine(scratch, "trace.jsonl");
         var r = Harness.MutateIn(
             root,
+            new Dictionary<string, string> { ["MUTATO_TRACE"] = trace },
             "--project", Path.Combine(root, "BuiltUpState", "BuiltUpState.csproj"),
             "--tests-project", Path.Combine(root, "BuiltUpState.Tests", "BuiltUpState.Tests.csproj"),
             "--json", report,
@@ -31,14 +36,29 @@ public class BuiltUpStateTests
         var dump = string.Join("\n", nodes.Select(n => n.ToJsonString())) + "\n" + r.Merged;
         var lines = File.ReadAllLines(Path.Combine(root, "BuiltUpState", "Pool.cs"));
 
+        int LineOf(string code) => Array.FindIndex(lines, l => l.Contains(code, StringComparison.Ordinal)) + 1;
+
         (string Status, string Reason) On(string code)
         {
-            var line = Array.FindIndex(lines, l => l.Contains(code, StringComparison.Ordinal)) + 1;
+            var line = LineOf(code);
             var node = nodes.Single(n => n["location"]!["start"]!["line"]!.GetValue<int>() == line);
             return (node["status"]!.GetValue<string>(), node["statusReason"]?.GetValue<string>() ?? "");
         }
 
-        // Unmark's mutant ran first and left its marks: the Recycle mutant's warm kill failed its clean replay.
+        // The precondition: Unmark's mutant ran first in the lane (the longest budget, from its sleeping tests) and left
+        // its marks, so the Recycle mutant's warm kill failed its clean replay.
+        var order = File.ReadLines(trace)
+            .Select(l => JsonNode.Parse(l))
+            .Where(
+                n => n?["name"]?.GetValue<string>() == "mutato.warm.mutant" && n["ev"]?.GetValue<string>() == "start")
+            .Select(n => n!["tags"]!["location"]!.GetValue<string>())
+            .ToList();
+        var unmarkAt = order.FindIndex(
+            l => l.StartsWith($"Pool.cs:{LineOf("s_marks.Clear();")}:", StringComparison.Ordinal));
+        var recycleAt = order.FindIndex(
+            l => l.StartsWith($"Pool.cs:{LineOf("s_items.Clear();")}:", StringComparison.Ordinal));
+        await Assert.That(unmarkAt >= 0 && recycleAt > unmarkAt).IsTrue()
+            .Because("the lane must run Unmark's mutant before Recycle's: " + string.Join(", ", order));
         await Assert.That(r.StdOut).Contains("1 failed there too").Because(r.Merged);
 
         var recycle = On("s_items.Clear();");

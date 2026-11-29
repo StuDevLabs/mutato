@@ -383,7 +383,8 @@ public static partial class Orchestrator
         var outcome = several ? MergedOutcome(scored, catalog) : first.Outcome(catalog);
         var stats = swept.Select(s => s.Sweep.Stats()).Aggregate(SweepStats.Plus);
         var coldOutcome = ColdPhaseOutcome.Combine(swept.Select(s => s.ColdOutcome).ToList());
-        var coldRuns = swept.Sum(s => s.Cold.Count + s.Sweep.ColdConfirmations + s.Sweep.KillRechecksToCold);
+        var coldRuns = swept.Sum(s => s.Cold.Count + s.Sweep.ColdConfirmations + s.Sweep.KillRechecksToCold
+            + s.Sweep.CleanReplaysToCold);
         if (run is not null)
         {
             run.SetTag("scored", outcome.Scored);

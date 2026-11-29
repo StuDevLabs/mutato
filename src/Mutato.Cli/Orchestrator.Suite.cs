@@ -1183,13 +1183,14 @@ public static partial class Orchestrator
             //
             // Warm-first mutants sit out the audit: the verdict a warm reading would be compared with
             // may be a cold run that replayed "*", or not decided yet, and neither says anything about
-            // lane composition.
+            // lane composition. So do the mutants a fresh read sent on to a cold run (#611, #683), for the same reason.
             var warmFirstIds = warmFirst.Select(m => m.Id).ToHashSet();
             (Audit, AuditRecycles) = await RunIsolationAuditAsync(
                 pool,
                 ui,
                 coverage,
-                warmCovered.Where(m => !warmFirstIds.Contains(m.Id)).ToList(),
+                warmCovered.Where(
+                    m => !warmFirstIds.Contains(m.Id) && !sweep.KillRecheckCold.ContainsKey(m.Id)).ToList(),
                 plan,
                 baseline.SuiteWallMs,
                 ledger,

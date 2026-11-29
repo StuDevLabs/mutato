@@ -10,12 +10,21 @@ namespace BuiltUpState.Tests;
 
 public class PoolTests
 {
-    // Unmark's covering tests, which pin nothing: its mutant survives in the lane and leaves its marks there.
+    // Unmark's covering tests, which pin nothing: its mutant survives in the lane and leaves its marks there. They
+    // sleep so that its budget (4x their measured time, at least 1.5 s) is clearly the longest: it runs first.
     [Fact]
-    public void Mark_once() => Pool.Mark(1);
+    public void Mark_once()
+    {
+        Thread.Sleep(250);
+        Pool.Mark(1);
+    }
 
     [Fact]
-    public void Mark_twice() => Pool.Mark(2);
+    public void Mark_twice()
+    {
+        Thread.Sleep(250);
+        Pool.Mark(2);
+    }
 
     // Recycle's only covering test. It checks the marks, not the pool: the warm killer once Unmark's mutant left marks.
     [Fact]
