@@ -112,11 +112,11 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 /// <see cref="Passed"/> counts passing results, a row each. <see cref="PassedTests"/> counts the covering tests with
 /// a passing result, each once, and <see cref="Skipped"/> the covering tests that skipped themselves (or ended
 /// inconclusive) in this run and in the coverage pass too and never passed, each once (#606): the RUN command marks
-/// which ones the baseline skipped.</summary>
+/// which ones the baseline skipped. <see cref="Reach"/> says whether the mutant's own point ran (#569).</summary>
 internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled,
     string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, string? SnapshotFile = null,
     double? RunMs = null, double? TestMs = null, string? MessageHash = null, bool GuardKill = false,
-    int Skipped = 0, int? PassedTests = null)
+    int Skipped = 0, int? PassedTests = null, Reach Reach = default)
 {
     public static RunResult? Parse(string? line)
     {
@@ -141,7 +141,8 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
                 MessageHash: f.Length > 8 && f[8].Length > 0 && f[8] != "-" ? f[8] : null,
                 GuardKill: f.Length > 4 && f[4] == "2",
                 Skipped: f.Length > 9 && int.TryParse(f[9], out var skipped) ? skipped : 0,
-                PassedTests: f.Length > 10 && int.TryParse(f[10], out var tests) ? tests : null)
+                PassedTests: f.Length > 10 && int.TryParse(f[10], out var tests) ? tests : null,
+                Reach: f.Length > 11 ? Reach.Parse(f[11]) : default)
             : null;
     }
 
@@ -164,6 +165,41 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
     /// baseline skipped too that skipped again (see <see cref="UnderRan"/>). Passing results stand in for the passed
     /// tests only on a line that doesn't count them, which no worker run writes.</summary>
     public int Ran => (PassedTests ?? Passed) + Skipped;
+}
+
+/// <summary>Whether a mutant run's own mutation point ran while it was active (#569). Its covering tests reached it in the
+/// coverage pass, but a warm worker can hold what that code builds, cached under an earlier run, so the tests pass this
+/// time without running it: a pass that tested nothing. <see cref="UnreachedTests"/> is -1 when the point never ran, and
+/// otherwise how many passing covering tests ran without it while others ran it. The default, 0, says it ran, and is also
+/// what a worker that doesn't track it reports, so an unknown reach is never taken for an untested pass.</summary>
+internal readonly record struct Reach(int UnreachedTests)
+{
+    public static readonly Reach Ran = new(0);
+    public static readonly Reach Never = new(-1);
+
+    public bool NeverRan => UnreachedTests < 0;
+
+    /// <summary>The RES field: <c>U</c> never ran, <c>P&lt;n&gt;</c> n tests ran without it, null ran.</summary>
+    public string? Field => NeverRan ? "U" : UnreachedTests > 0
+        ? "P" + UnreachedTests.ToString(CultureInfo.InvariantCulture)
+        : null;
+
+    /// <summary>What a mutant's run reports (#569). <paramref name="reached"/>: its point ran at all.
+    /// <paramref name="passed"/>: of its passed tests, how many the point ran in and how many it didn't, or null when
+    /// tests weren't recorded. A split with no test in the set says the host names tests differently in the two places,
+    /// not that every test missed the point, so it reads as ran, unless <paramref name="capped"/>: past the hit cap the
+    /// set is only the tests the first hits ran in (hits outside any test can fill it), so a passed test outside it may
+    /// not have run the point, and is read as not.</summary>
+    public static Reach Of(bool reached, (int Reached, int Unreached)? passed, bool capped) =>
+        !reached ? Never
+            : passed is { Unreached: > 0 } p && (p.Reached > 0 || capped) ? new Reach(p.Unreached)
+                : Ran;
+
+    public static Reach Parse(string field) =>
+        field == "U" ? Never
+            : field.Length > 1 && field[0] == 'P' && int.TryParse(field.AsSpan(1), NumberStyles.None,
+                CultureInfo.InvariantCulture, out var n) && n > 0 ? new Reach(n)
+                : Ran;
 }
 
 /// <summary>The `READY` line: the case count (0 when the host can't count up front, e.g. MTP), and which
@@ -326,15 +362,16 @@ internal static class WorkerProtocol
     public static string FormatRes(int mutantId, int passed, int failed, bool cancelled,
         string? killedBy = null, string? detail = null, int carriedFrom = 0,
         double? runMs = null, double? testMs = null, string? messageHash = null, bool guardKill = false,
-        int skipped = 0, int? passedTests = null) =>
+        int skipped = 0, int? passedTests = null, Reach reach = default) =>
         $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : guardKill ? 2 : 0)} {carriedFrom}"
-        + ResTail(runMs, testMs, messageHash, skipped, passedTests)
+        + ResTail(runMs, testMs, messageHash, skipped, passedTests, reach)
         + (killedBy is null && detail is null ? "" : $"\t{OneField(killedBy)}\t{OneField(detail, MaxDetailChars)}")
         + (SnapshotFiles.NameIn(detail) is { } snapshot ? "\t" + snapshot : "");
 
     // The optional positional fields after carriedFrom: each "-" when absent but a later one is present, and
     // the absent ones at the end left off.
-    private static string ResTail(double? runMs, double? testMs, string? messageHash, int skipped, int? passedTests)
+    private static string ResTail(double? runMs, double? testMs, string? messageHash, int skipped, int? passedTests,
+        Reach reach)
     {
         bool timed = runMs is not null && testMs is not null;
         string?[] fields =
@@ -344,6 +381,7 @@ internal static class WorkerProtocol
             messageHash,
             skipped > 0 ? skipped.ToString(CultureInfo.InvariantCulture) : null,
             passedTests?.ToString(CultureInfo.InvariantCulture),
+            reach.Field,
         ];
         var last = Array.FindLastIndex(fields, f => f is not null);
         return string.Concat(fields.Take(last + 1).Select(f => " " + (f ?? "-")));

@@ -57,6 +57,17 @@ internal sealed class RunSink : IMutatoRunSink
 
     /// <summary>The requested tests this run accounts for, each at most once: passed, or a credited skip.</summary>
     public int AccountedTests => PassedTests + CreditedSkips;
+
+    /// <summary>The requested tests that passed, split by whether <paramref name="reached"/> names them: the tests the
+    /// active mutant's own point ran in (#569).</summary>
+    public (int Reached, int Unreached) PassedReach(IReadOnlySet<string> reached)
+    {
+        lock (this)
+        {
+            int inSet = passedTests.Count(reached.Contains);
+            return (inSet, passedTests.Count - inSet);
+        }
+    }
     /// <summary>Test uid -> whether any of its results was a pass or a failure. Only the coverage pass sets it, and
     /// writes out the uids that never had one: the tests that skip themselves at run time (#606). A mutant run
     /// leaves it null and records nothing.</summary>

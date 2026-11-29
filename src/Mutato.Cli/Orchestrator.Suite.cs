@@ -979,6 +979,7 @@ public static partial class Orchestrator
                 // The host the workers really built, since a TUnit host can fall back to the MTP one.
                 SharedFailuresOn = SharedFailureRecheck.OnFor(historyHost,
                     Environment.GetEnvironmentVariable("MUTATO_SHARED_FAILURES")),
+                FirstTouchLeftWarm = FirstTouch.LeftWarm,
             };
             Sweep = sweep;
             // The prediction's second term, said out loud (#326). It is measured per run, so it is
@@ -1226,6 +1227,17 @@ public static partial class Orchestrator
                         ? $"; {sweep.KillRechecksToCold} failed there with nothing to vouch for the kill (a test that also fails "
                         + "alone with no mutant active, no named test, a timeout or no answer), so a cold full-suite run decides them"
                         : ""));
+            }
+            if (sweep.UnreachedRechecks > 0)
+            {
+                ui.Note($"  unreached : {sweep.UnreachedRechecks} survivor(s) whose own code didn't run in their warm run "
+                    + $"({sweep.UnreachedNever} in none of their tests, {sweep.UnreachedRechecks - sweep.UnreachedNever} in only "
+                    + "some: a cache in the worker answered first) read again in a fresh worker; "
+                    + $"{sweep.UnreachedOverturned} killed there"
+                    + (sweep.UnreachedToCold > 0
+                        ? $", {sweep.UnreachedToCold} with nothing to vouch for the kill, so a cold full-suite run decides them"
+                        : "")
+                    + (sweep.UnreachedFreshNever > 0 ? $"; {sweep.UnreachedFreshNever} didn't run it there either" : ""));
             }
             if (sweep.CleanReplays > 0)
             {

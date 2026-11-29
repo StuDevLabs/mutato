@@ -385,6 +385,10 @@ internal static class WarmHostLoop
         MutantContext.ActiveId = 0;
         host.PrepareRun();
         MutantContext.ActiveId = cmd.MutantId;
+        // Once per command, not per RunOnce: a fail-fast rerun's tests may find answers its first attempt cached, and
+        // those were built with this mutant active, so the first attempt's reach still counts. Tracked per test whether
+        // or not the recheck is on: with it off, the orchestrator still keeps such a survivor out of the history.
+        MutantContext.BeginReach(perTest: true);
         CarriedExceptions.BeginRun(cmd.MutantId);
         // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on
         // INACTIVITY (silence) instead of waiting out the full total budget.
@@ -540,8 +544,15 @@ internal static class WarmHostLoop
             rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,
             System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds, testMs,
             rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null,
-            guardKill: guardFirst && failed > 0 && !cancelled, skipped: rsink.CreditedSkips, passedTests: rsink.PassedTests));
+            guardKill: guardFirst && failed > 0 && !cancelled, skipped: rsink.CreditedSkips, passedTests: rsink.PassedTests,
+            reach: cmd.MutantId == 0 ? Reach.Ran : ReachOf(rsink)));
     }
+
+    // Whether the mutant's own point ran in this run (#569), read once its tests are done.
+    private static Reach ReachOf(RunSink sink) => Reach.Of(
+        MutantContext.ActiveReached,
+        MutantContext.ReachedTests() is { } reached ? sink.PassedReach(reached) : null,
+        MutantContext.ReachCapped);
 }
 
 internal sealed class ThrowingTraceListener : System.Diagnostics.TraceListener

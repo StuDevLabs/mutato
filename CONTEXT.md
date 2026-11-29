@@ -111,6 +111,19 @@ test that fails when run twice alone in a fresh worker with no mutant active. `M
 warm kill recorded then names no test, so no later run reuses it or skips its replay.
 _Avoid_: kill recheck (the off-flow, warm-first and survivor rechecks re-run the mutant, not the test)
 
+**Unreached survivor**:
+A warm survivor whose own mutation point didn't run while it was active (#569), in any of its passing covering tests or
+in some of them. Those tests reached the point in the coverage pass, but the worker held what that code builds (a
+pattern cache, a table filled on first use, a memo) from an earlier mutant's run, so they passed without running it:
+passes that tested nothing. The runtime notes when, and in which test, the active mutant's `Sel` runs, and such a
+survivor is read again in a fresh worker, where the mutant is active before anything is cached; a kill there is vetted
+as the survivor read of last run's kill is (see Reused verdict). It catches what the first-touch scan can't: a cache
+keyed on input, which other tests keep reaching, and a suite the scan stands down on. First-touch mutants left warm
+over the reroute budget aren't read again: they stay unverified, since their only covering test is the one that built
+the cache, which is seldom the one that would see the mutant, so a fresh read decides few of them (#701). Not caught: a
+point that runs on every call while only its effect is cached (#599). `MUTATO_UNREACHED_RECHECK=0` turns it off.
+_Avoid_: uncovered (coverage did see it), not reached (a kill whose point didn't run stays a kill)
+
 **Run trace**:
 The JSON-lines record of what one run did and when: phases, workers, warm readings, cold attempts.
 Written only by the orchestrator and off unless asked for, so a test process never sees it. Observes a
