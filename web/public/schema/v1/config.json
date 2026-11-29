@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://mutato.dev/schema/v1/config.json",
-  "title": "mutato config (.mutato/config.json)",
-  "description": "Read by `mutato`; any CLI flag overrides the matching key. Keys mirror the CLI flag names. Relative paths resolve against the folder holding .mutato/.",
+  "title": "Mutato configuration (.mutato/config.json)",
+  "description": "Configuration file read by mutato. Keys mirror CLI flag names, and any CLI flag overrides the matching key. Relative paths resolve against the directory containing .mutato/.",
   "allowComments": true,
   "allowTrailingCommas": true,
   "type": "object",
@@ -10,17 +10,17 @@
   "properties": {
     "$schema": {
       "type": "string",
-      "description": "This file's JSON Schema, for editor completion and validation."
+      "description": "URL of this JSON Schema, used by editors for autocompletion and validation."
     },
     "project": {
-      "description": "Project to mutate (the code under test), or several, scored in one run: each test project tests every one of them it references, directly or through another project. Auto-discovered if omitted; given without tests-project, its test projects are found (those named for one of them, or referencing one directly) in the git checkout of the first project listed, or the working directory outside git; list tests-project for one that lives elsewhere.",
+      "description": "Target project (or list of projects) to mutate and score in a single run. Each test project exercises every target it references, directly or transitively. Auto-discovered when omitted. If tests-project is also omitted, matching test projects are discovered in the first project's git repository (or the current directory outside git); set tests-project explicitly for test projects elsewhere.",
       "anyOf": [
         { "type": "string" },
         { "type": "array", "items": { "type": "string" }, "minItems": 1 }
       ]
     },
     "tests-project": {
-      "description": "Test project to build and run against the mutated targets it references, or several: each is scored in turn, in this order, and a mutant one kills is not run by the next.",
+      "description": "Test project (or list of test projects) to build and run against the target projects it references. When multiple are listed, they run in order and any mutant killed by an earlier test project is skipped by later ones.",
       "anyOf": [
         { "type": "string" },
         { "type": "array", "items": { "type": "string" }, "minItems": 1 }
@@ -28,184 +28,210 @@
     },
     "tests": {
       "type": "string",
-      "description": "Prebuilt test assembly (.dll) that exercises the target; skips the test build."
+      "description": "Path to a prebuilt test assembly (.dll) to run against the target, skipping the test project build."
     },
     "filter": {
       "type": "string",
-      "description": "Restrict mutation to this type / namespace prefix."
+      "description": "Only mutate types matching this type or namespace prefix."
     },
     "files": {
       "type": "string",
-      "description": "Restrict mutation to source files matching these globs (comma-separated, e.g. \"Window*.cs,**/Retry/*.cs\")."
+      "description": "Only mutate source files matching these comma-separated globs (for example, \"Window*.cs,**/Retry/*.cs\")."
     },
     "since": {
       "type": "string",
-      "description": "Only mutate code changed since this git ref (merge-base semantics, uncommitted changes included)."
+      "description": "Only mutate code changed since this git ref, using merge-base semantics against HEAD and including uncommitted changes."
     },
     "test-class": {
       "type": "string",
-      "description": "Run only the tests in these classes (comma-separated; default: all). A full name (\"MyLib.Tests.ParserTests\") or a bare one (\"ParserTests\"); * matches anything (\"MyLib.Tests.*\")."
+      "description": "Comma-separated test class patterns to run (default: all). Accepts full names (\"MyLib.Tests.ParserTests\"), bare class names (\"ParserTests\"), and * wildcards (\"MyLib.Tests.*\")."
     },
     "exclude-test-class": {
       "type": "string",
-      "description": "Never run the tests in these classes (comma-separated; same patterns as test-class, e.g. \"*EndToEnd*\"), so they never decide a verdict. Wins over test-class."
+      "description": "Comma-separated test class patterns to exclude from coverage and mutation runs (same syntax as test-class, for example \"*EndToEnd*\"). Takes precedence over test-class."
     },
     "host": {
       "type": "string",
-      "description": "Warm-host flavour. Default (or \"auto\"): auto-detect.",
+      "default": "auto",
+      "description": "Test host runner used by warm workers (default: \"auto\", which auto-detects the test framework). Options: xunit (xUnit v3), mtp / mtp-isolated / mtp-inproc (Microsoft.Testing.Platform), tunit-runner / tunit-direct (TUnit), or vstest (xUnit v2, NUnit, classic MSTest).",
       "enum": ["auto", "xunit", "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct", "tunit-runner", "vstest"]
     },
     "tf": {
       "type": "string",
-      "description": "Target framework to build (default: auto-detect, matched to the test assembly's runtime)."
+      "description": "Target framework moniker to build (for example, \"net10.0\"). Auto-detected from the test assembly's runtime when omitted."
     },
     "configuration": {
       "type": "string",
-      "description": "MSBuild configuration to build and mutate (default: Debug). Use the one your CI tests."
+      "default": "Debug",
+      "description": "MSBuild configuration to build and mutate (default: \"Debug\"). Match the configuration your CI tests against."
     },
     "workers": {
       "type": "integer",
       "minimum": 1,
-      "description": "Parallel warm workers (default: CPUs-1)."
+      "description": "Number of parallel warm worker processes (default: physical cores, capped at logical CPUs minus 1; logical CPUs minus 1 on Windows). Also caps concurrent cold runs."
     },
     "timeout": {
       "type": "integer",
       "minimum": 1,
-      "description": "Per-mutant budget ceiling in seconds (default: 10)."
+      "default": 10,
+      "description": "Maximum time budget per mutant, in seconds (default: 10)."
     },
     "audit": {
       "type": "integer",
       "minimum": 0,
       "maximum": 100,
-      "description": "Isolation audit: re-decide this percent of the warm mutants in a second pass to detect state leaking between mutants (0 = off)."
+      "default": 0,
+      "description": "Percentage of warm mutants to re-evaluate in a second pass with different worker groupings to detect state leaking between mutants (default: 0, off)."
     },
     "recheck": {
       "type": "boolean",
-      "description": "Run the unmutated suite twice at baseline: idempotence check, and cold runs for first-touch-only mutants."
+      "description": "Run the unmutated test suite a second time at baseline to verify in-process idempotence and route first-touch-only mutants (such as static caches or Lazy<T> initializers) to isolated cold runs. Enabled automatically when the coverage pass finishes within 60 seconds; set true to force it or false to skip it."
     },
     "numeric-literals": {
       "type": "boolean",
-      "description": "Also mutate numeric literals (noisy; off by default)."
+      "default": false,
+      "description": "Also mutate numeric literals. Off by default because it tends to produce noisy survivors."
     },
     "data-detail": {
       "type": "boolean",
-      "description": "Mutate every entry of large static data tables as a separate 'data coverage' bucket (excluded from the score)."
+      "default": false,
+      "description": "Mutate individual entries of large static data tables and report them in a separate \"data coverage\" bucket excluded from the mutation score. Off by default, which collapses each table into one mutant."
     },
     "collection-literals": {
       "type": "boolean",
-      "description": "F#: also remove one element at a time from small collection literals. Off by default."
+      "default": false,
+      "description": "F#: remove one element at a time from small collection literals (for example, [ GET; HEAD ] -> [ GET ]). Off by default."
     },
     "pattern-constants": {
       "type": "boolean",
-      "description": "F# and C#: also mutate char/string constants in patterns (match arms, is-patterns, switch arms, case labels). Off by default."
+      "default": false,
+      "description": "C# and F#: mutate char and string constants in patterns (match arms, is-patterns, switch arms, and case labels). Off by default."
     },
     "force-conditionals": {
       "type": "boolean",
-      "description": "Also force conditions to true and to false (F#: if-conditions; C#: if, ternary and loop conditions; a C# ternary over a bare bool is forced by default). Off by default."
+      "default": false,
+      "description": "C# and F#: force conditional expressions to true and to false (F# if-conditions; C# if, ternary, and loop conditions; C# ternaries over a bare bool are already forced by default). Off by default."
     },
     "option-defaults": {
       "type": "boolean",
-      "description": "F#: also neutralize option fallbacks (Option.defaultValue d x -> d). Off by default."
+      "default": false,
+      "description": "F#: replace option fallbacks with their default value (Option.defaultValue d x -> d). Off by default."
     },
     "blank-predicates": {
       "type": "boolean",
-      "description": "F#: also swap String.IsNullOrEmpty with String.IsNullOrWhiteSpace. Off by default."
+      "default": false,
+      "description": "F#: swap String.IsNullOrEmpty with String.IsNullOrWhiteSpace. Off by default."
     },
     "guard-removal": {
       "type": "boolean",
-      "description": "C#: also delete guard clauses (an else-less if whose body is a throw or return). Off by default."
+      "default": false,
+      "description": "C#: delete guard clauses (an if without an else whose body is a single throw or return). Off by default because fast-path checks often produce noisy survivors."
     },
     "assignment-removal": {
       "type": "boolean",
-      "description": "C#: also delete simple assignment statements. Off by default."
+      "default": false,
+      "description": "C#: delete simple assignment statements. Off by default."
     },
     "call-removal": {
       "type": "boolean",
-      "description": "C#: also delete call statements whose result is discarded (list.Remove(x); sb.Append(y);). Off by default."
+      "default": false,
+      "description": "C#: delete call statements whose return value is discarded (for example, list.Remove(x); or sb.Append(y);). Off by default."
     },
     "linq-unwrap": {
       "type": "boolean",
-      "description": "C#: also unwrap Enumerable.Where / Distinct / Reverse to their receiver (xs.Where(p) -> xs). Off by default: survivors run at three times the shipped rate, mostly filters no test can observe."
+      "default": false,
+      "description": "C#: unwrap Enumerable.Where, Distinct, and Reverse calls to their receiver (xs.Where(p) -> xs). Off by default because most surviving mutants are defensive filters that tests rarely observe."
     },
     "math-methods": {
       "type": "boolean",
-      "description": "C#: also swap Math.Min/Max, Floor/Ceiling and Round/Truncate. Off by default (noise floor, #419)."
+      "default": false,
+      "description": "C#: swap paired System.Math and System.MathF methods (Min/Max, Floor/Ceiling, Round/Truncate). Off by default because it tends to produce noisy survivors."
     },
     "date-time-units": {
       "type": "boolean",
-      "description": "C#: also swap DateTime/DateTimeOffset adder units (AddDays/AddHours, ...) and TimeSpan factory units (FromSeconds/FromMinutes, ...). Off by default (noise floor, #420)."
+      "default": false,
+      "description": "C#: swap units in DateTime/DateTimeOffset adders (AddDays/AddHours, etc.) and TimeSpan factories (FromSeconds/FromMinutes, etc.). Off by default because most survivors are constant timeouts or intervals that tests do not assert."
     },
     "numeric-unary": {
       "type": "boolean",
-      "description": "C#: also flip a numeric sign (-x <-> +x) and drop a bitwise complement (~x -> x). Off by default: on the corpus it only ever flipped -1 sentinels."
+      "default": false,
+      "description": "C#: flip numeric signs (-x <-> +x) and drop bitwise complement (~x -> x). Off by default because it mostly mutates -1 sentinel values."
     },
     "for-increments": {
       "type": "boolean",
-      "description": "C#: also swap ++ and -- in a for loop's incrementor (i++ -> i--). Off by default: its kills are index faults and loop-budget trips, which say the loop ran and little more (#527). ++ and -- everywhere else are mutated by default."
+      "default": false,
+      "description": "C#: swap ++ and -- in a for loop's incrementor (i++ -> i--). Off by default because kills are usually index faults or loop timeouts rather than failed assertions; ++ and -- elsewhere are mutated by default."
     },
     "ignore-methods": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "Calls that get no mutants, as Stryker.NET ignore-methods globs: '*' matches within one dotted segment, a constructor is 'Type.ctor' (e.g. '*Exception.ctor', 'MyLib.*.Throw*'). Nothing inside a matched call is mutated, and removing it is not a mutant. C# only."
+      "description": "C# only. Method call patterns to exclude from mutation, using Stryker.NET ignore-methods globs: * matches within one dotted segment and constructors use Type.ctor (for example, \"*Exception.ctor\" or \"MyLib.*.Throw*\"). Nothing inside a matched call is mutated, and the call itself is not removed."
     },
     "include-generated": {
       "type": "boolean",
-      "description": "Also mutate generated files (.g.cs, .designer.cs, <auto-generated> headers). Skipped by default."
-    },
-    "shared-output": {
-      "type": "boolean",
-      "description": "Build mutants into the project's normal obj/bin. Legacy escape hatch: leaves mutated assemblies in your real build output."
+      "default": false,
+      "description": "Also mutate generated source files (.g.cs, .designer.cs, .generated.cs, or files with an <auto-generated> header). Off by default."
     },
     "json": {
       "type": "string",
-      "description": "Write a Stryker-schema mutation report to this file."
+      "description": "Path to write a Stryker-format JSON mutation report."
     },
     "html": {
       "type": "string",
-      "description": "Write the self-contained HTML report to this file (default: .mutato/reports/mutation-report.html)."
-    },
-    "reuse": {
-      "type": "boolean",
-      "description": "Take steady verdicts (survivors, kills by the same test two runs running, hangs three runs running, or two when each ran five times its tests' own time or more or crashed the test process) from the run history instead of re-running them, when their source lines, the names of their covering tests, mutato's version and the host are all unchanged and the verdict has never flipped (default: true). `--no-reuse` re-scores them for one run."
-    },
-    "await-guard": {
-      "type": "boolean",
-      "description": "C#: route the target's waits on a task (await, .Wait(), .Result, .GetAwaiter().GetResult()) through mutato's deadline guard, so a mutant that leaves a task forever incomplete is unwound in-process when its time runs out instead of the worker being killed and respawned (default: true). It adds no mutant. `--no-await-guard` turns it off for one run."
-    },
-    "precompile": {
-      "type": "boolean",
-      "description": "Precompile the suite's assemblies to native code (ReadyToRun) after the build, so the run's test processes don't each JIT-compile the same code (default: true). crossgen2 is downloaded once through your NuGet sources; images are cached across runs in mutato's cache; Debug builds are left to the JIT. `--no-precompile` turns it off for one run."
-    },
-    "optimize": {
-      "type": "boolean",
-      "description": "C#: compile the projects under mutation with optimizations (/optimize+), keeping the configuration's defines (DEBUG, so Debug.Assert still runs) and building the test projects as usual (default: true). Instrumented Debug code runs several times slower, and its larger stack frames can overflow deep-recursion tests that pass in your own build. Verdicts are kept separately in the run history for each setting. `--no-optimize` turns it off for one run."
+      "default": ".mutato/reports/mutation-report.html",
+      "description": "Path to write the self-contained HTML report (default: \".mutato/reports/mutation-report.html\")."
     },
     "history": {
       "type": "string",
-      "description": "The run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and merged back when the run ends. Default: in the user's cache, shared by every worktree of the clone (`MUTATO_CACHE_DIR` moves the cache). Relative to the folder holding `.mutato/`. `--no-history` turns it off for one run."
+      "description": "Path to the run history file storing each mutant's last verdict and killing test, used to try known killers first and reuse stable verdicts. Defaults to a per-repository file in the user cache shared across git worktrees (override the cache root with MUTATO_CACHE_DIR). Relative paths resolve against the directory containing .mutato/. Disable for one run with --no-history."
+    },
+    "reuse": {
+      "type": "boolean",
+      "default": true,
+      "description": "Reuse stable verdicts from the run history when the mutant's code, its covering tests (names and compiled IL), mutato's version, and the run configuration are unchanged and the verdict has never flipped (default: true). Applies to survivors, kills observed across two consecutive runs, and hangs observed across three consecutive runs (or two if they crashed the test process or ran at least 5x their unmutated time). Override for one run with --no-reuse."
+    },
+    "await-guard": {
+      "type": "boolean",
+      "default": true,
+      "description": "C#: route task waits in the target code (await, .Wait(), .Result, .GetAwaiter().GetResult()) through mutato's deadline guard (default: true). Unwinds mutants that leave a task hanging in-process when their timeout expires, avoiding a worker kill and respawn, without adding any mutants. Override for one run with --no-await-guard."
+    },
+    "precompile": {
+      "type": "boolean",
+      "default": true,
+      "description": "Precompile optimized test-output assemblies to ReadyToRun native images with crossgen2 after building, avoiding repeated JIT compilation across test processes (default: true). Debug builds are left to the JIT, crossgen2 is fetched once from your NuGet sources, and compiled images are cached across runs. Override for one run with --no-precompile."
+    },
+    "optimize": {
+      "type": "boolean",
+      "default": true,
+      "description": "C#: compile mutated projects with /optimize+ while keeping the configuration's defines (such as DEBUG, so Debug.Assert still runs) and building test projects normally (default: true). Speeds up instrumented Debug code and prevents larger unoptimized stack frames from overflowing deep-recursion tests. Run history tracks each setting separately. Override for one run with --no-optimize."
+    },
+    "shared-output": {
+      "type": "boolean",
+      "default": false,
+      "description": "Legacy escape hatch: build instrumented assemblies into the project's normal obj/ and bin/ directories instead of mutato's isolated output tree. Leaves mutated assemblies in your regular build output. Off by default."
     },
     "thresholds": {
       "type": "object",
-      "description": "Score thresholds. Both colour the score in the run summary; `break` also gates the exit code.",
+      "description": "Mutation score thresholds (0-100). Both colour the score in the run summary; break also gates the process exit code.",
       "additionalProperties": false,
       "properties": {
         "high": {
           "type": "integer",
           "minimum": 0,
           "maximum": 100,
-          "description": "Score at or above this is shown as good."
+          "description": "Minimum score percentage shown as healthy in the run summary."
         },
         "break": {
           "type": "integer",
           "minimum": 0,
           "maximum": 100,
-          "description": "Score below this is shown as failing and makes the run exit 2 (the CI gate). --threshold-break overrides it."
+          "description": "Minimum score percentage required to pass; scores below this display as failing and exit with code 2 (useful as a CI gate). Overridden by --threshold-break."
         },
         "basis": {
           "type": "string",
           "enum": ["covered", "all"],
           "default": "covered",
-          "description": "The score high and break compare against. covered leaves out mutants no test reaches; all counts them as survived, as Stryker's score does (init --from-stryker sets it). --threshold-basis overrides it."
+          "description": "Which score high and break compare against (default: \"covered\"). \"covered\" excludes mutants no test reaches; \"all\" counts uncovered mutants as survived, matching Stryker's score (set automatically by mutato init --from-stryker). Overridden by --threshold-basis."
         }
       }
     }
