@@ -194,8 +194,10 @@ public class VsTestHostTests
         var fx = Harness.Fixture("MsTestMtpHost");
         var scratch = Harness.ScratchDir("mstest-mtp-host");
         var report = Path.Combine(scratch, "report.json");
+        var traceFile = Path.Combine(scratch, "trace.jsonl");
 
         var r = Harness.Mutate("MsTestMtpHost",
+            new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
             "--project", Path.Combine(fx, "MsTestMtpHost", "MsTestMtpHost.csproj"),
             "--tests-project", Path.Combine(fx, "MsTestMtpHost.Tests", "MsTestMtpHost.Tests.csproj"),
             "--json", report,
@@ -218,6 +220,17 @@ public class VsTestHostTests
         await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // warm kill: Adds + both DataRow rows
         await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — MSTest one-shot
+
+        // The bail: 33 tests cover Add and every one fails under "a - b". MSTest 4's executor ignores Cancel()
+        // on the VSTest path (its per-test check reads the token it was constructed with, CancellationToken.None),
+        // so the run went on and failed all 33; built with a token of ours, it stops within a test or two.
+        var addId = (string)Harness.ReportMutantNodes(report).Single(m => (string?)m["replacement"] == "a - b")["id"]!;
+        var killRuns = RunTraceTests.Trace.Read(traceFile)
+            .Spans("mutato.warm.run")
+            .Where(s => s["id"]?.ToString() == addId && (int?)s["failed"] > 0)
+            .ToList();
+        await Assert.That(killRuns).IsNotEmpty().Because(r.Merged);
+        await Assert.That(killRuns.Max(s => (int)s["failed"]!)).IsLessThanOrEqualTo(5);
     }
 
     [Test, NotInParallel("fixture:MsTestClassic")]

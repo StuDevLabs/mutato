@@ -85,7 +85,7 @@ internal sealed class VsTestHost : ITestHost
         // (total budget, first-failure bail, overstay watchdog) to it. Our Handle records the
         // failure before the bail cancels, so (unlike TUnit --fail-fast) the verdict can't be
         // dropped by the teardown; no defensive re-run is needed.
-        ITestExecutor? currentExec = null;
+        ExecutorRun? currentExec = null;
         Task? cancelling = null;
 
         void CancelRun()
@@ -98,17 +98,24 @@ internal sealed class VsTestHost : ITestHost
             // RunTests sometimes never returned (#83). NUnit then skipped Cancel() and ran every
             // covering test instead, each failing on the poisoned deadline: a Markdig kill that
             // failed at its third test still ran 7,200 more.
+            // MSTest's stop flag is the exception: it is flipped here, before RecordResult returns, because a
+            // queued Cancel() races the adapter's next test (on a loaded 4-core CI runner, five more ran first).
             var exec = Volatile.Read(ref currentExec);
             if (exec is not null)
             {
-                Volatile.Write(ref cancelling, Task.Run(() =>
-                {
-                    try
-                    {
-                        exec.Cancel();
-                    }
-                    catch { }
-                }));
+                var stopping = exec.RequestStop();
+                Volatile.Write(
+                    ref cancelling,
+                    Task.WhenAll(
+                        stopping,
+                        Task.Run(() =>
+                        {
+                            try
+                            {
+                                exec.Cancel();
+                            }
+                            catch { }
+                        })));
             }
             MutantContext.ArmDeadline(1);
         }
@@ -232,23 +239,122 @@ internal static class VsTestWorker
     /// completes; unexpected executor exceptions propagate (the worker dies, the orchestrator
     /// respawns and scores the mutant Killed — same policy as the xUnit v3 host). Once
     /// <paramref name="ct"/> is cancelled no further group starts: the token's own callback
-    /// cancels the executor already running.</summary>
+    /// cancels the executor already running (MSTest 4's then throws OperationCanceledException
+    /// out of RunTests, which the caller expects).</summary>
     internal static void RunCases(AdapterSet adapters, IReadOnlyList<TestCase> run, RunHandle handle,
-        Action<ITestExecutor>? onExecutor = null, CancellationToken ct = default)
+        Action<ExecutorRun>? onExecutor = null, CancellationToken ct = default)
     {
         var ctx = new StubRunContext(SettingsXml);
         NUnit3TraceLatch.Reset();
         foreach (var group in run.GroupBy(adapters.ExecutorTypeFor))
         {
-            var exec = (ITestExecutor)Activator.CreateInstance(group.Key)!;
+            using var exec = ExecutorRun.Create(group.Key);
             onExecutor?.Invoke(exec);
             if (ct.IsCancellationRequested)
             {
                 return;
             }
-            exec.RunTests(group.ToList(), ctx, handle);
+            exec.Executor.RunTests(group.ToList(), ctx, handle);
         }
     }
+}
+
+/// <summary>
+/// One executor for one RunTests call, and how to stop it. <see cref="Cancel"/> is
+/// <see cref="ITestExecutor.Cancel"/>, except for MSTest 4.x, which ignores it on the VSTest path: Cancel() sets
+/// the run's own token, but the check before each test reads the token the executor was CONSTRUCTED with, and the
+/// public constructor passes <see cref="CancellationToken.None"/>. A cancelled MSTest 4 run therefore went on through
+/// every remaining test (a kill of a mutant covered by 33 tests failed all 33, each on the poisoned deadline), and
+/// only async tests that watch <c>TestContext.CancellationToken</c> noticed. MSTest's own MTP bridge builds the
+/// executor through its internal <c>MSTestExecutor(CancellationToken, ...)</c> constructor; this does the same with
+/// a token it cancels alongside Cancel(). MSTest 3.x has the constructor too and honours either.
+/// </summary>
+internal sealed class ExecutorRun : IDisposable
+{
+    private const string MSTestExecutorType = "Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.MSTestExecutor";
+
+    private readonly CancellationTokenSource? stop;
+
+    private ExecutorRun(ITestExecutor executor, CancellationTokenSource? stop)
+    {
+        Executor = executor;
+        this.stop = stop;
+    }
+
+    public ITestExecutor Executor
+    {
+        get;
+    }
+
+    public static ExecutorRun Create(Type executorType)
+    {
+        if (executorType.FullName == MSTestExecutorType && TokenConstructor(executorType) is { } ctor)
+        {
+            var stop = new CancellationTokenSource();
+            try
+            {
+                var args = ctor
+                    .GetParameters()
+                    .Select((p, i) => i == 0 ? (object)stop.Token : p.DefaultValue)
+                    .ToArray();
+                return new ExecutorRun((ITestExecutor)ctor.Invoke(args), stop);
+            }
+            catch (Exception e) when (e is TargetInvocationException or ArgumentException or MemberAccessException)
+            {
+                // A constructor of this shape that won't take our token: the public one still runs the tests, and
+                // only the bail is lost.
+                stop.Dispose();
+            }
+        }
+
+        return new ExecutorRun((ITestExecutor)Activator.CreateInstance(executorType)!, null);
+    }
+
+    /// <summary>The non-public constructor whose first parameter is a <see cref="CancellationToken"/> and whose
+    /// others (4.x's telemetry sender) are optional, or null.</summary>
+    internal static ConstructorInfo? TokenConstructor(Type executorType) =>
+        executorType.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).FirstOrDefault(c =>
+            c.GetParameters() is [{ ParameterType: var first }, .. var rest]
+            && first == typeof(CancellationToken)
+            && rest.All(p => p.HasDefaultValue));
+
+    /// <summary>
+    /// Flip the token MSTest checks before each test, on the caller's thread, so the test after a failing one
+    /// doesn't start. CancelAsync sets the flag now and runs the token's one callback (MSTest's own cancel, which
+    /// fires the tests' <c>TestContext</c> tokens) on the thread pool, not on the adapter's test thread that
+    /// called the bail. A no-op for other adapters, and once the run is over. The returned task, which never
+    /// faults, completes when that callback has run, so the caller's settle wait covers it as it covers Cancel().
+    /// </summary>
+    public Task RequestStop()
+    {
+        try
+        {
+            return stop?.CancelAsync().ContinueWith(
+                static _ =>
+                {
+                },
+                TaskScheduler.Default) ?? Task.CompletedTask;
+        }
+        catch (ObjectDisposedException)
+        {
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Stop the run. May throw once the run is over and disposed; callers swallow it.</summary>
+    public void Cancel()
+    {
+        try
+        {
+            Executor.Cancel();
+        }
+        finally
+        {
+            stop?.Cancel();
+        }
+    }
+
+    public void Dispose() => stop?.Dispose();
 }
 
 /// <summary>
