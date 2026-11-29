@@ -13,6 +13,13 @@ public class SiblingProjectsTests
     public async Task Projects_sharing_a_folder_restore_apart_in_the_isolated_build()
     {
         var root = Harness.CopyFixture("SiblingProjects", "sibling-projects");
+        // A normal restore of the shared fixture (CI restores every fixture up front) writes its artifacts/, and the copy
+        // takes it along: start without it, so what the assertion below sees is the isolated build's doing.
+        var artifacts = Path.Combine(root, "artifacts");
+        if (Directory.Exists(artifacts))
+        {
+            Directory.Delete(artifacts, recursive: true);
+        }
         var lib = Path.Combine(root, "SiblingProjects");
 
         var r = Harness.MutateIn(
@@ -34,7 +41,7 @@ public class SiblingProjectsTests
         }
         await Assert.That(File.Exists(Path.Combine(lib, "obj", "mutato", "project.assets.json"))).IsFalse()
             .Because("no restore output is shared by the folder's projects");
-        await Assert.That(Directory.Exists(Path.Combine(root, "artifacts"))).IsFalse()
+        await Assert.That(Directory.Exists(artifacts)).IsFalse()
             .Because("the isolated build leaves the repo's artifacts/ output alone");
     }
 }
