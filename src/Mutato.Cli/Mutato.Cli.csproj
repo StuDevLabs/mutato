@@ -120,6 +120,13 @@
     <!-- The mutato mark, byte-identical to the website's web/public/favicon.svg so the
          report's header logo and tab icon are the same artwork as the site. -->
     <EmbeddedResource Include="Assets\logo.svg" />
+    <!-- The init mascot's animation, pre-rendered by assets/mascot-bake (assets/bake-mascot.sh) and
+         played back by MascotFrames.cs. Baked rather than drawn at runtime so the tool carries no
+         imaging library: SkiaSharp's native assets were ~12 MB of every RID package (and a 100 MB
+         native pdb on Windows). The mascot writes the kitty/iTerm2 escapes itself, not through
+         XenoAtom.Terminal.UI's Image control: that needs a Terminal.Live region, and for a one-shot
+         splash it reserved its cells but painted twice and landed no pixels. -->
+    <EmbeddedResource Include="Assets\mascot-frames.bin" />
   </ItemGroup>
 
   <!-- Inline live run dashboard (E31): reactive State<T>-bound visuals rendered
@@ -127,22 +134,6 @@
   <ItemGroup>
     <PackageReference Include="GitReader" Version="1.18.0" />
     <PackageReference Include="XenoAtom.Terminal.UI" Version="3.9.0" />
-    <!-- Imaging for the mascot (MascotArt.cs draws him, Mascot.cs delivers him): rasterise the
-         procedural artwork per frame and PNG-encode it for the wire. Costs ~15 MB of native assets
-         per RID (macOS; ~11 MB linux-x64, ~9 MB win-x64) against a 20.5 MB tool package — accepted
-         deliberately in exchange for not carrying a hand-rolled rasteriser and PNG encoder.
-         Note this is SkiaSharp ALONE, not XenoAtom.Terminal.UI.Graphics: the mascot writes the
-         kitty/iTerm2 escapes itself, because driving that package's Image control needs a
-         Terminal.Live region, and for a one-shot splash that machinery reserved its cells but
-         painted twice and landed no pixels. Terminal capability detection comes from
-         XenoAtom.Terminal, which XenoAtom.Terminal.UI already brings. -->
-    <PackageReference Include="SkiaSharp" Version="4.157.0" />
-    <!-- The core SkiaSharp package ships libSkiaSharp only for Windows and macOS; Linux needs its
-         native binary from here or every Skia call throws DllNotFoundException. The NoDependencies
-         build is the right one: we only rasterise shapes and encode PNGs, never render text, so the
-         libfontconfig dependency the plain NativeAssets.Linux would drag in (a system package CI and
-         users would have to install) is dead weight. -->
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.157.0" />
   </ItemGroup>
 
   <!-- Live build-phase feedback (#158): a bundled netstandard2.0 MSBuild logger streams typed
