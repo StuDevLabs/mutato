@@ -320,15 +320,20 @@ namespace Mutato
         public static bool ActiveReached => Volatile.Read(ref _reached[0]);
 
         /// <summary>The tests the active mutant's point ran in since <see cref="BeginReach"/> asked for them; null when
-        /// it didn't, or when the point ran more than <see cref="ReachHitCap"/> times, so some tests went unrecorded.</summary>
+        /// it didn't. Once the point has run <see cref="ReachHitCap"/> times (<see cref="ReachCapped"/>), the tests it ran
+        /// in after that go unrecorded, so the set is only some of them.</summary>
         public static HashSet<string> ReachedTests()
         {
             lock (_gate)
             {
                 var tests = _reachTests[0];
-                return tests == null || _reachHits[0] >= ReachHitCap ? null : new HashSet<string>(tests);
+                return tests == null ? null : new HashSet<string>(tests);
             }
         }
+
+        /// <summary>True once the active mutant's point has run <see cref="ReachHitCap"/> times since
+        /// <see cref="BeginReach"/>: <see cref="ReachedTests"/> may miss tests it ran in after that.</summary>
+        public static bool ReachCapped => Volatile.Read(ref _reachHits[0]) >= ReachHitCap;
 
         // Out of line, so Sel stays small at every other point. Read before the write: the point can sit in a hot
         // loop, and a store on every pass would bounce the cache line between the threads running it.

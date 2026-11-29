@@ -557,7 +557,8 @@ internal static class WarmHostLoop
         }
 
         // A tested id that never matches a passed uid says the host names tests differently in the two places, not
-        // that every test missed the point, so only a partial match counts.
+        // that every test missed the point, so only a partial match counts. Past the hit cap the set is only the tests
+        // the first hits ran in: a passed test outside it may have run the point or not, and is read as not.
         if (MutantContext.ReachedTests() is { } reached && sink.PassedReach(reached) is
             {
                 Reached: > 0,
