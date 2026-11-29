@@ -95,7 +95,101 @@ public class MutantRecheckTests
         await Assert.That(detail.Diff).Contains("     public static decimal Discount(decimal price, int qty)");
         await Assert.That(detail.Diff.Count(l => l.StartsWith(' '))).IsEqualTo(6);
         await Assert.That(detail.DiffNote).IsNull();
-        await Assert.That(detail.Tests.Single().BaselineMs).IsEqualTo(6.5);
+        // The flat list keeps its shape for existing clients; the groups are beside it.
+        await Assert.That(detail.Tests.Single()).IsEqualTo(
+            new ResultTest { Name = "Shop.Tests.PriceTests.Discount_returns_a_price", BaselineMs = 6.5 });
+        var group = detail.TestGroups.Single();
+        await Assert.That(group.Class).IsEqualTo("Shop.Tests.PriceTests");
+        await Assert.That(group.Tests.Single().Name).IsEqualTo("Discount_returns_a_price");
+        await Assert.That(group.Tests.Single().BaselineMs).IsEqualTo(6.5);
+    }
+
+    // #685: every test printed as `<suite>: <fully qualified name>` made one Humanizer survivor ~2 KB, mostly one
+    // namespace repeated. Grouped by suite and class, each test is its short name, and a long list ends "N more".
+    [Test]
+    public async Task Covering_tests_are_grouped_by_suite_and_class_and_capped()
+    {
+        WriteSource();
+        const string Unit = "Shop.Tests.Unit.PriceTests", Rules = "Shop.Tests.Unit.RuleTests";
+        var names = Enumerable.Range(0, 30).Select(i => $"Unit: {Unit}.Discount({i})")
+            .Prepend($"Unit: {Rules}.Bulk_rule").Append("Props: Shop.Props.DiscountProps.Never_negative").ToList();
+        var results = new RunResults
+        {
+            Totals = new ResultTotals { Survived = 1 },
+            Tests =
+            [
+                .. names.Select((n, i) => new ResultTest
+                {
+                    Name = n,
+                    BaselineMs = i == 1 ? 0.4 : null,
+                    Suite = n[..n.IndexOf(':')],
+                    Class = TestSelection.ClassOfQualifiedName(n[(n.IndexOf(':') + 2)..]),
+                }),
+            ],
+            Mutants = [Mutant() with { Tests = [.. Enumerable.Range(0, names.Count)], TestCount = names.Count }],
+        };
+        Run("20261101-000000-0000", RunPhase.Done, results);
+
+        var detail = MutantQueries.Mutant(dir, "f43b3da04765", null).Detail!;
+        await Assert.That(detail.TestGroups.Select(g => CoveringTests.Heading(g)))
+            .IsEquivalentTo([$"Unit: {Rules}", $"Unit: {Unit}"]);
+        await Assert.That(detail.TestGroups.Sum(g => g.Tests.Count)).IsEqualTo(MutantQueries.TestsShown);
+        await Assert.That(detail.Tests.Select(t => t.Name)).IsEquivalentTo(names.Take(MutantQueries.TestsShown));
+        using (var json = System.Text.Json.JsonDocument.Parse(
+                   System.Text.Json.JsonSerializer.Serialize(detail, MutantQueriesJsonContext.Default.MutantDetail)))
+        {
+            var first = json.RootElement.GetProperty("tests")[0];
+            await Assert.That(first.GetProperty("name").GetString()).IsEqualTo(names[0]);
+            await Assert.That(first.TryGetProperty("class", out _)).IsFalse();
+            await Assert.That(json.RootElement.GetProperty("testGroups").GetArrayLength()).IsEqualTo(2);
+        }
+        var lines = MutantQueries.Describe(detail).SkipWhile(l => !l.StartsWith("  covering tests")).ToList();
+        await Assert.That(lines.Take(5)).IsEquivalentTo(
+        [
+            "  covering tests (32):",
+            $"    Unit: {Rules}",
+            "      Bulk_rule",
+            $"    Unit: {Unit}",
+            "      Discount(0)  (0.4 ms)",
+        ]);
+        await Assert.That(lines[^1]).IsEqualTo("    … 12 more");
+
+        var item = RunQueries.Survivors(dir, null).Page!.Groups.Single(g => g.Name == RunQueries.Groups.Survived)
+            .Items.Single();
+        var survivorLines = RunQueries.Describe(RunQueries.Survivors(dir, null).Page!).ToList();
+        await Assert.That(item.TestGroups!.Sum(g => g.Tests.Count)).IsEqualTo(5);
+        await Assert.That(item.Tests!).IsEquivalentTo(names.Take(5));
+        await Assert.That(survivorLines).Contains(
+            "      tests: RuleTests (Unit): Bulk_rule; PriceTests (Unit): Discount(0), Discount(1), Discount(2), Discount(3) (+27 more)");
+    }
+
+    // A results.json from before tests carried suite and class: the suite is read back off "<suite>: <name>", so two
+    // suites' same-named classes stay apart. And two classes with one bare name keep their namespaces.
+    [Test]
+    public async Task Legacy_names_and_colliding_bare_names_stay_apart()
+    {
+        WriteSource();
+        string[] names =
+        [
+            "Unit: Shop.Tests.PriceTests.A", "Props: Shop.Tests.PriceTests.A",
+            "Unit: North.PriceTests.B", "Unit: South.PriceTests.B",
+        ];
+        Run("20261101-000000-0000", RunPhase.Done, new RunResults
+        {
+            Totals = new ResultTotals { Survived = 1 },
+            Tests = [.. names.Select(n => new ResultTest { Name = n })],
+            Mutants = [Mutant() with { Tests = [0, 1, 2, 3], TestCount = 4 }],
+        });
+
+        var groups = MutantQueries.Mutant(dir, "f43b3da04765", null).Detail!.TestGroups;
+        await Assert.That(groups.Select(g => (g.Suite, g.Class, g.Tests.Single().Name))).IsEquivalentTo(
+        [
+            ("Unit", "Shop.Tests.PriceTests", "A"), ("Props", "Shop.Tests.PriceTests", "A"),
+            ("Unit", "North.PriceTests", "B"), ("Unit", "South.PriceTests", "B"),
+        ]);
+        await Assert.That(RunQueries.Describe(RunQueries.Survivors(dir, null).Page!).ToList()).Contains(
+            "      tests: Shop.Tests.PriceTests (Unit): A; PriceTests (Props): A; North.PriceTests (Unit): B; "
+            + "South.PriceTests (Unit): B");
     }
 
     [Test]
