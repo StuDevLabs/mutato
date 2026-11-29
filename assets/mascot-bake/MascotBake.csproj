@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Bake-time only, never shipped: renders the init mascot's animation frames with SkiaSharp into
+       src/Mutato.Cli/Assets/mascot-frames.bin, which the CLI embeds and plays back with managed code.
+       Re-run assets/bake-mascot.sh after changing MascotArt.cs or the schedule in Program.cs;
+       Cli.Tests fails while the checked-in blob no longer matches this project's output. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>MascotBake</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" Version="4.157.0" />
+    <!-- The core SkiaSharp package ships libSkiaSharp only for Windows and macOS; Linux needs its
+         native binary from here. NoDependencies: the art draws shapes, never text, so the
+         libfontconfig dependency of the plain NativeAssets.Linux is dead weight. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.157.0" />
+  </ItemGroup>
+
+</Project>

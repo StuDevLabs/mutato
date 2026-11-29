@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/assets/">
+    <Project Path="assets/mascot-bake/MascotBake.csproj" />
+  </Folder>
   <Folder Name="/sample/">
     <Project Path="sample/SampleLib.Tests/SampleLib.Tests.csproj" />
     <Project Path="sample/SampleLib/SampleLib.csproj" />
