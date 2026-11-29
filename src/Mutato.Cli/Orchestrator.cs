@@ -2932,6 +2932,13 @@ public static partial class Orchestrator
         {
             get; init;
         }
+
+        /// <summary>The first-touch mutants the scan left in a warm lane over its reroute budget (#567), which the
+        /// unreached recheck leaves to #701; set for the scoring sweep.</summary>
+        public IReadOnlySet<int> FirstTouchLeftWarm
+        {
+            get; init;
+        } = new HashSet<int>();
         public readonly ConcurrentBag<Mutant> SharedSuspects = new();
         private int recycleWarned, requeueWarned, carriedWarned;
         // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that coop-times
@@ -4062,8 +4069,12 @@ public static partial class Orchestrator
                 // nothing. It is read again in a fresh worker, where the mutant is active before anything is cached, and a
                 // kill there is vetted as a kill recheck's is. The first-touch scan finds code that runs only once per
                 // process; this finds what it can't: a cache keyed on input, which other tests keep reaching (NodaTime's
-                // pattern cache), a suite the scan stands down on, and first-touch mutants left warm over its budget.
-                bool unreachedSurvivor = !killRecheck && sweepKind == SweepKind.Scoring
+                // pattern cache), and a suite the scan stands down on. The first-touch mutants it left warm over its budget
+                // are left out: they're already out of the score as unverified, and a fresh read decides few of them,
+                // since their covering tests are whichever filled the cache first (Scriban on a quiet box: 181 reads,
+                // 19% of lane time, 6 kills); #701 decides them.
+                bool unreachedSurvivor = !killRecheck && sweepKind == SweepKind.Scoring && !FirstTouchLeftWarm.Contains(
+                    m.Id)
                     && carriedFrom == 0 && !confirmCold.Contains(m.Id) && !ranFresh && !abort.IsCancellationRequested
                     && res is { Failed: 0, Cancelled: false } untested && !untested.UnderRan(tests.Length)
                     && untested.Reach.UnreachedTests != 0;

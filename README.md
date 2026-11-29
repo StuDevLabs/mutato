@@ -373,10 +373,11 @@ Five checks measure warm-lane isolation instead of assuming it away:
   in some or all of its passing tests (they found what that code builds already cached in the worker:
   a pattern cache, a table filled on first use) wasn't tested by them, so Mutato reads it again in a
   fresh worker, where the mutant is active before anything is cached. A kill there is vetted like any
-  other fresh read's. This catches what the second baseline pass can't: caches keyed on input,
-  suites the pass stands down on, and first-touch mutants left warm over its budget.
-  - Overhead: 2–7% of warm-lane time on NodaTime.Text, Cronos and SmartFormat; 11% on Scriban,
-    whose ~200 first-touch mutants left warm over the pass's budget each get a fresh read.
+  other fresh read's. This catches what the second baseline pass can't: caches keyed on input, and
+  suites the pass stands down on. First-touch mutants the pass left warm over its budget stay
+  unverified instead: a fresh read decides few of them, since their only covering test is whichever
+  built the cache.
+  - Overhead: 2–8% of warm-lane time on NodaTime.Text, Cronos, SmartFormat and Scriban.
 - **Shared-failure check** *(default on for MTP; `MUTATO_SHARED_FAILURES=0|1`)* — Re-decides a kill
   in a fresh worker when its failing test produces the exact same failure message as another mutant
   (in another file or the same worker), until a fresh worker proves the failure belongs to the
