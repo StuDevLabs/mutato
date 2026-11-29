@@ -168,11 +168,12 @@ public class MemberReferenceTableTests
             .Because(r.Dump());
     }
 
-    // A read-only target makes the table a data context anywhere, but values naming locals and
-    // parameters are runtime inputs: the keys stay mutated one by one.
+    // Both tables are data contexts (a read-only target in a method body, and a table factory), but
+    // values naming locals and parameters are runtime inputs: the keys stay mutated one by one.
     private const string Locals = """
         using System;
         using System.Collections.Generic;
+        using System.Linq;
 
         namespace Probe;
 
@@ -181,13 +182,19 @@ public class MemberReferenceTableTests
             public static int Pick(string lang, int n, Func<int, int> one, Func<int, int> other)
             {
                 Func<int, int> none = x => 0;
-                IReadOnlyDictionary<string, Func<int, int>> map = new Dictionary<string, Func<int, int>>
+                IReadOnlyCollection<KeyValuePair<string, Func<int, int>>> map = new Dictionary<string, Func<int, int>>
                 {
                     { "az", none }, { "bm", none }, { "bo", none }, { "en", one }, { "de", one },
                     { "nl", one }, { "fr", other }, { "ff", other }, { "ja", none },
                 };
-                return map.TryGetValue(lang, out var f) ? f(n) : -1;
+                return map.FirstOrDefault(p => p.Key == lang).Value?.Invoke(n) ?? -1;
             }
+
+            public static Dictionary<string, Func<int, int>> Make(Func<int, int> one, Func<int, int> other) => new()
+            {
+                ["az"] = one, ["bm"] = one, ["bo"] = one, ["en"] = other, ["de"] = other,
+                ["nl"] = other, ["fr"] = one, ["ff"] = one, ["ja"] = other,
+            };
         }
         """;
 
@@ -197,7 +204,105 @@ public class MemberReferenceTableTests
         var r = Snippets.Rewrite(Locals);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(0).Because(r.Dump());
-        await Assert.That(r.Catalog.Count(m => m.Category == "String")).IsGreaterThanOrEqualTo(9).Because(r.Dump());
+        await Assert.That(r.Catalog.Count(m => m.Category == "String" && m.Replacement == "\"\"")).IsEqualTo(18)
+            .Because(r.Dump());
+    }
+
+    // A table factory on an instance member whose values are the instance's own method groups and
+    // properties: each value is bound to `this`, so the table is not data.
+    private const string InstanceBound = """
+        using System;
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public sealed class Rules
+        {
+            private readonly int _offset;
+            public Rules(int offset) => _offset = offset;
+
+            private int Rule(int n) => n + _offset;
+            private Func<int, int> Other => n => n - _offset;
+
+            public Dictionary<string, Func<int, int>> Methods() => new()
+            {
+                { "az", Rule }, { "bm", Rule }, { "bo", Rule }, { "en", Rule }, { "de", Rule },
+                { "nl", Rule }, { "fr", Rule }, { "ff", Rule }, { "ja", Rule },
+            };
+
+            public Dictionary<string, Func<int, int>> Properties() => new()
+            {
+                ["az"] = Other, ["bm"] = Other, ["bo"] = Other, ["en"] = Other, ["de"] = Other,
+                ["nl"] = Other, ["fr"] = Other, ["ff"] = Other, ["ja"] = Other,
+            };
+        }
+        """;
+
+    [Test]
+    public async Task Instance_bound_references_are_not_data()
+    {
+        var r = Snippets.Rewrite(InstanceBound);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(0).Because(r.Dump());
+        await Assert.That(r.Catalog.Count(m => m.Category == "String" && m.Replacement == "\"\"")).IsEqualTo(18)
+            .Because(r.Dump());
+    }
+
+    // A reference value under a computed key: the key is logic, so the table keeps its mutants.
+    private const string ComputedKeys = """
+        using System;
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public static class Rules
+        {
+            private static int Rule(int n) => n;
+
+            public static Dictionary<string, Func<int, int>> Make(string prefix) => new()
+            {
+                [prefix + "az"] = Rule, [prefix + "bm"] = Rule, [prefix + "bo"] = Rule, [prefix + "en"] = Rule,
+                [prefix + "de"] = Rule, [prefix + "nl"] = Rule, [prefix + "fr"] = Rule, [prefix + "ff"] = Rule,
+                [prefix + "ja"] = Rule,
+            };
+        }
+        """;
+
+    [Test]
+    public async Task Reference_values_under_computed_keys_are_not_data()
+    {
+        var r = Snippets.Rewrite(ComputedKeys);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(0).Because(r.Dump());
+    }
+
+    // A constant reached through a predefined type's keyword (`int.MaxValue`) is a reference too.
+    private const string PredefinedReceivers = """
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public static class Limits
+        {
+            private static readonly Dictionary<string, int> Max = new()
+            {
+                { "i32", int.MaxValue }, { "i16", short.MaxValue }, { "u8", byte.MaxValue }, { "c", char.MaxValue },
+                { "i8", sbyte.MaxValue }, { "u16", ushort.MaxValue }, { "min", int.MinValue }, { "s", short.MinValue },
+                { "b", byte.MinValue },
+            };
+
+            public static int Of(string k) => Max.TryGetValue(k, out var v) ? v : -1;
+        }
+        """;
+
+    [Test]
+    public async Task Predefined_type_member_values_collapse()
+    {
+        var r = Snippets.Rewrite(PredefinedReceivers);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(1).Because(r.Dump());
+        await Assert.That(r.Catalog.Where(m => m.Category == "String" && m.MethodName == ".cctor")).IsEmpty()
+            .Because(r.Dump());
     }
 
     // A value that calls (`{ "az", Make() }`) runs logic of its own: not a plain reference.

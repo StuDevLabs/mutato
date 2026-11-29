@@ -576,7 +576,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             SyntaxKind.UnaryMinusExpression) || u.IsKind(SyntaxKind.UnaryPlusExpression) => true,
         // `[key] = value` dictionary/indexer initializer (ImplicitElementAccess LHS). Property
         // initializers (`Prop = x`, an IdentifierName LHS) are deliberately NOT matched.
-        AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax } a => IsDataValue(a.Right),
+        // A reference value (#684) also needs data keys: a computed key (`[prefix + "a"] = Rule`) is
+        // logic the collapse would hide. Literal values keep accepting any key, as before.
+        AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax lhs } a => IsDataEntry(a.Right)
+            || (IsStaticReference(a.Right) && lhs.ArgumentList.Arguments.All(k => IsDataEntry(k.Expression))),
         // `{ key, value }` Add-style entry (new Dictionary<K, V> { { "a", "b" }, … }, or any
         // collection type with a multi-argument Add): data when the key is and every value is.
         InitializerExpressionSyntax c when c.IsKind(SyntaxKind.ComplexElementInitializerExpression) =>
@@ -589,7 +592,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     };
 
     // The VALUE of a keyed entry (`[key] = value`, or an Add-style entry after its key) is data
-    // when it is data, or a plain reference to a static member or a method (#684: SmartFormat's
+    // when it is data, or a plain reference to a static member or static method (#684: SmartFormat's
     // PluralRules, `{ "az", Singular }` ×149). Such an entry holds no logic of its own; the member
     // it names keeps its own mutants. A reference is a bare name or a dotted chain of names, with
     // no call, index or `?.` in it. Locals, parameters and instance state are runtime values, not
@@ -603,17 +606,18 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return false;
         }
 
+        // Static only: an instance method group or member is bound to `this`, so its value depends on
+        // the instance (a table factory on an instance member) and is not data.
         var info = _model.GetSymbolInfo(e);
-        var symbol = info.Symbol ?? (info.CandidateReason == CandidateReason.MemberGroup
-            ? info.CandidateSymbols.FirstOrDefault()
-            : null);
-        return symbol switch
+        var symbols = info.Symbol is { } s ? [s]
+            : info.CandidateReason == CandidateReason.MemberGroup ? info.CandidateSymbols : [];
+        return symbols.Length > 0 && symbols.All(symbol => symbol switch
         {
-            IMethodSymbol => true, // a method group, converted to a delegate
+            IMethodSymbol m => m.IsStatic, // a method group, converted to a delegate
             IFieldSymbol f => f.IsStatic || f.IsConst,
             IPropertySymbol p => p.IsStatic,
             _ => false,
-        };
+        });
     }
 
     private static bool IsNameChain(ExpressionSyntax e) => e switch
@@ -621,7 +625,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         IdentifierNameSyntax => true,
         MemberAccessExpressionSyntax ma when ma.IsKind(SyntaxKind.SimpleMemberAccessExpression) =>
             ma.Name is IdentifierNameSyntax && IsNameChain(ma.Expression),
-        AliasQualifiedNameSyntax => true,
+        AliasQualifiedNameSyntax or PredefinedTypeSyntax => true, // global::X, int.MaxValue
         _ => false,
     };
 
