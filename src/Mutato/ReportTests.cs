@@ -42,6 +42,10 @@ public sealed class ReportTests
         ? Files.Count > 1 ? $"{t.File}: {t.Name}" : t.Name
         : WithoutIndexSegments(id);
 
+    /// <summary>The suite a test is in, when the run has several (<see cref="NameOf"/> leads with it); null with one,
+    /// or for an id no suite named.</summary>
+    public string? SuiteOf(string id) => Files.Count > 1 && byId.TryGetValue(id, out var t) ? t.File : null;
+
     /// <summary>A test id as a person reads it, for a host that names its tests by their id alone: without the empty
     /// and digit-only segments TUnit ids carry (<c>Ns.Class.1.1.Method.1.1.0</c> reads <c>Ns.Class.Method</c>). Display
     /// only: the id itself stays the key the history and the reports' links use.</summary>

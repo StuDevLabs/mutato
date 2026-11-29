@@ -16,6 +16,16 @@ internal sealed record ResultTest
     {
         get; init;
     }
+    /// <summary>The suite <see cref="Name"/> leads with, in a run with several; null with one (#685).</summary>
+    public string? Suite
+    {
+        get; init;
+    }
+    /// <summary>Its class, read off its name; null when the name doesn't say (#685).</summary>
+    public string? Class
+    {
+        get; init;
+    }
 }
 
 /// <summary>One mutant of a detached run, as <c>results.json</c> keeps it (#641).</summary>
@@ -223,10 +233,14 @@ internal sealed record RunResults
             {
                 i = tests.Count;
                 testIndex[uid] = i;
+                var name = reportTests.NameOf(uid);
+                var suite = reportTests.SuiteOf(uid);
                 tests.Add(new ResultTest
                 {
-                    Name = reportTests.NameOf(uid),
+                    Name = name,
                     BaselineMs = baselines.TryGetValue(uid, out var ms) ? Math.Round(ms, 1) : null,
+                    Suite = suite,
+                    Class = TestSelection.ClassOfQualifiedName(suite is null ? name : name[(suite.Length + 2)..]),
                 });
             }
             return i;

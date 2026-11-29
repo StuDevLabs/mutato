@@ -58,6 +58,8 @@ internal sealed class RunReporter : IDisposable
 
     public void Problem(string problem) => Update(s => s with { Problem = problem }, force: true);
 
+    public void NothingToMutate(string why) => Update(s => s with { NothingToMutate = why }, force: true);
+
     public void Catalog(int total) => Interlocked.Exchange(ref mutants, total);
 
     /// <summary>The suite whose sweep starts next. Shown only from <see cref="SweepStarted"/>, together with that

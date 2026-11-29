@@ -95,7 +95,59 @@ public class MutantRecheckTests
         await Assert.That(detail.Diff).Contains("     public static decimal Discount(decimal price, int qty)");
         await Assert.That(detail.Diff.Count(l => l.StartsWith(' '))).IsEqualTo(6);
         await Assert.That(detail.DiffNote).IsNull();
-        await Assert.That(detail.Tests.Single().BaselineMs).IsEqualTo(6.5);
+        var group = detail.Tests.Single();
+        await Assert.That(group.Class).IsEqualTo("Shop.Tests.PriceTests");
+        await Assert.That(group.Tests.Single().Name).IsEqualTo("Discount_returns_a_price");
+        await Assert.That(group.Tests.Single().BaselineMs).IsEqualTo(6.5);
+    }
+
+    // #685: every test printed as `<suite>: <fully qualified name>` made one Humanizer survivor ~2 KB, mostly one
+    // namespace repeated. Grouped by suite and class, each test is its short name, and a long list ends "N more".
+    [Test]
+    public async Task Covering_tests_are_grouped_by_suite_and_class_and_capped()
+    {
+        WriteSource();
+        const string Unit = "Shop.Tests.Unit.PriceTests", Rules = "Shop.Tests.Unit.RuleTests";
+        var names = Enumerable.Range(0, 30).Select(i => $"Unit: {Unit}.Discount({i})")
+            .Prepend($"Unit: {Rules}.Bulk_rule").Append("Props: Shop.Props.DiscountProps.Never_negative").ToList();
+        var results = new RunResults
+        {
+            Totals = new ResultTotals { Survived = 1 },
+            Tests =
+            [
+                .. names.Select((n, i) => new ResultTest
+                {
+                    Name = n,
+                    BaselineMs = i == 1 ? 0.4 : null,
+                    Suite = n[..n.IndexOf(':')],
+                    Class = TestSelection.ClassOfQualifiedName(n[(n.IndexOf(':') + 2)..]),
+                }),
+            ],
+            Mutants = [Mutant() with { Tests = [.. Enumerable.Range(0, names.Count)], TestCount = names.Count }],
+        };
+        Run("20261101-000000-0000", RunPhase.Done, results);
+
+        var detail = MutantQueries.Mutant(dir, "f43b3da04765", null).Detail!;
+        await Assert.That(detail.Tests.Select(g => CoveringTests.Heading(g)))
+            .IsEquivalentTo([$"Unit: {Rules}", $"Unit: {Unit}"]);
+        await Assert.That(detail.Tests.Sum(g => g.Tests.Count)).IsEqualTo(MutantQueries.TestsShown);
+        var lines = MutantQueries.Describe(detail).SkipWhile(l => !l.StartsWith("  covering tests")).ToList();
+        await Assert.That(lines.Take(5)).IsEquivalentTo(
+        [
+            "  covering tests (32):",
+            $"    Unit: {Rules}",
+            "      Bulk_rule",
+            $"    Unit: {Unit}",
+            "      Discount(0)  (0.4 ms)",
+        ]);
+        await Assert.That(lines[^1]).IsEqualTo("    … 12 more");
+
+        var item = RunQueries.Survivors(dir, null).Page!.Groups.Single(g => g.Name == RunQueries.Groups.Survived)
+            .Items.Single();
+        var survivorLines = RunQueries.Describe(RunQueries.Survivors(dir, null).Page!).ToList();
+        await Assert.That(item.Tests!.Sum(g => g.Tests.Count)).IsEqualTo(5);
+        await Assert.That(survivorLines).Contains(
+            "      tests: RuleTests (Unit): Bulk_rule; PriceTests (Unit): Discount(0), Discount(1), Discount(2), Discount(3) (+27 more)");
     }
 
     [Test]

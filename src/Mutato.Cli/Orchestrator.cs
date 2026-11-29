@@ -5657,8 +5657,10 @@ public static partial class Orchestrator
     private static int SinceNothingToMutate(RunPlan plan, string why)
     {
         var baseSha = plan.SinceScope!.BaseSha;
-        Console.WriteLine(
-            $"  --since {plan.Since}: {why} since merge-base {baseSha[..Math.Min(12, baseSha.Length)]} — nothing to mutate.");
+        var mergeBase = baseSha[..Math.Min(12, baseSha.Length)];
+        Console.WriteLine($"  --since {plan.Since}: {why} since merge-base {mergeBase} — nothing to mutate.");
+        // A detached run's status says so too, or `status` reads a bare "completed" (#685).
+        RunReporter.Current?.NothingToMutate($"{why} since {plan.Since}, merge-base {mergeBase}");
         if (plan.Json is { } jf)
         {
             if (Path.GetDirectoryName(jf) is { Length: > 0 } dir)

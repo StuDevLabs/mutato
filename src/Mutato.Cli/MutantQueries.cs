@@ -61,8 +61,8 @@ internal sealed record MutantDetail
         get; init;
     }
     /// <summary>The covering tests with their unmutated durations (the first <see cref="MutantQueries.TestsShown"/>;
-    /// <see cref="TestCount"/> has them all).</summary>
-    public IReadOnlyList<ResultTest> Tests
+    /// <see cref="TestCount"/> has them all), by suite and class.</summary>
+    public IReadOnlyList<TestGroup> Tests
     {
         get; init;
     } = [];
@@ -200,7 +200,7 @@ internal static class MutantQueries
             KilledBy = m.KilledBy is { } k ? results.Tests[k].Name : null,
             Diff = diff,
             DiffNote = note,
-            Tests = [.. m.Tests.Take(TestsShown).Select(i => results.Tests[i])],
+            Tests = CoveringTests.Group(m.Tests.Take(TestsShown).Select(i => results.Tests[i])),
             TestCount = m.TestCount,
             RunTrust = results.Trust,
         }, null);
@@ -509,13 +509,22 @@ internal static class MutantQueries
         if (d.Tests.Count > 0)
         {
             yield return $"  covering tests ({d.TestCount}):";
-            foreach (var t in d.Tests)
+            foreach (var g in d.Tests)
             {
-                yield return $"    {t.Name}{(t.BaselineMs is { } ms ? $"  ({ms:0.#} ms)" : "")}";
+                var heading = CoveringTests.Heading(g);
+                if (heading.Length > 0)
+                {
+                    yield return $"    {heading}";
+                }
+                foreach (var t in g.Tests)
+                {
+                    yield return $"    {(heading.Length > 0 ? "  " : "")}{t.Name}{(t.BaselineMs is { } ms ? $"  ({ms:0.#} ms)" : "")}";
+                }
             }
-            if (d.TestCount > d.Tests.Count)
+            var shown = d.Tests.Sum(g => g.Tests.Count);
+            if (d.TestCount > shown)
             {
-                yield return $"    … {d.TestCount - d.Tests.Count} more";
+                yield return $"    … {d.TestCount - shown} more";
             }
         }
         else
