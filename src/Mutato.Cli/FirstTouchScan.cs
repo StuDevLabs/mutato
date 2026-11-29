@@ -81,6 +81,13 @@ internal sealed class FirstTouchScan
     }
     public int Found => firstTouchIds.Count;
 
+    /// <summary>The second pass's failures, when they stay in a class or two (<see cref="RecheckLeak"/>); null when
+    /// the suite is idempotent or the leak spreads.</summary>
+    public RecheckLeak? Leak
+    {
+        get;
+    }
+
     /// <summary>The run history's answer, taken instead of running the second pass (#549); null when this run ran it.
     /// </summary>
     public RecheckRecord? Remembered
@@ -129,6 +136,7 @@ internal sealed class FirstTouchScan
         // The history only keeps an answer from clean passes.
         Idempotent = Remembered is not null
             || (recheck is { } r && !r.Unsupported && r.Failed == 0 && r.Passed >= firstPassPassed);
+        Leak = Idempotent ? null : baseline.Leak;
 
         // One cold mutant costs one full suite run in a fresh process (ColdBudget.EstimatedRunMs —
         // measured WALL, not the sum of per-test times, which over-states a parallel suite by however
@@ -200,10 +208,23 @@ internal sealed class FirstTouchScan
             return;
         }
 
-        ui.Note(
-            $"  ! --recheck: the suite is NOT idempotent in-process — a second unmutated run scored {r.Passed} passed, {r.Failed} failed");
-        ui.Note("    State accumulates across runs, so every warm lane is drifting on its own and NO verdict in this");
-        ui.Note("    run is reproducible. Fix the shared state (or scope the run) before trusting the score.");
+        if (baseline.Leak is { } leak)
+        {
+            // Confined to a class or two (#685): say which, and what it puts at risk, rather than disown the run.
+            ui.Note($"  ! --recheck: the suite is not idempotent in-process — a second unmutated run scored {r.Passed} passed, "
+                + $"{r.Failed} failed, all in {leak.Named()}");
+            ui.Note($"    The {leak.Mutants:N0} of {leak.Covered:N0} covered mutants those tests cover are the most at risk: a warm lane "
+                + "can fail the tests on its own, so their verdicts may not reproduce. No other test failed the second run.");
+            ui.Note($"    Fix the state those tests share, or leave them out: --exclude-test-class {leak.Exclude}");
+        }
+        else
+        {
+            ui.Note(
+                $"  ! --recheck: the suite is NOT idempotent in-process — a second unmutated run scored {r.Passed} passed, {r.Failed} failed");
+            ui.Note(
+                "    State accumulates across runs, so every warm lane is drifting on its own and NO verdict in this");
+            ui.Note("    run is reproducible. Fix the shared state (or scope the run) before trusting the score.");
+        }
         // Name them. "4 failed" tells the user they have a problem; the assertion text tells them
         // WHERE — and for this failure mode it is usually self-evident from the diff ("expected 1,
         // actual 2" is a counter that was never reset).
@@ -296,9 +317,10 @@ internal sealed class FirstTouchScan
 
 /// <summary>The slice of the baseline outcome the scan needs, so <see cref="FirstTouchScan"/> does
 /// not have to live inside <c>Orchestrator</c> just to see its private record.
-/// <see cref="Remembered"/> is the run history's answer when the second pass wasn't run (#549).</summary>
+/// <see cref="Remembered"/> is the run history's answer when the second pass wasn't run (#549); <see cref="Leak"/> is
+/// the second pass's failures when they stay in a class or two (#685).</summary>
 internal sealed record BaselineOutcomeView(int Passed, RecheckResult? Recheck, string? RecheckFile,
-    RecheckRecord? Remembered = null);
+    RecheckRecord? Remembered = null, RecheckLeak? Leak = null);
 
 /// <summary>Whether the second unmutated pass runs. <see cref="Auto"/> is the default: on, unless the
 /// coverage pass alone was slow enough that running the suite again would be a cost nobody asked for.</summary>
