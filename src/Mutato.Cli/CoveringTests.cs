@@ -61,6 +61,7 @@ internal static class CoveringTests
 {
     /// <summary>The tests in groups, each group where its first test is and its tests in their order.</summary>
     public static IReadOnlyList<TestGroup> Group(IEnumerable<ResultTest> tests) => tests
+        .Select(Legacy)
         .Select(t => (Suite: t.Suite, Class: ClassOf(t), Test: t))
         .GroupBy(t => (t.Suite, t.Class))
         .Select(g => new TestGroup
@@ -104,6 +105,31 @@ internal static class CoveringTests
     {
         var dot = cls.LastIndexOf('.');
         return dot < 0 ? cls : cls[(dot + 1)..];
+    }
+
+    /// <summary>Each group's class as a one-line listing names it: bare, unless another group of the same suite has
+    /// the same bare name (<c>North.PriceTests</c> and <c>South.PriceTests</c>), which keeps both qualified.</summary>
+    public static IReadOnlyList<string?> Labels(IReadOnlyList<TestNameGroup> groups) =>
+    [
+        .. groups.Select(g => g.Class is not { } c ? null
+            : groups.Any(o => o.Class is { } oc && oc != c && o.Suite == g.Suite && Bare(oc) == Bare(c)) ? c
+                : Bare(c)),
+    ];
+
+    // A results file written before tests carried their suite names one as "<suite>: <name>" in a run with several:
+    // read the suite back off it, so two suites' same-named classes stay apart. The suite is a project name, so a
+    // prefix with a space, a quote or a parenthesis in it is part of a test's own name instead.
+    private static ResultTest Legacy(ResultTest t)
+    {
+        if (t.Suite is not null || t.Class is not null || t.Name.IndexOf(
+                ": ",
+                StringComparison.Ordinal) is not (> 0 and var i)
+            || t.Name.AsSpan(0, i).IndexOfAny(" \"'(") >= 0)
+        {
+            return t;
+        }
+
+        return t with { Suite = t.Name[..i], Class = TestSelection.ClassOfQualifiedName(t.Name[(i + 2)..]) };
     }
 
     // The class a results file named, or, in one written before it did, read off the name.

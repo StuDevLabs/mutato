@@ -150,6 +150,35 @@ public class MutantRecheckTests
             "      tests: RuleTests (Unit): Bulk_rule; PriceTests (Unit): Discount(0), Discount(1), Discount(2), Discount(3) (+27 more)");
     }
 
+    // A results.json from before tests carried suite and class: the suite is read back off "<suite>: <name>", so two
+    // suites' same-named classes stay apart. And two classes with one bare name keep their namespaces.
+    [Test]
+    public async Task Legacy_names_and_colliding_bare_names_stay_apart()
+    {
+        WriteSource();
+        string[] names =
+        [
+            "Unit: Shop.Tests.PriceTests.A", "Props: Shop.Tests.PriceTests.A",
+            "Unit: North.PriceTests.B", "Unit: South.PriceTests.B",
+        ];
+        Run("20261101-000000-0000", RunPhase.Done, new RunResults
+        {
+            Totals = new ResultTotals { Survived = 1 },
+            Tests = [.. names.Select(n => new ResultTest { Name = n })],
+            Mutants = [Mutant() with { Tests = [0, 1, 2, 3], TestCount = 4 }],
+        });
+
+        var groups = MutantQueries.Mutant(dir, "f43b3da04765", null).Detail!.Tests;
+        await Assert.That(groups.Select(g => (g.Suite, g.Class, g.Tests.Single().Name))).IsEquivalentTo(
+        [
+            ("Unit", "Shop.Tests.PriceTests", "A"), ("Props", "Shop.Tests.PriceTests", "A"),
+            ("Unit", "North.PriceTests", "B"), ("Unit", "South.PriceTests", "B"),
+        ]);
+        await Assert.That(RunQueries.Describe(RunQueries.Survivors(dir, null).Page!).ToList()).Contains(
+            "      tests: Shop.Tests.PriceTests (Unit): A; PriceTests (Props): A; North.PriceTests (Unit): B; "
+            + "South.PriceTests (Unit): B");
+    }
+
     [Test]
     public async Task A_mutant_whose_source_moved_shows_the_change_alone_and_says_so()
     {

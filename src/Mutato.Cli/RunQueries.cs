@@ -471,12 +471,13 @@ internal static class RunQueries
                 yield return $"      in {i.Member}";
                 if (i.Tests is { Count: > 0 } groups)
                 {
-                    // One line, each class said once by its bare name: the namespace is in the mutant's own file.
+                    // One line, each class said once by its bare name, qualified only where two would read alike.
                     var listed = groups.Sum(g => g.Tests.Count);
-                    yield return "      tests: " + string.Join("; ", groups.Select(g => (g.Class, g.Suite) switch
+                    var labels = CoveringTests.Labels(groups);
+                    yield return "      tests: " + string.Join("; ", groups.Select((g, k) => (labels[k], g.Suite) switch
                         {
-                            ({ } c, { } s) => $"{CoveringTests.Bare(c)} ({s}): ",
-                            ({ } c, null) => $"{CoveringTests.Bare(c)}: ",
+                            ({ } c, { } s) => $"{c} ({s}): ",
+                            ({ } c, null) => $"{c}: ",
                             (null, { } s) => $"({s}) ",
                             _ => "",
                         }
