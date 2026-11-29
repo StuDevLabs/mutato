@@ -5,23 +5,25 @@ using System.Xml;
 
 if (args[0] == "shape")
 {
-    foreach (var dll in args.Skip(1))
+    foreach (var dll in args.Skip(1).Select(Path.GetFullPath))
     {
         var alc = new AssemblyLoadContext(dll, true);
         var asm = alc.LoadFromAssemblyPath(dll);
         var fc = asm.GetType("NUnit.Framework.Api.FrameworkController");
         var ctor = fc?.GetConstructor(new[] { typeof(Assembly), typeof(string), typeof(System.Collections.IDictionary) });
         var runM = fc?.GetMethod("RunTests", new[] { typeof(Action<string>), typeof(string) });
-        var stopM = fc?.GetMethod("StopRun", new[] { typeof(bool) });
+        // NUnit 3 and 4 take a force flag; 5.0 dropped it.
+        var stopM = fc?.GetMethod("StopRun", new[] { typeof(bool) }) is not null ? "StopRun(bool)"
+            : fc?.GetMethod("StopRun", Type.EmptyTypes) is not null ? "StopRun()" : "none";
         var exploreM = fc?.GetMethod("ExploreTests", new[] { typeof(string) });
         var loadM = fc?.GetMethod("LoadTests", Type.EmptyTypes);
         var inf = asm.GetType("NUnit.Framework.Internal.Filters.InFilter");
-        Console.WriteLine($"{asm.GetName().Version} {Path.GetFileName(Path.GetDirectoryName(dll))}: ctor={ctor != null} run={runM != null} stop={stopM != null} explore={exploreM != null} load={loadM != null} infilter={inf != null}");
+        Console.WriteLine($"{asm.GetName().Version} {Path.GetFileName(Path.GetDirectoryName(dll))}: ctor={ctor != null} run={runM != null} stop={stopM} explore={exploreM != null} load={loadM != null} infilter={inf != null}");
     }
     return;
 }
 
-var dir = args[0];
+var dir = Path.GetFullPath(args[0]);
 var testDll = Path.Combine(dir, args[1]);
 var ctx = new Ctx(dir);
 var sw = Stopwatch.StartNew();
@@ -33,7 +35,9 @@ var controller = Activator.CreateInstance(fcType, test, "0-", settings);
 var load = (Func<string>)fcType.GetMethod("LoadTests", Type.EmptyTypes).CreateDelegate(typeof(Func<string>), controller);
 var explore = (Func<string, string>)fcType.GetMethod("ExploreTests", new[] { typeof(string) }).CreateDelegate(typeof(Func<string, string>), controller);
 var run = (Func<Action<string>, string, string>)fcType.GetMethod("RunTests", new[] { typeof(Action<string>), typeof(string) }).CreateDelegate(typeof(Func<Action<string>, string, string>), controller);
-var stop = (Action<bool>)fcType.GetMethod("StopRun", new[] { typeof(bool) }).CreateDelegate(typeof(Action<bool>), controller);
+Action stop = fcType.GetMethod("StopRun", new[] { typeof(bool) }) is { } withForce
+    ? () => withForce.Invoke(controller, new object[] { false })
+    : (Action)fcType.GetMethod("StopRun", Type.EmptyTypes).CreateDelegate(typeof(Action), controller);
 load();
 Console.WriteLine($"load {sw.ElapsedMilliseconds} ms");
 sw.Restart();
@@ -48,7 +52,7 @@ void Cb(string ev)
     {
         results++;
         if (ev.Contains("result=\"Failed\"")) failed++;
-        if (cancelAfter > 0 && results == cancelAfter) stop(false);
+        if (cancelAfter > 0 && results == cancelAfter) stop();
     }
 }
 string Filter(IEnumerable<string> sel) => "<filter><or>" + string.Concat(sel.Select(i => $"<id>{i}</id>")) + "</or></filter>";

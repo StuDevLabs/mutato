@@ -95,12 +95,13 @@ internal sealed class NUnitHost : ITestHost
         }
 
         // The loop's token (total budget, first-failure bail, overstay watchdog) asks NUnit to stop: no further
-        // test starts, and the one running finishes. NUnit's StopRun only sets flags, so it is safe from the
-        // failing test's own thread, where the bail fires; the poisoned deadline hurries that test along.
+        // test starts, and the one running finishes. NUnit's StopRun(false) only sets flags (no wait on the run),
+        // so it is safe from the failing test's own thread, where the bail fires. The deadline is poisoned first,
+        // which hurries that test along and doesn't wait on the framework's stop returning.
         using (ct.Register(() =>
         {
-            suite.Stop();
             MutantContext.ArmDeadline(1);
+            suite.Stop();
         }))
         {
             suite.Run(filter, new NUnitEvents(suite, sink));
