@@ -538,7 +538,9 @@ internal static class DetachedRun
             : null;
         return exitCode switch
         {
-            ExitCodes.Completed => counts is null ? "completed" : $"completed: {counts}",
+            ExitCodes.Completed => counts is not null ? $"completed: {counts}"
+                : last.NothingToMutate is { } why ? $"completed — no mutants in scope ({why})"
+                    : "completed",
             ExitCodes.BelowBreak => $"completed, below the break threshold: {counts ?? "see the report"}",
             // A cancel that stopped the build ends it with the build's own failure, not 130.
             _ when exitCode == ExitCodes.Aborted || cancelRequested => last.Report is not null

@@ -66,6 +66,11 @@ internal sealed record MutantDetail
     {
         get; init;
     } = [];
+    /// <summary><see cref="Tests"/> by suite and class, each by its short name (#685): what the text shows.</summary>
+    public IReadOnlyList<TestGroup> TestGroups
+    {
+        get; init;
+    } = [];
     public int TestCount
     {
         get; init;
@@ -200,7 +205,8 @@ internal static class MutantQueries
             KilledBy = m.KilledBy is { } k ? results.Tests[k].Name : null,
             Diff = diff,
             DiffNote = note,
-            Tests = [.. m.Tests.Take(TestsShown).Select(i => results.Tests[i])],
+            Tests = [.. m.Tests.Take(TestsShown).Select(i => results.Tests[i] with { Suite = null, Class = null })],
+            TestGroups = CoveringTests.Group(m.Tests.Take(TestsShown).Select(i => results.Tests[i])),
             TestCount = m.TestCount,
             RunTrust = results.Trust,
         }, null);
@@ -506,16 +512,25 @@ internal static class MutantQueries
         {
             yield return "    " + line;
         }
-        if (d.Tests.Count > 0)
+        if (d.TestGroups.Count > 0)
         {
             yield return $"  covering tests ({d.TestCount}):";
-            foreach (var t in d.Tests)
+            foreach (var g in d.TestGroups)
             {
-                yield return $"    {t.Name}{(t.BaselineMs is { } ms ? $"  ({ms:0.#} ms)" : "")}";
+                var heading = CoveringTests.Heading(g);
+                if (heading.Length > 0)
+                {
+                    yield return $"    {heading}";
+                }
+                foreach (var t in g.Tests)
+                {
+                    yield return $"    {(heading.Length > 0 ? "  " : "")}{t.Name}{(t.BaselineMs is { } ms ? $"  ({ms:0.#} ms)" : "")}";
+                }
             }
-            if (d.TestCount > d.Tests.Count)
+            var shown = d.TestGroups.Sum(g => g.Tests.Count);
+            if (d.TestCount > shown)
             {
-                yield return $"    … {d.TestCount - d.Tests.Count} more";
+                yield return $"    … {d.TestCount - shown} more";
             }
         }
         else

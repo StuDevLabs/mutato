@@ -277,6 +277,25 @@ public class DetachedRunTests
         await Assert.That(status.FinishedAt).IsNotNull();
     }
 
+    // #685: a --since run with nothing in its diff ended "completed" and nothing else; only the log said why.
+    [Test, NotInParallel("run-reporter")]
+    public async Task A_run_with_nothing_to_mutate_says_why_in_its_outcome()
+    {
+        var runDir = RunStore.Create(dir, "20261101-000000-0000");
+        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting));
+        using (var reporter = RunReporter.Start(runDir))
+        {
+            reporter.NothingToMutate("no .cs changes since main, merge-base 1a2b3c4d5e6f");
+        }
+
+        DetachedRun.Finish(runDir, ExitCodes.Completed, cancelRequested: false);
+
+        var status = RunStore.Read(runDir)!;
+        await Assert.That(status.Phase).IsEqualTo(RunPhase.Done);
+        await Assert.That(status.Outcome).IsEqualTo(
+            "completed — no mutants in scope (no .cs changes since main, merge-base 1a2b3c4d5e6f)");
+    }
+
     [Test]
     public async Task The_supervisor_logs_every_line_the_run_prints_on_either_stream()
     {
