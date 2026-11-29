@@ -406,4 +406,16 @@ public class SeveralSuitesTests : IDisposable
         await Assert.That((o.Killed, o.Survived, o.Unverified)).IsEqualTo((1, 1, 2));
         await Assert.That(o.Survivors.Select(m => m.Id)).IsEquivalentTo([1]);
     }
+
+    [Test]
+    public async Task A_warm_kill_keeps_its_first_touch_mark_when_another_suite_verified_a_survival_cold()
+    {
+        // CodeRabbit: suite A verified #1's survival cold; suite B left #1 warm and killed it there. The run's verdict is
+        // B's warm kill, so its first-touch mark (and the report's trust note) stays.
+        IReadOnlySet<int> aWarm = new HashSet<int>(), aSurvived = new HashSet<int> { 1 };
+        IReadOnlySet<int> bWarm = new HashSet<int> { 1 }, bSurvived = new HashSet<int>();
+
+        await Assert.That(SuiteVerdicts.LeftWarm([(aWarm, aSurvived), (bWarm, bSurvived)]).Order())
+            .IsEquivalentTo([1]);
+    }
 }

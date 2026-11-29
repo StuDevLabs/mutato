@@ -53,12 +53,16 @@ internal static class SuiteVerdicts
     /// killed.</summary>
     /// <summary>The run's first-touch-left-warm mutants from each suite's (#682): a mutant some suite left in a warm lane,
     /// unless another suite that saw it survive decided it outside a warm lane. A cold read that verified the survival
-    /// verifies the run's survivor, and a mutant a suite killed is a kill whatever the others said. Each suite gives the
-    /// mutants it left warm and those it recorded Survived.</summary>
+    /// verifies the run's survivor. That override is for survivors only: a suite that left the mutant warm and didn't
+    /// see it survive there (a warm kill, which decides the run's verdict) keeps it marked. Each suite gives the mutants
+    /// it left warm and those it recorded Survived.</summary>
     public static HashSet<int> LeftWarm(IReadOnlyList<(IReadOnlySet<int> LeftWarm, IReadOnlySet<int> Survived)> suites)
     {
         var verified = suites.SelectMany(s => s.Survived.Where(id => !s.LeftWarm.Contains(id))).ToHashSet();
-        return suites.SelectMany(s => s.LeftWarm).Where(id => !verified.Contains(id)).ToHashSet();
+        var warmNotSurvived = suites.SelectMany(s => s.LeftWarm.Where(id => !s.Survived.Contains(id))).ToHashSet();
+        return suites.SelectMany(s => s.LeftWarm)
+            .Where(id => !verified.Contains(id) || warmNotSurvived.Contains(id))
+            .ToHashSet();
     }
 
     public static bool IsKill(MutantStatus status) => status is MutantStatus.Killed or MutantStatus.Timeout;
