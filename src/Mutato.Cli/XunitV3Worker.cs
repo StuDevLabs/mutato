@@ -46,11 +46,12 @@ internal sealed class XunitV3Host : ITestHost
             internalDiagnosticMessages: false);
 
         // Honour the suite's xunit.runner.json (ConfigReader auto-locates it beside the
-        // assembly): suites with timing-sensitive tests rely on settings like
-        // parallelizeTestCollections=false — running them with Empty() options
-        // parallelizes collections and fails the baseline (seen on Brighter.Core).
+        // assembly) and, on MTP, its testconfig.json (#679): suites with timing-sensitive
+        // tests rely on settings like parallelizeTestCollections=false — running them with
+        // Empty() options parallelizes collections and fails the baseline (seen on
+        // Brighter.Core, and on Humanizer, which sets it only in testconfig.json).
         var asmConfig = new TestAssemblyConfiguration();
-        ConfigReader_Json.Load(asmConfig, testDll);
+        XunitTestConfig.Load(asmConfig, testDll);
         var configPath = Path.Combine(Path.GetDirectoryName(testDll)!, "xunit.runner.json");
 
         var framework = new XunitTestFramework();
@@ -216,7 +217,7 @@ internal static class XunitV3Worker
         // parallelizeTestCollections=false must get that cold too, or the cold verdict is
         // measuring a different suite than the baseline did.
         var asmConfig = new TestAssemblyConfiguration();
-        ConfigReader_Json.Load(asmConfig, testDll);
+        XunitTestConfig.Load(asmConfig, testDll);
         var configPath = Path.Combine(Path.GetDirectoryName(testDll)!, "xunit.runner.json");
 
         var framework = new XunitTestFramework();

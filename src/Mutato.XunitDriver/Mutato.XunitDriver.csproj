@@ -6,7 +6,13 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>false</IsTestProject>
+    <!-- src/Shared/XunitTestConfig.cs ports 4.x's reader here, 3.x's in Mutato.Cli. -->
+    <DefineConstants>$(DefineConstants);MUTATO_XUNIT4</DefineConstants>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\XunitTestConfig.cs" Link="Shared\XunitTestConfig.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Mutato.HostContract\Mutato.HostContract.csproj" />

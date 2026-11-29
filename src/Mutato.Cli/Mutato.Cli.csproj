@@ -58,6 +58,7 @@
     <Compile Include="..\Shared\TargetCompiles.cs" Link="Shared\TargetCompiles.cs" />
     <Compile Include="..\Shared\FileGlob.cs" Link="Shared\FileGlob.cs" />
     <Compile Include="..\Shared\PackageSources.cs" Link="Shared\PackageSources.cs" />
+    <Compile Include="..\Shared\XunitTestConfig.cs" Link="Shared\XunitTestConfig.cs" />
   </ItemGroup>
 
   <ItemGroup>
