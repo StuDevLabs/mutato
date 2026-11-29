@@ -8,10 +8,11 @@ namespace Mutato.Cli;
 /// each re-adding a key to a static dictionary, made the run say "NO verdict in this run is reproducible" while ground
 /// truth agreed with it everywhere but the static cache.
 /// <para>
-/// Contained means at most <see cref="ContainedAtMost"/> classes, with every failed test's class known and every test
-/// of the first pass accounted for in the second. Anything else (a third class, a test whose class can't be told, a
-/// pass that ran fewer tests, more failures than the worker lists) keeps the strong wording: the state spreads, or the
-/// run can't tell that it doesn't.
+/// Contained means at most <see cref="ContainedAtMost"/> classes, with every failed test's class known, each failed test
+/// listed once and run by the first pass, and every test of the first pass accounted for in the second. Anything else
+/// (a third class, a test whose class can't be told, a pass that ran fewer tests, a failure listed twice or one the
+/// first pass never ran, more failures than the worker lists) keeps the strong wording: the state spreads, or the run
+/// can't tell that it doesn't.
 /// </para>
 /// </summary>
 /// <param name="Classes">The failed tests' classes, as <c>--exclude-test-class</c> takes them, with how many failed in
@@ -50,12 +51,24 @@ public sealed record RecheckLeak(IReadOnlyList<(string Class, int Tests)> Classe
                 .Where(l => l.Length > 0)
                 .Select(l => l.Split('\t', 2))
                 .ToList();
-            if (rows.Count != r.Failed)
+            // One row per failed test, each a test the first pass ran: a repeat, or a test the coverage pass never saw,
+            // says the two passes didn't run the same suite.
+            if (rows.Count != r.Failed || rows
+                    .Select(row => row[0])
+                    .Distinct(StringComparer.Ordinal)
+                    .Count() != rows.Count)
             {
                 return null;
             }
 
             var coverage = CoverageMap.Load(covFile);
+            var firstPass = coverage.Names.Uids.Concat(coverage.CaseMs.Keys).Concat(
+                    coverage.Map.Values.SelectMany(u => u))
+                .ToHashSet(StringComparer.Ordinal);
+            if (rows.Any(row => !firstPass.Contains(row[0])))
+            {
+                return null;
+            }
             var failed = rows.Select(row => (Uid: row[0], Class: row.Length > 1 && row[1].Length > 0
                     ? TestSelection.Normalize(row[1])
                     : WarmTimeShare.ClassOf(row[0], coverage)))

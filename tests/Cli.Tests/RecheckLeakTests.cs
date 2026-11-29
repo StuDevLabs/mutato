@@ -71,6 +71,10 @@ public class RecheckLeakTests
         // A test whose class neither the host nor its name gives.
         await Assert.That(RecheckLeak.Read(10, Failed(2),
             RecheckFile($"{Time}.Fallback(False)\t", "Bare\t"), cov)).IsNull();
+        // A failure listed twice, or one the first pass never ran.
+        await Assert.That(RecheckLeak.Read(10, Failed(2),
+            RecheckFile($"{Time}.Fallback(False)\t", $"{Time}.Fallback(False)\t"), cov)).IsNull();
+        await Assert.That(RecheckLeak.Read(10, Failed(1), RecheckFile($"{Time}.Never_ran\t"), cov)).IsNull();
         // More failures than the worker listed.
         await Assert.That(RecheckLeak.Read(10, Failed(3),
             RecheckFile($"{Time}.Fallback(False)\t", $"{Languages}.Add_Valid\t"), cov)).IsNull();
