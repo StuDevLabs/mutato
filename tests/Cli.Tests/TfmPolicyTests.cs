@@ -38,6 +38,9 @@ public class TfmPolicyTests
     [Arguments("netstandard2.0;netcoreapp3.1;net6.0", "net5.0", "netcoreapp3.1")] // netcoreappX.Y is .NET Core X.Y (#681)
     [Arguments("netstandard2.0;net40;net45;net461", "netcoreapp3.1", "netstandard2.0")] // CommandLineParser's --tf: no .NET Core build → first entry
     [Arguments("net461;netstandard2.0", "netcoreapp3.1", "netstandard2.0")] // …that isn't .NET Framework
+    [Arguments("netcoreapp2.0;netcoreapp2.2", "netcoreapp2.1", "netcoreapp2.0")] // full versions: 2.2 is newer than 2.1
+    [Arguments("netstandard2.0;netcoreapp3.1", "netcoreapp2.1", "netstandard2.0")] // a .NET Standard the request implements beats a newer Core
+    [Arguments("netstandard2.1;netstandard2.0;netcoreapp3.1", "netcoreapp2.1", "netstandard2.0")] // netstandard2.1 needs Core 3.0
     public async Task Explicit_tf_clamps_to_what_the_target_really_builds(
         string targets,
         string requested,
@@ -88,6 +91,9 @@ public class TfmPolicyTests
     [Arguments("netcoreapp2.1;netcoreapp3.1", "netcoreapp3.1")] // …and among themselves
     [Arguments("net461;netstandard2.0", "netstandard2.0")] // never .NET Framework while something else is listed
     [Arguments("net461;net48", "net461")] // only .NET Framework: the first entry, which FrameworkOnlyTests refuses
+    [Arguments("net8.0-windows;netcoreapp3.1", "netcoreapp3.1")] // a plain .NET TFM builds and loads on any OS: preferred
+    [Arguments("net8.0;net8.0-windows", "net8.0")]
+    [Arguments("net48;net8.0-windows", "net8.0-windows")] // …but never .NET Framework over a platform TFM
     public async Task Pick_prefers_the_newest_tfm_the_host_can_load(string tfms, string expected)
     {
         await Assert.That(TfmPolicy.Pick(Tfms(tfms), testsDll: null, hostMajor: Host)).IsEqualTo(expected);
@@ -148,6 +154,15 @@ public class TfmPolicyTests
     }
 
     [Test]
+    public async Task Pick_compares_the_runtimes_minor_version_too()
+    {
+        var dll = TestsDllWithRuntimeConfig(
+            """{"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"2.1.0"}}}""");
+        await Assert.That(TfmPolicy.Pick(Tfms("netcoreapp2.1;netcoreapp2.2"), dll, hostMajor: Host)).IsEqualTo(
+            "netcoreapp2.1");
+    }
+
+    [Test]
     public async Task Pick_falls_back_to_newest_when_the_runtime_major_has_no_matching_tfm()
     {
         var dll = TestsDllWithRuntimeConfig(
@@ -170,6 +185,9 @@ public class TfmPolicyTests
     [Arguments("net8.0;net9.0", "net7.0", "net9.0")] // nothing the tests can consume → newest, as before
     [Arguments("net8.0;net9.0", "netstandard2.1", "net9.0")] // a non-modern tests TFM says nothing → newest, as before
     [Arguments("netstandard2.0;netcoreapp3.1;net6.0", "netcoreapp3.1", "netcoreapp3.1")] // tests on netcoreapp3.1 (#681)
+    [Arguments("netcoreapp2.1;netcoreapp2.2", "netcoreapp2.1", "netcoreapp2.1")] // full versions: never newer than the tests
+    [Arguments("netcoreapp2.1;netcoreapp2.2", "netcoreapp2.2", "netcoreapp2.2")]
+    [Arguments("netstandard2.0;netcoreapp3.1", "netcoreapp2.1", "netstandard2.0")] // the .NET Standard build they reference
     public async Task Without_a_built_tests_dll_the_tests_tfm_stands_in_for_its_runtime(
         string targets,
         string testsTf,

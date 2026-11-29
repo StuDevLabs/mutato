@@ -23,6 +23,32 @@ internal static class TfmPolicy
     // test project's nearest-TFM reference to a target never picks one when anything else is listed.
     static bool IsFramework(string tfm) => Regex.IsMatch(tfm, @"^net\d{2,3}$", RegexOptions.IgnoreCase);
 
+    // Parse netstandardN.M into (major, minor); null for anything else.
+    static (int, int)? StandardVer(string tfm)
+    {
+        var m = Regex.Match(tfm, @"^netstandard(\d+)\.(\d+)$", RegexOptions.IgnoreCase);
+        return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
+    }
+
+    // The newest .NET Standard a .NET (Core) runtime of this version implements.
+    static (int, int) MaxStandard((int Major, int Minor) runtime) => runtime.Major switch
+    {
+        >= 3 => (2, 1),
+        2 => (2, 0),
+        1 => (1, 6),
+        _ => (0, 0),
+    };
+
+    // The TFM of tfms that a consumer on runtime references, by NuGet's nearest-TFM rule over
+    // full versions: the newest .NET TFM no newer than the runtime (netcoreapp2.2 is not for a
+    // 2.1 consumer), else the newest .NET Standard the runtime implements (netstandard2.0 serves
+    // netcoreapp2.1 where netcoreapp3.1 can't). Null when it can consume none of them.
+    static string? Nearest(IEnumerable<string> tfms, (int, int) runtime) =>
+        tfms.Where(t => Ver(t) is { } v && v.CompareTo(runtime) <= 0).OrderBy(Ver).LastOrDefault()
+        ?? tfms.Where(t => StandardVer(t) is { } v && v.CompareTo(MaxStandard(runtime)) <= 0)
+            .OrderBy(StandardVer)
+            .LastOrDefault();
+
     // The refusal for a test project that targets only .NET Framework: the run would build it, load
     // nothing on the .NET host and report "the suite discovers no tests", which points at the
     // suite's setup rather than at the framework (#681). Null when any TFM is something else.
@@ -68,11 +94,10 @@ internal static class TfmPolicy
             return same;
         }
 
-        // Map the requested runtime major onto the newest target TFM that a host of that major
-        // can load (major <= requested); else the newest modern TFM; else the first that isn't
+        // Map the requested runtime onto the target TFM a consumer on it references (Nearest: never
+        // a newer version than requested); else the newest modern TFM; else the first that isn't
         // .NET Framework; else the first entry.
-        var reqMajor = Ver(requested)?.Item1 ?? int.MaxValue;
-        var actual = targetTfms.Where(t => Ver(t) is { } v && v.Item1 <= reqMajor).OrderBy(Ver).LastOrDefault()
+        var actual = (Ver(requested) is { } req ? Nearest(targetTfms, req) : null)
                      ?? targetTfms.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault()
                      ?? targetTfms.FirstOrDefault(t => !IsFramework(t))
                      ?? targetTfms[0];
@@ -98,9 +123,8 @@ internal static class TfmPolicy
             : $"  ! skipping TFM(s) newer than the net{host} host runtime: {string.Join(", ", dropped)}";
     }
 
-    // Pick which TFM to build: the newest one the tests can consume — major <= the tests'
-    // runtime major, NuGet's nearest-TFM rule for ProjectReference — when that runtime is
-    // known, else the newest modern (netN.M) entry, else the first that isn't .NET Framework
+    // Pick which TFM to build: the one the tests consume — NuGet's nearest-TFM rule for
+    // ProjectReference (Nearest) against the tests' runtime — when that runtime is known, else the newest modern (netN.M) entry, else the first that isn't .NET Framework
     // (a netstandard build is what a .NET test project references), else the first. The runtime comes from
     // the built tests' runtimeconfig.json, else from the tests project's own TFM (testsTf):
     // single-pass resolves before anything is built, so on a clean checkout the runtimeconfig
@@ -123,8 +147,9 @@ internal static class TfmPolicy
         var loadable = tfms.Where(t => Ver(t) is { } v && v.Item1 <= host).ToArray();
         var pool = loadable.Length > 0 ? loadable : tfms;
 
-        if ((RuntimeMajor(testsDll) ?? (testsTf is null ? null : Ver(testsTf)?.Item1)) is { } major
-            && pool.Where(t => Ver(t) is { } v && v.Item1 <= major).OrderBy(Ver).LastOrDefault() is { } match)
+        // A .NET Standard TFM loads on any host, so it stays a candidate when the cap drops it from the pool.
+        if ((RuntimeVersion(testsDll) ?? (testsTf is null ? null : Ver(testsTf))) is { } runtime
+            && Nearest(pool.Union(tfms.Where(t => StandardVer(t) is not null)), runtime) is { } match)
         {
             return match;
         }
@@ -134,9 +159,9 @@ internal static class TfmPolicy
                ?? pool[0];
     }
 
-    // The runtime major a built test assembly targets, read from its runtimeconfig.json
+    // The runtime version (major, minor) a built test assembly targets, read from its runtimeconfig.json
     // (both the "framework" and the "frameworks" array forms); null when unbuilt or unreadable.
-    static int? RuntimeMajor(string? testsDll)
+    static (int, int)? RuntimeVersion(string? testsDll)
     {
         if (testsDll is null || Path.ChangeExtension(testsDll, ".runtimeconfig.json") is not { } rc || !File.Exists(rc))
         {
@@ -147,7 +172,10 @@ internal static class TfmPolicy
             var ro = JsonNode.Parse(File.ReadAllText(rc))?["runtimeOptions"];
             var ver = ro?["framework"]?["version"]?.GetValue<string>()
                 ?? ro?["frameworks"]?[0]?["version"]?.GetValue<string>();
-            return ver is not null && int.TryParse(ver.Split('.')[0], out var major) ? major : null;
+            var parts = ver?.Split('.') ?? [];
+            return parts.Length > 0 && int.TryParse(parts[0], out var major)
+                ? (major, parts.Length > 1 && int.TryParse(parts[1], out var minor) ? minor : int.MaxValue)
+                : null;
         }
         catch
         {
