@@ -208,8 +208,8 @@ public class MemberReferenceTableTests
             .Because(r.Dump());
     }
 
-    // A table factory on an instance member whose values are the instance's own method groups and
-    // properties: each value is bound to `this`, so the table is not data.
+    // Values bound to an instance (its own method groups and properties, or a parameter's method
+    // group `receiver.Rule` in a static factory) depend on that instance, so the table is not data.
     private const string InstanceBound = """
         using System;
         using System.Collections.Generic;
@@ -230,6 +230,13 @@ public class MemberReferenceTableTests
                 { "nl", Rule }, { "fr", Rule }, { "ff", Rule }, { "ja", Rule },
             };
 
+            public static Dictionary<string, Func<int, int>> FromBound(Rules receiver) => new()
+            {
+                { "az", receiver.Rule }, { "bm", receiver.Rule }, { "bo", receiver.Rule }, { "en", receiver.Rule },
+                { "de", receiver.Rule }, { "nl", receiver.Rule }, { "fr", receiver.Rule }, { "ff", receiver.Rule },
+                { "ja", receiver.Rule },
+            };
+
             public Dictionary<string, Func<int, int>> Properties() => new()
             {
                 ["az"] = Other, ["bm"] = Other, ["bo"] = Other, ["en"] = Other, ["de"] = Other,
@@ -244,7 +251,7 @@ public class MemberReferenceTableTests
         var r = Snippets.Rewrite(InstanceBound);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(0).Because(r.Dump());
-        await Assert.That(r.Catalog.Count(m => m.Category == "String" && m.Replacement == "\"\"")).IsEqualTo(18)
+        await Assert.That(r.Catalog.Count(m => m.Category == "String" && m.Replacement == "\"\"")).IsEqualTo(27)
             .Because(r.Dump());
     }
 
