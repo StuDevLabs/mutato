@@ -217,16 +217,25 @@ public static class SummaryRenderer
     internal static (string color, string verdict) ScoreStyle(RunSummary s)
     {
         var (score, measured) = Gated(s);
+        // The same test the exit code applies (exit 2), so the colour and the code agree. An
+        // abort exits 130 whatever the partial score, so its line names that code instead.
+        bool below = ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.NoCoverage, s.ThresholdBreak, s.Basis,
+            s.Unverified);
+        string exit = s.Aborted ? "partial, exit 130" : "exit 2";
         if (!measured)
         {
+            // #682: nothing left to score but unverified survivors is no pass, and the line says why.
+            if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified, s.Basis))
+            {
+                string why = $"no verified score: all {s.Unverified:N0} survivors are unverified";
+                return below ? (Red, $"below break ({s.ThresholdBreak}%) · {why} · {exit}") : ("dim", why);
+            }
             return ("dim", s.Basis == ScoreBasis.All ? "no mutants" : "no covered mutants");
         }
 
-        // The same test the exit code applies (exit 2), so the colour and the code agree. An
-        // abort exits 130 whatever the partial score, so its line names that code instead.
-        if (ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.NoCoverage, s.ThresholdBreak, s.Basis))
+        if (below)
         {
-            return (Red, $"below break ({s.ThresholdBreak}%) · {(s.Aborted ? "partial, exit 130" : "exit 2")}");
+            return (Red, $"below break ({s.ThresholdBreak}%) · {exit}");
         }
 
         // A covered score says nothing about the code no test reaches, so a good verdict on it is qualified once

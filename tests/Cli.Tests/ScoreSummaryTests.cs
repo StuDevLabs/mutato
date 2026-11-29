@@ -350,6 +350,23 @@ public class ScoreSummaryTests
         var reached = Lines(Summary(Outcome(1, 0, noCoverage: 1), null) with { Unverified = 98 });
         await Assert.That(Row(reached, "untested")).IsNull();
 
+        // Only unverified survivors left: no verified score, and no pass of a positive break either, as when they
+        // counted (0%). The line says why; a zero break still passes (coordinator, CodeRabbit).
+        var onlyUnverified = ledger.Snapshot(catalog.Skip(8).ToList(), new HashSet<int> { 9, 10, 11, 12 });
+        await Assert.That((onlyUnverified.Killed, onlyUnverified.Survived, onlyUnverified.Unverified)).IsEqualTo(
+            (0, 0, 4));
+        await Assert.That(ExitCodes.ForReport(onlyUnverified, aborted: false, thresholdBreak: 60))
+            .IsEqualTo(ExitCodes.BelowBreak);
+        await Assert.That(ExitCodes.ForReport(onlyUnverified, aborted: false, thresholdBreak: 0))
+            .IsEqualTo(ExitCodes.Completed);
+        await Assert.That(ExitCodes.ForReport(onlyUnverified, aborted: false, thresholdBreak: 60, ScoreBasis.All))
+            .IsEqualTo(ExitCodes.BelowBreak);
+        var gated = Summary(onlyUnverified, 60) with { Unverified = onlyUnverified.Unverified };
+        await Assert.That(SummaryRenderer.ScoreStyle(gated))
+            .IsEqualTo(("red", "below break (60%) · no verified score: all 4 survivors are unverified · exit 2"));
+        await Assert.That(SummaryRenderer.ScoreStyle(gated with { ThresholdBreak = null }))
+            .IsEqualTo(("dim", "no verified score: all 4 survivors are unverified"));
+
         // Without any, nothing changes.
         var none = Lines(Summary(Outcome(8, 2), null));
         await Assert.That(Row(none, "untrusted")).IsNull();
