@@ -126,6 +126,11 @@ internal sealed record SurvivorItem
     {
         get; init;
     }
+    /// <summary><see cref="Tests"/> by suite and class, each by its short name (#685): what the text shows.</summary>
+    public IReadOnlyList<TestNameGroup>? TestGroups
+    {
+        get; init;
+    }
     public int TestCount
     {
         get; init;
@@ -431,6 +436,9 @@ internal static class RunQueries
         Change = Change(m),
         Member = m.Member,
         Tests = m.Tests.Count == 0 ? null : [.. m.Tests.Take(TestsShown).Select(i => results.Tests[i].Name)],
+        TestGroups = m.Tests.Count == 0
+            ? null
+            : CoveringTests.Names(m.Tests.Take(TestsShown).Select(i => results.Tests[i])),
         TestCount = m.TestCount,
         Status = group == Groups.Untrusted ? m.Status : null,
         TrustNote = m.TrustNote,
@@ -471,10 +479,22 @@ internal static class RunQueries
             foreach (var i in g.Items)
             {
                 yield return $"  {i.Handle}  {i.Where}  {i.Operator}  {i.Change}";
-                yield return $"      in {i.Member}"
-                    + (i.Tests is { Count: > 0 } tests
-                        ? $"; tests: {string.Join(", ", tests)}{(i.TestCount > tests.Count ? $" (+{i.TestCount - tests.Count})" : "")}"
-                        : "");
+                yield return $"      in {i.Member}";
+                if (i.TestGroups is { Count: > 0 } groups)
+                {
+                    // One line, each class said once by its bare name, qualified only where two would read alike.
+                    var listed = groups.Sum(g => g.Tests.Count);
+                    var labels = CoveringTests.Labels(groups);
+                    yield return "      tests: " + string.Join("; ", groups.Select((g, k) => (labels[k], g.Suite) switch
+                        {
+                            ({ } c, { } s) => $"{c} ({s}): ",
+                            ({ } c, null) => $"{c}: ",
+                            (null, { } s) => $"({s}) ",
+                            _ => "",
+                        }
+                            + string.Join(", ", g.Tests)))
+                        + (i.TestCount > listed ? $" (+{i.TestCount - listed} more)" : "");
+                }
                 if (i.TrustNote is { } note)
                 {
                     yield return $"      {i.Status}: {note}";
