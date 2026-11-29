@@ -366,6 +366,8 @@ public class ScoreSummaryTests
             .IsEqualTo(("red", "below break (60%) · no verified score: all 4 survivors are unverified · exit 2"));
         await Assert.That(SummaryRenderer.ScoreStyle(gated with { ThresholdBreak = null }))
             .IsEqualTo(("dim", "no verified score: all 4 survivors are unverified"));
+        await Assert.That(Lines(gated)[0])
+            .IsEqualTo("  score     below break (60%) · no verified score: all 4 survivors are unverified · exit 2");
 
         // Without any, nothing changes.
         var none = Lines(Summary(Outcome(8, 2), null));

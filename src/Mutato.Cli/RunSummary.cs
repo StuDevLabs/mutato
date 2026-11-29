@@ -261,6 +261,11 @@ public static class SummaryRenderer
         // The gated score leads; the other one follows, dimmed, when the two differ: when some mutants are
         // uncovered and some covered (#575). Neither basis hides the other number.
         var (scol, verdict) = ScoreStyle(s);
+        // #682: no verified score is no number at all; a 0.0% would read as measured (the results card shows none).
+        if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified, s.Basis))
+        {
+            return C(color, scol, verdict);
+        }
         double covered = s.Score;
         double all = ScoreBases.Of(ScoreBasis.All, s.Killed, s.Survived, s.NoCoverage).Score;
         bool both = s.NoCoverage > 0 && s.Killed + s.Survived > 0;
