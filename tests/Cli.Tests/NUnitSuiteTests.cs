@@ -66,6 +66,13 @@ public class NUnitSuiteTests
     }
 
     [Test]
+    public async Task A_name_ending_in_a_line_break_and_a_number_is_not_another_rows_repeat()
+    {
+        // NUnit lets a row name itself, line breaks and all: "Row\n2" is a name of its own, not Row's second.
+        await Assert.That(NUnitSuite.UidOf("T.C.Row\n2", 1)).IsNotEqualTo(NUnitSuite.UidOf("T.C.Row", 2));
+    }
+
+    [Test]
     public async Task A_selection_keeps_its_classes_without_renumbering_the_rest()
     {
         var all = NUnitSuite.Explore(Explored, selection: null);
@@ -79,8 +86,9 @@ public class NUnitSuiteTests
     public async Task A_selection_reaches_NUnits_load_by_metadata_name_and_generics_both_ways()
     {
         string[] candidates = ["T.CalcTests", "T.Outer+Inner", "T.Fixture`1", "T.Fixture`1+Nested`2", "T.TailTests"];
-        // NUnit 3.14 finds a generic fixture by its metadata name, 4.x and 5.x only without the arity: LOAD carries
-        // both, since a name NUnit can't match drops the fixture's tests from the run.
+        // NUnit 3.14 finds a generic fixture by its metadata name, 4.x and 5.x only by the name cut at its first
+        // backtick, which for one nested in a generic is the outer class's: LOAD carries both, since a name NUnit
+        // can't match drops the fixture's tests from the run.
         await Assert.That(NUnitSuite.LoadNames(TestSelection.From(null, "T.TailTests")!, candidates)).IsEquivalentTo(
             new[]
             {
@@ -89,11 +97,11 @@ public class NUnitSuiteTests
                 "T.Fixture`1",
                 "T.Fixture",
                 "T.Fixture`1+Nested`2",
-                "T.Fixture+Nested"
+                "T.Fixture"
             });
         await Assert.That(NUnitSuite.LoadNames(TestSelection.From("Inner", null)!, candidates))
             .IsEquivalentTo(new[] { "T.Outer+Inner" });
-        // Nothing selected: empty, which the host leaves out rather than hand NUnit (an empty LOAD builds all).
+        // Nothing selected: empty, and the host loads nothing rather than hand NUnit an empty LOAD (which builds all).
         await Assert.That(NUnitSuite.LoadNames(TestSelection.From("Nope", null)!, candidates)).IsEmpty();
     }
 

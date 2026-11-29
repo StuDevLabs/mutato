@@ -212,11 +212,24 @@ internal sealed class NUnitSuite
             };
             // A class selection reaches NUnit's own load as well, so a fixture outside it is never built: its
             // TestCaseSources aren't evaluated, however slow. Explore still decides which cases run; this only
-            // narrows what is built, and NUnit keeps the SetUpFixtures above the classes it is given. An empty
-            // list would build every fixture, which is what leaving it out does.
-            if (selection is not null && LoadNames(selection, TestSelection.CandidateClasses(testPath)) is
-                { Count: > 0 } loadNames)
+            // narrows what is built, and NUnit keeps the SetUpFixtures above the classes it is given.
+            if (selection is not null)
             {
+                var loadNames = LoadNames(selection, TestSelection.CandidateClasses(testPath));
+                if (loadNames.Count == 0)
+                {
+                    // Nothing selected. An empty LOAD would build every fixture (its sources too, however slow)
+                    // only for Explore to drop them all, so the suite is empty without NUnit loading anything.
+                    return new NUnitSuite(
+                        (_, _) => "",
+                        () =>
+                        {
+                        },
+                        [],
+                        FilterOf([]),
+                        framework.GetName().Version);
+                }
+
                 settings["LOAD"] = loadNames;
             }
 
@@ -252,10 +265,10 @@ internal sealed class NUnitSuite
     }
 
     /// <summary>NUnit's <c>LOAD</c> list for a selection: each candidate class it keeps, by its metadata name
-    /// (<c>Ns.Outer+Inner</c>). A generic class goes in twice, since NUnit versions match it differently: 3.14 by
-    /// the metadata name (<c>Ns.Fixture`1</c>), 4.x and 5.x only without the arity (<c>Ns.Fixture</c>). A name
-    /// that matches too much only builds a fixture Explore then leaves out; one that matches too little would lose
-    /// its tests.</summary>
+    /// (<c>Ns.Outer+Inner</c>). A generic class, or one nested in a generic, goes in twice, since NUnit versions
+    /// match it differently: 3.14 by the metadata name (<c>Ns.Outer`1+Fixture`1</c>), 4.x and 5.x by the name cut
+    /// at its first backtick (<c>Ns.Outer</c>). A name that matches too much only builds a fixture Explore then
+    /// leaves out; one that matches too little would lose its tests.</summary>
     internal static List<string> LoadNames(TestSelection selection, IEnumerable<string> candidates)
     {
         var names = new List<string>();
@@ -264,7 +277,7 @@ internal sealed class NUnitSuite
             names.Add(name);
             if (name.Contains('`'))
             {
-                names.Add(System.Text.RegularExpressions.Regex.Replace(name, "`[0-9]+", ""));
+                names.Add(name[..name.IndexOf('`')]);
             }
         }
 
@@ -380,11 +393,13 @@ internal sealed class NUnitSuite
     /// build (NUnit's own ids number the tests as they load, so one data source that yields a different count
     /// would shift every id after it). NUnit lets two cases share a full name (two identical argument rows);
     /// the second and later get their place among those of that name, in the order NUnit loads them.
-    /// Hex only, like the VSTest host's ids: names carry tabs and spaces the protocol splits on.
+    /// Hex only, like the VSTest host's ids: names carry tabs and spaces the protocol splits on. A repeat's place
+    /// follows a NUL, which no name read from XML can hold, so a row whose own name ends in a line break and a
+    /// number never hashes as another row's repeat.
     /// </summary>
     internal static string UidOf(string fullName, int occurrence)
     {
-        var key = occurrence == 1 ? fullName : fullName + "\n" + occurrence.ToString(CultureInfo.InvariantCulture);
+        var key = occurrence == 1 ? fullName : fullName + "\0" + occurrence.ToString(CultureInfo.InvariantCulture);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)), 0, 16);
     }
 }

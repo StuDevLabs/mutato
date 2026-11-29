@@ -51,15 +51,25 @@ internal static class HostGate
             var (fw, fix) = DescribeRunnerless(testDir);
             Console.Error.WriteLine(
                 $"unsupported: {fw} deploys no test runner mutato can bind — mutato runs tests through "
-              + "Microsoft.Testing.Platform (MTP), xUnit v3's native runner, or a VSTest adapter, and this "
-              + "suite deploys none (no Microsoft.Testing.Platform.dll, no xunit.v3.core.dll, no "
-              + "*.TestAdapter.dll beside the tests).");
+              + "Microsoft.Testing.Platform (MTP), xUnit v3's native runner, NUnit 3.14 or later, or a VSTest "
+              + "adapter, and this suite deploys none (no Microsoft.Testing.Platform.dll, no xunit.v3.core.dll, no "
+              + "nunit.framework.dll it can drive, no *.TestAdapter.dll beside the tests).");
             Console.Error.WriteLine($"  Fix: {fix}");
             return default;
         }
 
         var effHost = TestHostRegistry.Resolve(testDir, host);
         var info = TestHostRegistry.Info(effHost);
+
+        // An adapterless NUnit suite passes the runner check above on the NUnit host alone, and the xUnit checks
+        // below only read a marker that is there: an explicit --host xunit with none would reach the worker's
+        // xUnit factory and fail there instead.
+        if (effHost == "xunit" && !hasXunitV3)
+        {
+            Console.Error.WriteLine("--host xunit: no xunit.v3.core.dll found beside the tests");
+            Console.Error.WriteLine("  Fix: drop --host to let auto-selection pick the host that runs this suite.");
+            return default;
+        }
 
         // xunit.v3 major skew (#363): an in-process xUnit host over a major it wasn't built for
         // loads a second xunit.v3.core beside its own and discovers NOTHING from that copy — not an
@@ -134,8 +144,10 @@ internal static class HostGate
                     : nunit < NUnitHost.Floor
                         ? $"--host nunit: the in-process NUnit host drives NUnit {NUnitHost.Floor.ToString(2)} and later, and this suite deploys {nunit.ToString(3)}"
                         : "--host nunit: a VSTest adapter for another framework is beside the tests, and the NUnit host runs only NUnit's tests");
-                Console.Error.WriteLine(
-                    "  Fix: drop --host (auto-selection runs this suite on the VSTest host), or --host vstest explicitly.");
+                // Only the VSTest host is worth naming, and only when an adapter is there for it to run.
+                Console.Error.WriteLine(hasVsTestAdapter
+                    ? "  Fix: drop --host (auto-selection runs this suite on the VSTest host), or --host vstest explicitly."
+                    : "  Fix: drop --host to let auto-selection pick the host that runs this suite.");
                 return default;
             }
             SetupLog.Host(

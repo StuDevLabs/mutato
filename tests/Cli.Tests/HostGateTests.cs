@@ -135,6 +135,16 @@ public class HostGateTests : IDisposable
     }
 
     [Test]
+    public async Task Explicit_xunit_without_its_marker_is_refused_on_an_adapterless_nunit_suite()
+    {
+        // The NUnit host alone gets this suite past the runner check: an explicit xUnit host with no xunit.v3.core
+        // beside the tests still has nothing to bind, and is refused here rather than in the worker.
+        var dir = TempDirWith();
+        WriteAssembly(dir, "nunit.framework", new Version(4, 6, 0, 0));
+        await Assert.That(HostGate.Evaluate(dir, "xunit")).IsNull();
+    }
+
+    [Test]
     public async Task Explicit_nunit_below_the_floor_is_refused()
     {
         var dir = TempDirWith("NUnit3.TestAdapter.dll");
