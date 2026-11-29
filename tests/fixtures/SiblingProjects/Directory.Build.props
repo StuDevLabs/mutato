@@ -1,0 +1,10 @@
+<Project>
+
+  <!-- Humanizer's shape (#680): artifacts output gives each project its own artifacts/obj/<project>/, so the
+       siblings in SiblingProjects/ restore apart in a normal build. mutato's isolation overrides
+       BaseIntermediateOutputPath with one relative path, which put both restores in one obj/mutato/. -->
+  <PropertyGroup>
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+  </PropertyGroup>
+
+</Project>
