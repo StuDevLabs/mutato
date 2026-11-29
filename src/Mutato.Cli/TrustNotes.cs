@@ -63,7 +63,7 @@ internal static class TrustNotes
             notes.Add($"The test suite is not idempotent in-process: run a second time unmutated, its failures were all in "
                 + $"{leak.Named()}, so state those tests share accumulates between runs. The {leak.Mutants:N0} of {leak.Covered:N0} covered mutants "
                 + "those tests cover are the most at risk: a warm lane can fail the tests on its own, so their verdicts may "
-                + "not reproduce. Every other test passed that one second run, so the rest are less exposed, though a leak that "
+                + "not reproduce. No other test failed that one second run, so the rest are less exposed, though a leak that "
                 + "shows only in another order would not have been seen. "
                 + $"--exclude-test-class {leak.Exclude} leaves them out.");
         }

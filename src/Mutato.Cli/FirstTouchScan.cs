@@ -214,7 +214,7 @@ internal sealed class FirstTouchScan
             ui.Note($"  ! --recheck: the suite is not idempotent in-process — a second unmutated run scored {r.Passed} passed, "
                 + $"{r.Failed} failed, all in {leak.Named()}");
             ui.Note($"    The {leak.Mutants:N0} of {leak.Covered:N0} covered mutants those tests cover are the most at risk: a warm lane "
-                + "can fail the tests on its own, so their verdicts may not reproduce. The rest passed the second run.");
+                + "can fail the tests on its own, so their verdicts may not reproduce. No other test failed the second run.");
             ui.Note($"    Fix the state those tests share, or leave them out: --exclude-test-class {leak.Exclude}");
         }
         else
