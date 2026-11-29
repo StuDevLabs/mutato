@@ -316,6 +316,65 @@ public class ScoreSummaryTests
             .Any(f => f.TryGetProperty("target", out _))).IsFalse();
     }
 
+    [Test]
+    public async Task First_touch_survivors_left_warm_leave_the_score_and_get_their_own_line()
+    {
+        // #682, Humanizer: 501 of its 2,124 survivors were first touch, left warm past the reroute budget, and 5 of 6
+        // checked by hand were really killed. They leave the survivor count and the score, and are named apart; a
+        // first-touch kill (#1) is still a kill.
+        var ledger = new VerdictLedger();
+        var catalog = Enumerable.Range(1, 12).Select(id => ExitCodeTests.M(id)).ToList();
+        foreach (var m in catalog)
+        {
+            ledger.Record(m.Id, m.Id <= 8 ? MutantStatus.Killed : MutantStatus.Survived);
+        }
+        var o = ledger.Snapshot(catalog, new HashSet<int> { 1, 11, 12 });
+
+        await Assert.That((o.Killed, o.Survived, o.Unverified)).IsEqualTo((8, 2, 2));
+        await Assert.That(o.Score).IsEqualTo(80);
+        // The gate reads the same score: 8 of 12 would be below a break of 70.
+        await Assert.That(ExitCodes.ForReport(o, aborted: false, thresholdBreak: 70)).IsEqualTo(ExitCodes.Completed);
+
+        var lines = Lines(Summary(o, null) with { Unverified = o.Unverified, HtmlPath = "report.html" });
+        await Assert.That(Row(lines, "untrusted")).IsEqualTo(
+            "  untrusted 2 survivors not verified: first touch, over the reroute budget — left out of the score and the "
+            + "survivors; scope the run (--filter/--files) to decide them in a fresh process");
+        await Assert.That(lines).Contains(l => l.StartsWith("            ◌ unverified    2  ", StringComparison.Ordinal)
+            && l.EndsWith("first touch, not in the score", StringComparison.Ordinal));
+        await Assert.That(lines).Contains(
+            l => l.StartsWith("            ✗ survived      2  ", StringComparison.Ordinal));
+        await Assert.That(Row(lines, "report")).EndsWith(" · 2 survivors inside · 2 unverified");
+
+        // They are reached by the tests, so they count in the untested share's population: 1 no-cover of 100 is no
+        // untested share, not 1 of 2 (CodeRabbit).
+        var reached = Lines(Summary(Outcome(1, 0, noCoverage: 1), null) with { Unverified = 98 });
+        await Assert.That(Row(reached, "untested")).IsNull();
+
+        // Only unverified survivors left: no verified score, and no pass of a positive break either, as when they
+        // counted (0%). The line says why; a zero break still passes (coordinator, CodeRabbit).
+        var onlyUnverified = ledger.Snapshot(catalog.Skip(8).ToList(), new HashSet<int> { 9, 10, 11, 12 });
+        await Assert.That((onlyUnverified.Killed, onlyUnverified.Survived, onlyUnverified.Unverified)).IsEqualTo(
+            (0, 0, 4));
+        await Assert.That(ExitCodes.ForReport(onlyUnverified, aborted: false, thresholdBreak: 60))
+            .IsEqualTo(ExitCodes.BelowBreak);
+        await Assert.That(ExitCodes.ForReport(onlyUnverified, aborted: false, thresholdBreak: 0))
+            .IsEqualTo(ExitCodes.Completed);
+        await Assert.That(ExitCodes.ForReport(onlyUnverified, aborted: false, thresholdBreak: 60, ScoreBasis.All))
+            .IsEqualTo(ExitCodes.BelowBreak);
+        var gated = Summary(onlyUnverified, 60) with { Unverified = onlyUnverified.Unverified };
+        await Assert.That(SummaryRenderer.ScoreStyle(gated))
+            .IsEqualTo(("red", "below break (60%) · no verified score: all 4 survivors are unverified · exit 2"));
+        await Assert.That(SummaryRenderer.ScoreStyle(gated with { ThresholdBreak = null }))
+            .IsEqualTo(("dim", "no verified score: all 4 survivors are unverified"));
+        await Assert.That(Lines(gated)[0])
+            .IsEqualTo("  score     below break (60%) · no verified score: all 4 survivors are unverified · exit 2");
+
+        // Without any, nothing changes.
+        var none = Lines(Summary(Outcome(8, 2), null));
+        await Assert.That(Row(none, "untrusted")).IsNull();
+        await Assert.That(none).DoesNotContain(l => l.Contains("unverified", StringComparison.Ordinal));
+    }
+
     private static JsonDocument Payload(string html)
     {
         const string marker = "window.REPORT=";

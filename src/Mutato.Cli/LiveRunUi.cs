@@ -738,11 +738,12 @@ public sealed class LiveRunUi : RunUi
         // Side by side when the charts keep a bar of 8 beside the score; otherwise the charts go under it.
         var stacked = width - 4 - scoreWidth - 3 - 36 < 8;
         int barWidth = stacked ? Math.Clamp(width - 4 - 36, 6, 30) : Math.Clamp(width - 4 - scoreWidth - 3 - 36, 8, 30);
-        double omax = Math.Max(s.Killed, Math.Max(s.Survived, s.NoCoverage));
+        double omax = Math.Max(Math.Max(s.Killed, s.Unverified), Math.Max(s.Survived, s.NoCoverage));
         double pmax = Math.Max(Math.Max(s.BuildS, s.CoverageS), Math.Max(Math.Max(s.WarmS, s.AuditS), s.ColdS));
 
+        // A name past 9 columns takes them from the count's, so the bars still line up.
         string Outcome(string name, string c, int n, string note) =>
-            $"[{c}]{Pad(name, 9)}[/]{n,6:N0}  {Bar(n, omax, barWidth, c)} {Dim(note)}";
+            $"[{c}]{Pad(name, 9)}[/]{n.ToString("N0", CultureInfo.CurrentCulture).PadLeft(15 - Math.Max(9, name.Length))}  {Bar(n, omax, barWidth, c)} {Dim(note)}";
 
         string Phase(string name, string c, double secs, string note) =>
             $"{Dim(Pad(name, 9))}{Seconds(secs),6}  {Bar(secs, pmax, barWidth, c)} {Dim(note)}";
@@ -758,6 +759,11 @@ public sealed class LiveRunUi : RunUi
             Mk(Phase("build", Build, s.BuildS, Share(s.BuildS))),
             Mk(Phase("coverage", Cover, s.CoverageS, Share(s.CoverageS))),
             Mk(Phase("warm", Warm, s.WarmS, Share(s.WarmS))));
+        if (s.Unverified > 0)
+        {
+            // Under survived, where the reader looks for it (#682).
+            charts.Children.Insert(2, Mk(Outcome("unverified", Gold, s.Unverified, "first touch, not in the score")));
+        }
         if (s.ColdS > 0)
         {
             charts.Children.Add(Mk(Phase("cold", Cold, s.ColdS, "overlapped")));

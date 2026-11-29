@@ -29,17 +29,30 @@ internal static class ExitCodes
     /// summary says "no covered mutants" rather than "below break" — and failing CI on it would
     /// fail every run whose scope held nothing a test reaches (a --since diff touching only
     /// uncovered lines, a --filter on dead code). On the all-mutants basis those uncovered
-    /// mutants are the measurement, as in Stryker, so only an empty scope passes.</summary>
+    /// mutants are the measurement, as in Stryker, so only an empty scope passes.
+    /// <para>Unless <paramref name="unverified"/> survivors are all that is left (#682): they are out of the score,
+    /// but they are covered mutants the tests didn't kill, and a run made only of those measured nothing it stands
+    /// behind. It fails a positive break, as it did when they counted (a 0% score), and says why
+    /// (<see cref="UnverifiedOnly"/>).</para></summary>
     public static bool IsBelowBreak(
-        int killed, int survived, int noCoverage, int? thresholdBreak, ScoreBasis basis = ScoreBasis.Covered) =>
-        thresholdBreak is { } b && ScoreBases.Of(basis, killed, survived, noCoverage) is (var score, true)
-        && score < b;
+        int killed, int survived, int noCoverage, int? thresholdBreak, ScoreBasis basis = ScoreBasis.Covered,
+        int unverified = 0) =>
+        thresholdBreak is { } b && (ScoreBases.Of(basis, killed, survived, noCoverage) is (var score, true)
+            ? score < b
+            : unverified > 0 && b > 0);
+
+    /// <summary>The score is unmeasured only because every survivor it would have counted is unverified: what fails
+    /// a positive break in <see cref="IsBelowBreak"/> with no score to show.</summary>
+    public static bool UnverifiedOnly(
+        int killed, int survived, int noCoverage, int unverified, ScoreBasis basis = ScoreBasis.Covered) =>
+        unverified > 0 && !ScoreBases.Of(basis, killed, survived, noCoverage).Measured;
 
     /// <summary>The exit code for a run that reached the report. An abort wins over the gate:
     /// a partial score says nothing about whether the full run would have cleared it.</summary>
     public static int ForReport(
         RunOutcome outcome, bool aborted, int? thresholdBreak, ScoreBasis basis = ScoreBasis.Covered) =>
         aborted ? Aborted
-            : IsBelowBreak(outcome.Killed, outcome.Survived, outcome.NoCoverage, thresholdBreak, basis) ? BelowBreak
+            : IsBelowBreak(outcome.Killed, outcome.Survived, outcome.NoCoverage, thresholdBreak, basis,
+                outcome.Unverified) ? BelowBreak
                 : Completed;
 }

@@ -245,6 +245,69 @@ public class SurvivorsQueryTests
         await Assert.That(untrusted.Single(m => m.Status == "pending").TrustNote!).Contains("never scored");
     }
 
+    [Test]
+    public async Task First_touch_survivors_left_warm_are_untrusted_and_not_in_the_survived_total()
+    {
+        // #682: the survivors page already listed them as untrusted; its totals and score now agree with it.
+        var file = Source(Calc);
+        var catalog = Catalog(file);
+        var ledger = new VerdictLedger();
+        ledger.Record(1, MutantStatus.Survived);
+        ledger.Record(2, MutantStatus.Survived);
+        ledger.Record(3, MutantStatus.Killed);
+        var results = RunResults.From(ledger.Snapshot(catalog, new HashSet<int> { 2 }), catalog, dir,
+            new Dictionary<int, string[]>(), new Dictionary<string, double>(), ReportTests.None, [], null, "Calc.dll", 0,
+            ScoreBasis.Covered, aborted: false);
+
+        await Assert.That(results.Totals.Survived).IsEqualTo(1);
+        await Assert.That(results.Totals.Unverified).IsEqualTo(1);
+        await Assert.That(results.Totals.Score).IsEqualTo(50);
+        await Assert.That(results.Mutants.Count(m => RunQueries.GroupOf(m) == RunQueries.Groups.Untrusted)).IsEqualTo(
+            1);
+        FinishedRun(results);
+        var (page, error) = RunQueries.Survivors(dir, null);
+        await Assert.That(error).IsNull();
+        await Assert.That(RunQueries.Describe(page!).First())
+            .Contains("1 survived").And.Contains("1 survivor not verified: first touch, over the reroute budget");
+    }
+
+    [Test]
+    public async Task A_run_left_with_only_unverified_survivors_shows_no_score()
+    {
+        // #682 (CodeRabbit): a 0% there would read as measured.
+        var file = Source(Calc);
+        var catalog = Catalog(file);
+        var ledger = new VerdictLedger();
+        foreach (var m in catalog)
+        {
+            ledger.Record(m.Id, MutantStatus.Survived);
+        }
+        var results = RunResults.From(ledger.Snapshot(catalog, new HashSet<int> { 1, 2, 3 }), catalog, dir,
+            new Dictionary<int, string[]>(), new Dictionary<string, double>(), ReportTests.None, [], null, "Calc.dll", 0,
+            ScoreBasis.Covered, aborted: false);
+        FinishedRun(results);
+        var (page, _) = RunQueries.Survivors(dir, null);
+
+        await Assert.That(RunQueries.Describe(page!).First())
+            .Contains("no verified score: all 3 survivors are unverified (covered)").And.DoesNotContain("score 0%");
+        var counts = new RunCounts { Killed = 0, Survived = 0, NoCoverage = 2, Unverified = 3, Score = 0 };
+        await Assert.That(
+                DetachedRun.Outcome(
+                    new RunStatus
+                    {
+                        Id = "x",
+                        Phase = RunPhase.Done,
+                        Directory = dir,
+                        Scope = "all types",
+                        Args = [],
+                        StartedAt = DateTimeOffset.Now,
+                        Counts = counts
+                    },
+                    ExitCodes.BelowBreak,
+                    false))
+            .StartsWith("completed, below the break threshold: no verified score: all 3 survivors are unverified (");
+    }
+
     string FinishedRun(RunResults results, string id = "20261101-000000-0000")
     {
         var runDir = RunStore.Create(dir, id);
