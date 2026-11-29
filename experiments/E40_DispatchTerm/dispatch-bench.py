@@ -151,7 +151,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cli", default="src/Mutato.Cli/bin/Debug/net10.0/Mutato.Cli.dll")
     ap.add_argument("--tests", help="already-instrumented test assembly")
-    ap.add_argument("--project"), ap.add_argument("--test-project"), ap.add_argument("--tf")
+    ap.add_argument("--project"), ap.add_argument("--tests-project"), ap.add_argument("--tf")
     ap.add_argument("--mutate-arg", action="append", default=[])
     ap.add_argument("--host")
     ap.add_argument("--test-class")

@@ -25,17 +25,17 @@ measure() {
 
 # LunrCore: a Debug.Write in the index deserialiser (the Debug.Write* row).
 measure lunr ~/repos/lunr-core \
-  --project LunrCore/LunrCore.csproj --test-project LunrCoreTests/LunrCoreTests.csproj
+  --project LunrCore/LunrCore.csproj --tests-project LunrCoreTests/LunrCoreTests.csproj
 # Shouldly: Debug.Assert only, the F2 keep-list side — removals must survive the change.
 measure shouldly ~/repos/shouldly \
-  --project src/Shouldly/Shouldly.csproj --test-project src/Shouldly.Tests/Shouldly.Tests.csproj
+  --project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj
 # FusionCache: ILogger-heavy (the logging row), in the #355 scope; its full suite does not
 # hold still (docs/REALWORLD-FUSIONCACHE.md).
 measure fusioncache ~/repos/fusioncache \
   --project src/ZiggyCreatures.FusionCache/ZiggyCreatures.FusionCache.csproj \
-  --test-project tests/ZiggyCreatures.FusionCache.Tests/ZiggyCreatures.FusionCache.Tests.csproj \
+  --tests-project tests/ZiggyCreatures.FusionCache.Tests/ZiggyCreatures.FusionCache.Tests.csproj \
   --test-class FusionCacheTests.DependencyInjectionTests --host mtp
 # OpenTelemetry.Api: Dispose patterns (the GC.SuppressFinalize row) and EventSource logging.
 measure otel-api ~/repos/opentelemetry-dotnet \
   --project src/OpenTelemetry.Api/OpenTelemetry.Api.csproj \
-  --test-project test/OpenTelemetry.Api.Tests/OpenTelemetry.Api.Tests.csproj
+  --tests-project test/OpenTelemetry.Api.Tests/OpenTelemetry.Api.Tests.csproj

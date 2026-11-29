@@ -85,7 +85,9 @@ job wait e417  # under run_in_background / Monitor, not a foreground loop
 
 - `--at <rev>`: the commit under measurement. Its Debug CLI is built once into
   `~/.cache/corpus-ab/cli-<sha>` through a detached `git worktree`, and later batches at that
-  commit reuse it. A rebuild of your checkout cannot change a run in flight.
+  commit reuse it. A rebuild of your checkout cannot change a run in flight. The run
+  passes the CLI `--test-project`, so `<rev>` must be at or after the rename from
+  `--tests-project` (PR #707).
 - Targets: comma-separated row names, or `all-ok` for every `ok` row. A `flaky` row runs
   when you name it, and a failed run is retried once. A revert-check failure is never
   retried. A `broken` or `unverified` row is refused unless you pass `--force`.

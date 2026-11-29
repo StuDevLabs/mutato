@@ -10,10 +10,10 @@ OUT=$HOME/.cache/corpus-ab/e553/time
 mkdir -p "$OUT"
 export TMPDIR=$HOME/.cache/corpus-ab/e553/tmp MSBUILDDISABLENODEREUSE=1
 declare -A ARGS=(
-  [lunr]="--project LunrCore/LunrCore.csproj --test-project LunrCoreTests/LunrCoreTests.csproj"
-  [shouldly]="--project src/Shouldly/Shouldly.csproj --test-project src/Shouldly.Tests/Shouldly.Tests.csproj"
-  [cake]="--project src/Cake.Core/Cake.Core.csproj --test-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0"
-  [h2m]="--project src/Html2Markdown/Html2Markdown.csproj --test-project test/Html2Markdown.Test/Html2Markdown.Test.csproj --tf net8.0"
+  [lunr]="--project LunrCore/LunrCore.csproj --tests-project LunrCoreTests/LunrCoreTests.csproj"
+  [shouldly]="--project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj"
+  [cake]="--project src/Cake.Core/Cake.Core.csproj --tests-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0"
+  [h2m]="--project src/Html2Markdown/Html2Markdown.csproj --tests-project test/Html2Markdown.Test/Html2Markdown.Test.csproj --tf net8.0"
 )
 for t in lunr shouldly cake h2m; do
   for round in 1 2; do

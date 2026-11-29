@@ -36,13 +36,13 @@ for t in "${TARGETS[@]}"; do
     # The suite reads its fixture files through TestPath (the repo's CI sets it).
     h2m) TestPath="$C/h2m/test/Html2Markdown.Test/Files/" measure h2m "$C/h2m" \
       --project src/Html2Markdown/Html2Markdown.csproj \
-      --test-project test/Html2Markdown.Test/Html2Markdown.Test.csproj ;;
+      --tests-project test/Html2Markdown.Test/Html2Markdown.Test.csproj ;;
     lunr) measure lunr "$C/lunr" \
-      --project LunrCore/LunrCore.csproj --test-project LunrCoreTests/LunrCoreTests.csproj ;;
+      --project LunrCore/LunrCore.csproj --tests-project LunrCoreTests/LunrCoreTests.csproj ;;
     shouldly) measure shouldly "$C/shouldly" \
-      --project src/Shouldly/Shouldly.csproj --test-project src/Shouldly.Tests/Shouldly.Tests.csproj ;;
+      --project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj ;;
     cake) measure cake "$C/cake" \
-      --project src/Cake.Core/Cake.Core.csproj --test-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0 ;;
+      --project src/Cake.Core/Cake.Core.csproj --tests-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0 ;;
     *) echo "unknown target: $t" >&2; exit 2 ;;
   esac
 done

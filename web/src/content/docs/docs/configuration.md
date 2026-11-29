@@ -37,8 +37,10 @@ failing the run.
 
 A key that takes a list (`project`, `test-project`, `files`, `test-class`,
 `exclude-test-class`, `operators`, `ignore-methods`) always takes a JSON array,
-even of one entry; on the command line the same flags take a comma-separated
-list or repeat.
+even of one entry. On the command line, `--project` and `--test-project`
+repeat, `--files` takes a comma-separated list, and `--test-class` and
+`--exclude-test-class` take either; `ignore-methods` has no flag, and the
+operators each have their own (below).
 
 The opt-in mutation operators each have a flag (`--guard-removal`,
 `--numeric-literals`, …; `mutato --help` lists them with what each does and

@@ -1,6 +1,6 @@
 using SkiaSharp;
 
-namespace Mutato.Cli;
+namespace MascotBake;
 
 /// <summary>
 /// The mascot artwork as Skia draw calls — a faithful port of <c>assets/mutato-mascot.svg</c>
@@ -14,8 +14,14 @@ namespace Mutato.Cli;
 /// pre-render step the PNG needed (SkiaSharp's core package has no SVG support, so the old asset
 /// was rasterised offline by a node script).
 /// </para>
+/// <para>
+/// It runs at bake time only. <see cref="Program"/> renders every animation frame once, as layers,
+/// into the compressed blob the CLI embeds (<c>MascotFrames</c> in Mutato.Cli), so the shipped tool
+/// carries no SkiaSharp and no native library: that was ~12 MB per RID package, plus a 100 MB
+/// native pdb on Windows, for a splash screen.
+/// </para>
 /// </summary>
-internal static class MascotArt
+public static class MascotArt
 {
     /// <summary>The SVG viewBox is "0 -52 240 284": x spans 0..240, y spans -52..232 (the bonus
     /// eye on its stalk pokes above y=0).</summary>
@@ -96,7 +102,49 @@ internal static class MascotArt
     /// so when the terminal will tell us its background (OSC 11), we do the compositing ourselves
     /// in verified sRGB math and hand it nothing translucent to ruin. Null keeps the transparent
     /// render for terminals that do not answer.</param>
-    public static SKBitmap Render(int pixelWidth, int pixelHeight, Pose pose, SKColor? background = null)
+    public static SKBitmap Render(int pixelWidth, int pixelHeight, Pose pose, SKColor? background = null) =>
+        Render(pixelWidth, pixelHeight, pose, background, Layers.Shadow | Layers.Figure, shadowAlpha: null);
+
+    /// <summary>Which elements <see cref="Render(int, int, Pose, SKColor?, Layers, byte?)"/> draws.
+    /// The bake splits the shadow from the figure because the shadow's strength is the one thing
+    /// that depends on the terminal's background, and that is only known at runtime.</summary>
+    [Flags]
+    public enum Layers
+    {
+        Shadow = 1,
+        Figure = 2,
+    }
+
+    /// <summary>The ground shadow's colour; its alpha is <see cref="ShadowAlpha"/>.</summary>
+    public static readonly SKColor ShadowColour = new(35, 32, 28);
+
+    /// <summary>
+    /// The site's 12% shadow darkening is authored for a light page and blends to within a
+    /// rounding error of an already-dark terminal background: a vanished shadow, not a subtle one.
+    /// When the background is known (the pre-composited path), the shadow deepens as the ground's
+    /// luminance falls; on a light ground this converges to the site's own value. The CLI repeats
+    /// this formula at runtime (MascotFrames.ShadowAlpha), since the bake cannot know the ground.
+    /// </summary>
+    public static byte ShadowAlpha(SKColor? background)
+    {
+        if (background is not { } ground)
+        {
+            return 31;
+        }
+
+        var luminance = (0.2126f * ground.Red + 0.7152f * ground.Green + 0.0722f * ground.Blue) / 255f;
+        return (byte)(31 + (1f - luminance) * 65f);
+    }
+
+    /// <summary>Renders the chosen layers. <paramref name="shadowAlpha"/> overrides the shadow's
+    /// alpha: the bake draws it at 255 so the layer's alpha channel is pure coverage.</summary>
+    public static SKBitmap Render(
+        int pixelWidth,
+        int pixelHeight,
+        Pose pose,
+        SKColor? background,
+        Layers layers,
+        byte? shadowAlpha)
     {
         using var premul = new SKBitmap(
             new SKImageInfo(pixelWidth, pixelHeight, SKColorType.RgbaF16, SKAlphaType.Premul));
@@ -107,7 +155,7 @@ internal static class MascotArt
             canvas.Translate((pixelWidth - CanvasWidth * scale) / 2f, pixelHeight - CanvasHeight * scale);
             canvas.Scale(scale);
             canvas.Translate(WobblePad, -ViewTop);
-            Draw(canvas, pose, background);
+            Draw(canvas, pose, layers, shadowAlpha ?? ShadowAlpha(background));
             canvas.Flush();
         }
 
@@ -124,7 +172,7 @@ internal static class MascotArt
 
     /// <summary>Draws in viewBox coordinates, elements in the SVG's document order (paint order is
     /// meaning: the body overlaps the sprout stems, the eyes ride on the body).</summary>
-    private static void Draw(SKCanvas canvas, Pose pose, SKColor? background)
+    private static void Draw(SKCanvas canvas, Pose pose, Layers layers, byte shadowAlpha)
     {
         using var fill = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
         using var stroke = new SKPaint
@@ -136,25 +184,21 @@ internal static class MascotArt
 
         // ground shadow — outside the wobble on purpose: a cast shadow lies flat on the ground and
         // slides sideways under the sway; rotating it with the body reads as the floor rocking.
-        // The slide tracks the body's centre of mass, ~118 units above the wobble pivot.
-        //
-        // Its strength scales with the ground: the site's 12% darkening is authored for a light
-        // page and blends to within a rounding error of an already-dark terminal background — a
-        // vanished shadow, not a subtle one. When we know the background (the pre-composited
-        // path), deepen it as the ground's luminance falls; on a light ground this converges to
-        // the site's own value.
-        var shadowAlpha = (byte)31;
-        if (background is { } ground)
+        // The slide tracks the body's centre of mass, ~118 units above the wobble pivot. Its
+        // strength scales with the ground, see ShadowAlpha.
+        if (layers.HasFlag(Layers.Shadow))
         {
-            var luminance = (0.2126f * ground.Red + 0.7152f * ground.Green + 0.0722f * ground.Blue) / 255f;
-            shadowAlpha = (byte)(31 + (1f - luminance) * 65f);
+            fill.Color = ShadowColour.WithAlpha(shadowAlpha);
+            canvas.Save();
+            canvas.Translate(118f * MathF.Sin(pose.WobbleDegrees * MathF.PI / 180f), 0f);
+            canvas.DrawOval(120, 210, 78, 15, fill);
+            canvas.Restore();
         }
 
-        fill.Color = new SKColor(35, 32, 28, shadowAlpha);
-        canvas.Save();
-        canvas.Translate(118f * MathF.Sin(pose.WobbleDegrees * MathF.PI / 180f), 0f);
-        canvas.DrawOval(120, 210, 78, 15, fill);
-        canvas.Restore();
+        if (!layers.HasFlag(Layers.Figure))
+        {
+            return;
+        }
 
         // Everything else wobbles together about bottom-centre, like the site's figure group.
         canvas.Save();

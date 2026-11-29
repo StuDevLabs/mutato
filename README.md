@@ -34,7 +34,7 @@ actually *notice* if that line were wrong.
 
 ## Quick start
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download) (`10.0.302` or newer).
+Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download) (`10.0.404` or newer to build from source, per `global.json`).
 
 **1. Build and install from source:**
 
@@ -171,7 +171,8 @@ automatically picks the cheapest host that can run your suite:
 | TUnit | in-process TUnit engine | Auto-selected; skips the MTP pipeline (~85 ms/run saved) while keeping TUnit's hooks, injection, and skips. |
 | xUnit v3 on `xunit.v3.core.mtp-v2` (or another v3 major) | Microsoft Testing Platform | ALC-isolated and framework-agnostic. |
 | NUnit 3.14 and later | in-process NUnit framework | Auto-selected; the suite's own NUnit without the VSTest adapter (~50 ms/run saved), so the adapter is optional. A suite that also deploys another framework's VSTest adapter falls back to the VSTest host when no higher-priority host applies. |
-| xUnit v2, older NUnit, MSTest | in-process VSTest adapter | Fallback; no `vstest.console` or `testhost`. |
+| MSTest (classic or `MSTest.Sdk`) | in-process VSTest adapter | Auto-selected (`host: vstest`). MSTest's adapter is its own runner, so a run costs about 1 ms on top of the tests, and a kill stops at its first failure. |
+| xUnit v2, older NUnit | in-process VSTest adapter | Fallback; no `vstest.console` or `testhost`. |
 
 ### Troubleshooting test discovery
 

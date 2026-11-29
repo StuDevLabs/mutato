@@ -8,7 +8,7 @@ truncated, and the mutant is never changed between reps, so any growth in the se
 belongs to the host, not to the code under test.
 
     # instrument + bench in one go (a project pair from the corpus or tests/fixtures)
-    drift-bench.py --project src/Lib/Lib.csproj --test-project tests/Lib.Tests/Lib.Tests.csproj \
+    drift-bench.py --project src/Lib/Lib.csproj --tests-project tests/Lib.Tests/Lib.Tests.csproj \
                    --host vstest --reps 40 --csv out.csv
 
     # bench an already-instrumented test assembly (skip the mutato build)
@@ -145,7 +145,7 @@ def instrument(cli, project, tests_project, tf, extra):
     """`mutato --baseline-only` = instrument + baseline, then stop. Leaves the
     instrumented test assembly in the project's private bin/mutato-<config> tree (build-output
     isolation, #160), which is what the worker is then pointed at."""
-    argv = ["dotnet", "exec", cli, "--project", project, "--test-project", tests_project,
+    argv = ["dotnet", "exec", cli, "--project", project, "--tests-project", tests_project,
             "--baseline-only", "--plain", "--no-html"] + list(extra)
     if tf:
         argv += ["--tf", tf]
@@ -368,8 +368,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     src = ap.add_argument_group("what to bench")
     src.add_argument("--tests", help="an already-instrumented test assembly (skips the mutato build)")
-    src.add_argument("--project", help="target project to instrument (with --test-project)")
-    src.add_argument("--test-project", help="its test project")
+    src.add_argument("--project", help="target project to instrument (with --tests-project)")
+    src.add_argument("--tests-project", help="its test project")
     src.add_argument("--tf", help="target framework for the instrumentation build")
     src.add_argument("--mutate-arg", action="append", default=[],
                      help="extra flag passed through to the mutato --baseline-only build (repeatable)")
@@ -401,7 +401,7 @@ def main():
     args = ap.parse_args()
 
     if not args.tests and not (args.project and args.tests_project):
-        ap.error("give --tests <instrumented dll>, or --project + --test-project to instrument first")
+        ap.error("give --tests <instrumented dll>, or --project + --tests-project to instrument first")
     if not Path(args.cli).exists():
         ap.error(f"{args.cli} not found — build src/Mutato.Cli first, or pass --cli")
     if not shutil.which("dotnet"):
