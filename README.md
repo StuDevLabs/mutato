@@ -34,7 +34,7 @@ actually *notice* if that line were wrong.
 
 ## Quick start
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download) (`10.0.302` or newer).
+Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download) (`10.0.404` or newer to build from source, per `global.json`).
 
 **1. Build and install from source:**
 

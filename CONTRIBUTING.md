@@ -7,7 +7,7 @@ what those runs expose.
 ## Getting set up
 
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) pinned in `global.json`
-(`10.0.302`, `rollForward: latestFeature`). Everything else restores from NuGet.
+(`10.0.404`, `rollForward: latestFeature`). Everything else restores from NuGet.
 
 ```bash
 git clone https://github.com/StuDevLabs/mutato
