@@ -40,9 +40,12 @@ void Time(string label, List<TestCase> sel, int reps, int cancelAfter = 0)
         try { exec.RunTests(sel, ctx, handle); } catch (Exception e) { Console.WriteLine($"  RunTests threw {e.GetType().Name}"); }
         var ms = s.Elapsed.TotalMilliseconds;
         times.Add(ms); over.Add(ms - handle.TestMs);
+        handle.Cancelling?.Wait(); // this run's cancel must not land on the next one
     }
     times.Sort(); over.Sort();
     Console.WriteLine($"{label,-22} n={sel.Count,5} med={times[times.Count / 2],8:F1} ms min={times[0],8:F1}  overhead(med)={over[over.Count / 2],7:F1} ms  results={handle.Results} failed={handle.Failed} testms={handle.TestMs:F1}");
+    // What ran after the cancel (last rep), before the next run's Reset clears it.
+    foreach (var kv in handle.Hist.OrderByDescending(k => k.Value).Take(8)) Console.WriteLine($"  {kv.Value,5} {kv.Key}");
 }
 
 var rnd = new Random(1);
@@ -60,13 +63,12 @@ Time("token ctor, cancel after 3", all, 5, 3);
 Time("token ctor, all after", all, 2);
 useToken = false;
 Time("plain, all after", all, 2);
-foreach (var kv in handle.Hist.OrderByDescending(k => k.Value).Take(8)) Console.WriteLine($"  {kv.Value,5} {kv.Key}");
 
 class Handle : IFrameworkHandle
 {
     int cancelAfter; ITestExecutor exec; CancellationTokenSource cts;
-    public int Results, Failed; public double TestMs; public Dictionary<string,int> Hist = new();
-    public void Reset(int c, ITestExecutor e, CancellationTokenSource t) { cancelAfter = c; exec = e; cts = t; Hist.Clear(); Results = Failed = 0; TestMs = 0; }
+    public int Results, Failed; public double TestMs; public Dictionary<string,int> Hist = new(); public Task? Cancelling;
+    public void Reset(int c, ITestExecutor e, CancellationTokenSource t) { cancelAfter = c; exec = e; cts = t; Hist.Clear(); Results = Failed = 0; TestMs = 0; Cancelling = null; }
     public bool EnableShutdownAfterTestRun { get; set; }
     public void RecordStart(TestCase testCase) { }
     public void RecordEnd(TestCase testCase, TestOutcome outcome) { }
@@ -75,7 +77,11 @@ class Handle : IFrameworkHandle
         Results++; TestMs += r.Duration.TotalMilliseconds;
         if (r.Outcome == TestOutcome.Failed) Failed++;
         if (cancelAfter > 0 && Results > cancelAfter) { var k = r.Outcome + " " + (r.ErrorMessage ?? "").Split('\n')[0]; Hist[k] = Hist.GetValueOrDefault(k) + 1; }
-        if (cancelAfter > 0 && Results == cancelAfter) Task.Run(() => { exec.Cancel(); cts.Cancel(); });
+        if (cancelAfter > 0 && Results == cancelAfter)
+        {
+            var (e, t) = (exec, cts); // bound to this run: Reset replaces the fields
+            Cancelling = Task.Run(() => { e.Cancel(); t.Cancel(); });
+        }
     }
     public void RecordAttachments(IList<AttachmentSet> a) { }
     public int LaunchProcessWithDebuggerAttached(string f, string w, string a, IDictionary<string, string> e) => -1;
