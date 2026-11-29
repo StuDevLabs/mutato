@@ -92,3 +92,139 @@ public class DataTableEntryTests
         await Assert.That(strings.Where(m => !m.Data)).IsEmpty().Because(r.Dump());
     }
 }
+
+/// <summary>
+/// #684: a table whose VALUES are plain references to static members (SmartFormat's PluralRules,
+/// <c>{ "az", Singular }</c> ×149) is data too. The entry holds no logic; the referenced member
+/// keeps its own mutants. Locals and parameters are runtime values, not data, so a table of them
+/// keeps its per-key mutants.
+/// </summary>
+public class MemberReferenceTableTests
+{
+    private const string AddStyle = """
+        using System;
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public static class Rules
+        {
+            private static Func<int, int> Singular => n => 0;
+            private static Func<int, int> English => n => n == 1 ? 0 : 1;
+            private static int French(int n) => n < 2 ? 0 : 1;
+
+            private static readonly Dictionary<string, Func<int, int>> Map = new()
+            {
+                { "az", Singular }, { "bm", Singular }, { "bo", Singular }, { "en", English },
+                { "de", English }, { "nl", English }, { "fr", French }, { "ff", French },
+                { "kab", Rules.French }, { "ja", Rules.Singular },
+            };
+
+            public static int Pick(string lang, int n) => Map.TryGetValue(lang, out var f) ? f(n) : -1;
+        }
+        """;
+
+    [Test]
+    public async Task Add_style_entries_with_member_reference_values_collapse()
+    {
+        var r = Snippets.Rewrite(AddStyle);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(1).Because(r.Dump());
+        await Assert.That(r.Catalog.Where(m => m.Category == "String" && m.MethodName == ".cctor")).IsEmpty()
+            .Because(r.Dump());
+        // The referenced members keep their own logic mutants.
+        await Assert.That(r.Catalog.Any(m => m.MethodName != ".cctor")).IsTrue().Because(r.Dump());
+    }
+
+    private const string Indexer = """
+        using System;
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public static class Rules
+        {
+            private static Func<int, int> Singular => n => 0;
+            private static Func<int, int> English => n => n == 1 ? 0 : 1;
+
+            private static readonly Dictionary<string, Func<int, int>> Map = new Dictionary<string, Func<int, int>>
+            {
+                ["az"] = Singular, ["bm"] = Singular, ["bo"] = Singular, ["en"] = English,
+                ["de"] = English, ["nl"] = English, ["fr"] = Rules.English, ["ff"] = Rules.Singular,
+                ["ja"] = Singular,
+            };
+
+            public static int Pick(string lang, int n) => Map.TryGetValue(lang, out var f) ? f(n) : -1;
+        }
+        """;
+
+    [Test]
+    public async Task Indexer_entries_with_member_reference_values_collapse()
+    {
+        var r = Snippets.Rewrite(Indexer);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(1).Because(r.Dump());
+        await Assert.That(r.Catalog.Where(m => m.Category == "String" && m.MethodName == ".cctor")).IsEmpty()
+            .Because(r.Dump());
+    }
+
+    // A read-only target makes the table a data context anywhere, but values naming locals and
+    // parameters are runtime inputs: the keys stay mutated one by one.
+    private const string Locals = """
+        using System;
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public static class Rules
+        {
+            public static int Pick(string lang, int n, Func<int, int> one, Func<int, int> other)
+            {
+                Func<int, int> none = x => 0;
+                IReadOnlyDictionary<string, Func<int, int>> map = new Dictionary<string, Func<int, int>>
+                {
+                    { "az", none }, { "bm", none }, { "bo", none }, { "en", one }, { "de", one },
+                    { "nl", one }, { "fr", other }, { "ff", other }, { "ja", none },
+                };
+                return map.TryGetValue(lang, out var f) ? f(n) : -1;
+            }
+        }
+        """;
+
+    [Test]
+    public async Task Entries_naming_locals_and_parameters_are_not_data()
+    {
+        var r = Snippets.Rewrite(Locals);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(0).Because(r.Dump());
+        await Assert.That(r.Catalog.Count(m => m.Category == "String")).IsGreaterThanOrEqualTo(9).Because(r.Dump());
+    }
+
+    // A value that calls (`{ "az", Make() }`) runs logic of its own: not a plain reference.
+    private const string NotReferences = """
+        using System;
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public static class Rules
+        {
+            private static Func<int, int> Make() => n => 0;
+
+            private static readonly Dictionary<string, Func<int, int>> Map = new()
+            {
+                { "az", Make() }, { "bm", Make() }, { "bo", Make() }, { "en", Make() }, { "de", Make() },
+                { "nl", Make() }, { "fr", Make() }, { "ff", Make() }, { "ja", Make() },
+            };
+
+            public static int Pick(string lang, int n) => Map.TryGetValue(lang, out var f) ? f(n) : -1;
+        }
+        """;
+
+    [Test]
+    public async Task Invocation_values_are_not_references()
+    {
+        var r = Snippets.Rewrite(NotReferences);
+        await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(0).Because(r.Dump());
+    }
+}

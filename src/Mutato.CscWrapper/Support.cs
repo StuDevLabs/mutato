@@ -576,15 +576,52 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             SyntaxKind.UnaryMinusExpression) || u.IsKind(SyntaxKind.UnaryPlusExpression) => true,
         // `[key] = value` dictionary/indexer initializer (ImplicitElementAccess LHS). Property
         // initializers (`Prop = x`, an IdentifierName LHS) are deliberately NOT matched.
-        AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax } a => IsDataEntry(a.Right),
+        AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax } a => IsDataValue(a.Right),
         // `{ key, value }` Add-style entry (new Dictionary<K, V> { { "a", "b" }, … }, or any
-        // collection type with a multi-argument Add): data when every argument is.
+        // collection type with a multi-argument Add): data when the key is and every value is.
         InitializerExpressionSyntax c when c.IsKind(SyntaxKind.ComplexElementInitializerExpression) =>
-            c.Expressions.All(IsDataEntry),
+            c.Expressions.Count > 0 && IsDataEntry(c.Expressions[0]) && c.Expressions.Skip(1).All(IsDataValue),
         // new(...) / new T(...) { ... } — every constructor argument and initializer value is data.
         BaseObjectCreationExpressionSyntax oc =>
             (oc.ArgumentList is null || oc.ArgumentList.Arguments.All(a => IsDataEntry(a.Expression)))
             && (oc.Initializer is null || oc.Initializer.Expressions.All(IsDataEntry)),
+        _ => false,
+    };
+
+    // The VALUE of a keyed entry (`[key] = value`, or an Add-style entry after its key) is data
+    // when it is data, or a plain reference to a static member or a method (#684: SmartFormat's
+    // PluralRules, `{ "az", Singular }` ×149). Such an entry holds no logic of its own; the member
+    // it names keeps its own mutants. A reference is a bare name or a dotted chain of names, with
+    // no call, index or `?.` in it. Locals, parameters and instance state are runtime values, not
+    // data, so a table naming them keeps its per-key mutants.
+    private bool IsDataValue(ExpressionSyntax e) => IsDataEntry(e) || IsStaticReference(e);
+
+    private bool IsStaticReference(ExpressionSyntax e)
+    {
+        if (!IsNameChain(e))
+        {
+            return false;
+        }
+
+        var info = _model.GetSymbolInfo(e);
+        var symbol = info.Symbol ?? (info.CandidateReason == CandidateReason.MemberGroup
+            ? info.CandidateSymbols.FirstOrDefault()
+            : null);
+        return symbol switch
+        {
+            IMethodSymbol => true, // a method group, converted to a delegate
+            IFieldSymbol f => f.IsStatic || f.IsConst,
+            IPropertySymbol p => p.IsStatic,
+            _ => false,
+        };
+    }
+
+    private static bool IsNameChain(ExpressionSyntax e) => e switch
+    {
+        IdentifierNameSyntax => true,
+        MemberAccessExpressionSyntax ma when ma.IsKind(SyntaxKind.SimpleMemberAccessExpression) =>
+            ma.Name is IdentifierNameSyntax && IsNameChain(ma.Expression),
+        AliasQualifiedNameSyntax => true,
         _ => false,
     };
 
