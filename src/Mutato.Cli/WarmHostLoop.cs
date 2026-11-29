@@ -385,6 +385,8 @@ internal static class WarmHostLoop
         MutantContext.ActiveId = 0;
         host.PrepareRun();
         MutantContext.ActiveId = cmd.MutantId;
+        // Once per command, not per RunOnce: a fail-fast rerun's tests may find answers its first attempt cached, and
+        // those were built with this mutant active, so the first attempt's reach still counts.
         MutantContext.BeginReach(perTest: ReachPerTest);
         CarriedExceptions.BeginRun(cmd.MutantId);
         // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on

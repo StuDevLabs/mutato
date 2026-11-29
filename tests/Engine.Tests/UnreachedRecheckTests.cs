@@ -15,7 +15,7 @@ public class UnreachedRecheckTests
 {
     private static ProcResult Run(string root, string report, bool recheck) => Harness.MutateIn(
         root,
-        recheck ? null : new Dictionary<string, string> { ["MUTATO_UNREACHED_RECHECK"] = "0" },
+        new Dictionary<string, string> { ["MUTATO_UNREACHED_RECHECK"] = recheck ? "1" : "0" },
         [
             "--project", Path.Combine(root, "CachedEffect", "CachedEffect.csproj"),
             "--tests-project", Path.Combine(root, "CachedEffect.Tests", "CachedEffect.Tests.csproj"),
