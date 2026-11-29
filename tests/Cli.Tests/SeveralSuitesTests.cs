@@ -382,8 +382,9 @@ public class SeveralSuitesTests : IDisposable
         // #4 only suite B left warm. Only a survivor no suite verified stays unverified; a kill stays marked.
         IReadOnlySet<int> aWarm = new HashSet<int> { 1, 2, 3 }, aSurvived = new HashSet<int> { 1, 2, 3 };
         IReadOnlySet<int> bWarm = new HashSet<int> { 2, 4 }, bSurvived = new HashSet<int> { 1, 2, 4 };
+        IReadOnlySet<int> none = new HashSet<int>();
 
-        var left = SuiteVerdicts.LeftWarm([(aWarm, aSurvived), (bWarm, bSurvived)]);
+        var left = SuiteVerdicts.LeftWarm([(aWarm, aSurvived, none), (bWarm, bSurvived, none)]);
 
         await Assert.That(left.Order()).IsEquivalentTo([2, 3, 4]);
 
@@ -413,9 +414,17 @@ public class SeveralSuitesTests : IDisposable
         // CodeRabbit: suite A verified #1's survival cold; suite B left #1 warm and killed it there. The run's verdict is
         // B's warm kill, so its first-touch mark (and the report's trust note) stays.
         IReadOnlySet<int> aWarm = new HashSet<int>(), aSurvived = new HashSet<int> { 1 };
-        IReadOnlySet<int> bWarm = new HashSet<int> { 1 }, bSurvived = new HashSet<int>();
+        IReadOnlySet<int> bWarm = new HashSet<int> { 1 }, bSurvived = new HashSet<int>(), bKilled = new HashSet<int>
+        {
+            1
+        };
 
-        await Assert.That(SuiteVerdicts.LeftWarm([(aWarm, aSurvived), (bWarm, bSurvived)]).Order())
-            .IsEquivalentTo([1]);
+        await Assert.That(SuiteVerdicts.LeftWarm([(aWarm, aSurvived, new HashSet<int>()), (bWarm, bSurvived, bKilled)])
+            .Order()).IsEquivalentTo([1]);
+
+        // CodeRabbit: anything else suite B read warm (no coverage, never scored) is no kill, so A's cold verification
+        // stands and #1 is not marked.
+        await Assert.That(SuiteVerdicts.LeftWarm([(aWarm, aSurvived, new HashSet<int>()),
+            (bWarm, bSurvived, new HashSet<int>())])).IsEmpty();
     }
 }
