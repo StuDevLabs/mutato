@@ -45,6 +45,7 @@
 .Killed, .Timeout { --ic: var(--ic-check) }
 .Survived { --ic: var(--ic-warn) }
 .NoCoverage { --ic: var(--ic-circle) }
+.Unverified, .ic.FirstTouch { --ic: var(--ic-warn) }
 .Pending, .Data { --ic: var(--ic-dot) }
 * { box-sizing: border-box }
 html, body { height: 100% }
@@ -90,6 +91,8 @@ tr.gm.open { display: table-row }
 tr.gm.open td:first-child { padding-left: 28px }
 tr.grp .caret { display: inline-block; width: 1em; color: var(--survived) }
 .allscore b { font: 600 12.5px var(--mono); color: var(--fg); font-variant-numeric: tabular-nums }
+.allscore.uv { cursor: help }
+.allscore.uv b { color: var(--suspect) }
 
 .meter {
   height: 7px; border-radius: 4px; background: var(--ink);
@@ -98,6 +101,7 @@ tr.grp .caret { display: inline-block; width: 1em; color: var(--survived) }
 .meter i { display: block; height: 100%; width: 0; transition: width .9s cubic-bezier(.22, .8, .2, 1) }
 .meter .mk { background: var(--killed) }
 .meter .ms { background: var(--survived) }
+.meter .mu { background: var(--suspect); opacity: .6 }
 .meter .mn { background: var(--nocov); opacity: .45 }
 .meter .mp { background: var(--pending); opacity: .35 }
 
@@ -107,7 +111,8 @@ tr.grp .caret { display: inline-block; width: 1em; color: var(--survived) }
 .chip.k b { color: var(--killed) }
 .chip.s b { color: var(--survived) }
 .chip.n b { color: var(--nocov) }
-.chip.f b { color: var(--suspect) }
+.chip.f b, .chip.u b { color: var(--suspect) }
+.chip.u { cursor: help }
 
 .controls { padding: 12px 14px 6px; display: flex; flex-direction: column; gap: 9px }
 .seg { display: flex; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 2px }
@@ -192,6 +197,7 @@ h2 { margin: 0; font: 650 18px var(--mono) }
 .filehead .stat span { display: flex; align-items: center; gap: 5px }
 .filehead .stat .ic { font-size: 11px }
 .filehead .stat .s { color: var(--survived) }
+.filehead .stat .u { color: var(--suspect); cursor: help }
 .filehead .stat .k { color: var(--killed) }
 .navbtns { display: flex; gap: 6px }
 .navbtns button {
@@ -217,6 +223,14 @@ h2 { margin: 0; font: 650 18px var(--mono) }
   color: var(--survived);
 }
 
+/* #682: survivors not verified, shown apart from the ones that count. */
+.hero.u {
+  border-color: color-mix(in srgb, var(--suspect) 35%, var(--line));
+  background: color-mix(in srgb, var(--suspect) 6%, var(--panel));
+  color: var(--suspect); font-weight: 400;
+}
+.hero.u code { font: 12px var(--mono) }
+
 /* summary table */
 table { border-collapse: collapse; width: 100%; margin-top: 16px; font-size: 12.5px }
 th {
@@ -228,6 +242,7 @@ th.r, td.r { text-align: right }
 td { padding: 8px 12px; border-bottom: 1px solid var(--ink) }
 td.r { font: 12px var(--mono); color: var(--dim); font-variant-numeric: tabular-nums }
 td.r.s { color: var(--survived); font-weight: 700 }
+td.r.u { color: var(--suspect) }
 tr.click { cursor: pointer }
 tr.click:hover td { background: var(--panel2) }
 td .fp { font: 12.5px var(--mono); color: var(--accent) }
@@ -281,6 +296,10 @@ td .meter i { transition: none }
   border-bottom-width: 2px; border-color: var(--survived);
   background: color-mix(in srgb, var(--survived) 14%, transparent);
 }
+.mut.Unverified {
+  border-bottom: 2px dashed var(--suspect);
+  background: color-mix(in srgb, var(--suspect) 10%, transparent);
+}
 .mut.NoCoverage {
   border-bottom-width: 2px; border-color: var(--nocov);
   background: color-mix(in srgb, var(--nocov) 11%, transparent);
@@ -302,6 +321,7 @@ td .meter i { transition: none }
   mask: var(--ic) center / contain no-repeat;
 }
 .mi.Survived { color: var(--survived); border-color: color-mix(in srgb, var(--survived) 55%, transparent) }
+.mi.Unverified { color: var(--suspect); border-color: color-mix(in srgb, var(--suspect) 55%, transparent) }
 .mi:hover { background: var(--ink) }
 .mi.on { background: var(--accent); border-color: var(--accent); color: #0a0e15 }
 
@@ -326,6 +346,7 @@ td .meter i { transition: none }
 .mrow button.Killed .ic, .mrow button.Timeout .ic { color: var(--killed) }
 .mrow button.Survived .ic { color: var(--survived) }
 .mrow button.NoCoverage .ic { color: var(--nocov) }
+.mrow button.Unverified .ic { color: var(--suspect) }
 .mrow button.Pending .ic, .mrow button.Data .ic { color: var(--pending) }
 /* No margin-left:auto here — .mrow is width:fit-content, so an auto margin has
    no free space to eat and instead forces the button onto a second row. */
@@ -345,6 +366,7 @@ td .meter i { transition: none }
 .badge.Killed, .badge.Timeout { background: #103524; color: var(--killed) }
 .badge.Survived { background: #421520; color: var(--survived) }
 .badge.NoCoverage { background: #232b38; color: var(--nocov) }
+.badge.Unverified { background: color-mix(in srgb, var(--suspect) 16%, transparent); color: var(--suspect) }
 .badge.Pending { background: #1b2230; color: var(--pending) }
 .badge.Data { background: #171d28; color: var(--data) }
 /* #567: a qualifier beside the status badge, not a status of its own. */

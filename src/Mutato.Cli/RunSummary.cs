@@ -25,6 +25,8 @@ public sealed record RunSummary(
     int FluentGrouped = 0,
     // The coverage pass's seconds when that made the default recheck skip itself, else 0 (#614).
     double RecheckSkippedS = 0,
+    // Survivors not verified: first touch, left warm over the reroute budget; not in Survived or the score (#682).
+    int Unverified = 0,
     // A non-idempotent suite's failures, when they stay in a class or two (#685).
     RecheckLeak? Leak = null);
 
@@ -55,9 +57,13 @@ public static class SummaryRenderer
             yield return Row(color, label, body);
         }
         yield return "";
-        double omax = Math.Max(s.Killed, Math.Max(s.Survived, s.NoCoverage));
+        double omax = Math.Max(Math.Max(s.Killed, s.Unverified), Math.Max(s.Survived, s.NoCoverage));
         yield return $"  {Label(color, "mutants")}   {C(color, Green, "✓ killed")}    {s.Killed,5}  {Scaled(color, Green, s.Killed, omax, 24, pad: true)}{C(color, "dim", TimeoutNote(s))}";
         yield return $"            {C(color, Red, "✗ survived")}  {s.Survived,5}  {Scaled(color, Red, s.Survived, omax, 24)}";
+        if (s.Unverified > 0)
+        {
+            yield return $"            {C(color, Gold, "◌ unverified")} {s.Unverified,4}  {Scaled(color, Gold, s.Unverified, omax, 24, pad: true)}{C(color, "dim", " first touch, not in the score")}";
+        }
         yield return $"            {C(color, Grey, "○ no-cover")}  {s.NoCoverage,5}  {Scaled(color, Grey, s.NoCoverage, omax, 24)}";
         yield return "";
         double pmax = Math.Max(Math.Max(s.BuildS, s.CoverageS), Math.Max(Math.Max(s.WarmS, s.AuditS), s.ColdS));
@@ -94,7 +100,7 @@ public static class SummaryRenderer
         // and on Stateless two files hold 194 of the 241.
         if (UntestedPercent(s) is >= UntestedShare and var pct)
         {
-            int all = s.Killed + s.Survived + s.NoCoverage;
+            int all = s.Killed + s.Survived + s.Unverified + s.NoCoverage;
             var top = (s.Untested ?? []).Take(3).Select(f => $"{Path.GetFileName(f.File)} {f.Count:N0}").ToList();
             int more = (s.Untested?.Count ?? 0) - top.Count;
             string where = top.Count == 0 ? ""
@@ -116,6 +122,16 @@ public static class SummaryRenderer
                            color,
                            "dim",
                            $"— {lost:N0} lost to compile-error recovery{reverts}; every count below is drawn from the {100.0 * s.CandidatesKept / s.CandidatesCollected:F1}% that survived"));
+        }
+        // #682: survivors left warm though they only run on first touch, over the reroute budget. On the Nov 2026
+        // sweep 5 of 6 checked by hand were really killed, so they are left out of the score and named here, by it.
+        if (s.Unverified > 0)
+        {
+            yield return ("untrusted", $"{C(color, Gold, RunOutcome.UnverifiedNote(s.Unverified))}"
+                       + C(
+                           color,
+                           "dim",
+                           " — left out of the score and the survivors; scope the run (--filter/--files) to decide them in a fresh process"));
         }
         // #614: on a slow suite the default skips the second pass, and with it the first-touch scan (#611), which
         // is where false survivors come from. Said once during the run, it scrolled away; here it sits by the score
@@ -158,7 +174,7 @@ public static class SummaryRenderer
         }
         else if (s.SuiteIdempotent is true && s.FirstTouchFound > 0)
         {
-            yield return ("1st-touch", $"{s.FirstTouchFound} mutant(s) only run on first touch {C(color, "dim", s.FirstTouchRerouted == s.FirstTouchFound ? "— all rerouted to cold one-shot runs" : $"— {s.FirstTouchRerouted} rerouted cold, {s.FirstTouchFound - s.FirstTouchRerouted} left warm (over budget, verdicts unreliable)")}");
+            yield return ("1st-touch", $"{s.FirstTouchFound} mutant(s) only run on first touch {C(color, "dim", s.FirstTouchRerouted == s.FirstTouchFound ? "— all rerouted to cold one-shot runs" : $"— {s.FirstTouchRerouted} rerouted cold, {s.FirstTouchFound - s.FirstTouchRerouted} left warm (over budget, verdicts unreliable{(s.Unverified > 0 ? "; their survivors are not in the score" : "")})")}");
         }
         if (s.AuditSampled > 0)
         {
@@ -184,7 +200,10 @@ public static class SummaryRenderer
     internal static string ReportSuffix(RunSummary s, bool color)
     {
         string grouped = s.FluentGrouped > 0 ? $", {s.FluentGrouped} of them fluent returns grouped by file" : "";
-        return s.Survived > 0 ? C(color, "dim", $" · {s.Survived} survivors inside{grouped}") : "";
+        string unverified = s.Unverified > 0 ? $" · {s.Unverified} unverified" : "";
+        return s.Survived + s.Unverified > 0
+            ? C(color, "dim", $" · {s.Survived} survivors inside{grouped}{unverified}")
+            : "";
     }
 
     private static string Label(bool color, string text) => C(color, "dim", text);
@@ -196,7 +215,8 @@ public static class SummaryRenderer
 
     internal static double UntestedPercent(RunSummary s)
     {
-        int all = s.Killed + s.Survived + s.NoCoverage;
+        // Unverified survivors are out of the score, but they are mutants the tests reach (#682).
+        int all = s.Killed + s.Survived + s.Unverified + s.NoCoverage;
         return all == 0 ? 0 : 100.0 * s.NoCoverage / all;
     }
 
@@ -207,16 +227,25 @@ public static class SummaryRenderer
     internal static (string color, string verdict) ScoreStyle(RunSummary s)
     {
         var (score, measured) = Gated(s);
+        // The same test the exit code applies (exit 2), so the colour and the code agree. An
+        // abort exits 130 whatever the partial score, so its line names that code instead.
+        bool below = ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.NoCoverage, s.ThresholdBreak, s.Basis,
+            s.Unverified);
+        string exit = s.Aborted ? "partial, exit 130" : "exit 2";
         if (!measured)
         {
+            // #682: nothing left to score but unverified survivors is no pass, and the line says why.
+            if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified, s.Basis))
+            {
+                string why = RunOutcome.NoVerifiedScore(s.Unverified);
+                return below ? (Red, $"below break ({s.ThresholdBreak}%) · {why} · {exit}") : ("dim", why);
+            }
             return ("dim", s.Basis == ScoreBasis.All ? "no mutants" : "no covered mutants");
         }
 
-        // The same test the exit code applies (exit 2), so the colour and the code agree. An
-        // abort exits 130 whatever the partial score, so its line names that code instead.
-        if (ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.NoCoverage, s.ThresholdBreak, s.Basis))
+        if (below)
         {
-            return (Red, $"below break ({s.ThresholdBreak}%) · {(s.Aborted ? "partial, exit 130" : "exit 2")}");
+            return (Red, $"below break ({s.ThresholdBreak}%) · {exit}");
         }
 
         // A covered score says nothing about the code no test reaches, so a good verdict on it is qualified once
@@ -242,6 +271,11 @@ public static class SummaryRenderer
         // The gated score leads; the other one follows, dimmed, when the two differ: when some mutants are
         // uncovered and some covered (#575). Neither basis hides the other number.
         var (scol, verdict) = ScoreStyle(s);
+        // #682: no verified score is no number at all; a 0.0% would read as measured (the results card shows none).
+        if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified, s.Basis))
+        {
+            return C(color, scol, verdict);
+        }
         double covered = s.Score;
         double all = ScoreBases.Of(ScoreBasis.All, s.Killed, s.Survived, s.NoCoverage).Score;
         bool both = s.NoCoverage > 0 && s.Killed + s.Survived > 0;

@@ -586,9 +586,10 @@ public static partial class Orchestrator
         for (var k = 0; k < targets.Count; k++)
         {
             var mine = outcome.Catalog.Where(m => TargetIndexOf(targets, m.Id) == k).ToList();
-            var o = RunOutcome.From(mine, outcome.Verdicts);
+            var o = RunOutcome.From(mine, outcome.Verdicts, outcome.FirstTouchLeftWarm);
             ui.Report($"  target    {targets[k].TargetFileName.PadRight(width)}  {o.Scored} mutants · {o.Killed} killed · "
                 + $"{o.Survived} survived · {o.NoCoverage} no-cover"
+                + (o.Unverified > 0 ? $" · {o.Unverified} unverified" : "")
                 + (o.Pending > 0 ? $" · {o.Pending} pending" : "")
                 + (o.Killed + o.Survived > 0 ? $" · {o.Score:F1}% covered" : ""));
         }
@@ -5342,6 +5343,7 @@ public static partial class Orchestrator
             Untested: outcome.UntestedByFile(),
             FluentGrouped: MutantIdioms.FluentGroups(outcome.Survivors).Sum(g => g.Count()),
             RecheckSkippedS: ctx.RecheckSkippedS,
+            Unverified: outcome.Unverified,
             Leak: failing is [{ Leak: { } leak }] ? leak : null));
         if (ctx.Audit is { Clean: false } bad)
         {
@@ -5518,6 +5520,14 @@ public static partial class Orchestrator
             // with no artifact store). With HTML on, the summary's report row is the pointer.
             ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
             ui.Report(MutantPresenter.RenderReport(survivors, outcome));
+        }
+        if (outcome.Unverified > 0 && htmlPath is null)
+        {
+            // Apart from the test gaps above: not one until a fresh process decides it, but named, so a scoped run
+            // (--filter/--files) can be pointed at them.
+            ui.Report($"\n  {RunOutcome.UnverifiedNote(outcome.Unverified)} (not in the score; a scoped run decides "
+                + "them):");
+            ui.Report(MutantPresenter.RenderReport(outcome.UnverifiedSurvivors.ToList(), outcome));
         }
         if (plan.Json is { } jf)
         {
