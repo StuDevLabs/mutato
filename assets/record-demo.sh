@@ -31,11 +31,18 @@ export PATH="$shim:$PATH"
 # — then dirty a source file so the recorded run really does build + instrument
 # (rather than reporting its instrumentation cache as up-to-date).
 echo "==> priming sample/"
-(cd sample && mutato --plain >/dev/null 2>&1) || true   # exit 2 = survivors, which is the point
+prime=$(cd sample && mutato --plain 2>&1) || true   # exit 2 = survivors, which is the point
+# ...but forget the run history it saved, so the recording is a first run rather
+# than one that replays last run's killers ("history  N mutant(s) → <file>").
+history=$(sed -n 's/^ *history  *[0-9]* mutant(s) → //p' <<<"$prime" | tail -1)
+if [[ -n "$history" ]]; then rm -f "${history/#\~/$HOME}"; fi
 touch sample/SampleLib/Maths.cs
 
 echo "==> recording"
-vhs assets/demo.tape
+# VHS drives a headless Chrome, which blocks every HTTP request (ttyd's page
+# included) until the desktop keyring answers over D-Bus — forever, on a box
+# whose keyring is locked or absent. No session bus, no keyring lookup.
+DBUS_SESSION_BUS_ADDRESS=disabled: vhs assets/demo.tape
 
 # Two fixes to the root of the recording, both in its opening tag:
 #

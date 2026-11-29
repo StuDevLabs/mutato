@@ -195,16 +195,16 @@ const description =
         <figure class="demo">
           <!-- The same recording the README carries: assets/demo.svg, copied to
                public/ by assets/record-demo.sh. Its CSS animations run inside an
-               <img>, which keeps 455 kB of SVG out of this document and its class
+               <img>, which keeps ~600 kB of SVG out of this document and its class
                names out of the page's global stylesheet. -->
           <img
             class="demo__img"
             src="/demo.svg"
-            width="1176"
-            height="636"
+            width="1115"
+            height="734"
             loading="lazy"
             decoding="async"
-            alt="mutato running against the bundled sample project: it discovers the project and test pair itself, builds one instrumented assembly, sweeps 25 covered mutants across 11 warm lanes in a few seconds, and reports an 88% score with three surviving mutants printed as source diffs."
+            alt="mutato running against the bundled sample project: it discovers the project and test pair itself, builds one instrumented assembly, sweeps its 33 covered mutants across 8 warm lanes in under a second, and reports a 90.9% covered score with three surviving mutants printed as source diffs."
           />
           <figcaption class="demo__caption">
             <span class="paper">
