@@ -516,7 +516,9 @@ public static partial class Orchestrator
             // run twice in one process makes every warm verdict suspect, which is worth knowing whether
             // or not this run goes on to mutate anything.
             RecheckView = new BaselineOutcomeView(baseline.Passed, baseline.Recheck, baseline.RecheckFile,
-                baseline.RememberedRecheck);
+                baseline.RememberedRecheck,
+                RecheckLeak.Read(baseline.Passed, baseline.Recheck, baseline.RecheckFile, baseline.CovFile));
+            RecheckLeak.Discard(baseline.RecheckFile);
             FirstTouchScan.ReportIdempotence(ui, RecheckView);
             Baseline = baseline;
 

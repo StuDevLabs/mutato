@@ -240,7 +240,7 @@ internal static class WarmHostLoop
 
         if (recheck)
         {
-            WorkerProtocol.WriteRecheck(covFile, sink.Failures);
+            WorkerProtocol.WriteRecheck(covFile, sink.Failures, sink.FailedUids, sink.Classes);
             ipc.WriteLine(WorkerProtocol.FormatRechecked(MutantContext.Coverage.Count, sink.Passed, sink.Failed));
             return;
         }

@@ -26,7 +26,9 @@ public sealed record RunSummary(
     // The coverage pass's seconds when that made the default recheck skip itself, else 0 (#614).
     double RecheckSkippedS = 0,
     // Survivors not verified: first touch, left warm over the reroute budget; not in Survived or the score (#682).
-    int Unverified = 0);
+    int Unverified = 0,
+    // A non-idempotent suite's failures, when they stay in a class or two (#685).
+    RecheckLeak? Leak = null);
 
 /// <summary>
 /// The summary ledger (E34, winning variant "bars"): a label column where both
@@ -158,7 +160,15 @@ public static class SummaryRenderer
         }
         // Both #170 rows can invalidate everything above them, so they sit directly under the
         // outcome they qualify rather than down in the footnotes.
-        if (s.SuiteIdempotent is false)
+        if (s.SuiteIdempotent is false && s.Leak is { } leak)
+        {
+            yield return ("trust", $"{C(color, Gold, $"⚠ {leak.Tests} test(s) in {leak.Classes.Count} class(es) fail a second unmutated run")} "
+                + C(
+                    color,
+                    "dim",
+                    $"— the {leak.Mutants:N0} mutants they cover are the most at risk · --exclude-test-class {leak.Exclude}"));
+        }
+        else if (s.SuiteIdempotent is false)
         {
             yield return ("trust", $"{C(color, Red, "⚠ the suite is not idempotent in-process")} {C(color, "dim", "— a second unmutated run fails, so state accumulates and NO verdict here is reproducible")}");
         }

@@ -228,8 +228,13 @@ public class RecheckTests
         await Assert.That(File.Exists(report)).IsTrue().Because(
             "a non-idempotent suite must still produce a report — the second pass is diagnostic:\n" + r.Merged);
 
-        await Assert.That(r.StdOut).Contains("NOT idempotent in-process").Because(
+        await Assert.That(r.StdOut).Contains("not idempotent in-process").Because(
             "the accumulating static state in this fixture's tests must be detected:\n" + r.Merged);
+        // Its failures are all in one class, so the run names it and what it puts at risk instead of disowning every
+        // verdict (#685).
+        await Assert.That(r.StdOut).Contains("--exclude-test-class NonIdempotentSuite.Tests.WrapPipelineTests").Because(
+            r.Merged);
+        await Assert.That(r.StdOut).DoesNotContain("NO verdict").Because(r.Merged);
 
         // And it must NOT reroute on that evidence: pass-2 failures make the coverage diff unsound,
         // so silently cold-routing whatever looked absent would be acting on noise.
@@ -254,7 +259,7 @@ public class RecheckTests
             "--recheck");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.StdOut).Contains("NOT idempotent in-process").Because(
+        await Assert.That(r.StdOut).Contains("not idempotent in-process").Because(
             "--baseline-only must not pay for the second pass and then discard its verdict:\n" + r.Merged);
         // The first pass is green, so --baseline-only's own contract still says success.
         await Assert.That(r.ExitCode).IsEqualTo(0);

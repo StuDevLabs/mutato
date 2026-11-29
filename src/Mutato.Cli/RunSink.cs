@@ -65,6 +65,10 @@ internal sealed class RunSink : IMutatoRunSink
     /// of it was the tests and how much the host.</summary>
     public double TestMillis;
     public readonly List<string> Failures = new();
+    /// <summary>The uid of each failed result, up to <see cref="MaxFailedUids"/>: the second unmutated pass writes them
+    /// out so the run can tell a leak confined to a class or two from one that spreads (#685).</summary>
+    public readonly List<string> FailedUids = new();
+    public const int MaxFailedUids = 1000;
     /// <summary>The first failing result's test uid and detail — the test that scored the kill
     /// (#467). Set before <see cref="OnFirstFailure"/> fires; later failures never replace them.</summary>
     public string? FirstFailedUid, FirstFailDetail;
@@ -143,6 +147,11 @@ internal sealed class RunSink : IMutatoRunSink
             if (failDetail is not null && Failures.Count < MaxFailures)
             {
                 Failures.Add(failDetail);
+            }
+
+            if (!passed && FailedUids.Count < MaxFailedUids)
+            {
+                FailedUids.Add(uid);
             }
         }
         if (firstFailure)

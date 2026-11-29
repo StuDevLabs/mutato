@@ -419,7 +419,10 @@ internal static class WorkerProtocol
         }
     }
 
-    public static void WriteRecheck(string file, IReadOnlyCollection<string> failures)
+    /// <summary>The second pass's files: which mutants ran, the failures' details (<c>.fail</c>), and each failed
+    /// test with the class its host gave it, if any (<c>.failed</c>, <see cref="RecheckLeak"/>).</summary>
+    public static void WriteRecheck(string file, IReadOnlyCollection<string> failures,
+        IReadOnlyCollection<string> failedUids, IReadOnlyDictionary<string, string>? classes)
     {
         using (var w = new StreamWriter(file))
         {
@@ -432,6 +435,25 @@ internal static class WorkerProtocol
         if (failures.Count > 0)
         {
             File.WriteAllLines(file + ".fail", failures);
+        }
+
+        // Best-effort: without it the run only keeps its strong wording (RecheckLeak.Read), but a throw here would cost
+        // the RECHECKED reply and turn a known failure into an inconclusive check.
+        if (failedUids.Count > 0)
+        {
+            try
+            {
+                File.WriteAllLines(file + ".failed",
+                    failedUids.Select(u => $"{u}\t{classes?.GetValueOrDefault(u)}"));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                try
+                {
+                    File.Delete(file + ".failed");
+                }
+                catch (Exception d) when (d is IOException or UnauthorizedAccessException) { }
+            }
         }
     }
 }
