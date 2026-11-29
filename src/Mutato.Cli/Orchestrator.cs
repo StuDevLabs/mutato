@@ -2846,6 +2846,9 @@ public static partial class Orchestrator
         // MUTATO_CLEAN_REPLAY=0 turns it off.
         public static readonly bool CleanReplayOn = Environment.GetEnvironmentVariable("MUTATO_CLEAN_REPLAY") != "0";
         public int CleanReplays, CleanReplayFails, CleanReplayOverturned, CleanReplayRecycles, CleanReplaysTrusted, CleanReplayUnreplayable;
+        /// <summary>Re-decided fresh after a failed clean replay, whose covering tests all passed there, so a cold
+        /// full-suite run decides between an earlier mutant's leftovers and state the mutant builds up itself (#683).</summary>
+        public int CleanReplaysToCold;
         public long CleanReplayMs;
         /// <summary>Whether a test's replay can speak for a worker: checked once, the first time a replay fails after a
         /// kill decided in a fresh worker, by running the test twice alone in the replacement worker with no mutant
@@ -4057,7 +4060,7 @@ public static partial class Orchestrator
                 // only a run with no mutant does, so the worker is replaced and the mutant re-decided in a fresh one.
                 // A kill decided in a fresh worker stands either way, but a failed replay means the mutant poisoned
                 // that worker itself, so it is replaced before the next mutant runs in it.
-                bool cleanReplayed = false, replaySkippedTrusted = false, replayPassed = false;
+                bool cleanReplayed = false, replaySkippedTrusted = false, replayPassed = false, cleanReplayToCold = false;
                 string? poisonedBy = null;
                 if (CleanReplayOn && sweepKind == SweepKind.Scoring && !abort.IsCancellationRequested
                     && res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } killer }
@@ -4099,7 +4102,22 @@ public static partial class Orchestrator
                             res = await RunGated();
                             if (res is { Failed: 0, Cancelled: false } && !res.Value.UnderRan(tests.Length))
                             {
-                                Interlocked.Increment(ref CleanReplayOverturned);
+                                // Every covering test passed here, yet the warm worker held something that failed the
+                                // killer with no mutant active. Usually an earlier mutant built it, and the fresh pass
+                                // says so. But the mutant can build it too, a little on every run of its code, as
+                                // Handlebars' pooled dictionary that is never cleared does (#683): the damage shows only
+                                // in tests that run after enough of it, which the covering tests alone may not be (the
+                                // baseline reaches that code once in ten returns, so the tests it breaks don't cover
+                                // it). Only the whole suite tells the two apart, so a cold full-suite run decides, as it
+                                // does a fresh read's unvouched kill (#611).
+                                if (coldQueue is not null && !auditPass && !abort.IsCancellationRequested)
+                                {
+                                    cleanReplayToCold = true;
+                                }
+                                else
+                                {
+                                    Interlocked.Increment(ref CleanReplayOverturned);
+                                }
                             }
                             else if (res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } again }
                                 && !abort.IsCancellationRequested)
@@ -4439,6 +4457,19 @@ public static partial class Orchestrator
                         ui.ColdQueued(m);
                     }
 
+                    coldQueue!.TryWrite(m);
+                }
+                else if (cleanReplayToCold)
+                {
+                    // A warm kill whose test failed again with no mutant active, that passed every covering test in a
+                    // fresh worker: the whole suite decides whether the mutant's own build-up or a leftover failed it
+                    // (#683). Recorded as a cold verdict, as a fresh read's unvouched kill is.
+                    status = MutantStatus.Pending;
+                    ledger.Record(m.Id, status, t.ElapsedMilliseconds);
+                    TraceVerdict(status, "clean-replay-cold", r.Passed, r.Failed);
+                    Interlocked.Increment(ref CleanReplaysToCold);
+                    KillRecheckCold.TryAdd(m.Id, 0);
+                    ui.ColdQueued(m);
                     coldQueue!.TryWrite(m);
                 }
                 else if (r.UnderRan(tests.Length))

@@ -1079,8 +1079,10 @@ public static partial class Orchestrator
             var laneSweep = new StrongBox<WarmSweep?>(sweep);
             var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers, Memory,
                 () => laneSweep.Value?.Lanes ?? new LaneCount(0, 0));
+            // A mutant a warm lane sent on from a fresh worker (#611, #683) says so: it isn't first-touch.
             Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
-                coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit);
+                coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit,
+                freshInDoubt: sweep.KillRecheckCold.ContainsKey(m.Id));
             var coldPhase = RunTrace.Phase(run, "cold");
             // A known killer is tried alone only where a cold run costs well over the fresh worker that tries it: about
             // three worker starts (its own, the unmutated check's share, the run), and a miss pays for both. Kevlar's cold
@@ -1221,7 +1223,15 @@ public static partial class Orchestrator
                     + $"same worker ({sweep.CleanReplayMs / 1000.0:0.0}s of lane time)"
                     + (sweep.CleanReplayFails > 0
                         ? $"; {sweep.CleanReplayFails} failed there too, so the worker was replaced and the mutant re-decided "
-                        + $"in a fresh one, where {sweep.CleanReplayOverturned} survived (kills an earlier mutant's leftovers caused)"
+                        + "in a fresh one"
+                        + (sweep.CleanReplayOverturned > 0
+                            ? $", where {sweep.CleanReplayOverturned} survived (kills an earlier mutant's leftovers caused)"
+                            : "")
+                        + (sweep.CleanReplaysToCold > 0
+                            ? $"; {sweep.CleanReplaysToCold} passed every covering test there, which an earlier mutant's "
+                            + "leftovers and state the mutant builds up over the whole suite both explain, so a cold full-suite "
+                            + "run decides them"
+                            : "")
                         : "")
                     + (sweep.CleanReplayRecycles > 0
                         ? $"; {sweep.CleanReplayRecycles} worker(s) replaced after a mutant left its own killer failing"
