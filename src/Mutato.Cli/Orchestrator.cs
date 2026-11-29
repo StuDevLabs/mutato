@@ -5555,7 +5555,9 @@ public static partial class Orchestrator
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak, plan.ThresholdBasis);
 
         IReadOnlyList<string> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
-            ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked);
+            ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked,
+            // Contained only when one suite failed its second pass, as the summary row says (#685).
+            leakSpreads: failing.Count > 1);
     }
 
     private static void WriteArtifact(string path, string content)

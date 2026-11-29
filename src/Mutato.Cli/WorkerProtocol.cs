@@ -437,10 +437,23 @@ internal static class WorkerProtocol
             File.WriteAllLines(file + ".fail", failures);
         }
 
+        // Best-effort: without it the run only keeps its strong wording (RecheckLeak.Read), but a throw here would cost
+        // the RECHECKED reply and turn a known failure into an inconclusive check.
         if (failedUids.Count > 0)
         {
-            File.WriteAllLines(file + ".failed",
-                failedUids.Select(u => $"{u}\t{classes?.GetValueOrDefault(u)}"));
+            try
+            {
+                File.WriteAllLines(file + ".failed",
+                    failedUids.Select(u => $"{u}\t{classes?.GetValueOrDefault(u)}"));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                try
+                {
+                    File.Delete(file + ".failed");
+                }
+                catch (Exception d) when (d is IOException or UnauthorizedAccessException) { }
+            }
         }
     }
 }

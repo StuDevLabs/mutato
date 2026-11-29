@@ -8,7 +8,7 @@ internal static class TrustNotes
     public static List<string> For(IsolationAudit? audit, FirstTouchScan firstTouch,
         InstrumentationRecovery? recovery = null, WarmRecycles recycles = default,
         BindRecurrence binds = default, ReuseSummary? reuse = null, IReadOnlySet<int>? leftWarm = null,
-        string? linked = null)
+        string? linked = null, bool leakSpreads = false)
     {
         // The mutants the reports mark (#567): the scan's left-warm set, less any a cold run went on to decide.
         var marked = (leftWarm ?? firstTouch.LeftWarm).Count;
@@ -57,7 +57,8 @@ internal static class TrustNotes
                 + $"runs again within {RecheckMemory.RunEvery} runs; --recheck runs it now.");
         }
 
-        if (firstTouch.Ran && !firstTouch.Unsupported && !firstTouch.Idempotent && firstTouch.Leak is { } leak)
+        if (firstTouch.Ran && !firstTouch.Unsupported && !firstTouch.Idempotent && !leakSpreads
+            && firstTouch.Leak is { } leak)
         {
             notes.Add($"The test suite is not idempotent in-process, but only in {leak.Named()}: "
                 + $"{(leak.Tests == 1 ? "it fails" : "they fail")} when the suite runs a second time unmutated, so state "

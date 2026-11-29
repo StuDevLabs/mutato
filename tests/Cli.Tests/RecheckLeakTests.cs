@@ -100,6 +100,10 @@ public class RecheckLeakTests
             "  trust     ⚠ 2 test(s) in 1 class(es) fail a second unmutated run — only the 41 mutants they cover are at "
             + $"risk · --exclude-test-class {Time}");
 
+        // A second suite failing too: the note can't speak for one suite's classes alone.
+        await Assert.That(TrustNotes.For(audit: null, scan, leakSpreads: true).Single())
+            .Contains("no verdict in this report is reproducible");
+
         // Spread: the run disowns every verdict, as before.
         var spread = new FirstTouchScan(new BaselineOutcomeView(Passed: 10, Failed(2), RecheckFile: null),
             pass1: new(), warm: [], cold: [], workers: 1, coldRunMs: 0);
