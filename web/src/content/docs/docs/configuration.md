@@ -484,6 +484,22 @@ run exits 0 whatever its score unless you set a break threshold.
 | `2` | The score is below `thresholds.break` / `--threshold-break`. On the default `covered` basis a run with no covered mutants is never below break; with `thresholds.basis: "all"` only an empty run is. |
 | `130` | Aborted with Ctrl-C; the partial results are still reported. |
 
+## NUnit host
+
+For **NUnit** 3.14 and later mutato drives the suite's own NUnit framework in-process (`--host nunit`, the
+default). It loads the suite once per worker and runs each mutant's covering tests as one NUnit run, with no
+VSTest adapter or NUnit engine in between: a run of a few tests costs a few milliseconds instead of the
+adapter's ~50–70 ms, and a kill stops at its first failing test. The suite needs no `NUnit3TestAdapter`
+package for it, only `nunit.framework.dll` beside the tests.
+
+Tests see what `dotnet test` shows them: the test output folder as the work directory, the adapter's test
+names, and no parallel workers. `[Explicit]` tests never run, as in a normal NUnit run. Two differences from the
+adapter: `[Random]` arguments use one fixed seed, so every worker draws the same values, and the run history
+keeps NUnit-host verdicts apart from VSTest-host ones, so the first run after the switch reuses nothing.
+
+Older NUnit, and a test project that also carries another framework's VSTest adapter, run on the VSTest host.
+`--host vstest` asks for the adapter on any NUnit suite.
+
 ## TUnit hosts
 
 For **TUnit** suites mutato runs TUnit's own engine in-process (`--host tunit-runner`, the default).

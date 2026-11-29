@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- NUnit 5 and no adapter (#663): only the in-process NUnit host can run this suite. NUnit 5's
+         FrameworkController has StopRun() with no force flag, the one shape difference from 3.14-4.x.
+         Microsoft.NET.Test.Sdk only makes the build copy nunit.framework beside the tests. -->
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageReference Include="NUnit" Version="5.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NUnitNative\NUnitNative.csproj" />
+  </ItemGroup>
+
+</Project>

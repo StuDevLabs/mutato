@@ -232,7 +232,7 @@ internal sealed class NUnitSuite
             return new NUnitSuite(run, stop, cases, all, framework.GetName().Version);
         }
         catch (Exception ex) when (ex is TypeLoadException or MissingMemberException or FileLoadException
-            or FileNotFoundException or InvalidCastException or ArgumentException)
+            or FileNotFoundException or InvalidCastException or ArgumentException or TargetInvocationException)
         {
             throw new InvalidOperationException(
                 "the in-process NUnit host could not drive this suite's NUnit; --host vstest runs it through the "

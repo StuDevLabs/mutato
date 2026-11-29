@@ -170,7 +170,8 @@ automatically picks the cheapest host that can run your suite:
 | xUnit v3 (same major as Mutato's pin) | native runner | Auto-selected first. |
 | TUnit | in-process TUnit engine | Auto-selected; skips the MTP pipeline (~85 ms/run saved) while keeping TUnit's hooks, injection, and skips. |
 | xUnit v3 on `xunit.v3.core.mtp-v2` (or another v3 major) | Microsoft Testing Platform | ALC-isolated and framework-agnostic. |
-| xUnit v2, NUnit, MSTest | in-process VSTest adapter | Fallback; no `vstest.console` or `testhost`. |
+| NUnit 3.14 and later | in-process NUnit framework | Auto-selected; the suite's own NUnit without the VSTest adapter (~50 ms/run saved), so the adapter is optional. |
+| xUnit v2, older NUnit, MSTest | in-process VSTest adapter | Fallback; no `vstest.console` or `testhost`. |
 
 ### Troubleshooting test discovery
 
@@ -261,7 +262,7 @@ See the full mapping table at
 | --- | --- |
 | `--filter <prefix>` / `--files <glob>` | Scope by type/namespace, or by source file when a partial type spans files. |
 | `--since <git-ref>` | Mutate only code changed since a git ref (merge-base semantics, uncommitted edits included) — ideal for PR gates. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
-| `--host <xunit\|mtp\|tunit-direct\|tunit-runner\|vstest>` | Override auto-detected test host (see note below). |
+| `--host <xunit\|mtp\|tunit-direct\|tunit-runner\|nunit\|vstest>` | Override auto-detected test host (see note below). |
 | `--workers <n>` / `--timeout <s>` | Warm lane count and per-mutant timeout ceiling. |
 | `--configuration <name>` | Build configuration (default `Debug`). Use `Release` for suites that only pass optimised, or to skip `#if DEBUG` code. |
 | `--json` / `--html` / `--no-html` | Control report outputs. |
@@ -272,7 +273,8 @@ See the full mapping table at
 > [!TIP]
 > **When to override `--host`:** TUnit suites default to `tunit-runner` (TUnit's in-process engine);
 > `tunit-direct` can be a few percent faster on suites it supports and falls back to MTP on the
-> rest. For an xUnit v3 suite that ships a different version of an assembly Mutato itself carries
+> rest. NUnit 3.14+ suites default to `nunit` (the framework driven in-process); `--host vstest`
+> runs them through the NUnit adapter instead. For an xUnit v3 suite that ships a different version of an assembly Mutato itself carries
 > and touches its internals (for example Roslyn scripting), use `--host mtp` so the suite binds its
 > own copy instead of Mutato's.
 

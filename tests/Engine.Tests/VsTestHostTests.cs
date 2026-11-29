@@ -55,8 +55,9 @@ public class VsTestHostTests
         // NUnit3TestAdapter 5.x deploys Microsoft.Testing.Platform.dll (its VSTestBridge)
         // beside the tests even in VSTest mode, but no shim FrameworkShim can bind — the MTP
         // marker alone must NOT route to the MTP host (the worker would die at startup).
-        // Also covers the NUnit adapter shape: separate discoverer/executor classes.
-        await NUnitSuiteRunsWithExactVerdicts("NUnitVsTest");
+        // Also covers the NUnit adapter shape: separate discoverer/executor classes. NUnit 3.14+ defaults to
+        // the in-process NUnit host since #663 (NUnitHostTests), so this asks for the adapter by name.
+        await NUnitSuiteRunsWithExactVerdicts("NUnitVsTest", "vstest");
     }
 
     [Test, NotInParallel("fixture:NUnit3VsTest")]
@@ -66,29 +67,40 @@ public class VsTestHostTests
         // writer when tracing is off, so a second FrameworkController in the process threw an NRE
         // on that null writer. testhost loads the framework once per process; this host loads it
         // for discovery and again for every run (the baseline, each mutant, the cold one-shot).
-        await NUnitSuiteRunsWithExactVerdicts("NUnit3VsTest");
+        await NUnitSuiteRunsWithExactVerdicts("NUnit3VsTest", "vstest");
     }
 
-    private static async Task NUnitSuiteRunsWithExactVerdicts(string fixture)
+    /// <summary>The NUnit fixtures' forced verdicts on <paramref name="host"/>: the VSTest adapter host here, and
+    /// the in-process NUnit host it defaults to since #663 (NUnitHostTests, null = auto-selection).</summary>
+    internal static async Task NUnitSuiteRunsWithExactVerdicts(string fixture, string? host)
     {
         Harness.CleanFixture(fixture);
         var fx = Harness.Fixture(fixture);
-        var scratch = Harness.ScratchDir(fixture.ToLowerInvariant() + "-host");
+        var scratch = Harness.ScratchDir(fixture.ToLowerInvariant() + "-" + (host ?? "auto") + "-host");
         var report = Path.Combine(scratch, "report.json");
 
-        var r = Harness.Mutate(fixture,
+        string[] args = [
             "--project", Path.Combine(fx, fixture, fixture + ".csproj"),
             "--tests-project", Path.Combine(fx, fixture + ".Tests", fixture + ".Tests.csproj"),
             "--json", report,
-            "--workers", "2");
+            "--workers", "2",
+            .. host is null ? Array.Empty<string>() : ["--host", host]];
+        var r = Harness.Mutate(fixture, args);
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert
             .That(r.ExitCode == 0)
             .IsTrue()
             .Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
-        await Assert.That(r.StdOut).Contains("host: vstest");
-        await Assert.That(r.StdOut).Contains("NUnit3.TestAdapter.dll");
+        if (host == "vstest")
+        {
+            await Assert.That(r.StdOut).Contains("host: vstest");
+            await Assert.That(r.StdOut).Contains("NUnit3.TestAdapter.dll");
+        }
+        else
+        {
+            await Assert.That(r.StdOut).Contains("host: nunit");
+        }
         await Assert.That(r.StdOut).Contains("baseline green");
 
         var rows = Harness.ParseReport(report);
@@ -130,7 +142,8 @@ public class VsTestHostTests
             "--project", Path.Combine(fx, "NUnitMtp", "NUnitMtp.csproj"),
             "--tests-project", Path.Combine(fx, "NUnitMtp.Tests", "NUnitMtp.Tests.csproj"),
             "--json", report,
-            "--workers", "2");
+            "--workers", "2",
+            "--host", "vstest"); // the adapter's Cancel() is what this pins; NUnit defaults to its own host (#663)
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert
