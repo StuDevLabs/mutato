@@ -252,6 +252,15 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
+        // == <-> != flips the value an operand's conditional `out` write rides on. The other
+        // swaps keep it: a relational on a lifted `x?.Count(out v)` is false on null either way,
+        // and arithmetic carries no when-true state at all.
+        if (node.Kind() is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression
+            && ValueDecidesAssignment(node))
+        {
+            return rewritten;
+        }
+
         // A constant that reaches its slot only because it is constant (`byte b = 127 + 1;`,
         // `byte b = 1 << 3;`) would stop converting once it is a Sel() ternary (CS0266).
         if (ConvertsOnlyAsConstant(node))
@@ -299,7 +308,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             // because the loop's end is unreachable. A Sel() ternary is not constant, so the
             // method falls off its end (CS0161) on its NAME, where no mutant can be blamed and
             // the backstop reverts the whole file. (Real-world: Dekaf, a CAS-retry loop.)
-            if (IsConfigureAwaitArgument(node) || IsLoopCondition(node) || !ExprMutable(node))
+            if (IsConfigureAwaitArgument(node) || IsLoopCondition(node) || !ExprMutable(node)
+                || OperandOfValueDecidingSite(node))
             {
                 return node;
             }
@@ -714,7 +724,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        if (!ExprMutable(node) || DeclaresVariable(node.Operand))
+        if (!ExprMutable(node) || DeclaresVariable(node.Operand) || ValueDecidesAssignment(node.Operand))
         {
             return rewritten;
         }
@@ -1667,7 +1677,12 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             // `M(out var x);`, and deliberately the same conservative shape: a condition whose
             // declaration is used only inside the jump would be safe, but proving that needs a
             // reference walk to buy back a sub-case the corpus barely has.
-            || DeclaresVariable(node.Condition))
+            || DeclaresVariable(node.Condition)
+            // Nor when the condition is what first assigns an outer variable
+            // (`if (!map.TryGetValue(k, out value)) return false;`): the mutant never evaluates
+            // it, so `value` is unassigned at the exit (CS0177) or the next read (CS0165).
+            // FirstAssignsOuterVariable, as ForceCondition refuses the same site.
+            || FirstAssignsOuterVariable(node.Condition))
         {
             return rw;
         }
@@ -2617,6 +2632,83 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             || flow.WrittenInside.Any(v => v is ILocalSymbol or IParameterSymbol
                 && !flow.DefinitelyAssignedOnEntry.Contains(v)
                 && !v.DeclaringSyntaxReferences.Any(r => site.Span.Contains(r.Span)));
+    }
+
+    // The site's VALUE decides whether a variable declared outside it is definitely assigned:
+    // the write that first assigns it runs only on some evaluations, under a `?.`, the right of
+    // && / || / ??, or an arm of ?: inside the site. `map?.TryGetValue(k, out value) == true`
+    // assigns `value` only when true, so a mutant that flips the site's value (== -> !=,
+    // !x -> x, is -> is not) reaches the branch with the write skipped: an out parameter is
+    // CS0177 at the method's exit, a local CS0165 at its next read, both outside every schema.
+    // A write every evaluation makes (`M(out v) == true`) keeps its mutants: flipping the value
+    // cannot skip it. With <paramref name="nullness"/> false, a write that only a `?.` makes
+    // conditional doesn't count: a comparison with any constant is false on null, so
+    // `== true` -> `== false` still holds only when the call ran. (Real-world: Humanizer's
+    // TokenMapWordsToNumberConverter.cs, the two `== -> !=` mutants lost to the backstop.)
+    private bool ValueDecidesAssignment(SyntaxNode site, bool nullness = true) =>
+        site.DescendantNodes().Any(d => IsOuterWrite(d) && WrittenConditionally(d, site, nullness))
+        && FirstAssignsOuterVariable(site);
+
+    private static bool IsOuterWrite(SyntaxNode n) =>
+        n is ArgumentSyntax { RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword } or AssignmentExpressionSyntax;
+
+    // A write inside a lambda or local function never makes an outer variable definitely
+    // assigned, so it cannot be what the site's value decides.
+    private static bool WrittenConditionally(SyntaxNode write, SyntaxNode site, bool nullness)
+    {
+        var child = write;
+        foreach (var a in write.Ancestors())
+        {
+            if (a is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)
+            {
+                return false;
+            }
+
+            var conditional = a switch
+            {
+                ConditionalAccessExpressionSyntax ca => nullness && ca.WhenNotNull == child,
+                BinaryExpressionSyntax b => b.Right == child && b.Kind() is SyntaxKind.LogicalAndExpression
+                    or SyntaxKind.LogicalOrExpression or SyntaxKind.CoalesceExpression,
+                AssignmentExpressionSyntax asn => asn.Right == child && asn.IsKind(SyntaxKind.CoalesceAssignmentExpression),
+                ConditionalExpressionSyntax c => c.Condition != child,
+                _ => false,
+            };
+            if (conditional)
+            {
+                return true;
+            }
+
+            if (a == site)
+            {
+                return false;
+            }
+
+            child = a;
+        }
+
+        return false;
+    }
+
+    // A literal whose flip changes what its expression's value says about a conditional write:
+    // `(b && M(out v)) == true` -> `== false` is true when M never ran, and so is
+    // `x?.M(out v) ?? false` -> `?? true` when x is null. `x?.M(out v) == true` -> `== false`
+    // is not: either comparison is false on null.
+    private bool OperandOfValueDecidingSite(LiteralExpressionSyntax literal)
+    {
+        SyntaxNode n = literal;
+        while (n.Parent is ParenthesizedExpressionSyntax p)
+        {
+            n = p;
+        }
+
+        return n.Parent switch
+        {
+            BinaryExpressionSyntax b when b.Kind() is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression =>
+                ValueDecidesAssignment(b, nullness: false),
+            BinaryExpressionSyntax b => ValueDecidesAssignment(b),
+            ConditionalExpressionSyntax c => ValueDecidesAssignment(c),
+            _ => false,
+        };
     }
 
     private static bool DeclaresVariable(SyntaxNode n) =>
