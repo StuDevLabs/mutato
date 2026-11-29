@@ -10,13 +10,28 @@ internal static class TfmPolicy
 {
     static void Say(string s) => Console.WriteLine(s);
 
-    // Parse a modern ".NETCoreApp" TFM (netN.M) into (major, minor); null for
-    // netstandard/net4x/etc., which can't host the in-process warm worker.
+    // Parse a ".NETCoreApp" TFM (netN.M, or netcoreappN.M before .NET 5) into (major, minor); null
+    // for netstandard/net4x/etc., which can't host the in-process warm worker. netcoreapp3.1 is
+    // (3, 1), so it orders below net5.0 and is loadable on any newer host (#681).
     static (int, int)? Ver(string tfm)
     {
-        var m = Regex.Match(tfm, @"^net(\d+)\.(\d+)$", RegexOptions.IgnoreCase);
+        var m = Regex.Match(tfm, @"^net(?:coreapp)?(\d+)\.(\d+)$", RegexOptions.IgnoreCase);
         return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
     }
+
+    // A .NET Framework TFM (net20 … net481): a dotless netNN[N]. The warm host can't load one, and a
+    // test project's nearest-TFM reference to a target never picks one when anything else is listed.
+    static bool IsFramework(string tfm) => Regex.IsMatch(tfm, @"^net\d{2,3}$", RegexOptions.IgnoreCase);
+
+    // The refusal for a test project that targets only .NET Framework: the run would build it, load
+    // nothing on the .NET host and report "the suite discovers no tests", which points at the
+    // suite's setup rather than at the framework (#681). Null when any TFM is something else.
+    public static string? FrameworkOnlyTests(string[] testsTfms, string testsProject, int? hostMajor = null) =>
+        testsTfms.Length == 0 || !testsTfms.All(IsFramework)
+            ? null
+            : $"{testsProject} targets only .NET Framework ({string.Join(";", testsTfms)}): mutato runs the tests "
+              + $"in-process on .NET {hostMajor ?? Environment.Version.Major}, which can't load a .NET Framework test "
+              + "assembly. Add a .NET TargetFramework (net8.0, say) to the test project to mutation-test it.";
 
     // Resolve which TFM of the TARGET to actually build/instrument. An explicit --tf (or
     // config tf) commonly names the *test* runtime (e.g. net10.0) — but the library under
@@ -54,10 +69,12 @@ internal static class TfmPolicy
         }
 
         // Map the requested runtime major onto the newest target TFM that a host of that major
-        // can load (major <= requested); else the newest modern TFM; else the first entry.
+        // can load (major <= requested); else the newest modern TFM; else the first that isn't
+        // .NET Framework; else the first entry.
         var reqMajor = Ver(requested)?.Item1 ?? int.MaxValue;
         var actual = targetTfms.Where(t => Ver(t) is { } v && v.Item1 <= reqMajor).OrderBy(Ver).LastOrDefault()
                      ?? targetTfms.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault()
+                     ?? targetTfms.FirstOrDefault(t => !IsFramework(t))
                      ?? targetTfms[0];
         Say($"  ! target has no {requested} build; instrumenting its nearest TFM {actual} " +
             $"(target TFMs: {string.Join(";", targetTfms)})");
@@ -83,7 +100,8 @@ internal static class TfmPolicy
 
     // Pick which TFM to build: the newest one the tests can consume — major <= the tests'
     // runtime major, NuGet's nearest-TFM rule for ProjectReference — when that runtime is
-    // known, else the newest modern (netN.M) entry, else the first. The runtime comes from
+    // known, else the newest modern (netN.M) entry, else the first that isn't .NET Framework
+    // (a netstandard build is what a .NET test project references), else the first. The runtime comes from
     // the built tests' runtimeconfig.json, else from the tests project's own TFM (testsTf):
     // single-pass resolves before anything is built, so on a clean checkout the runtimeconfig
     // does not exist yet. hostMajor is a test seam; real callers leave it null and get the
@@ -111,7 +129,9 @@ internal static class TfmPolicy
             return match;
         }
 
-        return pool.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault() ?? pool[0];
+        return pool.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault()
+               ?? pool.FirstOrDefault(t => !IsFramework(t))
+               ?? pool[0];
     }
 
     // The runtime major a built test assembly targets, read from its runtimeconfig.json
