@@ -132,8 +132,9 @@ public class MemberReferenceTableTests
         await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(1).Because(r.Dump());
         await Assert.That(r.Catalog.Where(m => m.Category == "String" && m.MethodName == ".cctor")).IsEmpty()
             .Because(r.Dump());
-        // The referenced members keep their own logic mutants.
-        await Assert.That(r.Catalog.Any(m => m.MethodName != ".cctor")).IsTrue().Because(r.Dump());
+        // The referenced members keep their own logic mutants (Singular's `n => 0` has none to keep).
+        await Assert.That(r.Catalog.Any(m => m.MethodName == "get_English")).IsTrue().Because(r.Dump());
+        await Assert.That(r.Catalog.Any(m => m.MethodName == "French")).IsTrue().Because(r.Dump());
     }
 
     private const string Indexer = """
