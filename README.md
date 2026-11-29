@@ -13,7 +13,7 @@
 
 [Website](https://mutato.dev) · [Docs](https://mutato.dev/docs) · [Getting started](https://mutato.dev/docs/getting-started) · [How it works](https://mutato.dev/docs/how-it-works)
 
-<img src="assets/demo.svg" alt="mutato running against the bundled sample project: it discovers the project and test pair itself, builds one instrumented assembly, sweeps 25 covered mutants across 11 warm lanes in a few seconds, and reports an 88% score with three surviving mutants printed as source diffs." width="900">
+<img src="assets/demo.svg" alt="mutato running against the bundled sample project: it discovers the project and test pair itself, builds one instrumented assembly, sweeps its 33 covered mutants across 8 warm lanes in under a second, and reports a 90.9% covered score with three surviving mutants printed as source diffs." width="900">
 
 </div>
 
@@ -70,14 +70,20 @@ mutato --project src/YourLib/YourLib.csproj \
 
 ## What a run looks like
 
-That's the demo above, in `--plain` form — what CI and pipes get:
+That's the demo above (`mutato --no-html`), in `--plain` form — what CI and pipes get:
 
 ```
   discovered: SampleLib/SampleLib.csproj  (tests: SampleLib.Tests/SampleLib.Tests.csproj)
   single-pass: building SampleLib.Tests.csproj (net10.0) + instrumented SampleLib.dll (net10.0) via csc-mutato …
-  built + instrumented in 5.6s -> SampleLib.Tests.dll
+  built + instrumented in 3.9s -> SampleLib.Tests.dll
+  precompile: 23 assemblies native (23 from cache, 0 compiled, 1 Debug left to the JIT) in 0.0s
 mutato: 67 mutants (67 source-mapped) in all types — 67 warm, 0 cold(.cctor), 8 workers
+  second unmutated pass (recheck; --no-recheck skips it): re-running the suite in the same process …
   baseline green (22 tests)
+  history   : test code hashed in 0.1s — 22 test(s) by their own code, 0 by all the test code (a name not tied to one method)
+  --recheck: unmutated suite ran twice clean, no first-touch-only mutants. State a mutant leaves behind isn't covered; --audit N samples that
+  budget    : + 1.71 ms/test of dispatch in the prediction (coverage pass: 66 ms wall over 22 measured cases)
+  replay    : 30 kill(s) replayed their failing test with no mutant active in the same worker (0.1s of lane time)
 
   score     90.9% covered · nice and tight where tested · 44.8% of all mutants (34 no-cover)
   untested  34 of 67 mutants (51%) have no covering test — Operators.cs 34
@@ -86,13 +92,26 @@ mutato: 67 mutants (67 source-mapped) in all types — 67 warm, 0 cold(.cctor), 
             ✗ survived      3  ██▏
             ○ no-cover     34  ████████████████████████
 
-  phases    build        7.4s  ████████████████████████  89%
-            coverage     0.3s  █                          4%
-            warm         0.5s  █▊                         7%
-            wall         8.3s
+  phases    build        5.5s  ████████████████████████  89%
+            coverage     0.3s  █▍                         5%
+            warm         0.3s  █▍                         5%
+            wall         6.2s
 
-  workers   8 warm lanes · 33 mutants @ ~47 ms · 0 cold
-  report    .mutato/reports/mutation-report.html · 3 survivors inside
+  workers   8 warm lanes · 33 mutants @ ~26 ms · 0 cold
+
+  3 surviving mutants (test gaps):
+╶─ Maths.cs ────────────────────────────────────────────────────
+#29  Maths.cs:68:13                     Comparison  [SURVIVED]
+      - if (qty > 10)
+      + if (qty >= 10)
+#30  Maths.cs:68:13                     Comparison  [SURVIVED]
+      - if (qty > 10)
+      + if (qty <= 10)
+#31  Maths.cs:70:20                     Arithmetic  [SURVIVED]
+      - return price * 0.9m; // 10% off for bulk
+      + return price / 0.9m; // 10% off for bulk
+
+  history   33 mutant(s) → ~/.cache/mutato/history/mutato-cf07973b21b0/SampleLib-5b117bebbef9.bin
 ```
 
 The covered score is about the code the tests reach. `Operators.cs` has no tests at all, so the
@@ -106,7 +125,7 @@ default): each survivor as an exact source diff, rendered through the standard
 [Stryker schema](https://stryker-mutator.io/) so
 `--json` output drops into any Stryker viewer or dashboard. `Ctrl-C` aborts gracefully — in-flight
 mutants finish, the partial report is still written. (`--no-html` prints the survivor diffs to the
-terminal instead, as in the demo.)
+terminal instead, as above.)
 
 ## Why it's different
 

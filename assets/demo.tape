@@ -15,7 +15,7 @@ Set Shell bash
 Set FontFamily "monospace"
 Set FontSize 14
 Set Width 1140
-Set Height 600       # 115x30 cells — just tall enough for the final summary
+Set Height 752       # final frame opens on the sweep card: results + survivors, no scroll-cut card
 Set Padding 22
 Set Margin 18
 # The recorder always paints the margin as an opaque full-canvas rect, and there's no
