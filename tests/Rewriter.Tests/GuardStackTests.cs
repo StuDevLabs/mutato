@@ -59,6 +59,45 @@ public class GuardStackTests
         }
         """;
 
+    // A renderer that tidies up in a finally, as Fluid's RenderAsync releases its scope (#683). The tidy-up holds a
+    // mutant of its own, so it is woven too, and during the unwind it runs as deep as the exception was thrown.
+    private const string Tidied = """
+        using System.Runtime.CompilerServices;
+
+        namespace Probe;
+
+        public static class Renderer
+        {
+            private static int s_released;
+
+            public static int Render(int n)
+            {
+                try
+                {
+                    return Visit(n);
+                }
+                finally
+                {
+                    Release(n);
+                }
+            }
+
+            public static int Visit(int n)
+            {
+                RuntimeHelpers.EnsureSufficientExecutionStack();
+                return n <= 0 ? 0 : 1 + Visit(n - 1);
+            }
+
+            public static void Release(int n)
+            {
+                if (n > 0)
+                {
+                    s_released++;
+                }
+            }
+        }
+        """;
+
     private const int OneMegabyte = 1024 * 1024;
 
     [Test]
@@ -86,6 +125,43 @@ public class GuardStackTests
 
         // Not InsufficientExecutionStackException: a test that expects the library's own exception fails.
         await Assert.That(thrown?.GetType().Name).IsEqualTo("MutationStackException").Because($"{thrown}\n{r.Dump()}");
+    }
+
+    [Test]
+    public async Task A_guarded_call_in_a_finally_during_the_unwind_keeps_the_guard_s_exception()
+    {
+        var r = Snippets.Rewrite(Tidied);
+        var asm = r.LoadMutated();
+        var removal = r.In("Visit").Single(m => m.Symbol.Contains("EnsureSufficientExecutionStack"));
+
+        // The finally runs past the guard's line, with no watched step leading there. The runtime's exception thrown
+        // from it would replace the guard's, and a test expecting the library's own exception would pass (Fluid's
+        // RecursionDepthTests). Then, back above the line, a call on the same thread must find the guard as before.
+        var thrown = OnThread(OneMegabyte, () =>
+        {
+            var deep = Run(removal.Id, () => Snippets.Call(asm, "Probe.Renderer", "Render", int.MaxValue));
+            var shallow = Run(removal.Id, () => Snippets.Call(asm, "Probe.Renderer", "Render", 10));
+            return shallow is null ? deep : new Exception($"deep {deep}, shallow {shallow}");
+        });
+
+        await Assert.That(thrown?.GetType().Name).IsEqualTo("MutationStackException").Because($"{thrown}\n{r.Dump()}");
+    }
+
+    [Test]
+    public async Task With_an_unrelated_mutant_active_a_guarded_call_in_a_finally_keeps_the_library_s_exception()
+    {
+        var r = Snippets.Rewrite(Tidied);
+        var asm = r.LoadMutated();
+        var unrelated = r.In("Release").First();
+
+        // The library's own check throws at the runtime's line, and the guard never threw: the tidy-up's guard, run
+        // in the finally a little below the line, must leave the library's exception alone.
+        var thrown = OnThread(
+            OneMegabyte,
+            () => Run(unrelated.Id, () => Snippets.Call(asm, "Probe.Renderer", "Render", int.MaxValue)));
+
+        await Assert.That(thrown?.GetType().Name).IsEqualTo(nameof(InsufficientExecutionStackException))
+            .Because($"{thrown}");
     }
 
     [Test]

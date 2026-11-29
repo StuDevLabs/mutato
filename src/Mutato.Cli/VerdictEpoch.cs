@@ -19,7 +19,7 @@ namespace Mutato.Cli;
 /// </summary>
 internal static class VerdictEpoch
 {
-    public const int Value = 8;
+    public const int Value = 9;
 
     /// <summary>The guarded source's hash when <see cref="Value"/> was last weighed against it.</summary>
     public const string SourcePin = "98c3e099dc071c7e";
