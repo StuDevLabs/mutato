@@ -190,7 +190,7 @@ public class ProjectDiscoveryTests : IDisposable
         var a = ProjectDiscovery.Analyze(_root);
 
         await Assert.That(a.Auto).IsEqualTo(new ProjectDiscovery.Pair(core, suite));
-        // --tests-project alone (the hooks package's /t:Mutate) derives the same target.
+        // --test-project alone (the hooks package's /t:Mutate) derives the same target.
         await Assert.That(ProjectDiscovery.TargetForTests(suite)).IsEqualTo(core);
     }
 

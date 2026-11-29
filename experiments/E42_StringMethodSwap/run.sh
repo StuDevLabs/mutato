@@ -23,14 +23,14 @@ measure() {
 }
 
 measure lunr ~/repos/lunr-core \
-  --project LunrCore/LunrCore.csproj --tests-project LunrCoreTests/LunrCoreTests.csproj
+  --project LunrCore/LunrCore.csproj --test-project LunrCoreTests/LunrCoreTests.csproj
 measure shouldly ~/repos/shouldly \
-  --project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj
+  --project src/Shouldly/Shouldly.csproj --test-project src/Shouldly.Tests/Shouldly.Tests.csproj
 measure cake ~/repos/cake \
-  --project src/Cake.Core/Cake.Core.csproj --tests-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0
+  --project src/Cake.Core/Cake.Core.csproj --test-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0
 # Humanizer, the roadmap's first-named string target, does not build under mutato today:
 # Humanizer.Analyzers' three Roslyn-variant projects fail with CS0518 in mutato's build of
 # Humanizer.Tests (a plain `dotnet build` of the same project succeeds). Recorded in the
 # evidence doc; re-add it here once that is fixed:
 #   measure humanizer ~/repos/humanizer --project src/Humanizer/Humanizer.csproj \
-#     --tests-project tests/Humanizer.Tests/Humanizer.Tests.csproj --tf net10.0
+#     --test-project tests/Humanizer.Tests/Humanizer.Tests.csproj --tf net10.0

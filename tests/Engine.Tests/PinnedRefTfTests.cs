@@ -21,7 +21,7 @@ public class PinnedRefTfTests
         var fx = Harness.Fixture("PinnedRefTf");
         var mutate = Harness.Mutate("PinnedRefTf",
             "--project", Path.Combine(fx, "PinnedRefTf", "PinnedRefTf.csproj"),
-            "--tests-project", Path.Combine(fx, "PinnedRefTf.Tests", "PinnedRefTf.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "PinnedRefTf.Tests", "PinnedRefTf.Tests.csproj"),
             "--baseline-only");
 
         await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
@@ -44,7 +44,7 @@ public class PinnedRefTfTests
         var fx = Harness.Fixture("PinnedRefTf");
         var mutate = Harness.Mutate("PinnedRefTf",
             "--project", Path.Combine(fx, "PinnedRefTf", "PinnedRefTf.csproj"),
-            "--tests-project", Path.Combine(fx, "PinnedRefTf.Tests", "PinnedRefTf.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "PinnedRefTf.Tests", "PinnedRefTf.Tests.csproj"),
             "--tf", "net10.0",
             "--baseline-only");
 
@@ -69,7 +69,7 @@ public class PinnedRefTfTests
         string[] args =
         [
             "--project", Path.Combine(root, "PinnedRefTf", "PinnedRefTf.csproj"),
-            "--tests-project", Path.Combine(root, "PinnedRefTf.Tests", "PinnedRefTf.Tests.csproj"),
+            "--test-project", Path.Combine(root, "PinnedRefTf.Tests", "PinnedRefTf.Tests.csproj"),
             "--tf", "net10.0",
             "--no-html",
         ];
@@ -105,7 +105,7 @@ public class PinnedRefTfTests
             """);
         var r = Harness.MutateIn(root,
             "--project", Path.Combine(root, "PinnedRefTf", "PinnedRefTf.csproj"),
-            "--tests-project", Path.Combine(root, "PinnedRefTf.Tests", "PinnedRefTf.Tests.csproj"),
+            "--test-project", Path.Combine(root, "PinnedRefTf.Tests", "PinnedRefTf.Tests.csproj"),
             "--tf", "net10.0",
             "--baseline-only",
             "--no-html");

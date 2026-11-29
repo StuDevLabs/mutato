@@ -24,9 +24,9 @@ public class ProjectPickerTests
             "nothing was set up, so init must fail:\n" + init.Merged);
         await Assert.That(init.Merged).Contains(
             "mutato init --project src/Widgets.Core/Widgets.Core.csproj --project src/Widgets.Http/Widgets.Http.csproj"
-            + " --tests-project test/Widgets.Core.Tests/Widgets.Core.Tests.csproj"
-            + " --tests-project test/Widgets.Http.Tests/Widgets.Http.Tests.csproj"
-            + " --tests-project test/Widgets.Data.Tests/Widgets.Data.Tests.csproj");
+            + " --test-project test/Widgets.Core.Tests/Widgets.Core.Tests.csproj"
+            + " --test-project test/Widgets.Http.Tests/Widgets.Http.Tests.csproj"
+            + " --test-project test/Widgets.Data.Tests/Widgets.Data.Tests.csproj");
         // The table: each suite with the targets it reaches.
         await Assert.That(init.Merged).Contains("Widgets.Core*, Widgets.Http*");
         await Assert.That(File.Exists(Path.Combine(repo.Root, ".mutato", "config.json"))).IsFalse();

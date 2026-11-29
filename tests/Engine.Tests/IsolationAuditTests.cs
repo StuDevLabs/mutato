@@ -35,7 +35,7 @@ public class IsolationAuditTests
         var r = Harness.MutateIn(fx,
             new Dictionary<string, string> { ["MUTATO_VERDICT_LOG"] = verdictLog },
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
-            "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             "--audit", "100");
@@ -116,7 +116,7 @@ public class IsolationAuditTests
         // reporting a clean bill of health it cannot back up.
         var r = Harness.MutateIn(fx,
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
-            "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--json", report,
             "--workers", "1",
             "--audit", "100");

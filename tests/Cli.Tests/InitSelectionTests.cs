@@ -222,8 +222,8 @@ public class InitSelectionTests : IDisposable
         await Assert.That(picked).IsNull();
         var text = err.ToString();
         await Assert.That(text).Contains(
-            $"  mutato init --project {Native("src/Foo/Foo.csproj")} --tests-project {Native("test/Foo.Tests/Foo.Tests.csproj")} "
-            + $"--tests-project {Native("test/Foo.IntegrationTests/Foo.IntegrationTests.csproj")} --hooks");
+            $"  mutato init --project {Native("src/Foo/Foo.csproj")} --test-project {Native("test/Foo.Tests/Foo.Tests.csproj")} "
+            + $"--test-project {Native("test/Foo.IntegrationTests/Foo.IntegrationTests.csproj")} --hooks");
         // The table to edit it from: what each suite reaches, defaults starred, and the target left out.
         await Assert.That(text).Contains("Foo.IntegrationTests*, Foo.Tests*");
         await Assert.That(text).Contains("Bar, Foo*");
@@ -244,7 +244,7 @@ public class InitSelectionTests : IDisposable
 
     // --- A run with nothing pinned (#647) ----------------------------------------------------------------
 
-    /// <summary>A run with no --project, --tests-project or config, where discovery pairs nothing on its own (two
+    /// <summary>A run with no --project, --test-project or config, where discovery pairs nothing on its own (two
     /// libraries, each with its suite, as Ulid has): it takes what <c>mutato init --yes</c> would set up and says how to
     /// pin it, rather than stopping at a list of paths.</summary>
     [Test]
@@ -263,7 +263,7 @@ public class InitSelectionTests : IDisposable
         await Assert.That(pin).Contains("`mutato init --yes`");
         await Assert.That(pin).EndsWith(
             $"mutato init --project {Native("src/Bar/Bar.csproj")} --project {Native("src/Foo/Foo.csproj")} "
-            + $"--tests-project {Native("test/Bar.Tests/Bar.Tests.csproj")} --tests-project {Native("test/Foo.Tests/Foo.Tests.csproj")}");
+            + $"--test-project {Native("test/Bar.Tests/Bar.Tests.csproj")} --test-project {Native("test/Foo.Tests/Foo.Tests.csproj")}");
     }
 
     /// <summary>`mutato setup` (#641) says what such a run would take, not that it would refuse.</summary>
@@ -432,7 +432,7 @@ public class InitSelectionTests : IDisposable
         await Assert.That((picked!.Targets.Single(), picked.Suites.Single())).IsEqualTo((core, coreTests));
     }
 
-    /// <summary>A Stryker project naming one of the targets doesn't narrow the first list past a --tests-project that
+    /// <summary>A Stryker project naming one of the targets doesn't narrow the first list past a --test-project that
     /// reaches only another: the defaults, which cover every given suite, stay.</summary>
     [Test]
     public async Task A_stryker_project_never_leaves_a_given_suite_with_nothing_to_test()
@@ -465,9 +465,9 @@ public class InitSelectionTests : IDisposable
 
         var text = err.ToString();
         await Assert.That(text).Contains(
-            $"--project {Native("src/Core/Core.csproj")} --tests-project {Native("test/Core.Tests/Core.Tests.csproj")} --hooks");
+            $"--project {Native("src/Core/Core.csproj")} --test-project {Native("test/Core.Tests/Core.Tests.csproj")} --hooks");
         await Assert.That(text).Contains(
-            $"--project {Native("src/Core/Core.csproj")} --tests-project {Native("test/Smoke.Tests/Smoke.Tests.csproj")} --hooks");
+            $"--project {Native("src/Core/Core.csproj")} --test-project {Native("test/Smoke.Tests/Smoke.Tests.csproj")} --hooks");
     }
 
     /// <summary>The printed command is pasted into a shell: a path a shell would read anything into is one literal
@@ -529,8 +529,8 @@ public class InitSelectionTests : IDisposable
         var err = new StringWriter();
         await Assert.That(ProjectPicker.ResolveSets(_root, null, null, plain: true, err, hint)).IsNull();
         await Assert.That(err.ToString()).Contains(
-            $"mutato init --project {Native("src/Foo/Foo.csproj")} --tests-project {Native("test/Foo.Tests/Foo.Tests.csproj")} "
-            + $"--tests-project {Native("test/Foo.Web.Tests/Foo.Web.Tests.csproj")}");
+            $"mutato init --project {Native("src/Foo/Foo.csproj")} --test-project {Native("test/Foo.Tests/Foo.Tests.csproj")} "
+            + $"--test-project {Native("test/Foo.Web.Tests/Foo.Web.Tests.csproj")}");
 
         var picked = ProjectPicker.ResolveSets(_root, null, null, plain: true, new StringWriter(), hint, yes: true);
         await Assert.That(string.Join(", ", picked!.Suites)).IsEqualTo($"{fooTests}, {webTests}");
@@ -571,7 +571,7 @@ public class InitSelectionTests : IDisposable
 
         await Assert.That(exit).IsEqualTo(0);
         var (project, tests) = Written();
-        await Assert.That(project).IsEqualTo("\"src/Foo/Foo.csproj\"");
+        await Assert.That(project).IsEqualTo("[\"src/Foo/Foo.csproj\"]");
         await Assert.That(tests).IsEqualTo(
             "[\"test/Foo.Tests/Foo.Tests.csproj\",\"test/Foo.Web.Tests/Foo.Web.Tests.csproj\"]");
     }
@@ -607,25 +607,25 @@ public class InitSelectionTests : IDisposable
 
     private string ConfigPath => Path.Combine(_root, ".mutato", "config.json");
 
-    // The project and tests-project values as written, compact JSON.
+    // The project and test-project values as written, compact JSON.
     private (string Project, string Tests) Written()
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(ConfigPath),
             new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-        return (Compact(doc.RootElement.GetProperty("project")), Compact(doc.RootElement.GetProperty("tests-project")));
+        return (Compact(doc.RootElement.GetProperty("project")), Compact(doc.RootElement.GetProperty("test-project")));
 
         static string Compact(JsonElement e) => JsonSerializer.Serialize(e);
     }
 
     [Test]
-    public async Task Init_writes_a_plain_string_for_one_value()
+    public async Task Init_writes_an_array_for_one_value()
     {
         var foo = Project("src/Foo", "Foo");
         Project("test/Foo.Tests", "Foo.Tests", foo);
 
         await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root)).IsEqualTo(0);
 
-        await Assert.That(Written()).IsEqualTo(("\"src/Foo/Foo.csproj\"", "\"test/Foo.Tests/Foo.Tests.csproj\""));
+        await Assert.That(Written()).IsEqualTo(("[\"src/Foo/Foo.csproj\"]", "[\"test/Foo.Tests/Foo.Tests.csproj\"]"));
     }
 
     [Test]

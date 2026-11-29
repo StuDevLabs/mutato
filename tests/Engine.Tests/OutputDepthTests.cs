@@ -17,7 +17,7 @@ public class OutputDepthTests
             root,
             "--project",
             Path.Combine(root, "OutputDepth", "OutputDepth.csproj"),
-            "--tests-project",
+            "--test-project",
             Path.Combine(root, "OutputDepth.Tests", "OutputDepth.Tests.csproj"),
             "--baseline-only",
             "--no-html");

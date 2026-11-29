@@ -24,7 +24,7 @@ public class ColdCountTests
         string[] args =
         [
             "--project", Path.Combine(fx, "TUnitColdCount/TUnitColdCount.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitColdCount.Tests/TUnitColdCount.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TUnitColdCount.Tests/TUnitColdCount.Tests.csproj"),
             "--json", report,
             "--workers", "2",
         ];

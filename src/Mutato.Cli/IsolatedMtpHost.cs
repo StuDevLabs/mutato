@@ -5,7 +5,7 @@ using Mutato.HostContract;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The MTP host's default loading mode (--host mtp; promoted from the mtp-isolated
+/// The MTP host's default loading mode (--host mtp; promoted from the isolated-ALC
 /// spike 2026-07-21): constructs the MTP driver inside a test-rooted
 /// AssemblyLoadContext instead of the default context. Inside that child context the
 /// suite's OWN Microsoft.Testing.Platform is the only MTP — the driver's compiled MTP

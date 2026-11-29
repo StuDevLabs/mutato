@@ -245,7 +245,7 @@ public class McpServerTests
     {
         Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
         File.WriteAllText(Path.Combine(dir, ".mutato", "config.json"),
-            """{ "project": "src/Lib.csproj", "tests-project": "test/Lib.Tests.csproj" }""");
+            """{ "project": ["src/Lib.csproj"], "test-project": ["test/Lib.Tests.csproj"] }""");
 
         var (r, _) = await Exchange(Call(1, "describe_setup"));
 

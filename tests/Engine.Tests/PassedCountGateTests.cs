@@ -46,7 +46,7 @@ public class PassedCountGateTests
             string[] args =
             [
                 "--project", Path.Combine(fx, "PassedCountGate", "PassedCountGate.csproj"),
-                "--tests-project", Path.Combine(fx, "PassedCountGate.Tests", "PassedCountGate.Tests.csproj"),
+                "--test-project", Path.Combine(fx, "PassedCountGate.Tests", "PassedCountGate.Tests.csproj"),
                 "--json", report,
                 "--workers", "2",
                 .. extra,

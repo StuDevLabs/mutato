@@ -14,8 +14,8 @@ resolve against the folder holding `.mutato/`.
 ```json
 {
   "$schema": "https://mutato.dev/schema/v1/config.json",
-  "project": "src/Polly.Core/Polly.Core.csproj",
-  "tests-project": "test/Polly.Core.Tests/Polly.Core.Tests.csproj",
+  "project": ["src/Polly.Core/Polly.Core.csproj"],
+  "test-project": ["test/Polly.Core.Tests/Polly.Core.Tests.csproj"],
   "filter": "Polly.Retry.RetryHelper",
   "workers": 4,
   "timeout": 10,
@@ -35,10 +35,26 @@ both scores either way, and when more than 10% of mutants have no covering test
 it names the files they are in. Unknown keys print a warning rather than
 failing the run.
 
+A key that takes a list (`project`, `test-project`, `files`, `test-class`,
+`exclude-test-class`, `operators`, `ignore-methods`) always takes a JSON array,
+even of one entry; on the command line the same flags take a comma-separated
+list or repeat.
+
+The opt-in mutation operators each have a flag (`--guard-removal`,
+`--numeric-literals`, …; `mutato --help` lists them with what each does and
+why it is off by default). In the config they are one list, by the same names:
+
+```json
+"operators": ["guard-removal", "call-removal"]
+```
+
+A flag turns its operator on whatever the config says, and a name the list
+doesn't know prints a warning.
+
 ### Several projects and test projects
 
-`project` and `tests-project` each take a string or an array, and `--project`
-and `--tests-project` can be given more than once (a flag replaces the config's
+`project` and `test-project` each take an array, and `--project` and
+`--test-project` can be given more than once (a flag replaces the config's
 list). A test project tests every project under mutation that it references,
 directly or through another project; nothing pairs them by hand. Every project
 under mutation must be referenced by at least one test project, and every test
@@ -57,14 +73,14 @@ covering or killing test with its test project's name.
 
 ```json
 "project": ["src/Lib/Lib.csproj", "src/Lib.Extras/Lib.Extras.csproj"],
-"tests-project": ["test/Lib.Tests/Lib.Tests.csproj", "test/Lib.Integration.Tests/Lib.Integration.Tests.csproj"]
+"test-project": ["test/Lib.Tests/Lib.Tests.csproj", "test/Lib.Integration.Tests/Lib.Integration.Tests.csproj"]
 ```
 
 Given projects but no test projects, the run takes every test project that
 references one of them and is named for one of them (`Lib.Tests` for `Lib`) or
 references one directly; one named for a project the others depend on goes
 first. It looks for them in the git checkout of the first project listed (the
-working directory, outside git), and nowhere else: list `tests-project`
+working directory, outside git), and nowhere else: list `test-project`
 yourself when a test project lives outside it. Two test projects that load a
 project built for different target frameworks are refused, since each loads the
 framework its own reference picks and `--tf` can't change that: make their
@@ -97,10 +113,7 @@ statement that only makes the call isn't removed either.
 completion and hover docs for every key, typos are flagged, and VS Code stops
 marking the comments as errors.
 
-A legacy `./mutation-config.json` (the pre-`.mutato` shape) still loads when no
-`config.json` exists, and `mutato init` migrates it. `--config <file>` points at
-any other config file (one named `mutation-config.json` is read as the legacy
-shape).
+`--config <file>` points at any other config file.
 
 ## Coming from Stryker.NET
 
@@ -130,7 +143,7 @@ What maps, and what doesn't:
 | `configuration` | `configuration`. |
 | `target-framework` | `tf`. |
 | `mutate` | `files`, where the glob means the same files: a leading `**/` is kept as-is, a project-relative path is rooted at the project's folder, match-everything (`**/*`) needs no key. `!` exclusions, `{start..end}` spans and a `**` mid-path are listed as not imported — and if any include can't be mapped, none are, since a partial list would mutate less than Stryker did. |
-| `test-projects` | `tests-project`, the whole list in its order, each path rebased from the Stryker config's folder. A `--tests-project` given to init wins. |
+| `test-projects` | `test-project`, the whole list in its order, each path rebased from the Stryker config's folder. A `--test-project` given to init wins. |
 | `project` | Checked against the discovered pair (and used to settle an ambiguous one, as `test-projects` is); discovery or your flags win a disagreement, and init says so. |
 | `solution` | Not imported: mutato builds the target/test pair. |
 | `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of measured test time isn't mutato's per-mutant ceiling (`timeout`). |
@@ -159,7 +172,7 @@ what to do about it:
 | Flag | Purpose |
 | --- | --- |
 | `--project <csproj>` | The project to mutate (code under test). |
-| `--tests-project <csproj>` | The test project to build and run. Repeat it to run several against one project, in that order. |
+| `--test-project <csproj>` | The test project to build and run. Repeat it to run several against one project, in that order. |
 | `--tests <dll>` | Use a prebuilt test assembly and skip the build. |
 | `--filter <prefix>` | Restrict mutation to a type or namespace prefix. |
 | `--test-class <classes>` | Run only these test classes. See [Choosing the tests](#choosing-the-tests). |
@@ -203,7 +216,7 @@ For a repo that never wants some tests used for mutation, put it in the config
 once:
 
 ```json
-"exclude-test-class": "*EndToEnd*,MyLib.Tests.Integration.*"
+"exclude-test-class": ["*EndToEnd*", "MyLib.Tests.Integration.*"]
 ```
 
 The two keys are separate, so a `--test-class` on the command line still keeps
@@ -440,8 +453,7 @@ run. The run prints how many it precompiled and how long that took.
   source that doesn't carry it), the run goes on without precompiling, says why,
   and tries again a day later.
 - **Only in mutato's own build output.** With `--tests` (a prebuilt test
-  assembly) or `--shared-output`, the folder is yours, and mutato leaves it
-  alone.
+  assembly), the folder is yours, and mutato leaves it alone.
 
 Pass `--no-precompile`, or set `"precompile": false`, to turn it off.
 

@@ -26,7 +26,7 @@ public class ColdBudgetTests
 
         var r = Harness.Mutate("ColdBudget",
             "--project", Path.Combine(fx, "ColdBudget", "ColdBudget.csproj"),
-            "--tests-project", Path.Combine(fx, "ColdBudget.Tests", "ColdBudget.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "ColdBudget.Tests", "ColdBudget.Tests.csproj"),
             // A 100% gate turns "any survivor" into exit 2 (#394) — the survivor check below.
             "--threshold-break", "100");
 

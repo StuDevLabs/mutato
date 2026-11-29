@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Mutato;
 using Mutato.Cli;
 
@@ -50,28 +51,29 @@ public class SeveralTargetsTests : IDisposable
     }
 
     [Test]
-    public async Task One_target_writes_back_as_a_string_and_several_as_an_array()
+    public async Task One_target_writes_back_as_an_array()
     {
         var one = new MutationConfig { Project = ["src/A/A.csproj"] }.ToJson();
-        var two = new MutationConfig { Project = ["src/A/A.csproj", "src/B/B.csproj"] }.ToJson();
 
-        await Assert.That(one).Contains("\"project\": \"src/A/A.csproj\"");
-        await Assert.That(two.Replace(" ", "").Replace("\n", "").Replace("\r", ""))
-            .Contains("\"project\":[\"src/A/A.csproj\",\"src/B/B.csproj\"]");
+        await Assert.That(one.Replace(" ", "").Replace("\n", "").Replace("\r", ""))
+            .Contains("\"project\":[\"src/A/A.csproj\"]");
     }
 
     [Test]
-    public async Task A_project_that_is_neither_string_nor_array_is_a_config_error()
+    public async Task A_project_that_is_not_an_array_of_strings_is_a_config_error()
     {
-        // Through the raw reader: Load exits the process on a malformed config. A JsonException is what it reports as
+        // Through the deserializer: Load exits the process on a malformed config. A JsonException is what it reports as
         // "invalid config"; anything else would escape as a crash.
-        var bad = Write("mutation-config.json", """{ "project": 3 }""");
-        var mixed = Write("mixed/mutation-config.json", """{ "project": ["a.csproj", 3] }""");
-        var good = Write("good/mutation-config.json", """{ "project": ["a.csproj", "b.csproj"] }""");
-
-        await Assert.That(MutationConfig.TryLoadLegacyRaw(bad)).IsNull();
-        await Assert.That(MutationConfig.TryLoadLegacyRaw(mixed)).IsNull();
-        await Assert.That(MutationConfig.TryLoadLegacyRaw(good)!.Project).IsEquivalentTo(["a.csproj", "b.csproj"]);
+        foreach (var bad in new[]
+        {
+            """{ "project": 3 }""",
+            """{ "project": "a.csproj" }""",
+            """{ "project": ["a.csproj", 3] }"""
+        })
+        {
+            await Assert.That(() => JsonSerializer.Deserialize(bad, ConfigJsonContext.Default.MutationConfig))
+                .Throws<JsonException>().Because(bad);
+        }
     }
 
     [Test]
@@ -85,9 +87,9 @@ public class SeveralTargetsTests : IDisposable
         // Core only through Extras: reached all the same.
         await Assert.That(ReachProblem([core, extras], tests)).IsNull();
         await Assert.That(ReachProblem([core, stray], tests)).Contains("Tests.csproj doesn't reference Stray.csproj");
-        await Assert.That(Orchestrator.SeveralTargetsProblem(null, [tests], null)).IsNull();
-        await Assert.That(Orchestrator.SeveralTargetsProblem("tests.dll", null, null)).Contains("--tests-project");
-        await Assert.That(Orchestrator.SeveralTargetsProblem(null, [tests], "Core.dll")).Contains("--tests-project");
+        await Assert.That(Orchestrator.SeveralTargetsProblem(null, [tests])).IsNull();
+        await Assert.That(Orchestrator.SeveralTargetsProblem("tests.dll", null)).Contains("--test-project");
+        await Assert.That(Orchestrator.SeveralTargetsProblem("tests.dll", [tests])).Contains("--tests");
     }
 
     /// <summary>Two projects named alike can build assemblies named apart, so the name only matters where it names a

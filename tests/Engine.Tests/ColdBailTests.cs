@@ -31,7 +31,7 @@ public class ColdBailTests
 
         var r = Harness.Mutate("ColdBail",
             "--project", Path.Combine(fx, "ColdBail", "ColdBail.csproj"),
-            "--tests-project", Path.Combine(fx, "ColdBail.Tests", "ColdBail.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "ColdBail.Tests", "ColdBail.Tests.csproj"),
             "--json", report,
             "--workers", "2");
 

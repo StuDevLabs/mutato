@@ -35,15 +35,15 @@ measure() {
 for t in "${TARGETS[@]}"; do
   case $t in
     openmcdf) W=1 DOTNET_GCHeapHardLimit=0x140000000 measure openmcdf $C/openmcdf \
-      --project OpenMcdf/OpenMcdf.csproj --tests-project OpenMcdf.Tests/OpenMcdf.Tests.csproj --tf net10.0 ;;
+      --project OpenMcdf/OpenMcdf.csproj --test-project OpenMcdf.Tests/OpenMcdf.Tests.csproj --tf net10.0 ;;
     aes) measure aes $C/aes \
-      --project AesExtra/AesExtra.csproj --tests-project UnitTests/UnitTests.csproj --tf netstandard2.0 ;;
+      --project AesExtra/AesExtra.csproj --test-project UnitTests/UnitTests.csproj --tf netstandard2.0 ;;
     snappier) measure snappier $C/snappier \
-      --project Snappier/Snappier.csproj --tests-project Snappier.Tests/Snappier.Tests.csproj --tf net8.0 ;;
+      --project Snappier/Snappier.csproj --test-project Snappier.Tests/Snappier.Tests.csproj --tf net8.0 ;;
     lunr) measure lunr $C/lunr-core \
-      --project LunrCore/LunrCore.csproj --tests-project LunrCoreTests/LunrCoreTests.csproj ;;
+      --project LunrCore/LunrCore.csproj --test-project LunrCoreTests/LunrCoreTests.csproj ;;
     shouldly) measure shouldly $C/shouldly \
-      --project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj ;;
+      --project src/Shouldly/Shouldly.csproj --test-project src/Shouldly.Tests/Shouldly.Tests.csproj ;;
     *) echo "unknown target: $t" >&2; exit 2 ;;
   esac
 done

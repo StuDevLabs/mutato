@@ -43,7 +43,7 @@ public class RunTraceTests
         var r = Harness.Mutate("TraceIsolation", env,
         [
             "--project", Path.Combine(fx, "TraceIsolation/TraceIsolation.csproj"),
-            "--tests-project", Path.Combine(fx, "TraceIsolation.Tests/TraceIsolation.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TraceIsolation.Tests/TraceIsolation.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             .. extra,
@@ -190,7 +190,7 @@ public class RunTraceTests
                 ["MUTATO_TRACE"] = traceFile,
             },
             "--project", Path.Combine(fx, "HungTest/HungTest.csproj"),
-            "--tests-project", Path.Combine(fx, "HungTest.Tests/HungTest.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "HungTest.Tests/HungTest.Tests.csproj"),
             "--workers", "2");
 
         await Assert.That(r.ExitCode).IsEqualTo(1).Because(r.Merged);
@@ -223,7 +223,7 @@ public class RunTraceTests
             Harness.MutateDll,
             "--project",
             Path.Combine(fx, "HungTest/HungTest.csproj"),
-            "--tests-project",
+            "--test-project",
             Path.Combine(fx, "HungTest.Tests/HungTest.Tests.csproj"),
             "--workers",
             "2",
@@ -281,7 +281,7 @@ public class RunTraceTests
         var r = Harness.Mutate("TUnitSerialRedBaseline",
             new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
             "--project", Path.Combine(fx, "TUnitSerialRedBaseline/TUnitSerialRedBaseline.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitSerialRedBaseline.Tests/TUnitSerialRedBaseline.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TUnitSerialRedBaseline.Tests/TUnitSerialRedBaseline.Tests.csproj"),
             "--workers", "2");
 
         await Assert.That(r.Merged).Contains("baseline NOT green").Because(r.Merged);

@@ -28,7 +28,7 @@ public class ColdPhaseHangTests
         {
             r = Harness.Mutate("ColdHang",
                 "--project", Path.Combine(fx, "ColdHang", "ColdHang.csproj"),
-                "--tests-project", Path.Combine(fx, "ColdHang.Tests", "ColdHang.Tests.csproj"),
+                "--test-project", Path.Combine(fx, "ColdHang.Tests", "ColdHang.Tests.csproj"),
                 "--json", report,
                 "--workers", "2");
         }

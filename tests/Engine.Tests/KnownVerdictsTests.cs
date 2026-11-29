@@ -48,7 +48,7 @@ public class KnownVerdictsTests
 
         var r = Harness.Mutate("KnownVerdicts", env,
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
-            "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--json", report,
             "--workers", "2");
 

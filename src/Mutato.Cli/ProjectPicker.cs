@@ -87,7 +87,7 @@ public static class ProjectPicker
             // project that can't test the project given, or the reverse.
             err.WriteLine(pinnedProject is not null
                 ? $"no test project references {Path.GetFileName(pinnedProject)}, directly or through another project, "
-                + "and discovery pairs no test project with it by name: pass --tests-project for it"
+                + "and discovery pairs no test project with it by name: pass --test-project for it"
                 : $"{Path.GetFileName(pinnedTests)} references no other project, and discovery pairs no project with "
                 + "it by name: pass --project for it");
             return null;
@@ -144,13 +144,13 @@ public static class ProjectPicker
         }
 
         // Dismissing the picker was deliberate — don't answer it by dumping the same list as text.
-        err.WriteLine("cancelled — nothing written. Re-run `mutato init` to pick, or pass --project/--tests-project.");
+        err.WriteLine("cancelled — nothing written. Re-run `mutato init` to pick, or pass --project/--test-project.");
         return null;
     }
 
     /// <summary>The choice as flags, so the picker teaches the CLI instead of hiding it.</summary>
     public static string CommandFor(string root, ProjectDiscovery.Pair pair) =>
-        $"mutato init --project {Quote(Rel(root, pair.Project))} --tests-project {Quote(Rel(root, pair.TestsProject))}";
+        $"mutato init --project {Quote(Rel(root, pair.Project))} --test-project {Quote(Rel(root, pair.TestsProject))}";
 
     /// <summary>How init came by its targets and suites, for the flags line it echoes: settled by discovery alone,
     /// picked at the prompt, settled by a Stryker config's project / test-projects, or taken as the defaults by
@@ -219,7 +219,7 @@ public static class ProjectPicker
             err.WriteLine(idle.Count > 0
                 ? $"{Names(idle)} {(idle.Count == 1 ? "references" : "reference")} no other project: a test project can't test a target it doesn't reach"
                 : $"no test project {(givenSuites is null ? $"under {root}" : $"of {Names(givenSuites)}")} references {Names(unreached)}, "
-                    + "directly or through another project: pass --tests-project for it");
+                    + "directly or through another project: pass --test-project for it");
             return null;
         }
 
@@ -308,14 +308,14 @@ public static class ProjectPicker
         if (chosenTargets is null || chosenSuites is null)
         {
             err.WriteLine(
-                "cancelled — nothing written. Re-run `mutato init` to pick, or pass --project/--tests-project.");
+                "cancelled — nothing written. Re-run `mutato init` to pick, or pass --project/--test-project.");
             return null;
         }
         return new Selection(chosenTargets, chosenSuites, How.Prompted);
     }
 
     /// <summary>
-    /// What a run with no <c>--project</c>, <c>--tests-project</c> or config sets up (#647): the pair discovery
+    /// What a run with no <c>--project</c>, <c>--test-project</c> or config sets up (#647): the pair discovery
     /// settles on its own, else what <c>mutato init --yes</c> would write, a Stryker config beside the repo shaping it
     /// as it shapes init's. Never asks. Null, with discovery's reason or its candidates written to
     /// <paramref name="err"/>, when there's nothing init could set up either.
@@ -373,7 +373,7 @@ public static class ProjectPicker
             + $"To pin it, or choose again: {CommandFor(root, picked.Targets, picked.Suites)}";
     }
 
-    /// <summary>The choice as flags: one <c>--project</c> per target, one <c>--tests-project</c> per suite, then
+    /// <summary>The choice as flags: one <c>--project</c> per target, one <c>--test-project</c> per suite, then
     /// <paramref name="flags"/>.</summary>
     public static string CommandFor(
         string root,
@@ -382,7 +382,7 @@ public static class ProjectPicker
         string flags = "") =>
         "mutato init"
         + string.Concat(targets.Select(t => $" --project {Quote(Rel(root, t))}"))
-        + string.Concat(suites.Select(s => $" --tests-project {Quote(Rel(root, s))}"))
+        + string.Concat(suites.Select(s => $" --test-project {Quote(Rel(root, s))}"))
         + flags;
 
     // List 1 on a terminal: every target a suite reaches, each with the suites that reach it.
@@ -403,7 +403,7 @@ public static class ProjectPicker
                 return "check at least one project to mutate";
             }
             return IdleSuite(lists, givenSuites, [.. chosen.Select(i => lists.Targets[i])]) is { } idle
-                ? $"{Name(idle)} (--tests-project) reaches none of the checked projects"
+                ? $"{Name(idle)} (--test-project) reaches none of the checked projects"
                 : null;
         });
         return MultiSelect.Show(select,
@@ -471,7 +471,7 @@ public static class ProjectPicker
         err.WriteLine();
         err.WriteLine($"  {CommandFor(root, targets, suites, flags)}");
         err.WriteLine();
-        err.WriteLine("Add or drop a --project / --tests-project to change it (* = in the command above):");
+        err.WriteLine("Add or drop a --project / --test-project to change it (* = in the command above):");
         err.WriteLine();
         var width = universe.Select(t => Rel(root, t).Length).Concat(rows.Select(s => Rel(root, s.Path).Length)).Max();
         err.WriteLine($"    {"project".PadRight(width)}  tested by");
@@ -593,7 +593,7 @@ public static class ProjectPicker
             }
 
             // The names above are ambiguous on their own in a repo with parallel trees; the full
-            // relative paths of the highlighted row are what actually lands in mutation-config.json.
+            // relative paths of the highlighted row are what actually lands in .mutato/config.json.
             // Shortened from the front like the columns — the terminal would otherwise clip the
             // tail, which is the half that names the project.
             Line("");

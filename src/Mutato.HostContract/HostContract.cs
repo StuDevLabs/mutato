@@ -38,8 +38,8 @@ public interface IMutatoRunSink
 /// <summary>The test-side half of the MTP warm host: detects and drives the framework
 /// adapter (xunit.v3.mtp-v*, TUnit) through Microsoft.Testing.Platform, reporting
 /// results to the host's <see cref="IMutatoRunSink"/>. Implemented by
-/// Mutato.MtpDriver; constructed either in the default context (--host mtp) or in an
-/// isolated test-rooted AssemblyLoadContext (--host mtp-isolated).</summary>
+/// Mutato.MtpDriver; constructed either in the default context (--host mtp-inproc) or in an
+/// isolated test-rooted AssemblyLoadContext (--host mtp).</summary>
 public interface IMutatoDriver
 {
     /// <summary>The loaded test assembly (Assembly is corlib, so this is

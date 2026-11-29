@@ -30,18 +30,18 @@ measure() {
 for t in "${TARGETS[@]}"; do
   case $t in
     lunr) measure lunr ~/repos/lunr-core \
-      --project LunrCore/LunrCore.csproj --tests-project LunrCoreTests/LunrCoreTests.csproj ;;
+      --project LunrCore/LunrCore.csproj --test-project LunrCoreTests/LunrCoreTests.csproj ;;
     shouldly) measure shouldly ~/repos/shouldly \
-      --project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj ;;
+      --project src/Shouldly/Shouldly.csproj --test-project src/Shouldly.Tests/Shouldly.Tests.csproj ;;
     cake) measure cake ~/repos/cake \
-      --project src/Cake.Core/Cake.Core.csproj --tests-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0 ;;
+      --project src/Cake.Core/Cake.Core.csproj --test-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0 ;;
     otel-api) measure otel-api ~/repos/opentelemetry-dotnet \
       --project src/OpenTelemetry.Api/OpenTelemetry.Api.csproj \
-      --tests-project test/OpenTelemetry.Api.Tests/OpenTelemetry.Api.Tests.csproj ;;
+      --test-project test/OpenTelemetry.Api.Tests/OpenTelemetry.Api.Tests.csproj ;;
     # FusionCache's full suite does not hold still; E41's scope (DependencyInjectionTests).
     fusioncache) measure fusioncache ~/repos/fusioncache \
       --project src/ZiggyCreatures.FusionCache/ZiggyCreatures.FusionCache.csproj \
-      --tests-project tests/ZiggyCreatures.FusionCache.Tests/ZiggyCreatures.FusionCache.Tests.csproj \
+      --test-project tests/ZiggyCreatures.FusionCache.Tests/ZiggyCreatures.FusionCache.Tests.csproj \
       --test-class FusionCacheTests.DependencyInjectionTests --host mtp ;;
     *) echo "unknown target: $t" >&2; exit 2 ;;
   esac

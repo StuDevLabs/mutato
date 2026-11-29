@@ -31,7 +31,7 @@ public class VerifyRerunTests
         };
         var r = Harness.Mutate("VerifyRerun", withEnv,
             "--project", Path.Combine(fx, "VerifyRerun", "VerifyRerun.csproj"),
-            "--tests-project", Path.Combine(fx, testsProject, testsProject + ".csproj"),
+            "--test-project", Path.Combine(fx, testsProject, testsProject + ".csproj"),
             "--json", report,
             "--workers", "1",
             // These pin what the quirk does on its own; the default second pass would mask it.

@@ -65,7 +65,7 @@ internal static class RunCommands
     {
         var config = MutationConfig.TryPeek(flags.Config, repoDir);
         var since = flags.Since ?? config?.Since;
-        var files = flags.Files ?? config?.Files;
+        var files = flags.Files ?? (config?.Files is { Length: > 0 } globs ? string.Join(',', globs) : null);
         var filter = flags.Filter ?? config?.Filter;
         if (since is not null || files is not null || filter is not null)
         {

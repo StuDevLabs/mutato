@@ -27,7 +27,7 @@ public class GeneratedCodeExclusionTests
         {
             "--project",
             Path.Combine(fx, Target),
-            "--tests-project",
+            "--test-project",
             Path.Combine(fx, Tests),
             "--json",
             report,

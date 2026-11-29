@@ -403,7 +403,7 @@ public class SurvivorsQueryTests
         Directory.CreateDirectory(Path.Combine(dir, MutatoDir.Name));
         File.WriteAllText(
             MutatoDir.ConfigPath(dir),
-            """{ "project": "src/Lib.csproj", "tests-project": "test/Lib.Tests.csproj" }""");
+            """{ "project": ["src/Lib.csproj"], "test-project": ["test/Lib.Tests.csproj"] }""");
         setup = RunQueries.DescribeSetup(dir);
         await Assert.That(setup.Source).IsEqualTo("config");
         await Assert.That(setup.Targets).IsEquivalentTo(["src/Lib.csproj"]);
@@ -421,7 +421,7 @@ public class SurvivorsQueryTests
               </ItemGroup>
             </Project>
             """);
-        File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "tests-project": "test/Lib.Tests.csproj" }""");
+        File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "test-project": ["test/Lib.Tests.csproj"] }""");
         setup = RunQueries.DescribeSetup(dir);
         await Assert.That(setup.Targets).IsEmpty();
         await Assert.That(setup.Problem!).Contains("no single target can be derived from test/Lib.Tests.csproj");
@@ -445,7 +445,7 @@ public class SurvivorsQueryTests
             </Project>
             """);
         File.WriteAllText(MutatoDir.ConfigPath(dir),
-            """{ "project": ["src/A/A.csproj", "src/B/B.csproj"], "tests-project": "test/Lib.Tests.csproj" }""");
+            """{ "project": ["src/A/A.csproj", "src/B/B.csproj"], "test-project": ["test/Lib.Tests.csproj"] }""");
         await Assert.That(RunQueries.DescribeSetup(dir).Problem!).Contains("doesn't reference B.csproj");
 
         File.WriteAllText(MutatoDir.ConfigPath(dir), "{ not json");

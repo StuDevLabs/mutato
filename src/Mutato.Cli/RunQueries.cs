@@ -255,10 +255,7 @@ internal static class RunQueries
     public static SetupDescription DescribeSetup(string repoDir)
     {
         repoDir = PathCanon.Full(repoDir);
-        string? configPath = File.Exists(MutatoDir.ConfigPath(repoDir)) ? MutatoDir.ConfigPath(repoDir)
-            : File.Exists(Path.Combine(repoDir, MutationConfig.LegacyFileName))
-                ? Path.Combine(repoDir, MutationConfig.LegacyFileName)
-                : null;
+        string? configPath = File.Exists(MutatoDir.ConfigPath(repoDir)) ? MutatoDir.ConfigPath(repoDir) : null;
         var config = configPath is not null ? MutationConfig.TryPeek(null, repoDir) : null;
         string? configProblem = configPath is not null && config is null
             ? $"{RunResults.Relative(repoDir, configPath)} can't be read (malformed JSON?): a run would refuse it"
@@ -267,7 +264,7 @@ internal static class RunQueries
         string Full(string p) => PathCanon.Full(Path.GetFullPath(p, repoDir));
 
         var targets = config?.Project?.Select(Full).ToList() ?? [];
-        var suites = config?.TestsProject?.Select(Full).ToList() ?? [];
+        var suites = config?.TestProject?.Select(Full).ToList() ?? [];
         var source = targets.Count > 0 || suites.Count > 0 ? "config" : "discovered";
         string? problem = configProblem;
         IReadOnlyList<string>? candidates = null;
@@ -287,7 +284,7 @@ internal static class RunQueries
                 var analysis = ProjectDiscovery.Analyze(repoDir);
                 problem ??= analysis.Error
                     ?? (why.ToString().Trim() is { Length: > 0 } said ? said : null)
-                    ?? "no target/test project pair could be picked: pass project and testsProject, or run `mutato init`";
+                    ?? "no target/test project pair could be picked: pass project and testProject, or run `mutato init`";
                 candidates = [.. analysis.Tests.Concat(analysis.Targets).Select(p => RunResults.Relative(repoDir, p))];
             }
         }
@@ -306,7 +303,7 @@ internal static class RunQueries
         {
             var root = HistoryStore.CheckoutRoot(Path.GetDirectoryName(targets[0])!) ?? repoDir;
             suites = [.. ProjectDiscovery.SuitesFor(targets, root)];
-            problem ??= suites.Count == 0 ? "no test project reaches the configured targets: set tests-project" : null;
+            problem ??= suites.Count == 0 ? "no test project reaches the configured targets: set test-project" : null;
         }
 
         // A prebuilt test assembly alone names no target, which a run refuses.

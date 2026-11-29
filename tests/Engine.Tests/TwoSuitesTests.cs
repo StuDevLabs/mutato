@@ -42,7 +42,7 @@ public class TwoSuitesTests
         ProcResult Run(string report, params string[] suites) => Harness.Mutate("TwoSuites",
         [
             "--project", Lib,
-            .. suites.SelectMany(s => new[] { "--tests-project", s }),
+            .. suites.SelectMany(s => new[] { "--test-project", s }),
             "--json", report, "--history", history, "--workers", "2",
         ]);
 
@@ -126,7 +126,7 @@ public class TwoSuitesTests
         var report = Path.Combine(scratch, "report.json");
 
         var r = Harness.Mutate("TwoSuites",
-            "--project", Lib, "--tests-project", Unit, "--tests-project", Red, "--json", report, "--workers", "2");
+            "--project", Lib, "--test-project", Unit, "--test-project", Red, "--json", report, "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
         await Assert.That(r.ExitCode).IsEqualTo(1).Because(r.Merged);
@@ -145,7 +145,7 @@ public class TwoSuitesTests
         var report = Path.Combine(scratch, "report.json");
 
         var r = Harness.Mutate("TwoSuites",
-            "--project", Lib, "--tests-project", Unit, "--tests-project", Integration, "--test-class", "UnitTests",
+            "--project", Lib, "--test-project", Unit, "--test-project", Integration, "--test-class", "UnitTests",
             "--json", report, "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);

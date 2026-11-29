@@ -41,7 +41,7 @@ These are single-target examples. To measure an operator on several targets, use
 ```bash
 # A gated flag (or several): run A with it off, run B with it on, analyse.
 scripts/corpus-ab/run.sh flag ~/.cache/corpus-ab/clones/shouldly ~/.cache/corpus-ab/ab-sh --assignment-removal -- \
-  --project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj
+  --project src/Shouldly/Shouldly.csproj --test-project src/Shouldly.Tests/Shouldly.Tests.csproj
 
 # A change that removes mutants instead of adding a gated category (the carve-out
 # registry): save a control once, then compare a run against it.
@@ -52,7 +52,7 @@ scripts/corpus-ab/run.sh control <clone> ~/.cache/corpus-ab/new-sh ~/.cache/corp
 
 Everything after `--` is passed to every run unchanged. The harness adds `--plain`,
 `--baseline-only` (run A), the flags (run B) and the report paths. Don't pass
-`--shared-output`, on the command line or in the target's config: the harness reads each
+`--shared-output`: the harness reads each
 run's catalog from the target's `obj/mutato/`, and stops if a run resolved shared output.
 Before every run it deletes the clone's persisted `obj/mutato/mutants*.json` files (a
 non-Debug `--configuration` names its catalog `mutants.<Configuration>.json`). That

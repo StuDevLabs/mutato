@@ -7,13 +7,13 @@
 #   env      VAR=value pairs; {clone} is the clone path
 #   prebuild a command run once from dir on a fresh clone
 name	repo	sha	dir	args	env	prebuild
-h2m	https://github.com/baynezy/Html2Markdown	b9f7c50	.	--project src/Html2Markdown/Html2Markdown.csproj --tests-project test/Html2Markdown.Test/Html2Markdown.Test.csproj --tf net8.0	TestPath={clone}/test/Html2Markdown.Test/Files/	-
-lunr	https://github.com/bleroy/lunr-core	499f4aa	.	--project LunrCore/LunrCore.csproj --tests-project LunrCoreTests/LunrCoreTests.csproj	-	-
-flatsharp	https://github.com/jamescourtney/FlatSharp	8da3938	src/Tests/Stryker/Tests	--project ../CodeGen/CodeGen.csproj --tests-project StrykerTests.csproj	-	dotnet build -c Debug -v q -nologo
-dekaf	https://github.com/thomhurst/Dekaf	14e23ce3f	.	--project src/Dekaf/Dekaf.csproj --tests-project tests/Dekaf.Tests.Mutation.Protocol/Dekaf.Tests.Mutation.Protocol.csproj --files Protocol/KafkaProtocolReader.cs,Protocol/KafkaProtocolWriter.cs	-	-
-giraffe	https://github.com/giraffe-fsharp/Giraffe	385eeed	.	--project src/Giraffe/Giraffe.fsproj --tests-project tests/Giraffe.Tests/Giraffe.Tests.fsproj --tf net8.0	-	-
-polly	https://github.com/App-vNext/Polly	289f2980	.	--project src/Polly.Core/Polly.Core.csproj --tests-project test/Polly.Core.Tests/Polly.Core.Tests.csproj --tf net10.0	-	-
-cake	https://github.com/cake-build/cake	329e253	.	--project src/Cake.Core/Cake.Core.csproj --tests-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0	-	-
-fennecs	https://github.com/outfox/fennecs	09863c4	.	--project src/fennecs/fennecs.csproj --tests-project src/fennecs.tests/fennecs.tests.csproj --tf net10.0	-	-
-shouldly	https://github.com/shouldly/shouldly	ff69151d	.	--project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj	-	-
-kevlar	https://github.com/thomhurst/Kevlar	11e24c5	.	--project src/Kevlar/Kevlar.csproj --tests-project tests/Kevlar.Tests/Kevlar.Tests.csproj -c Release	-	-
+h2m	https://github.com/baynezy/Html2Markdown	b9f7c50	.	--project src/Html2Markdown/Html2Markdown.csproj --test-project test/Html2Markdown.Test/Html2Markdown.Test.csproj --tf net8.0	TestPath={clone}/test/Html2Markdown.Test/Files/	-
+lunr	https://github.com/bleroy/lunr-core	499f4aa	.	--project LunrCore/LunrCore.csproj --test-project LunrCoreTests/LunrCoreTests.csproj	-	-
+flatsharp	https://github.com/jamescourtney/FlatSharp	8da3938	src/Tests/Stryker/Tests	--project ../CodeGen/CodeGen.csproj --test-project StrykerTests.csproj	-	dotnet build -c Debug -v q -nologo
+dekaf	https://github.com/thomhurst/Dekaf	14e23ce3f	.	--project src/Dekaf/Dekaf.csproj --test-project tests/Dekaf.Tests.Mutation.Protocol/Dekaf.Tests.Mutation.Protocol.csproj --files Protocol/KafkaProtocolReader.cs,Protocol/KafkaProtocolWriter.cs	-	-
+giraffe	https://github.com/giraffe-fsharp/Giraffe	385eeed	.	--project src/Giraffe/Giraffe.fsproj --test-project tests/Giraffe.Tests/Giraffe.Tests.fsproj --tf net8.0	-	-
+polly	https://github.com/App-vNext/Polly	289f2980	.	--project src/Polly.Core/Polly.Core.csproj --test-project test/Polly.Core.Tests/Polly.Core.Tests.csproj --tf net10.0	-	-
+cake	https://github.com/cake-build/cake	329e253	.	--project src/Cake.Core/Cake.Core.csproj --test-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0	-	-
+fennecs	https://github.com/outfox/fennecs	09863c4	.	--project src/fennecs/fennecs.csproj --test-project src/fennecs.tests/fennecs.tests.csproj --tf net10.0	-	-
+shouldly	https://github.com/shouldly/shouldly	ff69151d	.	--project src/Shouldly/Shouldly.csproj --test-project src/Shouldly.Tests/Shouldly.Tests.csproj	-	-
+kevlar	https://github.com/thomhurst/Kevlar	11e24c5	.	--project src/Kevlar/Kevlar.csproj --test-project tests/Kevlar.Tests/Kevlar.Tests.csproj -c Release	-	-

@@ -19,7 +19,7 @@ public class LazyInitRoutingTests
 
         var r = Harness.Mutate("StaticInitHelper",
             "--project", Path.Combine(fx, "StaticInitHelper", "StaticInitHelper.csproj"),
-            "--tests-project", Path.Combine(fx, "StaticInitHelper.Tests", "StaticInitHelper.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "StaticInitHelper.Tests", "StaticInitHelper.Tests.csproj"),
             "--json", report,
             "--workers", "1",
             "--no-recheck");

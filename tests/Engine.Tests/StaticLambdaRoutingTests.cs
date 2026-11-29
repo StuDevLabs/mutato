@@ -19,7 +19,7 @@ public class StaticLambdaRoutingTests
 
         var r = Harness.Mutate("StaticLambda",
             "--project", Path.Combine(fx, "StaticLambda", "StaticLambda.csproj"),
-            "--tests-project", Path.Combine(fx, "StaticLambda.Tests", "StaticLambda.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "StaticLambda.Tests", "StaticLambda.Tests.csproj"),
             "--json", report,
             "--workers", "1",
             "--no-recheck");

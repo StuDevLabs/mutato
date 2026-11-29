@@ -39,15 +39,15 @@ measure() {
 for t in "${TARGETS[@]}"; do
   case $t in
     justsaying) measure justsaying "$CORPUS/justsaying" \
-      --project src/JustSaying/JustSaying.csproj --tests-project tests/JustSaying.UnitTests/JustSaying.UnitTests.csproj ;;
+      --project src/JustSaying/JustSaying.csproj --test-project tests/JustSaying.UnitTests/JustSaying.UnitTests.csproj ;;
     shouldly) measure shouldly "$CORPUS/shouldly" \
-      --project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj ;;
+      --project src/Shouldly/Shouldly.csproj --test-project src/Shouldly.Tests/Shouldly.Tests.csproj ;;
     cake) measure cake "$CORPUS/cake" \
-      --project src/Cake.Core/Cake.Core.csproj --tests-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0 ;;
+      --project src/Cake.Core/Cake.Core.csproj --test-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0 ;;
     lunr) measure lunr "$CORPUS/lunr-core" \
-      --project LunrCore/LunrCore.csproj --tests-project LunrCoreTests/LunrCoreTests.csproj ;;
+      --project LunrCore/LunrCore.csproj --test-project LunrCoreTests/LunrCoreTests.csproj ;;
     glosharp) measure glosharp "$CORPUS/glosharp" \
-      --project src/GloSharp.Core/GloSharp.Core.csproj --tests-project tests/GloSharp.Tests/GloSharp.Tests.csproj ;;
+      --project src/GloSharp.Core/GloSharp.Core.csproj --test-project tests/GloSharp.Tests/GloSharp.Tests.csproj ;;
     *) echo "unknown target: $t" >&2; exit 2 ;;
   esac
 done

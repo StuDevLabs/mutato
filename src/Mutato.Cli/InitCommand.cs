@@ -10,8 +10,8 @@ namespace Mutato.Cli;
 //   2. (opt-in, `--hooks`) add the Mutato.Testing hooks package to every test
 //      project (pinned to the tool's own version — the packages ship in lockstep),
 //   3. set up the `.mutato/` home (#224): a starter config.json + the .gitignore
-//      that keeps reports/ untracked, migrating a legacy mutation-config.json and —
-//      when asked — importing an existing Stryker.NET config (StrykerImport),
+//      that keeps reports/ untracked, and — when asked — importing an existing
+//      Stryker.NET config (StrykerImport),
 //   4. hint at a pinned tool manifest if the repo has none (the CI-friendly setup).
 // The hooks package is optional — `mutato` runs fine without it — so init leaves
 // it off by default and only adds it when asked with `--hooks`.
@@ -51,7 +51,7 @@ public static class InitCommand
 
         projects = projects is { Count: > 0 } ? projects : null;
         testsProjects = testsProjects is { Count: > 0 } ? testsProjects : null;
-        // A --tests-project given to init wins over a Stryker config's test-projects, as any flag wins.
+        // A --test-project given to init wins over a Stryker config's test-projects, as any flag wins.
         var testsGiven = testsProjects is not null;
 
         // The mascot lives here and nowhere else on the hot path: init is a one-time, interactive
@@ -233,20 +233,12 @@ public static class InitCommand
         }
         else
         {
-            // A pre-.mutato mutation-config.json migrates: its values carry over verbatim
-            // (they were cwd-relative, and config.json resolves against the same directory
-            // — the parent of .mutato/). The old file stays put; config.json wins.
-            var legacyPath = Path.Combine(cwd, MutationConfig.LegacyFileName);
-            var legacy = File.Exists(legacyPath) ? MutationConfig.TryLoadLegacyRaw(legacyPath) : null;
             File.WriteAllText(
                 cfgPath,
-                StarterConfig([.. projects.Select(Rel)], [.. testsProjects.Select(Rel)], legacy, fromStryker));
-            Console.WriteLine((legacy, fromStryker) switch
-            {
-                (not null, _) => $"  config: wrote {cfgRel} (migrated from {MutationConfig.LegacyFileName} — the old file can be deleted)",
-                (null, not null) => $"  config: wrote {cfgRel} (with the Stryker settings above)",
-                _ => $"  config: wrote {cfgRel}",
-            });
+                StarterConfig([.. projects.Select(Rel)], [.. testsProjects.Select(Rel)], fromStryker));
+            Console.WriteLine(fromStryker is not null
+                ? $"  config: wrote {cfgRel} (with the Stryker settings above)"
+                : $"  config: wrote {cfgRel}");
         }
 
         // 3. CI tip: a pinned local tool beats a globally installed one in a pipeline.
@@ -335,13 +327,13 @@ public static class InitCommand
         if (leftOut.Count == 0)
         {
             return [new("test-projects", testsGiven
-                ? "--tests-project given to init wins"
+                ? "--test-project given to init wins"
                 : shapedDefaults
                     ? "init chose the test projects above, with these checked by default"
                     : "init chose the test projects above")];
         }
         var why = testsGiven
-            ? "not among the --tests-project given to init, which wins"
+            ? "not among the --test-project given to init, which wins"
             : "not among the test projects init chose above";
         return [.. leftOut.Select(s => new StrykerImport.Dropped($"test-projects {s}", why))];
     }
@@ -399,13 +391,13 @@ public static class InitCommand
             options,
             projectDir == "." ? "" : projectDir,
             configDir == "." ? "" : configDir);
-        if (mapping.Config.TestsProject is { } strykerSuites)
+        if (mapping.Config.TestProject is { } strykerSuites)
         {
             // The test projects are init's choice above; the Stryker list was only its default, or lost to a flag.
-            mapping.Config.TestsProject = null;
+            mapping.Config.TestProject = null;
             mapping = mapping with
             {
-                Imported = [.. mapping.Imported.Where(i => !i.StartsWith("tests-project ", StringComparison.Ordinal))],
+                Imported = [.. mapping.Imported.Where(i => !i.StartsWith("test-project ", StringComparison.Ordinal))],
                 NotImported = [.. mapping.NotImported, .. SuitesNotImported(strykerSuites, suites, cwd, testsGiven,
                     shapedDefaults)],
             };
@@ -458,7 +450,7 @@ public static class InitCommand
             case false:
                 // Discovery (or the flags) stays in charge — say so rather than override it.
                 Console.WriteLine(
-                    $"{Indent}its {Named()} doesn't match {above} — kept them; pass --project/--tests-project to change it");
+                    $"{Indent}its {Named()} doesn't match {above} — kept them; pass --project/--test-project to change it");
                 break;
         }
         return true;
@@ -485,10 +477,8 @@ public static class InitCommand
         }.OfType<string>());
     }
 
-    // The starter config: the `$schema` link, the resolved pair, any values migrated from a
-    // legacy mutation-config.json (minus its own pair — flags/discovery just re-resolved
-    // that) or imported from a Stryker config (the legacy file wins a key both set), then the
-    // common knobs not already set, as `//` lines a user uncomments in place. Every property
+    // The starter config: the `$schema` link, the resolved projects, any values imported from a
+    // Stryker config, then the common knobs not already set, as `//` lines a user uncomments in place. Every property
     // line ends in a comma (the loader and the schema both allow trailing commas), so any
     // subset of the commented lines can be uncommented without touching its neighbours.
     // mutato doesn't read Stryker's comments. A region of whole declarations maps to
@@ -518,39 +508,21 @@ public static class InitCommand
     static string StarterConfig(
         IReadOnlyList<string> projects,
         IReadOnlyList<string> testsProjects,
-        MutationConfig? legacy,
         MutationConfig? stryker = null)
     {
-        var cfg = legacy ?? new MutationConfig();
-        if (stryker is not null)
+        var cfg = new MutationConfig
         {
-            cfg.Since ??= stryker.Since;
-            cfg.Files ??= stryker.Files;
-            cfg.Workers ??= stryker.Workers;
-            cfg.Configuration ??= stryker.Configuration;
-            cfg.Tf ??= stryker.Tf;
-            cfg.IgnoreMethods ??= stryker.IgnoreMethods;
-            if (stryker.Thresholds is { } t)
-            {
-                // A legacy threshold wins, and keeps the basis it was written for (covered, unless it says
-                // otherwise): adopting Stryker's "all" under it would change what its break gates (CodeRabbit).
-                bool legacyThresholds = cfg.Thresholds is { High: not null } or { Break: not null };
-                cfg.Thresholds ??= new MutationConfig.ThresholdConfig();
-                cfg.Thresholds.High ??= t.High;
-                cfg.Thresholds.Break ??= t.Break;
-                if (!legacyThresholds)
-                {
-                    cfg.Thresholds.Basis ??= t.Basis;
-                }
-            }
-        }
+            Since = stryker?.Since,
+            Files = stryker?.Files,
+            Workers = stryker?.Workers,
+            Configuration = stryker?.Configuration,
+            Tf = stryker?.Tf,
+            IgnoreMethods = stryker?.IgnoreMethods,
+            Thresholds = stryker?.Thresholds,
+        };
         cfg.Schema = MutationConfig.SchemaUrl;
-        // A plain string for one value, an array for several (StringOrArrayConverter, ADR 0002).
         cfg.Project = [.. projects.Select(p => Portable(p))];
-        cfg.TestsProject = [.. testsProjects.Select(p => Portable(p))];
-        cfg.Tests = Portable(cfg.Tests);
-        cfg.Json = Portable(cfg.Json);
-        cfg.Html = Portable(cfg.Html);
+        cfg.TestProject = [.. testsProjects.Select(p => Portable(p))];
 
         var json = cfg.ToJson().TrimEnd();
         var w = new StringWriter();
@@ -574,11 +546,11 @@ public static class InitCommand
                 ? [("\"thresholds\": { \"high\": 80, \"break\": 60 },", "score colours; below break exits 2 (CI gate)")]
                 : Array.Empty<(string, string?)>(),
         ];
-        // A key the config already sets (migrated or imported) isn't offered again as a comment.
+        // A key the config already sets (imported) isn't offered again as a comment.
         using var written = JsonDocument.Parse(json);
         var present = written.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         knobs = [.. knobs.Where(k => !present.Contains(k.Setting[1..k.Setting.IndexOf('"', 1)]))];
-        // Empty when a migrated config already sets every knob: nothing to pad, and Max would throw.
+        // Empty when an import already sets every knob: nothing to pad, and Max would throw.
         var width = knobs.Select(k => k.Setting.Length).DefaultIfEmpty().Max();
         foreach (var (setting, note) in knobs)
         {

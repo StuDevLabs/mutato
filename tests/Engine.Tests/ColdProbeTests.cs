@@ -23,7 +23,7 @@ public class ColdProbeTests
         string[] Args(string report) =>
         [
             "--project", Path.Combine(fx, "TUnitColdProbe/TUnitColdProbe.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitColdProbe.Tests/TUnitColdProbe.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TUnitColdProbe.Tests/TUnitColdProbe.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             "--no-history",
@@ -104,7 +104,7 @@ public class ColdProbeTests
         string[] Args(string report) =>
         [
             "--project", Path.Combine(fx, "TUnitColdProbe/TUnitColdProbe.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitColdProbe.Tests/TUnitColdProbe.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TUnitColdProbe.Tests/TUnitColdProbe.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             "--history", history,

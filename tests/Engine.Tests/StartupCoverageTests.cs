@@ -25,7 +25,7 @@ public class StartupCoverageTests
 
         var r = Harness.Mutate("StartupCoverage",
             "--project", Path.Combine(fx, "StartupCoverage", "StartupCoverage.csproj"),
-            "--tests-project", Path.Combine(fx, "StartupCoverage.Tests", "StartupCoverage.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "StartupCoverage.Tests", "StartupCoverage.Tests.csproj"),
             "--json", report,
             "--workers", "2");
 
@@ -88,7 +88,7 @@ public class StartupCoverageTests
 
         var r = Harness.Mutate("WarmFirstLeftovers",
             "--project", Path.Combine(fx, "WarmFirstLeftovers", "WarmFirstLeftovers.csproj"),
-            "--tests-project", Path.Combine(fx, "WarmFirstLeftovers.Tests", "WarmFirstLeftovers.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "WarmFirstLeftovers.Tests", "WarmFirstLeftovers.Tests.csproj"),
             "--json", report,
             "--no-recheck",
             "--workers", "1");

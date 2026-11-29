@@ -27,7 +27,7 @@ public class ZeroTestBaselineTests
 
         var r = Harness.Mutate("ColdCctor",
             "--project", Path.Combine(fx, "ColdCctor", "ColdCctor.csproj"),
-            "--tests-project", Path.Combine(fx, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
             "--test-class", "ColdCctor.Tests.NoSuchClass",
             "--host", host,
             "--json", report,
@@ -60,7 +60,7 @@ public class ZeroTestBaselineTests
 
         var r = Harness.Mutate("ColdCctor",
             "--project", Path.Combine(fx, "ColdCctor", "ColdCctor.csproj"),
-            "--tests-project", Path.Combine(fx, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
             "--test-class", "ColdCctor.Tests.NoSuchClass",
             "--host", "mtp",
             "--baseline-only");

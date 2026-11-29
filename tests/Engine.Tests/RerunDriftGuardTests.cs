@@ -54,7 +54,7 @@ public class RerunDriftGuardTests
         var fx = Harness.Fixture("RerunDrift");
         return Harness.Mutate("RerunDrift", env,
             "--project", Path.Combine(fx, "RerunDrift.FSharp", "RerunDrift.FSharp.fsproj"),
-            "--tests-project", Path.Combine(
+            "--test-project", Path.Combine(
                 fx,
                 "RerunDrift.FSharp.XunitV2.Tests",
                 "RerunDrift.FSharp.XunitV2.Tests.fsproj"),

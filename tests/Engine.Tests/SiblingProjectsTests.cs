@@ -26,7 +26,7 @@ public class SiblingProjectsTests
             root,
             "--project",
             Path.Combine(lib, "SiblingProjects.Ten.csproj"),
-            "--tests-project",
+            "--test-project",
             Path.Combine(root, "SiblingProjects.Tests", "SiblingProjects.Tests.csproj"),
             "--baseline-only",
             "--no-html");

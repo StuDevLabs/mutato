@@ -57,7 +57,7 @@ public class TargetsAndSuitesTests
 
         ProcResult Run(string report) => Harness.Mutate("TargetsSuites",
             "--project", Extras, "--project", Core,
-            "--tests-project", CoreTests, "--tests-project", AllTests,
+            "--test-project", CoreTests, "--test-project", AllTests,
             "--json", report, "--history", history, "--workers", "2");
 
         var first = Path.Combine(scratch, "first.json");
@@ -139,14 +139,14 @@ public class TargetsAndSuitesTests
         File.WriteAllText(idle, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
 
         var unreached = Harness.Mutate("TargetsSuites",
-            "--project", Core, "--project", stray, "--tests-project", CoreTests, "--tests-project", AllTests);
+            "--project", Core, "--project", stray, "--test-project", CoreTests, "--test-project", AllTests);
 
         await Assert.That(unreached.ExitCode).IsNotEqualTo(0);
         await Assert.That(unreached.Merged).Contains(
             "none of Core.Tests.csproj, All.Tests.csproj references Stray.csproj");
 
         var idleSuite = Harness.Mutate("TargetsSuites",
-            "--project", Core, "--project", Extras, "--tests-project", AllTests, "--tests-project", idle);
+            "--project", Core, "--project", Extras, "--test-project", AllTests, "--test-project", idle);
 
         await Assert.That(idleSuite.ExitCode).IsNotEqualTo(0);
         await Assert.That(idleSuite.Merged).Contains(

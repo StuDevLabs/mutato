@@ -25,7 +25,7 @@ public class WorkerDepsContextTests
 
         var r = Harness.Mutate("DepsContextScan",
             "--project", Path.Combine(fx, "DepsContextScan", "DepsContextScan.csproj"),
-            "--tests-project", Path.Combine(fx, "DepsContextScan.Tests", "DepsContextScan.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "DepsContextScan.Tests", "DepsContextScan.Tests.csproj"),
             "--json", report,
             "--workers", "2");
 

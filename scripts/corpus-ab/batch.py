@@ -83,7 +83,7 @@ def show(row, clone):
     for e in env:
         if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*=.*', e, re.S):
             raise TargetError(f'{row["name"]}: env entry {e!r} is not VAR=value')
-    margs = ['--project', row['project']] + (['--tests-project', row['tests']] if row['tests'] else [])
+    margs = ['--project', row['project']] + (['--test-project', row['tests']] if row['tests'] else [])
     margs += shlex.split(row['args'])
     arr = lambda xs: '(' + ' '.join(q(x) for x in xs) + ')'
     return '\n'.join([

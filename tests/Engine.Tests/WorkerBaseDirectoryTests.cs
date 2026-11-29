@@ -24,7 +24,7 @@ public class WorkerBaseDirectoryTests
 
         var r = Harness.Mutate("BaseDirectory",
             "--project", Path.Combine(fx, "BaseDirectory", "BaseDirectory.csproj"),
-            "--tests-project", Path.Combine(fx, "BaseDirectory.Tests", "BaseDirectory.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "BaseDirectory.Tests", "BaseDirectory.Tests.csproj"),
             "--json", report,
             "--workers", "2");
 

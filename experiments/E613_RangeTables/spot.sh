@@ -21,7 +21,7 @@ one() { # name src sha args...
 }
 mkdir -p $S/clones
 rc=0
-one shouldly ~/repos/shouldly ff69151d --project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj || rc=1
-one yamldotnet ~/realworld/clones/sweep-1124/YamlDotNet 4f7e6e3 --project YamlDotNet/YamlDotNet.csproj --tests-project YamlDotNet.Test/YamlDotNet.Test.csproj || rc=1
-one scriban ~/realworld/clones/sweep-1124/scriban 2c2dc65 --project src/Scriban/Scriban.csproj --tests-project src/Scriban.Tests/Scriban.Tests.csproj || rc=1
+one shouldly ~/repos/shouldly ff69151d --project src/Shouldly/Shouldly.csproj --test-project src/Shouldly.Tests/Shouldly.Tests.csproj || rc=1
+one yamldotnet ~/realworld/clones/sweep-1124/YamlDotNet 4f7e6e3 --project YamlDotNet/YamlDotNet.csproj --test-project YamlDotNet.Test/YamlDotNet.Test.csproj || rc=1
+one scriban ~/realworld/clones/sweep-1124/scriban 2c2dc65 --project src/Scriban/Scriban.csproj --test-project src/Scriban.Tests/Scriban.Tests.csproj || rc=1
 exit $rc

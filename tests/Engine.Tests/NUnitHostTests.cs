@@ -32,7 +32,7 @@ public class NUnitHostTests
 
         string[] args = [
             "--project", Path.Combine(fx, "NUnitNative", "NUnitNative.csproj"),
-            "--tests-project", Path.Combine(fx, "NUnitNative.Tests", "NUnitNative.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "NUnitNative.Tests", "NUnitNative.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             .. selection];

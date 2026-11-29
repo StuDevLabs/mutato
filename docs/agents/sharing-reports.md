@@ -12,11 +12,11 @@ From the repo root, against the bundled sample:
 ```bash
 dotnet run --project src/Mutato.Cli -c Release -- \
   --project sample/SampleLib/SampleLib.csproj \
-  --tests-project sample/SampleLib.Tests/SampleLib.Tests.csproj \
+  --test-project sample/SampleLib.Tests/SampleLib.Tests.csproj \
   --plain
 ```
 
-Any repo works — point `--project`/`--tests-project` at its target/test pair, or run from its
+Any repo works — point `--project`/`--test-project` at its target/test pair, or run from its
 root with no arguments and let discovery find them.
 
 No environment setup is needed: the engine resolves csc from `DOTNET_HOST_PATH` or the `dotnet`

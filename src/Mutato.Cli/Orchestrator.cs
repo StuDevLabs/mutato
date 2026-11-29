@@ -1393,7 +1393,6 @@ public static partial class Orchestrator
         IReadOnlyList<string>? TestsProjects,
         IReadOnlyList<IReadOnlyList<string>>? Reaches,
         IReadOnlyList<string>? SuiteTargets,
-        string? Target,
         string? Tf,
         string? Filter,
         string? Files,
@@ -1461,13 +1460,15 @@ public static partial class Orchestrator
         };
     }
 
+    // A config list as the comma-joined value its flag takes (--files, --test-class).
+    private static string? Joined(string[]? values) => values is { Length: > 0 } ? string.Join(',', values) : null;
+
     private static RunPlan? ResolvePlan(MutateOptions opts)
     {
         // --timeout default: the warm-phase per-mutant budget ceiling, in seconds.
         const int DefaultTimeoutSec = 10;
 
-        // Config: .mutato/config.json, the legacy ./mutation-config.json, or --config
-        // <file> (format by extension). CLI flags override it.
+        // Config: .mutato/config.json, or --config <file>. CLI flags override it.
         var cwd = Directory.GetCurrentDirectory();
         SetupLog.Configure(RunUi.IsPlain(opts.Plain));
         var config = MutationConfig.Load(opts.Config, cwd, out var configPath);
@@ -1497,7 +1498,7 @@ public static partial class Orchestrator
         var project = projects?.FirstOrDefault();
         var tests = opts.Tests ?? config.Tests;
         // The suites, in the order given: they are scored in it (ADR 0002). A flag replaces the config's list.
-        IReadOnlyList<string>? testsProjects = opts.TestsProject ?? config.TestsProject;
+        IReadOnlyList<string>? testsProjects = opts.TestProject ?? config.TestProject;
         var testsProject = testsProjects?.FirstOrDefault();
 
         // Zero-config first run: nothing specified anywhere → discover a target/test pair, or, where none stands out,
@@ -1526,7 +1527,7 @@ public static partial class Orchestrator
                 }
             }
         }
-        // --tests-project alone (e.g. the hooks package's /t:Mutate target): the target is
+        // --test-project alone (e.g. the hooks package's /t:Mutate target): the target is
         // the test project's single non-test ProjectReference. Several suites each derive theirs (ADR 0002).
         else if (project is null && testsProject is not null
             && DerivedTargets(testsProjects!) is { } derived)
@@ -1549,7 +1550,7 @@ public static partial class Orchestrator
             if (found.Count == 0)
             {
                 SetupLog.Refuse($"no test project found for {string.Join(", ", wanted.Select(Path.GetFileName))}: none "
-                    + $"under {root} reaches one and is named for it or references it directly. Pass --tests-project");
+                    + $"under {root} reaches one and is named for it or references it directly. Pass --test-project");
                 return null;
             }
             testsProjects = found;
@@ -1564,7 +1565,7 @@ public static partial class Orchestrator
         if (project is null || (tests is null && testsProject is null))
         {
             SetupLog.Refuse(
-                "no project/tests resolved — pass --project with --tests/--tests-project, add a "
+                "no project/tests resolved — pass --project with --tests/--test-project, add a "
               + ".mutato/config.json, or run `mutato init`. See `mutato --help`.");
             return null;
         }
@@ -1584,8 +1585,8 @@ public static partial class Orchestrator
         project = targets[0];
         // Before BuildTooling, which writes into the first target's obj/mutato: nothing is touched for a run refused here.
         var suites = testsProjects?.Select(PathCanon.Full).Distinct(PathCanon.Comparer).ToList();
-        if (((suites is { Count: > 1 } ? SeveralSuitesProblem(tests, opts.Target) : null)
-                ?? (targets.Count > 1 ? SeveralTargetsProblem(tests, suites, opts.Target) : null)) is { } flagsProblem)
+        if (((suites is { Count: > 1 } ? SeveralSuitesProblem(tests) : null)
+                ?? (targets.Count > 1 ? SeveralTargetsProblem(tests, suites) : null)) is { } flagsProblem)
         {
             SetupLog.Refuse(flagsProblem);
             return null;
@@ -1607,26 +1608,30 @@ public static partial class Orchestrator
             SetupLog.Refuse(problem);
             return null;
         }
-        bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
+        bool numericLiterals = opts.NumericLiterals || config.HasOperator(MutationConfig.NumericLiteralsOperator);
         bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
         IReadOnlySet<GatedOperator> gated = new (bool On, GatedOperator Op)[]
         {
-            (opts.CollectionLiterals || (config.CollectionLiterals ?? false), GatedOperator.CollectionLiterals),
-            (opts.PatternConstants || (config.PatternConstants ?? false), GatedOperator.PatternConstants),
-            (opts.ForceConditionals || (config.ForceConditionals ?? false), GatedOperator.ForceConditionals),
-            (opts.OptionDefaults || (config.OptionDefaults ?? false), GatedOperator.OptionDefaults),
-            (opts.BlankPredicates || (config.BlankPredicates ?? false), GatedOperator.BlankPredicates),
-            (opts.GuardRemoval || (config.GuardRemoval ?? false), GatedOperator.GuardRemoval),
-            (opts.AssignmentRemoval || (config.AssignmentRemoval ?? false), GatedOperator.AssignmentRemoval),
-            (opts.CallRemoval || (config.CallRemoval ?? false), GatedOperator.CallRemoval),
-            (opts.LinqUnwrap || (config.LinqUnwrap ?? false), GatedOperator.LinqUnwrap),
-            (opts.MathMethods || (config.MathMethods ?? false), GatedOperator.MathMethods),
-            (opts.DateTimeUnits || (config.DateTimeUnits ?? false), GatedOperator.DateTimeUnits),
-            (opts.NumericUnary || (config.NumericUnary ?? false), GatedOperator.NumericUnary),
-            (opts.ForIncrements || (config.ForIncrements ?? false), GatedOperator.ForIncrements),
+            (opts.CollectionLiterals || config.HasOperator(
+                GatedOperators.CollectionLiterals), GatedOperator.CollectionLiterals),
+            (opts.PatternConstants || config.HasOperator(
+                GatedOperators.PatternConstants), GatedOperator.PatternConstants),
+            (opts.ForceConditionals || config.HasOperator(
+                GatedOperators.ForceConditionals), GatedOperator.ForceConditionals),
+            (opts.OptionDefaults || config.HasOperator(GatedOperators.OptionDefaults), GatedOperator.OptionDefaults),
+            (opts.BlankPredicates || config.HasOperator(GatedOperators.BlankPredicates), GatedOperator.BlankPredicates),
+            (opts.GuardRemoval || config.HasOperator(GatedOperators.GuardRemoval), GatedOperator.GuardRemoval),
+            (opts.AssignmentRemoval || config.HasOperator(
+                GatedOperators.AssignmentRemoval), GatedOperator.AssignmentRemoval),
+            (opts.CallRemoval || config.HasOperator(GatedOperators.CallRemoval), GatedOperator.CallRemoval),
+            (opts.LinqUnwrap || config.HasOperator(GatedOperators.LinqUnwrap), GatedOperator.LinqUnwrap),
+            (opts.MathMethods || config.HasOperator(GatedOperators.MathMethods), GatedOperator.MathMethods),
+            (opts.DateTimeUnits || config.HasOperator(GatedOperators.DateTimeUnits), GatedOperator.DateTimeUnits),
+            (opts.NumericUnary || config.HasOperator(GatedOperators.NumericUnary), GatedOperator.NumericUnary),
+            (opts.ForIncrements || config.HasOperator(GatedOperators.ForIncrements), GatedOperator.ForIncrements),
         }.Where(g => g.On).Select(g => g.Op).ToHashSet();
         bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
-        bool sharedOutput = opts.SharedOutput || (config.SharedOutput ?? false);
+        bool sharedOutput = opts.SharedOutput;
         if (sharedOutput)
         {
             // Say it out loud. The whole hazard of in-place emission is that it is INVISIBLE
@@ -1683,16 +1688,15 @@ public static partial class Orchestrator
             TestsProjects: testsProject is null ? null : suites is { Count: > 1 } ? suites : [testsProject],
             Reaches: suites is { Count: > 1 } ? reaches : null,
             SuiteTargets: null,
-            Target: opts.Target,
             Tf: opts.Tf ?? config.Tf,
             Filter: opts.Filter ?? config.Filter,
-            Files: opts.Files ?? config.Files,
+            Files: opts.Files ?? Joined(config.Files),
             Since: since,
             SinceScope: sinceScope,
             // Each key on its own, CLI over config, so a repo's committed exclusion still applies under a CLI --test-class.
             Selection: TestSelection.From(
-                opts.TestClass ?? config.TestClass,
-                opts.ExcludeTestClass ?? config.ExcludeTestClass),
+                opts.TestClass ?? Joined(config.TestClass),
+                opts.ExcludeTestClass ?? Joined(config.ExcludeTestClass)),
             // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
             Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null,
             Workers: opts.Workers ?? config.Workers ?? CpuTopology.DefaultWorkers(),
@@ -1746,23 +1750,20 @@ public static partial class Orchestrator
 
     /// <summary>
     /// Why a run can't take several targets, before anything builds (ADR 0002); null when it can. Each suite builds the
-    /// targets it reaches in one pass through the wrapper; a prebuilt --tests and the two-step path stay single-target.
+    /// targets it reaches in one pass through the wrapper; a prebuilt --tests stays single-target.
     /// </summary>
-    internal static string? SeveralTargetsProblem(
-        string? tests,
-        IReadOnlyList<string>? testsProjects,
-        string? target) =>
-        testsProjects is not { Count: > 0 } || tests is not null || target is not null
-            ? "several targets are built in one pass through --tests-project; --tests and --target take one target"
+    internal static string? SeveralTargetsProblem(string? tests, IReadOnlyList<string>? testsProjects) =>
+        testsProjects is not { Count: > 0 } || tests is not null
+            ? "several targets are built in one pass through --test-project; --tests takes one target"
             : null;
 
     /// <summary>
     /// Why a run can't take these several suites, before anything builds (ADR 0002); null when it can. Each is built
-    /// through the wrapper: a prebuilt --tests and the two-step path stay single-suite.
+    /// through the wrapper: a prebuilt --tests stays single-suite.
     /// </summary>
-    internal static string? SeveralSuitesProblem(string? tests, string? target) =>
-        tests is not null || target is not null
-            ? "several test projects are built one after another through --tests-project; --tests and --target take one"
+    internal static string? SeveralSuitesProblem(string? tests) =>
+        tests is not null
+            ? "several test projects are built one after another through --test-project; --tests takes one"
             : null;
 
     /// <summary>The targets each suite reaches (ADR 0002): those of <paramref name="targets"/> in its
@@ -1875,11 +1876,11 @@ public static partial class Orchestrator
     /// <param name="suite">Which of the run's suites <paramref name="plan"/> builds (ADR 0002): the first draws the
     /// run's identity card, a later one says its build in a line.</param>
     private static BuildOutput? BuildAndInstrument(RunPlan plan, int suite = 0) =>
-        plan.TestsProject is not null && plan.Target is null
+        plan.TestsProject is not null
             ? BuildSinglePass(plan, suite)
             : BuildTwoStep(plan);
 
-    // SINGLE PASS (--tests-project, no --target override): build the TEST project
+    // SINGLE PASS (--test-project): build the TEST project
     // through csc-mutato. MSBuild flows CscToolPath down to project references, so the
     // wrapper sees the whole graph; MUTATO_ONLY makes it mutate exactly the target's
     // compilation and pass every other one through to the real csc verbatim. One
@@ -2461,60 +2462,37 @@ public static partial class Orchestrator
         }
     }
 
-    // Legacy two-step: a prebuilt --tests dll (or an explicit --target override) —
-    // plain-build the tests if a project was given, instrument the target separately,
-    // then swap the instrumented assembly into the test directory.
+    // Two-step: a prebuilt --tests dll — instrument the target on its own, then swap the
+    // instrumented assembly into the test directory.
     private static BuildOutput? BuildTwoStep(RunPlan plan)
     {
         var bt = plan.Bt;
-        var tests = plan.Tests;
         var targetTfms = bt.DetectTfms(plan.Project);
-        var testsTfms = plan.TestsProject is null ? [] : bt.DetectTfms(plan.TestsProject);
-        SayNewerThanHost(plan, testsTfms, targetTfms);
-        if (plan.TestsProject is { } testsProject)
-        {
-            if (TfmPolicy.FrameworkOnlyTests(testsTfms, Path.GetFileName(testsProject)) is { } frameworkOnly)
-            {
-                SetupLog.Refuse(frameworkOnly);
-                return null;
-            }
-            var testsTf = TfmPolicy.Pick(testsTfms, null);
-            SetupLog.BuildStarting($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) …",
-                Identity(plan, Path.GetFileName(plan.Project), plan.Tf ?? "", Path.GetFileName(testsProject), testsTf));
-            var tsw = Stopwatch.StartNew();
-            bt.Build(testsProject, testsTf);
-            tests = bt.GetProp(testsProject, testsTf, "TargetPath");
-            SetupLog.Fact(SetupFact.Build, $"  tests built in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}",
-                $"tests built [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]");
-        }
-        tests = Path.GetFullPath(tests!);
+        SayNewerThanHost(plan, [], targetTfms);
+        var tests = Path.GetFullPath(plan.Tests!);
         if (!File.Exists(tests))
         {
             Console.Error.WriteLine($"tests not found: {tests}");
             return null;
         }
-        var pinned = plan.TestsProject is { } tp ? ProjectDiscovery.PinnedTargetTf(tp, plan.Project) : null;
-        var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned);
+        var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, null);
         var targetFileName = bt.GetProp(plan.Project, tf, "TargetFileName");
         if (targetFileName.Length == 0)
         {
             Console.Error.WriteLine($"could not resolve TargetFileName for {plan.Project} ({tf})");
             return null;
         }
-        if (plan.TestsProject is null)
-        {
-            // A prebuilt --tests dll: nothing above said what this run is about to mutate.
-            SetupLog.Identity(Identity(plan, targetFileName, tf, Path.GetFileName(tests),
-                RunHistory.TargetFrameworkOf(tests) is { Length: > 0 } loaded ? loaded : "prebuilt"));
-        }
-        var target = Path.GetFullPath(plan.Target ?? Path.Combine(Path.GetDirectoryName(tests)!, targetFileName));
+        // Nothing above said what this run is about to mutate.
+        SetupLog.Identity(Identity(plan, targetFileName, tf, Path.GetFileName(tests),
+            RunHistory.TargetFrameworkOf(tests) is { Length: > 0 } loaded ? loaded : "prebuilt"));
+        var target = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(tests)!, targetFileName));
         if (!bt.IsInIsolatedOutput(target))
         {
-            // Reachable only via an explicit --tests <dll> / --target <dll>: the user pointed us
+            // Reachable only via an explicit --tests <dll>: the user pointed us
             // at build output we did not produce, so the instrumented swap lands there. Same
             // reasoning as the --shared-output warning — after the run nothing can tell.
             SetupLog.Urgent($"  ! instrumenting in place: {target} will hold a MUTATED assembly after this run "
-                            + "(--tests/--target point outside mutato's private output tree). Rebuild or clean "
+                            + "(--tests points outside mutato's private output tree). Rebuild or clean "
                             + "that directory before packaging.");
         }
         // No framework filter here: this build compiles the target alone, for tf, so there's no second compile to

@@ -20,7 +20,7 @@ Run the CLI straight from source instead of installing the tool:
 ```bash
 dotnet run --project src/Mutato.Cli -c Debug -- \
   --project sample/SampleLib/SampleLib.csproj \
-  --tests-project sample/SampleLib.Tests/SampleLib.Tests.csproj \
+  --test-project sample/SampleLib.Tests/SampleLib.Tests.csproj \
   --plain
 ```
 

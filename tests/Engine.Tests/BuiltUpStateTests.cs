@@ -25,7 +25,7 @@ public class BuiltUpStateTests
             root,
             new Dictionary<string, string> { ["MUTATO_TRACE"] = trace },
             "--project", Path.Combine(root, "BuiltUpState", "BuiltUpState.csproj"),
-            "--tests-project", Path.Combine(root, "BuiltUpState.Tests", "BuiltUpState.Tests.csproj"),
+            "--test-project", Path.Combine(root, "BuiltUpState.Tests", "BuiltUpState.Tests.csproj"),
             "--json", report,
             "--workers", "1");
 

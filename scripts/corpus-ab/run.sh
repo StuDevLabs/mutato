@@ -71,10 +71,10 @@ run() {
   echo "$label: $CLI $*" >&2
   $CLI "$@" --plain > "$OUT/$label.log" 2>&1 || rc=$?
   [ $rc -eq 0 ] || [ $rc -eq 2 ] || { echo "run $label failed (exit $rc):" >&2; tail -5 "$OUT/$label.log" >&2; exit 1; }
-  # The CLI announces the RESOLVED setting, so this also catches shared-output = true in
-  # .mutato/config.json or the legacy config, which the argument check above cannot see.
+  # The CLI announces the RESOLVED setting, so this also catches a spelling the argument
+  # check above misses (--shared-output=true).
   ! grep -q '^  ! --shared-output:' "$OUT/$label.log" \
-    || { echo "run $label resolved --shared-output (from a config file?): its catalog is a temp file, so the run cannot be measured" >&2; exit 1; }
+    || { echo "run $label resolved --shared-output: its catalog is a temp file, so the run cannot be measured" >&2; exit 1; }
 }
 
 case $MODE in

@@ -32,7 +32,7 @@ python3 "$HERE/analyse.py" "$OUT/A.catalog.json" "$OUT/B.catalog.json" "$OUT/B.r
 
 # As run on 2026-09-03 (macOS, load avg ~7):
 #   FusionCache @ cfe6339  --project src/ZiggyCreatures.FusionCache/ZiggyCreatures.FusionCache.csproj
-#                          --tests-project tests/ZiggyCreatures.FusionCache.Tests/ZiggyCreatures.FusionCache.Tests.csproj
+#                          --test-project tests/ZiggyCreatures.FusionCache.Tests/ZiggyCreatures.FusionCache.Tests.csproj
 #                          --test-class FusionCacheTests.DependencyInjectionTests --host mtp
-#   Shouldly    @ fc3a26d  --project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj
-#   OpenMcdf    @ 7897fa6  --project OpenMcdf/OpenMcdf.csproj --tests-project OpenMcdf.Tests/OpenMcdf.Tests.csproj --tf net10.0
+#   Shouldly    @ fc3a26d  --project src/Shouldly/Shouldly.csproj --test-project src/Shouldly.Tests/Shouldly.Tests.csproj
+#   OpenMcdf    @ 7897fa6  --project OpenMcdf/OpenMcdf.csproj --test-project OpenMcdf.Tests/OpenMcdf.Tests.csproj --tf net10.0

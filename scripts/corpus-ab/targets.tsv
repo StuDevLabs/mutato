@@ -7,7 +7,7 @@
 #   local    a clone on this box that holds sha (cloned from first, faster); '-' if none
 #   sha      the pinned commit every measurement checks out ('-' = never pinned)
 #   project  --project path, relative to the clone root
-#   tests    --tests-project path, relative to the clone root
+#   tests    --test-project path, relative to the clone root
 #   args     extra mutato args, shell-quoted (split with shlex)
 #   env      VAR=value pairs set for this target's runs, shell-quoted; {clone} = clone path
 #   workers  recommended -w (an explicit -w after batch.sh's -- wins)

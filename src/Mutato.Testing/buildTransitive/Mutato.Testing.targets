@@ -10,7 +10,7 @@
       <_MutatoLauncher Condition="Exists('$(MSBuildProjectDirectory)\.config\dotnet-tools.json') or Exists('$(MSBuildProjectDirectory)\..\.config\dotnet-tools.json')">dotnet tool run mutato --</_MutatoLauncher>
       <_MutatoLauncher Condition="'$(_MutatoLauncher)' == ''">mutato</_MutatoLauncher>
     </PropertyGroup>
-    <Exec Command="$(_MutatoLauncher) --tests-project &quot;$(MSBuildProjectFullPath)&quot;"
+    <Exec Command="$(_MutatoLauncher) --test-project &quot;$(MSBuildProjectFullPath)&quot;"
           WorkingDirectory="$(MSBuildProjectDirectory)" />
   </Target>
 

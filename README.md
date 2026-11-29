@@ -56,8 +56,8 @@ mutato           # your first mutation score
 
 `mutato init` presents suggested target and test projects as checklists (or asks nothing when a
 repo has one of each). You can also run `mutato` directly without `init`: with no
-`--project`/`--tests-project`, it reads `.mutato/config.json` (or legacy `./mutation-config.json`)
-if present, and otherwise auto-discovers the project pair under the current directory. There is
+`--project`/`--test-project`, it reads `.mutato/config.json` if present, and otherwise
+auto-discovers the project pair under the current directory. There is
 nothing to deploy alongside your tests — the runtime is compiled *into* the instrumented assembly
 as injected source.
 
@@ -65,7 +65,7 @@ as injected source.
 
 ```bash
 mutato --project src/YourLib/YourLib.csproj \
-       --tests-project test/YourLib.Tests/YourLib.Tests.csproj \
+       --test-project test/YourLib.Tests/YourLib.Tests.csproj \
        --filter YourLib.Retry \
        --workers 4
 ```
@@ -195,18 +195,19 @@ names) and a `.gitignore` to keep report output out of source control.
 
 - Any CLI flag overrides the matching config value.
 - Relative paths resolve against the directory holding `.mutato/`.
-- Legacy `./mutation-config.json` files still load (`mutato init` migrates them), and
-  `--config <file>` points at any other config file.
+- `--config <file>` points at any other config file.
+- A key that takes a list (`project`, `test-project`, `files`, `test-class`, `operators`, …) is
+  always a JSON array, even of one.
 - `//` comments and trailing commas are allowed (as in `appsettings.json`), unknown keys warn
   rather than fail, and `$schema` enables editor autocomplete and validation.
 
 ```json
 {
   "$schema": "https://mutato.dev/schema/v1/config.json",
-  "project": "src/Polly.Core/Polly.Core.csproj",
-  "tests-project": "test/Polly.Core.Tests/Polly.Core.Tests.csproj",
+  "project": ["src/Polly.Core/Polly.Core.csproj"],
+  "test-project": ["test/Polly.Core.Tests/Polly.Core.Tests.csproj"],
   "filter": "Polly.Retry.RetryHelper",
-  "files": "Retry/*.cs",
+  "files": ["Retry/*.cs"],
   "since": "origin/main",
   "workers": 4,
   "timeout": 10,

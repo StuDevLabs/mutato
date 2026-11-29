@@ -32,7 +32,7 @@ public class OutputRedirectHintTests
 
         var r = Harness.MutateIn(root,
             "--project", Path.Combine(root, "KnownVerdicts", "KnownVerdicts.csproj"),
-            "--tests-project", testsProj,
+            "--test-project", testsProj,
             "--baseline-only",
             "--no-html");
 

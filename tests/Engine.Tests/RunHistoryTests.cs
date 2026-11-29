@@ -24,7 +24,7 @@ public class RunHistoryTests
         string[] Args(string report) =>
         [
             "--project", Path.Combine(fx, "TUnitColdCount/TUnitColdCount.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitColdCount.Tests/TUnitColdCount.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TUnitColdCount.Tests/TUnitColdCount.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             "--history", history,
@@ -108,7 +108,7 @@ public class SurvivorReuseTests
         ProcResult Run(string report, params string[] extra) => Harness.MutateIn(root,
         [
             "--project", Path.Combine(root, "KnownVerdicts", "KnownVerdicts.csproj"),
-            "--tests-project", Path.Combine(root, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+            "--test-project", Path.Combine(root, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             "--history", history,
@@ -155,7 +155,7 @@ public class SurvivorReuseTests
         ProcResult Run(string report, params string[] extra) => Harness.MutateIn(root,
         [
             "--project", Path.Combine(root, "KnownVerdicts", "KnownVerdicts.csproj"),
-            "--tests-project", Path.Combine(root, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+            "--test-project", Path.Combine(root, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             "--history", history,

@@ -13,7 +13,7 @@ namespace Mutato.MtpDriver;
 /// The test-side half of the MTP warm host (see IMutatoDriver): loads the test
 /// assembly, detects the framework shim, and runs MTP applications over it,
 /// reporting to the host's corlib-only IMutatoRunSink. Everything MTP-typed lives
-/// in THIS assembly, so under --host mtp-isolated the whole thing loads into a
+/// in THIS assembly, so under --host mtp the whole thing loads into a
 /// test-rooted AssemblyLoadContext where the suite's own MTP is the only MTP.
 /// </summary>
 public sealed class MtpTestDriver : IMutatoDriver

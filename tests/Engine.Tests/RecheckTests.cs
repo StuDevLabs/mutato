@@ -32,7 +32,7 @@ public class RecheckTests
 
         var r = Harness.Mutate("FirstTouchCache",
             "--project", Path.Combine(fx, "FirstTouchCache", "FirstTouchCache.csproj"),
-            "--tests-project", Path.Combine(fx, "FirstTouchCache.Tests", "FirstTouchCache.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "FirstTouchCache.Tests", "FirstTouchCache.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             "--recheck");
@@ -86,7 +86,7 @@ public class RecheckTests
         ProcResult Run(string report, params string[] extra) => Harness.MutateIn(root,
         [
             "--project", Path.Combine(root, "FirstTouchCache", "FirstTouchCache.csproj"),
-            "--tests-project", Path.Combine(root, "FirstTouchCache.Tests", "FirstTouchCache.Tests.csproj"),
+            "--test-project", Path.Combine(root, "FirstTouchCache.Tests", "FirstTouchCache.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             "--history", history,
@@ -154,7 +154,7 @@ public class RecheckTests
             env,
         [
             "--project", Path.Combine(root, "FirstTouchOrder", "FirstTouchOrder.csproj"),
-            "--tests-project", Path.Combine(root, "FirstTouchOrder.Tests", "FirstTouchOrder.Tests.csproj"),
+            "--test-project", Path.Combine(root, "FirstTouchOrder.Tests", "FirstTouchOrder.Tests.csproj"),
             "--json", report,
             "--workers", "1",
             "--history", history,
@@ -216,7 +216,7 @@ public class RecheckTests
 
         var r = Harness.Mutate("NonIdempotentSuite",
             "--project", Path.Combine(fx, "NonIdempotentSuite", "NonIdempotentSuite.csproj"),
-            "--tests-project", Path.Combine(fx, "NonIdempotentSuite.Tests", "NonIdempotentSuite.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "NonIdempotentSuite.Tests", "NonIdempotentSuite.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             "--recheck");
@@ -254,7 +254,7 @@ public class RecheckTests
         // the scan that used to do the reporting.
         var r = Harness.Mutate("NonIdempotentSuite",
             "--project", Path.Combine(fx, "NonIdempotentSuite", "NonIdempotentSuite.csproj"),
-            "--tests-project", Path.Combine(fx, "NonIdempotentSuite.Tests", "NonIdempotentSuite.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "NonIdempotentSuite.Tests", "NonIdempotentSuite.Tests.csproj"),
             "--baseline-only",
             "--recheck");
 
