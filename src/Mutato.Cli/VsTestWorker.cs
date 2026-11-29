@@ -98,9 +98,12 @@ internal sealed class VsTestHost : ITestHost
             // RunTests sometimes never returned (#83). NUnit then skipped Cancel() and ran every
             // covering test instead, each failing on the poisoned deadline: a Markdig kill that
             // failed at its third test still ran 7,200 more.
+            // MSTest's stop flag is the exception: it is flipped here, before RecordResult returns, because a
+            // queued Cancel() races the adapter's next test (on a loaded 4-core CI runner, five more ran first).
             var exec = Volatile.Read(ref currentExec);
             if (exec is not null)
             {
+                exec.RequestStop();
                 Volatile.Write(ref cancelling, Task.Run(() =>
                 {
                     try
@@ -310,6 +313,21 @@ internal sealed class ExecutorRun : IDisposable
             c.GetParameters() is [{ ParameterType: var first }, .. var rest]
             && first == typeof(CancellationToken)
             && rest.All(p => p.HasDefaultValue));
+
+    /// <summary>
+    /// Flip the token MSTest checks before each test, on the caller's thread, so the test after a failing one
+    /// doesn't start. CancelAsync sets the flag now and runs the token's one callback (MSTest's own cancel, which
+    /// fires the tests' <c>TestContext</c> tokens) on the thread pool, not on the adapter's test thread that
+    /// called the bail. A no-op for other adapters, and once the run is over.
+    /// </summary>
+    public void RequestStop()
+    {
+        try
+        {
+            _ = stop?.CancelAsync();
+        }
+        catch (ObjectDisposedException) { }
+    }
 
     /// <summary>Stop the run. May throw once the run is over and disposed; callers swallow it.</summary>
     public void Cancel()
