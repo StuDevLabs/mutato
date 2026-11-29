@@ -1086,8 +1086,9 @@ namespace Mutato
         private static int _guardTick;
 
         // The stack position below which GuardStack leaves its fast path: before the runtime's line
-        // is found, the lowest position at which the runtime's check passed; after, that line.
-        // 0 until the thread's first guarded call. Positions are comparable on one thread only.
+        // is found, the lowest position at which the runtime's check passed; after, that line, or
+        // Unwinding while the guard's own exception unwinds. 0 until the thread's first guarded
+        // call. Positions are comparable on one thread only.
         [ThreadStatic]
         private static long _stackMark;
 
@@ -1103,6 +1104,31 @@ namespace Mutato
 
         [ThreadStatic]
         private static long _stackFloor;
+
+        // The runtime's line, kept while _stackMark is parked at Unwinding.
+        [ThreadStatic]
+        private static long _stackLine;
+
+        // _stackMark while the guard's own exception unwinds on this thread (#683), so every guarded call takes the
+        // slow path until one is back above the guard's line. A finally or catch runs as deep as the throw, and a
+        // guarded call there, with no watched step leading to it, would otherwise get the runtime's exception, which
+        // replaces the guard's in flight: a test expecting the library's own exception then passes (Fluid's
+        // RenderAsync releases its scope in a finally). The guard already judged this descent; it holds to that.
+        private const long Unwinding = long.MaxValue;
+
+        // The run that parked the mark: its mutant, test generation and test. Only that run's calls are held to its unwind; a
+        // later run on the same thread (a pool thread, the next mutant) whose first guarded call is already past the
+        // line meets the guard as before.
+        [ThreadStatic]
+        private static int _unwindingId;
+
+        [ThreadStatic]
+        private static int _unwindingGen;
+
+        // And its test, as ResolveTest names it: a host that runs several cases under one mutant without moving the
+        // generation (TUnit's direct host) still names each one. A finally in the unwind runs in the same test.
+        [ThreadStatic]
+        private static string _unwindingTest;
 
         // The last guarded call below the runtime's line, and its _guardTick: the guard throws its
         // own exception only one small step past that call, so it has seen the band above its line
@@ -1190,6 +1216,7 @@ namespace Mutato
 
             _stackPastLine = true;
             _stackMark = sp;
+            _stackLine = sp;
             _stackFloor = sp - StackReserve / 4;
             _bandSp = sp;
             _bandTick = _guardTick;
@@ -1203,6 +1230,23 @@ namespace Mutato
         // in the band, so it gets the runtime's exception, the one that check would have thrown.
         private static void BelowRuntimeLine(long sp)
         {
+            if (_stackMark == Unwinding)
+            {
+                if (sp < _stackFloor && _unwindingId == _activeId[0]
+                    && _unwindingGen == Volatile.Read(ref _testGen[0])
+                    && string.Equals(_unwindingTest, ResolveTest(out _), StringComparison.Ordinal))
+                {
+                    throw new MutationStackException();
+                }
+
+                // Back above the guard's line, or another run's call: the descent the guard judged is over.
+                _stackMark = _stackLine;
+                if (sp >= _stackLine)
+                {
+                    return;
+                }
+            }
+
             int tick = _guardTick;
             if (sp >= _stackFloor)
             {
@@ -1215,6 +1259,10 @@ namespace Mutato
 
             if (unchecked(tick - _bandTick) == 1 && _bandSp - sp <= StackReserve / 8)
             {
+                _stackMark = Unwinding;
+                _unwindingId = _activeId[0];
+                _unwindingGen = Volatile.Read(ref _testGen[0]);
+                _unwindingTest = ResolveTest(out _);
                 throw new MutationStackException();
             }
 
