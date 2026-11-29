@@ -237,10 +237,15 @@ public class VerdictLedgerTests
             ledger.Record(1, MutantStatus.Survived, reason: "warm lane: all 3 covering test(s) passed");
             ledger.Record(2, MutantStatus.Survived);
             ledger.Record(3, MutantStatus.Killed, killedBy: "T.A", reason: "warm lane: T.A — boom");
-            var outcome = ledger.Snapshot(catalog) with { FirstTouchLeftWarm = new HashSet<int> { 1, 2 } };
+            var outcome = ledger.Snapshot(catalog, new HashSet<int> { 1, 2 });
 
-            // The score is untouched: marking is not re-scoring.
-            await Assert.That(outcome.Survived).IsEqualTo(2);
+            // #682: the two survivors are not verified, so they leave the survivor count and the score; the kill stays.
+            await Assert.That(outcome.Survived).IsEqualTo(0);
+            await Assert.That(outcome.Unverified).IsEqualTo(2);
+            await Assert.That(outcome.Killed).IsEqualTo(1);
+            await Assert.That(outcome.Score).IsEqualTo(100);
+            await Assert.That(outcome.Survivors).IsEmpty();
+            await Assert.That(outcome.UnverifiedSurvivors.Select(m => m.Id)).IsEquivalentTo([1, 2]);
 
             var json = JsonNode.Parse(ReportSchema.BuildReport(outcome))!;
             var byId = json["files"]!.AsObject()
@@ -264,6 +269,8 @@ public class VerdictLedgerTests
             await Assert.That(htmlById[1]["firstTouch"]!.GetValue<bool>()).IsTrue();
             await Assert.That(htmlById[2]["firstTouch"]!.GetValue<bool>()).IsTrue();
             await Assert.That(htmlById[3]["firstTouch"]).IsNull();
+            await Assert.That(payload["totals"]!["survived"]!.GetValue<int>()).IsEqualTo(0);
+            await Assert.That(payload["totals"]!["unverified"]!.GetValue<int>()).IsEqualTo(2);
             // The badge text the app shows, and its explanation, ship in the app itself.
             await Assert.That(html).Contains("first touch");
         }
