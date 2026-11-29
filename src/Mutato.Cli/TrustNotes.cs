@@ -68,7 +68,8 @@ internal static class TrustNotes
         {
             notes.Add($"{marked} mutant(s) that only execute on first touch "
                 + "were left in warm lanes (rerouting them all exceeded the wall budget). Their verdicts depend "
-                + "on what else ran in the same worker first, and each one is marked \"first touch\".");
+                + "on what else ran in the same worker first, and each one is marked \"first touch\". Those that "
+                + "survived are left out of the score and the survivors.");
         }
 
         // #297 drift watch. Not "these verdicts are wrong" — a run that COMPLETED did so inside a

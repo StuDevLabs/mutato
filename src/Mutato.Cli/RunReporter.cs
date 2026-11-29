@@ -106,6 +106,7 @@ internal sealed class RunReporter : IDisposable
                 Killed = s.Killed,
                 Survived = s.Survived,
                 NoCoverage = s.NoCoverage,
+                Unverified = s.Unverified,
                 Timeouts = s.TimeoutCoop + s.TimeoutHard,
                 Score = Math.Round(s.Score, 1),
             },

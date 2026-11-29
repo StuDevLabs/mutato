@@ -70,6 +70,8 @@ public static class HtmlReport
             w.WriteNumber("killed", outcome.Killed);
             w.WriteNumber("survived", outcome.Survived);
             w.WriteNumber("noCoverage", outcome.NoCoverage);
+            // Survivors not verified (#682): first touch, over the reroute budget. Not in "survived" or the score.
+            w.WriteNumber("unverified", outcome.Unverified);
             w.WriteEndObject();
             // Trust notes (#170): whatever the run learned about whether these verdicts can be
             // believed — an isolation-audit divergence, a suite that is not idempotent in-process.
@@ -141,7 +143,7 @@ public static class HtmlReport
                 Pos(lineStarts, text, m.Source!.StartLine, m.Source.StartColumn),
                 Math.Max(Pos(lineStarts, text, m.Source.EndLine, m.Source.EndColumn),
                          Pos(lineStarts, text, m.Source.StartLine, m.Source.StartColumn) + 1),
-                m, m.Source.StartLine, outcome.StatusOf(m)))
+                m, m.Source.StartLine, outcome.StatusOf(m), Unverified(outcome, m)))
             .OrderBy(x => x.Start).ToList();
 
         w.WriteStartObject();
@@ -197,7 +199,7 @@ public static class HtmlReport
                 }
                 w.WriteEndArray();
             }
-            if (MutatedLines(text, lineStarts, hl, m, outcome.StatusOf(m)) is { } ml)
+            if (MutatedLines(text, lineStarts, hl, m, outcome.StatusOf(m), Unverified(outcome, m)) is { } ml)
             {
                 w.WriteNumber("endLine", ml.EndLine);
                 w.WriteStartArray("ml");
@@ -213,7 +215,22 @@ public static class HtmlReport
         w.WriteEndObject();
     }
 
-    private readonly record struct MutSpan(int Start, int End, Mutant M, int Line, MutantStatus Status);
+    /// <param name="Unverified">A survivor left out of the score (<see cref="RunOutcome.Unverified"/>, #682): marked
+    /// apart from the survivors that count.</param>
+    private readonly record struct MutSpan(
+        int Start,
+        int End,
+        Mutant M,
+        int Line,
+        MutantStatus Status,
+        bool Unverified = false);
+
+    private static bool Unverified(RunOutcome outcome, Mutant m) =>
+        !m.IsData && outcome.StatusOf(m) == MutantStatus.Survived && outcome.FirstTouchLeftWarm.Contains(m.Id);
+
+    /// <summary>A span's status class: the status, or Data / Unverified for the two kinds left out of the score.</summary>
+    private static string Css(MutSpan x) =>
+        x.M.IsData ? "Data" : x.Unverified ? "Unverified" : ReportSchema.Status(x.Status);
 
     /// <summary>
     /// Splice the mutant's replacement into the source and return the affected
@@ -224,7 +241,7 @@ public static class HtmlReport
     /// the snippet would mis-lex, so that (rare) case re-lexes the full file.
     /// </summary>
     private static (int EndLine, List<string> Lines)? MutatedLines(
-        string text, List<int> lineStarts, List<HlSpan> hl, Mutant m, MutantStatus status)
+        string text, List<int> lineStarts, List<HlSpan> hl, Mutant m, MutantStatus status, bool unverified)
     {
         if (m.Replacement is null)
         {
@@ -252,7 +269,7 @@ public static class HtmlReport
 
         var pseudo = new MutSpan(s - (crossesToken ? 0 : snipStart),
             s - (crossesToken ? 0 : snipStart) + Math.Max(m.Replacement.Length, 1),
-            m, src.StartLine, status);
+            m, src.StartLine, status, unverified);
         List<string> lines;
         if (crossesToken)
         {
@@ -324,7 +341,7 @@ public static class HtmlReport
                     continue;
                 }
 
-                sb.Append($"<button class=\"mi Survived\" data-m=\"{m.Id}\" data-line=\"{x.Line}\" " +
+                sb.Append($"<button class=\"mi {Css(x)}\" data-m=\"{m.Id}\" data-line=\"{x.Line}\" " +
                           $"title=\"#{m.Id} {Esc(m.Operator)}: {Esc(m.Symbol)} — click to apply\"></button>");
             }
         }
@@ -378,7 +395,7 @@ public static class HtmlReport
         if (covering.Count > 0)
         {
             var top = covering.OrderBy(Rank).First(); // worst status wins
-            mcls = (cls.Length > 0 ? " " : "") + "mut " + (top.M.IsData ? "Data" : ReportSchema.Status(top.Status));
+            mcls = (cls.Length > 0 ? " " : "") + "mut " + Css(top);
             title = string.Join("&#10;", covering.Select(x =>
                 $"#{x.M.Id} {Esc(x.M.Operator)}: {Esc(x.M.Symbol)}"));
             // The span is the click target for "apply this mutation" — killed and
@@ -407,10 +424,10 @@ public static class HtmlReport
 
     private static int Rank(MutSpan x) => x.M.IsData ? 5 : x.Status switch
     {
-        MutantStatus.Survived => 0,
-        MutantStatus.NoCoverage => 1,
-        MutantStatus.Pending => 2,
-        _ => 3,
+        MutantStatus.Survived => x.Unverified ? 1 : 0,
+        MutantStatus.NoCoverage => 2,
+        MutantStatus.Pending => 3,
+        _ => 4,
     };
 
     private readonly record struct HlSpan(int Start, int End, string Class);

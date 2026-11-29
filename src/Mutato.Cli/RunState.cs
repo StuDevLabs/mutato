@@ -76,6 +76,12 @@ internal sealed record RunCounts
     {
         get; init;
     }
+    /// <summary>Survivors not verified: first touch, over the reroute budget. Not in <see cref="Survived"/> or the
+    /// score (#682).</summary>
+    public int Unverified
+    {
+        get; init;
+    }
     public int Timeouts
     {
         get; init;
