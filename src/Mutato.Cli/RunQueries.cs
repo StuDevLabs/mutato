@@ -121,8 +121,13 @@ internal sealed record SurvivorItem
     {
         get; init;
     }
-    /// <summary>The covering tests (the first few; <see cref="TestCount"/> has them all), by suite and class.</summary>
-    public IReadOnlyList<TestNameGroup>? Tests
+    /// <summary>The covering tests' names (the first few; <see cref="TestCount"/> has them all).</summary>
+    public IReadOnlyList<string>? Tests
+    {
+        get; init;
+    }
+    /// <summary><see cref="Tests"/> by suite and class, each by its short name (#685): what the text shows.</summary>
+    public IReadOnlyList<TestNameGroup>? TestGroups
     {
         get; init;
     }
@@ -430,7 +435,8 @@ internal static class RunQueries
         Operator = m.Operator,
         Change = Change(m),
         Member = m.Member,
-        Tests = m.Tests.Count == 0
+        Tests = m.Tests.Count == 0 ? null : [.. m.Tests.Take(TestsShown).Select(i => results.Tests[i].Name)],
+        TestGroups = m.Tests.Count == 0
             ? null
             : CoveringTests.Names(m.Tests.Take(TestsShown).Select(i => results.Tests[i])),
         TestCount = m.TestCount,
@@ -469,7 +475,7 @@ internal static class RunQueries
             {
                 yield return $"  {i.Handle}  {i.Where}  {i.Operator}  {i.Change}";
                 yield return $"      in {i.Member}";
-                if (i.Tests is { Count: > 0 } groups)
+                if (i.TestGroups is { Count: > 0 } groups)
                 {
                     // One line, each class said once by its bare name, qualified only where two would read alike.
                     var listed = groups.Sum(g => g.Tests.Count);

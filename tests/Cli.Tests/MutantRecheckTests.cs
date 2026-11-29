@@ -95,7 +95,10 @@ public class MutantRecheckTests
         await Assert.That(detail.Diff).Contains("     public static decimal Discount(decimal price, int qty)");
         await Assert.That(detail.Diff.Count(l => l.StartsWith(' '))).IsEqualTo(6);
         await Assert.That(detail.DiffNote).IsNull();
-        var group = detail.Tests.Single();
+        // The flat list keeps its shape for existing clients; the groups are beside it.
+        await Assert.That(detail.Tests.Single()).IsEqualTo(
+            new ResultTest { Name = "Shop.Tests.PriceTests.Discount_returns_a_price", BaselineMs = 6.5 });
+        var group = detail.TestGroups.Single();
         await Assert.That(group.Class).IsEqualTo("Shop.Tests.PriceTests");
         await Assert.That(group.Tests.Single().Name).IsEqualTo("Discount_returns_a_price");
         await Assert.That(group.Tests.Single().BaselineMs).IsEqualTo(6.5);
@@ -128,9 +131,18 @@ public class MutantRecheckTests
         Run("20261101-000000-0000", RunPhase.Done, results);
 
         var detail = MutantQueries.Mutant(dir, "f43b3da04765", null).Detail!;
-        await Assert.That(detail.Tests.Select(g => CoveringTests.Heading(g)))
+        await Assert.That(detail.TestGroups.Select(g => CoveringTests.Heading(g)))
             .IsEquivalentTo([$"Unit: {Rules}", $"Unit: {Unit}"]);
-        await Assert.That(detail.Tests.Sum(g => g.Tests.Count)).IsEqualTo(MutantQueries.TestsShown);
+        await Assert.That(detail.TestGroups.Sum(g => g.Tests.Count)).IsEqualTo(MutantQueries.TestsShown);
+        await Assert.That(detail.Tests.Select(t => t.Name)).IsEquivalentTo(names.Take(MutantQueries.TestsShown));
+        using (var json = System.Text.Json.JsonDocument.Parse(
+                   System.Text.Json.JsonSerializer.Serialize(detail, MutantQueriesJsonContext.Default.MutantDetail)))
+        {
+            var first = json.RootElement.GetProperty("tests")[0];
+            await Assert.That(first.GetProperty("name").GetString()).IsEqualTo(names[0]);
+            await Assert.That(first.TryGetProperty("class", out _)).IsFalse();
+            await Assert.That(json.RootElement.GetProperty("testGroups").GetArrayLength()).IsEqualTo(2);
+        }
         var lines = MutantQueries.Describe(detail).SkipWhile(l => !l.StartsWith("  covering tests")).ToList();
         await Assert.That(lines.Take(5)).IsEquivalentTo(
         [
@@ -145,7 +157,8 @@ public class MutantRecheckTests
         var item = RunQueries.Survivors(dir, null).Page!.Groups.Single(g => g.Name == RunQueries.Groups.Survived)
             .Items.Single();
         var survivorLines = RunQueries.Describe(RunQueries.Survivors(dir, null).Page!).ToList();
-        await Assert.That(item.Tests!.Sum(g => g.Tests.Count)).IsEqualTo(5);
+        await Assert.That(item.TestGroups!.Sum(g => g.Tests.Count)).IsEqualTo(5);
+        await Assert.That(item.Tests!).IsEquivalentTo(names.Take(5));
         await Assert.That(survivorLines).Contains(
             "      tests: RuleTests (Unit): Bulk_rule; PriceTests (Unit): Discount(0), Discount(1), Discount(2), Discount(3) (+27 more)");
     }
@@ -168,7 +181,7 @@ public class MutantRecheckTests
             Mutants = [Mutant() with { Tests = [0, 1, 2, 3], TestCount = 4 }],
         });
 
-        var groups = MutantQueries.Mutant(dir, "f43b3da04765", null).Detail!.Tests;
+        var groups = MutantQueries.Mutant(dir, "f43b3da04765", null).Detail!.TestGroups;
         await Assert.That(groups.Select(g => (g.Suite, g.Class, g.Tests.Single().Name))).IsEquivalentTo(
         [
             ("Unit", "Shop.Tests.PriceTests", "A"), ("Props", "Shop.Tests.PriceTests", "A"),

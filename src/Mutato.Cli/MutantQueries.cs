@@ -61,8 +61,13 @@ internal sealed record MutantDetail
         get; init;
     }
     /// <summary>The covering tests with their unmutated durations (the first <see cref="MutantQueries.TestsShown"/>;
-    /// <see cref="TestCount"/> has them all), by suite and class.</summary>
-    public IReadOnlyList<TestGroup> Tests
+    /// <see cref="TestCount"/> has them all).</summary>
+    public IReadOnlyList<ResultTest> Tests
+    {
+        get; init;
+    } = [];
+    /// <summary><see cref="Tests"/> by suite and class, each by its short name (#685): what the text shows.</summary>
+    public IReadOnlyList<TestGroup> TestGroups
     {
         get; init;
     } = [];
@@ -200,7 +205,8 @@ internal static class MutantQueries
             KilledBy = m.KilledBy is { } k ? results.Tests[k].Name : null,
             Diff = diff,
             DiffNote = note,
-            Tests = CoveringTests.Group(m.Tests.Take(TestsShown).Select(i => results.Tests[i])),
+            Tests = [.. m.Tests.Take(TestsShown).Select(i => results.Tests[i] with { Suite = null, Class = null })],
+            TestGroups = CoveringTests.Group(m.Tests.Take(TestsShown).Select(i => results.Tests[i])),
             TestCount = m.TestCount,
             RunTrust = results.Trust,
         }, null);
@@ -506,10 +512,10 @@ internal static class MutantQueries
         {
             yield return "    " + line;
         }
-        if (d.Tests.Count > 0)
+        if (d.TestGroups.Count > 0)
         {
             yield return $"  covering tests ({d.TestCount}):";
-            foreach (var g in d.Tests)
+            foreach (var g in d.TestGroups)
             {
                 var heading = CoveringTests.Heading(g);
                 if (heading.Length > 0)
@@ -521,7 +527,7 @@ internal static class MutantQueries
                     yield return $"    {(heading.Length > 0 ? "  " : "")}{t.Name}{(t.BaselineMs is { } ms ? $"  ({ms:0.#} ms)" : "")}";
                 }
             }
-            var shown = d.Tests.Sum(g => g.Tests.Count);
+            var shown = d.TestGroups.Sum(g => g.Tests.Count);
             if (d.TestCount > shown)
             {
                 yield return $"    … {d.TestCount - shown} more";
