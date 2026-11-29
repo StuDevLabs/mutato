@@ -1116,6 +1116,15 @@ namespace Mutato
         // RenderAsync releases its scope in a finally). The guard already judged this descent; it holds to that.
         private const long Unwinding = long.MaxValue;
 
+        // The run that parked the mark: its mutant and test generation. Only that run's calls are held to its unwind; a
+        // later run on the same thread (a pool thread, the next mutant) whose first guarded call is already past the
+        // line meets the guard as before.
+        [ThreadStatic]
+        private static int _unwindingId;
+
+        [ThreadStatic]
+        private static int _unwindingGen;
+
         // The last guarded call below the runtime's line, and its _guardTick: the guard throws its
         // own exception only one small step past that call, so it has seen the band above its line
         // being crossed, where a library's own check gets to fire first.
@@ -1218,12 +1227,13 @@ namespace Mutato
         {
             if (_stackMark == Unwinding)
             {
-                if (sp < _stackFloor)
+                if (sp < _stackFloor && _unwindingId == _activeId[0]
+                    && _unwindingGen == Volatile.Read(ref _testGen[0]))
                 {
                     throw new MutationStackException();
                 }
 
-                // Back above the guard's line: the descent the guard judged is over.
+                // Back above the guard's line, or another run's call: the descent the guard judged is over.
                 _stackMark = _stackLine;
                 if (sp >= _stackLine)
                 {
@@ -1244,6 +1254,8 @@ namespace Mutato
             if (unchecked(tick - _bandTick) == 1 && _bandSp - sp <= StackReserve / 8)
             {
                 _stackMark = Unwinding;
+                _unwindingId = _activeId[0];
+                _unwindingGen = Volatile.Read(ref _testGen[0]);
                 throw new MutationStackException();
             }
 
