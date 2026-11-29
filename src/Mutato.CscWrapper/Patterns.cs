@@ -48,7 +48,7 @@ sealed partial class SchemataRewriter
         // definitely assigned (CS0165) — unattributable either way. A directive inside is
         // the CS1027 hazard of any duplicated operand.
         if (!ExprMutable(node) || DeclaresVariable(node)
-            || node.ContainsDirectives)
+            || node.ContainsDirectives || ValueDecidesAssignment(node))
         {
             return rw;
         }
@@ -85,7 +85,8 @@ sealed partial class SchemataRewriter
     private ExpressionSyntax? TypeTestFlip(BinaryExpressionSyntax node, BinaryExpressionSyntax rw)
     {
         if (!node.IsKind(SyntaxKind.IsExpression) || node.Right is not TypeSyntax type
-            || !ExprMutable(node) || DeclaresVariable(node.Left) || node.ContainsDirectives || ReturnNegates(node))
+            || !ExprMutable(node) || DeclaresVariable(node.Left) || node.ContainsDirectives || ReturnNegates(node)
+            || ValueDecidesAssignment(node))
         {
             return null;
         }
