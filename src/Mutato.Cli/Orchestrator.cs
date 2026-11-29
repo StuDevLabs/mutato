@@ -1887,6 +1887,11 @@ public static partial class Orchestrator
     {
         var (bt, testsProject) = (plan.Bt, plan.TestsProject!);
         var testsTfms = bt.DetectTfms(testsProject);
+        if (TfmPolicy.FrameworkOnlyTests(testsTfms, Path.GetFileName(testsProject)) is { } frameworkOnly)
+        {
+            SetupLog.Refuse(frameworkOnly);
+            return null;
+        }
         var testsTf = TfmPolicy.Pick(testsTfms, null);
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath"); // resolvable pre-build
         var targets = new List<SinglePassTarget>();
@@ -2464,6 +2469,11 @@ public static partial class Orchestrator
         SayNewerThanHost(plan, testsTfms, targetTfms);
         if (plan.TestsProject is { } testsProject)
         {
+            if (TfmPolicy.FrameworkOnlyTests(testsTfms, Path.GetFileName(testsProject)) is { } frameworkOnly)
+            {
+                SetupLog.Refuse(frameworkOnly);
+                return null;
+            }
             var testsTf = TfmPolicy.Pick(testsTfms, null);
             SetupLog.BuildStarting($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) …",
                 Identity(plan, Path.GetFileName(plan.Project), plan.Tf ?? "", Path.GetFileName(testsProject), testsTf));
