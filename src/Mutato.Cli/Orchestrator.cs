@@ -1293,10 +1293,13 @@ public static partial class Orchestrator
         // Its named tests don't cover that, so it rechecks as a cold mutant does.
         bool OutsideTests(Mutant m) => coverage.Map[m.Id].Contains(CoverageMap.Sentinel);
 
+        // So does a mutant a fresh read sent on to a cold full-suite run (#611, #683): its survival is that run's.
+        bool DecidedCold(Mutant m) => OutsideTests(m) || sweep.KillRecheckCold.ContainsKey(m.Id);
+
         var warm = warmCovered
-            .Where(m => Open(m) && !OutsideTests(m) && coverage.Map[m.Id].Any(files.ContainsKey))
+            .Where(m => Open(m) && !DecidedCold(m) && coverage.Map[m.Id].Any(files.ContainsKey))
             .ToList();
-        var cold = coldMutants.Concat(warmCovered.Where(OutsideTests)).Where(Open).ToList();
+        var cold = coldMutants.Concat(warmCovered.Where(DecidedCold)).Where(Open).ToList();
         if (files.Count == 0 || warm.Count + cold.Count == 0 || abort.IsCancellationRequested)
         {
             return;
@@ -2850,6 +2853,9 @@ public static partial class Orchestrator
         /// <summary>Re-decided fresh after a failed clean replay, whose covering tests all passed there, so a cold
         /// full-suite run decides between an earlier mutant's leftovers and state the mutant builds up itself (#683).</summary>
         public int CleanReplaysToCold;
+        /// <summary>The mutants <see cref="CleanReplaysToCold"/> counts: the whole suite decides them, so the cold phase
+        /// tries no test of theirs alone first.</summary>
+        public readonly ConcurrentDictionary<int, byte> CleanReplayCold = new();
         public long CleanReplayMs;
         /// <summary>Whether a test's replay can speak for a worker: checked once, the first time a replay fails after a
         /// kill decided in a fresh worker, by running the test twice alone in the replacement worker with no mutant
@@ -4470,6 +4476,7 @@ public static partial class Orchestrator
                     TraceVerdict(status, "clean-replay-cold", r.Passed, r.Failed);
                     Interlocked.Increment(ref CleanReplaysToCold);
                     KillRecheckCold.TryAdd(m.Id, 0);
+                    CleanReplayCold.TryAdd(m.Id, 0);
                     ui.ColdQueued(m);
                     coldQueue!.TryWrite(m);
                 }

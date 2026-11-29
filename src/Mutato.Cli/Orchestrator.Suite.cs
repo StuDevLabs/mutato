@@ -1119,6 +1119,13 @@ public static partial class Orchestrator
                 ? null
                 : (m, span) =>
                 {
+                    // A clean replay's fresh pass came here for the whole suite (#683): a test that kills it alone in a
+                    // fresh worker, where nothing ran before it, isn't the question it was sent with.
+                    if (sweep.CleanReplayCold.ContainsKey(m.Id))
+                    {
+                        span?.SetTag("probe", "clean-replay");
+                        return null;
+                    }
                     if (aloneKillers.TryGetValue(m.Id, out var uids))
                     {
                         return async () => await sweep.TryKnownKillerAsync(m, uids, span, coldBudget) is { } known
