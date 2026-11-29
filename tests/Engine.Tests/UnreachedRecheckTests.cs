@@ -13,7 +13,7 @@ namespace Engine.Tests;
 /// </summary>
 public class UnreachedRecheckTests
 {
-    private static ProcResult Run(string root, string report, bool recheck) => Harness.MutateIn(
+    private static ProcResult Run(string root, string report, bool recheck, string history) => Harness.MutateIn(
         root,
         new Dictionary<string, string> { ["MUTATO_UNREACHED_RECHECK"] = recheck ? "1" : "0" },
         [
@@ -22,6 +22,7 @@ public class UnreachedRecheckTests
             "--json", report,
             "--workers", "1",
             "--no-recheck",
+            "--history", history,
         ]);
 
     /// <summary>The mutants of <paramref name="file"/>'s Measure, from the report.</summary>
@@ -41,7 +42,8 @@ public class UnreachedRecheckTests
     ///
     /// Revert check: the first run, with the recheck off (MUTATO_UNREACHED_RECHECK=0), reads the Measure mutants after
     /// the equivalent one Survived, "all N covering test(s) passed". It also keeps the fixture honest: if it stops
-    /// producing either shape, the test fails there rather than passing without testing anything.
+    /// producing either shape, the test fails there rather than passing without testing anything. The second run reads
+    /// the first's history, so a history that kept those survivors would hand them back unread.
     /// </summary>
     [Test]
     [Arguments("Widths.cs")]
@@ -51,9 +53,10 @@ public class UnreachedRecheckTests
         var name = Path.GetFileNameWithoutExtension(file);
         var root = Harness.CopyFixture("CachedEffect", "unreached-recheck-" + name);
         var scratch = Harness.ScratchDir("unreached-recheck-out-" + name);
+        var history = Path.Combine(scratch, "history.bin");
 
         var offReport = Path.Combine(scratch, "off.json");
-        var off = Run(root, offReport, recheck: false);
+        var off = Run(root, offReport, recheck: false, history);
         await Assert.That(off.TimedOut).IsFalse().Because(off.Merged);
         var offMutants = Measure(root, offReport, file);
         await Assert.That(offMutants.Count(m => m.Status == "Survived")).IsGreaterThan(1).Because(
@@ -62,7 +65,8 @@ public class UnreachedRecheckTests
         await Assert.That(off.StdOut).DoesNotContain("unreached : ").Because(off.Merged);
 
         var report = Path.Combine(scratch, "on.json");
-        var r = Run(root, report, recheck: true);
+        // Both runs share a history, and a survivor is reused on sight: the off run's must not be.
+        var r = Run(root, report, recheck: true, history);
         await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
         await Assert
             .That(File.Exists(report))

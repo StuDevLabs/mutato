@@ -461,7 +461,8 @@ public static partial class Orchestrator
             ? null
             : swept.Select(s => ObserveVerdicts(s.History!, catalog.Where(s.Considers).ToList(), s.Outcome(catalog),
                 s.Coverage.Names, s.RouteOf, s.CoveringOf, s.Sweep.KnownKillerMissed, s.Reuse?.Reused ?? [],
-                s.FirstTouchMarkOf, s.Sweep.KillRecheckCold.Keys.ToHashSet(), SuiteRun.ColdCoveringOf)).ToList();
+                s.FirstTouchMarkOf, s.Sweep.KillRecheckCold.Keys.ToHashSet(), SuiteRun.ColdCoveringOf,
+                s.Sweep.UnreachedUnread.Keys.ToHashSet())).ToList();
         var (observedVerdicts, decidedBy) = observedBySuite is null
             ? (null, null)
             : several
@@ -873,7 +874,8 @@ public static partial class Orchestrator
     private static Dictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> ObserveVerdicts(LoadedHistory history,
         IReadOnlyList<Mutant> catalog, RunOutcome outcome, TestNames names, IReadOnlyDictionary<int, HistoryRoute> routeOf,
         Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused,
-        Func<Mutant, uint?> firstTouchOf, IReadOnlySet<int> wentCold, Func<Mutant, uint> coldCoveringOf)
+        Func<Mutant, uint?> firstTouchOf, IReadOnlySet<int> wentCold, Func<Mutant, uint> coldCoveringOf,
+        IReadOnlySet<int> unreachedUnread)
     {
         var observed = new Dictionary<ulong, (Mutant, HistoryEntry)>();
         foreach (var m in catalog)
@@ -919,6 +921,12 @@ public static partial class Orchestrator
             }
             else if (v.Status == MutantStatus.Survived)
             {
+                // Decided with the unreached recheck off while its own code didn't run (#569): it tested nothing, and a
+                // survivor is reused on sight.
+                if (unreachedUnread.Contains(m.Id))
+                {
+                    continue;
+                }
                 now = new HistoryEntry(HistoryVerdict.Survived, Route: route, Covering: covering);
             }
             else
@@ -2879,6 +2887,9 @@ public static partial class Orchestrator
         private readonly IReadOnlySet<int> replayTrusted;
         /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying (#501).</summary>
         public readonly ConcurrentDictionary<int, byte> KnownKillerMissed = new();
+        /// <summary>Survivors the unreached recheck would have read again, in a run with it off (#569): the history
+        /// leaves them unrecorded, so a later run with it on doesn't reuse a verdict that tested nothing.</summary>
+        public readonly ConcurrentDictionary<int, byte> UnreachedUnread = new();
 
         // Sweep-mechanics counters, frozen into a SweepStats by Stats() once RunAsync completes.
         public long WarmMs;
@@ -4052,10 +4063,15 @@ public static partial class Orchestrator
                 // kill there is vetted as a kill recheck's is. The first-touch scan finds code that runs only once per
                 // process; this finds what it can't: a cache keyed on input, which other tests keep reaching (NodaTime's
                 // pattern cache), a suite the scan stands down on, and first-touch mutants left warm over its budget.
-                bool unreachedRecheck = !killRecheck && UnreachedRecheckOn && sweepKind == SweepKind.Scoring
+                bool unreachedSurvivor = !killRecheck && sweepKind == SweepKind.Scoring
                     && carriedFrom == 0 && !confirmCold.Contains(m.Id) && !ranFresh && !abort.IsCancellationRequested
                     && res is { Failed: 0, Cancelled: false } untested && !untested.UnderRan(tests.Length)
                     && untested.Reach.UnreachedTests != 0;
+                bool unreachedRecheck = unreachedSurvivor && UnreachedRecheckOn;
+                if (unreachedSurvivor && !UnreachedRecheckOn)
+                {
+                    UnreachedUnread.TryAdd(m.Id, 0);
+                }
                 if (unreachedRecheck)
                 {
                     Interlocked.Increment(ref UnreachedRechecks);
