@@ -138,7 +138,9 @@ public sealed class BuildTooling
         // Both files take over a hook as a global property, which shadows the repo's own value of it.
         // From the environment that value is still readable, so each file imports it in its place
         // (for CustomBeforeMicrosoftCommonProps, falling back to the SDK's default location, as
-        // Microsoft.Common.props does). A value from a Directory.Build.rsp is only ever a global
+        // Microsoft.Common.props does). A relative value resolves against Microsoft.Common.props'
+        // folder, as it would there, not against obj/mutato (Path.Combine keeps a rooted one as is).
+        // A value from a Directory.Build.rsp is only ever a global
         // property, which ours replaces outright; DisplacedHookNotice says so before the build.
         // Written only when the content differs: an imported props file is part of
         // $(MSBuildAllProjects), i.e. a tracked input of every target — rewriting it per run would
@@ -151,6 +153,7 @@ public sealed class BuildTooling
               <PropertyGroup>
                 <_MutatoDisplacedProps>$([System.Environment]::GetEnvironmentVariable('CustomBeforeMicrosoftCommonProps'))</_MutatoDisplacedProps>
                 <_MutatoDisplacedProps Condition="'$(_MutatoDisplacedProps)' == ''">$(MSBuildExtensionsPath)\v$(MSBuildToolsVersion)\Custom.Before.Microsoft.Common.props</_MutatoDisplacedProps>
+                <_MutatoDisplacedProps>$([System.IO.Path]::Combine('$(MSBuildExtensionsPath)', '$(MSBuildToolsVersion)', '$(_MutatoDisplacedProps)'))</_MutatoDisplacedProps>
               </PropertyGroup>
               <Import Project="$(_MutatoDisplacedProps)" Condition="'$(_MutatoDisplacedProps)' != '$(MSBuildThisFileFullPath)' and Exists('$(_MutatoDisplacedProps)')" />
               <PropertyGroup>
@@ -166,6 +169,7 @@ public sealed class BuildTooling
             <Project>
               <PropertyGroup>
                 <_MutatoDisplacedRestoreProps>$([System.Environment]::GetEnvironmentVariable('CustomBeforeDirectoryBuildProps'))</_MutatoDisplacedRestoreProps>
+                <_MutatoDisplacedRestoreProps Condition="'$(_MutatoDisplacedRestoreProps)' != ''">$([System.IO.Path]::Combine('$(MSBuildExtensionsPath)', '$(MSBuildToolsVersion)', '$(_MutatoDisplacedRestoreProps)'))</_MutatoDisplacedRestoreProps>
               </PropertyGroup>
               <Import Project="$(_MutatoDisplacedRestoreProps)" Condition="'$(_MutatoDisplacedRestoreProps)' != '' and '$(_MutatoDisplacedRestoreProps)' != '$(MSBuildThisFileFullPath)'" />
               <PropertyGroup>
