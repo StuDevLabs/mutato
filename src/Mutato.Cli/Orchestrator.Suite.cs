@@ -518,6 +518,7 @@ public static partial class Orchestrator
             RecheckView = new BaselineOutcomeView(baseline.Passed, baseline.Recheck, baseline.RecheckFile,
                 baseline.RememberedRecheck,
                 RecheckLeak.Read(baseline.Passed, baseline.Recheck, baseline.RecheckFile, baseline.CovFile));
+            RecheckLeak.Discard(baseline.RecheckFile);
             FirstTouchScan.ReportIdempotence(ui, RecheckView);
             Baseline = baseline;
 

@@ -59,6 +59,13 @@ public class RecheckLeakTests
         await Assert.That(leak.Covered).IsEqualTo(6);
         await Assert.That(leak.Exclude).IsEqualTo($"{Time},{Languages}");
         await Assert.That(leak.Named()).IsEqualTo($"{Time} (1 test) and {Languages} (1 test)");
+
+        // Read once, then discarded: the sidecar names the failed tests, and nothing reads it again.
+        var recheck = Path.Combine(dir, "recheck");
+        RecheckLeak.Discard(recheck);
+        await Assert.That(File.Exists(recheck + ".failed")).IsFalse();
+        RecheckLeak.Discard(recheck); // already gone: no throw
+        RecheckLeak.Discard(null);
     }
 
     // The flag is printed to paste: a class name a shell would read anything in is quoted as one argument.

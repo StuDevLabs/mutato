@@ -100,6 +100,23 @@ public sealed record RecheckLeak(IReadOnlyList<(string Class, int Tests)> Classe
         }
     }
 
+    /// <summary>Delete the <c>.failed</c> sidecar once <see cref="Read"/> has taken what it needs: it names the failed
+    /// tests, and nothing else reads it. Best-effort: a file that can't be deleted costs nothing but the disk it holds.
+    /// </summary>
+    internal static void Discard(string? recheckFile)
+    {
+        if (recheckFile is null)
+        {
+            return;
+        }
+
+        try
+        {
+            File.Delete(recheckFile + ".failed");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
     /// <summary>"CommonLanguagesTimeTextInfoTests (1 test) and TimeFormatterTests (1 test)".</summary>
     public string Named() => string.Join(" and ",
         Classes.Select(c => $"{c.Class} ({c.Tests} test{(c.Tests == 1 ? "" : "s")})"));
