@@ -1227,6 +1227,17 @@ public static partial class Orchestrator
                         + "alone with no mutant active, no named test, a timeout or no answer), so a cold full-suite run decides them"
                         : ""));
             }
+            if (sweep.UnreachedRechecks > 0)
+            {
+                ui.Note($"  unreached : {sweep.UnreachedRechecks} survivor(s) whose own code didn't run in their warm run "
+                    + $"({sweep.UnreachedNever} in none of their tests, {sweep.UnreachedRechecks - sweep.UnreachedNever} in only "
+                    + "some: a cache in the worker answered first) read again in a fresh worker; "
+                    + $"{sweep.UnreachedOverturned} killed there"
+                    + (sweep.UnreachedToCold > 0
+                        ? $", {sweep.UnreachedToCold} with nothing to vouch for the kill, so a cold full-suite run decides them"
+                        : "")
+                    + (sweep.UnreachedFreshNever > 0 ? $"; {sweep.UnreachedFreshNever} didn't run it there either" : ""));
+            }
             if (sweep.CleanReplays > 0)
             {
                 ui.Note($"  replay    : {sweep.CleanReplays} kill(s) replayed their failing test with no mutant active in the "

@@ -214,6 +214,7 @@ internal static class RunTrace
             span.SetTag("message_hash", r.MessageHash);
             span.SetTag("run_ms", r.RunMs);
             span.SetTag("test_ms", r.TestMs);
+            span.SetTag("reach", r.Reach.Field);
         }
         else
         {

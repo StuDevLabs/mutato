@@ -385,6 +385,7 @@ internal static class WarmHostLoop
         MutantContext.ActiveId = 0;
         host.PrepareRun();
         MutantContext.ActiveId = cmd.MutantId;
+        MutantContext.BeginReach(perTest: ReachPerTest);
         CarriedExceptions.BeginRun(cmd.MutantId);
         // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on
         // INACTIVITY (silence) instead of waiting out the full total budget.
@@ -540,7 +541,33 @@ internal static class WarmHostLoop
             rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,
             System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds, testMs,
             rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null,
-            guardKill: guardFirst && failed > 0 && !cancelled, skipped: rsink.CreditedSkips, passedTests: rsink.PassedTests));
+            guardKill: guardFirst && failed > 0 && !cancelled, skipped: rsink.CreditedSkips, passedTests: rsink.PassedTests,
+            reach: cmd.MutantId == 0 ? Reach.Ran : ReachOf(rsink)));
+    }
+
+    // Which tests ran the mutant's point, for the unreached recheck (#569), which MUTATO_UNREACHED_RECHECK=0 turns off.
+    private static readonly bool ReachPerTest = Environment.GetEnvironmentVariable("MUTATO_UNREACHED_RECHECK") != "0";
+
+    // Whether the mutant's own point ran in this run (#569), read once its tests are done.
+    private static Reach ReachOf(RunSink sink)
+    {
+        if (!MutantContext.ActiveReached)
+        {
+            return Reach.Never;
+        }
+
+        // A tested id that never matches a passed uid says the host names tests differently in the two places, not
+        // that every test missed the point, so only a partial match counts.
+        if (MutantContext.ReachedTests() is { } reached && sink.PassedReach(reached) is
+            {
+                Reached: > 0,
+                Unreached: > 0
+            } split)
+        {
+            return new Reach(split.Unreached);
+        }
+
+        return Reach.Ran;
     }
 }
 

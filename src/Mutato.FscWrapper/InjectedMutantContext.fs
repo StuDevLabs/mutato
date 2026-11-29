@@ -75,6 +75,20 @@ module internal MutantContext =
     let private currentTest = cells.["CurrentTest"] :?> AsyncLocal<string>
     let private resolver = cells.["Resolver"] :?> Func<string>[]
 
+    // The active mutant's reach (#569), added without bumping the key as the C# copy does: whichever copy loads
+    // first creates them, and the host reads them through its own copy.
+    let private reached, reachTests, reachHits =
+        lock (String.Intern "Mutato.MutantState.v2") (fun () ->
+            if not (cells.ContainsKey "Reached") then
+                cells.["Reached"] <- box (Array.zeroCreate<bool> 1)
+                cells.["ReachTests"] <- box (Array.zeroCreate<HashSet<string>> 1)
+                cells.["ReachHits"] <- box (Array.zeroCreate<int> 1)
+
+            cells.["Reached"] :?> bool[], cells.["ReachTests"] :?> HashSet<string>[], cells.["ReachHits"] :?> int[])
+
+    // Mirrors the C# MutantContext.ReachHitCap.
+    let private reachHitCap = 1 <<< 16
+
     // Never throws — attribution is best-effort, and coverage may not perturb the
     // code it observes (mirrors the C# ResolveTest contract).
     let private resolveTest () =
@@ -154,5 +168,23 @@ module internal MutantContext =
     /// if-chain selects on — `(if Sel id = id then mutated else original)`. The woven id is local to this assembly;
     /// what is recorded and compared is the run's global one, base plus it.
     let Sel (mutantId: int) : int =
-        Hit(mutantId + idBase)
-        activeId.[0] - idBase
+        let id = mutantId + idBase
+        Hit id
+        let active = activeId.[0]
+
+        if active = id then
+            // The C# copy's Reach: read before the write, and tests attributed up to the cap.
+            if not (Volatile.Read(&reached.[0])) then
+                Volatile.Write(&reached.[0], true)
+
+            if not (isNull reachTests.[0]) && Volatile.Read(&reachHits.[0]) < reachHitCap then
+                let test = resolveTest ()
+
+                lock gate (fun () ->
+                    let tests = reachTests.[0]
+
+                    if not (isNull tests) && reachHits.[0] < reachHitCap then
+                        reachHits.[0] <- reachHits.[0] + 1
+                        tests.Add test |> ignore)
+
+        active - idBase

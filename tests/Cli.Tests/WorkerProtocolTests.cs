@@ -258,6 +258,31 @@ public class WorkerProtocolTests
         await Assert.That(RunResult.Parse("RES 9 5 0 0 0 1.0 2.0 - 1")!.Value.Ran).IsEqualTo(6);
     }
 
+    /// <summary>The reach of the active mutant's own point (#569) rides last: U when it never ran, P&lt;n&gt; when n passing
+    /// tests ran without it. A line without it, from a worker that doesn't track it, reads as reached, so an unknown
+    /// reach never sends a survivor to a second reading.</summary>
+    [Test]
+    public async Task Reach_rides_last_and_an_absent_one_reads_as_reached()
+    {
+        var never = WorkerProtocol.FormatRes(9, 3, 0, cancelled: false, runMs: 1, testMs: 2, passedTests: 3,
+            reach: Reach.Never);
+        await Assert.That(never).IsEqualTo("RES 9 3 0 0 0 1.0 2.0 - - 3 U");
+        await Assert.That(RunResult.Parse(never)!.Value.Reach.NeverRan).IsTrue();
+        await Assert.That(RunResult.Parse(never)!.Value.PassedTests).IsEqualTo(3);
+
+        var partial = WorkerProtocol.FormatRes(9, 3, 0, cancelled: false, runMs: 1, testMs: 2, passedTests: 3,
+            reach: new Reach(2));
+        await Assert.That(partial).IsEqualTo("RES 9 3 0 0 0 1.0 2.0 - - 3 P2");
+        await Assert.That(RunResult.Parse(partial)!.Value.Reach).IsEqualTo(new Reach(2));
+
+        // Reached: nothing is written, and the line is what it was before.
+        await Assert.That(WorkerProtocol.FormatRes(9, 3, 0, cancelled: false, runMs: 1, testMs: 2, passedTests: 3,
+            reach: Reach.Ran)).IsEqualTo("RES 9 3 0 0 0 1.0 2.0 - - 3");
+        await Assert.That(RunResult.Parse("RES 9 3 0 0 0 1.0 2.0 - - 3")!.Value.Reach).IsEqualTo(Reach.Ran);
+        await Assert.That(RunResult.Parse("RES 9 3 0 0 0 1.0 2.0 - - 3 P0")!.Value.Reach).IsEqualTo(Reach.Ran);
+        await Assert.That(RunResult.Parse("RES 9 3 0 0 0 1.0 2.0 - - 3 Px")!.Value.Reach).IsEqualTo(Reach.Ran);
+    }
+
     [Test]
     public async Task Covered_and_rechecked_round_trip_and_stay_distinct()
     {

@@ -349,7 +349,7 @@ that may execute later stay warm and are covered by the runtime checks below.
 
 ### Runtime isolation checks
 
-Four checks measure warm-lane isolation instead of assuming it away:
+Five checks measure warm-lane isolation instead of assuming it away:
 
 - **Second baseline pass** *(default on; `--no-recheck` skips, `--recheck` forces)* — Runs the
   unmutated suite twice in one process. If pass 2 fails, the suite isn't idempotent in-process and
@@ -368,6 +368,15 @@ Four checks measure warm-lane isolation instead of assuming it away:
   replaced so it can't taint the next mutant.
   - Overhead: ~6–11% warm-lane time on VSTest suites, ~20–26% on MTP suites (per-request overhead).
     Repeat runs skip replays for kills already seen by the same test in [run history](#run-history).
+- **Unreached recheck** *(default on; `MUTATO_UNREACHED_RECHECK=0` disables)* — The runtime notes
+  whether, and in which tests, the active mutant's own code ran. A warm survivor whose code didn't run
+  in some or all of its passing tests (they found what that code builds already cached in the worker:
+  a pattern cache, a table filled on first use) wasn't tested by them, so Mutato reads it again in a
+  fresh worker, where the mutant is active before anything is cached. A kill there is vetted like any
+  other fresh read's. This catches what the second baseline pass can't: caches keyed on input,
+  suites the pass stands down on, and first-touch mutants left warm over its budget.
+  - Overhead: 2–7% of warm-lane time on NodaTime.Text, Cronos and SmartFormat; 11% on Scriban,
+    whose ~200 first-touch mutants left warm over the pass's budget each get a fresh read.
 - **Shared-failure check** *(default on for MTP; `MUTATO_SHARED_FAILURES=0|1`)* — Re-decides a kill
   in a fresh worker when its failing test produces the exact same failure message as another mutant
   (in another file or the same worker), until a fresh worker proves the failure belongs to the

@@ -65,6 +65,40 @@ public class ActivationTests
         }
     }
 
+    /// <summary>The unreached recheck (#569) asks whether the active mutant's own point ran: another mutant's point
+    /// running isn't its reach, and nothing running before BeginReach is either.</summary>
+    [Test]
+    public async Task A_mutants_reach_is_its_own_point_running_while_it_is_active()
+    {
+        var r = Snippets.Rewrite(Calc);
+        var mutated = r.LoadMutated();
+        var addMutant = r.Catalog.First(m => m.MethodName == "Add");
+
+        var reach = Activation.With(addMutant.Id, () =>
+        {
+            Snippets.Call(mutated, "Probe.Calc", "Add", [1, 2]);
+            Mutato.MutantContext.BeginReach(perTest: true);
+            var before = Mutato.MutantContext.ActiveReached;
+            Snippets.Call(mutated, "Probe.Calc", "Big", [9]);
+            var other = Mutato.MutantContext.ActiveReached;
+            Snippets.Call(mutated, "Probe.Calc", "Add", [1, 2]);
+            Snippets.Call(mutated, "Probe.Calc", "Add", [3, 4]);
+            return (before, other, own: Mutato.MutantContext.ActiveReached,
+                tests: Mutato.MutantContext.ReachedTests()?.Count);
+        });
+        await Assert.That(reach).IsEqualTo((false, false, true, (int?)1)).Because(r.Dump());
+
+        // Not asked for per test: only whether it ran.
+        var plain = Activation.With(addMutant.Id, () =>
+        {
+            Mutato.MutantContext.BeginReach(perTest: false);
+            Snippets.Call(mutated, "Probe.Calc", "Add", [1, 2]);
+            return (Mutato.MutantContext.ActiveReached, Mutato.MutantContext.ReachedTests());
+        });
+        await Assert.That(plain.ActiveReached).IsTrue();
+        await Assert.That(plain.Item2).IsNull();
+    }
+
     [Test]
     public async Task Selecting_one_mutant_leaves_every_other_mutation_point_original()
     {
