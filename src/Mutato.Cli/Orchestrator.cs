@@ -5305,7 +5305,10 @@ public static partial class Orchestrator
         // banner speaks for the scan that has the most to say.
         var scans = ctx.FirstTouches ?? [ctx.FirstTouch];
         var ranScans = scans.Where(f => f.Ran && !f.Unsupported).ToList();
-        var trustScan = ranScans.FirstOrDefault(f => !f.Idempotent)
+        // A leak that spreads speaks over one confined to a class or two (#685).
+        var failing = ranScans.Where(f => !f.Idempotent).ToList();
+        var trustScan = failing.FirstOrDefault(f => f.Leak is null)
+            ?? failing.FirstOrDefault()
             ?? scans.FirstOrDefault(f => f.Remembered is not null)
             ?? scans[0];
         ui.Summary(new RunSummary(
@@ -5338,7 +5341,8 @@ public static partial class Orchestrator
             Basis: plan.ThresholdBasis,
             Untested: outcome.UntestedByFile(),
             FluentGrouped: MutantIdioms.FluentGroups(outcome.Survivors).Sum(g => g.Count()),
-            RecheckSkippedS: ctx.RecheckSkippedS));
+            RecheckSkippedS: ctx.RecheckSkippedS,
+            Leak: failing is [{ Leak: { } leak }] ? leak : null));
         if (ctx.Audit is { Clean: false } bad)
         {
             // Name the mutants. "Some verdicts are unreliable" is not actionable; "these ones flipped,

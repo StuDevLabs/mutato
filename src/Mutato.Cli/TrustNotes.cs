@@ -57,7 +57,15 @@ internal static class TrustNotes
                 + $"runs again within {RecheckMemory.RunEvery} runs; --recheck runs it now.");
         }
 
-        if (firstTouch.Ran && !firstTouch.Unsupported && !firstTouch.Idempotent)
+        if (firstTouch.Ran && !firstTouch.Unsupported && !firstTouch.Idempotent && firstTouch.Leak is { } leak)
+        {
+            notes.Add($"The test suite is not idempotent in-process, but only in {leak.Named()}: "
+                + $"{(leak.Tests == 1 ? "it fails" : "they fail")} when the suite runs a second time unmutated, so state "
+                + $"they share accumulates between runs. Only the {leak.Mutants:N0} of {leak.Covered:N0} covered mutants "
+                + "those tests cover are at risk: a warm lane can fail the tests on its own, so their verdicts may not "
+                + $"reproduce. The other mutants never run them. --exclude-test-class {leak.Exclude} leaves them out.");
+        }
+        else if (firstTouch.Ran && !firstTouch.Unsupported && !firstTouch.Idempotent)
         {
             notes.Add("The test suite is not idempotent in-process: running it a second time unmutated "
                 + "produces failures, so state accumulates between runs. Every warm lane drifts on its own, "

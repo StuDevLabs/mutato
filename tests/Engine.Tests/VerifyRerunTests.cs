@@ -91,7 +91,7 @@ public class VerifyRerunTests
         await Assert.That(r.StdOut).Contains("second unmutated pass (as --recheck)").Because(
             "an unapplied quirk must run the second pass without --recheck:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("has no public VerifierSettings.DisableRequireUniquePrefix()");
-        await Assert.That(r.StdOut).Contains("NOT idempotent").Because(
+        await Assert.That(r.StdOut).Contains("idempotent in-process").Because(
             "the second pass must report the suite cannot run twice in-process:\n" + r.Merged);
     }
 }
