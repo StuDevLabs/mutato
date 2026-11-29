@@ -22,8 +22,11 @@ public class TestConfigSerialTests
         var root = Harness.CopyFixture("TestConfigSerial", $"testconfig-serial-{xunit}-{host ?? "auto"}");
         var testsProj = Path.Combine(root, "TestConfigSerial.Tests", "TestConfigSerial.Tests.csproj");
         var csproj = File.ReadAllText(testsProj);
-        var moved = Regex.Replace(csproj, @"(Include=""xunit\.v3\.[^""]+"" Version="")[^""]+""", $"${{1}}{xunit}\"");
-        await Assert.That(moved).Contains($"Version=\"{xunit}\"");
+        var moved = Regex.Replace(
+            csproj,
+            "<XunitVersion>[^<]+</XunitVersion>",
+            $"<XunitVersion>{xunit}</XunitVersion>");
+        await Assert.That(moved).Contains($"<XunitVersion>{xunit}</XunitVersion>");
         File.WriteAllText(testsProj, moved);
 
         // The suite's own runner (MTP, which reads testconfig.json) is green: the fixture is honest.

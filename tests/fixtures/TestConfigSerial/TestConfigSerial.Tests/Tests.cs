@@ -1,5 +1,14 @@
 using TestConfigSerial;
 
+// Enough threads for the two gate collections to overlap on any runner, a one-processor one included (xUnit's default
+// is one thread per processor). In code, not config, so every host applies it and only testconfig.json's
+// parallelizeTestCollections:false keeps the gates apart.
+#if XUNIT4
+[assembly: Xunit.v3.Parallelization(MaxThreads = 4)]
+#else
+[assembly: CollectionBehavior(MaxParallelThreads = 4)]
+#endif
+
 namespace TestConfigSerial.Tests;
 
 // #679: the suite turns collection parallelism off only in testconfig.json, as Humanizer does. Its two gate

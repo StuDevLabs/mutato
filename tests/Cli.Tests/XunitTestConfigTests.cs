@@ -131,9 +131,13 @@ public class XunitTestConfigTests
     }
 
     [Test]
-    public async Task A_testconfig_mtp_could_not_read_stops_the_run_with_its_path()
+    [Arguments("""{ "xUnit": { "parallelizeTestCollections": false """)]
+    // MTP refuses a key that appears twice in any case, a section as well as a value, before it reads either.
+    [Arguments("""{ "xUnit": { "parallelizeTestCollections": false }, "XUNIT": { "maxParallelThreads": 1 } }""")]
+    [Arguments("""{ "xUnit": { "stopOnFail": true, "StopOnFail": false } }""")]
+    public async Task A_testconfig_mtp_could_not_read_stops_the_run_with_its_path(string json)
     {
-        Write("Suite.Tests.testconfig.json", """{ "xUnit": { "parallelizeTestCollections": false """);
+        Write("Suite.Tests.testconfig.json", json);
 
         var e = Assert.Throws<InvalidOperationException>(() => Load());
 

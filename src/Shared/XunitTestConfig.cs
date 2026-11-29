@@ -52,7 +52,7 @@ internal static class XunitTestConfig
             {
                 throw new FormatException($"the top-level element is {doc.RootElement.ValueKind}, not an object");
             }
-            Flatten(doc.RootElement, null, values);
+            Flatten(doc.RootElement, null, values, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         }
         catch (Exception e) when (e is JsonException or FormatException)
         {
@@ -62,21 +62,29 @@ internal static class XunitTestConfig
         return values;
     }
 
-    private static void Flatten(JsonElement element, string? prefix, Dictionary<string, string?> values)
+    /// <param name="properties">Every property path seen so far. MTP refuses a path that appears twice in any case
+    /// (two <c>"xUnit"</c> sections, say) before it looks inside either.</param>
+    private static void Flatten(JsonElement element, string? prefix, Dictionary<string, string?> values,
+        HashSet<string> properties)
     {
         switch (element.ValueKind)
         {
             case JsonValueKind.Object:
                 foreach (var property in element.EnumerateObject())
                 {
-                    Flatten(property.Value, prefix is null ? property.Name : prefix + ":" + property.Name, values);
+                    var path = prefix is null ? property.Name : prefix + ":" + property.Name;
+                    if (!properties.Add(path))
+                    {
+                        throw new FormatException($"the key '{path}' is duplicated");
+                    }
+                    Flatten(property.Value, path, values, properties);
                 }
                 break;
             case JsonValueKind.Array:
                 var index = 0;
                 foreach (var item in element.EnumerateArray())
                 {
-                    Flatten(item, prefix + ":" + index.ToString(CultureInfo.InvariantCulture), values);
+                    Flatten(item, prefix + ":" + index.ToString(CultureInfo.InvariantCulture), values, properties);
                     index++;
                 }
                 break;
