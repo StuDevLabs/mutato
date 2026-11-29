@@ -5,7 +5,8 @@ namespace Mutato.Cli;
 /// (<see cref="RunHistory.CanReuse"/>, the first-touch marks, the remembered recheck), in place of the build version.
 /// The build version carries the commit, so keying on it threw every verdict away on each new build, even one that only
 /// touched a report. A change to the mutants themselves needs no epoch: their operator, span and replacement are in
-/// <see cref="MutantKeys"/>, so a changed mutant is a new one.
+/// <see cref="MutantKeys"/>, so a changed mutant is a new one. One exception: the key's ordinal counts identical
+/// mutants in a member, so a change that stops offering one of two twins renumbers the other (#697), and needs a bump.
 /// <para>
 /// The rule: bump <see cref="Value"/> when a change can alter the verdict of a mutant whose key it leaves alone, as
 /// #655's stack guard did (5 NCalc verdicts) and #662's end to false kills did. The guard test
@@ -18,7 +19,7 @@ namespace Mutato.Cli;
 /// </summary>
 internal static class VerdictEpoch
 {
-    public const int Value = 5;
+    public const int Value = 8;
 
     /// <summary>The guarded source's hash when <see cref="Value"/> was last weighed against it.</summary>
     public const string SourcePin = "c8aafdec0282430b";
