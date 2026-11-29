@@ -1290,10 +1290,7 @@ public static partial class Orchestrator
         /// <summary>The suite's verdicts, frozen. A warm-first mutant that passed warm went on to a cold full-suite run,
         /// whose verdict doesn't depend on the lane, and a reused warm-first verdict was decided the same way in the run it
         /// came from.</summary>
-        public RunOutcome Outcome(IReadOnlyList<Mutant> catalog) => Ledger.Snapshot(catalog) with
-        {
-            FirstTouchLeftWarm = LeftWarm(),
-        };
+        public RunOutcome Outcome(IReadOnlyList<Mutant> catalog) => Ledger.Snapshot(catalog, LeftWarm());
 
         /// <summary>The first-touch mutants this suite's sweep left in a warm lane (#567), less any a cold run went on to
         /// decide.</summary>
@@ -1424,10 +1421,7 @@ public static partial class Orchestrator
                 : new Verdict(MutantStatus.NoCoverage, 0, null,
                     Reason: "no test project that reaches its target took part in the run");
         }
-        return RunOutcome.From(catalog, verdicts) with
-        {
-            FirstTouchLeftWarm = suites.SelectMany(s => s.LeftWarm()).ToHashSet(),
-        };
+        return RunOutcome.From(catalog, verdicts, suites.SelectMany(s => s.LeftWarm()).ToHashSet());
     }
 
     /// <summary>Each mutant's covering tests over every suite, each named with its suite (ADR 0002): two test assemblies

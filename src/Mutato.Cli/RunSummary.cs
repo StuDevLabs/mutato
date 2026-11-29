@@ -24,7 +24,9 @@ public sealed record RunSummary(
     // Survivors the HTML report folds into per-file fluent-return groups (#575).
     int FluentGrouped = 0,
     // The coverage pass's seconds when that made the default recheck skip itself, else 0 (#614).
-    double RecheckSkippedS = 0);
+    double RecheckSkippedS = 0,
+    // Survivors not verified: first touch, left warm over the reroute budget; not in Survived or the score (#682).
+    int Unverified = 0);
 
 /// <summary>
 /// The summary ledger (E34, winning variant "bars"): a label column where both
@@ -53,9 +55,13 @@ public static class SummaryRenderer
             yield return Row(color, label, body);
         }
         yield return "";
-        double omax = Math.Max(s.Killed, Math.Max(s.Survived, s.NoCoverage));
+        double omax = Math.Max(Math.Max(s.Killed, s.Unverified), Math.Max(s.Survived, s.NoCoverage));
         yield return $"  {Label(color, "mutants")}   {C(color, Green, "✓ killed")}    {s.Killed,5}  {Scaled(color, Green, s.Killed, omax, 24, pad: true)}{C(color, "dim", TimeoutNote(s))}";
         yield return $"            {C(color, Red, "✗ survived")}  {s.Survived,5}  {Scaled(color, Red, s.Survived, omax, 24)}";
+        if (s.Unverified > 0)
+        {
+            yield return $"            {C(color, Gold, "◌ unverified")} {s.Unverified,4}  {Scaled(color, Gold, s.Unverified, omax, 24, pad: true)}{C(color, "dim", " first touch, not in the score")}";
+        }
         yield return $"            {C(color, Grey, "○ no-cover")}  {s.NoCoverage,5}  {Scaled(color, Grey, s.NoCoverage, omax, 24)}";
         yield return "";
         double pmax = Math.Max(Math.Max(s.BuildS, s.CoverageS), Math.Max(Math.Max(s.WarmS, s.AuditS), s.ColdS));
@@ -115,6 +121,16 @@ public static class SummaryRenderer
                            "dim",
                            $"— {lost:N0} lost to compile-error recovery{reverts}; every count below is drawn from the {100.0 * s.CandidatesKept / s.CandidatesCollected:F1}% that survived"));
         }
+        // #682: survivors left warm though they only run on first touch, over the reroute budget. On the Nov 2026
+        // sweep 5 of 6 checked by hand were really killed, so they are left out of the score and named here, by it.
+        if (s.Unverified > 0)
+        {
+            yield return ("untrusted", $"{C(color, Gold, RunOutcome.UnverifiedNote(s.Unverified))}"
+                       + C(
+                           color,
+                           "dim",
+                           " — left out of the score and the survivors; scope the run (--filter/--files) to decide them in a fresh process"));
+        }
         // #614: on a slow suite the default skips the second pass, and with it the first-touch scan (#611), which
         // is where false survivors come from. Said once during the run, it scrolled away; here it sits by the score
         // it qualifies, with the flag that answers it. Only when something survived: a kill is no false survivor.
@@ -148,7 +164,7 @@ public static class SummaryRenderer
         }
         else if (s.SuiteIdempotent is true && s.FirstTouchFound > 0)
         {
-            yield return ("1st-touch", $"{s.FirstTouchFound} mutant(s) only run on first touch {C(color, "dim", s.FirstTouchRerouted == s.FirstTouchFound ? "— all rerouted to cold one-shot runs" : $"— {s.FirstTouchRerouted} rerouted cold, {s.FirstTouchFound - s.FirstTouchRerouted} left warm (over budget, verdicts unreliable)")}");
+            yield return ("1st-touch", $"{s.FirstTouchFound} mutant(s) only run on first touch {C(color, "dim", s.FirstTouchRerouted == s.FirstTouchFound ? "— all rerouted to cold one-shot runs" : $"— {s.FirstTouchRerouted} rerouted cold, {s.FirstTouchFound - s.FirstTouchRerouted} left warm (over budget, verdicts unreliable{(s.Unverified > 0 ? "; their survivors are not in the score" : "")})")}");
         }
         if (s.AuditSampled > 0)
         {
@@ -174,7 +190,10 @@ public static class SummaryRenderer
     internal static string ReportSuffix(RunSummary s, bool color)
     {
         string grouped = s.FluentGrouped > 0 ? $", {s.FluentGrouped} of them fluent returns grouped by file" : "";
-        return s.Survived > 0 ? C(color, "dim", $" · {s.Survived} survivors inside{grouped}") : "";
+        string unverified = s.Unverified > 0 ? $" · {s.Unverified} unverified" : "";
+        return s.Survived + s.Unverified > 0
+            ? C(color, "dim", $" · {s.Survived} survivors inside{grouped}{unverified}")
+            : "";
     }
 
     private static string Label(bool color, string text) => C(color, "dim", text);

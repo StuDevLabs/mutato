@@ -316,6 +316,41 @@ public class ScoreSummaryTests
             .Any(f => f.TryGetProperty("target", out _))).IsFalse();
     }
 
+    [Test]
+    public async Task First_touch_survivors_left_warm_leave_the_score_and_get_their_own_line()
+    {
+        // #682, Humanizer: 501 of its 2,124 survivors were first touch, left warm past the reroute budget, and 5 of 6
+        // checked by hand were really killed. They leave the survivor count and the score, and are named apart; a
+        // first-touch kill (#1) is still a kill.
+        var ledger = new VerdictLedger();
+        var catalog = Enumerable.Range(1, 12).Select(id => ExitCodeTests.M(id)).ToList();
+        foreach (var m in catalog)
+        {
+            ledger.Record(m.Id, m.Id <= 8 ? MutantStatus.Killed : MutantStatus.Survived);
+        }
+        var o = ledger.Snapshot(catalog, new HashSet<int> { 1, 11, 12 });
+
+        await Assert.That((o.Killed, o.Survived, o.Unverified)).IsEqualTo((8, 2, 2));
+        await Assert.That(o.Score).IsEqualTo(80);
+        // The gate reads the same score: 8 of 12 would be below a break of 70.
+        await Assert.That(ExitCodes.ForReport(o, aborted: false, thresholdBreak: 70)).IsEqualTo(ExitCodes.Completed);
+
+        var lines = Lines(Summary(o, null) with { Unverified = o.Unverified, HtmlPath = "report.html" });
+        await Assert.That(Row(lines, "untrusted")).IsEqualTo(
+            "  untrusted 2 survivors not verified: first touch, over the reroute budget — left out of the score and the "
+            + "survivors; scope the run (--filter/--files) to decide them in a fresh process");
+        await Assert.That(lines).Contains(l => l.StartsWith("            ◌ unverified    2  ", StringComparison.Ordinal)
+            && l.EndsWith("first touch, not in the score", StringComparison.Ordinal));
+        await Assert.That(lines).Contains(
+            l => l.StartsWith("            ✗ survived      2  ", StringComparison.Ordinal));
+        await Assert.That(Row(lines, "report")).EndsWith(" · 2 survivors inside · 2 unverified");
+
+        // Without any, nothing changes.
+        var none = Lines(Summary(Outcome(8, 2), null));
+        await Assert.That(Row(none, "untrusted")).IsNull();
+        await Assert.That(none).DoesNotContain(l => l.Contains("unverified", StringComparison.Ordinal));
+    }
+
     private static JsonDocument Payload(string html)
     {
         const string marker = "window.REPORT=";

@@ -452,7 +452,8 @@ internal static class RunQueries
         var t = page.Totals;
         yield return $"run {page.RunId} ({page.Phase}{(page.Aborted ? ", cancelled: partial results" : "")}): "
             + $"score {t.Score:0.#}% ({t.Basis}) — {t.Killed} killed, {t.Survived} survived, {t.NoCoverage} with no "
-            + $"coverage{(t.Pending > 0 ? $", {t.Pending} never scored" : "")}";
+            + $"coverage{(t.Pending > 0 ? $", {t.Pending} never scored" : "")}"
+            + (t.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(t.Unverified)}, listed as untrusted" : "");
         foreach (var note in page.Trust)
         {
             yield return $"  ! {note}";

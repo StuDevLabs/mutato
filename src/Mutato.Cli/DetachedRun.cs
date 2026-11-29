@@ -530,6 +530,7 @@ internal static class DetachedRun
         var counts = last.Counts is { } c
             ? $"score {c.Score:0.#}% ({c.Killed} killed, {c.Survived} survived, {c.NoCoverage} with no coverage"
               + (c.Timeouts > 0 ? $", {c.Timeouts} timed out" : "") + ")"
+              + (c.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(c.Unverified)}" : "")
             : null;
         return exitCode switch
         {

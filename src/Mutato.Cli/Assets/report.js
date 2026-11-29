@@ -8,8 +8,9 @@
   const R = window.REPORT;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const KILLED = s => s === "Killed" || s === "Timeout";
-  const cls = m => m.data ? "Data" : m.status;
-  const label = m => m.data ? "data" : m.status === "NoCoverage" ? "no cover" : m.status.toLowerCase();
+  const cls = m => m.data ? "Data" : m.firstTouch && m.status === "Survived" ? "Unverified" : m.status;
+  const label = m => m.data ? "data" : m.status === "NoCoverage" ? "no cover"
+    : m.firstTouch && m.status === "Survived" ? "unverified" : m.status.toLowerCase();
   // Icons are CSS masks keyed off a status class (see .ic in report.css) — text
   // glyphs like "⚠" get emoji-substituted by the platform font at random sizes.
   const icon = (k = "") => `<i class="ic${k ? " " + k : ""}"></i>`;
@@ -32,25 +33,32 @@
     return `<span class="cov split" title="${esc(title)}"><span class="tnames">covered by ${names.slice(0, 3).map(esc).join(", ")}</span>${total > 3 ? `<span class="tmore">+${total - 3} more</span>` : ""}</span>`;
   };
   const ftBadge = m => m.firstTouch ? ` <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>` : "";
+  // A first-touch survivor is not verified (#682): out of the score and the survivors, counted on its own.
+  const UNVERIFIED = m => m.firstTouch && !m.data && m.status === "Survived";
+  const SURVIVOR = m => m.status === "Survived" && !m.data && !m.firstTouch;
+  const UV_TITLE = "survivors not verified: first touch, over the reroute budget. Left out of the score and the "
+    + "survivors: on the suites checked by hand most of them were really killed. Scope the run (--filter/--files) "
+    + "to decide them in a fresh process.";
 
   function counts(ms) {
-    let k = 0, s = 0, n = 0, p = 0, d = 0, f = 0, fs = 0;
+    let k = 0, s = 0, n = 0, p = 0, d = 0, f = 0, u = 0;
     for (const m of ms) {
-      if (m.firstTouch && !m.data) { f++; if (m.status === "Survived") fs++; }
+      if (m.firstTouch && !m.data) f++;
       if (m.data) d++;
       else if (KILLED(m.status)) k++;
+      else if (UNVERIFIED(m)) u++;
       else if (m.status === "Survived") s++;
       else if (m.status === "NoCoverage") n++;
       else p++;
     }
-    return { k, s, n, p, d, f, fs, score: k + s ? 100 * k / (k + s) : 100 };
+    return { k, s, n, p, d, f, u, score: k + s ? 100 * k / (k + s) : 100 };
   }
   const fc = R.files.map(f => counts(f.mutants));
   const total = counts(R.files.flatMap(f => f.mutants));
   // Fluent-return survivors fold into one row per file (#575), where a file holds at least two (the same rule as
   // MutantIdioms.FluentGroups): `return this` → null once per overload is one gap, not N. The group's first
   // member stands for it in n/p navigation, so stepping through survivors visits it once.
-  const FLUENT = m => m.status === "Survived" && !m.data && m.idiom === "fluent-return";
+  const FLUENT = m => SURVIVOR(m) && m.idiom === "fluent-return";
   const groups = R.files.map(f => {
     const g = f.mutants.filter(FLUENT);
     return g.length >= 2 ? g : null;
@@ -58,7 +66,7 @@
   const grouped = groups.reduce((a, g) => a + (g ? g.length : 0), 0);
   const survivors = [];
   R.files.forEach((f, fi) => f.mutants.forEach(m => {
-    if (m.status === "Survived" && !m.data && (!groups[fi] || !FLUENT(m) || groups[fi][0] === m))
+    if (SURVIVOR(m) && (!groups[fi] || !FLUENT(m) || groups[fi][0] === m))
       survivors.push({ fi, m });
   }));
 
@@ -73,12 +81,12 @@
   const scoreCls = v => v >= 80 ? "good" : v >= 60 ? "warn" : "bad";
   const scoreTxt = (c, dp = 1) => c.k + c.s ? c.score.toFixed(dp) + "%" : "–";  // no covered mutants → no score
   const meter = (c, h, anim) => {
-    const t = Math.max(c.k + c.s + c.n + c.p, 1);
+    const t = Math.max(c.k + c.s + c.u + c.n + c.p, 1);
     const seg = (w, k) => {
       const pct = `${(100 * w / t).toFixed(2)}%`;
       return anim ? `<i class="${k}" style="width:0" data-w="${pct}"></i>` : `<i class="${k}" style="width:${pct}"></i>`;
     };
-    return `<div class="meter"${h ? ` style="height:${h}px"` : ""}>${seg(c.k, "mk")}${seg(c.s, "ms")}${seg(c.n, "mn")}${seg(c.p, "mp")}</div>`;
+    return `<div class="meter"${h ? ` style="height:${h}px"` : ""}>${seg(c.k, "mk")}${seg(c.s, "ms")}${seg(c.u, "mu")}${seg(c.n, "mn")}${seg(c.p, "mp")}</div>`;
   };
 
   // The header leads with the score the verdict and the break gate read (R.basis, #575) and shows the other one
@@ -86,18 +94,19 @@
   function headerScore() {
     // The run's counts (R.totals), the ones the gate reads: they include scored mutants with no source to list,
     // which the per-file counts don't.
-    const t = { k: R.totals.killed, s: R.totals.survived, n: R.totals.noCoverage };
+    const t = { k: R.totals.killed, s: R.totals.survived, n: R.totals.noCoverage, u: R.totals.unverified || 0 };
     t.score = t.k + t.s ? 100 * t.k / (t.k + t.s) : 100;
     const all = t.k + t.s + t.n;
     const allPct = all ? 100 * t.k / all : 0;
     const both = t.n && t.k + t.s;
     const allTitle = "the score Stryker headlines: mutants no test covers count as survived";
+    const uv = t.u ? `<div class="allscore uv" title="${esc(UV_TITLE)}"><b>${t.u}</b> unverified survivor${t.u > 1 ? "s" : ""} left out</div>` : "";
     if (R.basis === "all") {
       return `<div class="score${all ? " " + scoreCls(allPct) : ""}" title="${allTitle}">${all ? allPct.toFixed(1) + "%" : "–"}<small>score, no cover as survived</small></div>`
-        + (both ? `<div class="allscore"><b>${scoreTxt(t)}</b> covered score, leaving out ${t.n} no cover</div>` : "");
+        + (both ? `<div class="allscore"><b>${scoreTxt(t)}</b> covered score, leaving out ${t.n} no cover</div>` : "") + uv;
     }
     return `<div class="score${t.k + t.s ? " " + scoreCls(t.score) : ""}">${scoreTxt(t)}<small>covered score</small></div>`
-      + (both ? `<div class="allscore" title="${allTitle}"><b>${allPct.toFixed(1)}%</b> with ${t.n} no cover as survived</div>` : "");
+      + (both ? `<div class="allscore" title="${allTitle}"><b>${allPct.toFixed(1)}%</b> with ${t.n} no cover as survived</div>` : "") + uv;
   }
 
   // ── skeleton ──
@@ -110,6 +119,7 @@
         <div class="chips">
           <span class="chip k"><b>${total.k}</b> killed</span>
           <span class="chip s"><b>${total.s}</b> survived</span>
+          ${total.u ? `<span class="chip u" title="${esc(UV_TITLE)}"><b>${total.u}</b> unverified</span>` : ""}
           <span class="chip n"><b>${total.n}</b> no cover</span>
           ${total.d ? `<span class="chip"><b>${total.d}</b> data</span>` : ""}
           ${total.f ? `<span class="chip f" title="${esc(FT_TITLE)}"><b>${total.f}</b> first touch</span>` : ""}
@@ -171,17 +181,21 @@
     const hero = total.s === 0 && total.k > 0
       ? `<div class="hero Killed">${icon()}<span>No surviving mutants — every covered mutant was killed.</span></div>`
       : total.s > 0
-        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${grouped ? ` ${grouped} of them are fluent returns, one row per file.` : ""}${total.fs ? ` ${total.fs} of them are marked <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>: these may not reproduce.` : ""}</span></div>`
+        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${grouped ? ` ${grouped} of them are fluent returns, one row per file.` : ""}</span></div>`
         : "";
+    // Their own line (#682), as no cover has its own column: not test gaps until a fresh process decides them.
+    const uvHero = total.u
+      ? `<div class="hero u">${icon("FirstTouch")}<span><b>${total.u} survivor${total.u > 1 ? "s" : ""} not verified</b>: first touch, over the reroute budget. They are left out of the score and the survivors above: on the suites checked by hand most of them were really killed. Scope the run (<code>--filter</code>/<code>--files</code>) to decide them in a fresh process.</span></div>`
+      : "";
     document.getElementById("main").innerHTML = `<div class="pad">
       <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants</div>
-      ${hero}
-      <table><tr><th>File</th><th></th><th class="r">Score</th><th class="r">Killed</th><th class="r">Survived</th><th class="r">No cover</th><th class="r">Mutants</th></tr>
+      ${hero}${uvHero}
+      <table><tr><th>File</th><th></th><th class="r">Score</th><th class="r">Killed</th><th class="r">Survived</th>${total.u ? `<th class="r" title="${esc(UV_TITLE)}">Unverified</th>` : ""}<th class="r">No cover</th><th class="r">Mutants</th></tr>
       ${rows.map(({ f, fi, c }) => `<tr class="click" data-f="${fi}">
         <td><span class="fp">${f.target ? `${esc(f.target)} · ` : ""}${esc(f.path)}</span></td>
         <td>${meter(c, 5)}</td>
         <td class="r">${scoreTxt(c)}</td>
-        <td class="r">${c.k}</td><td class="r${c.s ? " s" : ""}">${c.s}</td>
+        <td class="r">${c.k}</td><td class="r${c.s ? " s" : ""}">${c.s}</td>${total.u ? `<td class="r${c.u ? " u" : ""}">${c.u}</td>` : ""}
         <td class="r">${c.n}</td><td class="r">${f.mutants.length}</td></tr>`).join("")}
       </table></div>`;
   }
@@ -226,7 +240,7 @@
 
   function renderCode(fi) {
     const f = R.files[fi];
-    const survLines = new Set(f.mutants.filter(m => m.status === "Survived" && !m.data).map(m => m.line));
+    const survLines = new Set(f.mutants.filter(SURVIVOR).map(m => m.line));
     const lines = composeLines(f, fi);
     document.getElementById("code").innerHTML = lines.map(l => {
       const c = l.m ? "act" : survLines.has(l.no) ? "surv" : "";
@@ -248,6 +262,7 @@
           <span style="color:var(--${c.score >= 80 ? "killed" : c.score >= 60 ? "nocov" : "survived"})">${scoreTxt(c)}</span>
           <span class="k Killed">${icon()}${c.k}</span>
           ${c.s ? `<span class="s Survived">${icon()}${c.s}</span>` : ""}
+          ${c.u ? `<span class="u" title="${esc(UV_TITLE)}">${icon("FirstTouch")}${c.u} unverified</span>` : ""}
           ${c.n ? `<span class="NoCoverage">${icon()}${c.n}</span>` : ""}</span>
         ${survivors.length ? `<div class="navbtns">
           <button id="prevs" class="Survived" title="previous survivor (p)">‹ ${icon()} prev</button>

@@ -50,8 +50,8 @@ public sealed class VerdictLedger
 
     /// <summary>The answer, frozen: the catalog aggregated against the verdicts recorded so far.
     /// Everything that renders or serialises consumes a snapshot, never the live ledger.</summary>
-    public RunOutcome Snapshot(IReadOnlyList<Mutant> catalog) =>
-        RunOutcome.From(catalog, verdicts.ToDictionary(kv => kv.Key, kv => kv.Value));
+    public RunOutcome Snapshot(IReadOnlyList<Mutant> catalog, IReadOnlySet<int>? firstTouchLeftWarm = null) =>
+        RunOutcome.From(catalog, verdicts.ToDictionary(kv => kv.Key, kv => kv.Value), firstTouchLeftWarm);
 }
 
 /// <summary>
@@ -71,9 +71,16 @@ public sealed record RunOutcome(
         get;
     } = From([], new Dictionary<int, Verdict>());
 
-    public static RunOutcome From(IReadOnlyList<Mutant> catalog, IReadOnlyDictionary<int, Verdict> verdicts)
+    /// <param name="firstTouchLeftWarm">The mutants a sweep left in a warm lane though they only run on first touch
+    /// (<see cref="FirstTouchLeftWarm"/>): a survivor among them is counted in <see cref="Unverified"/>, not in
+    /// <see cref="Survived"/> or the score (#682).</param>
+    public static RunOutcome From(
+        IReadOnlyList<Mutant> catalog,
+        IReadOnlyDictionary<int, Verdict> verdicts,
+        IReadOnlySet<int>? firstTouchLeftWarm = null)
     {
-        int scored = 0, killed = 0, survived = 0, nocov = 0, pending = 0, dataKilled = 0, dataDenom = 0;
+        firstTouchLeftWarm ??= new HashSet<int>();
+        int scored = 0, killed = 0, survived = 0, unverified = 0, nocov = 0, pending = 0, dataKilled = 0, dataDenom = 0;
         foreach (var m in catalog)
         {
             var s = verdicts.GetValueOrDefault(m.Id).Status;
@@ -96,6 +103,9 @@ public sealed record RunOutcome(
                 case MutantStatus.Killed:
                     killed++;
                     break;
+                case MutantStatus.Survived when firstTouchLeftWarm.Contains(m.Id):
+                    unverified++;
+                    break;
                 case MutantStatus.Survived:
                     survived++;
                     break;
@@ -111,7 +121,11 @@ public sealed record RunOutcome(
         // Zero denominator (nothing covered, or nothing scored at all) is a 0% score, not a NaN.
         int denom = killed + survived;
         return new RunOutcome(catalog, verdicts, scored, killed, survived, nocov, pending,
-            denom == 0 ? 0 : 100.0 * killed / denom, dataKilled, dataDenom);
+            denom == 0 ? 0 : 100.0 * killed / denom, dataKilled, dataDenom)
+        {
+            FirstTouchLeftWarm = firstTouchLeftWarm,
+            Unverified = unverified,
+        };
     }
 
     /// <summary>The <c>statusReason</c> lead for a mutant in <see cref="FirstTouchLeftWarm"/>.</summary>
@@ -121,12 +135,22 @@ public sealed record RunOutcome(
 
     /// <summary>Mutants that only execute on first touch but were left in a warm lane, past the reroute budget (#567):
     /// a later one finds the cache already filled and goes inert, the first one can freeze a mutated cache that kills
-    /// whatever follows. Their verdicts stand in the score; every report marks them so a reader knows which to
-    /// distrust.</summary>
+    /// whatever follows. Every report marks them so a reader knows which to distrust. A kill among them stands in the
+    /// score; a survivor doesn't (<see cref="Unverified"/>). Set only through <see cref="From"/>, so the counts always
+    /// agree with it.</summary>
     public IReadOnlySet<int> FirstTouchLeftWarm
     {
-        get; init;
+        get; private init;
     } = new HashSet<int>();
+
+    /// <summary>Survivors in <see cref="FirstTouchLeftWarm"/>: left out of <see cref="Survived"/>, the score and
+    /// <see cref="Survivors"/>, and shown apart, much as NoCoverage is (#682). On the Nov 2026 sweep only 1 of 6
+    /// checked by hand was really a survivor, against 140 of 142 unlabelled ones: an earlier mutant in the same worker
+    /// had filled the cache it would have changed.</summary>
+    public int Unverified
+    {
+        get; private init;
+    }
 
     /// <summary>The score with NoCoverage counted as survived, the one Stryker headlines (#575). 0 when nothing
     /// was scored.</summary>
@@ -147,7 +171,17 @@ public sealed record RunOutcome(
     public Verdict Of(Mutant m) => Verdicts.GetValueOrDefault(m.Id);
     public MutantStatus StatusOf(Mutant m) => Of(m).Status;
 
-    /// <summary>The test gaps: scored mutants that ran under their covering tests and lived.</summary>
+    /// <summary>The test gaps: scored mutants that ran under their covering tests and lived, less the
+    /// <see cref="UnverifiedSurvivors"/>.</summary>
     public IEnumerable<Mutant> Survivors =>
-        Catalog.Where(m => !m.IsData && StatusOf(m) == MutantStatus.Survived);
+        Catalog.Where(m => !m.IsData && StatusOf(m) == MutantStatus.Survived && !FirstTouchLeftWarm.Contains(m.Id));
+
+    /// <summary>The survivors counted in <see cref="Unverified"/>: first touch only, left warm past the reroute
+    /// budget.</summary>
+    public IEnumerable<Mutant> UnverifiedSurvivors =>
+        Catalog.Where(m => !m.IsData && StatusOf(m) == MutantStatus.Survived && FirstTouchLeftWarm.Contains(m.Id));
+
+    /// <summary>The one line that names <see cref="Unverified"/> wherever the survivors are counted.</summary>
+    public static string UnverifiedNote(int n) =>
+        $"{n:N0} survivor{(n == 1 ? "" : "s")} not verified: first touch, over the reroute budget";
 }

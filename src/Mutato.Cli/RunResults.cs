@@ -131,6 +131,12 @@ internal sealed record ResultTotals
     {
         get; init;
     }
+    /// <summary>Survivors not verified: first touch, over the reroute budget. Not in <see cref="Survived"/> or the
+    /// score, and listed in the untrusted group (#682).</summary>
+    public int Unverified
+    {
+        get; init;
+    }
     public int Timeouts
     {
         get; init;
@@ -278,6 +284,7 @@ internal sealed record RunResults
                 Killed = outcome.Killed,
                 Survived = outcome.Survived,
                 NoCoverage = outcome.NoCoverage,
+                Unverified = outcome.Unverified,
                 Timeouts = timeouts,
                 Pending = outcome.Pending,
                 Score = Math.Round(basis == ScoreBasis.All ? outcome.ScoreAll : outcome.Score, 1),

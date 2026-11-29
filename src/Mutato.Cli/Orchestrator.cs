@@ -586,9 +586,10 @@ public static partial class Orchestrator
         for (var k = 0; k < targets.Count; k++)
         {
             var mine = outcome.Catalog.Where(m => TargetIndexOf(targets, m.Id) == k).ToList();
-            var o = RunOutcome.From(mine, outcome.Verdicts);
+            var o = RunOutcome.From(mine, outcome.Verdicts, outcome.FirstTouchLeftWarm);
             ui.Report($"  target    {targets[k].TargetFileName.PadRight(width)}  {o.Scored} mutants · {o.Killed} killed · "
                 + $"{o.Survived} survived · {o.NoCoverage} no-cover"
+                + (o.Unverified > 0 ? $" · {o.Unverified} unverified" : "")
                 + (o.Pending > 0 ? $" · {o.Pending} pending" : "")
                 + (o.Killed + o.Survived > 0 ? $" · {o.Score:F1}% covered" : ""));
         }
@@ -5328,7 +5329,8 @@ public static partial class Orchestrator
             Basis: plan.ThresholdBasis,
             Untested: outcome.UntestedByFile(),
             FluentGrouped: MutantIdioms.FluentGroups(outcome.Survivors).Sum(g => g.Count()),
-            RecheckSkippedS: ctx.RecheckSkippedS));
+            RecheckSkippedS: ctx.RecheckSkippedS,
+            Unverified: outcome.Unverified));
         if (ctx.Audit is { Clean: false } bad)
         {
             // Name the mutants. "Some verdicts are unreliable" is not actionable; "these ones flipped,
@@ -5504,6 +5506,12 @@ public static partial class Orchestrator
             // with no artifact store). With HTML on, the summary's report row is the pointer.
             ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
             ui.Report(MutantPresenter.RenderReport(survivors, outcome));
+        }
+        if (outcome.Unverified > 0 && htmlPath is null)
+        {
+            // Not dumped: they are not test gaps until a fresh process decides them. The JSON report lists them.
+            ui.Report(
+                $"\n  {RunOutcome.UnverifiedNote(outcome.Unverified)} (not in the score; a scoped run decides them)");
         }
         if (plan.Json is { } jf)
         {
