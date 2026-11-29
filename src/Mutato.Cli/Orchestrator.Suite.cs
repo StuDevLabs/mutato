@@ -1424,7 +1424,11 @@ public static partial class Orchestrator
                 : new Verdict(MutantStatus.NoCoverage, 0, null,
                     Reason: "no test project that reaches its target took part in the run");
         }
-        return RunOutcome.From(catalog, verdicts, suites.SelectMany(s => s.LeftWarm()).ToHashSet());
+        // A survivor one suite left warm and another verified cold is verified (#682).
+        return RunOutcome.From(catalog, verdicts, SuiteVerdicts.LeftWarm([.. suites.Select(s => (
+            (IReadOnlySet<int>)s.LeftWarm(),
+            (IReadOnlySet<int>)catalog.Where(m => s.Considers(m) && s.Ledger.StatusOf(m.Id) == MutantStatus.Survived)
+                .Select(m => m.Id).ToHashSet()))]));
     }
 
     /// <summary>Each mutant's covering tests over every suite, each named with its suite (ADR 0002): two test assemblies

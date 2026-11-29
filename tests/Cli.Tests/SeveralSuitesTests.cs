@@ -372,4 +372,38 @@ public class SeveralSuitesTests : IDisposable
         await Assert.That(next.Rechecks.Select(r => r.Setup).Order().ToList()).IsEquivalentTo(["tests=A", "tests=B"]);
         await Assert.That(next.Memory.Select(r => r.Setup).Order().ToList()).IsEquivalentTo(["tests=A", "tests=B"]);
     }
+
+    // ---- first touch left warm (#682) --------------------------------------------------------------------------------
+
+    [Test]
+    public async Task A_survivor_one_suite_left_warm_and_another_verified_cold_counts_as_verified()
+    {
+        // Suite A left #1, #2 and #3 warm. Suite B verified #1's survival cold, left #2 warm too, and killed #3.
+        // #4 only suite B left warm. Only a survivor no suite verified stays unverified; a kill stays marked.
+        IReadOnlySet<int> aWarm = new HashSet<int> { 1, 2, 3 }, aSurvived = new HashSet<int> { 1, 2, 3 };
+        IReadOnlySet<int> bWarm = new HashSet<int> { 2, 4 }, bSurvived = new HashSet<int> { 1, 2, 4 };
+
+        var left = SuiteVerdicts.LeftWarm([(aWarm, aSurvived), (bWarm, bSurvived)]);
+
+        await Assert.That(left.Order()).IsEquivalentTo([2, 3, 4]);
+
+        var catalog = Enumerable.Range(1, 4).Select(id => new Mutant
+        {
+            Id = id,
+            DeclaringType = "T",
+            MethodName = "M",
+            Operator = "Op",
+            Symbol = "a -> b",
+        }).ToList();
+        var verdicts = new Dictionary<int, Verdict>
+        {
+            [1] = new(MutantStatus.Survived, 0, null),
+            [2] = new(MutantStatus.Survived, 0, null),
+            [3] = new(MutantStatus.Killed, 0, null),
+            [4] = new(MutantStatus.Survived, 0, null),
+        };
+        var o = RunOutcome.From(catalog, verdicts, left);
+        await Assert.That((o.Killed, o.Survived, o.Unverified)).IsEqualTo((1, 1, 2));
+        await Assert.That(o.Survivors.Select(m => m.Id)).IsEquivalentTo([1]);
+    }
 }
