@@ -57,9 +57,10 @@ public static class Program
         }
 
         // Written beside the target and moved over it only once complete: the output is a tracked
-        // file, and a failed or interrupted bake must leave the previous copy intact.
+        // file, and a failed or interrupted bake must leave the previous copy intact. The staging
+        // name is per run, so two bakes at once never share (or clean up) each other's file.
         var output = Path.GetFullPath(args[0]);
-        var partial = output + ".partial";
+        var partial = $"{output}.{Guid.NewGuid():N}.partial";
         try
         {
             using (var file = File.Create(partial))
