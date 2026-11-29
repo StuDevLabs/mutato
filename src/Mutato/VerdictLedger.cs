@@ -79,7 +79,8 @@ public sealed record RunOutcome(
         IReadOnlyDictionary<int, Verdict> verdicts,
         IReadOnlySet<int>? firstTouchLeftWarm = null)
     {
-        firstTouchLeftWarm ??= new HashSet<int>();
+        // A copy: the outcome is a frozen answer, and its counts must keep agreeing with the set it reports.
+        firstTouchLeftWarm = firstTouchLeftWarm?.ToHashSet() ?? new HashSet<int>();
         int scored = 0, killed = 0, survived = 0, unverified = 0, nocov = 0, pending = 0, dataKilled = 0, dataDenom = 0;
         foreach (var m in catalog)
         {

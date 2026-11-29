@@ -345,6 +345,11 @@ public class ScoreSummaryTests
             l => l.StartsWith("            ✗ survived      2  ", StringComparison.Ordinal));
         await Assert.That(Row(lines, "report")).EndsWith(" · 2 survivors inside · 2 unverified");
 
+        // They are reached by the tests, so they count in the untested share's population: 1 no-cover of 100 is no
+        // untested share, not 1 of 2 (CodeRabbit).
+        var reached = Lines(Summary(Outcome(1, 0, noCoverage: 1), null) with { Unverified = 98 });
+        await Assert.That(Row(reached, "untested")).IsNull();
+
         // Without any, nothing changes.
         var none = Lines(Summary(Outcome(8, 2), null));
         await Assert.That(Row(none, "untrusted")).IsNull();

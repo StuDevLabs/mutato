@@ -98,7 +98,7 @@ public static class SummaryRenderer
         // and on Stateless two files hold 194 of the 241.
         if (UntestedPercent(s) is >= UntestedShare and var pct)
         {
-            int all = s.Killed + s.Survived + s.NoCoverage;
+            int all = s.Killed + s.Survived + s.Unverified + s.NoCoverage;
             var top = (s.Untested ?? []).Take(3).Select(f => $"{Path.GetFileName(f.File)} {f.Count:N0}").ToList();
             int more = (s.Untested?.Count ?? 0) - top.Count;
             string where = top.Count == 0 ? ""
@@ -205,7 +205,8 @@ public static class SummaryRenderer
 
     internal static double UntestedPercent(RunSummary s)
     {
-        int all = s.Killed + s.Survived + s.NoCoverage;
+        // Unverified survivors are out of the score, but they are mutants the tests reach (#682).
+        int all = s.Killed + s.Survived + s.Unverified + s.NoCoverage;
         return all == 0 ? 0 : 100.0 * s.NoCoverage / all;
     }
 
