@@ -45,6 +45,16 @@ public class OutParameterExitTests
                 return Fallback(words, out value);
             }
 
+            public bool TryNested(string words, out long value)
+            {
+                if ((_map?.TryGetValue(words, out value) == true) == true)
+                {
+                    return true;
+                }
+
+                return Fallback(words, out value);
+            }
+
             public bool TryPattern(string words, out long value)
             {
                 if (_map?.TryGetValue(words, out value) is true)
@@ -110,6 +120,17 @@ public class OutParameterExitTests
                 return !Fallback(words, out value);
             }
 
+            // CONTROL: both arms assign, so no flip can skip the write.
+            public bool TryEitherArm(string words, bool strict, out long value)
+            {
+                if ((strict ? Fallback(words, out value) : Fallback(words + "!", out value)) == true)
+                {
+                    return true;
+                }
+
+                return !Fallback(words, out value);
+            }
+
             private static bool Fallback(string words, out long value)
             {
                 value = words.Length;
@@ -124,19 +145,34 @@ public class OutParameterExitTests
         var r = Snippets.Rewrite(Source);
         await Snippets.AssertMutatedCompiles(r);
 
-        string[] deciding = ["TryExact", "TryCompound", "TryPattern", "TryCoalesce", "TryNegated", "ReadLocal"];
+        string[] deciding = [
+            "TryExact",
+            "TryCompound",
+            "TryNested",
+            "TryPattern",
+            "TryCoalesce",
+            "TryNegated",
+            "ReadLocal"
+        ];
         var onTheWrite = r.Catalog.Where(m => deciding.Contains(m.MethodName) && m.LineText.Contains("out ")
             && m.Category is "Equality" or "Boolean" or "Unary" or "Pattern").ToList();
         // `== true` -> `== false` is kept: either comparison is false on null, so it still holds
         // only when the call ran (and `!= true` -> `!= false` is false only when it ran). Flipping
-        // it where the write rides on && (TryCompound), or the `false` of `?? false`, is not.
+        // it where the write rides on && (TryCompound), on an inner comparison (TryNested), or
+        // the `false` of `?? false`, is not.
         await Assert.That(onTheWrite.Select(m => (m.MethodName, m.Category)))
-            .IsEquivalentTo([("TryExact", "Boolean"), ("ReadLocal", "Boolean")])
+            .IsEquivalentTo([("TryExact", "Boolean"), ("TryNested", "Boolean"), ("ReadLocal", "Boolean")])
             .Because(r.Dump());
+        // TryNested's is the inner `true`, beside the `?.` access; the outer one, beside a
+        // comparison that is already false on null, is refused.
+        var nested = onTheWrite.Single(m => m.MethodName == "TryNested");
+        await Assert.That(nested.StartColumn).IsEqualTo(
+            nested.LineText.IndexOf("== true", StringComparison.Ordinal) + 4);
         await Assert.That(r.In("TryAssigned")).Contains(m => m.Category == "Equality");
         await Assert.That(r.In("TryAssigned")).Contains(m => m.Category == "Boolean");
         await Assert.That(r.In("TryDirect")).Contains(m => m.Category == "Equality");
         await Assert.That(r.In("TryDirect")).Contains(m => m.Category == "Unary");
+        await Assert.That(r.In("TryEitherArm")).Contains(m => m.Category == "Equality");
     }
 
     // Guard removal never evaluates the condition, so it may not drop a guard whose

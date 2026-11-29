@@ -2635,65 +2635,56 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     }
 
     // The site's VALUE decides whether a variable declared outside it is definitely assigned:
-    // the write that first assigns it runs only on some evaluations, under a `?.`, the right of
-    // && / || / ??, or an arm of ?: inside the site. `map?.TryGetValue(k, out value) == true`
-    // assigns `value` only when true, so a mutant that flips the site's value (== -> !=,
+    // the site writes it, it isn't assigned on entry, and not every evaluation of the site
+    // assigns it (Roslyn's AlwaysAssigned, per variable). `map?.TryGetValue(k, out value) ==
+    // true` assigns `value` only when true, so a mutant that flips the site's value (== -> !=,
     // !x -> x, is -> is not) reaches the branch with the write skipped: an out parameter is
     // CS0177 at the method's exit, a local CS0165 at its next read, both outside every schema.
-    // A write every evaluation makes (`M(out v) == true`) keeps its mutants: flipping the value
-    // cannot skip it. With <paramref name="nullness"/> false, a write that only a `?.` makes
-    // conditional doesn't count: a comparison with any constant is false on null, so
-    // `== true` -> `== false` still holds only when the call ran. (Real-world: Humanizer's
+    // A write every evaluation makes keeps its mutants: `M(out v) == true`, and
+    // `(flag ? A(out v) : B(out v)) == true`, whose arms both assign. With
+    // <paramref name="nonNull"/>, the site is a comparison with a constant whose other operand
+    // is that `?.` access: a variable its non-null branch always assigns doesn't count, since
+    // the comparison is false on null whichever constant it has, so `== true` -> `== false`
+    // still holds only when the call ran. (Real-world: Humanizer's
     // TokenMapWordsToNumberConverter.cs, the two `== -> !=` mutants lost to the backstop.)
-    private bool ValueDecidesAssignment(SyntaxNode site, bool nullness = true) =>
-        site.DescendantNodes().Any(d => IsOuterWrite(d) && WrittenConditionally(d, site, nullness))
-        && FirstAssignsOuterVariable(site);
-
-    private static bool IsOuterWrite(SyntaxNode n) =>
-        n is ArgumentSyntax { RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword } or AssignmentExpressionSyntax;
-
-    // A write inside a lambda or local function never makes an outer variable definitely
-    // assigned, so it cannot be what the site's value decides.
-    private static bool WrittenConditionally(SyntaxNode write, SyntaxNode site, bool nullness)
+    private bool ValueDecidesAssignment(SyntaxNode site, ConditionalAccessExpressionSyntax? nonNull = null)
     {
-        var child = write;
-        foreach (var a in write.Ancestors())
+        if (!site.DescendantNodes().Any(d => d is ArgumentSyntax
+                {
+                    RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword
+                }
+                or AssignmentExpressionSyntax))
         {
-            if (a is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)
-            {
-                return false;
-            }
-
-            var conditional = a switch
-            {
-                ConditionalAccessExpressionSyntax ca => nullness && ca.WhenNotNull == child,
-                BinaryExpressionSyntax b => b.Right == child && b.Kind() is SyntaxKind.LogicalAndExpression
-                    or SyntaxKind.LogicalOrExpression or SyntaxKind.CoalesceExpression,
-                AssignmentExpressionSyntax asn => asn.Right == child && asn.IsKind(
-                        SyntaxKind.CoalesceAssignmentExpression),
-                ConditionalExpressionSyntax c => c.Condition != child,
-                _ => false,
-            };
-            if (conditional)
-            {
-                return true;
-            }
-
-            if (a == site)
-            {
-                return false;
-            }
-
-            child = a;
+            return false;
         }
 
-        return false;
+        var flow = site is ExpressionSyntax e
+            ? _model.AnalyzeDataFlow(e)
+            : _model.AnalyzeDataFlow((StatementSyntax)site);
+        if (flow is not { Succeeded: true })
+        {
+            return true;
+        }
+
+        var undecided = flow.WrittenInside.Where(v => v is ILocalSymbol or IParameterSymbol
+                && !flow.DefinitelyAssignedOnEntry.Contains(v)
+                && !flow.AlwaysAssigned.Contains(v)
+                && !v.DeclaringSyntaxReferences.Any(r => site.Span.Contains(r.Span)))
+            .ToList();
+        if (undecided.Count == 0 || nonNull is null)
+        {
+            return undecided.Count > 0;
+        }
+
+        var inner = _model.AnalyzeDataFlow(nonNull.WhenNotNull);
+        return inner is not { Succeeded: true } || !undecided.All(inner.AlwaysAssigned.Contains);
     }
 
     // A literal whose flip changes what its expression's value says about a conditional write:
     // `(b && M(out v)) == true` -> `== false` is true when M never ran, and so is
     // `x?.M(out v) ?? false` -> `?? true` when x is null. `x?.M(out v) == true` -> `== false`
-    // is not: either comparison is false on null.
+    // is not: either comparison is false on null. Only when the `?.` access IS the other
+    // operand: `(x?.M(out v) == true) == true` -> `== false` is true on null.
     private bool OperandOfValueDecidingSite(LiteralExpressionSyntax literal)
     {
         SyntaxNode n = literal;
@@ -2705,7 +2696,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         return n.Parent switch
         {
             BinaryExpressionSyntax b when b.Kind() is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression =>
-                ValueDecidesAssignment(b, nullness: false),
+                ValueDecidesAssignment(
+                    b,
+                    Unparenthesize(b.Left == n ? b.Right : b.Left) as ConditionalAccessExpressionSyntax),
             BinaryExpressionSyntax b => ValueDecidesAssignment(b),
             ConditionalExpressionSyntax c => ValueDecidesAssignment(c),
             _ => false,
