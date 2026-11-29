@@ -5519,9 +5519,11 @@ public static partial class Orchestrator
         }
         if (outcome.Unverified > 0 && htmlPath is null)
         {
-            // Not dumped: they are not test gaps until a fresh process decides them. The JSON report lists them.
-            ui.Report(
-                $"\n  {RunOutcome.UnverifiedNote(outcome.Unverified)} (not in the score; a scoped run decides them)");
+            // Apart from the test gaps above: not one until a fresh process decides it, but named, so a scoped run
+            // (--filter/--files) can be pointed at them.
+            ui.Report($"\n  {RunOutcome.UnverifiedNote(outcome.Unverified)} (not in the score; a scoped run decides "
+                + "them):");
+            ui.Report(MutantPresenter.RenderReport(outcome.UnverifiedSurvivors.ToList(), outcome));
         }
         if (plan.Json is { } jf)
         {

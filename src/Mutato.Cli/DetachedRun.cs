@@ -528,7 +528,11 @@ internal static class DetachedRun
     internal static string Outcome(RunStatus last, int exitCode, bool cancelRequested)
     {
         var counts = last.Counts is { } c
-            ? $"score {c.Score:0.#}% ({c.Killed} killed, {c.Survived} survived, {c.NoCoverage} with no coverage"
+            // The count's Score is the covered one (RunReporter), so unmeasured is no killed or survived mutant.
+            ? (ExitCodes.UnverifiedOnly(c.Killed, c.Survived, c.NoCoverage, c.Unverified)
+                ? RunOutcome.NoVerifiedScore(c.Unverified)
+                : $"score {c.Score:0.#}%")
+              + $" ({c.Killed} killed, {c.Survived} survived, {c.NoCoverage} with no coverage"
               + (c.Timeouts > 0 ? $", {c.Timeouts} timed out" : "") + ")"
               + (c.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(c.Unverified)}" : "")
             : null;

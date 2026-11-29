@@ -182,6 +182,11 @@ public sealed record RunOutcome(
     public IEnumerable<Mutant> UnverifiedSurvivors =>
         Catalog.Where(m => !m.IsData && StatusOf(m) == MutantStatus.Survived && FirstTouchLeftWarm.Contains(m.Id));
 
+    /// <summary>What stands in for the score when unverified survivors are all that is left to score: a 0% there
+    /// would read as measured.</summary>
+    public static string NoVerifiedScore(int n) =>
+        $"no verified score: all {n:N0} survivor{(n == 1 ? " is" : "s are")} unverified";
+
     /// <summary>The one line that names <see cref="Unverified"/> wherever the survivors are counted.</summary>
     public static string UnverifiedNote(int n) =>
         $"{n:N0} survivor{(n == 1 ? "" : "s")} not verified: first touch, over the reroute budget";

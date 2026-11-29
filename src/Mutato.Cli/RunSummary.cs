@@ -227,7 +227,7 @@ public static class SummaryRenderer
             // #682: nothing left to score but unverified survivors is no pass, and the line says why.
             if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified, s.Basis))
             {
-                string why = $"no verified score: all {s.Unverified:N0} survivors are unverified";
+                string why = RunOutcome.NoVerifiedScore(s.Unverified);
                 return below ? (Red, $"below break ({s.ThresholdBreak}%) · {why} · {exit}") : ("dim", why);
             }
             return ("dim", s.Basis == ScoreBasis.All ? "no mutants" : "no covered mutants");
