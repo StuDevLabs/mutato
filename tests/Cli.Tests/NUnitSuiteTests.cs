@@ -106,6 +106,29 @@ public class NUnitSuiteTests
     }
 
     [Test]
+    public async Task An_inherited_test_belongs_to_the_fixture_that_runs_it()
+    {
+        // NUnit names an inherited test's declaring class in its classname (checked on 3.14, 4.6 and 5.0), and its
+        // fixture in its full name: a selection by the fixture keeps it, and it is reported under the fixture.
+        const string inherited = """
+            <test-run>
+            <test-suite type="Assembly" id="0-1004" name="T.dll" fullname="/x/T.dll" runstate="Runnable" testcasecount="2">
+              <test-suite type="TestSuite" id="0-1003" name="T" fullname="T" runstate="Runnable" testcasecount="2">
+                <test-suite type="TestFixture" id="0-1000" name="DerivedTests" fullname="T.DerivedTests" classname="T.DerivedTests" runstate="Runnable" testcasecount="2">
+                  <test-case id="0-1001" name="Adds" fullname="T.DerivedTests.Adds" methodname="Adds" classname="T.BaseTests" runstate="Runnable" seed="1" />
+                  <test-case id="0-1002" name="Own" fullname="T.DerivedTests.Own" methodname="Own" classname="T.DerivedTests" runstate="Runnable" seed="2" />
+                </test-suite>
+              </test-suite>
+            </test-suite>
+            </test-run>
+            """;
+        var selected = NUnitSuite.Explore(inherited, TestSelection.From("T.DerivedTests", null));
+        await Assert.That(selected.Select(c => c.Id).ToArray()).IsEquivalentTo(new[] { "0-1001", "0-1002" });
+        await Assert.That(selected.All(c => c.ClassName == "T.DerivedTests")).IsTrue();
+        await Assert.That(NUnitSuite.Explore(inherited, TestSelection.From("T.BaseTests", null))).IsEmpty();
+    }
+
+    [Test]
     public async Task The_filter_is_an_or_of_ids_with_markup_escaped()
     {
         await Assert.That(NUnitSuite.FilterOf(["0-1001", "0-1002"]))

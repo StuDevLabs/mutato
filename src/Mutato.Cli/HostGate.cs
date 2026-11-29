@@ -144,9 +144,10 @@ internal static class HostGate
                     : nunit < NUnitHost.Floor
                         ? $"--host nunit: the in-process NUnit host drives NUnit {NUnitHost.Floor.ToString(2)} and later, and this suite deploys {nunit.ToString(3)}"
                         : "--host nunit: a VSTest adapter for another framework is beside the tests, and the NUnit host runs only NUnit's tests");
-                // Only the VSTest host is worth naming, and only when an adapter is there for it to run.
+                // Auto-selection may well pick xUnit or MTP ahead of VSTest, so it isn't named; --host vstest is,
+                // only when an adapter is there for it to run.
                 Console.Error.WriteLine(hasVsTestAdapter
-                    ? "  Fix: drop --host (auto-selection runs this suite on the VSTest host), or --host vstest explicitly."
+                    ? "  Fix: drop --host to let auto-selection pick the host that runs this suite, or --host vstest for the VSTest adapter."
                     : "  Fix: drop --host to let auto-selection pick the host that runs this suite.");
                 return default;
             }

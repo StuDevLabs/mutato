@@ -331,19 +331,22 @@ internal sealed class NUnitSuite
     /// The runnable test cases in an <c>ExploreTests</c> result, in NUnit's order, that
     /// <paramref name="selection"/> keeps. An explicit case, or one under an explicit fixture, is left out:
     /// NUnit runs it only when a filter names it, and the full pass applies none, so it can never cover a
-    /// mutant (and a selection by class must not start running it).
+    /// mutant (and a selection by class must not start running it). A case's class is its fixture's: NUnit
+    /// gives an inherited test the class that declares its method (<c>classname="Ns.BaseTests"</c> on
+    /// <c>Ns.DerivedTests.Adds</c>), and a selection names the fixture that runs it.
     /// </summary>
     internal static List<NUnitCase> Explore(string xml, TestSelection? selection)
     {
         var cases = new List<NUnitCase>();
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-        var explicitSuites = new Stack<bool>();
+        // Per open suite: whether it is explicit, and the class of the fixture it is or sits in.
+        var suites = new Stack<(bool Explicit, string? Fixture)>();
         using var r = XmlReader.Create(new StringReader(xml), new XmlReaderSettings { IgnoreWhitespace = true });
         while (r.Read())
         {
             if (r.NodeType == XmlNodeType.EndElement && r.LocalName == "test-suite")
             {
-                explicitSuites.Pop();
+                suites.Pop();
                 continue;
             }
 
@@ -352,13 +355,14 @@ internal sealed class NUnitSuite
                 continue;
             }
 
-            var underExplicit = explicitSuites.Count > 0 && explicitSuites.Peek();
+            var (underExplicit, fixture) = suites.Count > 0 ? suites.Peek() : (false, null);
             var isExplicit = underExplicit || r.GetAttribute("runstate") == "Explicit";
             if (r.LocalName == "test-suite")
             {
                 if (!r.IsEmptyElement)
                 {
-                    explicitSuites.Push(isExplicit);
+                    suites.Push((isExplicit,
+                        r.GetAttribute("type") == "TestFixture" ? r.GetAttribute("classname") ?? fixture : fixture));
                 }
 
                 continue;
@@ -370,7 +374,7 @@ internal sealed class NUnitSuite
             }
 
             var fullName = r.GetAttribute("fullname") ?? r.GetAttribute("name") ?? "";
-            var className = r.GetAttribute("classname");
+            var className = fixture ?? r.GetAttribute("classname");
             var occurrence = seen[fullName] = seen.GetValueOrDefault(fullName) + 1;
             if (selection is not null && !selection.Matches(className))
             {

@@ -498,7 +498,7 @@ adapter: `[Random]` arguments use one fixed seed, so every worker draws the same
 keeps NUnit-host verdicts apart from VSTest-host ones, so the first run after the switch reuses nothing.
 
 Older NUnit, and a test project that also carries another framework's VSTest adapter, run on the VSTest host.
-`--host vstest` asks for the adapter on any NUnit suite.
+`--host vstest` asks for the adapter on any NUnit suite that deploys `NUnit3TestAdapter`.
 
 ## TUnit hosts
 
