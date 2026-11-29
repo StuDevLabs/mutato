@@ -45,6 +45,16 @@ public class OutParameterExitTests
                 return Fallback(words, out value);
             }
 
+            public bool TryCast(string words, bool strict, out long value)
+            {
+                if ((strict && Fallback(words, out value)) == (bool)true)
+                {
+                    return true;
+                }
+
+                return Fallback(words, out value);
+            }
+
             public bool TryNested(string words, out long value)
             {
                 if ((_map?.TryGetValue(words, out value) == true) == true)
@@ -148,6 +158,7 @@ public class OutParameterExitTests
         string[] deciding = [
             "TryExact",
             "TryCompound",
+            "TryCast",
             "TryNested",
             "TryPattern",
             "TryCoalesce",
@@ -158,7 +169,8 @@ public class OutParameterExitTests
             && m.Category is "Equality" or "Boolean" or "Unary" or "Pattern").ToList();
         // `== true` -> `== false` is kept: either comparison is false on null, so it still holds
         // only when the call ran (and `!= true` -> `!= false` is false only when it ran). Flipping
-        // it where the write rides on && (TryCompound), on an inner comparison (TryNested), or
+        // it where the write rides on && (TryCompound, also behind a cast: TryCast), on an inner
+        // comparison (TryNested), or
         // the `false` of `?? false`, is not.
         await Assert.That(onTheWrite.Select(m => (m.MethodName, m.Category)))
             .IsEquivalentTo([("TryExact", "Boolean"), ("TryNested", "Boolean"), ("ReadLocal", "Boolean")])

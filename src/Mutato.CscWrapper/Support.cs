@@ -2684,11 +2684,14 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // `(b && M(out v)) == true` -> `== false` is true when M never ran, and so is
     // `x?.M(out v) ?? false` -> `?? true` when x is null. `x?.M(out v) == true` -> `== false`
     // is not: either comparison is false on null. Only when the `?.` access IS the other
-    // operand: `(x?.M(out v) == true) == true` -> `== false` is true on null.
+    // operand: `(x?.M(out v) == true) == true` -> `== false` is true on null. The literal
+    // stands for the whole constant around it (`(bool)true`, `!false`): the flip makes all of it
+    // non-constant.
     private bool OperandOfValueDecidingSite(LiteralExpressionSyntax literal)
     {
         SyntaxNode n = literal;
-        while (n.Parent is ParenthesizedExpressionSyntax p)
+        while (n.Parent is ExpressionSyntax p
+               && (p is ParenthesizedExpressionSyntax || _model.GetConstantValue(p).HasValue))
         {
             n = p;
         }
