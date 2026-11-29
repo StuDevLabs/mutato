@@ -389,7 +389,24 @@ internal static class Mascot
                         break;
                     }
 
-                    var frame = i == 0 ? settled : frames.RenderNext(px, py, background);
+                    // Layout bytes are already out, so a frame that fails to decode here must end
+                    // the show, not the method: the settle-and-park below is what leaves the
+                    // cursor under him rather than inside his cells.
+                    MascotFrame? frame;
+                    try
+                    {
+                        frame = i == 0 ? settled : frames.RenderNext(px, py, background);
+                    }
+                    catch (Exception ex)
+                    {
+                        if (debug)
+                        {
+                            Console.Error.WriteLine($"  !! frame {i} failed, settling early: {ex.Message}");
+                        }
+
+                        frame = null;
+                    }
+
                     if (frame is null)
                     {
                         break;

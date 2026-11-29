@@ -56,19 +56,33 @@ public static class Program
             return 1;
         }
 
-        using var file = File.Create(args[0]);
-        WriteHeader(file, poses.Count);
-        using (var brotli = new BrotliStream(file, new BrotliCompressionOptions { Quality = 11 }, leaveOpen: true))
+        // Written beside the target and moved over it only once complete: the output is a tracked
+        // file, and a failed or interrupted bake must leave the previous copy intact.
+        var output = Path.GetFullPath(args[0]);
+        var partial = output + ".partial";
+        try
         {
-            foreach (var pose in poses)
+            using (var file = File.Create(partial))
             {
-                var (figure, shadow) = RenderFrame(pose);
-                brotli.Write(figure);
-                brotli.Write(shadow);
+                WriteHeader(file, poses.Count);
+                using var brotli = new BrotliStream(file, new BrotliCompressionOptions { Quality = 11 });
+                foreach (var pose in poses)
+                {
+                    var (figure, shadow) = RenderFrame(pose);
+                    brotli.Write(figure);
+                    brotli.Write(shadow);
+                }
             }
+
+            File.Move(partial, output, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(partial);
         }
 
-        Console.WriteLine($"{args[0]}: {poses.Count} frames at {BakeWidth}x{BakeHeight}, {file.Length:N0} bytes");
+        Console.WriteLine(
+            $"{args[0]}: {poses.Count} frames at {BakeWidth}x{BakeHeight}, {new FileInfo(output).Length:N0} bytes");
         return 0;
     }
 
