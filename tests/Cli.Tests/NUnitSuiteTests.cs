@@ -76,6 +76,28 @@ public class NUnitSuiteTests
     }
 
     [Test]
+    public async Task A_selection_reaches_NUnits_load_by_metadata_name_and_generics_both_ways()
+    {
+        string[] candidates = ["T.CalcTests", "T.Outer+Inner", "T.Fixture`1", "T.Fixture`1+Nested`2", "T.TailTests"];
+        // NUnit 3.14 finds a generic fixture by its metadata name, 4.x and 5.x only without the arity: LOAD carries
+        // both, since a name NUnit can't match drops the fixture's tests from the run.
+        await Assert.That(NUnitSuite.LoadNames(TestSelection.From(null, "T.TailTests")!, candidates)).IsEquivalentTo(
+            new[]
+            {
+                "T.CalcTests",
+                "T.Outer+Inner",
+                "T.Fixture`1",
+                "T.Fixture",
+                "T.Fixture`1+Nested`2",
+                "T.Fixture+Nested"
+            });
+        await Assert.That(NUnitSuite.LoadNames(TestSelection.From("Inner", null)!, candidates))
+            .IsEquivalentTo(new[] { "T.Outer+Inner" });
+        // Nothing selected: empty, which the host leaves out rather than hand NUnit (an empty LOAD builds all).
+        await Assert.That(NUnitSuite.LoadNames(TestSelection.From("Nope", null)!, candidates)).IsEmpty();
+    }
+
+    [Test]
     public async Task The_filter_is_an_or_of_ids_with_markup_escaped()
     {
         await Assert.That(NUnitSuite.FilterOf(["0-1001", "0-1002"]))

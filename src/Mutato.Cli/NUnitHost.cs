@@ -210,6 +210,16 @@ internal sealed class NUnitSuite
                 ["RandomSeed"] = RandomSeed,
                 ["DefaultTestNamePattern"] = "{m}{a}",
             };
+            // A class selection reaches NUnit's own load as well, so a fixture outside it is never built: its
+            // TestCaseSources aren't evaluated, however slow. Explore still decides which cases run; this only
+            // narrows what is built, and NUnit keeps the SetUpFixtures above the classes it is given. An empty
+            // list would build every fixture, which is what leaving it out does.
+            if (selection is not null && LoadNames(selection, TestSelection.CandidateClasses(testPath)) is
+                { Count: > 0 } loadNames)
+            {
+                settings["LOAD"] = loadNames;
+            }
+
             var controller = Activator.CreateInstance(controllerType, testAsm, "0-", settings)!;
 
             T Bind<T>(string name, params Type[] args) where T : Delegate =>
@@ -239,6 +249,26 @@ internal sealed class NUnitSuite
                 "the in-process NUnit host could not drive this suite's NUnit; --host vstest runs it through the "
                 + $"VSTest adapter instead ({ex.GetType().Name}: {ex.Message})", ex);
         }
+    }
+
+    /// <summary>NUnit's <c>LOAD</c> list for a selection: each candidate class it keeps, by its metadata name
+    /// (<c>Ns.Outer+Inner</c>). A generic class goes in twice, since NUnit versions match it differently: 3.14 by
+    /// the metadata name (<c>Ns.Fixture`1</c>), 4.x and 5.x only without the arity (<c>Ns.Fixture</c>). A name
+    /// that matches too much only builds a fixture Explore then leaves out; one that matches too little would lose
+    /// its tests.</summary>
+    internal static List<string> LoadNames(TestSelection selection, IEnumerable<string> candidates)
+    {
+        var names = new List<string>();
+        foreach (var name in candidates.Where(c => selection.Matches(c)))
+        {
+            names.Add(name);
+            if (name.Contains('`'))
+            {
+                names.Add(System.Text.RegularExpressions.Regex.Replace(name, "`[0-9]+", ""));
+            }
+        }
+
+        return names;
     }
 
     /// <summary>One run over <paramref name="filter"/>, on NUnit's runner thread; returns when it ends.</summary>
