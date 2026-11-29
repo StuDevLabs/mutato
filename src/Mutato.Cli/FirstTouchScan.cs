@@ -213,8 +213,8 @@ internal sealed class FirstTouchScan
             // Confined to a class or two (#685): say which, and what it puts at risk, rather than disown the run.
             ui.Note($"  ! --recheck: the suite is not idempotent in-process — a second unmutated run scored {r.Passed} passed, "
                 + $"{r.Failed} failed, all in {leak.Named()}");
-            ui.Note($"    Only the {leak.Mutants:N0} of {leak.Covered:N0} covered mutants those tests cover are at risk: a warm lane can "
-                + "fail the tests on its own, so their verdicts may not reproduce. The rest never run them.");
+            ui.Note($"    The {leak.Mutants:N0} of {leak.Covered:N0} covered mutants those tests cover are the most at risk: a warm lane "
+                + "can fail the tests on its own, so their verdicts may not reproduce. The rest passed the second run.");
             ui.Note($"    Fix the state those tests share, or leave them out: --exclude-test-class {leak.Exclude}");
         }
         else

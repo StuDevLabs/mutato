@@ -2,8 +2,9 @@ namespace Mutato.Cli;
 
 /// <summary>
 /// A second unmutated pass whose failures all fall in a class or two (#685): the leak is confined to the tests that
-/// failed, so only the mutants those tests cover can be affected. A warm lane can fail them on its own, with no mutant
-/// active, and a mutant whose covering tests include none of them never runs one. SmartFormat's two failing tests,
+/// failed as far as the run can see, so the mutants those tests cover are the most at risk: a warm lane can fail them on
+/// its own, with no mutant active. Every other test passed the second run, though a leak that only shows in another
+/// order would not be seen; the run says "most at risk", not "only". SmartFormat's two failing tests,
 /// each re-adding a key to a static dictionary, made the run say "NO verdict in this run is reproducible" while ground
 /// truth agreed with it everywhere but the static cache.
 /// <para>

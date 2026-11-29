@@ -150,7 +150,7 @@ public static class SummaryRenderer
                 + C(
                     color,
                     "dim",
-                    $"— only the {leak.Mutants:N0} mutants they cover are at risk · --exclude-test-class {leak.Exclude}"));
+                    $"— the {leak.Mutants:N0} mutants they cover are the most at risk · --exclude-test-class {leak.Exclude}"));
         }
         else if (s.SuiteIdempotent is false)
         {

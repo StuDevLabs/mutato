@@ -7,7 +7,7 @@ namespace Cli.Tests;
 /// #685, SmartFormat: two tests, each re-adding a key to a static dictionary, failed the second unmutated pass, and
 /// the run said "NO verdict in this run is reproducible" although ground truth agreed with it everywhere but the
 /// static cache. A leak whose failures stay in <see cref="RecheckLeak.ContainedAtMost"/> classes names them, says
-/// which mutants it puts at risk, and offers the flag that leaves them out; one that spreads keeps the strong wording.
+/// which mutants it puts most at risk, and offers the flag that leaves them out; one that spreads keeps the strong wording.
 /// </summary>
 public class RecheckLeakTests
 {
@@ -91,14 +91,14 @@ public class RecheckLeakTests
         var note = TrustNotes.For(audit: null, scan).Single();
         await Assert.That(note).StartsWith(
             $"The test suite is not idempotent in-process, but only in {Time} (2 tests)");
-        await Assert.That(note).Contains("Only the 41 of 1,653 covered mutants those tests cover are at risk");
+        await Assert.That(note).Contains("The 41 of 1,653 covered mutants those tests cover are the most at risk");
         await Assert.That(note).Contains($"--exclude-test-class {Time} leaves them out");
         await Assert.That(note).DoesNotContain("no verdict in this report is reproducible");
 
         var row = TrustRow(Summary(Outcome(10, 2), null) with { SuiteIdempotent = false, Leak = leak });
         await Assert.That(row).IsEqualTo(
-            "  trust     ⚠ 2 test(s) in 1 class(es) fail a second unmutated run — only the 41 mutants they cover are at "
-            + $"risk · --exclude-test-class {Time}");
+            "  trust     ⚠ 2 test(s) in 1 class(es) fail a second unmutated run — the 41 mutants they cover are the most "
+            + $"at risk · --exclude-test-class {Time}");
 
         // A second suite failing too: the note can't speak for one suite's classes alone.
         await Assert.That(TrustNotes.For(audit: null, scan, leakSpreads: true).Single())
