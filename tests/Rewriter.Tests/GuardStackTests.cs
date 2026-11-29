@@ -171,6 +171,37 @@ public class GuardStackTests
     }
 
     [Test]
+    public async Task The_next_test_under_the_same_mutant_is_not_held_to_an_earlier_test_s_unwind()
+    {
+        var r = Snippets.Rewrite(Tidied);
+        var asm = r.LoadMutated();
+        var removal = r.In("Visit").Single(m => m.Symbol.Contains("EnsureSufficientExecutionStack"));
+
+        // A host that runs several cases under one mutant and names each through CurrentTest (TUnit's direct host):
+        // the second case's first guarded call arrives past the guard's line through unwoven frames, on the thread the
+        // first case's unwind ended on. It wasn't the case the guard judged, so it meets the guard as before.
+        var thrown = OnThread(OneMegabyte, () =>
+        {
+            try
+            {
+                Mutato.MutantContext.CurrentTest.Value = "case-1";
+                var deep = Run(removal.Id, () => Snippets.Call(asm, "Probe.Renderer", "Visit", int.MaxValue));
+                Mutato.MutantContext.CurrentTest.Value = "case-2";
+                var next = Run(removal.Id, () => DescendThen(() => PastTheGuardsLine(
+                    () => Snippets.Call(asm, "Probe.Renderer", "Release", 1))));
+                return deep?.GetType().Name == "MutationStackException" ? next : new Exception($"deep {deep}");
+            }
+            finally
+            {
+                Mutato.MutantContext.CurrentTest.Value = null;
+            }
+        });
+
+        await Assert.That(thrown?.GetType().Name).IsEqualTo(nameof(InsufficientExecutionStackException))
+            .Because($"{thrown}");
+    }
+
+    [Test]
     public async Task With_an_unrelated_mutant_active_a_guarded_call_in_a_finally_keeps_the_library_s_exception()
     {
         var r = Snippets.Rewrite(Tidied);

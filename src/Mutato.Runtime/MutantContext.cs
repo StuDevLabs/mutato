@@ -1116,7 +1116,7 @@ namespace Mutato
         // RenderAsync releases its scope in a finally). The guard already judged this descent; it holds to that.
         private const long Unwinding = long.MaxValue;
 
-        // The run that parked the mark: its mutant and test generation. Only that run's calls are held to its unwind; a
+        // The run that parked the mark: its mutant, test generation and test. Only that run's calls are held to its unwind; a
         // later run on the same thread (a pool thread, the next mutant) whose first guarded call is already past the
         // line meets the guard as before.
         [ThreadStatic]
@@ -1124,6 +1124,11 @@ namespace Mutato
 
         [ThreadStatic]
         private static int _unwindingGen;
+
+        // And its test, as ResolveTest names it: a host that runs several cases under one mutant without moving the
+        // generation (TUnit's direct host) still names each one. A finally in the unwind runs in the same test.
+        [ThreadStatic]
+        private static string _unwindingTest;
 
         // The last guarded call below the runtime's line, and its _guardTick: the guard throws its
         // own exception only one small step past that call, so it has seen the band above its line
@@ -1228,7 +1233,8 @@ namespace Mutato
             if (_stackMark == Unwinding)
             {
                 if (sp < _stackFloor && _unwindingId == _activeId[0]
-                    && _unwindingGen == Volatile.Read(ref _testGen[0]))
+                    && _unwindingGen == Volatile.Read(ref _testGen[0])
+                    && string.Equals(_unwindingTest, ResolveTest(out _), StringComparison.Ordinal))
                 {
                     throw new MutationStackException();
                 }
@@ -1256,6 +1262,7 @@ namespace Mutato
                 _stackMark = Unwinding;
                 _unwindingId = _activeId[0];
                 _unwindingGen = Volatile.Read(ref _testGen[0]);
+                _unwindingTest = ResolveTest(out _);
                 throw new MutationStackException();
             }
 
