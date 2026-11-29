@@ -184,6 +184,17 @@ internal readonly record struct Reach(int UnreachedTests)
         ? "P" + UnreachedTests.ToString(CultureInfo.InvariantCulture)
         : null;
 
+    /// <summary>What a mutant's run reports (#569). <paramref name="reached"/>: its point ran at all.
+    /// <paramref name="passed"/>: of its passed tests, how many the point ran in and how many it didn't, or null when
+    /// tests weren't recorded. A split with no test in the set says the host names tests differently in the two places,
+    /// not that every test missed the point, so it reads as ran, unless <paramref name="capped"/>: past the hit cap the
+    /// set is only the tests the first hits ran in (hits outside any test can fill it), so a passed test outside it may
+    /// not have run the point, and is read as not.</summary>
+    public static Reach Of(bool reached, (int Reached, int Unreached)? passed, bool capped) =>
+        !reached ? Never
+            : passed is { Unreached: > 0 } p && (p.Reached > 0 || capped) ? new Reach(p.Unreached)
+                : Ran;
+
     public static Reach Parse(string field) =>
         field == "U" ? Never
             : field.Length > 1 && field[0] == 'P' && int.TryParse(field.AsSpan(1), NumberStyles.None,

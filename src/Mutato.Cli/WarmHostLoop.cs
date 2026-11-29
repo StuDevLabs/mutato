@@ -549,27 +549,10 @@ internal static class WarmHostLoop
     }
 
     // Whether the mutant's own point ran in this run (#569), read once its tests are done.
-    private static Reach ReachOf(RunSink sink)
-    {
-        if (!MutantContext.ActiveReached)
-        {
-            return Reach.Never;
-        }
-
-        // A tested id that never matches a passed uid says the host names tests differently in the two places, not
-        // that every test missed the point, so only a partial match counts. Past the hit cap the set is only the tests
-        // the first hits ran in: a passed test outside it may have run the point or not, and is read as not.
-        if (MutantContext.ReachedTests() is { } reached && sink.PassedReach(reached) is
-            {
-                Reached: > 0,
-                Unreached: > 0
-            } split)
-        {
-            return new Reach(split.Unreached);
-        }
-
-        return Reach.Ran;
-    }
+    private static Reach ReachOf(RunSink sink) => Reach.Of(
+        MutantContext.ActiveReached,
+        MutantContext.ReachedTests() is { } reached ? sink.PassedReach(reached) : null,
+        MutantContext.ReachCapped);
 }
 
 internal sealed class ThrowingTraceListener : System.Diagnostics.TraceListener

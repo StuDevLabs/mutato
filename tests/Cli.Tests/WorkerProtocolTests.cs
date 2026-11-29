@@ -283,6 +283,22 @@ public class WorkerProtocolTests
         await Assert.That(RunResult.Parse("RES 9 3 0 0 0 1.0 2.0 - - 3 Px")!.Value.Reach).IsEqualTo(Reach.Ran);
     }
 
+    /// <summary>How a worker reads its run's reach (#569). A split where no passed test is in the set reads as reached
+    /// (the host names tests differently in the two places), unless the hit cap bound: then the set is only what the
+    /// first hits ran in, and hits outside any test can fill it, so the passed tests outside it may not have run the
+    /// point. Revert check: without the cap term, the capped zero-match case reads Ran.</summary>
+    [Test]
+    public async Task Reach_of_a_capped_run_is_a_lower_bound()
+    {
+        await Assert.That(Reach.Of(reached: false, (0, 3), capped: false)).IsEqualTo(Reach.Never);
+        await Assert.That(Reach.Of(reached: true, null, capped: false)).IsEqualTo(Reach.Ran);
+        await Assert.That(Reach.Of(reached: true, (3, 0), capped: false)).IsEqualTo(Reach.Ran);
+        await Assert.That(Reach.Of(reached: true, (3, 0), capped: true)).IsEqualTo(Reach.Ran);
+        await Assert.That(Reach.Of(reached: true, (1, 2), capped: false)).IsEqualTo(new Reach(2));
+        await Assert.That(Reach.Of(reached: true, (0, 3), capped: false)).IsEqualTo(Reach.Ran);
+        await Assert.That(Reach.Of(reached: true, (0, 3), capped: true)).IsEqualTo(new Reach(3));
+    }
+
     [Test]
     public async Task Covered_and_rechecked_round_trip_and_stay_distinct()
     {
