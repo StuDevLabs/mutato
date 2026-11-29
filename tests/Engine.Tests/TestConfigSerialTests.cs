@@ -68,4 +68,39 @@ public class TestConfigSerialTests
             .IsTrue()
             .Because("a cold run that raced the gate collections killed Seed's survivors:\n" + Harness.RenderRows(rows));
     }
+
+    /// <summary>A setting the hosts read must also be applied: with failSkips set, the suite's own runner fails a
+    /// skipped test, so the baseline must too, on the 3.x host as on the 4.x driver. Revert check: the 3.x sink
+    /// recording a skip as a non-verdict again leaves its baseline green.</summary>
+    [Test]
+    [Arguments("3.2.2")]
+    [Arguments("4.0.2")]
+    public async Task A_skip_fails_the_baseline_when_testconfig_sets_failSkips(string xunit)
+    {
+        var root = Harness.CopyFixture("TestConfigSerial", $"testconfig-failskips-{xunit}");
+        var testsDir = Path.Combine(root, "TestConfigSerial.Tests");
+        var testsProj = Path.Combine(testsDir, "TestConfigSerial.Tests.csproj");
+        File.WriteAllText(testsProj, Regex.Replace(File.ReadAllText(testsProj),
+            "<XunitVersion>[^<]+</XunitVersion>", $"<XunitVersion>{xunit}</XunitVersion>"));
+        File.WriteAllText(Path.Combine(testsDir, "testconfig.json"),
+            """{ "xUnit": { "parallelizeTestCollections": false, "failSkips": true } }""");
+        File.WriteAllText(Path.Combine(testsDir, "SkippedTests.cs"), """
+            namespace TestConfigSerial.Tests;
+
+            public class SkippedTests
+            {
+                [Fact(Skip = "not yet")]
+                public void Not_yet() { }
+            }
+            """);
+
+        var r = Harness.MutateIn(root,
+            "--project", Path.Combine(root, "TestConfigSerial", "TestConfigSerial.csproj"),
+            "--tests-project", testsProj,
+            "--baseline-only");
+
+        await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline NOT green").Because(r.Merged);
+        await Assert.That(r.Merged).Contains("skipped, with failSkips set: not yet").Because(r.Merged);
+    }
 }

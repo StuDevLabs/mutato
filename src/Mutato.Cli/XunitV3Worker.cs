@@ -21,11 +21,14 @@ internal sealed class XunitV3Host : ITestHost
     private readonly Type[]? types;
     private readonly List<ITestCase> cases;
     private readonly Dictionary<string, ITestCase> byUid;
+    private readonly TestAssemblyConfiguration config;
 
     private XunitV3Host(InProcessFrontController controller, ITestFrameworkDiscoveryOptions findOpts,
-        ITestFrameworkExecutionOptions opts, Func<ITestCase, bool> filter, Type[]? types, List<ITestCase> cases)
+        ITestFrameworkExecutionOptions opts, Func<ITestCase, bool> filter, Type[]? types, List<ITestCase> cases,
+        TestAssemblyConfiguration config)
     {
         this.controller = controller;
+        this.config = config;
         this.findOpts = findOpts;
         this.opts = opts;
         this.filter = filter;
@@ -80,7 +83,7 @@ internal sealed class XunitV3Host : ITestHost
         // attribute coverage to the current test case (xUnit v3 ambient context)
         MutantContext.CurrentTestResolver = () => Xunit.TestContext.Current?.TestCase?.UniqueID;
 
-        return new XunitV3Host(controller, findOpts, opts, filter, types, cases);
+        return new XunitV3Host(controller, findOpts, opts, filter, types, cases, asmConfig);
     }
 
     /// <summary>The classes a selection keeps, for discovery to look in: only those. xUnit enumerates a theory's data
@@ -146,7 +149,7 @@ internal sealed class XunitV3Host : ITestHost
             return; // the selection kept no class: the baseline sees no tests and refuses the run
         }
 
-        await controller.FindAndRun(new XunitMessageSink(sink, NameOf), findOpts, opts, filter,
+        await controller.FindAndRun(new XunitMessageSink(sink, config, NameOf), findOpts, opts, filter,
             new CancellationTokenSource(), types);
     }
 
@@ -178,7 +181,7 @@ internal sealed class XunitV3Host : ITestHost
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
-            await controller.Run(new XunitMessageSink(sink, NameOf), opts, run, cts);
+            await controller.Run(new XunitMessageSink(sink, config, NameOf), opts, run, cts);
         }
         catch (OperationCanceledException) { }
         return new HostRunOutcome(CancelledOverride: cts.IsCancellationRequested);
@@ -262,6 +265,7 @@ internal static class XunitV3Worker
             {
                 await controller.Run(new XunitMessageSink(
                     sink,
+                    asmConfig,
                     uid => uid is not null && nameOf.TryGetValue(uid, out var n) ? n : uid),
                     opts, cases, cts);
                 return cts.IsCancellationRequested;
@@ -272,17 +276,24 @@ internal static class XunitV3Worker
 /// <summary>Translates xUnit v3's message stream into the shared <see cref="RunSink"/>:
 /// pass/fail counts, per-case timing, case lifecycle for the overstay watchdog, and
 /// display-named failure diagnostics. Skips and other non-verdict results keep the timing
-/// and heartbeat honest without touching the counts.</summary>
+/// and heartbeat honest without touching the counts, unless the suite's failSkips or failWarn
+/// settings make them failures, as its own runner does (and as the 4.x driver's sink does).</summary>
 internal sealed class XunitMessageSink : IMessageSink
 {
     private readonly RunSink sink;
     private readonly Func<string?, string?>? nameOf;
+    private readonly bool failSkips;
+    private readonly bool failWarnings;
 
-    public XunitMessageSink(RunSink sink, Func<string?, string?>? nameOf = null)
+    public XunitMessageSink(RunSink sink, TestAssemblyConfiguration config, Func<string?, string?>? nameOf = null)
     {
         this.sink = sink;
         this.nameOf = nameOf;
+        failSkips = config.FailSkipsOrDefault;
+        failWarnings = config.FailTestsWithWarningsOrDefault;
     }
+
+    private string NameOf(string uid) => nameOf?.Invoke(uid) ?? uid;
 
     public bool OnMessage(IMessageSinkMessage message)
     {
@@ -295,7 +306,12 @@ internal sealed class XunitMessageSink : IMessageSink
             sink.CaseFinished(tcf.TestCaseUniqueID);
         }
 
-        if (message is ITestPassed p)
+        if (message is ITestPassed { Warnings.Length: > 0 } warned && failWarnings)
+        {
+            sink.Result(warned.TestCaseUniqueID, passed: false, (double)warned.ExecutionTime * 1000.0,
+                NameOf(warned.TestCaseUniqueID) + " — a warning, with failWarn set: " + warned.Warnings![0]);
+        }
+        else if (message is ITestPassed p)
         {
             sink.Result(p.TestCaseUniqueID, passed: true, (double)p.ExecutionTime * 1000.0, null);
         }
@@ -313,6 +329,11 @@ internal sealed class XunitMessageSink : IMessageSink
                 detail = "(failure, details unavailable)";
             }
             sink.Result(tf.TestCaseUniqueID, passed: false, (double)tf.ExecutionTime * 1000.0, detail);
+        }
+        else if (message is ITestSkipped skipped && failSkips)
+        {
+            sink.Result(skipped.TestCaseUniqueID, passed: false, (double)skipped.ExecutionTime * 1000.0,
+                NameOf(skipped.TestCaseUniqueID) + " — skipped, with failSkips set: " + skipped.Reason);
         }
         else if (message is ITestResultMessage rm) // skipped / not-run
         {
