@@ -94,7 +94,7 @@ public class RecheckLeakTests
 
         var note = TrustNotes.For(audit: null, scan).Single();
         await Assert.That(note).StartsWith(
-            $"The test suite is not idempotent in-process, but only in {Time} (2 tests)");
+            $"The test suite is not idempotent in-process: run a second time unmutated, its failures were all in {Time} (2 tests)");
         await Assert.That(note).Contains("The 41 of 1,653 covered mutants those tests cover are the most at risk");
         await Assert.That(note).Contains($"--exclude-test-class {Time} leaves them out");
         await Assert.That(note).DoesNotContain("no verdict in this report is reproducible");

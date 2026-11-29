@@ -60,11 +60,11 @@ internal static class TrustNotes
         if (firstTouch.Ran && !firstTouch.Unsupported && !firstTouch.Idempotent && !leakSpreads
             && firstTouch.Leak is { } leak)
         {
-            notes.Add($"The test suite is not idempotent in-process, but only in {leak.Named()}: "
-                + $"{(leak.Tests == 1 ? "it fails" : "they fail")} when the suite runs a second time unmutated, so state "
-                + $"they share accumulates between runs. The {leak.Mutants:N0} of {leak.Covered:N0} covered mutants "
+            notes.Add($"The test suite is not idempotent in-process: run a second time unmutated, its failures were all in "
+                + $"{leak.Named()}, so state those tests share accumulates between runs. The {leak.Mutants:N0} of {leak.Covered:N0} covered mutants "
                 + "those tests cover are the most at risk: a warm lane can fail the tests on its own, so their verdicts may "
-                + "not reproduce. Every other test passed the second run, so the rest are less exposed. "
+                + "not reproduce. Every other test passed that one second run, so the rest are less exposed, though a leak that "
+                + "shows only in another order would not have been seen. "
                 + $"--exclude-test-class {leak.Exclude} leaves them out.");
         }
         else if (firstTouch.Ran && !firstTouch.Unsupported && !firstTouch.Idempotent)
