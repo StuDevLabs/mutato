@@ -89,6 +89,9 @@ public class RecheckLeakTests
         // More failures than the worker listed.
         await Assert.That(RecheckLeak.Read(10, Failed(3),
             RecheckFile($"{Time}.Fallback(False)\t", $"{Languages}.Add_Valid\t"), cov)).IsNull();
+        // More results the second time: not the suite the first pass ran.
+        await Assert.That(RecheckLeak.Read(10, new RecheckResult(MutantsCovered: 6, Passed: 10, Failed: 1),
+            RecheckFile($"{Time}.Fallback(False)\t"), cov)).IsNull();
         // Fewer tests ran the second time: the missing ones may be anywhere.
         await Assert.That(RecheckLeak.Read(12, Failed(1), RecheckFile($"{Time}.Fallback(False)\t"), cov)).IsNull();
         // A clean pass, or no list of failures (a worker from before #685).

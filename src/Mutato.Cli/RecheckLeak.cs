@@ -9,7 +9,7 @@ namespace Mutato.Cli;
 /// truth agreed with it everywhere but the static cache.
 /// <para>
 /// Contained means at most <see cref="ContainedAtMost"/> classes, with every failed test's class known, each failed test
-/// listed once and run by the first pass, and every test of the first pass accounted for in the second. Anything else
+/// listed once and run by the first pass, and every test of the first pass accounted for in the second, and no more. Anything else
 /// (a third class, a test whose class can't be told, a pass that ran fewer tests, a failure listed twice or one the
 /// first pass never ran, more failures than the worker lists) keeps the strong wording: the state spreads, or the run
 /// can't tell that it doesn't.
@@ -40,7 +40,7 @@ public sealed record RecheckLeak(IReadOnlyList<(string Class, int Tests)> Classe
     /// <param name="covFile">The coverage pass's file, for which mutants each test covers and the tests' classes.</param>
     internal static RecheckLeak? Read(int firstPassed, RecheckResult? recheck, string? recheckFile, string? covFile)
     {
-        if (recheck is not { Unsupported: false, Failed: > 0 } r || r.Passed + r.Failed < firstPassed
+        if (recheck is not { Unsupported: false, Failed: > 0 } r || r.Passed + r.Failed != firstPassed
             || recheckFile is null || covFile is null || !File.Exists(recheckFile + ".failed") || !File.Exists(covFile))
         {
             return null;
