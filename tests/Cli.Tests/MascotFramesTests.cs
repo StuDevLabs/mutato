@@ -203,7 +203,9 @@ public class MascotFramesTests
         var info = new SKImageInfo(64, 76, SKColorType.Rgba8888, SKAlphaType.Unpremul);
         using var decoded = new SKBitmap(info);
         await Assert.That(codec!.GetPixels(info, decoded.GetPixels())).IsEqualTo(SKCodecResult.Success);
-        await Assert.That(decoded.Bytes).IsEquivalentTo(frame.Rgba);
+        // Byte for byte, in order: an equivalence check ignores order, and a PNG with its rows
+        // shuffled or its channels swapped holds the same multiset of bytes.
+        await Assert.That(decoded.Bytes.AsSpan().SequenceEqual(frame.Rgba)).IsTrue();
     }
 
     private static MascotFrame First(int w, int h, Rgb? background = null)

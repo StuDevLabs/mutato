@@ -48,9 +48,9 @@ public class MascotArtTests
         // identical frames and nobody notices except the user who was promised a blink.
         var neutral = Bytes(MascotArt.Pose.Neutral);
 
-        await Assert.That(Bytes(new MascotArt.Pose(3f, 1f, 1f))).IsNotEquivalentTo(neutral);
-        await Assert.That(Bytes(new MascotArt.Pose(0f, 0.1f, 1f))).IsNotEquivalentTo(neutral);
-        await Assert.That(Bytes(new MascotArt.Pose(0f, 1f, 0.1f))).IsNotEquivalentTo(neutral);
+        await Assert.That(Bytes(new MascotArt.Pose(3f, 1f, 1f)).AsSpan().SequenceEqual(neutral)).IsFalse();
+        await Assert.That(Bytes(new MascotArt.Pose(0f, 0.1f, 1f)).AsSpan().SequenceEqual(neutral)).IsFalse();
+        await Assert.That(Bytes(new MascotArt.Pose(0f, 1f, 0.1f)).AsSpan().SequenceEqual(neutral)).IsFalse();
     }
 
     [Test]
@@ -141,7 +141,7 @@ public class MascotArtTests
         // and it is the property that would break first if the drawing ever grew hidden state.
         var pose = new MascotArt.Pose(1.5f, 0.55f, 1f);
 
-        await Assert.That(Bytes(pose)).IsEquivalentTo(Bytes(pose));
+        await Assert.That(Bytes(pose).AsSpan().SequenceEqual(Bytes(pose))).IsTrue();
     }
 
     private static byte[] Bytes(MascotArt.Pose pose)
