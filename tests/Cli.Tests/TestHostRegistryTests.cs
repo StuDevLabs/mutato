@@ -69,6 +69,45 @@ public class TestHostRegistryTests
         await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo("vstest");
     }
 
+    /// <summary>An on-disk assembly whose name carries a real version: the NUnit rung reads it.</summary>
+    private static void WriteAssembly(string dir, string name, Version version)
+    {
+        var ab = new System.Reflection.Emit.PersistedAssemblyBuilder(
+            new System.Reflection.AssemblyName(name) { Version = version }, typeof(object).Assembly);
+        ab.DefineDynamicModule(name);
+        ab.Save(Path.Combine(dir, name + ".dll"));
+    }
+
+    [Test]
+    [Arguments(3, 14, "nunit")]
+    [Arguments(4, 6, "nunit")]
+    [Arguments(5, 0, "nunit")]
+    [Arguments(3, 13, "vstest")] // before NUnit's hashed id filter (#663): the adapter keeps it
+    public async Task Nunit_routes_to_its_in_process_host_from_the_floor_up(int major, int minor, string expected)
+    {
+        var dir = TempDir("NUnit3.TestAdapter.dll");
+        WriteAssembly(dir, "nunit.framework", new Version(major, minor, 0, 0));
+        await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task Nunit_needs_no_adapter_but_shares_none_with_another_framework()
+    {
+        // The native host reads nunit.framework itself, so an adapterless NUnit suite now has a runner.
+        var bare = TempDir();
+        WriteAssembly(bare, "nunit.framework", new Version(4, 6, 0, 0));
+        await Assert.That(TestHostRegistry.Resolve(bare, null)).IsEqualTo("nunit");
+
+        // Another framework's adapter beside it: the VSTest host runs both, the NUnit host only NUnit's.
+        var mixed = TempDir("NUnit3.TestAdapter.dll", "Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll");
+        WriteAssembly(mixed, "nunit.framework", new Version(4, 6, 0, 0));
+        await Assert.That(TestHostRegistry.Resolve(mixed, null)).IsEqualTo("vstest");
+
+        // An unreadable marker is no evidence of a version: the adapter host, as before.
+        await Assert.That(TestHostRegistry.Resolve(TempDir("nunit.framework.dll", "NUnit3.TestAdapter.dll"), null))
+            .IsEqualTo("vstest");
+    }
+
     [Test]
     public async Task A_bare_mtp_deployment_still_routes_to_mtp_so_the_shim_gap_gets_named()
     {
@@ -95,6 +134,7 @@ public class TestHostRegistryTests
             "mtp-inproc",
             "tunit-direct",
             "tunit-runner",
+            "nunit",
             "vstest"
         })
         {
@@ -102,7 +142,7 @@ public class TestHostRegistryTests
         }
         // The old warm chain ended in a silent catch-all to xUnit: a stale --host string ran
         // the wrong host without a word. Unknown now means unknown.
-        await Assert.That(TestHostRegistry.IsKnown("nunit")).IsFalse();
+        await Assert.That(TestHostRegistry.IsKnown("nunit2")).IsFalse();
         await Assert.That(TestHostRegistry.IsKnown("xunit-v2")).IsFalse();
     }
 
@@ -120,6 +160,13 @@ public class TestHostRegistryTests
         await Assert.That(vstest.ColdViaWorker).IsTrue();
         await Assert.That(vstest.ColdWorkerBails).IsFalse();
         await Assert.That(vstest.RequiresVsTestAdapters).IsTrue();
+
+        // nunit: its own cold worker, which bails at the first failure and runs the stall guard.
+        var nunit = TestHostRegistry.Info("nunit");
+        await Assert.That(nunit.ColdViaWorker).IsTrue();
+        await Assert.That(nunit.ColdWorkerBails).IsTrue();
+        await Assert.That(nunit.RequiresVsTestAdapters).IsFalse();
+        await Assert.That(nunit.UsesMtpPlatform).IsFalse();
 
         // The MTP family (including the tunit-direct fallback) is gated on the MTP 2.x floor.
         foreach (var h in new[] { "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct", "tunit-runner" })

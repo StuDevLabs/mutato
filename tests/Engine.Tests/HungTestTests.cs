@@ -94,7 +94,8 @@ public class HungTestTests
     [Test]
     [Arguments("HungXunit", "native", new string[0])]
     [Arguments("HungXunit", "mtp", new[] { "--host", "mtp" })]
-    [Arguments("HungVsTest", "vstest", new string[0])]
+    [Arguments("HungVsTest", "vstest", new[] { "--host", "vstest" })]
+    [Arguments("HungVsTest", "nunit", new string[0])] // NUnit defaults to its own host since #663
     public async Task The_hang_names_the_test_where_its_uid_is_an_opaque_hash(
         string fixture, string name, string[] extra)
     {

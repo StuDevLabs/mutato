@@ -207,7 +207,7 @@ internal static class XunitV3Worker
     /// </summary>
     public static async Task<int> RunCold(string testDll, TestSelection? selection)
     {
-        XunitCold.Prepare();
+        ColdOneShot.Prepare();
 
         var testAsm = Assembly.LoadFrom(testDll);
 
@@ -259,7 +259,7 @@ internal static class XunitV3Worker
             nameOf[tc.UniqueID] = tc.TestCaseDisplayName;
         }
 
-        return await XunitCold.RunAsync(
+        return await ColdOneShot.RunAsync(
             uid => nameOf.GetValueOrDefault(uid),
             async (sink, cts) =>
             {
