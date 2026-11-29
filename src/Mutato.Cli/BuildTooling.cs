@@ -140,8 +140,8 @@ public sealed class BuildTooling
         // (for CustomBeforeMicrosoftCommonProps, falling back to the SDK's default location, as
         // Microsoft.Common.props does). A relative value resolves against Microsoft.Common.props'
         // folder, as it would there, not against obj/mutato (Path.Combine keeps a rooted one as is).
-        // A value from a Directory.Build.rsp is only ever a global
-        // property, which ours replaces outright; DisplacedHookNotice says so before the build.
+        // A value from a Directory.Build.rsp or a Directory.Build.props can't be recovered this way:
+        // ours replaces it outright, and --shared-output is the escape hatch.
         // Written only when the content differs: an imported props file is part of
         // $(MSBuildAllProjects), i.e. a tracked input of every target — rewriting it per run would
         // mark the WHOLE graph stale and defeat cross-run incrementality.
@@ -177,11 +177,6 @@ public sealed class BuildTooling
               </PropertyGroup>
             </Project>
             """);
-        if (DisplacedHookNotice(projectDir) is { } notice)
-        {
-            Console.Error.WriteLine(notice);
-        }
-
         return
         [
             "/p:BaseIntermediateOutputPath=obj/mutato/",
@@ -192,36 +187,6 @@ public sealed class BuildTooling
             $"/p:CustomBeforeMicrosoftCommonProps={props}",
             $"/p:CustomBeforeDirectoryBuildProps={restore}",
         ];
-    }
-
-    static readonly string[] IsolationHooks = ["CustomBeforeMicrosoftCommonProps", "CustomBeforeDirectoryBuildProps"];
-
-    /// <summary>A warning when a Directory.Build.rsp at or above <paramref name="projectDir"/> sets a hook
-    /// isolation takes over: MSBuild reads it as a global property, the isolated build's own value of the hook
-    /// replaces it, and the repo's file is silently not imported. Null when no rsp names one.</summary>
-    internal static string? DisplacedHookNotice(string projectDir)
-    {
-        for (var d = new DirectoryInfo(projectDir); d is not null; d = d.Parent)
-        {
-            var rsp = Path.Combine(d.FullName, "Directory.Build.rsp");
-            string text;
-            try
-            {
-                text = File.ReadAllText(rsp);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                continue;
-            }
-            // MSBuild stops at the first Directory.Build.rsp it finds.
-            var hooks = IsolationHooks.Where(h => text.Contains(h, StringComparison.OrdinalIgnoreCase)).ToList();
-            return hooks.Count == 0
-                ? null
-                : $"  ! {rsp} sets {string.Join(" and ", hooks)}, which mutato's isolated build sets itself, so "
-                + "that file is not imported. Run with --shared-output if the build needs it.";
-        }
-
-        return null;
     }
 
     // #571: a build step that hardcodes bin/$(Configuration) instead of $(OutDir) can't follow the
