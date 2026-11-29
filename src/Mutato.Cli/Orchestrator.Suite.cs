@@ -447,12 +447,15 @@ public static partial class Orchestrator
                 ? HistoryStore.SuiteId(setupProject)
                 : Path.GetFileName(Tests);
 
+            var runnerSettings = RunHistory.RunnerSettingsOf(Tests);
+
             string Setup(BuiltTarget t, bool optimized) => RunHistory.SetupOf(
                 suiteId,
                 RunHistory.TargetFrameworkOf(Path.Combine(TestDir, t.TargetFileName)),
                 Plan.Bt.Configuration,
                 Plan.Selection,
-                optimized);
+                optimized,
+                runnerSettings);
 
             Setups = Targets.Select(t => Setup(t, Optimized(t))).ToArray();
             // The suite-wide records describe every target it reaches, so they are optimized when any of those is: a

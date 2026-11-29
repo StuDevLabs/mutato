@@ -978,6 +978,50 @@ public class RunHistorySetupTests
     }
 
     [Test]
+    public async Task An_edit_to_the_suites_runner_settings_is_a_new_setup()
+    {
+        // #679: testconfig.json's "xUnit" section and xunit.runner.json decide how the tests run (collections in
+        // parallel or not), so a verdict decided under one version of them is not reused under another.
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "runner-settings", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var dll = Path.Combine(dir, "Unit.Tests.dll");
+
+            string Setup() => RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug",
+                runnerSettings: RunHistory.RunnerSettingsOf(dll));
+
+            // No settings files: spelled as before, so older histories carry over.
+            await Assert.That(Setup()).IsEqualTo(Unit);
+            // A testconfig.json that isn't the suite's own isn't read, so it isn't keyed either.
+            File.WriteAllText(Path.Combine(dir, "Other.Tests.testconfig.json"), "{}");
+            await Assert.That(Setup()).IsEqualTo(Unit);
+
+            File.WriteAllText(Path.Combine(dir, "Unit.Tests.testconfig.json"),
+                """{ "xUnit": { "parallelizeTestCollections": false } }""");
+            var serial = Setup();
+            await Assert.That(serial).IsNotEqualTo(Unit);
+            await Assert.That(Setup()).IsEqualTo(serial);
+
+            File.WriteAllText(Path.Combine(dir, "Unit.Tests.testconfig.json"),
+                """{ "xUnit": { "parallelizeTestCollections": true } }""");
+            var parallel = Setup();
+            await Assert.That(parallel).IsNotEqualTo(serial);
+
+            File.WriteAllText(Path.Combine(dir, "xunit.runner.json"), """{ "maxParallelThreads": 1 }""");
+            await Assert.That(Setup()).IsNotEqualTo(parallel);
+
+            var h = new RunHistory();
+            await Assert.That(
+                h.CanReuse(Survivor(serial), 1, HistoryRoute.Warm, "xunit", 5, setup: parallel)).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Test]
     public async Task The_setup_round_trips_and_a_backslash_path_reads_the_same()
     {
         await Assert.That(RunHistory.SetupOf("..\\tests\\Unit\\Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug"))
