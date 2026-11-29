@@ -2669,7 +2669,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 ConditionalAccessExpressionSyntax ca => nullness && ca.WhenNotNull == child,
                 BinaryExpressionSyntax b => b.Right == child && b.Kind() is SyntaxKind.LogicalAndExpression
                     or SyntaxKind.LogicalOrExpression or SyntaxKind.CoalesceExpression,
-                AssignmentExpressionSyntax asn => asn.Right == child && asn.IsKind(SyntaxKind.CoalesceAssignmentExpression),
+                AssignmentExpressionSyntax asn => asn.Right == child && asn.IsKind(
+                        SyntaxKind.CoalesceAssignmentExpression),
                 ConditionalExpressionSyntax c => c.Condition != child,
                 _ => false,
             };
