@@ -696,12 +696,51 @@ internal sealed class RunHistory
     /// /optimize+ (<see cref="InstrumentationRequest.Optimize"/>), as one string a verdict is reused only under (#521).
     /// Optimized code can decide a mutant differently (a deep recursion that overflows only unoptimized, an async state
     /// machine that allocates only unoptimized), so a verdict from one build is not reused by the other. A run without a
-    /// selection or optimization spells it as it did before them, so its history carries over to --no-optimize.</summary>
+    /// selection or optimization spells it as it did before them, so its history carries over to --no-optimize.
+    /// <paramref name="runnerSettings"/> is <see cref="RunnerSettingsOf"/>: a suite's runner settings decide how its
+    /// tests run (parallel collections or not, #679); a suite without such files spells its setup as before.</summary>
     public static string SetupOf(string testsProject, string targetFramework, string configuration,
-        TestSelection? selection = null, bool optimized = false) =>
+        TestSelection? selection = null, bool optimized = false, string runnerSettings = "") =>
         $"tests={testsProject.Replace('\\', '/')};tf={targetFramework};configuration={configuration}"
         + (selection is null ? "" : $";selection={selection.Key()}")
-        + (optimized ? ";optimize" : "");
+        + (optimized ? ";optimize" : "")
+        + (runnerSettings.Length == 0 ? "" : $";runner={runnerSettings}");
+
+    /// <summary>A hash of the runner settings files beside <paramref name="testDll"/> that the in-process hosts load
+    /// (xUnit's xunit.runner.json and &lt;assembly&gt;.xunit.runner.json, and Microsoft.Testing.Platform's
+    /// &lt;assembly&gt;.testconfig.json; see <c>XunitTestConfig</c>), by name and content, or empty when there are
+    /// none. An edit to one changes the setup, so no verdict decided under the old settings is reused (#679). A file
+    /// that can't be read hashes as unreadable, which differs from any content it could have.</summary>
+    public static string RunnerSettingsOf(string testDll)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(testDll))!;
+        var name = Path.GetFileNameWithoutExtension(testDll);
+        string[] candidates = [$"{name}.xunit.runner.json", "xunit.runner.json", $"{name}.testconfig.json"];
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var any = false;
+        foreach (var file in candidates)
+        {
+            var path = Path.Combine(dir, file);
+            if (!File.Exists(path))
+            {
+                continue;
+            }
+            any = true;
+            byte[]? content;
+            try
+            {
+                content = File.ReadAllBytes(path);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                content = null;
+            }
+            // Length-prefixed, so no name or content can run into the next; -1 marks an unreadable file.
+            hash.AppendData(Encoding.UTF8.GetBytes($"{file.Length}:{file}\0{content?.Length ?? -1}\0"));
+            hash.AppendData(content ?? []);
+        }
+        return any ? Convert.ToHexStringLower(hash.GetHashAndReset())[..16] : "";
+    }
 
     /// <summary>The framework an assembly was built for, from its <c>[TargetFramework]</c>
     /// (<c>.NETCoreApp,Version=v10.0</c>), or empty when it can't be read: the target the tests load can be another

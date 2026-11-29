@@ -52,9 +52,9 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
 
         EnterContext();
 
-        // Honour the suite's xunit.runner.json, as the 3.x host does: a suite that pins
-        // parallelizeTestCollections=false relies on it.
-        ConfigReader_Json.Load(config, testDll);
+        // Honour the suite's xunit.runner.json and, on MTP, its testconfig.json (#679), as the
+        // 3.x host does: a suite that pins parallelizeTestCollections=false relies on it.
+        XunitTestConfig.Load(config, testDll);
         // MTP's adapter turns this on unless the suite decided. It decides what a test case IS: one
         // per theory row, or one per theory. That changes the uids and the passed count the
         // orchestrator checks against them.
