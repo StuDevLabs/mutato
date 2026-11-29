@@ -7,8 +7,9 @@ namespace Mutato.Cli;
 /// order (<see cref="TestHostRegistry.Resolve"/>): xUnit v3's native console runner (marker:
 /// xunit.v3.core.dll, on a major mutato has a host for — #363), an in-process Microsoft.Testing.Platform host (markers:
 /// xunit.v3.mtp-v*.dll / TUnit.Engine.dll — TUnit via its direct host, falling back to MTP — or a bare
-/// Microsoft.Testing.Platform.dll), and — LAST — the in-process VSTest adapter host
-/// (marker: *testadapter*.dll) for VSTest-only suites (xUnit v2, NUnit, classic MSTest).
+/// Microsoft.Testing.Platform.dll), the in-process NUnit host (marker: nunit.framework.dll 3.14+, #663), and
+/// — LAST — the in-process VSTest adapter host (marker: *testadapter*.dll) for VSTest-only suites (xUnit v2,
+/// older NUnit, classic MSTest).
 /// A project deploying none of these has nothing we can bind; fail fast with a
 /// comprehensible message instead of dying mid-flight in a worker.
 /// </summary>
@@ -44,7 +45,8 @@ internal static class HostGate
         var hasXunitV3 = File.Exists(Path.Combine(testDir, "xunit.v3.core.dll"));
         var hasMtp = File.Exists(Path.Combine(testDir, "Microsoft.Testing.Platform.dll"));
         var hasVsTestAdapter = TestHostRegistry.AdapterFiles(testDir).Length > 0;
-        if (!hasXunitV3 && !hasMtp && !hasVsTestAdapter)
+        var nunitServes = TestHostRegistry.NUnitCanServe(testDir);
+        if (!hasXunitV3 && !hasMtp && !hasVsTestAdapter && !nunitServes)
         {
             var (fw, fix) = DescribeRunnerless(testDir);
             Console.Error.WriteLine(
@@ -122,6 +124,24 @@ internal static class HostGate
                     : "    Fix: drop --host xunit (or pass --host mtp) to run the suite on the isolated MTP host, which binds its own copy.");
             }
         }
+        if (effHost == "nunit")
+        {
+            var nunit = TestHostRegistry.DeployedNUnit(testDir);
+            if (!nunitServes) // explicit --host nunit against a suite it can't take
+            {
+                Console.Error.WriteLine(nunit is null
+                    ? "--host nunit: no nunit.framework.dll found beside the tests"
+                    : nunit < NUnitHost.Floor
+                        ? $"--host nunit: the in-process NUnit host drives NUnit {NUnitHost.Floor.ToString(2)} and later, and this suite deploys {nunit.ToString(3)}"
+                        : "--host nunit: a VSTest adapter for another framework is beside the tests, and the NUnit host runs only NUnit's tests");
+                Console.Error.WriteLine(
+                    "  Fix: drop --host (auto-selection runs this suite on the VSTest host), or --host vstest explicitly.");
+                return default;
+            }
+            SetupLog.Host(
+                $"  host: nunit — in-process NUnit {nunit!.ToString(3)}, the suite's own runner without the VSTest adapter, serial execution"
+              + (host is null && hasVsTestAdapter ? " (--host vstest runs it through the adapter instead)" : ""));
+        }
         if (info.RequiresVsTestAdapters)
         {
             var adapters = TestHostRegistry.AdapterFiles(testDir);
@@ -181,7 +201,8 @@ internal static class HostGate
         if (Has("nunit.framework.dll"))
         {
             return ("NUnit",
-                "add the NUnit3TestAdapter package (mutato binds its VSTest adapter in-process), "
+                $"upgrade NUnit to {NUnitHost.Floor.ToString(2)} or later (mutato drives it in-process), "
+              + "add the NUnit3TestAdapter package (mutato binds its VSTest adapter in-process), "
               + "or enable the MTP runner — NUnit3TestAdapter 6.x plus <EnableNUnitRunner>true</EnableNUnitRunner>.");
         }
 

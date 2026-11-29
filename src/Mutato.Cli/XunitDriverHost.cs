@@ -65,24 +65,24 @@ internal sealed class XunitDriverHost : ITestHost
         RunSink sink, CancellationToken ct) =>
         new(CancelledOverride: await driver.RunTestsAsync(uids, sink, ct));
 
-    /// <summary>The cold one-shot on the same driver: see <see cref="XunitCold"/>.</summary>
+    /// <summary>The cold one-shot on the same driver: see <see cref="ColdOneShot"/>.</summary>
     public static async Task<int> RunCold(string testDll, TestSelection? selection)
     {
-        XunitCold.Prepare();
+        ColdOneShot.Prepare();
         var driver = await CreateDriverAsync(testDll, selection);
         return driver.TestCount == 0
             ? ColdVerdict.DiscoveryEmpty
-            : await XunitCold.RunAsync(driver.DisplayName, (sink, cts) => driver.RunTestsAsync([], sink, cts.Token));
+            : await ColdOneShot.RunAsync(driver.DisplayName, (sink, cts) => driver.RunTestsAsync([], sink, cts.Token));
     }
 }
 
 /// <summary>
-/// The cold one-shot's logic for both xUnit v3 hosts, with no xUnit type in it so the 4.x route never
-/// touches mutato's own 3.x copy. Replays the whole suite once in a fresh process with the mutant
+/// The cold one-shot's logic for the hosts that run it in their own worker (both xUnit v3 hosts and the
+/// NUnit host), with no framework type in it so the xUnit 4.x route never touches mutato's own 3.x copy. Replays the whole suite once in a fresh process with the mutant
 /// already active (MutantContext's cctor reads MUTANT_ACTIVE_ID) and exits with the verdict in the
 /// exit code. See <see cref="XunitV3Worker.RunCold"/> for why this beats a bare exec.
 /// </summary>
-internal static class XunitCold
+internal static class ColdOneShot
 {
     /// <summary>Snapshot failures a cold run tolerates before stopping. Collisions are occasional, and
     /// a mutant that fails this many has probably broken them for real.</summary>
@@ -134,6 +134,9 @@ internal static class XunitCold
         // (SnapshotFiles), and stopping there would mean a whole suite again to find out what the rest
         // of it does. So the run goes on and lists those failures for the orchestrator to re-decide,
         // unless enough pile up that the mutant has plainly broken something.
+        // The process's own stderr, held from here: a framework may swap Console.Error for its output capture
+        // while a test runs (NUnit does), and the bail writes from inside the failing test's callback.
+        var stderr = Console.Error;
         long lastResult = Environment.TickCount64;
         var inflight = new ConcurrentDictionary<string, byte>();
         RunSink sink = null!;
@@ -145,7 +148,7 @@ internal static class XunitCold
             {
                 foreach (var (uid, detail) in snapshotFailures)
                 {
-                    Console.Error.WriteLine(ColdVerdict.FormatKilledBy(uid, detail));
+                    stderr.WriteLine(ColdVerdict.FormatKilledBy(uid, detail));
                 }
             }
         }
@@ -169,17 +172,17 @@ internal static class XunitCold
 
                 try
                 {
-                    Console.Error.WriteLine("mutato: cold verdict — killed by " + (detail ?? "a failing test"));
+                    stderr.WriteLine("mutato: cold verdict — killed by " + (detail ?? "a failing test"));
                     if (snapshot)
                     {
                         WriteSnapshotFailures();
                     }
                     else
                     {
-                        Console.Error.WriteLine(ColdVerdict.FormatKilledBy(uid, detail));
+                        stderr.WriteLine(ColdVerdict.FormatKilledBy(uid, detail));
                     }
-                    Console.Error.WriteLine(ColdVerdict.FormatTestsRun(sink.Passed, sink.Failed));
-                    Console.Error.Flush();
+                    stderr.WriteLine(ColdVerdict.FormatTestsRun(sink.Passed, sink.Failed));
+                    stderr.Flush();
                 }
                 catch { /* the exit code is the verdict; diagnostics are best-effort */ }
                 Environment.Exit(ColdVerdict.TestFailed);
@@ -209,10 +212,10 @@ internal static class XunitCold
                     // Name what we were waiting on: this line is the whole diagnostic for a hang that
                     // would otherwise report as an anonymous hard kill.
                     var stuck = inflight.Keys.Select(u => nameOf(u) ?? u).Take(3).ToArray();
-                    Console.Error.WriteLine($"{ColdVerdict.StallLinePrefix} — no test completed for {stallMs} ms"
+                    stderr.WriteLine($"{ColdVerdict.StallLinePrefix} — no test completed for {stallMs} ms"
                         + (stuck.Length > 0 ? "; in flight: " + string.Join(", ", stuck) : " (nothing in flight)"));
-                    Console.Error.WriteLine(ColdVerdict.FormatTestsRun(sink.Passed, sink.Failed));
-                    Console.Error.Flush();
+                    stderr.WriteLine(ColdVerdict.FormatTestsRun(sink.Passed, sink.Failed));
+                    stderr.Flush();
                     // Straight out, for the same reason the first-failure bail exits: nothing here is
                     // salvageable, and the wait that got us stuck is by definition one that a
                     // cancellation cannot reach. Verdict-neutral — a stall scores Killed either way.
@@ -238,7 +241,7 @@ internal static class XunitCold
             wdStop.Cancel();
         }
 
-        Console.Error.WriteLine(ColdVerdict.FormatTestsRun(sink.Passed, sink.Failed));
+        stderr.WriteLine(ColdVerdict.FormatTestsRun(sink.Passed, sink.Failed));
 
         // Reached for a failing mutant only when every failure named a snapshot file. Any other
         // failure exits the process in OnFailure.
@@ -247,9 +250,9 @@ internal static class XunitCold
             WriteSnapshotFailures();
             if (!cancelled)
             {
-                Console.Error.WriteLine(ColdVerdict.SuiteFinishedLine);
+                stderr.WriteLine(ColdVerdict.SuiteFinishedLine);
             }
-            Console.Error.Flush();
+            stderr.Flush();
             return ColdVerdict.TestFailed;
         }
 

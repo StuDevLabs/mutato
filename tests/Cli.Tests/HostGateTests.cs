@@ -127,6 +127,27 @@ public class HostGateTests : IDisposable
     }
 
     [Test]
+    public async Task Adapterless_nunit_is_no_longer_runnerless()
+    {
+        var dir = TempDirWith();
+        WriteAssembly(dir, "nunit.framework", new Version(4, 6, 0, 0));
+        await Assert.That(HostGate.Evaluate(dir, null)).IsEqualTo("nunit");
+    }
+
+    [Test]
+    public async Task Explicit_nunit_below_the_floor_is_refused()
+    {
+        var dir = TempDirWith("NUnit3.TestAdapter.dll");
+        WriteAssembly(dir, "nunit.framework", new Version(3, 13, 0, 0));
+        await Assert.That(HostGate.Evaluate(dir, "nunit")).IsNull();
+        await Assert.That(HostGate.Evaluate(dir, null)).IsEqualTo("vstest");
+        // And the adapter host stays reachable on a suite the NUnit host takes.
+        var current = TempDirWith("NUnit3.TestAdapter.dll");
+        WriteAssembly(current, "nunit.framework", new Version(4, 6, 0, 0));
+        await Assert.That(HostGate.Evaluate(current, "vstest")).IsEqualTo("vstest");
+    }
+
+    [Test]
     [Arguments("nunit.framework.dll", "NUnit")]
     [Arguments("xunit.core.dll", "xUnit v2")]
     [Arguments("Microsoft.VisualStudio.TestPlatform.TestFramework.dll", "MSTest")]

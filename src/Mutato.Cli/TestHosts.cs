@@ -40,6 +40,7 @@ internal static class TestHostRegistry
         "mtp-inproc",
         "tunit-direct",
         "tunit-runner",
+        "nunit",
         "vstest"
     };
 
@@ -49,9 +50,9 @@ internal static class TestHostRegistry
     /// gate — see GateHost), otherwise auto-selection: xUnit v3's native runner first
     /// (battle-tested, cancels cooperatively), the in-process TUnit host for TUnit (TUnit's own engine
     /// without an MTP application per run; MTP when it can't bind the suite's TUnit), then the MTP host
-    /// for xunit.v3.mtp-v*,
+    /// for xunit.v3.mtp-v*, the in-process NUnit host for NUnit 3.14 and later (#663),
     /// and LAST the in-process VSTest adapter host for
-    /// everything the first two can't touch (xUnit v2, NUnit, classic MSTest). A bare
+    /// everything the others can't touch (xUnit v2, older NUnit, classic MSTest). A bare
     /// Microsoft.Testing.Platform.dll with no bindable shim and no VSTest adapter still
     /// routes to mtp, so FrameworkShim.Detect can name what's missing.</summary>
     public static string Resolve(string testDir, string? explicitHost)
@@ -90,8 +91,23 @@ internal static class TestHostRegistry
             return "tunit-runner";
         }
 
+        if (NUnitCanServe(testDir))
+        {
+            return "nunit";
+        }
+
         return AdapterFiles(testDir).Length > 0 ? "vstest" : "mtp";
     }
+
+    /// <summary>Whether the in-process NUnit host can take the suite beside the tests: an nunit.framework at or
+    /// above <see cref="NUnitHost.Floor"/>, and no VSTest adapter for another framework (a project that mixes NUnit
+    /// with, say, MSTest keeps the VSTest host, which runs both).</summary>
+    public static bool NUnitCanServe(string testDir) =>
+        DeployedNUnit(testDir) is { } v && v >= NUnitHost.Floor
+        && AdapterFiles(testDir).All(f => Path.GetFileName(f).StartsWith("NUnit", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The nunit.framework deployed beside the tests, or null (absent, or not a readable assembly).</summary>
+    public static Version? DeployedNUnit(string testDir) => ReadVersion(testDir, "nunit.framework");
 
     /// <summary>Whether the isolated MTP host can take an xUnit v3 suite: the MTP 2 adapter (xunit.v3.mtp-v2)
     /// beside the tests, on an MTP at or above the 2.x floor HostGate enforces (an unreadable MTP is not one).
@@ -305,6 +321,12 @@ internal static class TestHostRegistry
             ColdWorkerBails: true,
             UsesMtpPlatform: false,
             RequiresVsTestAdapters: false),
+        "nunit" => new TestHostInfo(
+            host,
+            ColdViaWorker: true,
+            ColdWorkerBails: true,
+            UsesMtpPlatform: false,
+            RequiresVsTestAdapters: false),
         "vstest" => new TestHostInfo(
             host,
             ColdViaWorker: true,
@@ -430,6 +452,8 @@ internal static class TestHostRegistry
                     : await XunitV3Host.CreateAsync(testDll, selection), hostKind, null);
             case "vstest":
                 return (VsTestHost.Create(testDll, selection), hostKind, null);
+            case "nunit":
+                return (NUnitHost.Create(testDll, selection), hostKind, null);
             case "tunit-direct":
             {
                 TUnitDirectHost? direct;
@@ -503,6 +527,7 @@ internal static class TestHostRegistry
         TestSelection? selection) => hostKind switch
         {
             "vstest" => VsTestWorker.RunCold(testDll, selection),
+            "nunit" => await NUnitHost.RunCold(testDll, selection),
             "xunit" => UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
                 ? await XunitDriverHost.RunCold(testDll, selection)
                 : await XunitV3Worker.RunCold(testDll, selection),
