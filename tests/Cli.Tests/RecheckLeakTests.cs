@@ -61,6 +61,17 @@ public class RecheckLeakTests
         await Assert.That(leak.Named()).IsEqualTo($"{Time} (1 test) and {Languages} (1 test)");
     }
 
+    // The flag is printed to paste: a class name a shell would read anything in is quoted as one argument.
+    [Test]
+    public async Task The_suggested_exclude_is_one_shell_argument()
+    {
+        await Assert.That(new RecheckLeak([("Ns.Outer+Inner", 1), (Time, 1)], 2, 1, 1).Exclude)
+            .IsEqualTo($"Ns.Outer+Inner,{Time}");
+        await Assert.That(new RecheckLeak([("Ns.Price$Tests", 1)], 1, 1, 1).Exclude)
+            .IsEqualTo(ProjectPicker.Quote("Ns.Price$Tests"));
+        await Assert.That(new RecheckLeak([("Ns.Price$Tests", 1)], 1, 1, 1).Exclude).StartsWith("'");
+    }
+
     [Test]
     public async Task A_leak_that_spreads_or_cannot_be_told_keeps_the_strong_wording()
     {

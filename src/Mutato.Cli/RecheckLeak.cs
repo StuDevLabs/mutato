@@ -28,8 +28,9 @@ public sealed record RecheckLeak(IReadOnlyList<(string Class, int Tests)> Classe
     /// state is shared widely enough that the run says nothing about it is reproducible.</summary>
     internal const int ContainedAtMost = 2;
 
-    /// <summary>The <c>--exclude-test-class</c> value that leaves the classes out.</summary>
-    public string Exclude => string.Join(',', Classes.Select(c => c.Class));
+    /// <summary>The <c>--exclude-test-class</c> value that leaves the classes out, quoted as one shell argument where a
+    /// class name holds anything a shell reads (<see cref="ProjectPicker.Quote(string)"/>).</summary>
+    public string Exclude => ProjectPicker.Quote(string.Join(',', Classes.Select(c => c.Class)));
 
     /// <summary>The leak the second pass found, when it is confined (see the type); null otherwise, or when the pass
     /// was clean, didn't run, or its files can't be read.</summary>
