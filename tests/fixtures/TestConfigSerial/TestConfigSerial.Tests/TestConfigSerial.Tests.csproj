@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- On MTP, as Humanizer is (#679): `dotnet exec` runs Microsoft.Testing.Platform, which reads the
+         "xUnit" section of testconfig.json. The build copies it beside the tests as
+         TestConfigSerial.Tests.testconfig.json. There is no xunit.runner.json. -->
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <!-- TestConfigSerialTests moves a copy to 4.x through this property. -->
+    <XunitVersion>3.2.2</XunitVersion>
+    <DefineConstants Condition="$([System.Version]::Parse('$(XunitVersion)').Major) &gt;= 4">$(DefineConstants);XUNIT4</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <!-- xunit.v3.core.mtp-v2, NOT the xunit.v3 meta: the meta pulls the mtp-v1
+         adapter and the engine's MTP warm host throws MissingMethodException. -->
+    <PackageReference Include="xunit.v3.core.mtp-v2" Version="$(XunitVersion)" />
+    <PackageReference Include="xunit.v3.assert" Version="$(XunitVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TestConfigSerial\TestConfigSerial.csproj" />
+  </ItemGroup>
+
+</Project>

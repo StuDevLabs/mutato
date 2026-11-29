@@ -29,6 +29,8 @@ internal static partial class VerdictSource
         "src/Mutato.FscWrapper/",
         "src/Shared/InstrumentationRequest.cs",
         "src/Shared/TargetCompiles.cs",
+        // The xUnit runner settings both xUnit hosts load (xunit.runner.json and testconfig.json, #679).
+        "src/Shared/XunitTestConfig.cs",
         // The worker hosts and their protocol: VSTest, xUnit v3 (both majors), MTP, TUnit.
         "src/Mutato.HostContract/",
         "src/Mutato.XunitDriver/",
