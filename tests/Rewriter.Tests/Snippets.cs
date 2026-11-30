@@ -90,70 +90,19 @@ internal static class Snippets
     /// <summary>Run one source file through the rewrite core. See the multi-file overload.</summary>
     internal static Rewritten Rewrite(string source,
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
-        bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
-        Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
-        bool linqUnwrap = false, bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool forIncrements = false,
+        bool backstop = false, string? faultFile = null, IEnumerable<GatedOperator>? gated = null,
+        Func<SyntaxTree, SyntaxTree>? damage = null, IReadOnlyList<string>? ignoreMethods = null,
         bool awaitGuard = true, CSharpParseOptions? parseOptions = null)
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
-            typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, callRemoval, damage,
-            forceConditionals, patternConstants, linqUnwrap, mathMethods, dateTimeUnits, numericUnary, ignoreMethods,
-            forIncrements, awaitGuard, parseOptions);
+            typeFilter, numericLiterals, dataDetail, backstop, faultFile, gated, damage, ignoreMethods, awaitGuard,
+            parseOptions);
 
     /// <summary>Run one source file through the rewrite core with every opt-in operator on:
-    /// numeric literals and each row of <see cref="GatedOperators.All"/> that csc honours. A
-    /// csc row this switch doesn't know throws, so adding a row to <see cref="GatedOperator"/> fails
-    /// HostileShapesTests until the row is threaded through here too. Backstop stays off.</summary>
-    internal static Rewritten RewriteWithEveryOperator(string source, bool numericLiterals = true)
-    {
-        bool guardRemoval = false, assignmentRemoval = false, callRemoval = false, forceConditionals = false, patternConstants = false, linqUnwrap = false, mathMethods = false, dateTimeUnits = false, numericUnary = false, forIncrements = false;
-        foreach (var op in GatedOperators.All.Where(
-            op => GatedOperators.HonouredBy(op, InstrumentationFrontEnd.Csc)))
-        {
-            switch (op)
-            {
-                case GatedOperator.GuardRemoval:
-                    guardRemoval = true;
-                    break;
-                case GatedOperator.AssignmentRemoval:
-                    assignmentRemoval = true;
-                    break;
-                case GatedOperator.CallRemoval:
-                    callRemoval = true;
-                    break;
-                case GatedOperator.ForceConditionals:
-                    forceConditionals = true;
-                    break;
-                case GatedOperator.PatternConstants:
-                    patternConstants = true;
-                    break;
-                case GatedOperator.LinqUnwrap:
-                    linqUnwrap = true;
-                    break;
-                case GatedOperator.MathMethods:
-                    mathMethods = true;
-                    break;
-                case GatedOperator.DateTimeUnits:
-                    dateTimeUnits = true;
-                    break;
-                case GatedOperator.NumericUnary:
-                    numericUnary = true;
-                    break;
-                case GatedOperator.ForIncrements:
-                    forIncrements = true;
-                    break;
-                default:
-                    throw new InvalidOperationException(
-                        $"gated operator {op} is not threaded through Snippets.RewriteWithEveryOperator");
-            }
-        }
-
-        return Rewrite(source, numericLiterals: numericLiterals, backstop: false, guardRemoval: guardRemoval,
-            assignmentRemoval: assignmentRemoval, callRemoval: callRemoval,
-            forceConditionals: forceConditionals, patternConstants: patternConstants,
-            linqUnwrap: linqUnwrap, mathMethods: mathMethods, dateTimeUnits: dateTimeUnits,
-            numericUnary: numericUnary, forIncrements: forIncrements);
-    }
+    /// numeric literals and each row of <see cref="GatedOperators.All"/> that csc honours.
+    /// Backstop stays off.</summary>
+    internal static Rewritten RewriteWithEveryOperator(string source, bool numericLiterals = true) =>
+        Rewrite(source, numericLiterals: numericLiterals, backstop: false,
+            gated: GatedOperators.All.Where(op => GatedOperators.HonouredBy(op, InstrumentationFrontEnd.Csc)));
 
     /// <summary>
     /// The in-process analog of a csc-mutato invocation: build the pristine compilation
@@ -170,11 +119,8 @@ internal static class Snippets
     /// </summary>
     internal static Rewritten Rewrite(IReadOnlyDictionary<string, string> sources,
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
-        bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
-        Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
-        bool linqUnwrap = false,
-        bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool forIncrements = false,
+        bool backstop = false, string? faultFile = null, IEnumerable<GatedOperator>? gated = null,
+        Func<SyntaxTree, SyntaxTree>? damage = null, IReadOnlyList<string>? ignoreMethods = null,
         bool awaitGuard = true, CSharpParseOptions? parseOptions = null,
         IReadOnlyList<IIncrementalGenerator>? generators = null)
     {
@@ -213,20 +159,11 @@ internal static class Snippets
             pristine, pathToTree.Keys, pathToTree, parseOpts,
             new RewriteOptions(
                 typeFilter ?? (_ => true),
+                (gated ?? []).ToHashSet(),
                 numericLiterals,
                 dataDetail,
-                guardRemoval,
-                assignmentRemoval,
-                callRemoval,
-                forceConditionals,
                 FaultFile: faultFile,
-                PatternConstants: patternConstants,
-                LinqUnwrap: linqUnwrap,
-                MathMethods: mathMethods,
-                DateTimeUnits: dateTimeUnits,
-                NumericUnary: numericUnary,
                 IgnoreMethods: ignoreMethods,
-                ForIncrements: forIncrements,
                 AwaitGuard: awaitGuard),
             log.Add, ledger);
 

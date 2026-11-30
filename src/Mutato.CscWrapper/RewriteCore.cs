@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Mutato;
 
 // The rewrite phase distilled to a host-independent core: given a compilation and the
 // user documents to mutate, produce the mutated trees + the mutant catalog. Program.cs
@@ -11,21 +12,12 @@ using Microsoft.CodeAnalysis.CSharp;
 /// <summary>Knobs the wrapper reads from its environment, decoupled from it.</summary>
 sealed record RewriteOptions(
     Func<string, bool> TypeMatches,
+    IReadOnlySet<GatedOperator> Gated,
     bool NumericLiterals = false,
     bool DataDetail = false,
-    bool GuardRemoval = false,
-    bool AssignmentRemoval = false,
-    bool CallRemoval = false,
-    bool ForceConditionals = false,
     bool Guards = true,
     string? FaultFile = null,
-    bool PatternConstants = false,
-    bool LinqUnwrap = false,
-    bool MathMethods = false,
-    bool DateTimeUnits = false,
-    bool NumericUnary = false,
     IReadOnlyList<string>? IgnoreMethods = null,
-    bool ForIncrements = false,
     bool AwaitGuard = true);
 
 static class RewriteCore
@@ -140,27 +132,8 @@ static class RewriteCore
                 }
 
                 var model = comp.GetSemanticModel(tree);
-                var rewriter = new SchemataRewriter(
-                    model,
-                    abs,
-                    () => nextId++,
-                    catalog,
-                    options.TypeMatches,
-                    options.NumericLiterals,
-                    options.DataDetail,
-                    options.GuardRemoval,
-                    options.AssignmentRemoval,
-                    options.CallRemoval,
-                    options.ForceConditionals,
-                    staticInit,
-                    options.PatternConstants,
-                    options.LinqUnwrap,
-                    options.MathMethods,
-                    options.DateTimeUnits,
-                    options.NumericUnary,
-                    ignoredMethods,
-                    options.ForIncrements,
-                    options.AwaitGuard);
+                var rewriter = new SchemataRewriter(model, abs, () => nextId++, catalog, options, staticInit,
+                    ignoredMethods);
                 var newRoot = rewriter.Visit(tree.GetRoot())!;
                 if (newRoot.ToFullString() == tree.ToString())
                 {

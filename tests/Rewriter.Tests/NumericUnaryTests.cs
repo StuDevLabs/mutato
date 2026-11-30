@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -133,14 +135,14 @@ public class NumericUnaryTests
             .IsEquivalentTo(new[] { "!x -> x" })
             .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
 
-        var open = Snippets.Rewrite(Signs, numericUnary: true);
+        var open = Snippets.Rewrite(Signs, gated: [GatedOperator.NumericUnary]);
         await Assert.That(open.Catalog.Where(m => m.Category == "Unary" && m.Symbol != "!x -> x")).IsNotEmpty();
     }
 
     [Test]
     public async Task Flips_each_sign_and_drops_each_complement()
     {
-        var r = Snippets.Rewrite(Signs, numericUnary: true);
+        var r = Snippets.Rewrite(Signs, gated: [GatedOperator.NumericUnary]);
         await Snippets.AssertMutatedCompiles(r);
 
         async Task Expect(string method, params string[] rows) =>
@@ -168,14 +170,14 @@ public class NumericUnaryTests
             .Select(m => $"{m.MethodName} {m.Category} {m.Symbol} {m.StartLine}:{m.StartColumn} {m.Replacement}")
             .Order().ToArray();
 
-        await Assert.That(Shipped(Snippets.Rewrite(Signs, numericUnary: true)))
+        await Assert.That(Shipped(Snippets.Rewrite(Signs, gated: [GatedOperator.NumericUnary])))
             .IsEquivalentTo(Shipped(Snippets.Rewrite(Signs)));
     }
 
     [Test]
     public async Task Leaves_alone_every_shape_it_must_not_flip()
     {
-        var r = Snippets.Rewrite(NotFlipped, numericUnary: true);
+        var r = Snippets.Rewrite(NotFlipped, gated: [GatedOperator.NumericUnary]);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "Unary")).IsEmpty()
@@ -185,7 +187,7 @@ public class NumericUnaryTests
     [Test]
     public async Task Activating_the_mutant_flips_the_sign()
     {
-        var r = Snippets.Rewrite(Signs, numericUnary: true);
+        var r = Snippets.Rewrite(Signs, gated: [GatedOperator.NumericUnary]);
         var asm = r.LoadMutated();
         var neg = NewRows(r, "Negated").Single().Id;
         var not = NewRows(r, "Complemented").Single().Id;

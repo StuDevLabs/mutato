@@ -3,7 +3,7 @@ namespace Mutato.Cli;
 // The raw, as-parsed CLI values for a mutate run. Nullable throughout so "unset" stays
 // distinguishable from "set to the default" — the orchestrator merges these with the
 // config file (CLI always wins) and applies defaults.
-public sealed record MutateOptions(
+internal sealed record MutateOptions(
     string? Config,
     /// <summary>The targets (--project, repeatable; ADR 0002); null when none was given.</summary>
     string[]? Project,
@@ -26,19 +26,7 @@ public sealed record MutateOptions(
     bool NoRecheck,
     bool NumericLiterals,
     bool DataDetail,
-    bool CollectionLiterals,
-    bool PatternConstants,
-    bool ForceConditionals,
-    bool OptionDefaults,
-    bool BlankPredicates,
-    bool GuardRemoval,
-    bool AssignmentRemoval,
-    bool CallRemoval,
-    bool LinqUnwrap,
-    bool MathMethods,
-    bool DateTimeUnits,
-    bool NumericUnary,
-    bool ForIncrements,
+    IReadOnlySet<GatedOperator> Gated,
     bool IncludeGenerated,
     bool Plain,
     bool BaselineOnly,

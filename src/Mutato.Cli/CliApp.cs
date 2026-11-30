@@ -76,62 +76,13 @@ public static class CliApp
         {
             Description = "mutate every entry of large static data tables as a separate 'data coverage' bucket (excluded from the score). Default: each table is one collapsed mutant"
         };
-        // The gated operators (#191) — rows that clear both of the rubric's law-gates and
-        // fail a Stage-2 floor, so each ships behind its own flag with the floor named. They
-        // collapse to one MUTATO_GATED entry at the wrapper boundary; the separate booleans
-        // here are the same spelling --numeric-literals and --data-detail already use.
-        var collectionLiterals = new Option<bool>("--" + GatedOperators.CollectionLiterals)
-        {
-            Description = "F#: also remove one element at a time from small collection literals ([ GET; HEAD ] -> [ GET ]). Off by default: noise floor"
-        };
-        var patternConstants = new Option<bool>("--" + GatedOperators.PatternConstants)
-        {
-            Description = "F# and C#: also mutate char/string constants in patterns (F#: | 'b' -> … becomes | '\\000' -> …; C#: is \"ul\" or \"ol\", { Name: \"b\" }, switch arms and case labels). Off by default: noise floor, and in a match or switch the site is the whole match, so each mutant duplicates it"
-        };
-        var forceConditionals = new Option<bool>("--" + GatedOperators.ForceConditionals)
-        {
-            Description = "Also force conditions to true and to false (F#: if-conditions; C#: if conditions, ternaries over a comparison, negation, pattern or compound condition, and loop conditions forced false; a C# ternary over a bare bool is forced by default). Off by default: survivors above the shipped rate or mostly message text, the kills coverage-shaped, and it adds about a third to the mutant count"
-        };
-        var optionDefaults = new Option<bool>("--" + GatedOperators.OptionDefaults)
-        {
-            Description = "F#: also neutralize option fallbacks (Option.defaultValue d x -> d, defaultArg x d -> d). Off by default: observable only where the Some path is asserted"
-        };
-        var blankPredicates = new Option<bool>("--" + GatedOperators.BlankPredicates)
-        {
-            Description = "F#: also swap String.IsNullOrEmpty with String.IsNullOrWhiteSpace. Off by default: observable only on whitespace-only input, which suites rarely pin"
-        };
-        var guardRemoval = new Option<bool>("--" + GatedOperators.GuardRemoval)
-        {
-            Description = "C#: also DELETE guard clauses — an else-less `if` whose whole body is a throw or return (if (x is null) throw …;). Not the same mutant as flipping the condition, which ships already: a flipped guard fires on VALID input so any happy-path test kills it, while a REMOVED guard is killable only by a test that asserts the rejection. Off by default on the noise floor: survivors run at roughly twice the shipped set's rate, and fast-path guards — where both paths agree by design — are equivalents no carve-out can spot"
-        };
-        var assignmentRemoval = new Option<bool>("--" + GatedOperators.AssignmentRemoval)
-        {
-            Description = "C#: also DELETE simple assignment statements (_x = x; this.Prop = value; items[i] = v;) — the largest shape no shipped operator reaches (12.4 sites/kLOC, present in every corpus target). Locals are removed only where they are already definitely assigned, so no mutant can read an unassigned variable. Off by default on the noise floor, a close call: survivors run at the shipped set's own rate, but on an assertion library most of them are one idiom — a value re-normalised only to appear in a failure message — that no carve-out can spot, and an options object whose defaults the tests never read survives every one of them"
-        };
-        var callRemoval = new Option<bool>("--" + GatedOperators.CallRemoval)
-        {
-            Description = "C#: also DELETE call statements whose result is discarded (list.Remove(x); sb.Append(y); dict.TryAdd(k, v);) — BlockRemoval's statement-position rule extended past void calls. Diagnostic calls in the carve-out registry, awaited calls and calls that declare a variable are left alone. Off by default on the noise floor: survivors run at half the shipped set's rate, but most of them repeat state another statement already sets — a builder cleared on both rent and return, a reader advanced to the token it is on, a stack popped before it is dropped — which no carve-out can spot. Fluent calls whose result is unused (sb.Append(x);) are almost all killed"
-        };
-        var linqUnwrap = new Option<bool>("--" + GatedOperators.LinqUnwrap)
-        {
-            Description = "C#: also unwrap Enumerable.Where / Distinct / Reverse to their receiver (xs.Where(p) -> xs) where the receiver already has the call's type. Off by default on the noise floor: measured on four full suites, survivors run at three times the shipped set's rate (6 of 11 covered against 17%), and five of the six are filters whose removal no test can see — a Where(s => s.Length != 0) before an Append, a Where(t => t != null) after a lookup that never misses"
-        };
-        var mathMethods = new Option<bool>("--" + GatedOperators.MathMethods)
-        {
-            Description = "C#: also swap System.Math and System.MathF methods for their opposite (Min/Max, Floor/Ceiling, Round/Truncate), only where the resolved overload has a twin, so Round(x, digits) and Round(x, MidpointRounding) are left alone and every mutant compiles. Off by default on the noise floor: survivors run well above the shipped set's rate, a third of covered mutants against a fifth, though nearly all of them are genuine gaps (a length bound or batch cap no test drives past)"
-        };
-        var dateTimeUnits = new Option<bool>("--" + GatedOperators.DateTimeUnits)
-        {
-            Description = "C#: also swap the unit of DateTime/DateTimeOffset adders (AddDays/AddHours, AddMinutes/AddSeconds, AddMilliseconds->AddSeconds, AddYears/AddMonths) and TimeSpan factories (FromDays/FromHours, FromMinutes/FromSeconds, FromMilliseconds->FromSeconds). Float-taking and int-taking units never cross, and a zero amount is left alone. Off by default on the noise floor: most covered mutants survive, and most of those survivors are default or constant timeouts (a visibility timeout, a retention period, a timer interval) that no test reads"
-        };
-        var numericUnary = new Option<bool>("--" + GatedOperators.NumericUnary)
-        {
-            Description = "C#: also flip the sign of a numeric operand (-x <-> +x) and drop a bitwise complement (~x -> x), reported as Unary beside !x -> x. Unsigned operands and constants that only convert because they are constant are left alone. Off by default on the noise floor: survivors run at the shipped set's own rate, but on five corpus targets every sign flip it offered was a -1 literal, so it acts as the opt-in numeric-literal operator, and its survivors are -1 sentinels overwritten or guarded before they are read"
-        };
-        var forIncrements = new Option<bool>("--" + GatedOperators.ForIncrements)
-        {
-            Description = "C#: also swap ++ and -- in a for loop's incrementor (for (...; ...; i++) -> i--). Off by default on the value floor: on six corpus targets none of 88 covered survived and four in five died of an index fault or the loop budget rather than a failed assertion, so a kill says the loop ran, which coverage already says. ++ and -- everywhere else (a statement, buf[pos++], if (--refs == 0)) are mutated by default"
-        };
+        // The gated operators (#191): one flag per row of GatedOperators.All, named and described there.
+        var gated = GatedOperators.All
+            .Select(op => (Op: op, Flag: new Option<bool>("--" + GatedOperators.Name(op))
+                {
+                    Description = GatedOperators.Description(op)
+                }))
+            .ToArray();
         var includeGenerated = new Option<bool>("--include-generated")
         {
             Description = "also mutate generated files (.g.cs/.designer.cs/.generated.cs or an <auto-generated> header). Default: generated code is skipped — it's third-party-like and belongs to its generator's own suite"
@@ -229,19 +180,7 @@ public static class CliApp
             noRecheck,
             numericLiterals,
             dataDetail,
-            collectionLiterals,
-            patternConstants,
-            forceConditionals,
-            optionDefaults,
-            blankPredicates,
-            guardRemoval,
-            assignmentRemoval,
-            callRemoval,
-            linqUnwrap,
-            mathMethods,
-            dateTimeUnits,
-            numericUnary,
-            forIncrements,
+            .. gated.Select(g => g.Flag),
             includeGenerated,
             plain,
             baselineOnly,
@@ -307,19 +246,7 @@ public static class CliApp
                 NoRecheck: pr.GetValue(noRecheck),
                 NumericLiterals: pr.GetValue(numericLiterals),
                 DataDetail: pr.GetValue(dataDetail),
-                CollectionLiterals: pr.GetValue(collectionLiterals),
-                PatternConstants: pr.GetValue(patternConstants),
-                ForceConditionals: pr.GetValue(forceConditionals),
-                OptionDefaults: pr.GetValue(optionDefaults),
-                BlankPredicates: pr.GetValue(blankPredicates),
-                GuardRemoval: pr.GetValue(guardRemoval),
-                AssignmentRemoval: pr.GetValue(assignmentRemoval),
-                CallRemoval: pr.GetValue(callRemoval),
-                LinqUnwrap: pr.GetValue(linqUnwrap),
-                MathMethods: pr.GetValue(mathMethods),
-                DateTimeUnits: pr.GetValue(dateTimeUnits),
-                NumericUnary: pr.GetValue(numericUnary),
-                ForIncrements: pr.GetValue(forIncrements),
+                Gated: gated.Where(g => pr.GetValue(g.Flag)).Select(g => g.Op).ToHashSet(),
                 IncludeGenerated: pr.GetValue(includeGenerated),
                 Plain: pr.GetValue(plain),
                 BaselineOnly: pr.GetValue(baselineOnly),

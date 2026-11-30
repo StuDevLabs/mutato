@@ -1,4 +1,5 @@
 using System.Reflection;
+using Mutato;
 
 namespace Rewriter.Tests;
 
@@ -139,7 +140,7 @@ public class ExpressionIncrementTests
             .Select(m => $"{m.MethodName} {m.Category} {m.Symbol} {m.StartLine}:{m.StartColumn} {m.Replacement}")
             .Order().ToArray();
 
-        var open = Snippets.Rewrite(Sites, forIncrements: true);
+        var open = Snippets.Rewrite(Sites, gated: [GatedOperator.ForIncrements]);
         await Assert.That(open.Catalog.Where(m => m.Symbol.EndsWith("(for)"))).IsNotEmpty();
         await Assert.That(Rest(open)).IsEquivalentTo(Rest(closed));
     }
@@ -147,7 +148,7 @@ public class ExpressionIncrementTests
     [Test]
     public async Task Each_slot_gets_its_rows()
     {
-        var r = Snippets.Rewrite(Sites, forIncrements: true);
+        var r = Snippets.Rewrite(Sites, gated: [GatedOperator.ForIncrements]);
         await Snippets.AssertMutatedCompiles(r);
 
         async Task Expect(string method, params string[] rows) =>
@@ -221,7 +222,7 @@ public class ExpressionIncrementTests
     [Test]
     public async Task Leaves_alone_every_shape_it_must_not_mutate()
     {
-        var r = Snippets.Rewrite(Refused, forIncrements: true);
+        var r = Snippets.Rewrite(Refused, gated: [GatedOperator.ForIncrements]);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "Update")).IsEmpty()
@@ -231,7 +232,7 @@ public class ExpressionIncrementTests
     [Test]
     public async Task Activating_the_mutants_changes_what_runs()
     {
-        var r = Snippets.Rewrite(Sites, forIncrements: true);
+        var r = Snippets.Rewrite(Sites, gated: [GatedOperator.ForIncrements]);
         var asm = r.LoadMutated();
         var readerType = asm.GetType("Probe.Reader", throwOnError: true)!;
 
