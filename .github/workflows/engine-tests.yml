@@ -111,7 +111,8 @@ jobs:
         # caps it at one run a day, and none on days main didn't change.
         os: ${{ fromJSON(github.event_name == 'schedule' && '["depot-macos-latest"]' || github.event_name == 'workflow_dispatch' && '["depot-ubuntu-latest-4", "depot-macos-latest"]' || '["depot-ubuntu-latest-4"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # A green Ubuntu run takes about 16 min, Engine.Tests about 13 of it, so 20 left no room for a slow runner.
+    timeout-minutes: 30
     env:
       # TUnit writes an HTML report + a JSON sidecar per suite. The three suites
       # below are separate STEPS of one job, and GitHub closes a step's summary
