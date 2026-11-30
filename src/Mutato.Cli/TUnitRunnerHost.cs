@@ -13,14 +13,11 @@ namespace Mutato.Cli;
 /// TUnit and MTP win the bind. It binds a few TUnit and MTP internals, checked when it is built; a suite
 /// whose TUnit or MTP has moved them falls back to the MTP host.
 ///
-/// Tests run one at a time by default, in mutato's fastest-first order kept across sessions whose measured
-/// cost doubles, so a kill is found early and the running test is known for the whole process (see RunningTestSink). <c>MUTATO_TUNIT_PARALLEL=1</c>
-/// runs mutant runs as one session with TUnit's own parallelism instead.
+/// Tests run one at a time, in mutato's fastest-first order kept across sessions whose measured
+/// cost doubles, so a kill is found early and the running test is known for the whole process (see RunningTestSink).
 /// </summary>
 internal sealed class TUnitRunnerHost : ITestHost
 {
-    private static readonly bool ParallelRuns = Environment.GetEnvironmentVariable("MUTATO_TUNIT_PARALLEL") == "1";
-
     private readonly IMutatoTUnitDriver driver;
     private readonly Func<string?> runningTest;
 
@@ -90,7 +87,6 @@ internal sealed class TUnitRunnerHost : ITestHost
             await driver.RunTestsAsync(
                 [],
                 failFast: false,
-                sequential: true,
                 new RunningTestSink(sink, runningTest),
                 ct);
         }
@@ -108,7 +104,6 @@ internal sealed class TUnitRunnerHost : ITestHost
             var (cancelled, sawFailure) = await driver.RunTestsAsync(
                 uids,
                 failFast,
-                sequential: !ParallelRuns,
                 new RunningTestSink(sink, runningTest),
                 ct);
             return new HostRunOutcome(CancelledOverride: cancelled ? true : null, FrameworkSawFailure: sawFailure);

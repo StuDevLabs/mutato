@@ -57,11 +57,9 @@ internal static class IsolatedMtpHost
 ///      a broad mutato-bin fallback would quietly re-introduce mutato's copies.
 ///   5. null → the default context (framework assemblies, corlib).
 /// Native libraries resolve from the same deps.json (LoadUnmanagedDll).
-/// Set MUTATO_ALC_LOG=1 to log every resolution to stderr (spike eyeballing).
 /// </summary>
 internal sealed class TestScopedLoadContext : AssemblyLoadContext
 {
-    private static readonly bool Log = Environment.GetEnvironmentVariable("MUTATO_ALC_LOG") == "1";
     private readonly AssemblyDependencyResolver? _testResolver;
     private readonly string _testDir;
     private readonly string _mutatoBin;
@@ -87,7 +85,7 @@ internal sealed class TestScopedLoadContext : AssemblyLoadContext
     {
         if (name.Name is "Mutato.HostContract")
         {
-            return Resolved(name, null, "parent (shared contract)");
+            return null; // the parent's: the contract is shared
         }
 
         var path = _testResolver?.ResolveAssemblyToPath(name);
@@ -109,18 +107,6 @@ internal sealed class TestScopedLoadContext : AssemblyLoadContext
             }
         }
 
-        return path is null
-            ? Resolved(name, null, "parent")
-            : Resolved(name, LoadFromAssemblyPath(path), path);
-    }
-
-    private static Assembly? Resolved(AssemblyName name, Assembly? asm, string via)
-    {
-        if (Log)
-        {
-            Console.Error.WriteLine($"[alc] {name.Name} -> {via}");
-        }
-
-        return asm;
+        return path is null ? null : LoadFromAssemblyPath(path);
     }
 }

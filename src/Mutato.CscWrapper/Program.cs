@@ -434,24 +434,8 @@ try
         catch { }
     }
 
-    // Mutato.Testing (net8) carries the TimeProvider adapter that the auto-wrap injects. It
-    // is referenced only for a wrap build; the runtime stays TimeProvider-free.
-    var testingDll = Environment.GetEnvironmentVariable("MUTATO_TESTING");
-    if (!string.IsNullOrEmpty(testingDll))
-    {
-        try
-        {
-            backstopRefs.Add(MetadataReference.CreateFromFile(testingDll));
-        }
-        catch { }
-    }
-
-    // Opt-in: auto-wrap TimeProvider values (route them through the cooperative guard) instead
-    // of weaving mutation schemata. Used to prepare an unmodified TEST assembly — no mutants.
-    var wrapProviders = Environment.GetEnvironmentVariable("MUTATO_WRAP_TIMEPROVIDER") == "1";
-
     // First pass: rewrite each user file into an in-memory mutated tree. The loop itself
-    // (per-file boundary, guard weaving, wrap mode) lives in RewriteCore so the in-process
+    // (per-file boundary, guard weaving) lives in RewriteCore so the in-process
     // rewriter tests drive the exact code this wrapper ships. MUTATO_FAULT_FILE is
     // test-only fault injection (never set in normal runs) exercising the per-file
     // boundary — the direct regression for #101/G-101.
@@ -469,7 +453,6 @@ try
             IgnoreMethods: request.IgnoreMethods,
             AwaitGuard: request.AwaitGuard,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
-            WrapTimeProviders: wrapProviders,
             FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),
         Log, ledger);
     Log(
@@ -544,11 +527,6 @@ try
     else
     {
         newTokens.Insert(0, Quote("/reference:" + runtimeDll)); // reference-mode: real runtime
-    }
-
-    if (!string.IsNullOrEmpty(testingDll))
-    {
-        newTokens.Insert(0, Quote("/reference:" + testingDll)); // wrap-mode: TimeProvider adapter
     }
 
     // The mutated target never needs to satisfy warnings — and warnaserror/nullable
@@ -851,11 +829,3 @@ static string? SafeFullPath(string tok, string baseDir)
 }
 
 static string Quote(string s) => "\"" + s + "\"";
-
-// Does source file `path` match user glob `g`? `*` = any run within a path segment,
-// `**` = across segments, `?` = one char. Matches against the bare file name AND as a
-// path suffix, so "Window*.cs" hits ".../WindowLeft.cs" and "Retry/*.cs" hits a nested
-// dir — without the caller needing to know the absolute layout.
-static class ResponseFileExtensions
-{
-}

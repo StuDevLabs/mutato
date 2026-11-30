@@ -108,7 +108,7 @@ public interface IMutatoXunitDriver
 
 /// <summary>The test-side half of the in-process TUnit host: discovers once through TUnit's own
 /// in-process runner (TUnit.Engine.InProcess), then runs selected tests through TUnit's engine.
-/// Implemented by Mutato.TUnitDriver, which loads in a test-rooted AssemblyLoadContext so the suite's
+/// Implemented by Mutato.MtpDriver's TUnitSessionDriver, which loads in a test-rooted AssemblyLoadContext so the suite's
 /// own TUnit wins the bind.</summary>
 public interface IMutatoTUnitDriver
 {
@@ -137,6 +137,6 @@ public interface IMutatoTUnitDriver
     /// <summary>Run the discovered tests with these uids, or all of them for an empty list. Uids
     /// discovery did not see are skipped. The token stops the run. Returns whether the run was
     /// cancelled, and whether TUnit reported a failing test.</summary>
-    Task<(bool Cancelled, bool SawFailure)> RunTestsAsync(IReadOnlyList<string> uids, bool failFast, bool sequential,
+    Task<(bool Cancelled, bool SawFailure)> RunTestsAsync(IReadOnlyList<string> uids, bool failFast,
         IMutatoRunSink sink, CancellationToken ct);
 }

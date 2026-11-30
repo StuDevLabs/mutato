@@ -686,7 +686,6 @@ namespace Mutato
             if (_recording[0])
             {
                 var test = ResolveTest(out _);
-                ReportLog('R', test, size);
                 lock (_gate)
                 {
                     if (!_envelopeBaseline.TryGetValue(test, out var cur) || size > cur)
@@ -696,60 +695,11 @@ namespace Mutato
                 }
                 return;
             }
-            ReportLog('M', ResolveTest(out _), size);
             var ceiling = _envelopeCeiling[0];
-            if (ceiling > 0 && size > ceiling && !_observeOnly)
+            if (ceiling > 0 && size > ceiling)
             {
                 throw new MutationEnvelopeException();
             }
-        }
-
-        // ---- Experiment diagnostics (env-gated, zero cost when unset) ---------
-        // MUTATO_REPORT_LOG=<dir>: append every Report call as `phase|mutantId|test|magnitude`
-        // to <dir>/reports-<pid>.log so budget policies can be replayed offline.
-        // MUTATO_BUDGET_OBSERVE=1: log-only mode — never throw MutationBudgetException, so
-        // report streams are not truncated by the live policy and verdicts are unaffected.
-        private static readonly bool _observeOnly =
-            Environment.GetEnvironmentVariable("MUTATO_BUDGET_OBSERVE") == "1";
-        private static readonly System.IO.TextWriter _reportLog = CreateReportLog();
-
-        private static System.IO.TextWriter CreateReportLog()
-        {
-            var dir = Environment.GetEnvironmentVariable("MUTATO_REPORT_LOG");
-            if (string.IsNullOrEmpty(dir))
-            {
-                return null;
-            }
-            try
-            {
-                System.IO.Directory.CreateDirectory(dir);
-                var path = System
-                    .IO
-                    .Path
-                    .Combine(dir, $"reports-{System.Diagnostics.Process.GetCurrentProcess().Id}.log");
-                return System
-                    .IO
-                    .TextWriter
-                    .Synchronized(new System.IO.StreamWriter(path, append: true) { AutoFlush = true });
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        private static void ReportLog(char phase, string test, double magnitude)
-        {
-            var log = _reportLog;
-            if (log == null)
-            {
-                return;
-            }
-            try
-            {
-                log.WriteLine($"{phase}|{_activeId[0]}|{test}|{magnitude}");
-            }
-            catch { }
         }
 
         /// <summary>Snapshot of the per-test envelope (max declared size) learned in the

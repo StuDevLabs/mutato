@@ -39,7 +39,7 @@ namespace Mutato.MtpDriver;
 /// stable since TUnit 1.6x), and MTP's service provider and session contexts (internal constructors,
 /// stable across MTP 2.3 to 2.5).
 ///
-/// A sequential run with uids keeps the given order coarsely: it runs the tests in sessions whose measured
+/// A run with uids keeps the given order coarsely: it runs the tests in sessions whose measured
 /// cost doubles, in that order. TUnit's scheduler orders the tests within one session itself (global
 /// [NotInParallel] tests last), and mutato orders covering tests fastest-first so a kill is found early;
 /// a kill then costs at most about twice what strict order would, in about log2 sessions. Each session
@@ -131,19 +131,19 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
 
     public string? DisplayName(string uid) => _tests.TryGetValue(uid, out var test) ? test.DisplayName : null;
 
-    public async Task<(bool Cancelled, bool SawFailure)> RunTestsAsync(IReadOnlyList<string> uids, bool failFast, bool sequential,
+    public async Task<(bool Cancelled, bool SawFailure)> RunTestsAsync(IReadOnlyList<string> uids, bool failFast,
         IMutatoRunSink sink, CancellationToken ct)
     {
         IReadOnlyList<string>? selected = uids.Count > 0
             ? [.. uids.Where(u => _tests.ContainsKey(u) && (_classTestIds is null || _classTestIds.Contains(u)))]
             : _classTestIds;
 
-        _services.Options.Set(failFast, sequential);
+        _services.Options.Set(failFast);
         var bus = new RunBus(sink, this);
         _currentRun = bus;
         try
         {
-            if (sequential && uids.Count > 0)
+            if (uids.Count > 0)
             {
                 // The given order, in sessions whose measured cost doubles: TUnit orders the tests inside a
                 // session itself, so a session holds only tests that together cost no more than all the
@@ -351,13 +351,8 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
     private sealed class RunOptions : ICommandLineOptions
     {
         private volatile bool _failFast;
-        private volatile bool _sequential;
 
-        public void Set(bool failFast, bool sequential)
-        {
-            _failFast = failFast;
-            _sequential = sequential;
-        }
+        public void Set(bool failFast) => _failFast = failFast;
 
         public bool IsOptionSet(string optionName) => TryGetOptionArgumentList(optionName, out _);
 
@@ -368,7 +363,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
             arguments = optionName switch
             {
                 "fail-fast" when _failFast => [],
-                "maximum-parallel-tests" when _sequential => ["1"],
+                "maximum-parallel-tests" => ["1"],
                 "disable-logo" => [],
                 _ => null,
             };

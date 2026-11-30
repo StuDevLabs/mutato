@@ -2217,7 +2217,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // of n mutated operators doubles n times. Shouldly's IsRtlChar, eleven `c >= a && c <= b`
     // ranges joined by `||`, wove to 1.9 MB of IL that took 0.8 s to JIT on an idle box; each
     // fresh worker paid it inside a 1 s test budget and was hard-killed (E537). Rewrites that
-    // are not schemata (the guards, the TimeProvider wrap) stay. No id changes: ids are
+    // are not schemata (the guards) stay. No id changes: ids are
     // assigned before the arm is built, and the arm loses only other mutants' copies.
     // Deferred code is the exception: a lambda or query clause built in the arm can be kept
     // and run after its mutant's activation, under another mutant, so its schemata stay live.
@@ -2885,28 +2885,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     }
 }
 
-/// <summary>
-/// Second pass — weaves the loop / recursion guards into the schemata-rewritten tree,
-/// giving the source front-end parity with the retired IL weave's hazard hardening.
-/// Runs AFTER <see cref="SchemataRewriter"/>: it keys off the <c>MutantContext.Sel(id)</c>
-/// markers the schemata leaves behind, so a guard is only injected into a scope that
-/// actually contains a mutation — matching the IL weave's "only woven methods" blast
-/// radius (crucial: the loop budget must never fire on an un-mutated legitimate hot loop).
-///
-/// - Recursion guard: <c>MutantContext.GuardStack()</c> prepended at method entry — a
-///   mutant that breaks a base case throws a catchable exception instead of overflowing
-///   the stack and killing the warm host.
-/// - Loop guard: each <c>for/foreach/while/do</c> gets a per-call counter and a
-///   <c>MutantContext.LoopStep(++counter)</c> at the top of its body — a mutant that turns
-///   the loop infinite (<c>i++</c>→<c>i--</c>, flipped condition) throws at the budget
-///   rather than hanging until the orchestrator timeout.
-///
-/// Scope-precise: a member is only guarded when the mutation is in its OWN body (nested
-/// lambdas / local functions are separate scopes, guarded when visited in their own right).
-/// Note (parity gaps, backstopped by the orchestrator timeout): recursion guards are not
-/// woven into lambdas (self-recursion via a captured delegate is exotic — lambdas still get
-/// loop guards); goto-based loops have no loop syntax to wrap and rely on the timeout.
-/// </summary>
 // The injected runtime (MutantContext + the guard exceptions) is compiled INTO the
 // target assembly, so its top-level types would otherwise land on the target's PUBLIC
 // API surface — tripping public-API-approval / reflect-over-types convention tests
@@ -2937,6 +2915,28 @@ sealed class RuntimeVisibilityRewriter : CSharpSyntaxRewriter
     }
 }
 
+/// <summary>
+/// Second pass — weaves the loop / recursion guards into the schemata-rewritten tree,
+/// giving the source front-end parity with the retired IL weave's hazard hardening.
+/// Runs AFTER <see cref="SchemataRewriter"/>: it keys off the <c>MutantContext.Sel(id)</c>
+/// markers the schemata leaves behind, so a guard is only injected into a scope that
+/// actually contains a mutation — matching the IL weave's "only woven methods" blast
+/// radius (crucial: the loop budget must never fire on an un-mutated legitimate hot loop).
+///
+/// - Recursion guard: <c>MutantContext.GuardStack()</c> prepended at method entry — a
+///   mutant that breaks a base case throws a catchable exception instead of overflowing
+///   the stack and killing the warm host.
+/// - Loop guard: each <c>for/foreach/while/do</c> gets a per-call counter and a
+///   <c>MutantContext.LoopStep(++counter)</c> at the top of its body — a mutant that turns
+///   the loop infinite (<c>i++</c>→<c>i--</c>, flipped condition) throws at the budget
+///   rather than hanging until the orchestrator timeout.
+///
+/// Scope-precise: a member is only guarded when the mutation is in its OWN body (nested
+/// lambdas / local functions are separate scopes, guarded when visited in their own right).
+/// Note (parity gaps, backstopped by the orchestrator timeout): recursion guards are not
+/// woven into lambdas (self-recursion via a captured delegate is exotic — lambdas still get
+/// loop guards); goto-based loops have no loop syntax to wrap and rely on the timeout.
+/// </summary>
 sealed class GuardRewriter : CSharpSyntaxRewriter
 {
     private int _seq;
@@ -3217,125 +3217,6 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return false;
         }
     }
-}
-
-/// <summary>
-/// EXPERIMENTAL, env-gated only (<c>MUTATO_WRAP_TIMEPROVIDER=1</c> + <c>MUTATO_TESTING</c>);
-/// no CLI surface. TimeProvider auto-wrap: routes any value that FLOWS INTO a
-/// <c>TimeProvider</c> slot through <c>Mutato.MutationTimeGuard.Wrap</c>, installing the guard
-/// WITHOUT editing the test source — for suites that cannot take the intended opt-in path
-/// (the test project referencing Mutato.Testing and wiring its own hooks, which is the
-/// supported model and what the Polly validation uses).
-///
-/// KEY: it wraps only where an IMPLICIT UPCAST to TimeProvider happens — a subtype flowing into
-/// a TimeProvider-typed assignment / initializer / argument / return. It does NOT touch
-/// <c>var f = new FakeTimeProvider()</c> (no upcast), so the test keeps its concretely-typed
-/// handle for control calls like <c>f.Advance(...)</c>; only the value handed to the code under
-/// test is guarded. Runs against the semantic model (knows the real types); the runtime it calls
-/// into stays TimeProvider-free (it just receives a size via <c>MutantContext.DeclareOperationSize</c>).
-/// </summary>
-sealed class TimeProviderWrapper : CSharpSyntaxRewriter
-{
-    private readonly SemanticModel _model;
-    public int Count
-    {
-        get; private set;
-    }
-
-    public TimeProviderWrapper(SemanticModel model) => _model = model;
-
-    public override SyntaxNode? Visit(SyntaxNode? node)
-    {
-        if (node is ExpressionSyntax e && ShouldWrap(e))
-        {
-            var inner = (ExpressionSyntax)base.Visit(e)!; // process children first
-            Count++;
-            return WrapCall(inner.WithoutTrivia()).WithTriviaFrom(e);
-        }
-        return base.Visit(node);
-    }
-
-    private bool ShouldWrap(ExpressionSyntax e)
-    {
-        // Only value-producing forms that plausibly sit at an upcast site.
-        switch (e.Kind())
-        {
-            case SyntaxKind.ObjectCreationExpression:
-            case SyntaxKind.IdentifierName:
-            case SyntaxKind.InvocationExpression:
-            case SyntaxKind.SimpleMemberAccessExpression:
-            case SyntaxKind.ConditionalExpression:
-            case SyntaxKind.CoalesceExpression:
-                break;
-            default:
-                return false;
-        }
-        var ti = _model.GetTypeInfo(e);
-        var t = ti.Type;
-        var ct = ti.ConvertedType;
-        if (t is null || ct is null)
-        {
-            return false;
-        }
-
-        if (t.TypeKind == TypeKind.Error || ct.TypeKind == TypeKind.Error)
-        {
-            return false;
-        }
-
-        if (!IsTimeProvider(ct))
-        {
-            return false; // target slot is TimeProvider
-        }
-
-        if (SymbolEqualityComparer.Default.Equals(t, ct))
-        {
-            return false; // must be a REAL upcast
-        }
-
-        if (!InheritsTimeProvider(t))
-        {
-            return false; // value is a TimeProvider subtype
-        }
-
-        if (t.Name == "GuardedTimeProvider")
-        {
-            return false; // never wrap our own
-        }
-
-        if (e is InvocationExpressionSyntax inv &&
-            inv.Expression.ToString().EndsWith("MutationTimeGuard.Wrap", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        return true;
-    }
-
-    // Annotation-insensitive: a nullable slot (`TimeProvider?` — ubiquitous in real
-    // test helpers, e.g. Polly's `CreateSut(TimeProvider? tp = null)`) must match too,
-    // and ToDisplayString() would render it as "System.TimeProvider?".
-    private static bool IsTimeProvider(ITypeSymbol t) =>
-        t is INamedTypeSymbol
-        {
-            Name: "TimeProvider", ContainingType: null,
-            ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true }
-        };
-    private static bool InheritsTimeProvider(ITypeSymbol t)
-    {
-        for (ITypeSymbol? b = t; b is not null; b = b.BaseType)
-        {
-            if (IsTimeProvider(b))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-    private static ExpressionSyntax WrapCall(ExpressionSyntax inner) =>
-        InvocationExpression(ParseExpression("global::Mutato.MutationTimeGuard.Wrap"),
-            ArgumentList(SingletonSeparatedList(Argument(inner))));
 }
 
 /// <summary>

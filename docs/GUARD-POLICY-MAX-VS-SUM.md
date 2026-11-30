@@ -100,7 +100,8 @@ might earn a place. Revisit if such an adapter ever ships.
   armed ceilings); analyzer `/tmp/mutato-exp/analyze.py`.
 - Diagnostics kept in-tree (env-gated, inert by default): `MUTATO_REPORT_LOG` +
   `MUTATO_BUDGET_OBSERVE` in `Mutato.Runtime/MutantContext.cs`,
-  `MUTATO_VERDICT_LOG` in `Mutato.Cli/Orchestrator.cs`.
+  `MUTATO_VERDICT_LOG` in `Mutato.Cli/Orchestrator.cs`. (`MUTATO_REPORT_LOG` and
+  `MUTATO_BUDGET_OBSERVE` were removed in #716.)
 - Guard wiring in the corpus: `~/conductor/workspaces/Polly-v1/minsk`
   (Polly.Core.Tests: `Helpers/GuardedFakeTimeProvider.cs`, 15 sites swapped,
   ProjectReference to `Mutato.Testing`).

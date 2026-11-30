@@ -219,7 +219,6 @@ public static partial class Orchestrator
         {
             get; private set;
         } = [];
-        public uint SuiteNames => SuiteNamesOf[0];
         public ColdBudget ColdBudget
         {
             get; private set;
