@@ -42,21 +42,21 @@ public class SeveralTargetsTests : IDisposable
     [Test]
     public async Task Project_takes_an_array_and_resolves_each_path()
     {
-        Write(".mutato/config.json", """{ "project": ["src/A/A.csproj", "src/B/B.csproj"] }""");
+        Write(".mutato/config.json", """{ "projects": ["src/A/A.csproj", "src/B/B.csproj"] }""");
 
         var cfg = MutationConfig.Load(null, _root, out _);
 
-        await Assert.That(cfg.Project).IsEquivalentTo(
+        await Assert.That(cfg.Projects).IsEquivalentTo(
             [Path.Combine(_root, "src", "A", "A.csproj"), Path.Combine(_root, "src", "B", "B.csproj")]);
     }
 
     [Test]
     public async Task One_target_writes_back_as_an_array()
     {
-        var one = new MutationConfig { Project = ["src/A/A.csproj"] }.ToJson();
+        var one = new MutationConfig { Projects = ["src/A/A.csproj"] }.ToJson();
 
         await Assert.That(one.Replace(" ", "").Replace("\n", "").Replace("\r", ""))
-            .Contains("\"project\":[\"src/A/A.csproj\"]");
+            .Contains("\"projects\":[\"src/A/A.csproj\"]");
     }
 
     [Test]
@@ -66,9 +66,9 @@ public class SeveralTargetsTests : IDisposable
         // "invalid config"; anything else would escape as a crash.
         foreach (var bad in new[]
         {
-            """{ "project": 3 }""",
-            """{ "project": "a.csproj" }""",
-            """{ "project": ["a.csproj", 3] }"""
+            """{ "projects": 3 }""",
+            """{ "projects": "a.csproj" }""",
+            """{ "projects": ["a.csproj", 3] }"""
         })
         {
             await Assert.That(() => JsonSerializer.Deserialize(bad, ConfigJsonContext.Default.MutationConfig))
@@ -89,7 +89,7 @@ public class SeveralTargetsTests : IDisposable
         await Assert.That(ReachProblem([core, stray], tests)).Contains("Tests.csproj doesn't reference Stray.csproj");
         await Assert.That(Orchestrator.SeveralTargetsProblem(null, [tests])).IsNull();
         await Assert.That(Orchestrator.SeveralTargetsProblem("tests.dll", null)).Contains("--test-project");
-        await Assert.That(Orchestrator.SeveralTargetsProblem("tests.dll", [tests])).Contains("--tests");
+        await Assert.That(Orchestrator.SeveralTargetsProblem("tests.dll", [tests])).Contains("--test-assembly");
     }
 
     /// <summary>Two projects named alike can build assemblies named apart, so the name only matters where it names a

@@ -48,7 +48,7 @@ mutato           # your first mutation score
 there is nothing to deploy alongside your tests: the runtime is compiled *into*
 the instrumented target as injected source.
 
-With no `--project`/`--tests`, Mutato reads `.mutato/config.json` if present,
+With no `--project`/`--test-assembly`, Mutato reads `.mutato/config.json` if present,
 otherwise auto-discovers the target and test project pair under the current
 directory (preferring test projects that reference `Mutato.Testing`).
 
@@ -100,7 +100,7 @@ mutato \
 
 - `--filter` scopes mutation to a type or namespace prefix — start narrow.
 - `--test-project` builds the test project and locates its assembly; pass a
-  prebuilt `--tests <tests.dll>` to skip the build.
+  prebuilt `--test-assembly <tests.dll>` to skip the build.
 - `--json` / `--html` emit a Stryker-schema report you can open in the standard
   viewer.
 

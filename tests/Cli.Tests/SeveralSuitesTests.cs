@@ -43,12 +43,12 @@ public class SeveralSuitesTests : IDisposable
     {
         Write(
             ".mutato/config.json",
-            """{ "test-project": ["test/B.Tests/B.Tests.csproj", "test/A.Tests/A.Tests.csproj"] }""");
+            """{ "test-projects": ["test/B.Tests/B.Tests.csproj", "test/A.Tests/A.Tests.csproj"] }""");
 
         var cfg = MutationConfig.Load(null, _root, out _);
 
         // Config order, not path order: the suites sweep in it.
-        await Assert.That(cfg.TestProject!.SequenceEqual(
+        await Assert.That(cfg.TestProjects!.SequenceEqual(
             [
                 Path.Combine(_root, "test", "B.Tests", "B.Tests.csproj"),
                 Path.Combine(_root, "test", "A.Tests", "A.Tests.csproj"),
@@ -58,10 +58,10 @@ public class SeveralSuitesTests : IDisposable
     [Test]
     public async Task One_suite_writes_back_as_an_array()
     {
-        var one = new MutationConfig { TestProject = ["test/A.Tests.csproj"] }.ToJson();
+        var one = new MutationConfig { TestProjects = ["test/A.Tests.csproj"] }.ToJson();
 
         await Assert.That(one.Replace(" ", "").Replace("\n", "").Replace("\r", ""))
-            .Contains("\"test-project\":[\"test/A.Tests.csproj\"]");
+            .Contains("\"test-projects\":[\"test/A.Tests.csproj\"]");
     }
 
     [Test]
@@ -71,16 +71,16 @@ public class SeveralSuitesTests : IDisposable
         // "invalid config"; anything else would escape as a crash.
         foreach (var bad in new[]
         {
-            """{ "test-project": 3 }""",
-            """{ "test-project": "a.csproj" }""",
-            """{ "test-project": ["a.csproj", true] }"""
+            """{ "test-projects": 3 }""",
+            """{ "test-projects": "a.csproj" }""",
+            """{ "test-projects": ["a.csproj", true] }"""
         })
         {
             await Assert.That(() => JsonSerializer.Deserialize(bad, ConfigJsonContext.Default.MutationConfig))
                 .Throws<JsonException>().Because(bad);
         }
-        await Assert.That(JsonSerializer.Deserialize("""{ "test-project": ["a.csproj", "b.csproj"] }""",
-            ConfigJsonContext.Default.MutationConfig)!.TestProject).IsEquivalentTo(["a.csproj", "b.csproj"]);
+        await Assert.That(JsonSerializer.Deserialize("""{ "test-projects": ["a.csproj", "b.csproj"] }""",
+            ConfigJsonContext.Default.MutationConfig)!.TestProjects).IsEquivalentTo(["a.csproj", "b.csproj"]);
     }
 
     // ---- the plan ----------------------------------------------------------------------------------------------------
@@ -110,7 +110,7 @@ public class SeveralSuitesTests : IDisposable
     public async Task Several_suites_take_no_prebuilt_assembly()
     {
         await Assert.That(Orchestrator.SeveralSuitesProblem(null)).IsNull();
-        await Assert.That(Orchestrator.SeveralSuitesProblem("tests.dll")).Contains("--tests");
+        await Assert.That(Orchestrator.SeveralSuitesProblem("tests.dll")).Contains("--test-assembly");
     }
 
     // ---- several targets and several suites (#632) -------------------------------------------------------------------

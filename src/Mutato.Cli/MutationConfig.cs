@@ -3,10 +3,11 @@ using System.Text.Json.Serialization;
 
 namespace Mutato.Cli;
 
-// The config file (`.mutato/config.json` — #224). Keys mirror the CLI flag names
-// (`test-project`, `test-class`, …) so `mutato --help` and the config share one
-// vocabulary: the source-generated ConfigJsonContext maps them with a kebab-case naming
-// policy, so a property's name IS its key (GatedOperators' names follow the same rule).
+// The config file (`.mutato/config.json` — #224). Keys share the CLI's vocabulary (`test-projects`,
+// `target-framework`, …), with two differences: a list key is plural where its repeatable flag is singular
+// (`projects` / `--project`), and a key whose value is a path or a unit says so where the flag is shorter
+// (`json-report` / `--json`, `audit-percent` / `--audit`). The source-generated ConfigJsonContext maps them with a
+// kebab-case naming policy, so a property's name IS its key (GatedOperators' names follow the same rule).
 // Every field is nullable so "unset" is distinguishable from "set to the default" — CLI
 // flags always win over the file. Relative paths resolve against the
 // config file's directory, EXCEPT from inside `.mutato/`, where the parent (the repo
@@ -30,16 +31,17 @@ public sealed class MutationConfig
         get; set;
     }
     /// <summary>The targets (ADR 0002): an array, even of one.</summary>
-    public string[]? Project
+    public string[]? Projects
     {
         get; set;
     }
     /// <summary>The suites, scored one after another in this order (ADR 0002): an array, even of one.</summary>
-    public string[]? TestProject
+    public string[]? TestProjects
     {
         get; set;
     }
-    public string? Tests
+    /// <summary>A prebuilt test assembly (.dll) to run instead of building a test project.</summary>
+    public string? TestAssembly
     {
         get; set;
     }
@@ -59,13 +61,13 @@ public sealed class MutationConfig
         get; set;
     }
     /// <summary>Test classes to run (patterns, see <see cref="TestSelection"/>).</summary>
-    public string[]? TestClass
+    public string[]? TestClasses
     {
         get; set;
     }
     /// <summary>Test classes never to run (patterns, see <see cref="TestSelection"/>) — the place
     /// for a repo to say once that its slow end-to-end tests don't decide verdicts.</summary>
-    public string[]? ExcludeTestClass
+    public string[]? ExcludeTestClasses
     {
         get; set;
     }
@@ -73,7 +75,8 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    public string? Tf
+    /// <summary>The target framework to build (<c>--target-framework</c>, alias <c>--tf</c>).</summary>
+    public string? TargetFramework
     {
         get; set;
     }
@@ -91,7 +94,7 @@ public sealed class MutationConfig
         get; set;
     }
     /// <summary>Isolation audit sample, in percent of the warm mutants (0 = off). See #170.</summary>
-    public int? Audit
+    public int? AuditPercent
     {
         get; set;
     }
@@ -122,11 +125,13 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    public string? Json
+    /// <summary>Where to write the Stryker-schema JSON report (<c>--json</c>).</summary>
+    public string? JsonReport
     {
         get; set;
     }
-    public string? Html
+    /// <summary>Where to write the HTML report (<c>--html</c>).</summary>
+    public string? HtmlReport
     {
         get; set;
     }
@@ -247,6 +252,17 @@ public sealed class MutationConfig
             throw; // unreachable
         }
 
+        // A key renamed before the first release fails rather than warning: ignoring `project` would let the
+        // run auto-discover a different target than the config names.
+        if (cfg.RenamedKeyErrors() is { Count: > 0 } renamed)
+        {
+            foreach (var error in renamed)
+            {
+                Console.Error.WriteLine($"invalid config {path}: {error}");
+            }
+            Environment.Exit(1);
+        }
+
         // Unknown keys and operator names warn instead of silently doing nothing (or failing on a config
         // written for a newer mutato).
         foreach (var (key, _) in cfg.UnknownKeys ?? [])
@@ -268,18 +284,18 @@ public sealed class MutationConfig
         {
             dir = Path.GetDirectoryName(dir) is { Length: > 0 } parent ? parent : dir;
         }
-        cfg.Project = cfg.Project?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is { Length: > 0 } projects
+        cfg.Projects = cfg.Projects?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is { Length: > 0 } projects
             ? projects
             : null;
-        cfg.TestProject = cfg.TestProject?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is
+        cfg.TestProjects = cfg.TestProjects?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is
         {
             Length: > 0
         } suites
             ? suites
             : null;
-        cfg.Tests = Abs(cfg.Tests, dir);
-        cfg.Json = Abs(cfg.Json, dir);
-        cfg.Html = Abs(cfg.Html, dir);
+        cfg.TestAssembly = Abs(cfg.TestAssembly, dir);
+        cfg.JsonReport = Abs(cfg.JsonReport, dir);
+        cfg.HtmlReport = Abs(cfg.HtmlReport, dir);
         cfg.History = Abs(cfg.History, dir);
         loadedFrom = path;
         return cfg;
@@ -311,9 +327,32 @@ public sealed class MutationConfig
             this,
             ConfigJsonContext.Default.MutationConfig) + Environment.NewLine;
 
+    /// <summary>Keys renamed before the first release, old → new: a config still using one is refused with the new
+    /// name rather than having the key ignored.</summary>
+    internal static readonly IReadOnlyDictionary<string, string> RenamedKeys = new Dictionary<string, string>
+    {
+        ["project"] = "projects",
+        ["test-project"] = "test-projects",
+        ["tests"] = "test-assembly",
+        ["test-class"] = "test-classes",
+        ["exclude-test-class"] = "exclude-test-classes",
+        ["tf"] = "target-framework",
+        ["audit"] = "audit-percent",
+        ["json"] = "json-report",
+        ["html"] = "html-report",
+    };
+
+    /// <summary>One message per renamed key the file still uses (<see cref="RenamedKeys"/>); empty when none.</summary>
+    internal List<string> RenamedKeyErrors() =>
+    [
+        .. (UnknownKeys ?? []).Keys
+            .Where(RenamedKeys.ContainsKey)
+            .Select(key => $"'{key}' was renamed to '{RenamedKeys[key]}'")
+    ];
+
     static void WarnUnknown(TextWriter diag, string path, string key) =>
         diag.WriteLine(
-            $"warning: {path}: unknown key '{key}' ignored (keys mirror the CLI flag names — see `mutato --help`)");
+            $"warning: {path}: unknown key '{key}' ignored (see https://mutato.dev/docs/configuration for the keys)");
 
     static string? Abs(string? p, string dir) => string.IsNullOrEmpty(p)
         ? null

@@ -201,7 +201,7 @@ public class SelectionSentinelTests
         void Config(string body) => File.WriteAllText(
             Path.Combine(dir, ".mutato", "config.json"),
             $$"""
-             { "project": ["{{Target}}"], "test-project": ["{{Tests}}"], {{body}} }
+             { "projects": ["{{Target}}"], "test-projects": ["{{Tests}}"], {{body}} }
              """);
 
         // Project/tests come from the config too, so these runs pass no selection ARGS at

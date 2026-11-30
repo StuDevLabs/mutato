@@ -64,6 +64,11 @@ internal static class RunCommands
         ScopeFlags flags)
     {
         var config = MutationConfig.TryPeek(flags.Config, repoDir);
+        if (config?.RenamedKeyErrors() is { Count: > 0 } renamed)
+        {
+            // The run would refuse it on load; say so now rather than hand back the id of a run that fails at once.
+            return ([], "", $"the config uses renamed keys ({string.Join("; ", renamed)})");
+        }
         var since = flags.Since ?? config?.Since;
         var files = flags.Files ?? (config?.Files is { Length: > 0 } globs ? string.Join(',', globs) : null);
         var filter = flags.Filter ?? config?.Filter;
