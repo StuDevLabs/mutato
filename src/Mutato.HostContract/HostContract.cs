@@ -38,19 +38,9 @@ public interface IMutatoRunSink
 /// <summary>The test-side half of the MTP warm host: detects and drives the framework
 /// adapter (xunit.v3.mtp-v*, TUnit) through Microsoft.Testing.Platform, reporting
 /// results to the host's <see cref="IMutatoRunSink"/>. Implemented by
-/// Mutato.MtpDriver; constructed either in the default context (--host mtp-inproc) or in an
-/// isolated test-rooted AssemblyLoadContext (--host mtp).</summary>
+/// Mutato.MtpDriver; constructed in an isolated test-rooted AssemblyLoadContext (--host mtp).</summary>
 public interface IMutatoDriver
 {
-    /// <summary>The loaded test assembly (Assembly is corlib, so this is
-    /// boundary-safe even when the driver lives in the isolated context). Used by
-    /// the host's tunit-direct eligibility probe, whose discovery is pure
-    /// reflection and therefore works on a child-context assembly too.</summary>
-    System.Reflection.Assembly TestAssembly
-    {
-        get;
-    }
-
     /// <summary>Bring the framework's static registration into a known-good state
     /// before the first run (TUnit module-ctor priming; no-op for xunit).</summary>
     void Prime();

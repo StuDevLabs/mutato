@@ -1,6 +1,6 @@
 ---
 title: Configuration
-description: The .mutato/config.json file, CLI flags, and the fast TUnit host.
+description: The .mutato/config.json file, CLI flags, and the test hosts.
 ---
 
 ## `.mutato/config.json`
@@ -515,7 +515,7 @@ keeps NUnit-host verdicts apart from VSTest-host ones, so the first run after th
 Older NUnit, and a test project that also carries another framework's VSTest adapter, run on the VSTest host.
 `--host vstest` asks for the adapter on any NUnit suite that deploys `NUnit3TestAdapter`.
 
-## TUnit hosts
+## TUnit host
 
 For **TUnit** suites mutato runs TUnit's own engine in-process (`--host tunit-runner`, the default).
 It discovers once per worker and runs each mutant's covering tests as one TUnit session, without the
@@ -523,8 +523,3 @@ per-run Microsoft Testing Platform pipeline (~85 ms/run), behind the same warm-p
 timeout machinery. Hooks, constructor and property injection, data sources, conditional skips and
 parallel constraints all run as TUnit runs them, so verdicts are TUnit's. If it can't bind the
 suite's TUnit, the run uses the MTP host.
-
-`--host tunit-direct` drives the source-generated test delegates itself instead of running the
-engine. On a fast unit suite it can run, it is a few percent faster; for anything it can't host
-faithfully (constructor/property injection, lifecycle hooks) it **falls back to the MTP host** for
-that run.

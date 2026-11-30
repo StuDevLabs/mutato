@@ -7,7 +7,7 @@ namespace Mutato.Cli;
 /// protocol, coverage/sidecar writes, budget arming, the overstay watchdog, heartbeats,
 /// first-failure bail and the RES verdict — lives once in <see cref="WarmHostLoop"/>.
 /// Implementations: <see cref="XunitV3Host"/>, <see cref="MtpHost"/>,
-/// <see cref="TUnitDirectHost"/>, <see cref="VsTestHost"/>.
+/// <see cref="TUnitRunnerHost"/>, <see cref="VsTestHost"/>.
 /// </summary>
 internal interface ITestHost
 {

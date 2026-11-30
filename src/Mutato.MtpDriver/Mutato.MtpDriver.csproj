@@ -21,8 +21,7 @@
        (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md). Do NOT bump these (renovate.json
        excludes them): the pin must stay BEHIND the newest ecosystem MTP so the
        MtpRollForward fixture keeps exercising a real roll-forward — its guard in
-       IsolatedMtpHostTests fails when the floor catches up. Only the legacy
-       "host mtp-inproc" escape hatch still binds these in the default context. -->
+       IsolatedMtpHostTests fails when the floor catches up. -->
   <ItemGroup>
     <PackageReference Include="Microsoft.Testing.Platform" Version="2.3.1" />
     <PackageReference Include="Microsoft.Testing.Extensions.TrxReport.Abstractions" Version="2.3.1" />

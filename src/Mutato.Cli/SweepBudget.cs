@@ -84,8 +84,7 @@ internal sealed class SweepBudget
     /// <summary>What one test costs to DISPATCH, over and above the time it reports as its own
     /// duration: the coverage pass's whole-suite wall, less the sum of every case it measured,
     /// spread over the cases. MEASURED rather than hardcoded because dispatch cost is a property
-    /// of the HOST, not of the target — the spread is the entire reason <c>tunit-direct</c>
-    /// exists (81 → 7ms per mutant), so a single constant would be several-fold wrong on at
+    /// of the HOST, not of the target, so a single constant would be several-fold wrong on at
     /// least one host.
     /// <para>
     /// Deliberately UNCAPPED, with a known cost accepted: the suite wall also contains one-time

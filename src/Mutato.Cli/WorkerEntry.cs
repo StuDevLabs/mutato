@@ -76,7 +76,7 @@ public static class WorkerEntry
         SuiteQuirks.Install();
 
         // The warm loop: preamble first (stdout claimed for IPC before any host code runs),
-        // then the host adapter (discovery, and for tunit-direct the fallback decision),
+        // then the host adapter (discovery, and for tunit-runner the fallback decision),
         // then the one protocol loop.
         var ipc = WarmHostLoop.Preamble();
         var (testHost, hostName, fallbackReason) = await TestHostRegistry.CreateWarmHostAsync(

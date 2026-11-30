@@ -4,8 +4,8 @@ namespace Engine.Tests;
 
 /// <summary>
 /// The ALC-isolated MTP warm host (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md) — since
-/// the 2026-07-21 promotion this IS --host mtp (mtp-isolated was its spike name;
-/// mtp-inproc is the legacy default-context variant). The driver loads in a
+/// the 2026-07-21 promotion this IS --host mtp (mtp-isolated was its spike name).
+/// The driver loads in a
 /// test-rooted AssemblyLoadContext where the suite's OWN Microsoft.Testing.Platform
 /// wins the bind, retiring the "mutato's baked MTP must be newest, forever"
 /// treadmill (renovate #64). Pinned here: verdict parity on both shims (TUnit +
@@ -71,10 +71,7 @@ public class IsolatedMtpHostTests
     /// <summary>Acceptance (b) — the whole point: a suite whose adapter needs an MTP
     /// NEWER than the driver's compiled floor (TUnit 1.61 → MTP 2.3.2 vs the 2.3.1
     /// pin) must run green under the AUTO-SELECTED host (mtp = isolated since the
-    /// 2026-07-21 promotion). The legacy default-context variant (mtp-inproc)
-    /// hard-fails this exact fixture with the renovate-#64 FileLoadException —
-    /// asserted below, which both proves the isolation is what does the work and
-    /// keeps the legacy path exercised until it is removed.</summary>
+    /// 2026-07-21 promotion).</summary>
     [Test, NotInParallel("fixture:MtpRollForward")]
     public async Task Newer_suite_MTP_rolls_forward_over_the_driver_floor()
     {
@@ -109,19 +106,6 @@ public class IsolatedMtpHostTests
         await Assert.That(fixtureMtp > driverFloor).IsTrue().Because(
             $"MtpRollForward's MTP ({fixtureMtp}) no longer exceeds the driver floor ({driverFloor}) — "
             + "the fixture has stopped testing roll-forward; bump its TUnit version");
-
-        // The other direction: the legacy default-context host must still trip the
-        // treadmill on this fixture (mutato's older MTP wins the bind). If this ever
-        // PASSES, the fixture no longer reproduces the scenario the isolation exists
-        // for — same maintenance signal as the version guard above.
-        var legacy = Harness.Mutate("MtpRollForward",
-            "--project", Path.Combine(fx, "MtpRollForward", "MtpRollForward.csproj"),
-            "--test-project", Path.Combine(fx, "MtpRollForward.Tests", "MtpRollForward.Tests.csproj"),
-            "--host", "mtp-inproc",
-            "--baseline-only");
-        await Assert.That(legacy.ExitCode).IsNotEqualTo(0).Because(
-            "the legacy mtp-inproc host unexpectedly survived the newer-suite-MTP fixture:\n" + legacy.Merged);
-        await Assert.That(legacy.Merged).Contains("Microsoft.Testing.Platform");
     }
 
     /// <summary>The mirror of the roll-forward test, and the other half of "mutato supports
