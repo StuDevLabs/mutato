@@ -462,6 +462,11 @@ public class SurvivorsQueryTests
 
         File.WriteAllText(MutatoDir.ConfigPath(dir), "{ not json");
         await Assert.That(RunQueries.DescribeSetup(dir).ConfigProblem).IsNotNull();
+
+        // A pre-release key name: Load refuses the run, so the setup says so rather than describing discovery's pick.
+        File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "project": ["src/A/A.csproj"], "tf": "net8.0" }""");
+        await Assert.That(RunQueries.DescribeSetup(dir).ConfigProblem!)
+            .Contains("'project' was renamed to 'projects'; 'tf' was renamed to 'target-framework'");
     }
 
     [Test]

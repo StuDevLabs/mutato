@@ -112,7 +112,7 @@ public static class StrykerImport
         ["mutation-level"] = "mutato has one operator set (plus opt-in flags such as --numeric-literals)",
         ["ignore-mutations"] = "no mutato equivalent",
         ["reporters"] = "mutato always writes its HTML report (and --json for the Stryker-schema JSON)",
-        ["report-file-name"] = "set html / json to the report paths instead",
+        ["report-file-name"] = "set html-report / json-report to the report paths instead",
         ["project-info"] = "dashboard identifiers — mutato has no dashboard upload",
         ["dashboard-url"] = "mutato has no dashboard upload",
         ["baseline"] = "no mutato equivalent (Stryker's baseline also implies since — set since by hand for incremental runs)",

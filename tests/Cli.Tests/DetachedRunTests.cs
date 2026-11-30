@@ -183,6 +183,10 @@ public class DetachedRunTests
         Directory.CreateDirectory(Path.Combine(dir, MutatoDir.Name));
         File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "since": "release" }""");
         await Assert.That(RunCommands.DefaultScope(dir, none).Label).IsEqualTo("changed since release");
+
+        // A config the run would refuse on load is refused at the start, before a run id is handed out.
+        File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "since": "release", "project": ["src/A.csproj"] }""");
+        await Assert.That(RunCommands.DefaultScope(dir, none).Refusal!).Contains("'project' was renamed to 'projects'");
     }
 
     [Test]
