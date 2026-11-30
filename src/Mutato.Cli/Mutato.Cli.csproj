@@ -88,10 +88,9 @@
          so it doesn't matter which copy anyone binds to. -->
     <ProjectReference Include="..\Mutato.Runtime\Mutato.Runtime.csproj" />
     <!-- The MTP warm host's two halves (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md): the
-         corlib-only host/driver contract, and the MTP-typed driver. The driver is
-         referenced for the default-context "host mtp-inproc" path; "host mtp" loads
-         the same Mutato.MtpDriver.dll into a test-rooted ALC instead (IsolatedMtpHost),
-         where the SUITE's own MTP wins the bind. The MTP package pin lives in the
+         corlib-only host/driver contract, and the MTP-typed driver. The driver ships
+         beside mutato with its MTP floor; "host mtp" loads Mutato.MtpDriver.dll into a
+         test-rooted ALC (IsolatedMtpHost), where the SUITE's own MTP wins the bind. The MTP package pin lives in the
          driver project now; this project has no direct MTP reference. -->
     <ProjectReference Include="..\Mutato.HostContract\Mutato.HostContract.csproj" />
     <ProjectReference Include="..\Mutato.MtpDriver\Mutato.MtpDriver.csproj" />

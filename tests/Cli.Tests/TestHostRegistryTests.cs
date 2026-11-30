@@ -130,8 +130,6 @@ public class TestHostRegistryTests
         {
             "xunit",
             "mtp",
-            "mtp-inproc",
-            "tunit-direct",
             "tunit-runner",
             "nunit",
             "vstest"
@@ -165,8 +163,8 @@ public class TestHostRegistryTests
         await Assert.That(nunit.RequiresVsTestAdapters).IsFalse();
         await Assert.That(nunit.UsesMtpPlatform).IsFalse();
 
-        // The MTP family (including the tunit-direct fallback) is gated on the MTP 2.x floor.
-        foreach (var h in new[] { "mtp", "mtp-inproc", "tunit-direct", "tunit-runner" })
+        // The MTP family (including the tunit-runner fallback) is gated on the MTP 2.x floor.
+        foreach (var h in new[] { "mtp", "tunit-runner" })
         {
             var info = TestHostRegistry.Info(h);
             await Assert.That(info.UsesMtpPlatform).IsTrue();

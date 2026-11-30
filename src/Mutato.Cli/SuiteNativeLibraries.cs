@@ -14,7 +14,7 @@ namespace Mutato.Cli;
 /// nothing resolved its native assets, so such a DllImport failed in every in-process host
 /// (thomhurst/Kevlar's EF Core tests: "The type initializer for 'SqliteConnection' threw").
 ///
-/// <see cref="Install"/> hooks the Default context, where tunit-direct, mtp-inproc and the shared
+/// <see cref="Install"/> hooks the Default context, where the 3.x xunit host and the shared
 /// vstest tier load the suite; the test-rooted contexts call <see cref="Resolve"/> from their own
 /// <c>LoadUnmanagedDll</c>. Either way the suite's answer is asked for only after the runtime's own
 /// probing has run (Default) or for a library the suite's graph names (test-rooted contexts), as a

@@ -14,10 +14,8 @@ namespace Mutato.Cli;
 /// filter naming the exact classes it resolved to (see <see cref="TestSelection"/>); the covering
 /// tests a RUN names come from those passes, so they are already inside it. Everything MTP-typed lives in Mutato.MtpDriver behind the
 /// corlib-only Mutato.HostContract boundary; this adapter is corlib + MutantContext.
-/// With isolated=true (the promoted default for --host mtp) the driver is
-/// constructed in a test-rooted AssemblyLoadContext where the SUITE's MTP wins the
-/// bind — see <see cref="IsolatedMtpHost"/>; isolated=false is the legacy
-/// default-context variant (--host mtp-inproc: mutato's MTP wins).
+/// The driver is constructed in a test-rooted AssemblyLoadContext where the SUITE's MTP
+/// wins the bind — see <see cref="IsolatedMtpHost"/>.
 /// </summary>
 internal sealed class MtpHost : ITestHost
 {
@@ -31,16 +29,14 @@ internal sealed class MtpHost : ITestHost
         this.filterArgs = filterArgs;
     }
 
-    public static MtpHost Create(string testDll, TestSelection? selection, bool isolated)
+    public static MtpHost Create(string testDll, TestSelection? selection)
     {
         // Spelled before the driver loads anything, so a selection MTP can't be told about fails without a run.
         var filterArgs = selection is null
             ? []
             : TestHostRegistry.MtpFilterArgs(Path.GetDirectoryName(Path.GetFullPath(testDll))!, selection,
                 TestSelection.CandidateClasses(testDll));
-        var driver = isolated
-            ? IsolatedMtpHost.CreateDriver(testDll)
-            : new global::Mutato.MtpDriver.MtpTestDriver(testDll);
+        var driver = IsolatedMtpHost.CreateDriver(testDll);
         driver.Prime();
         MutantContext.CurrentTestResolver = driver.BuildCurrentTestResolver();
         return new MtpHost(driver, filterArgs);

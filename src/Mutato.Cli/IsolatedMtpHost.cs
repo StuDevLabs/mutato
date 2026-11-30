@@ -5,13 +5,11 @@ using Mutato.HostContract;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The MTP host's default loading mode (--host mtp; promoted from the isolated-ALC
-/// spike 2026-07-21): constructs the MTP driver inside a test-rooted
+/// How the MTP host loads its driver (--host mtp): inside a test-rooted
 /// AssemblyLoadContext instead of the default context. Inside that child context the
 /// suite's OWN Microsoft.Testing.Platform is the only MTP — the driver's compiled MTP
-/// version is an API floor that rolls forward onto it, never a runtime ceiling. This
-/// retires the "mutato's baked MTP must be >= every adapter's, forever" treadmill the
-/// legacy default-context variant (--host mtp-inproc) lives on
+/// version is an API floor that rolls forward onto it, never a runtime ceiling, so
+/// mutato's baked MTP need not be >= every adapter's
 /// (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md; renovate #64 is the canonical symptom).
 /// The host talks to the driver purely through the corlib-only Mutato.HostContract
 /// interfaces, which resolve to the same shared assembly in both contexts — plain

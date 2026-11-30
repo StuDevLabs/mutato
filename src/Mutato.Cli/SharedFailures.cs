@@ -169,7 +169,7 @@ internal sealed class SharedFailures<T>
 internal static class SharedFailureRecheck
 {
     /// <summary>Whether a sweep on <paramref name="host"/> checks repeated failures. On by default only for the MTP host
-    /// family (<c>mtp</c>, <c>mtp-inproc</c>): the one host that runs a whole MTP test application
+    /// (<c>mtp</c>): the one host that runs a whole MTP test application
     /// per mutant, through the suite's own adapter, and xUnit's MTP adapter is what writes "Waiting 10 seconds for
     /// foreground threads to exit." at a session's teardown (#598). The <c>xunit</c> host drives xUnit's in-process
     /// front controller, which writes no such line; VSTest and the TUnit hosts run no MTP session per mutant. On
@@ -179,7 +179,7 @@ internal static class SharedFailureRecheck
     {
         "0" => false,
         "1" => true,
-        _ => host is "mtp" or "mtp-inproc",
+        _ => host is "mtp",
     };
 
     /// <summary>Withdraws each of <paramref name="suspects"/>' verdicts, even on an abort, so one the recheck never

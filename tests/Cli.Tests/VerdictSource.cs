@@ -41,7 +41,6 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/XunitDriverHost.cs",
         "src/Mutato.Cli/MtpHost.cs",
         "src/Mutato.Cli/IsolatedMtpHost.cs",
-        "src/Mutato.Cli/TUnitDirectHost.cs",
         "src/Mutato.Cli/TUnitRunnerHost.cs",
         "src/Mutato.Cli/TestHosts.cs",
         "src/Mutato.Cli/WarmHostLoop.cs",

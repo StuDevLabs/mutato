@@ -6,7 +6,7 @@ namespace Mutato.Cli;
 /// The up-front host gate. mutato drives a suite exactly three ways, in strict preference
 /// order (<see cref="TestHostRegistry.Resolve"/>): xUnit v3's native console runner (marker:
 /// xunit.v3.core.dll, on a major mutato has a host for — #363), an in-process Microsoft.Testing.Platform host (markers:
-/// xunit.v3.mtp-v*.dll / TUnit.Engine.dll — TUnit via its direct host, falling back to MTP — or a bare
+/// xunit.v3.mtp-v*.dll / TUnit.Engine.dll — TUnit via its in-process runner, falling back to MTP — or a bare
 /// Microsoft.Testing.Platform.dll), the in-process NUnit host (marker: nunit.framework.dll 3.14+, #663), and
 /// — LAST — the in-process VSTest adapter host (marker: *testadapter*.dll) for VSTest-only suites (xUnit v2,
 /// older NUnit, classic MSTest).
@@ -29,6 +29,14 @@ internal static class HostGate
     /// below fails).</summary>
     public static string? Evaluate(string testDir, string? host) => EvaluateDetailed(testDir, host).Host;
 
+    /// <summary>The refusal for a --host the registry does not know, naming the replacement of a removed one.</summary>
+    internal static string UnknownHostMessage(string host) => host switch
+    {
+        "tunit-direct" => "--host tunit-direct: removed; use --host tunit-runner (the TUnit default)",
+        "mtp-inproc" => "--host mtp-inproc: removed; use --host mtp",
+        _ => $"--host {host}: unknown host (expected one of: {string.Join(", ", TestHostRegistry.KnownHosts)})",
+    };
+
     /// <inheritdoc cref="Evaluate"/>
     internal static HostDecision EvaluateDetailed(string testDir, string? host)
     {
@@ -37,8 +45,7 @@ internal static class HostGate
         // is readable, before anything is built or spawned.
         if (host is not null && !TestHostRegistry.IsKnown(host))
         {
-            Console.Error.WriteLine(
-                $"--host {host}: unknown host (expected one of: {string.Join(", ", TestHostRegistry.KnownHosts)})");
+            Console.Error.WriteLine(UnknownHostMessage(host));
             return default;
         }
 
@@ -171,8 +178,8 @@ internal static class HostGate
         // isolated driver binds the SUITE's own MTP (its compiled version is only a floor
         // that rolls forward), but that floor is 2.x — and MTP 1.x→2.x was a breaking ABI
         // change (e.g. IDataConsumer moved out of Extensions.TestHost), so a suite on MTP
-        // 1.x can satisfy neither the driver's floor nor (legacy mtp-inproc) mutato's own
-        // 2.x copy. Catch it here with a clear message instead of a mid-run crash.
+        // 1.x cannot satisfy the driver's floor. Catch it here with a clear message instead
+        // of a mid-run crash.
         var mtpDll = Path.Combine(testDir, "Microsoft.Testing.Platform.dll");
         if (info.UsesMtpPlatform && File.Exists(mtpDll))
         {

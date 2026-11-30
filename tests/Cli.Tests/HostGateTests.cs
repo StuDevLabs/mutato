@@ -55,6 +55,16 @@ public class HostGateTests : IDisposable
     }
 
     [Test]
+    [Arguments("tunit-direct", "--host tunit-runner")]
+    [Arguments("mtp-inproc", "--host mtp")]
+    public async Task A_removed_host_is_refused_naming_its_replacement(string removed, string replacement)
+    {
+        var dir = TempDirWith("TUnit.Engine.dll");
+        await Assert.That(HostGate.Evaluate(dir, removed)).IsNull();
+        await Assert.That(HostGate.UnknownHostMessage(removed)).Contains("removed; use " + replacement);
+    }
+
+    [Test]
     public async Task Runnerless_suite_is_refused_not_crashed_midflight()
     {
         await Assert.That(HostGate.Evaluate(TempDirWith(), null)).IsNull();
@@ -82,8 +92,7 @@ public class HostGateTests : IDisposable
     public async Task Mtp_1x_suite_is_gated_with_a_message_not_a_midrun_crash()
     {
         // The 1.x→2.x ABI break (IDataConsumer relocation) — boundary pinned by the
-        // EnumerableAsyncProcessor run. 1.x satisfies neither the isolated driver's
-        // floor nor legacy mtp-inproc's own copy.
+        // EnumerableAsyncProcessor run. 1.x does not satisfy the isolated driver's floor.
         var dir = TempDirWith("TUnit.Engine.dll");
         WriteAssembly(dir, "Microsoft.Testing.Platform", new Version(1, 4, 0, 0));
         await Assert.That(HostGate.Evaluate(dir, null)).IsNull();
