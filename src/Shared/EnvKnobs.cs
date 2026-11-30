@@ -9,7 +9,7 @@ internal enum KnobKind
     /// <summary>Set only by tests: fault injection, or a threshold sized for a fixture.</summary>
     TestSeam,
 
-    /// <summary>Turns a default behaviour off, or an old one back on: an A/B or an escape hatch.</summary>
+    /// <summary>Switches a behaviour away from its default: an A/B, an escape hatch, or an opt-in not yet decided.</summary>
     KillSwitch,
 
     /// <summary>Logging, tracing, or a measurement override.</summary>
@@ -149,10 +149,6 @@ internal static class EnvKnobs
         "MUTATO_FSHARP_CHECK_BOUND_MS",
         KnobKind.TestSeam,
         "The F# front-run check's bound (#285); 0 unbounded");
-    public static readonly Knob FSharpTypes = new(
-        "MUTATO_FSHARP_TYPES",
-        KnobKind.TestSeam,
-        "=1 turns on the F# typed-AST tier (M6), off by default");
 
     // Kill switches.
     public static readonly Knob CleanReplay = new(
@@ -224,6 +220,11 @@ internal static class EnvKnobs
         "MUTATO_FSHARP_MUTATE_GENERATED",
         KnobKind.KillSwitch,
         "=1 turns off the F# line-directive screen (#244)",
+        new(2027, 3, 31));
+    public static readonly Knob FSharpTypes = new(
+        "MUTATO_FSHARP_TYPES",
+        KnobKind.KillSwitch,
+        "=1 turns on the F# typed-AST tier (M6), off by default since Aug",
         new(2027, 3, 31));
 
     // Diagnostics.

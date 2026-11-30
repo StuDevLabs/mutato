@@ -133,7 +133,7 @@ public class EnvKnobsTests
             .Select(File.ReadAllText));
         var unused = Knobs
             .Where(k => k.Knob.Kind == KnobKind.TestSeam
-                && !Mentions(tests, k.Knob.Name)
+                && !tests.Contains($"\"{k.Knob.Name}\"", StringComparison.Ordinal)
                 && !Mentions(tests, $"EnvKnobs.{k.Field}"))
             .Select(k => k.Knob.Name);
         await Assert.That(unused).IsEmpty().Because("a test seam no test sets is dead code");
