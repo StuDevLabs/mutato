@@ -44,6 +44,9 @@ public class EnvKnobsTests
             .Where(f => f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".fs", StringComparison.Ordinal))
             .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"));
 
+    /// <summary>Whole names only: <c>MUTATO_COLD_PROBE_PAYOFF</c> is not a mention of <c>MUTATO_COLD_PROBE</c>.</summary>
+    private static bool Mentions(string text, string name) => Regex.IsMatch(text, $@"\b{Regex.Escape(name)}\b");
+
     private static string Relative(string path) =>
         Path.GetRelativePath(VerdictSource.RepoRoot, path).Replace(Path.DirectorySeparatorChar, '/');
 
@@ -116,7 +119,7 @@ public class EnvKnobsTests
                 SearchOption.AllDirectories)
             .Select(File.ReadAllText));
         var undocumented = Knobs
-            .Where(k => k.Knob.Kind == KnobKind.UserOption && !docs.Contains(k.Knob.Name, StringComparison.Ordinal))
+            .Where(k => k.Knob.Kind == KnobKind.UserOption && !Mentions(docs, k.Knob.Name))
             .Select(k => k.Knob.Name);
         await Assert.That(undocumented).IsEmpty();
     }
@@ -127,8 +130,8 @@ public class EnvKnobsTests
         var tests = string.Join('\n', SourceFiles("tests").Select(File.ReadAllText));
         var unused = Knobs
             .Where(k => k.Knob.Kind == KnobKind.TestSeam
-                && !tests.Contains(k.Knob.Name, StringComparison.Ordinal)
-                && !tests.Contains($"EnvKnobs.{k.Field}", StringComparison.Ordinal))
+                && !Mentions(tests, k.Knob.Name)
+                && !Mentions(tests, $"EnvKnobs.{k.Field}"))
             .Select(k => k.Knob.Name);
         await Assert.That(unused).IsEmpty().Because("a test seam no test sets is dead code");
     }
