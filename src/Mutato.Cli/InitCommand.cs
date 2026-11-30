@@ -391,13 +391,13 @@ public static class InitCommand
             options,
             projectDir == "." ? "" : projectDir,
             configDir == "." ? "" : configDir);
-        if (mapping.Config.TestProject is { } strykerSuites)
+        if (mapping.Config.TestProjects is { } strykerSuites)
         {
             // The test projects are init's choice above; the Stryker list was only its default, or lost to a flag.
-            mapping.Config.TestProject = null;
+            mapping.Config.TestProjects = null;
             mapping = mapping with
             {
-                Imported = [.. mapping.Imported.Where(i => !i.StartsWith("test-project ", StringComparison.Ordinal))],
+                Imported = [.. mapping.Imported.Where(i => !i.StartsWith("test-projects ", StringComparison.Ordinal))],
                 NotImported = [.. mapping.NotImported, .. SuitesNotImported(strykerSuites, suites, cwd, testsGiven,
                     shapedDefaults)],
             };
@@ -516,20 +516,20 @@ public static class InitCommand
             Files = stryker?.Files,
             Workers = stryker?.Workers,
             Configuration = stryker?.Configuration,
-            Tf = stryker?.Tf,
+            TargetFramework = stryker?.TargetFramework,
             IgnoreMethods = stryker?.IgnoreMethods,
             Thresholds = stryker?.Thresholds,
         };
         cfg.Schema = MutationConfig.SchemaUrl;
-        cfg.Project = [.. projects.Select(p => Portable(p))];
-        cfg.TestProject = [.. testsProjects.Select(p => Portable(p))];
+        cfg.Projects = [.. projects.Select(p => Portable(p))];
+        cfg.TestProjects = [.. testsProjects.Select(p => Portable(p))];
 
         var json = cfg.ToJson().TrimEnd();
         var w = new StringWriter();
         w.Write(json[..^1].TrimEnd()); // drop the closing brace, re-added below
         w.WriteLine(",");
         w.WriteLine();
-        w.WriteLine("  // Common settings (uncomment to use). Keys mirror the CLI flag names; any flag");
+        w.WriteLine("  // Common settings (uncomment to use). Keys share the CLI flag names; any flag");
         w.WriteLine("  // overrides its key. Relative paths resolve against the folder holding .mutato/.");
         (string Setting, string? Note)[] knobs =
         [
@@ -538,10 +538,10 @@ public static class InitCommand
             ("\"workers\": 4,", "parallel warm hosts (default: physical cores, at most CPUs-1)"),
             ("\"timeout\": 10,", "per-mutant budget ceiling, seconds"),
             ("\"configuration\": \"Release\",", "build configuration (default Debug): match what your CI tests"),
-            ("\"audit\": 25,", "re-decide 25% of mutants in a 2nd pass to detect leaked static state"),
+            ("\"audit-percent\": 25,", "re-decide 25% of mutants in a 2nd pass to detect leaked static state"),
             ("\"recheck\": false,", "skip the 2nd baseline pass (on by default: idempotence check + cold-route first-touch mutants)"),
-            ("\"json\": \".mutato/reports/mutation-report.json\",", "Stryker-schema report"),
-            ("\"html\": \".mutato/reports/my-report.html\",", $"HTML report (default: {MutatoDir.DefaultHtmlReportRelative})"),
+            ("\"json-report\": \".mutato/reports/mutation-report.json\",", "Stryker-schema report"),
+            ("\"html-report\": \".mutato/reports/my-report.html\",", $"HTML report (default: {MutatoDir.DefaultHtmlReportRelative})"),
             .. cfg.Thresholds is null
                 ? [("\"thresholds\": { \"high\": 80, \"break\": 60 },", "score colours; below break exits 2 (CI gate)")]
                 : Array.Empty<(string, string?)>(),

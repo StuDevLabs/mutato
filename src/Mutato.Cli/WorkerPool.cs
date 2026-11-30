@@ -289,7 +289,7 @@ public sealed class WorkerPool : IDisposable
         }
         psi.ArgumentList.Add(self);
         psi.ArgumentList.Add("--worker");
-        psi.ArgumentList.Add("--tests");
+        psi.ArgumentList.Add("--test-assembly");
         psi.ArgumentList.Add(tests);
         if (spawnHost is not null)
         {
