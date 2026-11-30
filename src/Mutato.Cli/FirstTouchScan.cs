@@ -291,7 +291,7 @@ internal sealed class FirstTouchScan
         else if (Found == 0)
         {
             ui.Note(
-                "  --recheck: unmutated suite ran twice clean, no first-touch-only mutants. State a mutant leaves behind isn't covered; --audit N samples that");
+                "  --recheck: unmutated suite ran twice clean, no first-touch-only mutants. State a mutant leaves behind isn't covered; --audit-percent N samples that");
             return;
         }
 

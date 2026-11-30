@@ -168,7 +168,7 @@ public class SinceScopeTests
         Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
         File.WriteAllText(Path.Combine(dir, ".mutato", "config.json"),
             $$"""
-             { "project": ["{{Target}}"], "test-project": ["{{Tests}}"], "since": "HEAD" }
+             { "projects": ["{{Target}}"], "test-projects": ["{{Tests}}"], "since": "HEAD" }
              """);
         var json = Path.Combine(dir, "report.json");
 

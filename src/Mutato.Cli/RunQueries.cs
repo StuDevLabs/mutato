@@ -263,12 +263,12 @@ internal static class RunQueries
 
         string Full(string p) => PathCanon.Full(Path.GetFullPath(p, repoDir));
 
-        var targets = config?.Project?.Select(Full).ToList() ?? [];
-        var suites = config?.TestProject?.Select(Full).ToList() ?? [];
+        var targets = config?.Projects?.Select(Full).ToList() ?? [];
+        var suites = config?.TestProjects?.Select(Full).ToList() ?? [];
         var source = targets.Count > 0 || suites.Count > 0 ? "config" : "discovered";
         string? problem = configProblem;
         IReadOnlyList<string>? candidates = null;
-        if (targets.Count == 0 && suites.Count == 0 && config?.Tests is null)
+        if (targets.Count == 0 && suites.Count == 0 && config?.TestAssembly is null)
         {
             // As a run picks (#647): the pair discovery settles on its own, else what `mutato init --yes` would set up.
             var why = new StringWriter();
@@ -296,20 +296,22 @@ internal static class RunQueries
             targets = derived.Select(d => d.Target).OfType<string>().Select(PathCanon.Full).Distinct(PathCanon.Comparer)
                 .ToList();
             problem ??= derived.FirstOrDefault(d => d.Target is null) is { Tests: { } underived }
-                ? $"no single target can be derived from {RunResults.Relative(repoDir, underived)}: set project in the config"
+                ? $"no single target can be derived from {RunResults.Relative(repoDir, underived)}: set projects in the config"
                 : null;
         }
-        else if (targets.Count > 0 && suites.Count == 0 && config?.Tests is null)
+        else if (targets.Count > 0 && suites.Count == 0 && config?.TestAssembly is null)
         {
             var root = HistoryStore.CheckoutRoot(Path.GetDirectoryName(targets[0])!) ?? repoDir;
             suites = [.. ProjectDiscovery.SuitesFor(targets, root)];
-            problem ??= suites.Count == 0 ? "no test project reaches the configured targets: set test-project" : null;
+            problem ??= suites.Count == 0
+                ? "no test project reaches the configured targets: set test-projects in the config"
+                : null;
         }
 
         // A prebuilt test assembly alone names no target, which a run refuses.
-        if (problem is null && targets.Count == 0 && suites.Count == 0 && config?.Tests is not null)
+        if (problem is null && targets.Count == 0 && suites.Count == 0 && config?.TestAssembly is not null)
         {
-            problem = "a tests assembly is set but no project: set project in the config to the target it tests";
+            problem = "a test assembly is set but no project: set projects in the config to the target it tests";
         }
 
         // A run refuses a project file that isn't there: say so here, before anyone starts one.

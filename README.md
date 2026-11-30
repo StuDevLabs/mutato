@@ -83,7 +83,7 @@ mutato: 67 mutants (67 source-mapped) in all types — 67 warm, 0 cold(.cctor), 
   second unmutated pass (recheck; --no-recheck skips it): re-running the suite in the same process …
   baseline green (22 tests)
   history   : test code hashed in 0.1s — 22 test(s) by their own code, 0 by all the test code (a name not tied to one method)
-  --recheck: unmutated suite ran twice clean, no first-touch-only mutants. State a mutant leaves behind isn't covered; --audit N samples that
+  --recheck: unmutated suite ran twice clean, no first-touch-only mutants. State a mutant leaves behind isn't covered; --audit-percent N samples that
   budget    : + 1.71 ms/test of dispatch in the prediction (coverage pass: 66 ms wall over 22 measured cases)
   replay    : 30 kill(s) replayed their failing test with no mutant active in the same worker (0.1s of lane time)
 
@@ -143,7 +143,7 @@ still written.
 - **Zero pollution of your build output.** Instrumented builds are redirected to a private
   `obj/mutato` + `bin/mutato-<config>` tree, so mutated assemblies can never leak into a later
   `pack` or `publish`, and your incremental build state stays intact.
-- **Honest about its own verdicts.** Built-in isolation checks and `--audit` measure whether your
+- **Honest about its own verdicts.** Built-in isolation checks and `--audit-percent` measure whether your
   score is genuinely reproducible (see [Trusting the score](#trusting-the-score)).
 
 ## How it works
@@ -191,13 +191,13 @@ suite itself. Mutato also runs this probe automatically on both failure modes ab
 
 ## Configuration
 
-`mutato init` creates a `.mutato/` directory containing `config.json` (whose keys mirror CLI flag
-names) and a `.gitignore` to keep report output out of source control.
+`mutato init` creates a `.mutato/` directory containing `config.json` (whose keys share the CLI flag
+names, plural for a list) and a `.gitignore` to keep report output out of source control.
 
 - Any CLI flag overrides the matching config value.
 - Relative paths resolve against the directory holding `.mutato/`.
 - `--config <file>` points at any other config file.
-- A key that takes a list (`project`, `test-project`, `files`, `test-class`, `operators`, …) is
+- A key that takes a list (`projects`, `test-projects`, `files`, `test-classes`, `operators`, …) is
   always a JSON array, even of one.
 - `//` comments and trailing commas are allowed (as in `appsettings.json`), unknown keys warn
   rather than fail, and `$schema` enables editor autocomplete and validation.
@@ -205,15 +205,15 @@ names) and a `.gitignore` to keep report output out of source control.
 ```json
 {
   "$schema": "https://mutato.dev/schema/v1/config.json",
-  "project": ["src/Polly.Core/Polly.Core.csproj"],
-  "test-project": ["test/Polly.Core.Tests/Polly.Core.Tests.csproj"],
+  "projects": ["src/Polly.Core/Polly.Core.csproj"],
+  "test-projects": ["test/Polly.Core.Tests/Polly.Core.Tests.csproj"],
   "filter": "Polly.Retry.RetryHelper",
   "files": ["Retry/*.cs"],
   "since": "origin/main",
   "workers": 4,
   "timeout": 10,
-  "json": ".mutato/reports/report.json",
-  "html": ".mutato/reports/report.html",
+  "json-report": ".mutato/reports/report.json",
+  "html-report": ".mutato/reports/report.html",
   "thresholds": { "high": 80, "break": 60 },
   "ignore-methods": ["*Exception.ctor", "MyLib.*.Throw*"]
 }
@@ -244,7 +244,7 @@ When `mutato init` finds a `stryker-config.json` (in the current directory or th
 folder), it offers to import compatible settings:
 
 - **Imported:** `thresholds.high`/`break` (setting `thresholds.basis: "all"` to match Stryker's
-  scoring), `since` target, `concurrency` → `workers`, `configuration`, `target-framework` → `tf`,
+  scoring), `since` target, `concurrency` → `workers`, `configuration`, `target-framework`,
   `ignore-methods`, compatible `mutate` globs → `files`, and `test-projects` (pre-checked in the
   checklist). Anything else is listed as not imported.
 - **`// Stryker disable` comments:** Mutato doesn't read them and `init` never edits your source.
@@ -394,7 +394,7 @@ Five checks measure warm-lane isolation instead of assuming it away:
   mutant. This catches xUnit's MTP teardown message (`"Waiting 10 seconds for foreground threads to
   exit."`) leaking into the next run's captured console. Stops checking new failures after 40
   consecutive unoverturned checks.
-- **Order audit** *(opt-in: `--audit <percent>`)* — Re-decides a deterministic slice of warm
+- **Order audit** *(opt-in: `--audit-percent <percent>`)* — Re-decides a deterministic slice of warm
   mutants in a second pass with different lane assignments and reports any whose verdict changed
   from execution order alone.
 

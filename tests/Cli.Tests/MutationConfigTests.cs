@@ -6,8 +6,8 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The config loader's #224 shape: `.mutato/config.json` with keys that mirror the CLI
-/// flag names, every list an array, and the .mutato-aware path anchor (a committed config points at sources relative to
+/// The config loader's #224 shape: `.mutato/config.json` with keys that share the CLI
+/// flag names (plural for a list), every list an array, and the .mutato-aware path anchor (a committed config points at sources relative to
 /// the REPO ROOT, not to siblings of itself inside .mutato/). Only happy paths run here —
 /// the malformed-config arms call Environment.Exit, which would take the test host down.
 /// </summary>
@@ -33,22 +33,23 @@ public class MutationConfigTests : IDisposable
     }
 
     [Test]
-    public async Task Json_keys_mirror_the_flag_names()
+    public async Task Json_keys_share_the_flag_names()
     {
         Write(".mutato/config.json",
             """
             {
-              "project": ["src/Foo/Foo.csproj"],
-              "test-project": ["test/Foo.Tests/Foo.Tests.csproj"],
+              "projects": ["src/Foo/Foo.csproj"],
+              "test-projects": ["test/Foo.Tests/Foo.Tests.csproj"],
               "filter": "Foo.Bar",
               "files": ["Window*.cs", "**/Retry/*.cs"],
-              "test-class": ["Foo.Tests.BarTests"],
-              "exclude-test-class": ["*EndToEnd*", "SlowTests"],
+              "test-classes": ["Foo.Tests.BarTests"],
+              "exclude-test-classes": ["*EndToEnd*", "SlowTests"],
               "since": "origin/main",
+              "target-framework": "net10.0",
               "configuration": "Release",
               "workers": 4,
               "timeout": 12,
-              "audit": 25,
+              "audit-percent": 25,
               "recheck": true,
               "operators": ["numeric-literals", "guard-removal"],
               "data-detail": true,
@@ -64,19 +65,20 @@ public class MutationConfigTests : IDisposable
 
         await Assert.That(diag.ToString()).IsEmpty();
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
-        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
-        await Assert.That(cfg.TestProject).IsEquivalentTo([
+        await Assert.That(cfg.Projects).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
+        await Assert.That(cfg.TestProjects).IsEquivalentTo([
             Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj")
         ]);
         await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
         await Assert.That(cfg.Files).IsEquivalentTo(["Window*.cs", "**/Retry/*.cs"]);
-        await Assert.That(cfg.TestClass).IsEquivalentTo(["Foo.Tests.BarTests"]);
-        await Assert.That(cfg.ExcludeTestClass).IsEquivalentTo(["*EndToEnd*", "SlowTests"]);
+        await Assert.That(cfg.TestClasses).IsEquivalentTo(["Foo.Tests.BarTests"]);
+        await Assert.That(cfg.ExcludeTestClasses).IsEquivalentTo(["*EndToEnd*", "SlowTests"]);
         await Assert.That(cfg.Since).IsEqualTo("origin/main");
+        await Assert.That(cfg.TargetFramework).IsEqualTo("net10.0");
         await Assert.That(cfg.Configuration).IsEqualTo("Release");
         await Assert.That(cfg.Workers).IsEqualTo(4);
         await Assert.That(cfg.Timeout).IsEqualTo(12);
-        await Assert.That(cfg.Audit).IsEqualTo(25);
+        await Assert.That(cfg.AuditPercent).IsEqualTo(25);
         await Assert.That(cfg.Recheck).IsTrue();
         await Assert.That(cfg.HasOperator(MutationConfig.NumericLiteralsOperator)).IsTrue();
         await Assert.That(cfg.HasOperator(GatedOperators.GuardRemoval)).IsTrue();
@@ -96,11 +98,11 @@ public class MutationConfigTests : IDisposable
         // not a rewrite. Each arm here is a JsonException, which Load turns into an exit; the deserializer is the seam.
         foreach (var key in new[]
         {
-            "project",
-            "test-project",
+            "projects",
+            "test-projects",
             "files",
-            "test-class",
-            "exclude-test-class",
+            "test-classes",
+            "exclude-test-classes",
             "operators"
         })
         {
@@ -133,17 +135,19 @@ public class MutationConfigTests : IDisposable
         Write(".mutato/config.json",
             """
             {
-              "project": ["src/Foo/Foo.csproj"],
-              "html": ".mutato/reports/my.html",
-              "json": ".mutato/reports/my.json"
+              "projects": ["src/Foo/Foo.csproj"],
+              "html-report": ".mutato/reports/my.html",
+              "json-report": ".mutato/reports/my.json",
+              "test-assembly": "bin/Foo.Tests.dll"
             }
             """);
 
         var cfg = MutationConfig.Load(null, _root, out _);
 
-        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
-        await Assert.That(cfg.Html).IsEqualTo(Path.Combine(_root, ".mutato", "reports", "my.html"));
-        await Assert.That(cfg.Json).IsEqualTo(Path.Combine(_root, ".mutato", "reports", "my.json"));
+        await Assert.That(cfg.Projects).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
+        await Assert.That(cfg.HtmlReport).IsEqualTo(Path.Combine(_root, ".mutato", "reports", "my.html"));
+        await Assert.That(cfg.JsonReport).IsEqualTo(Path.Combine(_root, ".mutato", "reports", "my.json"));
+        await Assert.That(cfg.TestAssembly).IsEqualTo(Path.Combine(_root, "bin", "Foo.Tests.dll"));
     }
 
     [Test]
@@ -161,12 +165,12 @@ public class MutationConfigTests : IDisposable
     [Test]
     public async Task An_explicit_config_resolves_against_its_own_folder()
     {
-        var custom = Write("elsewhere/custom.json", """{ "test-project": ["T.csproj"], "workers": 6 }""");
+        var custom = Write("elsewhere/custom.json", """{ "test-projects": ["T.csproj"], "workers": 6 }""");
 
         var cfg = MutationConfig.Load(custom, _root, out _, new StringWriter());
 
         await Assert.That(cfg.Workers).IsEqualTo(6);
-        await Assert.That(cfg.TestProject).IsEquivalentTo([Path.Combine(_root, "elsewhere", "T.csproj")]);
+        await Assert.That(cfg.TestProjects).IsEquivalentTo([Path.Combine(_root, "elsewhere", "T.csproj")]);
     }
 
     [Test]
@@ -191,13 +195,40 @@ public class MutationConfigTests : IDisposable
         var cfg = MutationConfig.Load(null, _root, out _, diag);
 
         await Assert.That(cfg.Workers).IsEqualTo(4);
-        await Assert.That(cfg.TestProject).IsNull();
+        await Assert.That(cfg.TestProjects).IsNull();
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
         await Assert.That(diag.ToString()).Contains("unknown key 'filtr'");
         await Assert.That(diag.ToString()).Contains("unknown key 'testsProject'");
         // A gated operator is a name in operators, not a key of its own.
         await Assert.That(diag.ToString()).Contains("unknown key 'guard-removal'");
         await Assert.That(diag.ToString()).Contains("unknown key 'thresholds.hgih'");
+    }
+
+    [Test]
+    public async Task A_renamed_key_is_an_error_naming_its_new_name()
+    {
+        // Load exits on these, so the check is driven through the deserializer as Load drives it. Warning and ignoring
+        // `project` would let the run auto-discover a target other than the one the config names.
+        var cfg = JsonSerializer.Deserialize(
+            """{ "project": ["a.csproj"], "tf": "net8.0", "workers": 2, "filtr": "x" }""",
+            ConfigJsonContext.Default.MutationConfig)!;
+
+        await Assert.That(cfg.RenamedKeyErrors()).IsEquivalentTo([
+            "'project' was renamed to 'projects'",
+            "'tf' was renamed to 'target-framework'"
+        ]);
+    }
+
+    [Test]
+    public async Task Every_renamed_key_names_a_key_the_loader_reads()
+    {
+        string[] keys = [.. ConfigJsonContext.Default.MutationConfig.Properties.Select(p => p.Name)];
+
+        foreach (var (old, renamed) in MutationConfig.RenamedKeys)
+        {
+            await Assert.That(keys).Contains(renamed).Because(old);
+            await Assert.That(keys).DoesNotContain(old).Because(old);
+        }
     }
 
     [Test]
@@ -268,6 +299,6 @@ public class MutationConfigTests : IDisposable
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
 
         await Assert.That(loadedFrom).IsNull();
-        await Assert.That(cfg.Project).IsNull();
+        await Assert.That(cfg.Projects).IsNull();
     }
 }

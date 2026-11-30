@@ -55,15 +55,15 @@ public class InitCommandTests : IDisposable
         await Assert.That(exit).IsEqualTo(0);
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
-        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
-        await Assert.That(cfg.TestProject).IsEquivalentTo([
+        await Assert.That(cfg.Projects).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
+        await Assert.That(cfg.TestProjects).IsEquivalentTo([
             Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj")
         ]);
 
         // A list is an array even of one, so a second suite is a line added, not a shape changed.
         var written = await File.ReadAllTextAsync(Path.Combine(_root, ".mutato", "config.json"));
-        await Assert.That(written).Contains("\"project\": [");
-        await Assert.That(written).Contains("\"test-project\": [");
+        await Assert.That(written).Contains("\"projects\": [");
+        await Assert.That(written).Contains("\"test-projects\": [");
 
         var gitignore = await File.ReadAllTextAsync(Path.Combine(_root, ".mutato", ".gitignore"));
         await Assert.That(gitignore).IsEqualTo(MutatoDir.CommittableGitIgnore);
@@ -208,13 +208,13 @@ public class InitCommandTests : IDisposable
 
         await Assert.That(exit).IsEqualTo(0);
         var cfg = MutationConfig.Load(null, _root, out _);
-        await Assert.That(string.Join(", ", cfg.TestProject!)).IsEqualTo(
+        await Assert.That(string.Join(", ", cfg.TestProjects!)).IsEqualTo(
             Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj") + ", "
             + Path.Combine(_root, "test", "Foo.Integration.Tests", "Foo.Integration.Tests.csproj"));
 
         File.Delete(Path.Combine(_root, ".mutato", "config.json"));
         await Assert.That(RunInit(InitCommand.StrykerMode.Import)).IsEqualTo(0);
-        await Assert.That(MutationConfig.Load(null, _root, out _).TestProject).IsEquivalentTo([
+        await Assert.That(MutationConfig.Load(null, _root, out _).TestProjects).IsEquivalentTo([
             Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj")
         ]);
     }
@@ -322,8 +322,8 @@ public class InitCommandTests : IDisposable
         await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root)).IsEqualTo(0);
 
         var cfg = MutationConfig.Load(null, _root, out _);
-        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Bar", "Bar.csproj")]);
-        await Assert.That(cfg.TestProject).IsEquivalentTo([tests]);
+        await Assert.That(cfg.Projects).IsEquivalentTo([Path.Combine(_root, "src", "Bar", "Bar.csproj")]);
+        await Assert.That(cfg.TestProjects).IsEquivalentTo([tests]);
     }
 
     [Test]
@@ -351,7 +351,7 @@ public class InitCommandTests : IDisposable
         await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root, yes: true)).IsEqualTo(0);
 
         var cfg = MutationConfig.Load(null, _root, out _);
-        await Assert.That(cfg.Project).IsEquivalentTo([foo]);
-        await Assert.That(string.Join(", ", cfg.TestProject!)).IsEqualTo(string.Join(", ", suites));
+        await Assert.That(cfg.Projects).IsEquivalentTo([foo]);
+        await Assert.That(string.Join(", ", cfg.TestProjects!)).IsEqualTo(string.Join(", ", suites));
     }
 }

@@ -140,6 +140,15 @@ line added rather than a value reshaped. The same holds for every list key (`fil
 `exclude-test-class`, `operators`). The schema changed in place in v1: nothing has linked it yet. The two-step
 path keeps `--tests` and loses `--target`.
 
+**Amended again before the first release.** A list key is now plural, as JSON lists and Stryker.NET's
+`test-projects` are: `projects`, `test-projects`, `test-classes`, `exclude-test-classes`. The repeatable flags
+stay singular (`--project a --project b`), so keys no longer mirror the flags letter for letter. In the same pass
+`tf` became `target-framework` (Stryker's key; the flag is `--target-framework`, alias `--tf`), `tests` became
+`test-assembly` (`--test-assembly`, alias `--tests`), and the report paths and the audit share say what their
+value is: `json-report`, `html-report`, `audit-percent`. The old keys are refused with their new name rather
+than ignored as unknown, so a config can't carry both spellings, and an old `project` can't silently leave the
+run to discover a different target.
+
 ## `init`
 
 Targets first, then suites, both multi-select. The first list is every non-test project at least one suite
@@ -180,5 +189,6 @@ for a different target costs what running it alone costs today.
 - **Concurrent suites, or one pool whose lanes host several suites**: the memory plan, cold admission and the CPU
   meter each assume one pool has the machine, so sharing it brings back the overcommit #609 fixed.
 - **Plural keys** (`projects`, `tests-projects`): keys mirror the flags, and two spellings of one setting invite
-  configs that set both.
+  configs that set both. *Reversed by the second amendment above*: plural keys read as the lists they are, and
+  refusing the old spellings keeps a config from setting both.
 - **Suites first in `init`**: users come with "what do I want to mutate"; the suites follow from it mechanically.

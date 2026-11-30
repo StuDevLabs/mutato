@@ -415,7 +415,7 @@ public class SurvivorsQueryTests
         Directory.CreateDirectory(Path.Combine(dir, MutatoDir.Name));
         File.WriteAllText(
             MutatoDir.ConfigPath(dir),
-            """{ "project": ["src/Lib.csproj"], "test-project": ["test/Lib.Tests.csproj"] }""");
+            """{ "projects": ["src/Lib.csproj"], "test-projects": ["test/Lib.Tests.csproj"] }""");
         setup = RunQueries.DescribeSetup(dir);
         await Assert.That(setup.Source).IsEqualTo("config");
         await Assert.That(setup.Targets).IsEquivalentTo(["src/Lib.csproj"]);
@@ -433,13 +433,13 @@ public class SurvivorsQueryTests
               </ItemGroup>
             </Project>
             """);
-        File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "test-project": ["test/Lib.Tests.csproj"] }""");
+        File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "test-projects": ["test/Lib.Tests.csproj"] }""");
         setup = RunQueries.DescribeSetup(dir);
         await Assert.That(setup.Targets).IsEmpty();
         await Assert.That(setup.Problem!).Contains("no single target can be derived from test/Lib.Tests.csproj");
 
         // A prebuilt tests assembly with no project: no target, which a run refuses.
-        File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "tests": "bin/Lib.Tests.dll" }""");
+        File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "test-assembly": "bin/Lib.Tests.dll" }""");
         await Assert.That(RunQueries.DescribeSetup(dir).Problem!).Contains("no project");
 
         // Two targets, one test project that reaches only one of them: a run refuses that too.
@@ -457,7 +457,7 @@ public class SurvivorsQueryTests
             </Project>
             """);
         File.WriteAllText(MutatoDir.ConfigPath(dir),
-            """{ "project": ["src/A/A.csproj", "src/B/B.csproj"], "test-project": ["test/Lib.Tests.csproj"] }""");
+            """{ "projects": ["src/A/A.csproj", "src/B/B.csproj"], "test-projects": ["test/Lib.Tests.csproj"] }""");
         await Assert.That(RunQueries.DescribeSetup(dir).Problem!).Contains("doesn't reference B.csproj");
 
         File.WriteAllText(MutatoDir.ConfigPath(dir), "{ not json");

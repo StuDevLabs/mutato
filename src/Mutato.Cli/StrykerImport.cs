@@ -67,7 +67,7 @@ public static class StrykerImport
     /// <see cref="Imported"/> describes them for init's output; <see cref="NotImported"/> is every
     /// other key the file set. <see cref="ProjectName"/> is not imported as a value — mutato keeps its own discovery —
     /// but init checks the pair against it and <see cref="TestProjects"/>, as written; test-projects is also imported
-    /// whole, rebased to the init root, as <c>test-project</c>.
+    /// whole, rebased to the init root, as <c>test-projects</c>.
     /// </summary>
     public sealed record Mapping(
         MutationConfig Config,
@@ -117,7 +117,7 @@ public static class StrykerImport
         ["dashboard-url"] = "mutato has no dashboard upload",
         ["baseline"] = "no mutato equivalent (Stryker's baseline also implies since — set since by hand for incremental runs)",
         ["coverage-analysis"] = "mutato always routes each mutant by per-test coverage",
-        ["test-case-filter"] = "mutato selects tests by class (test-class, exclude-test-class), not by a test-case filter expression",
+        ["test-case-filter"] = "mutato selects tests by class (test-classes, exclude-test-classes), not by a test-case filter expression",
         ["test-runner"] = "mutato picks its host from the test framework (see --host)",
         ["language-version"] = "deprecated in Stryker; mutato builds with the project's own LangVersion",
         ["verbosity"] = "no mutato equivalent",
@@ -137,7 +137,7 @@ public static class StrykerImport
     /// targets and the Stryker project names none of them: then the globs aren't mapped, since they are relative to
     /// one project's folder and there is no telling which.
     /// <paramref name="configDir"/> is the Stryker config's own directory relative to the init root, in the same form:
-    /// its test-projects are relative to it, mutato's test-project to the root.
+    /// its test-projects are relative to it, mutato's to the root.
     /// </summary>
     public static Mapping Map(JsonElement options, string? projectDir, string configDir = "")
     {
@@ -243,8 +243,8 @@ public static class StrykerImport
                     break;
 
                 case "target-framework" when v.ValueKind == JsonValueKind.String:
-                    cfg.Tf = v.GetString();
-                    imported.Add($"tf {cfg.Tf} (from target-framework)");
+                    cfg.TargetFramework = v.GetString();
+                    imported.Add($"target-framework {cfg.TargetFramework}");
                     break;
 
                 // Not imported as a value: init checks its discovered pair against it.
@@ -258,10 +258,10 @@ public static class StrykerImport
                         v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!));
                     if (testProjects.Count > 0)
                     {
-                        cfg.TestProject = [
+                        cfg.TestProjects = [
                             .. testProjects.Select(t => Rooted(configDir, t)).Distinct(StringComparer.Ordinal)
                         ];
-                        imported.Add($"test-project {string.Join(", ", cfg.TestProject)} (from test-projects)");
+                        imported.Add($"test-projects {string.Join(", ", cfg.TestProjects)}");
                     }
                     break;
 

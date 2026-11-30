@@ -80,7 +80,7 @@ public class StrykerImportTests
 
         await Assert.That(m.Config.Workers).IsEqualTo(6);
         await Assert.That(m.Config.Configuration).IsEqualTo("Release");
-        await Assert.That(m.Config.Tf).IsEqualTo("net8.0");
+        await Assert.That(m.Config.TargetFramework).IsEqualTo("net8.0");
         await Assert.That(m.Config.IgnoreMethods).IsEquivalentTo(["*Log"]);
         // additional-timeout is slack on top of the measured time — NOT mutato's ceiling.
         await Assert.That(m.Config.Timeout).IsNull();
@@ -221,7 +221,7 @@ public class StrykerImportTests
         await Assert.That(e2).IsNotNull();
     }
 
-    /// <summary>Stryker's test-projects is imported whole as test-project (ADR 0002), in its order, each path rebased
+    /// <summary>Stryker's test-projects is imported whole as test-projects (ADR 0002), in its order, each path rebased
     /// from the Stryker config's folder to the init root.</summary>
     [Test]
     public async Task Test_projects_import_whole_rebased_to_the_init_root()
@@ -235,11 +235,11 @@ public class StrykerImportTests
 
         var m = StrykerImport.Map(options, "src/Foo", configDir: "src");
 
-        await Assert.That(string.Join(", ", m.Config.TestProject!)).IsEqualTo(
+        await Assert.That(string.Join(", ", m.Config.TestProjects!)).IsEqualTo(
             "test/Foo.Tests/Foo.Tests.csproj, test/Foo.Integration.Tests/Foo.Integration.Tests.csproj, "
             + "src/Local.Tests/Local.Tests.csproj");
         await Assert.That(
-            m.Imported.Any(i => i.StartsWith("test-project test/Foo.Tests/Foo.Tests.csproj, "))).IsTrue();
+            m.Imported.Any(i => i.StartsWith("test-projects test/Foo.Tests/Foo.Tests.csproj, "))).IsTrue();
         await Assert.That(DroppedKeys(m)).DoesNotContain("test-projects");
         // As written, for init's check against its pair.
         await Assert.That(m.TestProjects[0]).IsEqualTo("../test/Foo.Tests/Foo.Tests.csproj");
@@ -260,7 +260,7 @@ public class StrykerImportTests
         await Assert.That(StrykerImport.Rooted(@"D:\repo\config", @"..\Tests\Tests.csproj"))
             .IsEqualTo("D:/repo/Tests/Tests.csproj");
         await Assert.That(StrykerImport.Rooted("/elsewhere", "../../T.csproj")).IsEqualTo("/T.csproj");
-        await Assert.That(Map("""{ "stryker-config": { "test-projects": [] } }""").Config.TestProject).IsNull();
+        await Assert.That(Map("""{ "stryker-config": { "test-projects": [] } }""").Config.TestProjects).IsNull();
     }
 
     [Test]

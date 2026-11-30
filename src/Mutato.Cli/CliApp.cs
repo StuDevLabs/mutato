@@ -9,7 +9,7 @@ public static class CliApp
 {
     public static async Task<int> RunAsync(string[] args)
     {
-        // Shared options (the mutate run, and — for --tests/--host/--test-class — the
+        // Shared options (the mutate run, and — for --test-assembly/--host/--test-class — the
         // hidden worker relaunch too). Nullable value options stay null when unset so the
         // orchestrator can tell "unset" from "default" when merging the config file.
         var config = new Option<string?>("--config")
@@ -20,13 +20,15 @@ public static class CliApp
         {
             Description = "project to mutate (config / auto-discovered if omitted). Repeatable: every target the tests project reaches is mutated and scored in one run"
         };
-        var tests = new Option<string?>("--tests")
-        { Description = "test assembly (.dll) that exercises the target" };
+        var tests = new Option<string?>("--test-assembly", "--tests")
+        {
+            Description = "a prebuilt test assembly (.dll) that exercises the target, run instead of building a test project"
+        };
         var testsProject = new Option<string[]>("--test-project")
         {
             Description = "single-pass build: build the test project through csc-mutato (target instrumented, rest passthrough+incremental) and locate the test assembly from it — no separate instrument build. Repeatable: each suite is scored in turn, and a mutant one kills is not run by the next"
         };
-        var tf = new Option<string?>("--tf")
+        var tf = new Option<string?>("--target-framework", "--tf")
         { Description = "target framework to build (default: auto-detect, matched to the test assembly's runtime)" };
         var configuration = new Option<string?>("--configuration", "-c")
         {
@@ -66,9 +68,9 @@ public static class CliApp
         {
             Description = "skip the second unmutated pass. Faster by one suite run, but a mutant that only executes on first touch (code reached only from a static initializer, a Lazy, a one-time registration) is then scored in a warm lane where it never runs, and reads as a false survivor"
         };
-        var audit = new Option<int?>("--audit")
+        var audit = new Option<int?>("--audit-percent", "--audit")
         {
-            Description = "isolation audit: re-decide this PERCENT of the warm mutants in a second pass with different lane composition, and report any whose verdict changed — proof that the code under test (or a dependency) leaks state between mutants. Costs roughly that share of the warm phase again. Try --audit 25. Default: off"
+            Description = "isolation audit: re-decide this PERCENT of the warm mutants in a second pass with different lane composition, and report any whose verdict changed — proof that the code under test (or a dependency) leaks state between mutants. Costs roughly that share of the warm phase again. Try --audit-percent 25. Default: off"
         };
         var numericLiterals = new Option<bool>("--numeric-literals")
         { Description = "also mutate numeric literals (noisy; off by default)" };
@@ -142,7 +144,7 @@ public static class CliApp
         };
 
         // Internal self-relaunch: the orchestrator spawns `--worker` warm/coverage hosts,
-        // reusing --tests/--host/--test-class above. Hidden from help. --cold-run is the
+        // reusing --test-assembly/--host/--test-class above. Hidden from help. --cold-run is the
         // VSTest cold one-shot (run the suite once, exit with the verdict).
         var worker = new Option<bool>("--worker") { Hidden = true };
         var coldRun = new Option<bool>("--cold-run") { Hidden = true };
@@ -277,7 +279,7 @@ public static class CliApp
             {
                 if (pr.GetValue(tests) is not { } workerTests)
                 {
-                    Console.Error.WriteLine("--worker requires --tests <dll>");
+                    Console.Error.WriteLine("--worker requires --test-assembly <dll>");
                     return 1;
                 }
                 return await WorkerEntry.RunAsync(
@@ -411,9 +413,9 @@ public static class CliApp
         mutato — mutation testing via type-aware source rewrite (csc-mutato).
 
         First time in a repo? `mutato init` sets up the .mutato/ home — a starter config.json
-        (keys mirror the flag names) plus a .gitignore that keeps reports/ untracked (and, with
+        (keys share the flag names) plus a .gitignore that keeps reports/ untracked (and, with
         --hooks, adds the optional Mutato.Testing hooks package to the test project). With no
-        --project/--tests, mutato reads .mutato/config.json if present, else auto-discovers a target/test project pair under the current directory
+        --project/--test-assembly, mutato reads .mutato/config.json if present, else auto-discovers a target/test project pair under the current directory
         (preferring tests that reference Mutato.Testing).
 
         Cooperative hooks (optional): reference Mutato.Testing from the test project and wire
