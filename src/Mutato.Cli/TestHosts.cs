@@ -65,7 +65,7 @@ internal static class TestHostRegistry
         // TUnit first: only a TUnit test project deploys its engine, while xunit.v3.core can arrive beside TUnit
         // tests as any referenced library's dependency (mutato's own Cli.Tests reaches it through Mutato.Cli), and
         // the xUnit host would then discover none of the suite's tests.
-        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+        if (IsTUnitSuite(testDir))
         {
             // The engine itself, so hooks, injection and conditional skips run and verdicts are TUnit's.
             return "tunit";
@@ -330,7 +330,14 @@ internal static class TestHostRegistry
     /// runner gets nothing, which the run refuses before it starts (<see cref="ColdExecCanFilter"/>).</summary>
     public static string[] ColdExecFilterArgs(string testDir, TestSelection selection, IReadOnlyList<string> classes)
     {
-        // xUnit v3 FIRST: even with an mtp-v2 adapter deployed, `dotnet exec tests.dll`
+        // TUnit first, as in Resolve: its engine means a TUnit entry point, while xunit.v3.core beside it is some
+        // reference's dependency (mutato's own Cli.Tests), and TUnit rejects xUnit's `-class`.
+        if (IsTUnitSuite(testDir))
+        {
+            return ["--treenode-filter", selection.TUnitTreeFilter(classes)];
+        }
+
+        // Then xUnit v3: even with an mtp-v2 adapter deployed, `dotnet exec tests.dll`
         // enters xunit's native in-proc console runner, which takes `-class` and REJECTS
         // `--filter-class` (exits non-zero -> every cold mutant scored Killed spuriously;
         // seen on the Brighter port). The mtp flavour only drives under an MTP host.
@@ -339,13 +346,13 @@ internal static class TestHostRegistry
             return selection.XunitClassArgs(classes, DeployedXunitV3Core(testDir));
         }
 
-        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
-        {
-            return ["--treenode-filter", selection.TUnitTreeFilter(classes)];
-        }
-
         return []; // unknown runner: don't risk an unrecognized option
     }
+
+    /// <summary>Whether TUnit's engine is beside the tests. Only a TUnit test project deploys it, so it wins over every
+    /// other framework's marker, which a referenced library can bring along (Cli.Tests carries xunit.v3.core and
+    /// xunit.v3.mtp-v1 through Mutato.Cli).</summary>
+    public static bool IsTUnitSuite(string testDir) => File.Exists(Path.Combine(testDir, "TUnit.Engine.dll"));
 
     /// <summary>The MTP host's spelling of <paramref name="selection"/> for a full pass, in the framework
     /// <c>FrameworkShim.Detect</c> picks from the same markers: xUnit's <c>--filter-class</c> /
@@ -353,15 +360,15 @@ internal static class TestHostRegistry
     /// <paramref name="classes"/>.</summary>
     public static string[] MtpFilterArgs(string testDir, TestSelection selection, IReadOnlyList<string> classes)
     {
+        if (IsTUnitSuite(testDir))
+        {
+            return ["--treenode-filter", selection.TUnitTreeFilter(classes)];
+        }
+
         if (File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v2.dll"))
             || File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v1.dll")))
         {
             return selection.XunitMtpClassArgs(classes);
-        }
-
-        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
-        {
-            return ["--treenode-filter", selection.TUnitTreeFilter(classes)];
         }
 
         throw new InvalidOperationException(
@@ -370,8 +377,7 @@ internal static class TestHostRegistry
 
     /// <summary>Whether a bare cold exec over this directory can be told which tests to run.</summary>
     public static bool ColdExecCanFilter(string testDir) =>
-        File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")) || File.Exists(
-            Path.Combine(testDir, "TUnit.Engine.dll"));
+        IsTUnitSuite(testDir) || File.Exists(Path.Combine(testDir, "xunit.v3.core.dll"));
 
     /// <summary>Fail-fast args for a bare cold `dotnet exec tests.dll` — the cold half of
     /// bail-on-first-failure, and on a hang-free suite the difference between paying one WHOLE
@@ -386,22 +392,17 @@ internal static class TestHostRegistry
     /// non-zero, which would score every cold mutant Killed spuriously. Silence beats a guess.</summary>
     public static string[] ColdExecBailArgs(string testDir)
     {
-        // xUnit v3 FIRST, mirroring ColdExecFilterArgs: a bare exec enters xunit's native console
-        // runner, whose spelling for this differs from MTP's and is not verified here. No option
-        // until it is.
-        if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
-        {
-            return [];
-        }
-
-        // TUnit's own "cancel the test run after the first test failure" — the same option the warm
-        // TUnit shim passes (TUnitShim.FailFastArgs), verified accepted by a bare exec on 1.66.
-        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+        // TUnit first, mirroring ColdExecFilterArgs: TUnit's own "cancel the test run after the first test
+        // failure" — the same option the warm TUnit shim passes (TUnitShim.FailFastArgs), verified accepted by a
+        // bare exec on 1.66.
+        if (IsTUnitSuite(testDir))
         {
             return ["--fail-fast"];
         }
 
-        return []; // unknown runner: never risk an unrecognized option
+        // xUnit v3: a bare exec enters xunit's native console runner, whose spelling for this differs from MTP's
+        // and is not verified here. No option until it is, and none for an unknown runner either.
+        return [];
     }
 
     /// <summary>Build the warm host for the child's protocol loop. The tunit → mtp fallback
