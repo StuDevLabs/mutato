@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Text;
-using Mutato;
 
 namespace Rewriter.Tests;
 
@@ -383,7 +382,7 @@ public class GenericTypeFilterTests
     {
         var r = Snippets.Rewrite(
             new Dictionary<string, string> { ["Box.cs"] = Box, ["Plain.cs"] = Plain },
-            typeFilter: TypeFilter.For("GenericTypeFilter.Box"));
+            typeFilter: Mutato.TypeFilter.For("GenericTypeFilter.Box"));
         await Snippets.AssertMutatedCompiles(r);
 
         // The generic type is reachable (was 0 rows before the fix)…
