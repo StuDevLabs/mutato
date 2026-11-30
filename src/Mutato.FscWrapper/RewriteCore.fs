@@ -2381,12 +2381,769 @@ let private sourceAt (ft: FileText) (m: Range) =
 /// read *"(1103,106) … offside of context started at (1102:111)"*, five columns apart.
 ///
 /// Prepending is the only unsafe direction. A replacement that is a SUB-slice (`not e` → `e`,
-/// `Option.defaultValue d x` → `x`) starts its first line to the LEFT of the site, so its
+/// `Option.defaultValue d x` → `d`) starts its first line to the LEFT of the site, so its
 /// continuations come out further right than a rigid translation would put them, and the
 /// offside rule never objects to a token that is too far right — the same asymmetry that
 /// lets M3 re-indent at all.
 let private wrapSlice (pre: string) (src: string) (post: string) =
     pre + src.Replace("\n", "\n" + String(' ', pre.Length)) + post
+
+/// What every row reads about the file it collects from: built once per file by `candidatesInFile`
+/// and handed to each row family below.
+type private FileScan =
+    {
+        Ft: FileText
+        Unshiftable: (int * int) list
+        TypeMatches: string -> bool
+        TypeIndex: TypeIndex
+        Gated: GatedOperator -> bool
+        Say: string -> unit
+        TypeScopes: Scope list
+        AllBindings: Scope list
+        Bindings: Scope list
+        Tokens: (int * int * int * int * string)[] option
+        MemberHashes: Dictionary<int * int, string>
+        GuardSpans: HashSet<int * int>
+        UnpinnedSpans: HashSet<int * int>
+        Printers: HashSet<string>
+        IsInvariant: SynExpr -> bool
+        Invariants: (int * int) list
+        NamedArgEqs: HashSet<int * int>
+        Comprehensions: (int * int) list
+        CeConstructs: (int * int) list
+    }
+
+/// One candidate spanning `mFull` whose replacements each target their OWN sub-range of
+/// it. Every family funnels through here — the binary-operator branch points its range at
+/// the operator token inside the site, the literal branch at the whole site (the schema
+/// then dispatches between `""` and the original literal rather than between two
+/// spellings of one expression), and `--pattern-constants` points each of N ranges at a
+/// different constant inside one `match`. `display` is what the Symbol column shows on the
+/// left of the arrow.
+let private mkAt (cx: FileScan) (mFull: Range) (repls: (Range * string) list) (category: string) : Cand list =
+    let ft, types, typeMatches, invariants, unshiftable =
+        cx.Ft, cx.TypeScopes, cx.TypeMatches, cx.Invariants, cx.Unshiftable
+
+    let bindings, allBindings, tokens, memberHashes =
+        cx.Bindings, cx.AllBindings, cx.Tokens, cx.MemberHashes
+
+    let s = offsetAt ft mFull.StartLine mFull.StartColumn
+    let e2 = offsetAt ft mFull.EndLine mFull.EndColumn
+
+    let declType =
+        if s >= 0 then
+            innermost types s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue ""
+        else
+            ""
+
+    if
+        s < 0
+        || e2 <= s
+        || not (typeMatches declType)
+        || invariants |> List.exists (fun (a, b) -> s >= a && e2 <= b)
+    then
+        []
+    else
+        let muts =
+            [
+                for (mRepl, newOp) in repls do
+                    let os = offsetAt ft mRepl.StartLine mRepl.StartColumn
+                    let oe = offsetAt ft mRepl.EndLine mRepl.EndColumn
+                    // A replacement textually equal to what it replaces is a phantom —
+                    // catalogued, dispatched, and unkillable. One check here covers every row
+                    // rather than each row re-deriving its own (`""` → `""`, `when true` →
+                    // `true`, `'\000'`).
+                    if os >= s && oe <= e2 && oe > os && newOp <> ft.Text.Substring(os, oe - os) then
+                        yield
+                            {
+                                Id = 0
+                                NewOp = newOp
+                                OpStart = os
+                                OpEnd = oe
+                                Display = trunc (ft.Text.Substring(os, oe - os))
+                            }
+            ]
+
+        if List.isEmpty muts then
+            []
+        else
+            let slice = ft.Text.Substring(s, e2 - s)
+            let multi = slice.Contains '\n'
+
+            if multi && not (reindentSafe unshiftable slice s e2) then
+                []
+            else
+                [
+                    {
+                        Muts = muts
+                        Start = s
+                        End = e2
+                        Category = category
+                        DeclaringType = (if declType = "" then "<file>" else declType)
+                        MethodName =
+                            innermost bindings s
+                            |> Option.map (fun sc -> sc.Name)
+                            |> Option.defaultValue "<module>"
+                        Member = memberHash ft tokens memberHashes allBindings types s
+                        Line = mFull.StartLine
+                        Col = mFull.StartColumn
+                        EndLine = mFull.EndLine
+                        EndCol = mFull.EndColumn
+                        MultiLine = multi
+                        Prefix = ""
+                        ElseWrap = ("", "")
+                    }
+                ]
+
+/// The common shape: every replacement targets the SAME sub-range.
+let private mk (cx: FileScan) (mFull: Range) (mRepl: Range) (newOps: string list) (category: string) =
+    mkAt cx mFull [ for o in newOps -> mRepl, o ] category
+
+/// A whole-span row: the site's entire slice becomes `newOps`. `mRepl = mFull`, which is
+/// what `render` keys its whole-span arm on.
+let private whole (cx: FileScan) (m: Range) (newOps: string list) (category: string) = mk cx m m newOps category
+
+/// The neutral element of a boolean connective — the value that makes the operand stop
+/// contributing (row 5). Forcing the COLLAPSING element instead (`&&` → `false`) turns
+/// the whole condition constant and belongs to `--force-conditionals` (#191), not here.
+let private neutralOf =
+    function
+    | "op_BooleanAnd" -> Some "true"
+    | "op_BooleanOr" -> Some "false"
+    | _ -> None
+
+/// The pinned-result-type guard (rows 12 and 13, #189). A site whose type escapes into an
+/// unannotated binding's inferred signature is not collectable: see `unpinned` in
+/// `collectExprsAndBindings` for why the backstop cannot clean up after it.
+let private isPinned (cx: FileScan) (m: Range) =
+    let ft, unpinnedSpans = cx.Ft, cx.UnpinnedSpans
+
+    let s = offsetAt ft m.StartLine m.StartColumn
+    let e = offsetAt ft m.EndLine m.EndColumn
+    s < 0 || e <= s || not (unpinnedSpans.Contains(s, e))
+
+/// The whole of `site`, with the two sub-slices `a` and `b` exchanged in place and every
+/// other character — the operator token, the comma, the enclosing parens, the spacing —
+/// kept verbatim. This is the entire emission of both operand-swap rows: `a >> b` becomes
+/// `b >> a`, `Thing(x, y, z)` becomes `Thing(y, x, z)`.
+///
+/// Returned as a replacement for the WHOLE site rather than for the `a`…`b` stretch,
+/// because rows 12 and 13 are whole-span rows and `render` splices an arm over the site's
+/// entire slice — anything outside `a`…`b` would otherwise be silently dropped from the
+/// mutated arm. `None` unless the three ranges nest and order properly, which a
+/// synthesised range need not.
+let private swapWithin (ft: FileText) (site: Range) (a: Range) (b: Range) =
+    let ss = offsetAt ft site.StartLine site.StartColumn
+    let se = offsetAt ft site.EndLine site.EndColumn
+    let ls = offsetAt ft a.StartLine a.StartColumn
+    let le = offsetAt ft a.EndLine a.EndColumn
+    let rs = offsetAt ft b.StartLine b.StartColumn
+    let re = offsetAt ft b.EndLine b.EndColumn
+
+    if ss < 0 || ls < ss || le <= ls || rs < le || re <= rs || se < re then
+        None
+    else
+        Some(
+            ft.Text.Substring(ss, ls - ss)
+            + ft.Text.Substring(rs, re - rs)
+            + ft.Text.Substring(le, rs - le)
+            + ft.Text.Substring(ls, le - ls)
+            + ft.Text.Substring(re, se - re)
+        )
+
+/// The dotted name a call or a `new` names, for the M5 registry's third consumer: a call
+/// whose arguments are human-facing diagnostic text has no assertion that could detect
+/// them being swapped, so row 13 would manufacture a survivor per site.
+let private calleeNames (e: SynExpr) =
+    match e with
+    | SynExpr.New(targetType = SynType.LongIdent(SynLongIdent(ids, _, _))) -> ids |> List.map (fun i -> i.idText)
+    | _ ->
+        match appCall e with
+        | Some(names, _) -> names
+        | None -> []
+
+let private isDiagnosticCall (e: SynExpr) =
+    match calleeNames e with
+    | [] -> false
+    | names ->
+        let n = List.last names
+
+        printfFormatArg.ContainsKey n
+        || diagnosticMessageFns.Contains n
+        || n.EndsWith("Exception", StringComparison.Ordinal)
+        || (n = "Assert" && (names |> List.rev |> List.tryItem 1) = Some "Debug")
+
+/// Two arguments that provably share a type without asking the compiler: literals of the
+/// same `SynConst` CASE. `"a"`/`"b"` are both `string`, `1`/`22` both `int`, `'/'`/`'_'`
+/// both `char` — and the case distinction keeps `1` away from `1L` and `1.0`, which the
+/// text alone would not. A unit-of-measure literal is excluded: `1<m>` and `1<s>` are one
+/// case and two types.
+///
+/// Row 13's admission test WITHOUT the typed tier, and far narrower than the row was
+/// scoped — see the block comment on `argSwaps` for the measurement that narrowed it,
+/// and `sameTypeByIndex` for the tier's answer to the same question.
+let private sameLiteralClass (a: SynExpr) (b: SynExpr) =
+    match a, b with
+    | SynExpr.Const(SynConst.Measure _, _), _
+    | _, SynExpr.Const(SynConst.Measure _, _) -> false
+    | SynExpr.Const(ca, _), SynExpr.Const(cb, _) -> ca.GetType() = cb.GetType()
+    | _ -> false
+
+/// Row 13's admission test WITH the typed tier (M6c, #211) — the exact same-type question
+/// `sameLiteralClass` can only approximate, asked of the checker instead of guessed from
+/// the token.
+///
+/// It answers for the argument shapes that ARE a symbol use — a bare identifier, a
+/// qualified value, a property access — and declines everything else, which is deliberate
+/// rather than a gap to close later. `GetAllUsesOfAllSymbols` types *uses*, not
+/// expressions: an argument like `h next` has no use at its own range, only a use of `h`
+/// at the head, and peeling a result type off the head's arity would be reconstructing the
+/// checker's job from outside it. Both of the whole-file reverts that forced this row
+/// closed were exactly that shape (`h next`, `StringValues …`), so declining applications
+/// is not a coincidental limitation — it is the boundary the measurement drew.
+let private sameTypeByIndex (typeIndex: TypeIndex) (a: SynExpr) (b: SynExpr) =
+    // `M((x), y)` is the same call as `M(x, y)`; the parens are not part of the use's
+    // range, so unwrap them before asking — the same unwrap `isStringish` does.
+    let rec bare (e: SynExpr) =
+        match e with
+        | SynExpr.Paren(inner, _, _, _) -> bare inner
+        | _ -> e
+
+    let usable (e: SynExpr) =
+        match bare e with
+        | SynExpr.Ident _
+        | SynExpr.LongIdent _
+        | SynExpr.DotGet _ -> Some (bare e).Range
+        | _ -> None
+
+    match usable a, usable b with
+    | Some ra, Some rb ->
+        match typeIndex.TryType ra, typeIndex.TryType rb with
+        | Some ta, Some tb -> ta = tb
+        | _ -> false
+    | _ -> false
+
+/// Row 13 — same-type argument swap. The site is the WHOLE call, never the argument list
+/// inside it, and that is the row's one structural constraint: F# takes a .NET method's
+/// arguments SYNTACTICALLY, so `M((if … then (b, a) else (a, b)))` is a one-argument call
+/// to a four-argument method, not a swap. Wrapping the call instead — `(if … then M(b, a)
+/// else M(a, b))` — is correct for every callee shape at once: method, constructor, union
+/// case, curried function.
+///
+/// **Emitted only on same-class LITERAL pairs**, which is not where the row was scoped.
+/// It was scoped to emit blind and let the backstop reject the mismatches, on the M4
+/// finding that a type-invalid swap is blamed on the mutated line. Measured on Giraffe,
+/// blind: **709 collected, 236 dropped (33%), four probe passes, and two WHOLE-FILE
+/// REVERTS** — a net loss against the 515 the tranche started from. The M4 finding does
+/// not carry, and the reason is specific: a composition swap mis-types the site itself,
+/// while an argument swap mis-types what the site PRODUCES, and F# blames the consumer.
+/// Both reverts are that shape —
+///   * `portMap.Add(p, h next)` (`Routing.fs:55`) fixes the type arguments of a
+///     `Dictionary<_, _>` declared on the line above; swapped, the error lands on the
+///     `TryGetValue` six lines DOWN;
+///   * `KeyValuePair(kvp.Key, StringValues …)` (`EndpointRouting.fs:292`) fixes the
+///     element type of a `Seq.map`; swapped, the error lands on the `|> Dictionary<…>`
+///     that consumes it.
+/// Neither position is inside any mutant's span, so the backstop can only revert the file
+/// — and both files are among Giraffe's richest.
+///
+/// **M6c then measured what the exact test is actually worth, and it is not what the row
+/// was reopened for.** `sameTypeByIndex` is that test, and on Giraffe it admits **one**
+/// further pair. The 149 candidate pairs break down as 14 same-class literals, 1 typed
+/// same-type match, and 134 pairs whose arguments are simply *different types* — which is
+/// the whole point, since an argument swap between different types is not a mutant, it is
+/// a compile error. Emitting blind and letting the compiler score every pair puts the
+/// ceiling at **17** on the files that survive, against this rule's 15. The "~150 mutants
+/// an exact same-type test would give" that reopened the row counted the superset and
+/// assumed the fraction — the same estimation error §9 of the roadmap has now made six
+/// times, and the first time it was priced into a milestone.
+let private argSwaps (cx: FileScan) (mFull: Range) (elems: SynExpr list) (whole: SynExpr) =
+    let isPinned, swapWithin, sameTypeByIndex, mk =
+        isPinned cx, swapWithin cx.Ft, sameTypeByIndex cx.TypeIndex, mk cx
+    // `Type(Prop = v, Other = w)` and `f (?x = a, ?y = b)` are ORDER-INSENSITIVE by
+    // language rule — a swap involving one is an equivalent mutant by construction, not a
+    // question about the code. Same screen as #209's, read one level up. Per PAIR rather
+    // than per argument list, so `M(1, 2, opt = true)` keeps the swap it does have.
+    let isNamed (x: SynExpr) =
+        match x with
+        | EqApp _ -> true
+        | _ -> false
+    // Row 16's operand-swap half: `s.Replace(a, b)` → `s.Replace(b, a)`. The callee's
+    // SIGNATURE proves the two arguments same-typed, so this admits the pairs the literal
+    // rule cannot — a `Replace` of two variables, which is the shape row 16 was ranked on
+    // (`decodeSlashes`) once the arguments stop being constants.
+    let calleeProvesSameType =
+        match calleeNames whole with
+        | [] -> false
+        | names ->
+            match sameTypeArgMethods.TryGetValue(List.last names) with
+            | true, n -> n = List.length elems
+            | _ -> false
+
+    if not (isPinned mFull) || isDiagnosticCall whole then
+        []
+    else
+        let arr = List.toArray elems
+
+        let swaps =
+            [
+                for i in 0 .. arr.Length - 2 do
+                    if
+                        not (isNamed arr.[i] || isNamed arr.[i + 1])
+                        && (calleeProvesSameType
+                            || sameLiteralClass arr.[i] arr.[i + 1]
+                            || sameTypeByIndex arr.[i] arr.[i + 1])
+                    then
+                        match swapWithin mFull arr.[i].Range arr.[i + 1].Range with
+                        | Some s -> yield s
+                        | None -> ()
+            ]
+
+        if List.isEmpty swaps then
+            []
+        else
+            mk mFull mFull swaps "Argument"
+
+/// Row 11's `Seq` half (#239, folded in from #188). `Seq.filter p` is `seq<'a> -> seq<'a>`
+/// like its `List` and `Array` siblings, but the SOURCE need not be a `seq`: F# coerces an
+/// `int[]` into the call, so the original arm is `seq<int>` while the stage-less arm is
+/// still `int[]`, and a whole-span row's two arms must be type-IDENTICAL. The typed tier
+/// answers exactly the question that leaves open — *is the source already a `seq`?*
+///
+/// Only the source shapes that ARE a symbol use resolve, and everything else declines:
+/// the common `xs |> Seq.map f |> Seq.skip 1` has an application on its left and no
+/// per-expression type exists for it, which is the same boundary `sameTypeByIndex` draws
+/// and for the same reason.
+let private isSeqSource (typeIndex: TypeIndex) (lhs: SynExpr) =
+    let rec bare (e: SynExpr) =
+        match e with
+        | SynExpr.Paren(inner, _, _, _) -> bare inner
+        | _ -> e
+
+    match bare lhs with
+    | SynExpr.Ident _
+    | SynExpr.LongIdent _
+    | SynExpr.DotGet _ -> typeIndex.IsSeq (bare lhs).Range
+    | _ -> false
+
+/// Row 11 — is this `|>` stage both exactly endomorphic and fully configured
+/// (`List.rev`, `Array.filter p`)? See `pipelineStageModules` for why `Seq` needs `lhs`.
+let private isPipelineStage (typeIndex: TypeIndex) (lhs: SynExpr) (rhs: SynExpr) =
+    let isSeqSource = isSeqSource typeIndex
+
+    let rec headAndArity (h: SynExpr) (n: int) =
+        match h with
+        | SynExpr.App(_, false, f, _, _) -> headAndArity f (n + 1)
+        | SynExpr.LongIdent(_, SynLongIdent(ids, _, _), _, _) when List.length ids >= 2 -> Some(ids, n)
+        | _ -> None
+
+    match headAndArity rhs 0 with
+    | Some(ids, applied) ->
+        let moduleName = (ids |> List.rev |> List.item 1).idText
+
+        match pipelineStageArity.TryGetValue (List.last ids).idText with
+        | true, arity ->
+            arity = applied
+            && (pipelineStageModules.Contains moduleName
+                || (moduleName = "Seq" && isSeqSource lhs))
+        | _ -> false
+    | None -> false
+
+/// `--collection-literals` — the site's slice with element `i` and ONE separator excised,
+/// per element. Everything outside the cut — the brackets, the spacing, any trailing
+/// layout — survives verbatim, so this row rebuilds nothing and carries no layout risk of
+/// its own. The separator taken is the one AFTER the element, except for the last, which
+/// takes the one before: any other choice leaves a dangling `;` on one end or the other.
+/// A single-element literal drops to `[]`/`[||]`, which unifies with the `else` arm's
+/// concrete type — the whole-span rows' type-identity law is met by construction here,
+/// since every arm is the same literal minus a value.
+let private dropEach (ft: FileText) (mFull: Range) (elems: SynExpr list) =
+    let ss = offsetAt ft mFull.StartLine mFull.StartColumn
+    let se = offsetAt ft mFull.EndLine mFull.EndColumn
+
+    let bounds =
+        elems
+        |> List.map (fun x ->
+            offsetAt ft x.Range.StartLine x.Range.StartColumn, offsetAt ft x.Range.EndLine x.Range.EndColumn)
+
+    if
+        ss < 0
+        || se <= ss
+        || bounds |> List.exists (fun (a, b) -> a < ss || b > se || b <= a)
+    then
+        []
+    else
+        let arr = List.toArray bounds
+
+        [
+            for i in 0 .. arr.Length - 1 do
+                let (s, e2) = arr.[i]
+
+                let cutS, cutE =
+                    if arr.Length = 1 then s, e2
+                    elif i < arr.Length - 1 then s, fst arr.[i + 1]
+                    else snd arr.[i - 1], e2
+
+                if cutE > cutS then
+                    yield ft.Text.Substring(ss, cutS - ss) + ft.Text.Substring(cutE, se - cutE)
+        ]
+
+/// `--pattern-constants` — the mutable constants of one `match`, paired with the
+/// replacement each takes. Char and String only, and the two exclusions are the row's
+/// whole law:
+///
+///  * **Bool is out.** A bool pattern has exactly two constants, so negating one always
+///    produces a duplicate or unreachable arm — FS0026, a warning most of the time and a
+///    build break under `--warnaserror`. The same mutation is already row 2's wherever
+///    the bool is an expression, so nothing is lost.
+///  * **Numeric is out.** A numeric pattern constant is a numeric literal, and those are
+///    already dispositioned behind `--numeric-literals` on the C# side; collecting them
+///    here would gate one row behind two flags.
+let private mutablePatternConsts (ft: FileText) (clauses: SynMatchClause list) =
+    [
+        for SynMatchClause(pat = clausePat) in clauses do
+            for (m, k) in patternConsts clausePat do
+                let src = sourceAt ft m
+
+                match k with
+                | SynConst.Char ch when ch <> '\000' && src.StartsWith("'", StringComparison.Ordinal) ->
+                    yield m, "'\\000'"
+                | SynConst.String(text, _, _) when
+                    text <> ""
+                    && (src.StartsWith("\"", StringComparison.Ordinal)
+                        || src.StartsWith("@\"", StringComparison.Ordinal))
+                    ->
+                    yield m, "\"\""
+                | _ -> ()
+    ]
+
+/// Conditional forcing (`--force-conditionals`): the C# side's `Conditionals.cs`.
+let private conditionalRows (cx: FileScan) (e: SynExpr) =
+    let gated, whole = cx.Gated, whole cx
+
+    [
+        if gated GatedOperator.ForceConditionals then
+            // Conditional forcing — `if c then` → `if true` / `if false`, the F# spelling of
+            // the C# walk's row, and the one gated row whose floor is **V** rather than N:
+            // it asks a coverage question ("is this branch reached?") where the rest of the
+            // set asks assertion questions, and it doubles the mutants at every predicate.
+            // Both arms are `bool`, so it is total. A literal condition is skipped — forcing
+            // it is either a no-op or row 2's mutant wearing this row's category.
+            // csc-mutato forces a ternary over a bare bool by default (#453,
+            // docs/wayfinder/FORCE-CONDITIONALS.md). F# has no ternary apart from
+            // `if … then … else`, so the whole row stays gated on this side.
+            match e with
+            | SynExpr.IfThenElse(ifExpr = cond) ->
+                match cond with
+                | SynExpr.Const(SynConst.Bool _, _) -> ()
+                | _ -> yield! whole cond.Range [ "true"; "false" ] "ForcedConditional"
+            | _ -> ()
+    ]
+
+/// `--option-defaults`: `Option.defaultValue d x` -> `d`.
+let private optionDefaultRows (cx: FileScan) (e: SynExpr) =
+    let gated, ft, mk = cx.Gated, cx.Ft, mk cx
+
+    [
+        if gated GatedOperator.OptionDefaults then
+            match appCall e with
+            | Some(names, args) when List.length args = 2 ->
+                match optionDefaultArg.TryGetValue(String.Join(".", names)) with
+                | true, i ->
+                    let src = sourceAt ft (List.item i args).Range
+
+                    if src <> "" then
+                        yield! mk e.Range e.Range [ src ] "OptionDefault"
+                | _ -> ()
+            | _ -> ()
+    ]
+
+/// `--collection-literals`: drop one element of a small list or array literal.
+let private collectionLiteralRows (cx: FileScan) (e: SynExpr) =
+    let gated, say, mk, dropEach = cx.Gated, cx.Say, mk cx, dropEach cx.Ft
+
+    [
+        if gated GatedOperator.CollectionLiterals then
+            match listElements e with
+            | Some(elems, mFull) when not (List.isEmpty elems) ->
+                if List.length elems > SmallCollectionMax then
+                    say
+                        $"[fsc-mutato] collection-literals: declined a {List.length elems}-element literal at line {mFull.StartLine} (data table, needs the collapse HOM)"
+                else
+                    yield! mk mFull mFull (dropEach mFull elems) "CollectionLiteral"
+            | _ -> ()
+    ]
+
+/// `--pattern-constants`: the C# side's `Patterns.cs`.
+let private patternRows (cx: FileScan) (e: SynExpr) =
+    let gated, say, mkAt, mutablePatternConsts =
+        cx.Gated, cx.Say, mkAt cx, mutablePatternConsts cx.Ft
+
+    [
+        if gated GatedOperator.PatternConstants then
+            // The site is the WHOLE `match`, never the pattern, and that is forced rather than
+            // chosen: a schema is `(if Mutato.MutantContext.Sel … then A else B)`, an
+            // EXPRESSION, and no F# pattern position admits one. The only place a schema can
+            // stand is around the match itself, so each arm carries a complete copy of it and
+            // the constant differs between them — `mk`'s `mRepl` sub-range does the rest,
+            // exactly as it does for a binary operator's token inside its application.
+            //
+            // That duplication is the second half of this row's floor and the reason the cap
+            // below is the data-table boundary: a 20-arm dispatch table with 20 mutable
+            // constants would emit 21 copies of itself.
+            match e with
+            | SynExpr.Match(clauses = cs; range = mFull)
+            | SynExpr.MatchLambda(matchClauses = cs; range = mFull) ->
+                let consts = mutablePatternConsts cs
+
+                if List.length consts > SmallCollectionMax then
+                    say
+                        $"[fsc-mutato] pattern-constants: declined a {List.length consts}-constant match at line {mFull.StartLine} (data table, needs the collapse HOM)"
+                else
+                    // ONE candidate, N replacements — never N candidates over one span. See
+                    // the note on `Mut`: two candidates sharing a span nest, and the parent's
+                    // replacement then lands in no gap and renders as the original.
+                    yield! mkAt mFull consts "PatternConstant"
+            | _ -> ()
+    ]
+
+/// Row 9, the match guard.
+let private matchGuardRows (cx: FileScan) (e: SynExpr) =
+    let guardSpans, ft, whole = cx.GuardSpans, cx.Ft, whole cx
+
+    [
+        // Row 9 — the match-guard family, keyed by SPAN rather than by shape (a guard is an
+        // arbitrary expression, so this is ADDITIVE to whichever row the expression itself
+        // matches in `candidatesInFile`'s dispatch). `g` → `true` is guard REMOVAL spelled as an expression: identical
+        // behaviour, and it keeps the guard's text in the dormant arm, so it cannot make a
+        // later arm look unreachable the way deleting the `when` clause would. The negation
+        // is the other half of the roadmap's row.
+        //
+        // The negation is the corpus's only replacement that prepends text ahead of the site's
+        // own slice, so it is the only one that has to pay the re-indent back — see
+        // `wrapSlice` (#263).
+        if guardSpans.Count > 0 then
+            let gs = offsetAt ft e.Range.StartLine e.Range.StartColumn
+            let ge = offsetAt ft e.Range.EndLine e.Range.EndColumn
+
+            if guardSpans.Contains(gs, ge) then
+                yield! whole e.Range [ "true"; wrapSlice "not (" (sourceAt ft e.Range) ")" ] "Guard"
+    ]
+
+/// Rows 15-17, the applied `.Method(…)` call: the C# side's `Calls.cs` and `SiblingSwap.cs`.
+let private callRows (cx: FileScan) (e: SynExpr) =
+    let gated, ft, mk, isPinned = cx.Gated, cx.Ft, mk cx, isPinned cx
+
+    [
+        // Tranche 3, rows 15-17 — the applied `.Method(…)` call, which no other row reaches:
+        // rows 12-13 see the ARGUMENTS of one, row 10 only the F#-module spelling. Matched
+        // ADDITIVELY, ahead of the row-13 branch that would otherwise swallow the whole shape,
+        // so a `.Replace(a, b)` keeps its operand swap as well as this row's no-op.
+        match bclCall e with
+        | Some(qualifier, fnId, receiver, arg, mFull) ->
+            // Row 17's static half first: `Min`/`Max` sit in both tables, and one site
+            // collected twice is two catalogued mutants with one meaning.
+            let lookupStatic (tables: IDictionary<string, IDictionary<string, string> * string>) =
+                match tables.TryGetValue qualifier with
+                | true, (table, category) ->
+                    match table.TryGetValue fnId.idText with
+                    | true, sibling -> Some(sibling, category)
+                    | _ -> None
+                | _ -> None
+
+            let staticSwap =
+                match lookupStatic staticFnSwap with
+                | Some hit -> Some hit
+                // `--blank-predicates` (row 18) reads as one more static pair, so it shares
+                // the whole of tranche 3's emission path — a single-token replacement inside
+                // the call, everything else verbatim.
+                | None ->
+                    if gated GatedOperator.BlankPredicates then
+                        lookupStatic gatedStaticFnSwap
+                    else
+                        None
+
+            match staticSwap with
+            | Some(sibling, _) when
+                siblingNeedsOneArgument.Contains sibling
+                && (not (isOneArgument arg) || isNamedArgument arg)
+                ->
+                ()
+            | Some(sibling, category) -> yield! mk mFull fnId.idRange [ sibling ] category
+            | None ->
+                // Rows 15 and 17 (instance half) plus the reused C# Linq table — one token
+                // inside the call, everything else verbatim.
+                match instanceMethodSwap.TryGetValue fnId.idText with
+                | true, (sibling, category) ->
+                    let unitArg =
+                        match arg with
+                        | SynExpr.Const(SynConst.Unit, _) -> true
+                        | _ -> false
+
+                    if not (unitArg && siblingNeedsArgument.Contains sibling) then
+                        yield! mk mFull fnId.idRange [ sibling ] category
+                | _ -> ()
+            // Row 16's no-op half: `s.Replace(a, b)` → `s`, the question "is this substitution
+            // asserted at all?" that the operand swap cannot put. A whole-span row, so the two
+            // arms must be type-IDENTICAL (the tranche-2 law): `String.Replace` and
+            // `StringBuilder.Replace` both return their own receiver's type, which is what makes
+            // the receiver a legal arm. A `Regex.Replace(input, repl)` — string out, `Regex`
+            // receiver — does not, and is exactly what the pinned guard is here for: mis-typed,
+            // it is an FS0001 on the mutated line and drops, but in unpinned result position it
+            // would escape into a binding's inferred signature and cost the whole file.
+            if fnId.idText = "Replace" && isPinned mFull then
+                let argCount =
+                    match arg with
+                    | SynExpr.Paren(SynExpr.Tuple(false, xs, _, _), _, _, _) -> List.length xs
+                    | _ -> 1
+
+                let src = sourceAt ft receiver
+
+                if argCount = 2 && src <> "" then
+                    yield! mk mFull mFull [ src ] "Unwrap"
+        | None -> ()
+    ]
+
+/// The infix operator rows (the C# side's `Binary.cs`): the operator swap, row 5's connective
+/// operands, row 7's string-concat swap, row 11's pipeline stage and row 12's composition swap.
+let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: SynExpr) (mFull: Range) =
+    let ft, typeIndex, namedArgEqs = cx.Ft, cx.TypeIndex, cx.NamedArgEqs
+
+    let mk, whole, isPinned, swapWithin, isPipelineStage =
+        mk cx, whole cx, isPinned cx, swapWithin cx.Ft, isPipelineStage cx.TypeIndex
+
+    [
+        match opIdent opExpr with
+        | Some(name, mOp) ->
+            // `+` on strings has no `-`; the operand SWAP is the row that serves it
+            // instead (row 7). It replaces a drop the backstop used to pay for with a
+            // real mutant: for template building the order IS the semantics.
+            let stringConcat =
+                name = "op_Addition" && (isStringish typeIndex lhs || isStringish typeIndex rhs)
+
+            if stringConcat then
+                let ls = offsetAt ft lhs.Range.StartLine lhs.Range.StartColumn
+                let le = offsetAt ft lhs.Range.EndLine lhs.Range.EndColumn
+                let rs = offsetAt ft rhs.Range.StartLine rhs.Range.StartColumn
+                let re = offsetAt ft rhs.Range.EndLine rhs.Range.EndColumn
+
+                if ls >= 0 && le > ls && rs >= le && re > rs then
+                    let l = ft.Text.Substring(ls, le - ls)
+                    let r = ft.Text.Substring(rs, re - rs)
+                    // Textually equal operands swap to themselves — a catalogued mutant
+                    // no test can kill. The separator carries the operator token and its
+                    // spacing, so `a+b` swaps to `b+a` and `a + b` to `b + a`.
+                    if l <> r then
+                        yield! mk mFull mFull [ r + ft.Text.Substring(le, rs - le) + l ] "StringConcat"
+            else
+                match opSwap.TryGetValue name with
+                | true, (newOps, category) ->
+                    let tok = sourceAt ft mOp
+                    let os = offsetAt ft mOp.StartLine mOp.StartColumn
+                    let oe = offsetAt ft mOp.EndLine mOp.EndColumn
+
+                    if
+                        tok <> ""
+                        && tok.Length <= 3
+                        && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c))
+                        && not (namedArgEqs.Contains(os, oe))
+                    then
+                        yield! mk mFull mOp newOps category
+                | _ -> ()
+            // Row 5 — the connective's OPERANDS, which the operator table cannot reach:
+            // `a && b` → `true && b` asks "does anything pin `a` on its own?", the
+            // question `&& → ||` never puts. A literal operand is skipped: forcing it is
+            // either a no-op or row 2's mutant under another name.
+            match neutralOf name with
+            | Some neutral ->
+                for operand in [ lhs; rhs ] do
+                    match operand with
+                    | SynExpr.Const(SynConst.Bool _, _) -> ()
+                    | _ -> yield! whole operand.Range [ neutral ] "LogicalOperand"
+            | None -> ()
+            // Row 11 — pipeline-stage removal: `xs |> List.rev |> f` -> `xs |> f`. The
+            // site is the INNER pipe (`xs |> List.rev`) and the replacement is its own
+            // left side, so this is a whole-span row that deletes a same-line segment —
+            // the one tranche-2 shape with no layout risk at all.
+            if name = "op_PipeRight" && isPipelineStage lhs rhs then
+                let src = sourceAt ft lhs.Range
+
+                if src <> "" then
+                    yield! mk mFull mFull [ src ] "Pipeline"
+            // Row 12 — composition-operand swap: `f >> g` -> `g >> f`, `f >=> g` ->
+            // `g >=> f`. The question it puts is "does the order of your handler,
+            // middleware or parser composition matter, and do your tests know?" —
+            // Giraffe's `applyBefore` and `applyAfter` differ by nothing else.
+            //
+            // Emitted wherever the result type is PINNED by something other than the swap
+            // itself (see `isPinned`): every other position contains a mis-typed swap as
+            // one attributable FS0001 on the mutated line, which the backstop drops. A
+            // left-nested chain (`f >> g >> h` is `(f >> g) >> h`) yields a candidate per
+            // level, and re-associating the textual swap is a no-op — composition is
+            // associative, so `h >> f >> g` means what `h >> (f >> g)` means.
+            //
+            // The syntactic guard over-screens, and #239 measured it: on Giraffe it
+            // declines 23 candidates of which **22 compile** and one costs a whole file. The
+            // exact test is `IsSwapSafeOp` — the operator's own two operand positions are
+            // the same concrete type, so the site's type is fixed whichever operand goes
+            // where and no inferred signature can move. Giraffe's `>=>` is
+            // `HttpHandler -> HttpHandler -> HttpHandler`, so `let ok x = setStatusCode
+            // 200 >=> x` is admitted; `Middleware.fs`'s `let func = Some >>
+            // Task.FromResult` is not, because `>>` is generic and stays declined. The
+            // syntactic guard remains the answer whenever the typed pass has nothing to
+            // say, which is always with the tier off.
+            if
+                composeOps.Contains(sourceAt ft mOp)
+                && (isPinned mFull || typeIndex.IsSwapSafeOp mOp)
+            then
+                match swapWithin mFull lhs.Range rhs.Range with
+                | Some swapped -> yield! mk mFull mFull [ swapped ] "Composition"
+                | None -> ()
+        | None -> ()
+    ]
+
+// Row 14 — unit-expression removal, the F# BlockRemoval: the HEAD of a sequential
+// becomes `()`. A non-unit head is legal here — it is only an FS0020 *warning*, not an
+// error — so the mutated arm (`unit`) and the original arm (the head's own type) do not
+// unify (FS0001); the `ElseWrap` `ignore (…)` collapses the original arm to `unit`
+// without changing its side effects, so the schema type-checks whatever the head's type.
+//
+// The row is spelled `do (if …)` rather than `(if …)`, and that is not cosmetic:
+// a bare parenthesised expression as a STATEMENT of a computation expression is
+// FS0792, "this construct is ambiguous as part of a computation expression". Every
+// other row nests its schema inside a larger expression and never meets the rule;
+// this row's site IS the statement. `do (…)` is legal in all four positions a
+// sequential head can occupy — plain body, match arm, `seq`/`task` CE, loop body —
+// so the prefix is unconditional rather than CE-detected (measured on all four).
+let private statementRemovalRows (cx: FileScan) (head: SynExpr) =
+    let ft, printers, isInvariant, comprehensions, ceConstructs, whole =
+        cx.Ft, cx.Printers, cx.IsInvariant, cx.Comprehensions, cx.CeConstructs, whole cx
+
+    [
+        let hs = offsetAt ft head.Range.StartLine head.Range.StartColumn
+        let he = offsetAt ft head.Range.EndLine head.Range.EndColumn
+
+        match head with
+        // `do expr` is a statement keyword, not an expression — the schema would put it
+        // inside parens. Its operand is reachable as its own site anyway.
+        | SynExpr.Do _ -> ()
+        // The M5 registry's N floor: a statement that only writes human-facing text is
+        // one no assertion inspects, so removing it manufactures a survivor.
+        | _ when isDiagnosticStatement printers isInvariant head -> ()
+        | _ when hs < 0 || he <= hs -> ()
+        // `[ a; b ]` is a Sequential whose parts are ELEMENTS, not statements.
+        | _ when comprehensions |> List.exists (fun (s, e2) -> hs >= s && he <= e2) -> ()
+        // …and the head must CONTAIN no CE keyword construct, not merely fail to be one.
+        | _ when ceConstructs |> List.exists (fun (s, e2) -> s >= hs && e2 <= he) -> ()
+        | _ ->
+            yield!
+                (whole head.Range [ "()" ] "BlockRemoval"
+                 |> List.map (fun c ->
+                     { c with
+                         Prefix = "do "
+                         ElseWrap = ("ignore (", ")")
+                     }))
+    ]
 
 let private candidatesInFile
     (ft: FileText)
@@ -2422,640 +3179,46 @@ let private candidatesInFile
     let comprehensions = comprehensionSpans ft exprs
     let ceConstructs = ceConstructSpans ft exprs
 
-    /// One candidate spanning `mFull` whose replacements each target their OWN sub-range of
-    /// it. Every family funnels through here — the binary-operator branch points its range at
-    /// the operator token inside the site, the literal branch at the whole site (the schema
-    /// then dispatches between `""` and the original literal rather than between two
-    /// spellings of one expression), and `--pattern-constants` points each of N ranges at a
-    /// different constant inside one `match`. `display` is what the Symbol column shows on the
-    /// left of the arrow.
-    let mkAt (mFull: Range) (repls: (Range * string) list) (category: string) : Cand list =
-        let s = offsetAt ft mFull.StartLine mFull.StartColumn
-        let e2 = offsetAt ft mFull.EndLine mFull.EndColumn
+    let cx =
+        {
+            Ft = ft
+            Unshiftable = unshiftable
+            TypeMatches = typeMatches
+            TypeIndex = typeIndex
+            Gated = gated
+            Say = say
+            TypeScopes = types
+            AllBindings = allBindings
+            Bindings = bindings
+            Tokens = tokens
+            MemberHashes = memberHashes
+            GuardSpans = guardSpans
+            UnpinnedSpans = unpinnedSpans
+            Printers = printers
+            IsInvariant = isInvariant
+            Invariants = invariants
+            NamedArgEqs = namedArgEqs
+            Comprehensions = comprehensions
+            CeConstructs = ceConstructs
+        }
 
-        let declType =
-            if s >= 0 then
-                innermost types s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue ""
-            else
-                ""
-
-        if
-            s < 0
-            || e2 <= s
-            || not (typeMatches declType)
-            || invariants |> List.exists (fun (a, b) -> s >= a && e2 <= b)
-        then
-            []
-        else
-            let muts =
-                [
-                    for (mRepl, newOp) in repls do
-                        let os = offsetAt ft mRepl.StartLine mRepl.StartColumn
-                        let oe = offsetAt ft mRepl.EndLine mRepl.EndColumn
-                        // A replacement textually equal to what it replaces is a phantom —
-                        // catalogued, dispatched, and unkillable. One check here covers every row
-                        // rather than each row re-deriving its own (`""` → `""`, `when true` →
-                        // `true`, `'\000'`).
-                        if os >= s && oe <= e2 && oe > os && newOp <> ft.Text.Substring(os, oe - os) then
-                            yield
-                                {
-                                    Id = 0
-                                    NewOp = newOp
-                                    OpStart = os
-                                    OpEnd = oe
-                                    Display = trunc (ft.Text.Substring(os, oe - os))
-                                }
-                ]
-
-            if List.isEmpty muts then
-                []
-            else
-                let slice = ft.Text.Substring(s, e2 - s)
-                let multi = slice.Contains '\n'
-
-                if multi && not (reindentSafe unshiftable slice s e2) then
-                    []
-                else
-                    [
-                        {
-                            Muts = muts
-                            Start = s
-                            End = e2
-                            Category = category
-                            DeclaringType = (if declType = "" then "<file>" else declType)
-                            MethodName =
-                                innermost bindings s
-                                |> Option.map (fun sc -> sc.Name)
-                                |> Option.defaultValue "<module>"
-                            Member = memberHash ft tokens memberHashes allBindings types s
-                            Line = mFull.StartLine
-                            Col = mFull.StartColumn
-                            EndLine = mFull.EndLine
-                            EndCol = mFull.EndColumn
-                            MultiLine = multi
-                            Prefix = ""
-                            ElseWrap = ("", "")
-                        }
-                    ]
-
-    /// The common shape: every replacement targets the SAME sub-range.
-    let mk (mFull: Range) (mRepl: Range) (newOps: string list) (category: string) =
-        mkAt mFull [ for o in newOps -> mRepl, o ] category
-
-    /// A whole-span row: the site's entire slice becomes `newOps`. `mRepl = mFull`, which is
-    /// what `render` keys its whole-span arm on.
-    let whole (m: Range) (newOps: string list) (category: string) = mk m m newOps category
-
-    /// The neutral element of a boolean connective — the value that makes the operand stop
-    /// contributing (row 5). Forcing the COLLAPSING element instead (`&&` → `false`) turns
-    /// the whole condition constant and belongs to `--force-conditionals` (#191), not here.
-    let neutralOf =
-        function
-        | "op_BooleanAnd" -> Some "true"
-        | "op_BooleanOr" -> Some "false"
-        | _ -> None
-
-    /// The pinned-result-type guard (rows 12 and 13, #189). A site whose type escapes into an
-    /// unannotated binding's inferred signature is not collectable: see `unpinned` in
-    /// `collectExprsAndBindings` for why the backstop cannot clean up after it.
-    let isPinned (m: Range) =
-        let s = offsetAt ft m.StartLine m.StartColumn
-        let e = offsetAt ft m.EndLine m.EndColumn
-        s < 0 || e <= s || not (unpinnedSpans.Contains(s, e))
-
-    /// The whole of `site`, with the two sub-slices `a` and `b` exchanged in place and every
-    /// other character — the operator token, the comma, the enclosing parens, the spacing —
-    /// kept verbatim. This is the entire emission of both operand-swap rows: `a >> b` becomes
-    /// `b >> a`, `Thing(x, y, z)` becomes `Thing(y, x, z)`.
-    ///
-    /// Returned as a replacement for the WHOLE site rather than for the `a`…`b` stretch,
-    /// because rows 12 and 13 are whole-span rows and `render` splices an arm over the site's
-    /// entire slice — anything outside `a`…`b` would otherwise be silently dropped from the
-    /// mutated arm. `None` unless the three ranges nest and order properly, which a
-    /// synthesised range need not.
-    let swapWithin (site: Range) (a: Range) (b: Range) =
-        let ss = offsetAt ft site.StartLine site.StartColumn
-        let se = offsetAt ft site.EndLine site.EndColumn
-        let ls = offsetAt ft a.StartLine a.StartColumn
-        let le = offsetAt ft a.EndLine a.EndColumn
-        let rs = offsetAt ft b.StartLine b.StartColumn
-        let re = offsetAt ft b.EndLine b.EndColumn
-
-        if ss < 0 || ls < ss || le <= ls || rs < le || re <= rs || se < re then
-            None
-        else
-            Some(
-                ft.Text.Substring(ss, ls - ss)
-                + ft.Text.Substring(rs, re - rs)
-                + ft.Text.Substring(le, rs - le)
-                + ft.Text.Substring(ls, le - ls)
-                + ft.Text.Substring(re, se - re)
-            )
-
-    /// The dotted name a call or a `new` names, for the M5 registry's third consumer: a call
-    /// whose arguments are human-facing diagnostic text has no assertion that could detect
-    /// them being swapped, so row 13 would manufacture a survivor per site.
-    let calleeNames (e: SynExpr) =
-        match e with
-        | SynExpr.New(targetType = SynType.LongIdent(SynLongIdent(ids, _, _))) -> ids |> List.map (fun i -> i.idText)
-        | _ ->
-            match appCall e with
-            | Some(names, _) -> names
-            | None -> []
-
-    let isDiagnosticCall (e: SynExpr) =
-        match calleeNames e with
-        | [] -> false
-        | names ->
-            let n = List.last names
-
-            printfFormatArg.ContainsKey n
-            || diagnosticMessageFns.Contains n
-            || n.EndsWith("Exception", StringComparison.Ordinal)
-            || (n = "Assert" && (names |> List.rev |> List.tryItem 1) = Some "Debug")
-
-    /// Two arguments that provably share a type without asking the compiler: literals of the
-    /// same `SynConst` CASE. `"a"`/`"b"` are both `string`, `1`/`22` both `int`, `'/'`/`'_'`
-    /// both `char` — and the case distinction keeps `1` away from `1L` and `1.0`, which the
-    /// text alone would not. A unit-of-measure literal is excluded: `1<m>` and `1<s>` are one
-    /// case and two types.
-    ///
-    /// Row 13's admission test WITHOUT the typed tier, and far narrower than the row was
-    /// scoped — see the block comment on `argSwaps` for the measurement that narrowed it,
-    /// and `sameTypeByIndex` for the tier's answer to the same question.
-    let sameLiteralClass (a: SynExpr) (b: SynExpr) =
-        match a, b with
-        | SynExpr.Const(SynConst.Measure _, _), _
-        | _, SynExpr.Const(SynConst.Measure _, _) -> false
-        | SynExpr.Const(ca, _), SynExpr.Const(cb, _) -> ca.GetType() = cb.GetType()
-        | _ -> false
-
-    /// Row 13's admission test WITH the typed tier (M6c, #211) — the exact same-type question
-    /// `sameLiteralClass` can only approximate, asked of the checker instead of guessed from
-    /// the token.
-    ///
-    /// It answers for the argument shapes that ARE a symbol use — a bare identifier, a
-    /// qualified value, a property access — and declines everything else, which is deliberate
-    /// rather than a gap to close later. `GetAllUsesOfAllSymbols` types *uses*, not
-    /// expressions: an argument like `h next` has no use at its own range, only a use of `h`
-    /// at the head, and peeling a result type off the head's arity would be reconstructing the
-    /// checker's job from outside it. Both of the whole-file reverts that forced this row
-    /// closed were exactly that shape (`h next`, `StringValues …`), so declining applications
-    /// is not a coincidental limitation — it is the boundary the measurement drew.
-    let sameTypeByIndex (a: SynExpr) (b: SynExpr) =
-        // `M((x), y)` is the same call as `M(x, y)`; the parens are not part of the use's
-        // range, so unwrap them before asking — the same unwrap `isStringish` does.
-        let rec bare (e: SynExpr) =
-            match e with
-            | SynExpr.Paren(inner, _, _, _) -> bare inner
-            | _ -> e
-
-        let usable (e: SynExpr) =
-            match bare e with
-            | SynExpr.Ident _
-            | SynExpr.LongIdent _
-            | SynExpr.DotGet _ -> Some (bare e).Range
-            | _ -> None
-
-        match usable a, usable b with
-        | Some ra, Some rb ->
-            match typeIndex.TryType ra, typeIndex.TryType rb with
-            | Some ta, Some tb -> ta = tb
-            | _ -> false
-        | _ -> false
-
-    /// Row 13 — same-type argument swap. The site is the WHOLE call, never the argument list
-    /// inside it, and that is the row's one structural constraint: F# takes a .NET method's
-    /// arguments SYNTACTICALLY, so `M((if … then (b, a) else (a, b)))` is a one-argument call
-    /// to a four-argument method, not a swap. Wrapping the call instead — `(if … then M(b, a)
-    /// else M(a, b))` — is correct for every callee shape at once: method, constructor, union
-    /// case, curried function.
-    ///
-    /// **Emitted only on same-class LITERAL pairs**, which is not where the row was scoped.
-    /// It was scoped to emit blind and let the backstop reject the mismatches, on the M4
-    /// finding that a type-invalid swap is blamed on the mutated line. Measured on Giraffe,
-    /// blind: **709 collected, 236 dropped (33%), four probe passes, and two WHOLE-FILE
-    /// REVERTS** — a net loss against the 515 the tranche started from. The M4 finding does
-    /// not carry, and the reason is specific: a composition swap mis-types the site itself,
-    /// while an argument swap mis-types what the site PRODUCES, and F# blames the consumer.
-    /// Both reverts are that shape —
-    ///   * `portMap.Add(p, h next)` (`Routing.fs:55`) fixes the type arguments of a
-    ///     `Dictionary<_, _>` declared on the line above; swapped, the error lands on the
-    ///     `TryGetValue` six lines DOWN;
-    ///   * `KeyValuePair(kvp.Key, StringValues …)` (`EndpointRouting.fs:292`) fixes the
-    ///     element type of a `Seq.map`; swapped, the error lands on the `|> Dictionary<…>`
-    ///     that consumes it.
-    /// Neither position is inside any mutant's span, so the backstop can only revert the file
-    /// — and both files are among Giraffe's richest.
-    ///
-    /// **M6c then measured what the exact test is actually worth, and it is not what the row
-    /// was reopened for.** `sameTypeByIndex` is that test, and on Giraffe it admits **one**
-    /// further pair. The 149 candidate pairs break down as 14 same-class literals, 1 typed
-    /// same-type match, and 134 pairs whose arguments are simply *different types* — which is
-    /// the whole point, since an argument swap between different types is not a mutant, it is
-    /// a compile error. Emitting blind and letting the compiler score every pair puts the
-    /// ceiling at **17** on the files that survive, against this rule's 15. The "~150 mutants
-    /// an exact same-type test would give" that reopened the row counted the superset and
-    /// assumed the fraction — the same estimation error §9 of the roadmap has now made six
-    /// times, and the first time it was priced into a milestone.
-    let argSwaps (mFull: Range) (elems: SynExpr list) (whole: SynExpr) =
-        // `Type(Prop = v, Other = w)` and `f (?x = a, ?y = b)` are ORDER-INSENSITIVE by
-        // language rule — a swap involving one is an equivalent mutant by construction, not a
-        // question about the code. Same screen as #209's, read one level up. Per PAIR rather
-        // than per argument list, so `M(1, 2, opt = true)` keeps the swap it does have.
-        let isNamed (x: SynExpr) =
-            match x with
-            | EqApp _ -> true
-            | _ -> false
-        // Row 16's operand-swap half: `s.Replace(a, b)` → `s.Replace(b, a)`. The callee's
-        // SIGNATURE proves the two arguments same-typed, so this admits the pairs the literal
-        // rule cannot — a `Replace` of two variables, which is the shape row 16 was ranked on
-        // (`decodeSlashes`) once the arguments stop being constants.
-        let calleeProvesSameType =
-            match calleeNames whole with
-            | [] -> false
-            | names ->
-                match sameTypeArgMethods.TryGetValue(List.last names) with
-                | true, n -> n = List.length elems
-                | _ -> false
-
-        if not (isPinned mFull) || isDiagnosticCall whole then
-            []
-        else
-            let arr = List.toArray elems
-
-            let swaps =
-                [
-                    for i in 0 .. arr.Length - 2 do
-                        if
-                            not (isNamed arr.[i] || isNamed arr.[i + 1])
-                            && (calleeProvesSameType
-                                || sameLiteralClass arr.[i] arr.[i + 1]
-                                || sameTypeByIndex arr.[i] arr.[i + 1])
-                        then
-                            match swapWithin mFull arr.[i].Range arr.[i + 1].Range with
-                            | Some s -> yield s
-                            | None -> ()
-                ]
-
-            if List.isEmpty swaps then
-                []
-            else
-                mk mFull mFull swaps "Argument"
-
-    /// Row 11's `Seq` half (#239, folded in from #188). `Seq.filter p` is `seq<'a> -> seq<'a>`
-    /// like its `List` and `Array` siblings, but the SOURCE need not be a `seq`: F# coerces an
-    /// `int[]` into the call, so the original arm is `seq<int>` while the stage-less arm is
-    /// still `int[]`, and a whole-span row's two arms must be type-IDENTICAL. The typed tier
-    /// answers exactly the question that leaves open — *is the source already a `seq`?*
-    ///
-    /// Only the source shapes that ARE a symbol use resolve, and everything else declines:
-    /// the common `xs |> Seq.map f |> Seq.skip 1` has an application on its left and no
-    /// per-expression type exists for it, which is the same boundary `sameTypeByIndex` draws
-    /// and for the same reason.
-    let isSeqSource (lhs: SynExpr) =
-        let rec bare (e: SynExpr) =
-            match e with
-            | SynExpr.Paren(inner, _, _, _) -> bare inner
-            | _ -> e
-
-        match bare lhs with
-        | SynExpr.Ident _
-        | SynExpr.LongIdent _
-        | SynExpr.DotGet _ -> typeIndex.IsSeq (bare lhs).Range
-        | _ -> false
-
-    /// Row 11 — is this `|>` stage both exactly endomorphic and fully configured
-    /// (`List.rev`, `Array.filter p`)? See `pipelineStageModules` for why `Seq` needs `lhs`.
-    let isPipelineStage (lhs: SynExpr) (rhs: SynExpr) =
-        let rec headAndArity (h: SynExpr) (n: int) =
-            match h with
-            | SynExpr.App(_, false, f, _, _) -> headAndArity f (n + 1)
-            | SynExpr.LongIdent(_, SynLongIdent(ids, _, _), _, _) when List.length ids >= 2 -> Some(ids, n)
-            | _ -> None
-
-        match headAndArity rhs 0 with
-        | Some(ids, applied) ->
-            let moduleName = (ids |> List.rev |> List.item 1).idText
-
-            match pipelineStageArity.TryGetValue (List.last ids).idText with
-            | true, arity ->
-                arity = applied
-                && (pipelineStageModules.Contains moduleName
-                    || (moduleName = "Seq" && isSeqSource lhs))
-            | _ -> false
-        | None -> false
-
-    /// `--collection-literals` — the site's slice with element `i` and ONE separator excised,
-    /// per element. Everything outside the cut — the brackets, the spacing, any trailing
-    /// layout — survives verbatim, so this row rebuilds nothing and carries no layout risk of
-    /// its own. The separator taken is the one AFTER the element, except for the last, which
-    /// takes the one before: any other choice leaves a dangling `;` on one end or the other.
-    /// A single-element literal drops to `[]`/`[||]`, which unifies with the `else` arm's
-    /// concrete type — the whole-span rows' type-identity law is met by construction here,
-    /// since every arm is the same literal minus a value.
-    let dropEach (mFull: Range) (elems: SynExpr list) =
-        let ss = offsetAt ft mFull.StartLine mFull.StartColumn
-        let se = offsetAt ft mFull.EndLine mFull.EndColumn
-
-        let bounds =
-            elems
-            |> List.map (fun x ->
-                offsetAt ft x.Range.StartLine x.Range.StartColumn, offsetAt ft x.Range.EndLine x.Range.EndColumn)
-
-        if
-            ss < 0
-            || se <= ss
-            || bounds |> List.exists (fun (a, b) -> a < ss || b > se || b <= a)
-        then
-            []
-        else
-            let arr = List.toArray bounds
-
-            [
-                for i in 0 .. arr.Length - 1 do
-                    let (s, e2) = arr.[i]
-
-                    let cutS, cutE =
-                        if arr.Length = 1 then s, e2
-                        elif i < arr.Length - 1 then s, fst arr.[i + 1]
-                        else snd arr.[i - 1], e2
-
-                    if cutE > cutS then
-                        yield ft.Text.Substring(ss, cutS - ss) + ft.Text.Substring(cutE, se - cutE)
-            ]
-
-    /// `--pattern-constants` — the mutable constants of one `match`, paired with the
-    /// replacement each takes. Char and String only, and the two exclusions are the row's
-    /// whole law:
-    ///
-    ///  * **Bool is out.** A bool pattern has exactly two constants, so negating one always
-    ///    produces a duplicate or unreachable arm — FS0026, a warning most of the time and a
-    ///    build break under `--warnaserror`. The same mutation is already row 2's wherever
-    ///    the bool is an expression, so nothing is lost.
-    ///  * **Numeric is out.** A numeric pattern constant is a numeric literal, and those are
-    ///    already dispositioned behind `--numeric-literals` on the C# side; collecting them
-    ///    here would gate one row behind two flags.
-    let mutablePatternConsts (clauses: SynMatchClause list) =
-        [
-            for SynMatchClause(pat = clausePat) in clauses do
-                for (m, k) in patternConsts clausePat do
-                    let src = sourceAt ft m
-
-                    match k with
-                    | SynConst.Char ch when ch <> '\000' && src.StartsWith("'", StringComparison.Ordinal) ->
-                        yield m, "'\\000'"
-                    | SynConst.String(text, _, _) when
-                        text <> ""
-                        && (src.StartsWith("\"", StringComparison.Ordinal)
-                            || src.StartsWith("@\"", StringComparison.Ordinal))
-                        ->
-                        yield m, "\"\""
-                    | _ -> ()
-        ]
+    let mk, whole, argSwaps = mk cx, whole cx, argSwaps cx
 
     [
         for e in exprs do
             // ---- the gated rows (#191). Additive and independent of the default walk below: a
             // gated row must be invisible when its flag is off, so each one tests its own flag
             // here rather than being filtered out downstream.
-            if gated GatedOperator.ForceConditionals then
-                // Conditional forcing — `if c then` → `if true` / `if false`, the F# spelling of
-                // the C# walk's row, and the one gated row whose floor is **V** rather than N:
-                // it asks a coverage question ("is this branch reached?") where the rest of the
-                // set asks assertion questions, and it doubles the mutants at every predicate.
-                // Both arms are `bool`, so it is total. A literal condition is skipped — forcing
-                // it is either a no-op or row 2's mutant wearing this row's category.
-                // csc-mutato forces a ternary over a bare bool by default (#453,
-                // docs/wayfinder/FORCE-CONDITIONALS.md). F# has no ternary apart from
-                // `if … then … else`, so the whole row stays gated on this side.
-                match e with
-                | SynExpr.IfThenElse(ifExpr = cond) ->
-                    match cond with
-                    | SynExpr.Const(SynConst.Bool _, _) -> ()
-                    | _ -> yield! whole cond.Range [ "true"; "false" ] "ForcedConditional"
-                | _ -> ()
-
-            if gated GatedOperator.OptionDefaults then
-                match appCall e with
-                | Some(names, args) when List.length args = 2 ->
-                    match optionDefaultArg.TryGetValue(String.Join(".", names)) with
-                    | true, i ->
-                        let src = sourceAt ft (List.item i args).Range
-
-                        if src <> "" then
-                            yield! mk e.Range e.Range [ src ] "OptionDefault"
-                    | _ -> ()
-                | _ -> ()
-
-            if gated GatedOperator.CollectionLiterals then
-                match listElements e with
-                | Some(elems, mFull) when not (List.isEmpty elems) ->
-                    if List.length elems > SmallCollectionMax then
-                        say
-                            $"[fsc-mutato] collection-literals: declined a {List.length elems}-element literal at line {mFull.StartLine} (data table, needs the collapse HOM)"
-                    else
-                        yield! mk mFull mFull (dropEach mFull elems) "CollectionLiteral"
-                | _ -> ()
-
-            if gated GatedOperator.PatternConstants then
-                // The site is the WHOLE `match`, never the pattern, and that is forced rather than
-                // chosen: a schema is `(if Mutato.MutantContext.Sel … then A else B)`, an
-                // EXPRESSION, and no F# pattern position admits one. The only place a schema can
-                // stand is around the match itself, so each arm carries a complete copy of it and
-                // the constant differs between them — `mk`'s `mRepl` sub-range does the rest,
-                // exactly as it does for a binary operator's token inside its application.
-                //
-                // That duplication is the second half of this row's floor and the reason the cap
-                // below is the data-table boundary: a 20-arm dispatch table with 20 mutable
-                // constants would emit 21 copies of itself.
-                match e with
-                | SynExpr.Match(clauses = cs; range = mFull)
-                | SynExpr.MatchLambda(matchClauses = cs; range = mFull) ->
-                    let consts = mutablePatternConsts cs
-
-                    if List.length consts > SmallCollectionMax then
-                        say
-                            $"[fsc-mutato] pattern-constants: declined a {List.length consts}-constant match at line {mFull.StartLine} (data table, needs the collapse HOM)"
-                    else
-                        // ONE candidate, N replacements — never N candidates over one span. See
-                        // the note on `Mut`: two candidates sharing a span nest, and the parent's
-                        // replacement then lands in no gap and renders as the original.
-                        yield! mkAt mFull consts "PatternConstant"
-                | _ -> ()
-            // Row 9 — the match-guard family, keyed by SPAN rather than by shape (a guard is an
-            // arbitrary expression, so this is ADDITIVE to whichever row the expression itself
-            // matches below). `g` → `true` is guard REMOVAL spelled as an expression: identical
-            // behaviour, and it keeps the guard's text in the dormant arm, so it cannot make a
-            // later arm look unreachable the way deleting the `when` clause would. The negation
-            // is the other half of the roadmap's row.
-            //
-            // The negation is the corpus's only replacement that prepends text ahead of the site's
-            // own slice, so it is the only one that has to pay the re-indent back — see
-            // `wrapSlice` (#263).
-            if guardSpans.Count > 0 then
-                let gs = offsetAt ft e.Range.StartLine e.Range.StartColumn
-                let ge = offsetAt ft e.Range.EndLine e.Range.EndColumn
-
-                if guardSpans.Contains(gs, ge) then
-                    yield! whole e.Range [ "true"; wrapSlice "not (" (sourceAt ft e.Range) ")" ] "Guard"
-            // Tranche 3, rows 15-17 — the applied `.Method(…)` call, which no other row reaches:
-            // rows 12-13 see the ARGUMENTS of one, row 10 only the F#-module spelling. Matched
-            // ADDITIVELY, ahead of the row-13 branch that would otherwise swallow the whole shape,
-            // so a `.Replace(a, b)` keeps its operand swap as well as this row's no-op.
-            match bclCall e with
-            | Some(qualifier, fnId, receiver, arg, mFull) ->
-                // Row 17's static half first: `Min`/`Max` sit in both tables, and one site
-                // collected twice is two catalogued mutants with one meaning.
-                let lookupStatic (tables: IDictionary<string, IDictionary<string, string> * string>) =
-                    match tables.TryGetValue qualifier with
-                    | true, (table, category) ->
-                        match table.TryGetValue fnId.idText with
-                        | true, sibling -> Some(sibling, category)
-                        | _ -> None
-                    | _ -> None
-
-                let staticSwap =
-                    match lookupStatic staticFnSwap with
-                    | Some hit -> Some hit
-                    // `--blank-predicates` (row 18) reads as one more static pair, so it shares
-                    // the whole of tranche 3's emission path — a single-token replacement inside
-                    // the call, everything else verbatim.
-                    | None ->
-                        if gated GatedOperator.BlankPredicates then
-                            lookupStatic gatedStaticFnSwap
-                        else
-                            None
-
-                match staticSwap with
-                | Some(sibling, _) when
-                    siblingNeedsOneArgument.Contains sibling
-                    && (not (isOneArgument arg) || isNamedArgument arg)
-                    ->
-                    ()
-                | Some(sibling, category) -> yield! mk mFull fnId.idRange [ sibling ] category
-                | None ->
-                    // Rows 15 and 17 (instance half) plus the reused C# Linq table — one token
-                    // inside the call, everything else verbatim.
-                    match instanceMethodSwap.TryGetValue fnId.idText with
-                    | true, (sibling, category) ->
-                        let unitArg =
-                            match arg with
-                            | SynExpr.Const(SynConst.Unit, _) -> true
-                            | _ -> false
-
-                        if not (unitArg && siblingNeedsArgument.Contains sibling) then
-                            yield! mk mFull fnId.idRange [ sibling ] category
-                    | _ -> ()
-                // Row 16's no-op half: `s.Replace(a, b)` → `s`, the question "is this substitution
-                // asserted at all?" that the operand swap cannot put. A whole-span row, so the two
-                // arms must be type-IDENTICAL (the tranche-2 law): `String.Replace` and
-                // `StringBuilder.Replace` both return their own receiver's type, which is what makes
-                // the receiver a legal arm. A `Regex.Replace(input, repl)` — string out, `Regex`
-                // receiver — does not, and is exactly what the pinned guard is here for: mis-typed,
-                // it is an FS0001 on the mutated line and drops, but in unpinned result position it
-                // would escape into a binding's inferred signature and cost the whole file.
-                if fnId.idText = "Replace" && isPinned mFull then
-                    let argCount =
-                        match arg with
-                        | SynExpr.Paren(SynExpr.Tuple(false, xs, _, _), _, _, _) -> List.length xs
-                        | _ -> 1
-
-                    let src = sourceAt ft receiver
-
-                    if argCount = 2 && src <> "" then
-                        yield! mk mFull mFull [ src ] "Unwrap"
-            | None -> ()
+            yield! conditionalRows cx e
+            yield! optionDefaultRows cx e
+            yield! collectionLiteralRows cx e
+            yield! patternRows cx e
+            yield! matchGuardRows cx e
+            yield! callRows cx e
 
             match e with
             | SynExpr.App(_, _, SynExpr.App(_, true, opExpr, lhs, _), rhs, mFull) ->
-                match opIdent opExpr with
-                | Some(name, mOp) ->
-                    // `+` on strings has no `-`; the operand SWAP is the row that serves it
-                    // instead (row 7). It replaces a drop the backstop used to pay for with a
-                    // real mutant: for template building the order IS the semantics.
-                    let stringConcat =
-                        name = "op_Addition" && (isStringish typeIndex lhs || isStringish typeIndex rhs)
-
-                    if stringConcat then
-                        let ls = offsetAt ft lhs.Range.StartLine lhs.Range.StartColumn
-                        let le = offsetAt ft lhs.Range.EndLine lhs.Range.EndColumn
-                        let rs = offsetAt ft rhs.Range.StartLine rhs.Range.StartColumn
-                        let re = offsetAt ft rhs.Range.EndLine rhs.Range.EndColumn
-
-                        if ls >= 0 && le > ls && rs >= le && re > rs then
-                            let l = ft.Text.Substring(ls, le - ls)
-                            let r = ft.Text.Substring(rs, re - rs)
-                            // Textually equal operands swap to themselves — a catalogued mutant
-                            // no test can kill. The separator carries the operator token and its
-                            // spacing, so `a+b` swaps to `b+a` and `a + b` to `b + a`.
-                            if l <> r then
-                                yield! mk mFull mFull [ r + ft.Text.Substring(le, rs - le) + l ] "StringConcat"
-                    else
-                        match opSwap.TryGetValue name with
-                        | true, (newOps, category) ->
-                            let tok = sourceAt ft mOp
-                            let os = offsetAt ft mOp.StartLine mOp.StartColumn
-                            let oe = offsetAt ft mOp.EndLine mOp.EndColumn
-
-                            if
-                                tok <> ""
-                                && tok.Length <= 3
-                                && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c))
-                                && not (namedArgEqs.Contains(os, oe))
-                            then
-                                yield! mk mFull mOp newOps category
-                        | _ -> ()
-                    // Row 5 — the connective's OPERANDS, which the operator table cannot reach:
-                    // `a && b` → `true && b` asks "does anything pin `a` on its own?", the
-                    // question `&& → ||` never puts. A literal operand is skipped: forcing it is
-                    // either a no-op or row 2's mutant under another name.
-                    match neutralOf name with
-                    | Some neutral ->
-                        for operand in [ lhs; rhs ] do
-                            match operand with
-                            | SynExpr.Const(SynConst.Bool _, _) -> ()
-                            | _ -> yield! whole operand.Range [ neutral ] "LogicalOperand"
-                    | None -> ()
-                    // Row 11 — pipeline-stage removal: `xs |> List.rev |> f` -> `xs |> f`. The
-                    // site is the INNER pipe (`xs |> List.rev`) and the replacement is its own
-                    // left side, so this is a whole-span row that deletes a same-line segment —
-                    // the one tranche-2 shape with no layout risk at all.
-                    if name = "op_PipeRight" && isPipelineStage lhs rhs then
-                        let src = sourceAt ft lhs.Range
-
-                        if src <> "" then
-                            yield! mk mFull mFull [ src ] "Pipeline"
-                    // Row 12 — composition-operand swap: `f >> g` -> `g >> f`, `f >=> g` ->
-                    // `g >=> f`. The question it puts is "does the order of your handler,
-                    // middleware or parser composition matter, and do your tests know?" —
-                    // Giraffe's `applyBefore` and `applyAfter` differ by nothing else.
-                    //
-                    // Emitted wherever the result type is PINNED by something other than the swap
-                    // itself (see `isPinned`): every other position contains a mis-typed swap as
-                    // one attributable FS0001 on the mutated line, which the backstop drops. A
-                    // left-nested chain (`f >> g >> h` is `(f >> g) >> h`) yields a candidate per
-                    // level, and re-associating the textual swap is a no-op — composition is
-                    // associative, so `h >> f >> g` means what `h >> (f >> g)` means.
-                    //
-                    // The syntactic guard over-screens, and #239 measured it: on Giraffe it
-                    // declines 23 candidates of which **22 compile** and one costs a whole file. The
-                    // exact test is `IsSwapSafeOp` — the operator's own two operand positions are
-                    // the same concrete type, so the site's type is fixed whichever operand goes
-                    // where and no inferred signature can move. Giraffe's `>=>` is
-                    // `HttpHandler -> HttpHandler -> HttpHandler`, so `let ok x = setStatusCode
-                    // 200 >=> x` is admitted; `Middleware.fs`'s `let func = Some >>
-                    // Task.FromResult` is not, because `>>` is generic and stays declined. The
-                    // syntactic guard remains the answer whenever the typed pass has nothing to
-                    // say, which is always with the tier off.
-                    if
-                        composeOps.Contains(sourceAt ft mOp)
-                        && (isPinned mFull || typeIndex.IsSwapSafeOp mOp)
-                    then
-                        match swapWithin mFull lhs.Range rhs.Range with
-                        | Some swapped -> yield! mk mFull mFull [ swapped ] "Composition"
-                        | None -> ()
-                | None -> ()
+                yield! binaryRows cx opExpr lhs rhs mFull
             // Row 6 — `not e` → `e`, the F# spelling of the C# front-end's `!x -> x`. Both sides
             // are `bool`, so it is total.
             | SynExpr.App(_, false, SynExpr.Ident id, arg, mFull) when id.idText = "not" ->
@@ -3095,43 +3258,8 @@ let private candidatesInFile
                 match moduleFnSibling moduleName fnId.idText with
                 | Some sibling -> yield! mk mFull fnId.idRange [ sibling ] "ModuleFn"
                 | None -> ()
-            // Row 14 — unit-expression removal, the F# BlockRemoval: the HEAD of a sequential
-            // becomes `()`. A non-unit head is legal here — it is only an FS0020 *warning*, not an
-            // error — so the mutated arm (`unit`) and the original arm (the head's own type) do not
-            // unify (FS0001); the `ElseWrap` `ignore (…)` collapses the original arm to `unit`
-            // without changing its side effects, so the schema type-checks whatever the head's type.
-            //
-            // The row is spelled `do (if …)` rather than `(if …)`, and that is not cosmetic:
-            // a bare parenthesised expression as a STATEMENT of a computation expression is
-            // FS0792, "this construct is ambiguous as part of a computation expression". Every
-            // other row nests its schema inside a larger expression and never meets the rule;
-            // this row's site IS the statement. `do (…)` is legal in all four positions a
-            // sequential head can occupy — plain body, match arm, `seq`/`task` CE, loop body —
-            // so the prefix is unconditional rather than CE-detected (measured on all four).
-            | SynExpr.Sequential(isTrueSeq = true; expr1 = head) ->
-                let hs = offsetAt ft head.Range.StartLine head.Range.StartColumn
-                let he = offsetAt ft head.Range.EndLine head.Range.EndColumn
-
-                match head with
-                // `do expr` is a statement keyword, not an expression — the schema would put it
-                // inside parens. Its operand is reachable as its own site anyway.
-                | SynExpr.Do _ -> ()
-                // The M5 registry's N floor: a statement that only writes human-facing text is
-                // one no assertion inspects, so removing it manufactures a survivor.
-                | _ when isDiagnosticStatement printers isInvariant head -> ()
-                | _ when hs < 0 || he <= hs -> ()
-                // `[ a; b ]` is a Sequential whose parts are ELEMENTS, not statements.
-                | _ when comprehensions |> List.exists (fun (s, e2) -> hs >= s && he <= e2) -> ()
-                // …and the head must CONTAIN no CE keyword construct, not merely fail to be one.
-                | _ when ceConstructs |> List.exists (fun (s, e2) -> s >= hs && e2 <= he) -> ()
-                | _ ->
-                    yield!
-                        (whole head.Range [ "()" ] "BlockRemoval"
-                         |> List.map (fun c ->
-                             { c with
-                                 Prefix = "do "
-                                 ElseWrap = ("ignore (", ")")
-                             }))
+            // Row 14 — unit-expression removal: see `statementRemovalRows`.
+            | SynExpr.Sequential(isTrueSeq = true; expr1 = head) -> yield! statementRemovalRows cx head
             // Row 2 — boolean literal. Row 3 — char literal to the null char. Both are
             // single-token, so neither carries any layout risk.
             | SynExpr.Const(SynConst.Bool b, mLit) when sourceAt ft mLit = (if b then "true" else "false") ->
@@ -3619,6 +3747,1619 @@ type private MutFile =
         mutable Spans: ResizeArray<Span>
     }
 
+let private isSourceArg (a: string) =
+    not (a.StartsWith "-")
+    && (a.EndsWith ".fs" || a.EndsWith ".fsi" || a.EndsWith ".fsx")
+
+let private isGenerated (full: string) =
+    let p = full.Replace('\\', '/')
+    p.Contains "/obj/" || p.Contains "/bin/"
+
+// ---------- shared whole-project checker (typed tier + blame front-run) ----------
+// ONE TransparentCompiler checker serves every whole-project question this process
+// asks: the typed tier's check of the PRISTINE sources and the blame front-run's
+// checks of the mutated ones. They are deliberately the same project identity — same
+// file list (runtime header included), same options, same load time — differing only
+// in the mutated files' text, so when the tier has run, the front-run's first check
+// is an INCREMENTAL re-check of the files whose text changed instead of a cold
+// whole-project check. The cold check's cost is dominated by one-time process
+// warm-up (JIT of the type-checker plus first reference import — measured: the same
+// check is 2,672ms cold and 846ms warm even on a FRESH checker), so whichever of the
+// two runs first pays it and the other rides.
+//
+// `Run`'s own `checker` stays legacy and serves `ParseFile` only:
+// `ParseAndCheckProject` on legacy `FSharpProjectOptions` THROWS under
+// `useTransparentCompiler = true`, and the two obvious ways to serve in-memory text
+// to a legacy checker are SILENT no-ops that return the PRISTINE project's
+// diagnostics quickly (#211): `DocumentSource.Custom` is consulted once when the
+// incremental builder first loads a file and never again, and `FSharpFileSnapshot`
+// versions are ignored by the legacy checker, which converts the snapshot back to
+// options and reads from disk. Whatever asserts on snapshot paths must assert real
+// counts, never that the outcome looks reasonable.
+//
+// NEVER construct a "lean" checker here. Turning off the tooling-only caches saves
+// ≤5% and makes GetAllUsesOfAllSymbols() return zero uses SILENTLY, which reads
+// exactly like a project with no string-typed values (measured, #185).
+let private projectSnapshots (argv: string[]) (outFileName: string) (probeDir: string) (runtimePath: string) =
+    let tcChecker = lazy FSharpChecker.Create(useTransparentCompiler = true)
+    // argv -> the three buckets a snapshot keeps apart, because reference staleness is
+    // tracked by timestamp and source staleness by version.
+    // `GetProjectOptionsFromCommandLineArgs` folds them all into one list.
+    let snapshotRefs =
+        lazy
+            [
+                for a in argv do
+                    if a.StartsWith "-r:" then
+                        let p = a.Substring 3
+
+                        if File.Exists p then
+                            {
+                                Path = p
+                                LastModified = File.GetLastWriteTimeUtc p
+                            }
+            ]
+
+    let snapshotOptions =
+        lazy
+            [
+                for a in argv do
+                    if a.StartsWith "-" && not (a.StartsWith "-r:") then
+                        if a.StartsWith "-o:" then
+                            yield "-o:" + Path.Combine(probeDir, Path.GetFileName(a.Substring 3))
+                        else
+                            yield a
+                // The same demotion `buildArgv` gives the real probe: schemata everywhere
+                // trip style warnings, and a project building with `--warnaserror` would
+                // otherwise hand the blame loop errors that are not type errors at all.
+                yield "--warn:0"
+                yield "--warnaserror-"
+            ]
+    // Constant, so the project identity is stable across passes and only the file
+    // versions invalidate.
+    let snapshotLoadTime = DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+
+    /// `mutatedTextFor` serves a file's CURRENT mutated text by full path, or None for
+    /// the on-disk original — snapshots read the ORIGINAL paths either way, so signature
+    /// files sit beside their implementations and the relocation that caused #210 is not
+    /// in this loop at all.
+    let mkSnapshot (mutatedTextFor: string -> string option) =
+        let files =
+            [
+                let mutable injected = false
+
+                for a in argv do
+                    if isSourceArg a then
+                        if not injected then
+                            injected <- true
+                            yield FSharpFileSnapshot.CreateFromFileSystem runtimePath
+
+                        let full = Path.GetFullPath a
+
+                        match mutatedTextFor full with
+                        | Some text -> yield FSharpFileSnapshot.CreateFromString(full, text)
+                        | None -> yield FSharpFileSnapshot.CreateFromFileSystem full
+            ]
+
+        FSharpProjectSnapshot.Create(
+            projectFileName = outFileName + ".fsproj",
+            outputFileName = Some(Path.Combine(probeDir, outFileName)),
+            projectId = None,
+            sourceFiles = files,
+            referencesOnDisk = snapshotRefs.Value,
+            otherOptions = snapshotOptions.Value,
+            referencedProjects = [],
+            isIncompleteTypeCheckEnvironment = false,
+            useScriptResolutionRules = false,
+            loadTime = snapshotLoadTime,
+            unresolvedReferences = None,
+            originalLoadReferences = [],
+            stamp = None
+        )
+
+    tcChecker, mkSnapshot
+
+// ---------- typed tier (M6, #211) — OPT-IN, off by default ----------
+// ONE whole-project check of the ORIGINAL sources, before anything is spliced.
+//
+// It is off by default because it was measured and did not pay. That reading has since
+// been RE-measured twice, and the second reading is not the first:
+//
+//   * At M6a the tier changed no output at all — Giraffe kept the same 218 mutants
+//     either way and Fantomas.Core was byte-identical (1,061 / 265 / 796) for 3.6s.
+//   * It now DOES change output, because tranche 1 gave `isStringish` a consumer that
+//     EMITS rather than screens. On Giraffe today, 576 candidates either way:
+//     **549 kept untyped, 558 typed** — nine `+`-on-string-*variables* sites that used to
+//     be an Arithmetic candidate the backstop dropped are a StringConcat mutant instead.
+//     Nine mutants and nine fewer drops, for +2.9s (typecheck 3.2s, less the 0.25s the
+//     collect phase gives back). Since re-priced by the shared transparent checker:
+//     typecheck ~2.55s, and it leaves the blame front-run's first check incremental
+//     (docs/FSHARP-TYPED-TIER-COST.md §5.7).
+//
+// On Fantomas.FCS, the one target whose backstop loop ever failed to converge, a typed
+// operator screen would have prevented 13 of 5,205 candidates (0.25%) for a 9.4s check;
+// the actual cause there was the named-argument defect (#208), fixed syntactically by
+// #209.
+//
+// What kept it out is not the price but the principle at the top of this file: the
+// judge IS the emitter, no FCS version-skew verdicts. A mis-parse costs one unmutated
+// file; a wrong TYPED verdict from a pinned FCS about code a different fsc will compile
+// is silent and unbounded. Backstop mistakes are detectable, typed-tier mistakes are
+// not — see the five silent no-ops documented in docs/FSHARP-TYPED-TIER-COST.md §5.2.
+//
+// Kept, rather than deleted, for the rows with no syntactic proxy: the string-concat
+// operand swap (roadmap row 7), which must know an operand is string-typed in order to
+// EMIT, and row 13's exact same-type test (`sameTypeByIndex`). Delete this tier if both
+// are dispositioned away.
+//
+// What it is NOT worth, measured rather than projected (#211, M6c): row 13's exact
+// same-type test buys ONE mutant on Giraffe against the syntactic literal rule, with a
+// blind-emission ceiling of 17 against that rule's 15. The ~150 that reopened M6 was a
+// superset count times a guessed fraction. The one M6c consumer that is worth its build
+// is the exact PINNED-RESULT-TYPE test: dropping the syntactic guard outright takes
+// Giraffe 559 -> 578 (Composition 17 -> 39, the guard's whole screened population) and
+// costs one whole-file revert, so an exact guard is worth ~+24 and is the only piece of
+// M6c with a measured case.
+//
+// Fails OPEN in every direction. A pin skew that cannot check this project, a
+// resolution failure, a symbol the API throws on: the index comes back empty and
+// collection degrades to exactly the pre-M6 syntactic screens. It can never break a
+// build, and it can never cause a wrong emission — only a missed refinement.
+//
+let private typedIndex
+    (typedTier: bool)
+    (say: string -> unit)
+    (tcChecker: Lazy<FSharpChecker>)
+    (mkSnapshot: (string -> string option) -> FSharpProjectSnapshot)
+    : string -> TypeIndex =
+    let byFile = Dictionary<string, TypeIndex>(StringComparer.OrdinalIgnoreCase)
+
+    if not typedTier then // MUTATO_FSHARP_TYPES=1, read at the entry point (Program.fs)
+        () // the default: untyped collection, screens as they were before M6
+    else
+        let sw = Diagnostics.Stopwatch.StartNew()
+
+        try
+            // The shared checker, checking the pristine snapshot — the SAME project
+            // identity the blame front-run will re-check with mutated text, which is
+            // what turns the front-run's first check incremental (see `projectSnapshots`).
+            let res =
+                tcChecker.Value.ParseAndCheckProject(mkSnapshot (fun _ -> None))
+                |> Async.RunSynchronously
+
+            let uses = res.GetAllUsesOfAllSymbols()
+
+            for su in uses do
+                // Per-use, not per-project: FullType and TryFullName both throw on
+                // shapes the compiler is happy with, and one of them must not cost the
+                // whole index.
+                try
+                    match su.Symbol with
+                    | :? FSharpMemberOrFunctionOrValue as mfv when not su.IsFromDefinition ->
+                        let t = stripAbbreviations mfv.FullType
+                        // FCS reports FileName as it appeared in argv, which MSBuild
+                        // writes RELATIVE to the project directory — while collection
+                        // looks up by full path. Normalise here or every lookup silently
+                        // misses and the tier reads as a no-op.
+                        let idx =
+                            let key = Path.GetFullPath su.FileName
+
+                            match byFile.TryGetValue key with
+                            | true, i -> i
+                            | _ ->
+                                let i = TypeIndex.Empty
+                                byFile.[key] <- i
+                                i
+
+                        if t.HasTypeDefinition then
+                            match t.TypeDefinition.TryFullName with
+                            | Some("System.String" | "System.Char") ->
+                                idx.Stringish.Add(struct (su.Range.StartLine, su.Range.StartColumn)) |> ignore
+                            | _ -> ()
+                        // M6c's exact same-type test. Whole-range keyed, and deliberately
+                        // NOT restricted to non-function types. The first cut excluded
+                        // them on the theory that a function-typed use is the head of an
+                        // application, whose type is not the application's — which is
+                        // true of heads and irrelevant here, because the only ranges ever
+                        // looked up are whole ARGUMENT expressions. On a middleware
+                        // library that exclusion is most of the corpus: Giraffe's
+                        // `HttpHandler` is an abbreviation for a function type, and the
+                        // adjacent-handler pairs row 13 exists to swap are exactly the
+                        // ones it silently dropped (measured: 62 of 90 use/use pairs
+                        // unresolved with it in, 8 without).
+                        (let rk =
+                            struct (su.Range.StartLine, su.Range.StartColumn, su.Range.EndLine, su.Range.EndColumn)
+
+                         match canonicalType 0 t with
+                         | Some k ->
+                             // Two uses over one exact range would make the answer
+                             // order-dependent. Neither wins: ambiguity is declined.
+                             match idx.Types.TryGetValue rk with
+                             | true, existing when existing <> k -> idx.Types.[rk] <- TypeIndex.Ambiguous
+                             | true, _ -> ()
+                             | _ -> idx.Types.[rk] <- k
+                         | None -> ()
+                         // #239's two facts. Both are properties of the SAME use the
+                         // canonical key is taken from, so they cost one more look at a
+                         // type already in hand rather than a second pass.
+                         match operandTypes t with
+                         | Some(a, b) when a = b -> idx.SwapSafeOps.Add rk |> ignore
+                         | _ -> ()
+
+                         if isSeqType t then
+                             idx.Sequences.Add rk |> ignore)
+                    | _ -> ()
+                with _ ->
+                    ()
+
+            say
+                $"[fsc-mutato] phase typecheck {sw.ElapsedMilliseconds}ms ({uses.Length} symbol uses, {byFile.Count} files indexed)"
+        with ex ->
+            say
+                $"[fsc-mutato] typed tier unavailable after {sw.ElapsedMilliseconds}ms, degrading to untyped collection: {ex.Message}"
+
+    fun (full: string) ->
+        match byFile.TryGetValue full with
+        | true, i -> i
+        | _ -> TypeIndex.Empty
+
+/// What the stages of `Run` share: its options, the paths it writes, the files it collected with
+/// their recovery record, and the few facts one stage leaves for a later one.
+type private Rewrite =
+    {
+        Argv: string[]
+        OutFileName: string
+        CatalogPath: string
+        HostExe: string
+        RealFscDll: string
+        NoBackstop: bool
+        Say: string -> unit
+        Defines: string list
+        /// Legacy, `ParseFile` only: see `projectSnapshots`.
+        Checker: FSharpChecker
+        MutantDir: string
+        BaseDir: string
+        ProbeDir: string
+        RuntimePath: string
+        TcChecker: Lazy<FSharpChecker>
+        MkSnapshot: (string -> string option) -> FSharpProjectSnapshot
+        MutFiles: ResizeArray<MutFile>
+        CollectedByFile: Dictionary<string, int>
+        LossesByFile: Dictionary<string, ResizeArray<RecoveryLoss>>
+        // Set when a whole-project check refuses to answer inside its bound (#285). It is not a
+        // verdict about any arm — nothing an expired check saw is kept — but it IS evidence
+        // about the PROJECT, and #287's narrowing is the one consumer that may act on it: this
+        // is the target where a spliced compile is pathological, so the out-of-process passes
+        // that follow are priced against a measured reference rather than against the switch's
+        // 15-minute ceiling.
+        mutable FrontRunBoundExpired: bool
+        /// `referenceCompileMs`'s measurement, `-1` until it is taken.
+        mutable RefCompileMs: int
+        /// The probe bound `backstop` derives from that measurement, `0` for none: see `probeBound`.
+        mutable DerivedProbeBoundMs: int
+    }
+
+let private collectFiles
+    (cx: Rewrite)
+    (typeMatches: string -> bool)
+    (fileInScope: string -> bool)
+    (mutateGenerated: bool)
+    (typedIndexFor: string -> TypeIndex)
+    (gated: GatedOperator -> bool)
+    (newId: unit -> int)
+    =
+    let argv, say, defines, checker, mutFiles =
+        cx.Argv, cx.Say, cx.Defines, cx.Checker, cx.MutFiles
+
+    let mutantDir, baseDir = cx.MutantDir, cx.BaseDir
+    // Parse + collect per user source, in argv order (ids are order-stable).
+    let phase = Diagnostics.Stopwatch.StartNew()
+
+    let collect (a: string) (full: string) (text: string) (ft: FileText) (unshiftable: (int * int) list) =
+        let popts =
+            { FSharpParsingOptions.Default with
+                SourceFiles = [| full |]
+                ConditionalDefines = defines
+            }
+
+        let parsed =
+            checker.ParseFile(full, SourceText.ofString text, popts)
+            |> Async.RunSynchronously
+
+        if parsed.ParseHadErrors then
+            say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
+        else
+            let cands =
+                candidatesInFile
+                    ft
+                    parsed.ParseTree
+                    unshiftable
+                    typeMatches
+                    (typedIndexFor full)
+                    gated
+                    say
+                    newId
+                    defines
+
+            if not (List.isEmpty cands) then
+                mutFiles.Add
+                    {
+                        OrigArg = a
+                        FullPath = full
+                        Ft = ft
+                        TempPath = mutantPath mutantDir baseDir full
+                        Cands = cands
+                        FinalFt = ft
+                        Spans = ResizeArray()
+                    }
+
+    for a in argv do
+        if isSourceArg a && a.EndsWith ".fs" then
+            let full = Path.GetFullPath a
+            // An out-of-scope file still compiles as-is — scope narrows what is MUTATED,
+            // never what is built (same contract as the C# side's userSources narrowing).
+            if not (isGenerated full) && fileInScope full then
+                let text = File.ReadAllText full
+                let ft = mkFileText text
+                let unshiftable = unshiftableSpans ft defines
+
+                match lineDirectiveAt ft unshiftable defines with
+                | Some line when not mutateGenerated ->
+                    // Named as generated rather than as skipped, because that is the claim:
+                    // a line directive is a code generator's signature (see lineDirectiveRx),
+                    // and the directive's own line travels with the verdict so a target that
+                    // disagrees can be looked at rather than argued about.
+                    say
+                        $"[fsc-mutato] generated, left unmutated: {a} — line directive at line {line}: {(lineTextAt ft line).Trim()}"
+                | Some line ->
+                    say
+                        $"[fsc-mutato] WARN mutating a generated file, blame cannot trust its coordinates (MUTATO_FSHARP_MUTATE_GENERATED=1): {a} — line directive at line {line}"
+
+                    collect a full text ft unshiftable
+                | None -> collect a full text ft unshiftable
+
+    say $"[fsc-mutato] phase parse+collect {phase.ElapsedMilliseconds}ms ({mutFiles.Count} files with candidates)"
+
+let private armCountOf (cands: Cand list) =
+    cands |> List.sumBy (fun c -> List.length c.Muts)
+
+/// Records `dropped` arms lost in `file` at one gate. Repeated arm-at-a-time losses of
+/// the same reason MERGE — the backstop drops one arm per diagnostic and a 600-drop
+/// file would otherwise carry 600 rows — keeping the first diagnostic, which is the
+/// one that started the cascade. A revert is never merged: it is a distinct verdict
+/// about the whole file, and its diagnostic is the one nothing could attribute.
+let private addLoss (cx: Rewrite) (file: string) (reason: string) (dropped: int) (reverted: bool) (diagnostic: string) =
+    let lossesByFile = cx.LossesByFile
+
+    if dropped > 0 then
+        let losses =
+            match lossesByFile.TryGetValue file with
+            | true, l -> l
+            | _ ->
+                let l = ResizeArray<RecoveryLoss>()
+                lossesByFile.[file] <- l
+                l
+
+        match
+            (if reverted then
+                 None
+             else
+                 losses |> Seq.tryFindIndex (fun l -> l.Reason = reason && not l.Reverted))
+        with
+        | Some i ->
+            losses.[i] <-
+                { losses.[i] with
+                    Dropped = losses.[i].Dropped + dropped
+                }
+        | None ->
+            losses.Add
+                {
+                    Reason = reason
+                    Dropped = dropped
+                    Reverted = reverted
+                    Diagnostic = diagnostic
+                }
+
+/// `bailReason` empty means the instrumentation stands; otherwise nothing was
+/// instrumented at all, so every file's Kept is zero whatever its candidates survived.
+let private writeRecovery (cx: Rewrite) (bailReason: string) =
+    let catalogPath, mutFiles, collectedByFile, lossesByFile =
+        cx.CatalogPath, cx.MutFiles, cx.CollectedByFile, cx.LossesByFile
+
+    if catalogPath <> "" then
+        let files =
+            [|
+                for mf in mutFiles ->
+                    let collected =
+                        match collectedByFile.TryGetValue mf.OrigArg with
+                        | true, n -> n
+                        | _ -> 0
+
+                    {
+                        File = mf.FullPath
+                        Collected = collected
+                        Kept = if bailReason <> "" then 0 else armCountOf mf.Cands
+                        Losses =
+                            match lossesByFile.TryGetValue mf.OrigArg with
+                            | true, l -> l.ToArray()
+                            | _ -> [||]
+                    }
+            |]
+
+        let record =
+            {
+                Outcome = if bailReason = "" then "ok" else "bail"
+                Reason = bailReason
+                Collected = files |> Array.sumBy (fun f -> f.Collected)
+                Kept = files |> Array.sumBy (fun f -> f.Kept)
+                Files = files
+            }
+
+        File.WriteAllText(
+            catalogPath + ".recovery",
+            JsonSerializer.Serialize(record, JsonSerializerOptions(WriteIndented = true))
+        )
+
+let private writeCatalog (cx: Rewrite) =
+    let catalogPath, mutFiles = cx.CatalogPath, cx.MutFiles
+
+    if catalogPath <> "" then
+        let rows =
+            [|
+                for mf in mutFiles do
+                    for c in mf.Cands do
+                        for m in c.Muts ->
+                            {
+                                Id = m.Id
+                                DeclaringType = c.DeclaringType
+                                MethodName = c.MethodName
+                                Category = c.Category
+                                Symbol = $"{m.Display}  ->  {m.NewOp}"
+                                Replacement = replacementText mf.Ft c m
+                                File = mf.FullPath
+                                StartLine = c.Line
+                                StartColumn = c.Col + 1
+                                EndLine = c.EndLine
+                                EndColumn = c.EndCol + 1
+                                LineText = lineTextAt mf.Ft c.Line
+                                Data = false
+                                Member = c.Member
+                            }
+            |]
+
+        File.WriteAllText(catalogPath, JsonSerializer.Serialize(rows, JsonSerializerOptions(WriteIndented = true)))
+
+let private renderCands (mf: MutFile) (cands: Cand list) =
+    render mf.Ft 0 mf.Ft.Text.Length (nest (cands |> List.sortBy (fun c -> c.Start, -c.End))) None 0
+
+let private splice (mf: MutFile) =
+    let text, spans = renderCands mf mf.Cands
+    mf.FinalFt <- mkFileText text
+    mf.Spans <- spans
+    File.WriteAllText(mf.TempPath, text)
+
+// Parse gate: an offside-breaking splice is a parse error — catch it with a cheap
+// FCS re-parse of the mutated text instead of burning a full fsc probe on it.
+//
+// The gate NARROWS rather than discards (#236). A parse is an in-process `ParseFile`
+// against the backstop's whole out-of-process `fsc`, and only a file that already
+// failed pays anything — so the gate can afford to ASK the parser which arms are
+// guilty instead of guessing. Both of the fixed steps it replaces were guesses, and
+// both were measured wrong on Fantomas.Core: "drop every multi-line candidate" cost
+// `Context.fs` 34 mutants of which none was ever implicated (#229 later proved the
+// culprit was a single dangling `else`), and "drop the file" cost `CodePrinter.fs`
+// ~615 (#192).
+//
+// The multi-line cut survives as the bisect's FIRST PIVOT rather than as a verdict:
+// a re-indented copy is the layout-risky tier, so it is a good prior and a bad
+// answer. The corpus's one live instance says exactly that — the guilty arm on
+// `CodePrinter.fs` IS multi-line, and the old cut still paid 24 innocent arms to
+// catch it. And the prior is only a prior: the offside rule has a second way in that
+// has nothing to do with the re-indent, since ANY splice widens the line it sits on,
+// and a construct continuing below a line that just grew is offside of it.
+//
+// When neither side is clean alone the bisect recurses into BOTH. Independent
+// culprits are the normal case rather than a pathology — a widened line commonly
+// carries a multi-line site AND a single-line one, which is `TwoCulprits` in
+// `tests/FscRewriter.Tests/ParseGateTests.cs`.
+//
+// The unit is the ARM, not the site, matching the backstop's. Layout guilt is usually
+// site-wide — a site's `if` wrapper is nearly as wide with one arm as with three — so
+// this rarely splits a site; it costs one extra level of depth to never be coarser
+// than the gate it replaces.
+let private parseGate (cx: Rewrite) : HashSet<int> =
+    let mutFiles, defines, checker, say, addLoss =
+        cx.MutFiles, cx.Defines, cx.Checker, cx.Say, addLoss cx
+
+    let droppedByGate = HashSet<int>()
+
+    for mf in mutFiles do
+        // The first parse diagnostic travels with every verdict the gate reaches: "dropped
+        // N" on its own says nothing about which splice shape caused it, and that is
+        // exactly how #229's residual on `CodePrinter.fs` stayed invisible for two tickets
+        // behind the dangling-`else` revert sitting in front of it.
+        let parseErrOf (text: string) =
+            let popts =
+                { FSharpParsingOptions.Default with
+                    SourceFiles = [| mf.TempPath |]
+                    ConditionalDefines = defines
+                }
+
+            let r =
+                checker.ParseFile(mf.TempPath, SourceText.ofString text, popts)
+                |> Async.RunSynchronously
+
+            if r.ParseHadErrors then
+                r.Diagnostics
+                |> Array.tryHead
+                |> Option.map (fun d -> $"({d.StartLine},{d.StartColumn}) {d.Message}")
+                |> Option.orElse (Some "unspecified parse error")
+            else
+                None
+
+        match parseErrOf mf.FinalFt.Text with
+        | None -> ()
+        | Some first ->
+            let sw = Diagnostics.Stopwatch.StartNew()
+            let allCands = mf.Cands
+
+            let candsFor (live: HashSet<int>) =
+                allCands
+                |> List.map (fun c ->
+                    { c with
+                        Muts = c.Muts |> List.filter (fun m -> live.Contains m.Id)
+                    })
+                |> List.filter (fun c -> not (List.isEmpty c.Muts))
+
+            // Arms in source order with a site's arms adjacent, so a bisect that halves the
+            // list splits between sites far more often than through one.
+            let armsWhere pred =
+                [
+                    for c in allCands do
+                        if pred c then
+                            yield! (c.Muts |> List.map (fun m -> m.Id))
+                ]
+
+            let multiArms = armsWhere (fun c -> c.MultiLine)
+            let singleArms = armsWhere (fun c -> not c.MultiLine)
+            let armCount = List.length multiArms + List.length singleArms
+
+            // A single-culprit narrowing costs ~2·log2(n) passes, so this affords roughly
+            // sixteen independent culprits before it gives up — an order of magnitude
+            // looser than the backstop's, which is the whole point of doing this at the
+            // cheap gate. Exhaustion drops the block still under suspicion rather than the
+            // file (#204).
+            let budget = 32 * (1 + Log2Ceil armCount)
+
+            let guilty, passes, exhausted =
+                Bisect
+                    budget
+                    (fun live -> (parseErrOf (fst (renderCands mf (candsFor (HashSet<int> live))))).IsNone)
+                    [ multiArms; singleArms ]
+
+            let guiltySet = HashSet<int> guilty
+
+            mf.Cands <-
+                candsFor (HashSet<int>(Seq.filter (guiltySet.Contains >> not) (Seq.append multiArms singleArms)))
+
+            splice mf
+
+            // Every arm the narrowing kept was kept because a parse said so, so this can
+            // only fire on non-determinism — but a gate that forwards an unparseable file
+            // hands the backstop an error it cannot attribute, which is the expensive
+            // failure this whole ticket exists to stop. One parse to make the invariant an
+            // assertion rather than an argument.
+            match
+                (if List.isEmpty mf.Cands then
+                     None
+                 else
+                     parseErrOf mf.FinalFt.Text)
+            with
+            | Some err ->
+                for c in allCands do
+                    for m in c.Muts do
+                        droppedByGate.Add m.Id |> ignore
+
+                mf.Cands <- []
+                File.Delete mf.TempPath
+                addLoss mf.OrigArg "parse-gate" armCount true err
+
+                say $"[fsc-mutato] parse gate reverted whole file {mf.OrigArg} — narrowing left a parse error ({err})"
+            | None ->
+                for id in guilty do
+                    droppedByGate.Add id |> ignore
+                // Exhaustion is its own reason because it weakens the whole batch's claim:
+                // a narrowing that ran out of passes gave up with arms still merely under
+                // SUSPICION, and nothing downstream can tell those from the ones a parse
+                // actually implicated. Reported under the weaker reason, not the stronger.
+                addLoss
+                    mf.OrigArg
+                    (if exhausted then "budget-exhausted" else "parse-gate")
+                    (List.length guilty)
+                    (List.isEmpty mf.Cands)
+                    first
+
+                if exhausted then
+                    say
+                        $"[fsc-mutato] parse gate: pass budget {budget} exhausted in {mf.OrigArg} — arms still under suspicion dropped unresolved"
+
+                if List.isEmpty mf.Cands then
+                    File.Delete mf.TempPath
+
+                    say
+                        $"[fsc-mutato] parse gate reverted whole file {mf.OrigArg} — all {armCount} arm(s) implicated in {passes} pass(es), {sw.ElapsedMilliseconds}ms ({first})"
+                else
+                    say
+                        $"[fsc-mutato] parse gate dropped {List.length guilty} of {armCount} mutant(s) in {mf.OrigArg} — {passes} pass(es), {sw.ElapsedMilliseconds}ms ({first})"
+                    // Parity with `backstop dropped mutant N (…)`: a narrowed gate has an
+                    // answer to WHICH arm, so it says so. Only when the file survives —
+                    // the arms of a wholesale revert are not individually implicated, and
+                    // naming 492 of them would bury the verdict that matters.
+                    for c in allCands do
+                        let tier = if c.MultiLine then "multi-line" else "single-line"
+
+                        for m in c.Muts do
+                            if guiltySet.Contains m.Id then
+                                say
+                                    $"[fsc-mutato] parse gate dropped mutant {m.Id} at {mf.OrigArg}({c.Line},{c.Col + 1}) `{m.Display}  ->  {m.NewOp}` ({tier})"
+
+    droppedByGate
+
+// fsc pairs a signature file with its implementation by DIRECTORY + BASENAME, not by
+// argv adjacency. So a relocated `X.fs` whose `X.fsi` stayed behind is an orphan pair:
+// FS0240 on the signature file, which holds no mutants, which the backstop cannot
+// attribute and answers by bailing the WHOLE project to pass-through — zero mutants,
+// silently, on any project with signature files (#210). Signature files are never
+// mutated; they are mirrored verbatim so the pair travels together.
+let private mirroredSigFor (cx: Rewrite) (a: string) =
+    let mutFiles, mutantDir, baseDir = cx.MutFiles, cx.MutantDir, cx.BaseDir
+
+    if not (a.EndsWith(".fsi", StringComparison.OrdinalIgnoreCase)) then
+        None
+    else
+        let fullSig = Path.GetFullPath a
+        let fullImpl = Path.ChangeExtension(fullSig, ".fs")
+
+        mutFiles
+        |> Seq.tryFind (fun m ->
+            not (List.isEmpty m.Cands)
+            && String.Equals(m.FullPath, fullImpl, StringComparison.OrdinalIgnoreCase))
+        |> Option.map (fun _ ->
+            let dst = mutantPath mutantDir baseDir fullSig
+            File.Copy(fullSig, dst, true)
+            dst)
+
+// The runtime module precedes the first source; schemata everywhere may trip
+// style warnings (FS0058 …) that strict projects elevate — demote, like the
+// /warn:0 + /warnaserror- pair on the C# side.
+let private buildArgv (cx: Rewrite) =
+    let argv, mutFiles, runtimePath, mirroredSigFor =
+        cx.Argv, cx.MutFiles, cx.RuntimePath, mirroredSigFor cx
+
+    let items = ResizeArray<string>()
+    let mutable injected = false
+
+    for a in argv do
+        if isSourceArg a && not injected then
+            items.Add runtimePath
+            injected <- true
+
+        match mutFiles |> Seq.tryFind (fun m -> m.OrigArg = a && not (List.isEmpty m.Cands)) with
+        | Some m -> items.Add m.TempPath
+        | None ->
+            match (if isSourceArg a then mirroredSigFor a else None) with
+            | Some mirrored -> items.Add mirrored
+            | None -> items.Add a
+
+    items.Add "--warn:0"
+    items.Add "--warnaserror-"
+    items.ToArray()
+
+/// One whole-project check of the mutated sources with exactly `liveSet` spliced:
+/// the errors, plus the per-file text and spans the blame loop measures offsets
+/// against. The snapshot serves mutated text BY VERSION at the ORIGINAL paths, so
+/// signature files sit beside their implementations and the relocation that
+/// caused #210 is not in this loop at all.
+///
+/// `None` is the check refusing to answer inside its bound (#285), and the
+/// phase is over the moment it happens: the cancellation returns control to US
+/// without stopping the WORK. Measured — two minutes after the token fired, one
+/// thread was still 98.9% busy inside `ConstraintSolver.AddMemberConstraint`,
+/// and a log2-deep narrowing (which needs one timed-out check per level) left
+/// five such threads and 3.2 GB behind it, degrading the very checks the bound
+/// is judged against until nothing converged. An in-process check is bounded
+/// but NOT abandonable, so it may be bounded once and then must be left alone.
+let private checkProject
+    (cx: Rewrite)
+    (before: Cand list[])
+    (idxByPath: Dictionary<string, int>)
+    (checkBoundMs: int)
+    (liveSet: HashSet<int>)
+    =
+    let mutFiles, say, tcChecker, mkSnapshot =
+        cx.MutFiles, cx.Say, cx.TcChecker, cx.MkSnapshot
+
+    let candsFor (liveSet: HashSet<int>) (i: int) =
+        before.[i]
+        |> List.map (fun c ->
+            { c with
+                Muts = c.Muts |> List.filter (fun m -> liveSet.Contains m.Id)
+            })
+        |> List.filter (fun c -> not (List.isEmpty c.Muts))
+
+    let state = Dictionary<int, FileText * ResizeArray<Span>>()
+    let texts = Dictionary<int, string>()
+
+    for i in 0 .. mutFiles.Count - 1 do
+        let cands = candsFor liveSet i
+
+        if not (List.isEmpty cands) then
+            let text, spans = renderCands mutFiles.[i] cands
+            texts.[i] <- text
+            state.[i] <- (mkFileText text, spans)
+
+    let snap =
+        mkSnapshot (fun full ->
+            match idxByPath.TryGetValue full with
+            | true, i ->
+                (match texts.TryGetValue i with
+                 | true, t -> Some t
+                 | _ -> None)
+            | _ -> None)
+
+    let csw = Diagnostics.Stopwatch.StartNew()
+    use cts = new Threading.CancellationTokenSource()
+
+    if checkBoundMs > 0 then
+        cts.CancelAfter checkBoundMs
+
+    match
+        (try
+            Some(Async.RunSynchronously(tcChecker.Value.ParseAndCheckProject snap, cancellationToken = cts.Token))
+         with :? OperationCanceledException ->
+             None)
+    with
+    | None ->
+
+        say
+            $"[fsc-mutato] blame front-run: the whole-project check of {liveSet.Count} live arm(s) did not answer in {csw.ElapsedMilliseconds}ms (bound {checkBoundMs}ms) — standing down to the fsc probe (MUTATO_FSHARP_CHECK_BOUND_MS=0 restores the unbounded check)"
+
+        None
+    | Some res ->
+        let errors =
+            res.Diagnostics
+            |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+
+        Some(errors, state)
+
+/// One front-run diagnostic: the line the probe would print for it, the mutated file it lands in, and
+/// the recorded spans that contain it, mutated and innermost first.
+let private blameDiagnostic
+    (idxByPath: Dictionary<string, int>)
+    (state: Dictionary<int, FileText * ResizeArray<Span>>)
+    (d: FSharpDiagnostic)
+    =
+    // Rendered the way the probe's own blame line reads, so a loss
+    // recorded here and one recorded by the probe are comparable in the
+    // sidecar. The path is the ORIGINAL file rather than the relocated
+    // copy, which is what this loop actually checked.
+    let raw =
+        $"{d.FileName}({d.StartLine},{d.StartColumn + 1}): error FS{d.ErrorNumber:D4}: {d.Message}"
+
+    let full =
+        try
+            Path.GetFullPath d.FileName
+        with _ ->
+            d.FileName
+
+    let fi =
+        match idxByPath.TryGetValue full with
+        | true, i -> Some i
+        | _ -> None
+    // No "already reverted" skip for a file whose arms have all gone. A
+    // file emptied by an earlier diagnostic simply has no spans in
+    // `state`, so a later diagnostic landing in it reads as unattributable
+    // — which is what it is, and what the version-skew guarantee needs it
+    // to be. (PR #271: the skip made blame ORDER-DEPENDENT, and the probe
+    // loop's identical-looking one is safe only because it re-compiles.)
+    let containing =
+        match
+            fi
+            |> Option.bind (fun i ->
+                match state.TryGetValue i with
+                | true, v -> Some v
+                | _ -> None)
+        with
+        | Some(ft, spans) ->
+            // FCS columns are 0-based, so unlike the probe's parse of
+            // fsc's TEXT output there is nothing to subtract.
+            let off = offsetAt ft d.StartLine d.StartColumn
+
+            spans
+            |> Seq.filter (fun s -> off >= s.Start && off < s.End)
+            |> Seq.sortBy (fun s -> (not s.Mutated), s.End - s.Start)
+            |> Seq.toList
+        | None -> []
+
+    raw, fi, containing
+
+// ---------- the in-process blame front-run (M6d, #240) + the recovery (#237) ----------
+// Ask FCS which arms do not type-check BEFORE spending an out-of-process `fsc` probe
+// on the question — every attributable arm dropped in-process — then hand the survivors
+// to the real probe as the final gate. The probe is never removed: FCS is not a
+// substitute for the compiler that will actually build this project (#210 — `fsc`
+// reports FS0240s FCS does not), and the principle at the top of this file is
+// unchanged. What moves is only WHO answers first.
+//
+// **It CONVERGES rather than checking once, and that turned out to be the whole
+// recovery.** #240 shipped a single check that stood down all-or-nothing the moment it
+// met a diagnostic it could not pin on a live arm — and because it stood down at the
+// FIRST such diagnostic, it also abandoned every attributable drop still unread behind
+// it. On Fantomas.Core that one line cost 1,190 mutants: the error it gave up on
+// (`ASTTransformer.fs(679,174)`, an `FS0193` no span covers) is a CONSEQUENCE of arms
+// twelve diagnostics further down the same list, and once those are dropped and the
+// project re-checked it is not there. Attribution now runs to exhaustion first and the
+// loop re-asks; an unattributable residual is only worth a verdict once a whole round
+// has failed to attribute anything. `--baseline-only`, same tree, same target:
+//
+//   | Fantomas.Core | collected | dropped | kept  | whole-file reverts | instrumented |
+//   | one check     |     2,076 |   1,203 |   873 |                  3 |       32.7s  |
+//   | converged     |     2,076 |      13 | 2,063 |             **0**  |       29.8s  |
+//
+// The bisect below fires on neither of that target's diagnostics, because there is no
+// unattributable residual left to bisect. It fires on Giraffe with row 13 emitting
+// blind, where it is worth +76 mutants and three probe passes (see #237).
+//
+// **With the typed tier on, this is a wall WIN on a target whose errors attribute**:
+// the tier has already paid the process warm-up on the pristine snapshot (see the
+// shared checker above), so the front-run's check pays only the re-check of the
+// files whose text changed, and it costs less than the probe pass it removes.
+// `--baseline-only`, one tree, catalogs byte-identical in every arrangement:
+//
+//   | tier ON       | probe passes | in process                    | Δ wall (fron)  |
+//   | Giraffe       |   2  ->  ONE | 1,018-1,170ms (1 check)       | -0.3s - -0.6s  |
+//   | Fantomas.Core |   2  ->    2 | ~2,550ms (1 check, handover)  |         +2.2s  |
+//
+// Untyped (the default) the check is COLD — ~2.7s on Giraffe against the ~1.7s probe
+// it removes, so the front-run is still a bounded wall loss (+1.5s) there. The cold
+// cost is process warm-up, not checking: the same check is 846ms on a FRESH checker
+// in a warm process, and R2R-publishing the wrapper recovers only ~0.3s of it
+// because the type-checker's struct-generic instantiations JIT regardless. What
+// sharing cannot shrink is the re-check itself: a mutated snapshot touches MOST
+// files (20 of 24 on Giraffe, 16 of 27 on Fantomas.Core, the earliest early in
+// compile order), and F# checks in dependency order, so "incremental" still
+// re-checks nearly the whole project — Fantomas.Core's residual loss is that plus
+// all-or-nothing: its handover discards the check it paid for.
+//
+// #237 has since landed on top of this and settled the "if #237 is abandoned this
+// comes out with it" condition the other way: the convergence and the bisect both
+// live in this loop, so the front-run is now load-bearing for the recovery rather
+// than machinery waiting for a consumer. The untyped wall loss it was carrying
+// (+1.5s on Giraffe) is paid back on any target that used to revert a file — 32.7s
+// to 29.8s on Fantomas.Core, because a run that no longer reverts also no longer
+// needs the probe passes that followed each revert.
+//
+// Its cold-check bound still stands and still bounds the bisect: on a target
+// converging in <= 2 probe passes the front-run can save at most one probe (~1.3-1.7s)
+// against a >= 2.4s irreducible cold check. What changed is that a bisect pass is a
+// RE-check on a warm checker (measured 35ms on a snippet, ~105ms per pass on
+// Giraffe's `EndpointRouting.fs`), so break-even needs >= 2 saved passes and a
+// narrowing that saves three clears it.
+//
+// Serving mutated text by version (see mkSnapshot above) also means the front-run
+// reads the ORIGINAL paths, so signature files sit beside their implementations and
+// the relocation that caused #210 is not in this loop at all. Whatever asserts on
+// this path must assert the error count, never that the outcome looks reasonable.
+//
+// **All-or-nothing, and that is the version-skew answer.** The front-run only ever
+// REMOVES arms, so it can never ship a wrong mutant — the emitted set still faces the
+// real `fsc`. Its bounded hazard is the other direction: a skewed FCS that wrongly
+// rejects an arm costs a mutant, silently. So when it runs out of answers it DISCARDS
+// every drop it made and hands the untouched candidate set to today's probe loop, and
+// under skew the behaviour is therefore exactly today's, not a quieter corpus.
+//
+// #237 moved WHERE that guarantee is tested without weakening it. The skew signature is
+// a pin that cannot check this project at all, which comes back as diagnostics
+// everywhere at once (docs/FSHARP-TYPED-TIER-COST.md §2: an unsupported langversion is
+// diagnostics, not a throw) — INCLUDING with nothing spliced. So the bisect's
+// project-scope precondition is that the PRISTINE project checks clean, and skew fails
+// it before a single arm is convicted. That is a better test than "the first diagnostic
+// I cannot pin", which is a property of one check's diagnostic ORDER rather than of the
+// compiler's health.
+//
+// The expensive verdicts stay with the real compiler for the same reason: a whole-file
+// revert and a project bail are FCS's to suggest and `fsc`'s to make.
+/// A whole front-run pass, callable more than once. #287 is why it is a function: when
+/// the splice narrowing reverts a pathological file, the check that could not answer
+/// with that file in it can answer without it — and a front-run that stood down
+/// discarded every drop it had made, so the alternative is leaving the backstop to
+/// blame the whole project alone. That costs REVERTS: measured on FSharp.Stats, running
+/// this once (stand-down) against running it again after the narrowing is 5,972 mutants
+/// with six whole-file reverts against 6,494 with none. Same lesson as
+/// [#237](https://github.com/StuDevLabs/mutato/issues/237) — the collateral of a
+/// maximal move is worth more than the move saves.
+let private frontRun (cx: Rewrite) (dropped: HashSet<int>) =
+    let mutFiles, say, tcChecker, mkSnapshot, addLoss =
+        cx.MutFiles, cx.Say, cx.TcChecker, cx.MkSnapshot, addLoss cx
+    // The recovery bisect's escape hatch (#237) — the same shape and the same reason as
+    // `MUTATO_FSHARP_NO_FRONTRUN` and #244's `MUTATO_FSHARP_MUTATE_GENERATED`. Set it and
+    // the front-run reverts to #240's all-or-nothing handover: the A/B that prices the
+    // bisect on a real target, and the way the fail-open branches underneath it — a project
+    // that will not check clean at all, an error nothing can attribute — stay reachable from
+    // a fixture whether or not today's engine can still get to them.
+    let bisectEnabled = EnvKnobs.FSharpNoBisect.Value <> "1"
+    // #285's bound, and its A/B: `MUTATO_FSHARP_CHECK_BOUND_MS=0` restores the unbounded
+    // check this file shipped until 2026-08-10 (the way the old cliff stays reachable from
+    // a fixture), and any other value forces the first bound — which is what makes the
+    // timeout branch testable in milliseconds instead of in minutes.
+    let checkBoundOverride =
+        match Int32.TryParse(EnvKnobs.FSharpCheckBoundMs.Value) with
+        | true, n when n >= 0 -> Some n
+        | _ -> None
+
+    let sw = Diagnostics.Stopwatch.StartNew()
+    // Restored verbatim if the front-run cannot finish the job. `Cand` is immutable, so
+    // holding the list is holding the state — and holding it is also what makes every
+    // pass below a QUESTION rather than a decision: `mf.Cands`, `mf.FinalFt` and the
+    // files on disk are untouched until the answer is in. The old loop mutated as it
+    // went, which is affordable for one check and not for a bisect.
+    let before = [| for mf in mutFiles -> mf.Cands |]
+    let idxByPath = Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+
+    for i in 0 .. mutFiles.Count - 1 do
+        idxByPath.[mutFiles.[i].FullPath] <- i
+    // Arms in source order with a site's arms adjacent, so halving the list splits
+    // between sites far more often than through one.
+    let armsInFile =
+        [|
+            for cands in before ->
+                [
+                    for c in cands do
+                        for m in c.Muts -> m.Id
+                ]
+        |]
+
+    let allArms = List.concat (List.ofArray armsInFile)
+    let fileOfArm = Dictionary<int, int>()
+
+    for i in 0 .. armsInFile.Length - 1 do
+        for id in armsInFile.[i] do
+            fileOfArm.[id] <- i
+
+    let live = HashSet<int> allArms
+    // (arm, file, diagnostic, recovery reason) — committed only if the run finishes.
+    let pending = ResizeArray<int * string * string * string>()
+    let mutable checks = 0
+    let mutable lastErrors = 0
+    let mutable handover = ""
+    let mutable bisects = 0
+    // ONE budget for the whole phase, attribution rounds and bisect passes alike (#204),
+    // replacing #240's single check. #204 sized it at `4 · ceil(log2 n)` against the
+    // out-of-process probe; this loop's pass is an in-process re-check, measured 16-52×
+    // cheaper on the one target that needs it, so the multiplier doubles. Exhaustion is
+    // not a cliff: the bisect returns the block still under suspicion as guilty, the loop
+    // re-checks, and a set that comes back clean still ships.
+    let budget = 8 * (1 + Log2Ceil(List.length allArms))
+    // #285: the wall bound on ONE whole-project check — a WATCHDOG, not a screen, and
+    // the difference is the whole argument for it. Expiry never convicts an arm: it
+    // stands the phase down to the probe with every drop discarded, which is the
+    // handover this loop already takes when it runs out of answers. So the bound
+    // cannot change which mutants exist, on any machine, at any value — which is how
+    // it clears #241's standing objection to budgets (a budget makes the mutant set a
+    // function of machine speed; a stand-down cannot).
+    //
+    // 120s because the largest whole-project check in the corpus is Fantomas.FCS at
+    // ~10s and FSharp.Stats' healthy SPLICED check is ~5s, so it is >= 12x the worst
+    // target we hold — while the pathological file below exceeded 8,340s before it was
+    // killed, >= 1,600x. Three orders of magnitude separate the two bands, so no value
+    // between 30s and an hour would decide anything differently.
+    let mutable timedOut = false
+    let checkBoundMs = defaultArg checkBoundOverride 120_000
+
+    try
+        /// `checkProject`, counted; a check that does not answer ends the phase.
+        let checkLive (liveSet: HashSet<int>) =
+            checks <- checks + 1
+
+            match checkProject cx before idxByPath checkBoundMs liveSet with
+            | None ->
+                timedOut <- true
+                cx.FrontRunBoundExpired <- true
+                None
+            | answer -> answer
+        // A check that did not answer is not evidence of anything, so it must never
+        // read as one: `false` here would convict whichever half the bisect had in
+        // hand. `timedOut` is what the caller acts on, and it ends the phase.
+        //
+        // Once one check has timed out the phase is already standing down, so short of
+        // that the bisect must not run another: `checkProject`'s cancellation stops the
+        // caller, not the solver, so every further timed-out check leaves an abandoned
+        // FCS solver behind (the log2-deep, multi-solver leak its comment describes).
+        // Returning `false` immediately is sound because the downstream `timedOut`
+        // guards discard whatever verdict the bisect then reaches.
+        let isCleanSet (l: int list) =
+            if timedOut then
+                false
+            else
+                match checkLive (HashSet<int> l) with
+                | Some(errs, _) -> Array.isEmpty errs
+                | None -> false
+
+        // Converge-until-clean, not one check (#240). The final probe is still the
+        // confirmation, but a bisect needs the loop for two reasons the single check did
+        // not have: a narrowing is only sound if its own answer is re-measured, and a
+        // layer of errors UNMASKED by this round's drops is exactly what the next round
+        // re-attributes for free. Attribution runs to exhaustion FIRST — an error nothing
+        // can pin is often a consequence of one that can — and only a residual that
+        // survives a round with no attributable drop left in it is worth a bisect.
+        let mutable settled = false
+        let mutable spent = false
+        let mutable rounds = 0
+
+        while not settled && handover = "" do
+            rounds <- rounds + 1
+            // The budget bounds NARROWING; it deliberately does not bound the check that
+            // confirms an answer, or an exhausted bisect could never ship the block it
+            // just decided and the exhaustion exit would be the cliff it exists to
+            // replace. What this guards is the other runaway — an attribution round that
+            // keeps finding one more masked layer — and a round drops at least one arm,
+            // so the same number bounds both loops at the same order.
+            if rounds > budget then
+                handover <- $"{rounds} attribution rounds without the project coming back clean"
+            else
+
+                let answered = checkLive live
+                // Stand down, do not narrow. See `checkProject`: the cancellation stops the
+                // caller, not the solver, so every further timed-out check is a core and a
+                // heap this process never gets back.
+                if answered.IsNone then
+                    handover <-
+                        $"the whole-project check did not answer within its {checkBoundMs}ms bound, with {live.Count} live arm(s)"
+                else
+
+                    let errors, state = answered.Value
+                    lastErrors <- errors.Length
+
+                    if errors.Length = 0 then
+                        settled <- true
+                    else
+                        let mutable changed = false
+                        let mutable stuck: (int option * string) option = None
+
+                        for d in errors do
+                            let raw, fi, containing = blameDiagnostic idxByPath state d
+
+                            match containing |> List.tryFind (fun s -> live.Contains s.Id) with
+                            | Some s ->
+                                changed <- true
+                                live.Remove s.Id |> ignore
+                                pending.Add(s.Id, mutFiles.[fi.Value].OrigArg, raw, "backstop")
+                            | None when not (List.isEmpty containing) ->
+                                // Every span here belongs to an arm already dropped this round
+                                // (one bad arm, several diagnostics) — the re-check settles it.
+                                ()
+                            | None ->
+                                if stuck.IsNone then
+                                    stuck <- Some(fi, raw)
+
+                        match (if changed then None else stuck) with
+                        | None when not changed -> handover <- "no arm to blame and no progress"
+                        | None -> () // attribution made progress; re-check
+                        | Some(fi, raw) ->
+                            let unattributable =
+                                match fi with
+                                | Some i -> $"unattributable in {mutFiles.[i].OrigArg} — {raw}"
+                                | None -> $"outside the mutated files — {raw}"
+
+                            if not bisectEnabled || spent then
+                                handover <- unattributable
+                            else
+
+                                // Scope, in the order #204 decided, and each scope's precondition is
+                                // a question rather than an assumption:
+                                //
+                                //   * FILE — the blamed file's live arms, judged against every other
+                                //     file's. Entered only when removing them makes the project clean,
+                                //     which is what proves the culprit is in there.
+                                //   * PROJECT — every live arm, with the blamed file's as the first
+                                //     pivot group. This is the scope that replaces the pass-through
+                                //     bail, and it is also where an error blamed in a file with NO
+                                //     mutants lands (T2a's row-14 FS0193 in `Core.fs`).
+                                //
+                                // The project scope's precondition is the PRISTINE project checking
+                                // clean, and that doubles as the version-skew guard: a pinned FCS that
+                                // cannot check this project at all reports diagnostics everywhere at
+                                // once, including with nothing spliced, so it fails this test and the
+                                // answer is #240's all-or-nothing handover — today's behaviour exactly,
+                                // rather than a bisect that would implicate every arm in the project.
+                                let bsw = Diagnostics.Stopwatch.StartNew()
+                                let liveList = allArms |> List.filter live.Contains
+
+                                let mine =
+                                    match fi with
+                                    | Some i -> armsInFile.[i] |> List.filter live.Contains
+                                    | None -> []
+
+                                let mineSet = HashSet<int> mine
+                                let rest = liveList |> List.filter (mineSet.Contains >> not)
+
+                                let plan =
+                                    if not (List.isEmpty mine) && isCleanSet rest then
+                                        Some($"file {mutFiles.[fi.Value].OrigArg}", rest, [ mine ])
+                                    elif isCleanSet [] then
+                                        Some("project", [], [ mine; rest ])
+                                    else
+                                        None
+
+                                match (if timedOut then None else plan) with
+                                | None when timedOut ->
+                                    // A bound that expired while the bisect was measuring a
+                                    // precondition: the same stand-down, for the same reason, and
+                                    // before any arm has been convicted on a non-answer.
+                                    handover <-
+                                        $"a whole-project check did not answer within its {checkBoundMs}ms bound while narrowing — {raw}"
+                                | None -> handover <- $"the pristine project does not check clean — {raw}"
+                                | Some(scope, keepOutside, groups) ->
+                                    bisects <- bisects + 1
+
+                                    let guilty, passes, exhausted =
+                                        Bisect (max 0 (budget - checks)) (fun l -> isCleanSet (keepOutside @ l)) groups
+
+                                    if exhausted then
+                                        spent <- true
+
+                                    if timedOut then
+                                        // Any verdict this bisect reached rests on at least one
+                                        // non-answer read as "not clean", so none of it stands.
+                                        handover <-
+                                            $"a whole-project check did not answer within its {checkBoundMs}ms bound during the {scope} bisect — {raw}"
+                                    elif List.isEmpty guilty then
+                                        handover <- $"the {scope} bisect implicated no arm — {raw}"
+                                    else
+                                        let reason = if exhausted then "budget-exhausted" else "backstop"
+
+                                        for id in guilty do
+                                            live.Remove id |> ignore
+                                            pending.Add(id, mutFiles.[fileOfArm.[id]].OrigArg, raw, reason)
+
+                                        let suspects = groups |> List.sumBy List.length
+
+                                        say
+                                            $"[fsc-mutato] blame front-run bisect ({scope}): {List.length guilty} of {suspects} live arm(s) implicated in {passes} pass(es), {bsw.ElapsedMilliseconds}ms ({raw})"
+
+                                        if exhausted then
+                                            say
+                                                $"[fsc-mutato] blame front-run: pass budget {budget} exhausted — the block still under suspicion is dropped unresolved, and nothing further is bisected"
+    with ex ->
+        handover <- $"FCS failed: {ex.Message}"
+
+    if handover = "" then
+        for i in 0 .. mutFiles.Count - 1 do
+            mutFiles.[i].Cands <-
+                before.[i]
+                |> List.map (fun c ->
+                    { c with
+                        Muts = c.Muts |> List.filter (fun m -> live.Contains m.Id)
+                    })
+                |> List.filter (fun c -> not (List.isEmpty c.Muts))
+
+        for mf in mutFiles do
+            if List.isEmpty mf.Cands then
+                File.Delete mf.TempPath |> ignore
+            else
+                splice mf
+
+        for (id, origArg, raw, reason) in pending do
+            dropped.Add id |> ignore
+            addLoss origArg reason 1 false raw
+            say $"[fsc-mutato] blame front-run dropped mutant {id} ({raw})"
+
+        let bisected = if bisects = 0 then "" else $", {bisects} bisect(s)"
+
+        say
+            $"[fsc-mutato] phase blame front-run {sw.ElapsedMilliseconds}ms ({checks} check(s){bisected}, {pending.Count} arm(s) dropped, probe confirms)"
+    else
+        // Every drop goes back: a front-run that could not finish has no standing to
+        // keep the half of the answer it liked.
+        for i in 0 .. mutFiles.Count - 1 do
+            mutFiles.[i].Cands <- before.[i]
+
+        for mf in mutFiles do
+            splice mf
+
+        say
+            $"[fsc-mutato] blame front-run handed over to the fsc probe after {sw.ElapsedMilliseconds}ms ({checks} check(s), {lastErrors} error(s), {pending.Count} in-process drop(s) discarded): {handover}"
+
+// ---------- the splice narrowing (#287) ----------
+//
+// #285 bounded the probe and bailed the run when the bound fired, on the reading that
+// "a compile that will not finish is not a diagnostic, so there is nothing to blame and
+// nothing to narrow". The first half stands and the second does not. There is nothing
+// to BLAME — no arm is named, and none can be — but a non-answer is still a
+// measurement, and it is the ONE kind of measurement this engine can repeat safely: an
+// out-of-process compile is killable, so its bound really does reclaim the work, where
+// the in-process check's cancellation stops the caller and leaves the solver running
+// (#285's finding, and the reason none of this happens in-process).
+//
+// WHY FILES, NOT ARMS. On the target that produced this — FSharp.Stats — no arm is
+// wrong. The parse gate drops 2 of 1,476 in the guilty file and the other 6,523
+// candidates in the library compile in 87s. What is wrong is how much TEXT one file
+// renders: `Fitting/NonLinearRegression.fs` carries 1,442 sites in 1,270 lines, nested
+// up to 12 deep, and the Sel-chain copies a site's whole slice per arm — so nested
+// sites MULTIPLY, and 74 KB of source renders as 6.5 MB. That is 88x, against the
+// library's median of 2.0x and a next-worst file of 293 KB. The compiler's
+// trait-constraint solver then rescans an unsolved set that grew with the copies.
+// Reverting the file is the smallest move available, and it is what the file-granular
+// bisect converges on.
+//
+// THE SPLICED SIZE IS THE PRIOR, AND ONLY THE PRIOR. `Bisect` judges by measurement and
+// a prior costs depth, never accuracy (#204), so ordering the files by rendered size
+// buys the two-pass case — the one fat file, then everything else — without the size
+// ever being allowed to convict anything. That distinction is the whole reason this is
+// a narrowing and not the collection-time byte cap the same measurement would support:
+// a cap would be a number deciding which mutants exist, which is exactly what #241
+// objected to, and this cannot be.
+let private probeOnce (cx: Rewrite) (bound: int) =
+    let probeDir, hostExe, realFscDll = cx.ProbeDir, cx.HostExe, cx.RealFscDll
+
+    let probeArgs =
+        buildArgv cx
+        |> Array.map (fun a ->
+            if a.StartsWith "-o:" then
+                "-o:" + Path.Combine(probeDir, Path.GetFileName(a.Substring 3))
+            else
+                a)
+
+    runFscBounded bound hostExe realFscDll (Path.Combine(probeDir, "probe.rsp")) probeArgs
+
+/// Splice exactly the files in `idxs` and revert every other one — the artefact a
+/// narrowing pass asks about. Reverting is the backstop's own revert: empty the
+/// candidate list and delete the mutated copy, so `buildArgv` hands `fsc` the original.
+let private setLive (cx: Rewrite) (saved: Cand list[]) (idxs: int list) =
+    let mutFiles = cx.MutFiles
+
+    let s = HashSet<int> idxs
+
+    for i in 0 .. mutFiles.Count - 1 do
+        mutFiles.[i].Cands <- (if s.Contains i then saved.[i] else [])
+
+        if List.isEmpty mutFiles.[i].Cands then
+            (try
+                File.Delete mutFiles.[i].TempPath
+             with _ ->
+                 ())
+        else
+            splice mutFiles.[i]
+
+/// This project's own price on THIS machine: the same compile with nothing spliced.
+/// Measured at most once, `0` if it could not be measured at all.
+///
+/// A derived bound is the whole answer to [#241](https://github.com/StuDevLabs/mutato/issues/241)'s
+/// standing objection that a budget makes the mutant set a function of machine speed —
+/// it does not pick a number, it measures the machine and scales. And the reference is
+/// the project as the user's OWN build compiles it, not a mutated one, so the probe
+/// switch (which exists to bound a pathological MUTATED compile) is the wrong ceiling
+/// for it: it gets the switch's own DEFAULT — literally, in both directions — because an
+/// unmutated compile that cannot finish in 15 minutes is the user's build, not our
+/// splice. Reading it as `max switch default` would have been the same sentence for a
+/// tightened switch and a lie for a loosened one: a 30-minute probe override would
+/// silently become a 30-minute reference watchdog, and the fixed reference the narrowing
+/// is documented to measure against would move with a switch it has nothing to do with.
+let private referenceCompileMs (cx: Rewrite) (saved: Cand list[]) =
+    let mutFiles, setLive, probeOnce = cx.MutFiles, setLive cx, probeOnce cx
+
+    if cx.RefCompileMs < 0 then
+        setLive saved []
+        let rsw = Diagnostics.Stopwatch.StartNew()
+
+        cx.RefCompileMs <-
+            match probeOnce ProbeBoundDefaultMs with
+            | Some _ -> int rsw.ElapsedMilliseconds
+            | None -> 0
+
+        for i in 0 .. mutFiles.Count - 1 do
+            mutFiles.[i].Cands <- saved.[i]
+
+        for mf in mutFiles do
+            splice mf
+
+    cx.RefCompileMs
+
+/// Never looser than the switch: a derivation may only tighten what the user allowed.
+let private probeBound (cx: Rewrite) =
+    if cx.DerivedProbeBoundMs > 0 then
+        min (probeBoundMs ()) cx.DerivedProbeBoundMs
+    else
+        probeBoundMs ()
+
+/// The guilty files, reverted, or `[]` if nothing could be pinned. Called at most once,
+/// on a probe that did not answer.
+let private narrowPathologicalFiles (cx: Rewrite) (dropped: HashSet<int>) : int list =
+    let mutFiles, say, addLoss, setLive, probeOnce, referenceCompileMs =
+        cx.MutFiles, cx.Say, addLoss cx, setLive cx, probeOnce cx, referenceCompileMs cx
+
+    /// Replaces the DERIVED per-pass bound below. It can only tighten: the clamp against
+    /// the probe bound is what keeps the bisect's premise true (see there).
+    let narrowBoundOverride =
+        match Int32.TryParse(EnvKnobs.FSharpNarrowBoundMs.Value) with
+        | true, n when n > 0 -> Some n
+        | _ -> None
+
+    let saved = [| for mf in mutFiles -> mf.Cands |]
+    // Sizes BEFORE anything is re-spliced: every file still carries the rendered text
+    // the pass that just expired was compiling.
+    let sizeOf i =
+        try
+            int64 mutFiles.[i].FinalFt.Text.Length
+        with _ ->
+            0L
+
+    let sizes = [| for i in 0 .. mutFiles.Count - 1 -> sizeOf i |]
+
+    let liveIdx =
+        [
+            for i in 0 .. mutFiles.Count - 1 do
+                if not (List.isEmpty saved.[i]) then
+                    yield i
+        ]
+
+    if List.length liveIdx < 1 then
+        []
+    else
+
+        // The reference: THIS project, on THIS machine, with nothing spliced. A derived
+        // bound is what keeps the narrowing honest on a slow machine — the alternative is a
+        // constant, and a constant is the thing #241 objected to. If the unspliced project
+        // cannot itself compile inside the switch's bound there is no reference to derive
+        // from and nothing here can help.
+        let nsw = Diagnostics.Stopwatch.StartNew()
+        let refMs = referenceCompileMs saved
+
+        if refMs = 0 then
+            say
+                $"[fsc-mutato] splice narrowing: the UNSPLICED project did not compile inside the probe bound either — nothing to narrow against"
+
+            []
+        else
+            // 8x a clean compile of the same project. The two bands this separates are three
+            // orders of magnitude apart (#285: healthy 4.7-15.5s against >= 8,340s and
+            // unbounded), so the multiplier is a watchdog and not a threshold anyone should
+            // tune; the 60s floor keeps it sane on a project that compiles in milliseconds.
+            // ...and never LOOSER than the bound whose expiry brought us here. `Bisect` is
+            // sound only on the premise that the whole set is bad, and the only evidence for
+            // that premise is the pass that just expired — measured at the probe bound. A
+            // narrowing pass allowed to run longer could find the whole set clean, at which
+            // point the bisect's "the caller proved keep@[one] broken" shortcut convicts a file
+            // nothing ever measured. The clamp is what keeps the premise true by construction.
+            let bound =
+                min (probeBound cx) (defaultArg narrowBoundOverride (max 60_000 (8 * refMs)))
+            // A prior, not a verdict (see the header): the fat file first, then everything else
+            // in descending size. Right, this costs two passes; wrong, it costs depth.
+            let ordered = liveIdx |> List.sortByDescending (fun i -> sizes.[i])
+
+            let groups =
+                match ordered with
+                | top :: rest when not (List.isEmpty rest) -> [ [ top ]; rest ]
+                | _ -> [ ordered ]
+            // ~2*log2(n) per independent culprit, the same shape as every other budget here.
+            // On exhaustion `Bisect` hands back the block still under suspicion and those files
+            // revert — no worse than the bail this replaces, and usually much better.
+            let budget = 2 * (1 + Log2Ceil(List.length ordered))
+
+            say
+                $"[fsc-mutato] splice narrowing: {List.length ordered} spliced file(s), reference compile {refMs}ms, pass bound {bound}ms, budget {budget} pass(es) (MUTATO_FSHARP_NO_NARROW=1 restores the bail)"
+
+            let guilty, passes, exhausted =
+                Bisect
+                    budget
+                    (fun idxs ->
+                        setLive saved idxs
+                        (probeOnce bound).IsSome)
+                    groups
+            // Whatever the answer, the survivors go back on disk before anyone else looks.
+            let survivors = ordered |> List.filter (fun i -> not (List.contains i guilty))
+            setLive saved survivors
+
+            for i in guilty do
+                let mf = mutFiles.[i]
+                let n = armCountOf saved.[i]
+
+                for c in saved.[i] do
+                    for m in c.Muts do
+                        dropped.Add m.Id |> ignore
+                // "Implicated by", not "failed alone": `Bisect` judges a file against the files
+                // RETAINED before it and assigns an interaction to the later group, so a file can
+                // be convicted by the `keep @ [one]` shortcut without ever having been the only
+                // thing spliced. What the sidecar can always stand behind is what was actually
+                // measured — the spliced set did not compile inside the bound, and the narrowing
+                // search landed here — so that is what it says.
+                addLoss
+                    mf.OrigArg
+                    "splice narrowing"
+                    n
+                    true
+                    $"implicated by the file-granular splice narrowing: the spliced set did not compile within {bound}ms and this file was what the search pinned ({sizes.[i] / 1024L} KB of rendered source from {mf.Ft.Text.Length / 1024} KB)"
+
+                say
+                    $"[fsc-mutato] splice narrowing reverted whole file {mf.OrigArg} ({n} arm(s), {sizes.[i] / 1024L} KB rendered)"
+
+            if exhausted then
+                say
+                    $"[fsc-mutato] splice narrowing: pass budget {budget} exhausted — every file still under suspicion was reverted"
+
+            say
+                $"[fsc-mutato] phase splice narrowing {nsw.ElapsedMilliseconds}ms ({passes} pass(es), {List.length guilty} file(s) reverted)"
+
+            guilty
+
+// Backstop: compile with the real fsc to a probe output; blame each error on the
+// innermost recorded span containing it; drop and re-splice until clean. Fails
+// OPEN (pass-through, no catalog) on anything unattributable — an unexplained
+// compile problem must never brick the user's build.
+//
+// Its two maximal moves — revert the file, bail the project — are what #237 replaced,
+// and they stay HERE, unchanged, as the floor beneath the recovery. The recovery lives
+// in the front-run (`frontRun`), one layer earlier and out of process, for a reason that is
+// not convenience: a narrowing pass there is a re-check on a warm checker against a
+// whole `fsc` compile here, ~45x cheaper on the one target that needed it, and FCS
+// blames where fsc blames on 41 of 41 errors (#185). Putting a bisect here as well
+// would re-buy the same answer at 45x the price, and it could only ever run in the
+// case where FCS has ALREADY been shown not to be able to answer — a project it cannot
+// check, or a front-run switched off. Those are exactly the cases that want a floor
+// rather than a mechanism.
+let private backstop (cx: Rewrite) (dropped: HashSet<int>) (frontRunEnabled: bool) =
+    let mutFiles, say, noBackstop = cx.MutFiles, cx.Say, cx.NoBackstop
+
+    let addLoss, probeOnce, referenceCompileMs =
+        addLoss cx, probeOnce cx, referenceCompileMs cx
+
+    let narrowEnabled = EnvKnobs.FSharpNoNarrow.Value <> "1"
+
+    // #285's probe bound is a ceiling on HANGING — 15 minutes, ~40x the corpus's slowest
+    // compile — and waiting it out produces no information at all. That is affordable when
+    // it never fires, and it never does except on the one shape where it then fires in
+    // full. So when the front-run has ALREADY stood down because a whole-project check of
+    // this project would not answer, price the probe against a measured reference instead:
+    // one unmutated compile, spent only on a target that has already refused a gate, and
+    // the difference between waiting out the ceiling and measuring the machine.
+    if cx.FrontRunBoundExpired && narrowEnabled && probeBoundMs () > 0 then
+        let saved = [| for mf in mutFiles -> mf.Cands |]
+
+        match referenceCompileMs saved with
+        | 0 -> ()
+        | r ->
+            cx.DerivedProbeBoundMs <- max 60_000 (8 * r)
+
+            say
+                $"[fsc-mutato] probe bound derived from a {r}ms reference compile: {cx.DerivedProbeBoundMs}ms (a whole-project check had already stood down; MUTATO_FSHARP_NO_NARROW=1 restores the {probeBoundMs ()}ms switch)"
+
+    let mutable verdict = "ok"
+    let mutable iter = 0
+    let mutable clean = noBackstop
+    let mutable narrowingSpent = false
+    // The narrowed set has never been probed, so it gets the pass count back: the passes
+    // spent before it judged a different artefact. `iter` itself stays monotone, because
+    // the run's own summary line counts probe passes with it.
+    let mutable passCap = 10
+    let phase = Diagnostics.Stopwatch.StartNew()
+
+    while not clean && verdict = "ok" && iter < passCap do
+        iter <- iter + 1
+        let psw = Diagnostics.Stopwatch.StartNew()
+
+        match probeOnce (probeBound cx) with
+        | None ->
+            // A compile that will not finish names no arm, so there is nothing to blame —
+            // but there IS something to narrow, and unlike the in-process check this gate's
+            // bound really did reclaim the work. Narrow once; if that pins nothing, the
+            // #285 bail is still the floor underneath it.
+            let bailAt =
+                $"the fsc probe did not finish in {psw.ElapsedMilliseconds}ms (bound {probeBound cx}ms, pass {iter}) — set MUTATO_FSHARP_PROBE_BOUND_MS to change it, 0 to remove it"
+
+            if narrowingSpent || not narrowEnabled || probeBoundMs () = 0 then
+                verdict <- bailAt
+            else
+                narrowingSpent <- true
+
+                match narrowPathologicalFiles cx dropped with
+                | [] -> verdict <- bailAt
+                | _ ->
+                    passCap <- iter + 10
+                    // The check that could not answer with the pathological file spliced
+                    // can answer without it, and everything it dropped on the way was
+                    // discarded when it stood down. Ask it again before the probe has to
+                    // blame the whole project on its own — on FSharp.Stats that is the
+                    // difference between six whole-file reverts and none.
+                    if frontRunEnabled && cx.FrontRunBoundExpired then
+                        cx.FrontRunBoundExpired <- false
+                        frontRun cx dropped
+        | Some output ->
+
+            let errors =
+                output
+                |> List.choose (fun line ->
+                    let m = errorRx.Match line
+
+                    if m.Success then
+                        Some(
+                            Path.GetFullPath(m.Groups.["file"].Value),
+                            int m.Groups.["l"].Value,
+                            int m.Groups.["c"].Value,
+                            line
+                        )
+                    else
+                        None)
+
+            if List.isEmpty errors then
+                clean <- true
+            else
+                let mutable changed = false
+
+                for (file, line, col, raw) in errors do
+                    if verdict = "ok" then
+                        match
+                            mutFiles
+                            |> Seq.tryFind (fun m ->
+                                String.Equals(Path.GetFullPath m.TempPath, file, StringComparison.OrdinalIgnoreCase))
+                        with
+                        | Some mf when List.isEmpty mf.Cands -> () // already reverted this pass
+                        | Some mf ->
+                            let off = offsetAt mf.FinalFt line (col - 1)
+
+                            let containing =
+                                mf.Spans
+                                |> Seq.filter (fun s -> off >= s.Start && off < s.End)
+                                |> Seq.sortBy (fun s -> (not s.Mutated), s.End - s.Start)
+                                |> Seq.toList
+
+                            match containing |> List.tryFind (fun s -> not (dropped.Contains s.Id)) with
+                            | Some s ->
+                                dropped.Add s.Id |> ignore
+                                changed <- true
+                                // Drop the ARM, not the site: its siblings are separate
+                                // replacements and may well compile (`<` -> `<=` is fine on a
+                                // type whose `>` is undefined). A site left with no arms goes.
+                                mf.Cands <-
+                                    mf.Cands
+                                    |> List.map (fun c ->
+                                        { c with
+                                            Muts = c.Muts |> List.filter (fun m -> m.Id <> s.Id)
+                                        })
+                                    |> List.filter (fun c -> not (List.isEmpty c.Muts))
+
+                                addLoss mf.OrigArg "backstop" 1 false (raw.Trim())
+                                say $"[fsc-mutato] backstop dropped mutant {s.Id} ({raw.Trim()})"
+                            | None when not (List.isEmpty containing) ->
+                                // Every span here belongs to a mutant already dropped THIS
+                                // pass (one bad mutant, several diagnostics) — the pending
+                                // re-splice fixes it; nothing further to blame.
+                                ()
+                            | None ->
+                                changed <- true
+                                addLoss mf.OrigArg "backstop" (armCountOf mf.Cands) true (raw.Trim())
+
+                                for c in mf.Cands do
+                                    for m in c.Muts do
+                                        dropped.Add m.Id |> ignore
+
+                                mf.Cands <- []
+                                say $"[fsc-mutato] backstop reverted whole file {mf.OrigArg} ({raw.Trim()})"
+                        | None -> verdict <- $"error outside mutated files: {raw.Trim()}"
+
+                if verdict = "ok" then
+                    if not changed then
+                        verdict <- "backstop made no progress"
+                    else
+                        for mf in mutFiles do
+                            if List.isEmpty mf.Cands then
+                                File.Delete mf.TempPath |> ignore
+                            else
+                                splice mf
+
+    if not noBackstop then
+        say $"[fsc-mutato] phase backstop {phase.ElapsedMilliseconds}ms"
+
+    verdict, iter, clean
+
 let Run
     (
         argv: string[],
@@ -3655,13 +5396,6 @@ let Run
         argv
     else
 
-        let isSourceArg (a: string) =
-            not (a.StartsWith "-")
-            && (a.EndsWith ".fs" || a.EndsWith ".fsi" || a.EndsWith ".fsx")
-
-        let isGenerated (full: string) =
-            let p = full.Replace('\\', '/')
-            p.Contains "/obj/" || p.Contains "/bin/"
         // The A/B for the line-directive screen (`lineDirectiveRx`, #244), and the escape hatch
         // for a target the screen reads wrong. ON puts the pre-#244 behaviour back — directive-
         // bearing files are mutated, and their diagnostics come back at coordinates blame cannot
@@ -3710,1550 +5444,65 @@ let Run
         let probeDir = Directory.CreateDirectory(Path.Combine(mutantDir, ".probe")).FullName
         let runtimePath = Path.Combine(mutantDir, "MutatoMutantContext.fs")
         File.WriteAllText(runtimePath, runtimeSource)
-
-        // ---------- shared whole-project checker (typed tier + blame front-run) ----------
-        // ONE TransparentCompiler checker serves every whole-project question this process
-        // asks: the typed tier's check of the PRISTINE sources and the blame front-run's
-        // checks of the mutated ones. They are deliberately the same project identity — same
-        // file list (runtime header included), same options, same load time — differing only
-        // in the mutated files' text, so when the tier has run, the front-run's first check
-        // is an INCREMENTAL re-check of the files whose text changed instead of a cold
-        // whole-project check. The cold check's cost is dominated by one-time process
-        // warm-up (JIT of the type-checker plus first reference import — measured: the same
-        // check is 2,672ms cold and 846ms warm even on a FRESH checker), so whichever of the
-        // two runs first pays it and the other rides.
-        //
-        // The module-level `checker` above stays legacy and serves `ParseFile` only:
-        // `ParseAndCheckProject` on legacy `FSharpProjectOptions` THROWS under
-        // `useTransparentCompiler = true`, and the two obvious ways to serve in-memory text
-        // to a legacy checker are SILENT no-ops that return the PRISTINE project's
-        // diagnostics quickly (#211): `DocumentSource.Custom` is consulted once when the
-        // incremental builder first loads a file and never again, and `FSharpFileSnapshot`
-        // versions are ignored by the legacy checker, which converts the snapshot back to
-        // options and reads from disk. Whatever asserts on snapshot paths must assert real
-        // counts, never that the outcome looks reasonable.
-        //
-        // NEVER construct a "lean" checker here. Turning off the tooling-only caches saves
-        // ≤5% and makes GetAllUsesOfAllSymbols() return zero uses SILENTLY, which reads
-        // exactly like a project with no string-typed values (measured, #185).
-        let tcChecker = lazy FSharpChecker.Create(useTransparentCompiler = true)
-        // argv -> the three buckets a snapshot keeps apart, because reference staleness is
-        // tracked by timestamp and source staleness by version.
-        // `GetProjectOptionsFromCommandLineArgs` folds them all into one list.
-        let snapshotRefs =
-            lazy
-                [
-                    for a in argv do
-                        if a.StartsWith "-r:" then
-                            let p = a.Substring 3
-
-                            if File.Exists p then
-                                {
-                                    Path = p
-                                    LastModified = File.GetLastWriteTimeUtc p
-                                }
-                ]
-
-        let snapshotOptions =
-            lazy
-                [
-                    for a in argv do
-                        if a.StartsWith "-" && not (a.StartsWith "-r:") then
-                            if a.StartsWith "-o:" then
-                                yield "-o:" + Path.Combine(probeDir, Path.GetFileName(a.Substring 3))
-                            else
-                                yield a
-                    // The same demotion `buildArgv` gives the real probe: schemata everywhere
-                    // trip style warnings, and a project building with `--warnaserror` would
-                    // otherwise hand the blame loop errors that are not type errors at all.
-                    yield "--warn:0"
-                    yield "--warnaserror-"
-                ]
-        // Constant, so the project identity is stable across passes and only the file
-        // versions invalidate.
-        let snapshotLoadTime = DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
-
-        /// `mutatedTextFor` serves a file's CURRENT mutated text by full path, or None for
-        /// the on-disk original — snapshots read the ORIGINAL paths either way, so signature
-        /// files sit beside their implementations and the relocation that caused #210 is not
-        /// in this loop at all.
-        let mkSnapshot (mutatedTextFor: string -> string option) =
-            let files =
-                [
-                    let mutable injected = false
-
-                    for a in argv do
-                        if isSourceArg a then
-                            if not injected then
-                                injected <- true
-                                yield FSharpFileSnapshot.CreateFromFileSystem runtimePath
-
-                            let full = Path.GetFullPath a
-
-                            match mutatedTextFor full with
-                            | Some text -> yield FSharpFileSnapshot.CreateFromString(full, text)
-                            | None -> yield FSharpFileSnapshot.CreateFromFileSystem full
-                ]
-
-            FSharpProjectSnapshot.Create(
-                projectFileName = outFileName + ".fsproj",
-                outputFileName = Some(Path.Combine(probeDir, outFileName)),
-                projectId = None,
-                sourceFiles = files,
-                referencesOnDisk = snapshotRefs.Value,
-                otherOptions = snapshotOptions.Value,
-                referencedProjects = [],
-                isIncompleteTypeCheckEnvironment = false,
-                useScriptResolutionRules = false,
-                loadTime = snapshotLoadTime,
-                unresolvedReferences = None,
-                originalLoadReferences = [],
-                stamp = None
-            )
-
-        // ---------- typed tier (M6, #211) — OPT-IN, off by default ----------
-        // ONE whole-project check of the ORIGINAL sources, before anything is spliced.
-        //
-        // It is off by default because it was measured and did not pay. That reading has since
-        // been RE-measured twice, and the second reading is not the first:
-        //
-        //   * At M6a the tier changed no output at all — Giraffe kept the same 218 mutants
-        //     either way and Fantomas.Core was byte-identical (1,061 / 265 / 796) for 3.6s.
-        //   * It now DOES change output, because tranche 1 gave `isStringish` a consumer that
-        //     EMITS rather than screens. On Giraffe today, 576 candidates either way:
-        //     **549 kept untyped, 558 typed** — nine `+`-on-string-*variables* sites that used to
-        //     be an Arithmetic candidate the backstop dropped are a StringConcat mutant instead.
-        //     Nine mutants and nine fewer drops, for +2.9s (typecheck 3.2s, less the 0.25s the
-        //     collect phase gives back). Since re-priced by the shared transparent checker:
-        //     typecheck ~2.55s, and it leaves the blame front-run's first check incremental
-        //     (docs/FSHARP-TYPED-TIER-COST.md §5.7).
-        //
-        // On Fantomas.FCS, the one target whose backstop loop ever failed to converge, a typed
-        // operator screen would have prevented 13 of 5,205 candidates (0.25%) for a 9.4s check;
-        // the actual cause there was the named-argument defect (#208), fixed syntactically by
-        // #209.
-        //
-        // What kept it out is not the price but the principle at the top of this file: the
-        // judge IS the emitter, no FCS version-skew verdicts. A mis-parse costs one unmutated
-        // file; a wrong TYPED verdict from a pinned FCS about code a different fsc will compile
-        // is silent and unbounded. Backstop mistakes are detectable, typed-tier mistakes are
-        // not — see the five silent no-ops documented in docs/FSHARP-TYPED-TIER-COST.md §5.2.
-        //
-        // Kept, rather than deleted, for the rows with no syntactic proxy: the string-concat
-        // operand swap (roadmap row 7), which must know an operand is string-typed in order to
-        // EMIT, and row 13's exact same-type test (`sameTypeByIndex`). Delete this tier if both
-        // are dispositioned away.
-        //
-        // What it is NOT worth, measured rather than projected (#211, M6c): row 13's exact
-        // same-type test buys ONE mutant on Giraffe against the syntactic literal rule, with a
-        // blind-emission ceiling of 17 against that rule's 15. The ~150 that reopened M6 was a
-        // superset count times a guessed fraction. The one M6c consumer that is worth its build
-        // is the exact PINNED-RESULT-TYPE test: dropping the syntactic guard outright takes
-        // Giraffe 559 -> 578 (Composition 17 -> 39, the guard's whole screened population) and
-        // costs one whole-file revert, so an exact guard is worth ~+24 and is the only piece of
-        // M6c with a measured case.
-        //
-        // Fails OPEN in every direction. A pin skew that cannot check this project, a
-        // resolution failure, a symbol the API throws on: the index comes back empty and
-        // collection degrades to exactly the pre-M6 syntactic screens. It can never break a
-        // build, and it can never cause a wrong emission — only a missed refinement.
-        //
-        let typedIndexFor =
-            let byFile = Dictionary<string, TypeIndex>(StringComparer.OrdinalIgnoreCase)
-
-            if not typedTier then // MUTATO_FSHARP_TYPES=1, read at the entry point (Program.fs)
-                () // the default: untyped collection, screens as they were before M6
-            else
-                let sw = Diagnostics.Stopwatch.StartNew()
-
-                try
-                    // The shared checker, checking the pristine snapshot — the SAME project
-                    // identity the blame front-run will re-check with mutated text, which is
-                    // what turns the front-run's first check incremental (see above).
-                    let res =
-                        tcChecker.Value.ParseAndCheckProject(mkSnapshot (fun _ -> None))
-                        |> Async.RunSynchronously
-
-                    let uses = res.GetAllUsesOfAllSymbols()
-
-                    for su in uses do
-                        // Per-use, not per-project: FullType and TryFullName both throw on
-                        // shapes the compiler is happy with, and one of them must not cost the
-                        // whole index.
-                        try
-                            match su.Symbol with
-                            | :? FSharpMemberOrFunctionOrValue as mfv when not su.IsFromDefinition ->
-                                let t = stripAbbreviations mfv.FullType
-                                // FCS reports FileName as it appeared in argv, which MSBuild
-                                // writes RELATIVE to the project directory — while collection
-                                // looks up by full path. Normalise here or every lookup silently
-                                // misses and the tier reads as a no-op.
-                                let idx =
-                                    let key = Path.GetFullPath su.FileName
-
-                                    match byFile.TryGetValue key with
-                                    | true, i -> i
-                                    | _ ->
-                                        let i = TypeIndex.Empty
-                                        byFile.[key] <- i
-                                        i
-
-                                if t.HasTypeDefinition then
-                                    match t.TypeDefinition.TryFullName with
-                                    | Some("System.String" | "System.Char") ->
-                                        idx.Stringish.Add(struct (su.Range.StartLine, su.Range.StartColumn)) |> ignore
-                                    | _ -> ()
-                                // M6c's exact same-type test. Whole-range keyed, and deliberately
-                                // NOT restricted to non-function types. The first cut excluded
-                                // them on the theory that a function-typed use is the head of an
-                                // application, whose type is not the application's — which is
-                                // true of heads and irrelevant here, because the only ranges ever
-                                // looked up are whole ARGUMENT expressions. On a middleware
-                                // library that exclusion is most of the corpus: Giraffe's
-                                // `HttpHandler` is an abbreviation for a function type, and the
-                                // adjacent-handler pairs row 13 exists to swap are exactly the
-                                // ones it silently dropped (measured: 62 of 90 use/use pairs
-                                // unresolved with it in, 8 without).
-                                (let rk =
-                                    struct (su.Range.StartLine,
-                                            su.Range.StartColumn,
-                                            su.Range.EndLine,
-                                            su.Range.EndColumn)
-
-                                 match canonicalType 0 t with
-                                 | Some k ->
-                                     // Two uses over one exact range would make the answer
-                                     // order-dependent. Neither wins: ambiguity is declined.
-                                     match idx.Types.TryGetValue rk with
-                                     | true, existing when existing <> k -> idx.Types.[rk] <- TypeIndex.Ambiguous
-                                     | true, _ -> ()
-                                     | _ -> idx.Types.[rk] <- k
-                                 | None -> ()
-                                 // #239's two facts. Both are properties of the SAME use the
-                                 // canonical key is taken from, so they cost one more look at a
-                                 // type already in hand rather than a second pass.
-                                 match operandTypes t with
-                                 | Some(a, b) when a = b -> idx.SwapSafeOps.Add rk |> ignore
-                                 | _ -> ()
-
-                                 if isSeqType t then
-                                     idx.Sequences.Add rk |> ignore)
-                            | _ -> ()
-                        with _ ->
-                            ()
-
-                    say
-                        $"[fsc-mutato] phase typecheck {sw.ElapsedMilliseconds}ms ({uses.Length} symbol uses, {byFile.Count} files indexed)"
-                with ex ->
-                    say
-                        $"[fsc-mutato] typed tier unavailable after {sw.ElapsedMilliseconds}ms, degrading to untyped collection: {ex.Message}"
-
-            fun (full: string) ->
-                match byFile.TryGetValue full with
-                | true, i -> i
-                | _ -> TypeIndex.Empty
-
-        // Parse + collect per user source, in argv order (ids are order-stable).
-        let phase = Diagnostics.Stopwatch.StartNew()
+        let tcChecker, mkSnapshot = projectSnapshots argv outFileName probeDir runtimePath
+        let typedIndexFor = typedIndex typedTier say tcChecker mkSnapshot
         let mutFiles = ResizeArray<MutFile>()
-
-        let collect (a: string) (full: string) (text: string) (ft: FileText) (unshiftable: (int * int) list) =
-            let popts =
-                { FSharpParsingOptions.Default with
-                    SourceFiles = [| full |]
-                    ConditionalDefines = defines
-                }
-
-            let parsed =
-                checker.ParseFile(full, SourceText.ofString text, popts)
-                |> Async.RunSynchronously
-
-            if parsed.ParseHadErrors then
-                say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
-            else
-                let cands =
-                    candidatesInFile
-                        ft
-                        parsed.ParseTree
-                        unshiftable
-                        typeMatches
-                        (typedIndexFor full)
-                        gated
-                        say
-                        newId
-                        defines
-
-                if not (List.isEmpty cands) then
-                    mutFiles.Add
-                        {
-                            OrigArg = a
-                            FullPath = full
-                            Ft = ft
-                            TempPath = mutantPath mutantDir baseDir full
-                            Cands = cands
-                            FinalFt = ft
-                            Spans = ResizeArray()
-                        }
-
-        for a in argv do
-            if isSourceArg a && a.EndsWith ".fs" then
-                let full = Path.GetFullPath a
-                // An out-of-scope file still compiles as-is — scope narrows what is MUTATED,
-                // never what is built (same contract as the C# side's userSources narrowing).
-                if not (isGenerated full) && fileInScope full then
-                    let text = File.ReadAllText full
-                    let ft = mkFileText text
-                    let unshiftable = unshiftableSpans ft defines
-
-                    match lineDirectiveAt ft unshiftable defines with
-                    | Some line when not mutateGenerated ->
-                        // Named as generated rather than as skipped, because that is the claim:
-                        // a line directive is a code generator's signature (see lineDirectiveRx),
-                        // and the directive's own line travels with the verdict so a target that
-                        // disagrees can be looked at rather than argued about.
-                        say
-                            $"[fsc-mutato] generated, left unmutated: {a} — line directive at line {line}: {(lineTextAt ft line).Trim()}"
-                    | Some line ->
-                        say
-                            $"[fsc-mutato] WARN mutating a generated file, blame cannot trust its coordinates (MUTATO_FSHARP_MUTATE_GENERATED=1): {a} — line directive at line {line}"
-
-                        collect a full text ft unshiftable
-                    | None -> collect a full text ft unshiftable
-
-        say $"[fsc-mutato] phase parse+collect {phase.ElapsedMilliseconds}ms ({mutFiles.Count} files with candidates)"
-
-        // ---------- recovery record (#238) ----------
-        // Collected is snapshotted HERE, before the first gate: `mf.Cands` is mutable and
-        // every recovery path narrows it, so after the fact there is nothing left to count.
-        let armCountOf (cands: Cand list) =
-            cands |> List.sumBy (fun c -> List.length c.Muts)
-
         let collectedByFile = Dictionary<string, int>()
-
-        for mf in mutFiles do
-            collectedByFile.[mf.OrigArg] <- armCountOf mf.Cands
 
         let lossesByFile = Dictionary<string, ResizeArray<RecoveryLoss>>()
 
-        /// Records `dropped` arms lost in `file` at one gate. Repeated arm-at-a-time losses of
-        /// the same reason MERGE — the backstop drops one arm per diagnostic and a 600-drop
-        /// file would otherwise carry 600 rows — keeping the first diagnostic, which is the
-        /// one that started the cascade. A revert is never merged: it is a distinct verdict
-        /// about the whole file, and its diagnostic is the one nothing could attribute.
-        let addLoss (file: string) (reason: string) (dropped: int) (reverted: bool) (diagnostic: string) =
-            if dropped > 0 then
-                let losses =
-                    match lossesByFile.TryGetValue file with
-                    | true, l -> l
-                    | _ ->
-                        let l = ResizeArray<RecoveryLoss>()
-                        lossesByFile.[file] <- l
-                        l
+        let cx =
+            {
+                Argv = argv
+                OutFileName = outFileName
+                CatalogPath = catalogPath
+                HostExe = hostExe
+                RealFscDll = realFscDll
+                NoBackstop = noBackstop
+                Say = say
+                Defines = defines
+                Checker = checker
+                MutantDir = mutantDir
+                BaseDir = baseDir
+                ProbeDir = probeDir
+                RuntimePath = runtimePath
+                TcChecker = tcChecker
+                MkSnapshot = mkSnapshot
+                MutFiles = mutFiles
+                CollectedByFile = collectedByFile
+                LossesByFile = lossesByFile
+                FrontRunBoundExpired = false
+                RefCompileMs = -1
+                DerivedProbeBoundMs = 0
+            }
 
-                match
-                    (if reverted then
-                         None
-                     else
-                         losses |> Seq.tryFindIndex (fun l -> l.Reason = reason && not l.Reverted))
-                with
-                | Some i ->
-                    losses.[i] <-
-                        { losses.[i] with
-                            Dropped = losses.[i].Dropped + dropped
-                        }
-                | None ->
-                    losses.Add
-                        {
-                            Reason = reason
-                            Dropped = dropped
-                            Reverted = reverted
-                            Diagnostic = diagnostic
-                        }
-
-        /// `bailReason` empty means the instrumentation stands; otherwise nothing was
-        /// instrumented at all, so every file's Kept is zero whatever its candidates survived.
-        let writeRecovery (bailReason: string) =
-            if catalogPath <> "" then
-                let files =
-                    [|
-                        for mf in mutFiles ->
-                            let collected =
-                                match collectedByFile.TryGetValue mf.OrigArg with
-                                | true, n -> n
-                                | _ -> 0
-
-                            {
-                                File = mf.FullPath
-                                Collected = collected
-                                Kept = if bailReason <> "" then 0 else armCountOf mf.Cands
-                                Losses =
-                                    match lossesByFile.TryGetValue mf.OrigArg with
-                                    | true, l -> l.ToArray()
-                                    | _ -> [||]
-                            }
-                    |]
-
-                let record =
-                    {
-                        Outcome = if bailReason = "" then "ok" else "bail"
-                        Reason = bailReason
-                        Collected = files |> Array.sumBy (fun f -> f.Collected)
-                        Kept = files |> Array.sumBy (fun f -> f.Kept)
-                        Files = files
-                    }
-
-                File.WriteAllText(
-                    catalogPath + ".recovery",
-                    JsonSerializer.Serialize(record, JsonSerializerOptions(WriteIndented = true))
-                )
-
-        let writeCatalog () =
-            if catalogPath <> "" then
-                let rows =
-                    [|
-                        for mf in mutFiles do
-                            for c in mf.Cands do
-                                for m in c.Muts ->
-                                    {
-                                        Id = m.Id
-                                        DeclaringType = c.DeclaringType
-                                        MethodName = c.MethodName
-                                        Category = c.Category
-                                        Symbol = $"{m.Display}  ->  {m.NewOp}"
-                                        Replacement = replacementText mf.Ft c m
-                                        File = mf.FullPath
-                                        StartLine = c.Line
-                                        StartColumn = c.Col + 1
-                                        EndLine = c.EndLine
-                                        EndColumn = c.EndCol + 1
-                                        LineText = lineTextAt mf.Ft c.Line
-                                        Data = false
-                                        Member = c.Member
-                                    }
-                    |]
-
-                File.WriteAllText(
-                    catalogPath,
-                    JsonSerializer.Serialize(rows, JsonSerializerOptions(WriteIndented = true))
-                )
+        collectFiles cx typeMatches fileInScope mutateGenerated typedIndexFor gated newId
+        // ---------- recovery record (#238) ----------
+        // Collected is snapshotted HERE, before the first gate: `mf.Cands` is mutable and
+        // every recovery path narrows it, so after the fact there is nothing left to count.
+        for mf in mutFiles do
+            collectedByFile.[mf.OrigArg] <- armCountOf mf.Cands
 
         if mutFiles.Count = 0 then
             say $"[fsc-mutato] {outFileName}: no candidates, pass-through"
-            writeCatalog () // an empty catalog is a legitimate outcome, not a missing one
-            writeRecovery ""
+            writeCatalog cx // an empty catalog is a legitimate outcome, not a missing one
+            writeRecovery cx ""
             argv
         else
-
-            let renderCands (mf: MutFile) (cands: Cand list) =
-                render mf.Ft 0 mf.Ft.Text.Length (nest (cands |> List.sortBy (fun c -> c.Start, -c.End))) None 0
-
-            let splice (mf: MutFile) =
-                let text, spans = renderCands mf mf.Cands
-                mf.FinalFt <- mkFileText text
-                mf.Spans <- spans
-                File.WriteAllText(mf.TempPath, text)
 
             for mf in mutFiles do
                 splice mf
 
-            // Parse gate: an offside-breaking splice is a parse error — catch it with a cheap
-            // FCS re-parse of the mutated text instead of burning a full fsc probe on it.
-            //
-            // The gate NARROWS rather than discards (#236). A parse is an in-process `ParseFile`
-            // against the backstop's whole out-of-process `fsc`, and only a file that already
-            // failed pays anything — so the gate can afford to ASK the parser which arms are
-            // guilty instead of guessing. Both of the fixed steps it replaces were guesses, and
-            // both were measured wrong on Fantomas.Core: "drop every multi-line candidate" cost
-            // `Context.fs` 34 mutants of which none was ever implicated (#229 later proved the
-            // culprit was a single dangling `else`), and "drop the file" cost `CodePrinter.fs`
-            // ~615 (#192).
-            //
-            // The multi-line cut survives as the bisect's FIRST PIVOT rather than as a verdict:
-            // a re-indented copy is the layout-risky tier, so it is a good prior and a bad
-            // answer. The corpus's one live instance says exactly that — the guilty arm on
-            // `CodePrinter.fs` IS multi-line, and the old cut still paid 24 innocent arms to
-            // catch it. And the prior is only a prior: the offside rule has a second way in that
-            // has nothing to do with the re-indent, since ANY splice widens the line it sits on,
-            // and a construct continuing below a line that just grew is offside of it.
-            //
-            // When neither side is clean alone the bisect recurses into BOTH. Independent
-            // culprits are the normal case rather than a pathology — a widened line commonly
-            // carries a multi-line site AND a single-line one, which is `TwoCulprits` in
-            // `tests/FscRewriter.Tests/ParseGateTests.cs`.
-            //
-            // The unit is the ARM, not the site, matching the backstop's. Layout guilt is usually
-            // site-wide — a site's `if` wrapper is nearly as wide with one arm as with three — so
-            // this rarely splits a site; it costs one extra level of depth to never be coarser
-            // than the gate it replaces.
-            let droppedByGate = HashSet<int>()
-
-            for mf in mutFiles do
-                // The first parse diagnostic travels with every verdict the gate reaches: "dropped
-                // N" on its own says nothing about which splice shape caused it, and that is
-                // exactly how #229's residual on `CodePrinter.fs` stayed invisible for two tickets
-                // behind the dangling-`else` revert sitting in front of it.
-                let parseErrOf (text: string) =
-                    let popts =
-                        { FSharpParsingOptions.Default with
-                            SourceFiles = [| mf.TempPath |]
-                            ConditionalDefines = defines
-                        }
-
-                    let r =
-                        checker.ParseFile(mf.TempPath, SourceText.ofString text, popts)
-                        |> Async.RunSynchronously
-
-                    if r.ParseHadErrors then
-                        r.Diagnostics
-                        |> Array.tryHead
-                        |> Option.map (fun d -> $"({d.StartLine},{d.StartColumn}) {d.Message}")
-                        |> Option.orElse (Some "unspecified parse error")
-                    else
-                        None
-
-                match parseErrOf mf.FinalFt.Text with
-                | None -> ()
-                | Some first ->
-                    let sw = Diagnostics.Stopwatch.StartNew()
-                    let allCands = mf.Cands
-
-                    let candsFor (live: HashSet<int>) =
-                        allCands
-                        |> List.map (fun c ->
-                            { c with
-                                Muts = c.Muts |> List.filter (fun m -> live.Contains m.Id)
-                            })
-                        |> List.filter (fun c -> not (List.isEmpty c.Muts))
-
-                    // Arms in source order with a site's arms adjacent, so a bisect that halves the
-                    // list splits between sites far more often than through one.
-                    let armsWhere pred =
-                        [
-                            for c in allCands do
-                                if pred c then
-                                    yield! (c.Muts |> List.map (fun m -> m.Id))
-                        ]
-
-                    let multiArms = armsWhere (fun c -> c.MultiLine)
-                    let singleArms = armsWhere (fun c -> not c.MultiLine)
-                    let armCount = List.length multiArms + List.length singleArms
-
-                    // A single-culprit narrowing costs ~2·log2(n) passes, so this affords roughly
-                    // sixteen independent culprits before it gives up — an order of magnitude
-                    // looser than the backstop's, which is the whole point of doing this at the
-                    // cheap gate. Exhaustion drops the block still under suspicion rather than the
-                    // file (#204).
-                    let budget = 32 * (1 + Log2Ceil armCount)
-
-                    let guilty, passes, exhausted =
-                        Bisect
-                            budget
-                            (fun live -> (parseErrOf (fst (renderCands mf (candsFor (HashSet<int> live))))).IsNone)
-                            [ multiArms; singleArms ]
-
-                    let guiltySet = HashSet<int> guilty
-
-                    mf.Cands <-
-                        candsFor (
-                            HashSet<int>(Seq.filter (guiltySet.Contains >> not) (Seq.append multiArms singleArms))
-                        )
-
-                    splice mf
-
-                    // Every arm the narrowing kept was kept because a parse said so, so this can
-                    // only fire on non-determinism — but a gate that forwards an unparseable file
-                    // hands the backstop an error it cannot attribute, which is the expensive
-                    // failure this whole ticket exists to stop. One parse to make the invariant an
-                    // assertion rather than an argument.
-                    match
-                        (if List.isEmpty mf.Cands then
-                             None
-                         else
-                             parseErrOf mf.FinalFt.Text)
-                    with
-                    | Some err ->
-                        for c in allCands do
-                            for m in c.Muts do
-                                droppedByGate.Add m.Id |> ignore
-
-                        mf.Cands <- []
-                        File.Delete mf.TempPath
-                        addLoss mf.OrigArg "parse-gate" armCount true err
-
-                        say
-                            $"[fsc-mutato] parse gate reverted whole file {mf.OrigArg} — narrowing left a parse error ({err})"
-                    | None ->
-                        for id in guilty do
-                            droppedByGate.Add id |> ignore
-                        // Exhaustion is its own reason because it weakens the whole batch's claim:
-                        // a narrowing that ran out of passes gave up with arms still merely under
-                        // SUSPICION, and nothing downstream can tell those from the ones a parse
-                        // actually implicated. Reported under the weaker reason, not the stronger.
-                        addLoss
-                            mf.OrigArg
-                            (if exhausted then "budget-exhausted" else "parse-gate")
-                            (List.length guilty)
-                            (List.isEmpty mf.Cands)
-                            first
-
-                        if exhausted then
-                            say
-                                $"[fsc-mutato] parse gate: pass budget {budget} exhausted in {mf.OrigArg} — arms still under suspicion dropped unresolved"
-
-                        if List.isEmpty mf.Cands then
-                            File.Delete mf.TempPath
-
-                            say
-                                $"[fsc-mutato] parse gate reverted whole file {mf.OrigArg} — all {armCount} arm(s) implicated in {passes} pass(es), {sw.ElapsedMilliseconds}ms ({first})"
-                        else
-                            say
-                                $"[fsc-mutato] parse gate dropped {List.length guilty} of {armCount} mutant(s) in {mf.OrigArg} — {passes} pass(es), {sw.ElapsedMilliseconds}ms ({first})"
-                            // Parity with `backstop dropped mutant N (…)`: a narrowed gate has an
-                            // answer to WHICH arm, so it says so. Only when the file survives —
-                            // the arms of a wholesale revert are not individually implicated, and
-                            // naming 492 of them would bury the verdict that matters.
-                            for c in allCands do
-                                let tier = if c.MultiLine then "multi-line" else "single-line"
-
-                                for m in c.Muts do
-                                    if guiltySet.Contains m.Id then
-                                        say
-                                            $"[fsc-mutato] parse gate dropped mutant {m.Id} at {mf.OrigArg}({c.Line},{c.Col + 1}) `{m.Display}  ->  {m.NewOp}` ({tier})"
-
-            // fsc pairs a signature file with its implementation by DIRECTORY + BASENAME, not by
-            // argv adjacency. So a relocated `X.fs` whose `X.fsi` stayed behind is an orphan pair:
-            // FS0240 on the signature file, which holds no mutants, which the backstop cannot
-            // attribute and answers by bailing the WHOLE project to pass-through — zero mutants,
-            // silently, on any project with signature files (#210). Signature files are never
-            // mutated; they are mirrored verbatim so the pair travels together.
-            let mirroredSigFor (a: string) =
-                if not (a.EndsWith(".fsi", StringComparison.OrdinalIgnoreCase)) then
-                    None
-                else
-                    let fullSig = Path.GetFullPath a
-                    let fullImpl = Path.ChangeExtension(fullSig, ".fs")
-
-                    mutFiles
-                    |> Seq.tryFind (fun m ->
-                        not (List.isEmpty m.Cands)
-                        && String.Equals(m.FullPath, fullImpl, StringComparison.OrdinalIgnoreCase))
-                    |> Option.map (fun _ ->
-                        let dst = mutantPath mutantDir baseDir fullSig
-                        File.Copy(fullSig, dst, true)
-                        dst)
-
-            // The runtime module precedes the first source; schemata everywhere may trip
-            // style warnings (FS0058 …) that strict projects elevate — demote, like the
-            // /warn:0 + /warnaserror- pair on the C# side.
-            let buildArgv () =
-                let items = ResizeArray<string>()
-                let mutable injected = false
-
-                for a in argv do
-                    if isSourceArg a && not injected then
-                        items.Add runtimePath
-                        injected <- true
-
-                    match mutFiles |> Seq.tryFind (fun m -> m.OrigArg = a && not (List.isEmpty m.Cands)) with
-                    | Some m -> items.Add m.TempPath
-                    | None ->
-                        match (if isSourceArg a then mirroredSigFor a else None) with
-                        | Some mirrored -> items.Add mirrored
-                        | None -> items.Add a
-
-                items.Add "--warn:0"
-                items.Add "--warnaserror-"
-                items.ToArray()
-
-            // Backstop: compile with the real fsc to a probe output; blame each error on the
-            // innermost recorded span containing it; drop and re-splice until clean. Fails
-            // OPEN (pass-through, no catalog) on anything unattributable — an unexplained
-            // compile problem must never brick the user's build.
-            //
-            // Its two maximal moves — revert the file, bail the project — are what #237 replaced,
-            // and they stay HERE, unchanged, as the floor beneath the recovery. The recovery lives
-            // in the front-run below, one layer earlier and out of process, for a reason that is
-            // not convenience: a narrowing pass there is a re-check on a warm checker against a
-            // whole `fsc` compile here, ~45x cheaper on the one target that needed it, and FCS
-            // blames where fsc blames on 41 of 41 errors (#185). Putting a bisect here as well
-            // would re-buy the same answer at 45x the price, and it could only ever run in the
-            // case where FCS has ALREADY been shown not to be able to answer — a project it cannot
-            // check, or a front-run switched off. Those are exactly the cases that want a floor
-            // rather than a mechanism.
+            let droppedByGate = parseGate cx
             let total = nextId
             let dropped = HashSet<int>(droppedByGate)
 
-            // ---------- the in-process blame front-run (M6d, #240) + the recovery (#237) ----------
-            // Ask FCS which arms do not type-check BEFORE spending an out-of-process `fsc` probe
-            // on the question — every attributable arm dropped in-process — then hand the survivors
-            // to the real probe as the final gate. The probe is never removed: FCS is not a
-            // substitute for the compiler that will actually build this project (#210 — `fsc`
-            // reports FS0240s FCS does not), and the principle at the top of this file is
-            // unchanged. What moves is only WHO answers first.
-            //
-            // **It CONVERGES rather than checking once, and that turned out to be the whole
-            // recovery.** #240 shipped a single check that stood down all-or-nothing the moment it
-            // met a diagnostic it could not pin on a live arm — and because it stood down at the
-            // FIRST such diagnostic, it also abandoned every attributable drop still unread behind
-            // it. On Fantomas.Core that one line cost 1,190 mutants: the error it gave up on
-            // (`ASTTransformer.fs(679,174)`, an `FS0193` no span covers) is a CONSEQUENCE of arms
-            // twelve diagnostics further down the same list, and once those are dropped and the
-            // project re-checked it is not there. Attribution now runs to exhaustion first and the
-            // loop re-asks; an unattributable residual is only worth a verdict once a whole round
-            // has failed to attribute anything. `--baseline-only`, same tree, same target:
-            //
-            //   | Fantomas.Core | collected | dropped | kept  | whole-file reverts | instrumented |
-            //   | one check     |     2,076 |   1,203 |   873 |                  3 |       32.7s  |
-            //   | converged     |     2,076 |      13 | 2,063 |             **0**  |       29.8s  |
-            //
-            // The bisect below fires on neither of that target's diagnostics, because there is no
-            // unattributable residual left to bisect. It fires on Giraffe with row 13 emitting
-            // blind, where it is worth +76 mutants and three probe passes (see #237).
-            //
-            // **With the typed tier on, this is a wall WIN on a target whose errors attribute**:
-            // the tier has already paid the process warm-up on the pristine snapshot (see the
-            // shared checker above), so the front-run's check pays only the re-check of the
-            // files whose text changed, and it costs less than the probe pass it removes.
-            // `--baseline-only`, one tree, catalogs byte-identical in every arrangement:
-            //
-            //   | tier ON       | probe passes | in process                    | Δ wall (fron)  |
-            //   | Giraffe       |   2  ->  ONE | 1,018-1,170ms (1 check)       | -0.3s - -0.6s  |
-            //   | Fantomas.Core |   2  ->    2 | ~2,550ms (1 check, handover)  |         +2.2s  |
-            //
-            // Untyped (the default) the check is COLD — ~2.7s on Giraffe against the ~1.7s probe
-            // it removes, so the front-run is still a bounded wall loss (+1.5s) there. The cold
-            // cost is process warm-up, not checking: the same check is 846ms on a FRESH checker
-            // in a warm process, and R2R-publishing the wrapper recovers only ~0.3s of it
-            // because the type-checker's struct-generic instantiations JIT regardless. What
-            // sharing cannot shrink is the re-check itself: a mutated snapshot touches MOST
-            // files (20 of 24 on Giraffe, 16 of 27 on Fantomas.Core, the earliest early in
-            // compile order), and F# checks in dependency order, so "incremental" still
-            // re-checks nearly the whole project — Fantomas.Core's residual loss is that plus
-            // all-or-nothing: its handover discards the check it paid for.
-            //
-            // #237 has since landed on top of this and settled the "if #237 is abandoned this
-            // comes out with it" condition the other way: the convergence and the bisect both
-            // live in this loop, so the front-run is now load-bearing for the recovery rather
-            // than machinery waiting for a consumer. The untyped wall loss it was carrying
-            // (+1.5s on Giraffe) is paid back on any target that used to revert a file — 32.7s
-            // to 29.8s on Fantomas.Core, because a run that no longer reverts also no longer
-            // needs the probe passes that followed each revert.
-            //
-            // Its cold-check bound still stands and still bounds the bisect: on a target
-            // converging in <= 2 probe passes the front-run can save at most one probe (~1.3-1.7s)
-            // against a >= 2.4s irreducible cold check. What changed is that a bisect pass is a
-            // RE-check on a warm checker (measured 35ms on a snippet, ~105ms per pass on
-            // Giraffe's `EndpointRouting.fs`), so break-even needs >= 2 saved passes and a
-            // narrowing that saves three clears it.
-            //
-            // Serving mutated text by version (see mkSnapshot above) also means the front-run
-            // reads the ORIGINAL paths, so signature files sit beside their implementations and
-            // the relocation that caused #210 is not in this loop at all. Whatever asserts on
-            // this path must assert the error count, never that the outcome looks reasonable.
-            //
-            // **All-or-nothing, and that is the version-skew answer.** The front-run only ever
-            // REMOVES arms, so it can never ship a wrong mutant — the emitted set still faces the
-            // real `fsc`. Its bounded hazard is the other direction: a skewed FCS that wrongly
-            // rejects an arm costs a mutant, silently. So when it runs out of answers it DISCARDS
-            // every drop it made and hands the untouched candidate set to today's probe loop, and
-            // under skew the behaviour is therefore exactly today's, not a quieter corpus.
-            //
-            // #237 moved WHERE that guarantee is tested without weakening it. The skew signature is
-            // a pin that cannot check this project at all, which comes back as diagnostics
-            // everywhere at once (docs/FSHARP-TYPED-TIER-COST.md §2: an unsupported langversion is
-            // diagnostics, not a throw) — INCLUDING with nothing spliced. So the bisect's
-            // project-scope precondition is that the PRISTINE project checks clean, and skew fails
-            // it before a single arm is convicted. That is a better test than "the first diagnostic
-            // I cannot pin", which is a property of one check's diagnostic ORDER rather than of the
-            // compiler's health.
-            //
-            // The expensive verdicts stay with the real compiler for the same reason: a whole-file
-            // revert and a project bail are FCS's to suggest and `fsc`'s to make.
             let frontRunEnabled = not noBackstop && EnvKnobs.FSharpNoFrontRun.Value <> "1"
-            // The recovery bisect's escape hatch (#237) — the same shape and the same reason as
-            // `MUTATO_FSHARP_NO_FRONTRUN` and #244's `MUTATO_FSHARP_MUTATE_GENERATED`. Set it and
-            // the front-run reverts to #240's all-or-nothing handover: the A/B that prices the
-            // bisect on a real target, and the way the fail-open branches underneath it — a project
-            // that will not check clean at all, an error nothing can attribute — stay reachable from
-            // a fixture whether or not today's engine can still get to them.
-            let bisectEnabled = EnvKnobs.FSharpNoBisect.Value <> "1"
-            // Set when a whole-project check refuses to answer inside its bound (#285). It is not a
-            // verdict about any arm — nothing an expired check saw is kept — but it IS evidence
-            // about the PROJECT, and #287's narrowing is the one consumer that may act on it: this
-            // is the target where a spliced compile is pathological, so the out-of-process passes
-            // that follow are priced against a measured reference rather than against the switch's
-            // 15-minute ceiling.
-            let mutable frontRunBoundExpired = false
-            // #285's bound, and its A/B: `MUTATO_FSHARP_CHECK_BOUND_MS=0` restores the unbounded
-            // check this file shipped until 2026-08-10 (the way the old cliff stays reachable from
-            // a fixture), and any other value forces the first bound — which is what makes the
-            // timeout branch testable in milliseconds instead of in minutes.
-            let checkBoundOverride =
-                match Int32.TryParse(EnvKnobs.FSharpCheckBoundMs.Value) with
-                | true, n when n >= 0 -> Some n
-                | _ -> None
-
-            /// A whole front-run pass, callable more than once. #287 is why it is a function: when
-            /// the splice narrowing reverts a pathological file, the check that could not answer
-            /// with that file in it can answer without it — and a front-run that stood down
-            /// discarded every drop it had made, so the alternative is leaving the backstop to
-            /// blame the whole project alone. That costs REVERTS: measured on FSharp.Stats, running
-            /// this once (stand-down) against running it again after the narrowing is 5,972 mutants
-            /// with six whole-file reverts against 6,494 with none. Same lesson as
-            /// [#237](https://github.com/StuDevLabs/mutato/issues/237) — the collateral of a
-            /// maximal move is worth more than the move saves.
-            let runFrontRun () =
-                let sw = Diagnostics.Stopwatch.StartNew()
-                // Restored verbatim if the front-run cannot finish the job. `Cand` is immutable, so
-                // holding the list is holding the state — and holding it is also what makes every
-                // pass below a QUESTION rather than a decision: `mf.Cands`, `mf.FinalFt` and the
-                // files on disk are untouched until the answer is in. The old loop mutated as it
-                // went, which is affordable for one check and not for a bisect.
-                let before = [| for mf in mutFiles -> mf.Cands |]
-                let idxByPath = Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
-
-                for i in 0 .. mutFiles.Count - 1 do
-                    idxByPath.[mutFiles.[i].FullPath] <- i
-                // Arms in source order with a site's arms adjacent, so halving the list splits
-                // between sites far more often than through one.
-                let armsInFile =
-                    [|
-                        for cands in before ->
-                            [
-                                for c in cands do
-                                    for m in c.Muts -> m.Id
-                            ]
-                    |]
-
-                let allArms = List.concat (List.ofArray armsInFile)
-                let fileOfArm = Dictionary<int, int>()
-
-                for i in 0 .. armsInFile.Length - 1 do
-                    for id in armsInFile.[i] do
-                        fileOfArm.[id] <- i
-
-                let live = HashSet<int> allArms
-                // (arm, file, diagnostic, recovery reason) — committed only if the run finishes.
-                let pending = ResizeArray<int * string * string * string>()
-                let mutable checks = 0
-                let mutable lastErrors = 0
-                let mutable handover = ""
-                let mutable bisects = 0
-                // ONE budget for the whole phase, attribution rounds and bisect passes alike (#204),
-                // replacing #240's single check. #204 sized it at `4 · ceil(log2 n)` against the
-                // out-of-process probe; this loop's pass is an in-process re-check, measured 16-52×
-                // cheaper on the one target that needs it, so the multiplier doubles. Exhaustion is
-                // not a cliff: the bisect returns the block still under suspicion as guilty, the loop
-                // re-checks, and a set that comes back clean still ships.
-                let budget = 8 * (1 + Log2Ceil(List.length allArms))
-                // #285: the wall bound on ONE whole-project check — a WATCHDOG, not a screen, and
-                // the difference is the whole argument for it. Expiry never convicts an arm: it
-                // stands the phase down to the probe with every drop discarded, which is the
-                // handover this loop already takes when it runs out of answers. So the bound
-                // cannot change which mutants exist, on any machine, at any value — which is how
-                // it clears #241's standing objection to budgets (a budget makes the mutant set a
-                // function of machine speed; a stand-down cannot).
-                //
-                // 120s because the largest whole-project check in the corpus is Fantomas.FCS at
-                // ~10s and FSharp.Stats' healthy SPLICED check is ~5s, so it is >= 12x the worst
-                // target we hold — while the pathological file below exceeded 8,340s before it was
-                // killed, >= 1,600x. Three orders of magnitude separate the two bands, so no value
-                // between 30s and an hour would decide anything differently.
-                let mutable timedOut = false
-                let checkBoundMs = defaultArg checkBoundOverride 120_000
-
-                try
-                    let candsFor (liveSet: HashSet<int>) (i: int) =
-                        before.[i]
-                        |> List.map (fun c ->
-                            { c with
-                                Muts = c.Muts |> List.filter (fun m -> liveSet.Contains m.Id)
-                            })
-                        |> List.filter (fun c -> not (List.isEmpty c.Muts))
-
-                    /// One whole-project check of the mutated sources with exactly `liveSet` spliced:
-                    /// the errors, plus the per-file text and spans the blame loop measures offsets
-                    /// against. The snapshot serves mutated text BY VERSION at the ORIGINAL paths, so
-                    /// signature files sit beside their implementations and the relocation that
-                    /// caused #210 is not in this loop at all.
-                    ///
-                    /// `None` is the check refusing to answer inside its bound (#285), and the
-                    /// phase is over the moment it happens: the cancellation returns control to US
-                    /// without stopping the WORK. Measured — two minutes after the token fired, one
-                    /// thread was still 98.9% busy inside `ConstraintSolver.AddMemberConstraint`,
-                    /// and a log2-deep narrowing (which needs one timed-out check per level) left
-                    /// five such threads and 3.2 GB behind it, degrading the very checks the bound
-                    /// is judged against until nothing converged. An in-process check is bounded
-                    /// but NOT abandonable, so it may be bounded once and then must be left alone.
-                    let checkLive (liveSet: HashSet<int>) =
-                        checks <- checks + 1
-                        let state = Dictionary<int, FileText * ResizeArray<Span>>()
-                        let texts = Dictionary<int, string>()
-
-                        for i in 0 .. mutFiles.Count - 1 do
-                            let cands = candsFor liveSet i
-
-                            if not (List.isEmpty cands) then
-                                let text, spans = renderCands mutFiles.[i] cands
-                                texts.[i] <- text
-                                state.[i] <- (mkFileText text, spans)
-
-                        let snap =
-                            mkSnapshot (fun full ->
-                                match idxByPath.TryGetValue full with
-                                | true, i ->
-                                    (match texts.TryGetValue i with
-                                     | true, t -> Some t
-                                     | _ -> None)
-                                | _ -> None)
-
-                        let csw = Diagnostics.Stopwatch.StartNew()
-                        use cts = new Threading.CancellationTokenSource()
-
-                        if checkBoundMs > 0 then
-                            cts.CancelAfter checkBoundMs
-
-                        match
-                            (try
-                                Some(
-                                    Async.RunSynchronously(
-                                        tcChecker.Value.ParseAndCheckProject snap,
-                                        cancellationToken = cts.Token
-                                    )
-                                )
-                             with :? OperationCanceledException ->
-                                 None)
-                        with
-                        | None ->
-                            timedOut <- true
-                            frontRunBoundExpired <- true
-
-                            say
-                                $"[fsc-mutato] blame front-run: the whole-project check of {liveSet.Count} live arm(s) did not answer in {csw.ElapsedMilliseconds}ms (bound {checkBoundMs}ms) — standing down to the fsc probe (MUTATO_FSHARP_CHECK_BOUND_MS=0 restores the unbounded check)"
-
-                            None
-                        | Some res ->
-                            let errors =
-                                res.Diagnostics
-                                |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
-
-                            Some(errors, state)
-                    // A check that did not answer is not evidence of anything, so it must never
-                    // read as one: `false` here would convict whichever half the bisect had in
-                    // hand. `timedOut` is what the caller acts on, and it ends the phase.
-                    //
-                    // Once one check has timed out the phase is already standing down, so short of
-                    // that the bisect must not run another: `checkLive`'s cancellation stops the
-                    // caller, not the solver, so every further timed-out check leaves an abandoned
-                    // FCS solver behind (the log2-deep, multi-solver leak that comment describes).
-                    // Returning `false` immediately is sound because the downstream `timedOut`
-                    // guards discard whatever verdict the bisect then reaches.
-                    let isCleanSet (l: int list) =
-                        if timedOut then
-                            false
-                        else
-                            match checkLive (HashSet<int> l) with
-                            | Some(errs, _) -> Array.isEmpty errs
-                            | None -> false
-
-                    // Converge-until-clean, not one check (#240). The final probe is still the
-                    // confirmation, but a bisect needs the loop for two reasons the single check did
-                    // not have: a narrowing is only sound if its own answer is re-measured, and a
-                    // layer of errors UNMASKED by this round's drops is exactly what the next round
-                    // re-attributes for free. Attribution runs to exhaustion FIRST — an error nothing
-                    // can pin is often a consequence of one that can — and only a residual that
-                    // survives a round with no attributable drop left in it is worth a bisect.
-                    let mutable settled = false
-                    let mutable spent = false
-                    let mutable rounds = 0
-
-                    while not settled && handover = "" do
-                        rounds <- rounds + 1
-                        // The budget bounds NARROWING; it deliberately does not bound the check that
-                        // confirms an answer, or an exhausted bisect could never ship the block it
-                        // just decided and the exhaustion exit would be the cliff it exists to
-                        // replace. What this guards is the other runaway — an attribution round that
-                        // keeps finding one more masked layer — and a round drops at least one arm,
-                        // so the same number bounds both loops at the same order.
-                        if rounds > budget then
-                            handover <- $"{rounds} attribution rounds without the project coming back clean"
-                        else
-
-                            let answered = checkLive live
-                            // Stand down, do not narrow. See `checkLive`: the cancellation stops the
-                            // caller, not the solver, so every further timed-out check is a core and a
-                            // heap this process never gets back.
-                            if answered.IsNone then
-                                handover <-
-                                    $"the whole-project check did not answer within its {checkBoundMs}ms bound, with {live.Count} live arm(s)"
-                            else
-
-                                let errors, state = answered.Value
-                                lastErrors <- errors.Length
-
-                                if errors.Length = 0 then
-                                    settled <- true
-                                else
-                                    let mutable changed = false
-                                    let mutable stuck: (int option * string) option = None
-
-                                    for d in errors do
-                                        // Rendered the way the probe's own blame line reads, so a loss
-                                        // recorded here and one recorded by the probe are comparable in the
-                                        // sidecar. The path is the ORIGINAL file rather than the relocated
-                                        // copy, which is what this loop actually checked.
-                                        let raw =
-                                            $"{d.FileName}({d.StartLine},{d.StartColumn + 1}): error FS{d.ErrorNumber:D4}: {d.Message}"
-
-                                        let full =
-                                            try
-                                                Path.GetFullPath d.FileName
-                                            with _ ->
-                                                d.FileName
-
-                                        let fi =
-                                            match idxByPath.TryGetValue full with
-                                            | true, i -> Some i
-                                            | _ -> None
-                                        // No "already reverted" skip for a file whose arms have all gone. A
-                                        // file emptied by an earlier diagnostic simply has no spans in
-                                        // `state`, so a later diagnostic landing in it reads as unattributable
-                                        // — which is what it is, and what the version-skew guarantee needs it
-                                        // to be. (PR #271: the skip made blame ORDER-DEPENDENT, and the probe
-                                        // loop's identical-looking one is safe only because it re-compiles.)
-                                        let containing =
-                                            match
-                                                fi
-                                                |> Option.bind (fun i ->
-                                                    match state.TryGetValue i with
-                                                    | true, v -> Some v
-                                                    | _ -> None)
-                                            with
-                                            | Some(ft, spans) ->
-                                                // FCS columns are 0-based, so unlike the probe's parse of
-                                                // fsc's TEXT output there is nothing to subtract.
-                                                let off = offsetAt ft d.StartLine d.StartColumn
-
-                                                spans
-                                                |> Seq.filter (fun s -> off >= s.Start && off < s.End)
-                                                |> Seq.sortBy (fun s -> (not s.Mutated), s.End - s.Start)
-                                                |> Seq.toList
-                                            | None -> []
-
-                                        match containing |> List.tryFind (fun s -> live.Contains s.Id) with
-                                        | Some s ->
-                                            changed <- true
-                                            live.Remove s.Id |> ignore
-                                            pending.Add(s.Id, mutFiles.[fi.Value].OrigArg, raw, "backstop")
-                                        | None when not (List.isEmpty containing) ->
-                                            // Every span here belongs to an arm already dropped this round
-                                            // (one bad arm, several diagnostics) — the re-check settles it.
-                                            ()
-                                        | None ->
-                                            if stuck.IsNone then
-                                                stuck <- Some(fi, raw)
-
-                                    match (if changed then None else stuck) with
-                                    | None when not changed -> handover <- "no arm to blame and no progress"
-                                    | None -> () // attribution made progress; re-check
-                                    | Some(fi, raw) ->
-                                        let unattributable =
-                                            match fi with
-                                            | Some i -> $"unattributable in {mutFiles.[i].OrigArg} — {raw}"
-                                            | None -> $"outside the mutated files — {raw}"
-
-                                        if not bisectEnabled || spent then
-                                            handover <- unattributable
-                                        else
-
-                                            // Scope, in the order #204 decided, and each scope's precondition is
-                                            // a question rather than an assumption:
-                                            //
-                                            //   * FILE — the blamed file's live arms, judged against every other
-                                            //     file's. Entered only when removing them makes the project clean,
-                                            //     which is what proves the culprit is in there.
-                                            //   * PROJECT — every live arm, with the blamed file's as the first
-                                            //     pivot group. This is the scope that replaces the pass-through
-                                            //     bail, and it is also where an error blamed in a file with NO
-                                            //     mutants lands (T2a's row-14 FS0193 in `Core.fs`).
-                                            //
-                                            // The project scope's precondition is the PRISTINE project checking
-                                            // clean, and that doubles as the version-skew guard: a pinned FCS that
-                                            // cannot check this project at all reports diagnostics everywhere at
-                                            // once, including with nothing spliced, so it fails this test and the
-                                            // answer is #240's all-or-nothing handover — today's behaviour exactly,
-                                            // rather than a bisect that would implicate every arm in the project.
-                                            let bsw = Diagnostics.Stopwatch.StartNew()
-                                            let liveList = allArms |> List.filter live.Contains
-
-                                            let mine =
-                                                match fi with
-                                                | Some i -> armsInFile.[i] |> List.filter live.Contains
-                                                | None -> []
-
-                                            let mineSet = HashSet<int> mine
-                                            let rest = liveList |> List.filter (mineSet.Contains >> not)
-
-                                            let plan =
-                                                if not (List.isEmpty mine) && isCleanSet rest then
-                                                    Some($"file {mutFiles.[fi.Value].OrigArg}", rest, [ mine ])
-                                                elif isCleanSet [] then
-                                                    Some("project", [], [ mine; rest ])
-                                                else
-                                                    None
-
-                                            match (if timedOut then None else plan) with
-                                            | None when timedOut ->
-                                                // A bound that expired while the bisect was measuring a
-                                                // precondition: the same stand-down, for the same reason, and
-                                                // before any arm has been convicted on a non-answer.
-                                                handover <-
-                                                    $"a whole-project check did not answer within its {checkBoundMs}ms bound while narrowing — {raw}"
-                                            | None -> handover <- $"the pristine project does not check clean — {raw}"
-                                            | Some(scope, keepOutside, groups) ->
-                                                bisects <- bisects + 1
-
-                                                let guilty, passes, exhausted =
-                                                    Bisect
-                                                        (max 0 (budget - checks))
-                                                        (fun l -> isCleanSet (keepOutside @ l))
-                                                        groups
-
-                                                if exhausted then
-                                                    spent <- true
-
-                                                if timedOut then
-                                                    // Any verdict this bisect reached rests on at least one
-                                                    // non-answer read as "not clean", so none of it stands.
-                                                    handover <-
-                                                        $"a whole-project check did not answer within its {checkBoundMs}ms bound during the {scope} bisect — {raw}"
-                                                elif List.isEmpty guilty then
-                                                    handover <- $"the {scope} bisect implicated no arm — {raw}"
-                                                else
-                                                    let reason = if exhausted then "budget-exhausted" else "backstop"
-
-                                                    for id in guilty do
-                                                        live.Remove id |> ignore
-                                                        pending.Add(id, mutFiles.[fileOfArm.[id]].OrigArg, raw, reason)
-
-                                                    let suspects = groups |> List.sumBy List.length
-
-                                                    say
-                                                        $"[fsc-mutato] blame front-run bisect ({scope}): {List.length guilty} of {suspects} live arm(s) implicated in {passes} pass(es), {bsw.ElapsedMilliseconds}ms ({raw})"
-
-                                                    if exhausted then
-                                                        say
-                                                            $"[fsc-mutato] blame front-run: pass budget {budget} exhausted — the block still under suspicion is dropped unresolved, and nothing further is bisected"
-                with ex ->
-                    handover <- $"FCS failed: {ex.Message}"
-
-                if handover = "" then
-                    for i in 0 .. mutFiles.Count - 1 do
-                        mutFiles.[i].Cands <-
-                            before.[i]
-                            |> List.map (fun c ->
-                                { c with
-                                    Muts = c.Muts |> List.filter (fun m -> live.Contains m.Id)
-                                })
-                            |> List.filter (fun c -> not (List.isEmpty c.Muts))
-
-                    for mf in mutFiles do
-                        if List.isEmpty mf.Cands then
-                            File.Delete mf.TempPath |> ignore
-                        else
-                            splice mf
-
-                    for (id, origArg, raw, reason) in pending do
-                        dropped.Add id |> ignore
-                        addLoss origArg reason 1 false raw
-                        say $"[fsc-mutato] blame front-run dropped mutant {id} ({raw})"
-
-                    let bisected = if bisects = 0 then "" else $", {bisects} bisect(s)"
-
-                    say
-                        $"[fsc-mutato] phase blame front-run {sw.ElapsedMilliseconds}ms ({checks} check(s){bisected}, {pending.Count} arm(s) dropped, probe confirms)"
-                else
-                    // Every drop goes back: a front-run that could not finish has no standing to
-                    // keep the half of the answer it liked.
-                    for i in 0 .. mutFiles.Count - 1 do
-                        mutFiles.[i].Cands <- before.[i]
-
-                    for mf in mutFiles do
-                        splice mf
-
-                    say
-                        $"[fsc-mutato] blame front-run handed over to the fsc probe after {sw.ElapsedMilliseconds}ms ({checks} check(s), {lastErrors} error(s), {pending.Count} in-process drop(s) discarded): {handover}"
 
             if frontRunEnabled then
-                runFrontRun ()
+                frontRun cx dropped
 
-            // ---------- the splice narrowing (#287) ----------
-            //
-            // #285 bounded the probe and bailed the run when the bound fired, on the reading that
-            // "a compile that will not finish is not a diagnostic, so there is nothing to blame and
-            // nothing to narrow". The first half stands and the second does not. There is nothing
-            // to BLAME — no arm is named, and none can be — but a non-answer is still a
-            // measurement, and it is the ONE kind of measurement this engine can repeat safely: an
-            // out-of-process compile is killable, so its bound really does reclaim the work, where
-            // the in-process check's cancellation stops the caller and leaves the solver running
-            // (#285's finding, and the reason none of this happens in-process).
-            //
-            // WHY FILES, NOT ARMS. On the target that produced this — FSharp.Stats — no arm is
-            // wrong. The parse gate drops 2 of 1,476 in the guilty file and the other 6,523
-            // candidates in the library compile in 87s. What is wrong is how much TEXT one file
-            // renders: `Fitting/NonLinearRegression.fs` carries 1,442 sites in 1,270 lines, nested
-            // up to 12 deep, and the Sel-chain copies a site's whole slice per arm — so nested
-            // sites MULTIPLY, and 74 KB of source renders as 6.5 MB. That is 88x, against the
-            // library's median of 2.0x and a next-worst file of 293 KB. The compiler's
-            // trait-constraint solver then rescans an unsolved set that grew with the copies.
-            // Reverting the file is the smallest move available, and it is what the file-granular
-            // bisect converges on.
-            //
-            // THE SPLICED SIZE IS THE PRIOR, AND ONLY THE PRIOR. `Bisect` judges by measurement and
-            // a prior costs depth, never accuracy (#204), so ordering the files by rendered size
-            // buys the two-pass case — the one fat file, then everything else — without the size
-            // ever being allowed to convict anything. That distinction is the whole reason this is
-            // a narrowing and not the collection-time byte cap the same measurement would support:
-            // a cap would be a number deciding which mutants exist, which is exactly what #241
-            // objected to, and this cannot be.
-            let narrowEnabled = EnvKnobs.FSharpNoNarrow.Value <> "1"
-
-            /// Replaces the DERIVED per-pass bound below. It can only tighten: the clamp against
-            /// the probe bound is what keeps the bisect's premise true (see there).
-            let narrowBoundOverride =
-                match Int32.TryParse(EnvKnobs.FSharpNarrowBoundMs.Value) with
-                | true, n when n > 0 -> Some n
-                | _ -> None
-
-            let probeOnce (bound: int) =
-                let probeArgs =
-                    buildArgv ()
-                    |> Array.map (fun a ->
-                        if a.StartsWith "-o:" then
-                            "-o:" + Path.Combine(probeDir, Path.GetFileName(a.Substring 3))
-                        else
-                            a)
-
-                runFscBounded bound hostExe realFscDll (Path.Combine(probeDir, "probe.rsp")) probeArgs
-
-            /// Splice exactly the files in `idxs` and revert every other one — the artefact a
-            /// narrowing pass asks about. Reverting is the backstop's own revert: empty the
-            /// candidate list and delete the mutated copy, so `buildArgv` hands `fsc` the original.
-            let setLive (saved: Cand list[]) (idxs: int list) =
-                let s = HashSet<int> idxs
-
-                for i in 0 .. mutFiles.Count - 1 do
-                    mutFiles.[i].Cands <- (if s.Contains i then saved.[i] else [])
-
-                    if List.isEmpty mutFiles.[i].Cands then
-                        (try
-                            File.Delete mutFiles.[i].TempPath
-                         with _ ->
-                             ())
-                    else
-                        splice mutFiles.[i]
-
-            /// This project's own price on THIS machine: the same compile with nothing spliced.
-            /// Measured at most once, `0` if it could not be measured at all.
-            ///
-            /// A derived bound is the whole answer to [#241](https://github.com/StuDevLabs/mutato/issues/241)'s
-            /// standing objection that a budget makes the mutant set a function of machine speed —
-            /// it does not pick a number, it measures the machine and scales. And the reference is
-            /// the project as the user's OWN build compiles it, not a mutated one, so the probe
-            /// switch (which exists to bound a pathological MUTATED compile) is the wrong ceiling
-            /// for it: it gets the switch's own DEFAULT — literally, in both directions — because an
-            /// unmutated compile that cannot finish in 15 minutes is the user's build, not our
-            /// splice. Reading it as `max switch default` would have been the same sentence for a
-            /// tightened switch and a lie for a loosened one: a 30-minute probe override would
-            /// silently become a 30-minute reference watchdog, and the fixed reference the narrowing
-            /// is documented to measure against would move with a switch it has nothing to do with.
-            let mutable refCompileMs = -1
-
-            let referenceCompileMs (saved: Cand list[]) =
-                if refCompileMs < 0 then
-                    setLive saved []
-                    let rsw = Diagnostics.Stopwatch.StartNew()
-
-                    refCompileMs <-
-                        match probeOnce ProbeBoundDefaultMs with
-                        | Some _ -> int rsw.ElapsedMilliseconds
-                        | None -> 0
-
-                    for i in 0 .. mutFiles.Count - 1 do
-                        mutFiles.[i].Cands <- saved.[i]
-
-                    for mf in mutFiles do
-                        splice mf
-
-                refCompileMs
-
-            // #285's probe bound is a ceiling on HANGING — 15 minutes, ~40x the corpus's slowest
-            // compile — and waiting it out produces no information at all. That is affordable when
-            // it never fires, and it never does except on the one shape where it then fires in
-            // full. So when the front-run has ALREADY stood down because a whole-project check of
-            // this project would not answer, price the probe against a measured reference instead:
-            // one unmutated compile, spent only on a target that has already refused a gate, and
-            // the difference between waiting out the ceiling and measuring the machine.
-            let mutable derivedProbeBoundMs = 0
-
-            if frontRunBoundExpired && narrowEnabled && probeBoundMs () > 0 then
-                let saved = [| for mf in mutFiles -> mf.Cands |]
-
-                match referenceCompileMs saved with
-                | 0 -> ()
-                | r ->
-                    derivedProbeBoundMs <- max 60_000 (8 * r)
-
-                    say
-                        $"[fsc-mutato] probe bound derived from a {r}ms reference compile: {derivedProbeBoundMs}ms (a whole-project check had already stood down; MUTATO_FSHARP_NO_NARROW=1 restores the {probeBoundMs ()}ms switch)"
-
-            /// Never looser than the switch: a derivation may only tighten what the user allowed.
-            let probeBound () =
-                if derivedProbeBoundMs > 0 then
-                    min (probeBoundMs ()) derivedProbeBoundMs
-                else
-                    probeBoundMs ()
-
-            /// The guilty files, reverted, or `[]` if nothing could be pinned. Called at most once,
-            /// on a probe that did not answer.
-            let narrowPathologicalFiles () : int list =
-                let saved = [| for mf in mutFiles -> mf.Cands |]
-                // Sizes BEFORE anything is re-spliced: every file still carries the rendered text
-                // the pass that just expired was compiling.
-                let sizeOf i =
-                    try
-                        int64 mutFiles.[i].FinalFt.Text.Length
-                    with _ ->
-                        0L
-
-                let sizes = [| for i in 0 .. mutFiles.Count - 1 -> sizeOf i |]
-
-                let liveIdx =
-                    [
-                        for i in 0 .. mutFiles.Count - 1 do
-                            if not (List.isEmpty saved.[i]) then
-                                yield i
-                    ]
-
-                if List.length liveIdx < 1 then
-                    []
-                else
-
-                    // The reference: THIS project, on THIS machine, with nothing spliced. A derived
-                    // bound is what keeps the narrowing honest on a slow machine — the alternative is a
-                    // constant, and a constant is the thing #241 objected to. If the unspliced project
-                    // cannot itself compile inside the switch's bound there is no reference to derive
-                    // from and nothing here can help.
-                    let nsw = Diagnostics.Stopwatch.StartNew()
-                    let refMs = referenceCompileMs saved
-
-                    if refMs = 0 then
-                        say
-                            $"[fsc-mutato] splice narrowing: the UNSPLICED project did not compile inside the probe bound either — nothing to narrow against"
-
-                        []
-                    else
-                        // 8x a clean compile of the same project. The two bands this separates are three
-                        // orders of magnitude apart (#285: healthy 4.7-15.5s against >= 8,340s and
-                        // unbounded), so the multiplier is a watchdog and not a threshold anyone should
-                        // tune; the 60s floor keeps it sane on a project that compiles in milliseconds.
-                        // ...and never LOOSER than the bound whose expiry brought us here. `Bisect` is
-                        // sound only on the premise that the whole set is bad, and the only evidence for
-                        // that premise is the pass that just expired — measured at the probe bound. A
-                        // narrowing pass allowed to run longer could find the whole set clean, at which
-                        // point the bisect's "the caller proved keep@[one] broken" shortcut convicts a file
-                        // nothing ever measured. The clamp is what keeps the premise true by construction.
-                        let bound =
-                            min (probeBound ()) (defaultArg narrowBoundOverride (max 60_000 (8 * refMs)))
-                        // A prior, not a verdict (see the header): the fat file first, then everything else
-                        // in descending size. Right, this costs two passes; wrong, it costs depth.
-                        let ordered = liveIdx |> List.sortByDescending (fun i -> sizes.[i])
-
-                        let groups =
-                            match ordered with
-                            | top :: rest when not (List.isEmpty rest) -> [ [ top ]; rest ]
-                            | _ -> [ ordered ]
-                        // ~2*log2(n) per independent culprit, the same shape as every other budget here.
-                        // On exhaustion `Bisect` hands back the block still under suspicion and those files
-                        // revert — no worse than the bail this replaces, and usually much better.
-                        let budget = 2 * (1 + Log2Ceil(List.length ordered))
-
-                        say
-                            $"[fsc-mutato] splice narrowing: {List.length ordered} spliced file(s), reference compile {refMs}ms, pass bound {bound}ms, budget {budget} pass(es) (MUTATO_FSHARP_NO_NARROW=1 restores the bail)"
-
-                        let guilty, passes, exhausted =
-                            Bisect
-                                budget
-                                (fun idxs ->
-                                    setLive saved idxs
-                                    (probeOnce bound).IsSome)
-                                groups
-                        // Whatever the answer, the survivors go back on disk before anyone else looks.
-                        let survivors = ordered |> List.filter (fun i -> not (List.contains i guilty))
-                        setLive saved survivors
-
-                        for i in guilty do
-                            let mf = mutFiles.[i]
-                            let n = armCountOf saved.[i]
-
-                            for c in saved.[i] do
-                                for m in c.Muts do
-                                    dropped.Add m.Id |> ignore
-                            // "Implicated by", not "failed alone": `Bisect` judges a file against the files
-                            // RETAINED before it and assigns an interaction to the later group, so a file can
-                            // be convicted by the `keep @ [one]` shortcut without ever having been the only
-                            // thing spliced. What the sidecar can always stand behind is what was actually
-                            // measured — the spliced set did not compile inside the bound, and the narrowing
-                            // search landed here — so that is what it says.
-                            addLoss
-                                mf.OrigArg
-                                "splice narrowing"
-                                n
-                                true
-                                $"implicated by the file-granular splice narrowing: the spliced set did not compile within {bound}ms and this file was what the search pinned ({sizes.[i] / 1024L} KB of rendered source from {mf.Ft.Text.Length / 1024} KB)"
-
-                            say
-                                $"[fsc-mutato] splice narrowing reverted whole file {mf.OrigArg} ({n} arm(s), {sizes.[i] / 1024L} KB rendered)"
-
-                        if exhausted then
-                            say
-                                $"[fsc-mutato] splice narrowing: pass budget {budget} exhausted — every file still under suspicion was reverted"
-
-                        say
-                            $"[fsc-mutato] phase splice narrowing {nsw.ElapsedMilliseconds}ms ({passes} pass(es), {List.length guilty} file(s) reverted)"
-
-                        guilty
-
-            let mutable verdict = "ok"
-            let mutable iter = 0
-            let mutable clean = noBackstop
-            let mutable narrowingSpent = false
-            // The narrowed set has never been probed, so it gets the pass count back: the passes
-            // spent before it judged a different artefact. `iter` itself stays monotone, because
-            // the run's own summary line counts probe passes with it.
-            let mutable passCap = 10
-            phase.Restart()
-
-            while not clean && verdict = "ok" && iter < passCap do
-                iter <- iter + 1
-                let psw = Diagnostics.Stopwatch.StartNew()
-
-                match probeOnce (probeBound ()) with
-                | None ->
-                    // A compile that will not finish names no arm, so there is nothing to blame —
-                    // but there IS something to narrow, and unlike the in-process check this gate's
-                    // bound really did reclaim the work. Narrow once; if that pins nothing, the
-                    // #285 bail is still the floor underneath it.
-                    let bailAt =
-                        $"the fsc probe did not finish in {psw.ElapsedMilliseconds}ms (bound {probeBound ()}ms, pass {iter}) — set MUTATO_FSHARP_PROBE_BOUND_MS to change it, 0 to remove it"
-
-                    if narrowingSpent || not narrowEnabled || probeBoundMs () = 0 then
-                        verdict <- bailAt
-                    else
-                        narrowingSpent <- true
-
-                        match narrowPathologicalFiles () with
-                        | [] -> verdict <- bailAt
-                        | _ ->
-                            passCap <- iter + 10
-                            // The check that could not answer with the pathological file spliced
-                            // can answer without it, and everything it dropped on the way was
-                            // discarded when it stood down. Ask it again before the probe has to
-                            // blame the whole project on its own — on FSharp.Stats that is the
-                            // difference between six whole-file reverts and none.
-                            if frontRunEnabled && frontRunBoundExpired then
-                                frontRunBoundExpired <- false
-                                runFrontRun ()
-                | Some output ->
-
-                    let errors =
-                        output
-                        |> List.choose (fun line ->
-                            let m = errorRx.Match line
-
-                            if m.Success then
-                                Some(
-                                    Path.GetFullPath(m.Groups.["file"].Value),
-                                    int m.Groups.["l"].Value,
-                                    int m.Groups.["c"].Value,
-                                    line
-                                )
-                            else
-                                None)
-
-                    if List.isEmpty errors then
-                        clean <- true
-                    else
-                        let mutable changed = false
-
-                        for (file, line, col, raw) in errors do
-                            if verdict = "ok" then
-                                match
-                                    mutFiles
-                                    |> Seq.tryFind (fun m ->
-                                        String.Equals(
-                                            Path.GetFullPath m.TempPath,
-                                            file,
-                                            StringComparison.OrdinalIgnoreCase
-                                        ))
-                                with
-                                | Some mf when List.isEmpty mf.Cands -> () // already reverted this pass
-                                | Some mf ->
-                                    let off = offsetAt mf.FinalFt line (col - 1)
-
-                                    let containing =
-                                        mf.Spans
-                                        |> Seq.filter (fun s -> off >= s.Start && off < s.End)
-                                        |> Seq.sortBy (fun s -> (not s.Mutated), s.End - s.Start)
-                                        |> Seq.toList
-
-                                    match containing |> List.tryFind (fun s -> not (dropped.Contains s.Id)) with
-                                    | Some s ->
-                                        dropped.Add s.Id |> ignore
-                                        changed <- true
-                                        // Drop the ARM, not the site: its siblings are separate
-                                        // replacements and may well compile (`<` -> `<=` is fine on a
-                                        // type whose `>` is undefined). A site left with no arms goes.
-                                        mf.Cands <-
-                                            mf.Cands
-                                            |> List.map (fun c ->
-                                                { c with
-                                                    Muts = c.Muts |> List.filter (fun m -> m.Id <> s.Id)
-                                                })
-                                            |> List.filter (fun c -> not (List.isEmpty c.Muts))
-
-                                        addLoss mf.OrigArg "backstop" 1 false (raw.Trim())
-                                        say $"[fsc-mutato] backstop dropped mutant {s.Id} ({raw.Trim()})"
-                                    | None when not (List.isEmpty containing) ->
-                                        // Every span here belongs to a mutant already dropped THIS
-                                        // pass (one bad mutant, several diagnostics) — the pending
-                                        // re-splice fixes it; nothing further to blame.
-                                        ()
-                                    | None ->
-                                        changed <- true
-                                        addLoss mf.OrigArg "backstop" (armCountOf mf.Cands) true (raw.Trim())
-
-                                        for c in mf.Cands do
-                                            for m in c.Muts do
-                                                dropped.Add m.Id |> ignore
-
-                                        mf.Cands <- []
-                                        say $"[fsc-mutato] backstop reverted whole file {mf.OrigArg} ({raw.Trim()})"
-                                | None -> verdict <- $"error outside mutated files: {raw.Trim()}"
-
-                        if verdict = "ok" then
-                            if not changed then
-                                verdict <- "backstop made no progress"
-                            else
-                                for mf in mutFiles do
-                                    if List.isEmpty mf.Cands then
-                                        File.Delete mf.TempPath |> ignore
-                                    else
-                                        splice mf
-
-            if not noBackstop then
-                say $"[fsc-mutato] phase backstop {phase.ElapsedMilliseconds}ms"
-
+            let verdict, iter, clean = backstop cx dropped frontRunEnabled
             // A bail forwards the original argv, so any catalog on disk describes a DIFFERENT
             // assembly than the one about to be built — from a previous run, since MSBuild may
             // recompile a target whose cache stamp still matched. Deleting it is what keeps the
@@ -5268,7 +5517,7 @@ let Run
                     with _ ->
                         ()
 
-                writeRecovery reason
+                writeRecovery cx reason
                 argv
 
             if verdict <> "ok" then
@@ -5280,12 +5529,12 @@ let Run
                 bail $"backstop did not converge in {iter} passes"
             elif mutFiles |> Seq.forall (fun m -> List.isEmpty m.Cands) then
                 say $"[fsc-mutato] {outFileName}: all {total} candidates dropped, pass-through"
-                writeCatalog ()
-                writeRecovery ""
+                writeCatalog cx
+                writeRecovery cx ""
                 argv
             else
-                writeCatalog ()
-                writeRecovery ""
+                writeCatalog cx
+                writeRecovery cx ""
                 let survivors = total - dropped.Count
 
                 let fileCount =
@@ -5294,4 +5543,4 @@ let Run
                 say
                     $"[fsc-mutato] {outFileName}: {survivors}/{total} mutants across {fileCount} files (dropped {dropped.Count}, {iter} probe pass(es)) -> {catalogPath}"
 
-                buildArgv ()
+                buildArgv cx
