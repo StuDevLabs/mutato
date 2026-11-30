@@ -2381,7 +2381,7 @@ let private sourceAt (ft: FileText) (m: Range) =
 /// read *"(1103,106) … offside of context started at (1102:111)"*, five columns apart.
 ///
 /// Prepending is the only unsafe direction. A replacement that is a SUB-slice (`not e` → `e`,
-/// `Option.defaultValue d x` → `x`) starts its first line to the LEFT of the site, so its
+/// `Option.defaultValue d x` → `d`) starts its first line to the LEFT of the site, so its
 /// continuations come out further right than a rigid translation would put them, and the
 /// offside rule never objects to a token that is too far right — the same asymmetry that
 /// lets M3 re-indent at all.
@@ -2840,7 +2840,7 @@ let private conditionalRows (cx: FileScan) (e: SynExpr) =
             | _ -> ()
     ]
 
-/// `--option-defaults`: `Option.defaultValue d x` -> `x`.
+/// `--option-defaults`: `Option.defaultValue d x` -> `d`.
 let private optionDefaultRows (cx: FileScan) (e: SynExpr) =
     let gated, ft, mk = cx.Gated, cx.Ft, mk cx
 
