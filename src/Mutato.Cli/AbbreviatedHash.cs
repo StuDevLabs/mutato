@@ -6,7 +6,7 @@ namespace Mutato.Cli;
 /// Expands an abbreviated object name (<c>ec014e9</c>) to the full SHA-1 hashes it could mean, by reading the
 /// object store directly (GitReader looks objects up by full hash only): loose objects, each pack's v2 <c>.idx</c>,
 /// the common gitdir of a linked worktree, and <c>objects/info/alternates</c>. Anything unusual is refused, not
-/// worked around: the full hash always works, and a refusal is never a wrong answer.
+/// worked around: a full hash skips this lookup, so a refusal costs the user a few more digits.
 /// </summary>
 public static class AbbreviatedHash
 {
@@ -53,7 +53,7 @@ public static class AbbreviatedHash
     /// <summary>Whether the repository reads objects from another store through <c>objects/info/alternates</c>
     /// (<c>git clone --shared</c> or <c>--reference</c>).</summary>
     public static bool BorrowsObjects(string gitDir) =>
-        AlternateEntries(Path.Combine(GitDirs.CommonDirOf(gitDir), "objects")).Any();
+        AlternateLines(Path.Combine(GitDirs.CommonDirOf(gitDir), "objects")).Any();
 
     /// <summary>The pack indexes in the repository's own store that aren't version 2. GitReader can't read one, so
     /// every ref fails, long before an abbreviated hash is expanded.</summary>
@@ -99,16 +99,19 @@ public static class AbbreviatedHash
         return stores;
     }
 
-    /// <summary>An objects dir's alternates, one path per line, relative ones to the objects dir; <c>#</c> starts a
-    /// comment. Git's C-quoted entries aren't decoded: such an entry names no directory, and is skipped.</summary>
-    static IEnumerable<string> AlternateEntries(string objectsDir)
+    /// <summary>An objects dir's alternates, one raw path per line as git reads them, relative ones to the objects
+    /// dir; <c>#</c> starts a comment. A C-quoted entry isn't decoded but refused.</summary>
+    static IEnumerable<string> AlternateEntries(string objectsDir) =>
+        AlternateLines(objectsDir)
+            .Select(l => l.StartsWith('"')
+                ? throw new InvalidDataException($"{objectsDir}/info/alternates has a quoted entry")
+                : Path.GetFullPath(l, objectsDir));
+
+    static IEnumerable<string> AlternateLines(string objectsDir)
     {
         var file = Path.Combine(objectsDir, "info", "alternates");
         return File.Exists(file)
-            ? File.ReadAllLines(file)
-                .Select(l => l.Trim())
-                .Where(l => l.Length > 0 && !l.StartsWith('#'))
-                .Select(l => Path.GetFullPath(l, objectsDir))
+            ? File.ReadAllText(file).Split('\n').Where(l => l.Length > 0 && !l.StartsWith('#'))
             : [];
     }
 
@@ -126,6 +129,10 @@ public static class AbbreviatedHash
         var firstByte = Convert.ToByte(prefix[..2], 16);
         var lo = firstByte == 0 ? 0 : ReadCount(f, 8 + (firstByte - 1) * 4L);
         var hi = ReadCount(f, 8 + firstByte * 4L);
+        if (f.Length < namesAt + ReadCount(f, 8 + 255 * 4L) * HashBytes)
+        {
+            throw new InvalidDataException($"pack index {idxPath} is truncated");
+        }
 
         // Lower bound of the prefix among the names in the first-byte bucket, then read forward while they match.
         // An odd prefix is padded with a zero nibble, so abc searches from abc0.

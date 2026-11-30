@@ -588,6 +588,17 @@ public class GitScopeTests
         await Assert.That(AbbreviatedHash.BorrowsObjects(gitDir)).IsTrue();
         await Assert.That(AbbreviatedHash.Expand(gitDir, head[..7])).IsEquivalentTo([head]); // packed
         await Assert.That(AbbreviatedHash.Expand(gitDir, secondHead[..7])).IsEquivalentTo([secondHead]); // loose
+
+        // Git C-quotes a path that needs escaping; rather than decode it, the lookup refuses.
+        Write(
+            borrower,
+            Path.Combine(".git", "objects", "info", "alternates"),
+            $"\"{Path.Combine(lender, ".git", "objects")}\"\n");
+
+        await Assert.That(() => AbbreviatedHash.Expand(gitDir, head[..7]))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("pass the full commit hash");
+        await Assert.That(AbbreviatedHash.BorrowsObjects(gitDir)).IsTrue();
     }
 
     [Test]

@@ -92,7 +92,7 @@ public sealed class GitScope
 
             if (AbbreviatedHash.OldPackIndexes(gitDir) is [var idx, .. var more])
             {
-                return $" — pack index {idx} is an old version (1) that mutato can't read; "
+                return $" — pack index {idx} isn't version 2, which mutato can't read; "
                     + "`git index-pack --index-version=2` on its pack rewrites it as version 2"
                     + (more.Count > 0 ? $" (and {more.Count} more pack index(es) need the same)" : "");
             }
