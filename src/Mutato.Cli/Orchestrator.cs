@@ -4142,7 +4142,9 @@ public static partial class Orchestrator
                 bool firstTouchRead = firstTouchSurvivor && !killRecheck
                     && (!ranFresh || fileSet.Length > tests.Length);
                 bool fileRead = firstTouchRead || (firstTouchSurvivor && killRecheck);
-                if (!FirstTouchReadOn && sweepKind == SweepKind.Scoring && !killRecheck
+                // Off, or the run aborting before the read: the survivor is kept out of the history, so a later run reads
+                // it rather than reusing a pass that tested nothing.
+                if ((!FirstTouchReadOn || abort.IsCancellationRequested) && sweepKind == SweepKind.Scoring && !killRecheck
                     && FirstTouchLeftWarm.Contains(m.Id) && carriedFrom == 0 && !confirmCold.Contains(m.Id)
                     && res is { Failed: 0, Cancelled: false } unread && !unread.UnderRan(tests.Length))
                 {
@@ -4433,10 +4435,13 @@ public static partial class Orchestrator
                 if (killRecheck && !killRecheckToCold && fileRead && !abort.IsCancellationRequested
                     && freshEnd == FreshReadEnd.NamedKill)
                 {
+                    var controlStart = Stopwatch.GetTimestamp();
                     var clean = await fileSetClean.GetOrAdd(
                             FileOf(m),
                             _ => new(() => FileRunsCleanAsync(fileSet, mutantSpan)))
                         .Value;
+                    // The drift watch times the deciding run alone, as it does past a clean replay.
+                    lastRunAt += Stopwatch.GetTimestamp() - controlStart;
                     mutantSpan?.SetTag("first_touch_read_control", clean);
                     fileControlClean = clean;
                     if (!clean)
@@ -4835,7 +4840,9 @@ public static partial class Orchestrator
                     }
                 }
 
-                if (recycle != DriftVerdict.None || poisonedBy is not null || overMemory)
+                // A voided first-touch read's worker ran the file's tests with the mutant active, tests that fail in that
+                // order with none: it goes before the next mutant finds what they left.
+                if (recycle != DriftVerdict.None || poisonedBy is not null || overMemory || fileReadVoided)
                 {
                     // Loud on first fire only — one line per run, not per recycle. The trust
                     // note and the counters carry the totals.
@@ -4851,6 +4858,7 @@ public static partial class Orchestrator
                         DriftVerdict.SustainedDrift => "recycle-drift",
                         DriftVerdict.TimeoutBurst => "recycle-burst",
                         _ when overMemory => "recycle-memory",
+                        _ when poisonedBy is null && fileReadVoided => "first-touch-read-voided",
                         _ => "clean-replay-poisoned",
                     };
                     Retire(worker, why, gap);
