@@ -71,8 +71,8 @@ internal sealed class RunTraceListener : IDisposable
     /// <summary>The listener the environment asks for, or null when it asks for none.</summary>
     public static RunTraceListener? FromEnvironment()
     {
-        var tracePath = Environment.GetEnvironmentVariable(EnvKnobs.Trace.Name);
-        var verdictPath = Environment.GetEnvironmentVariable(EnvKnobs.VerdictLog.Name);
+        var tracePath = EnvKnobs.Trace.Value;
+        var verdictPath = EnvKnobs.VerdictLog.Value;
         var trace = tracePath is { Length: > 0 }
             ? Open(
                 tracePath,
