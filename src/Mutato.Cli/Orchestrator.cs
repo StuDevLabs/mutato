@@ -519,11 +519,11 @@ public static partial class Orchestrator
         }
         if (history is not null)
         {
-            var bySuite = scored.Select(s => (
-                Recheck: ObserveRecheck(s.TestBuild, s.FirstTouch, s.RecheckUnanswered, history.Keys, s.HistoryHost,
+            var bySuite = scored.Select(s => new SuiteObservation(
+                ObserveRecheck(s.TestBuild, s.FirstTouch, s.RecheckUnanswered, history.Keys, s.HistoryHost,
                     s.HistorySetup),
                 // A suite an aborted run never swept measured no lanes, and leaves its memory record as it was.
-                Memory: s.Swept
+                s.Swept
                     ? MemoryRecord.Observe(s.HistorySetup, s.Sweep.Memory, s.MemoryRemembered,
                         s.Baseline.FirstPassPeakBytes, s.Pool.Cpu.LargestColdBytes, RunHistory.Today)
                     : null)).ToList();
@@ -545,7 +545,7 @@ public static partial class Orchestrator
                 SaveHistory(ui, history with { Path = plan.HistoryPaths![k] },
                     ownedObserved,
                     lead.SourceFor(k),
-                    bySuite[reaching[0]].Recheck,
+                    reaching.Select(i => bySuite[i]).ToList(),
                     ownedObserved.ToDictionary(kv => kv.Key, kv => decidedBy![kv.Key].FirstTouchKeyOf(kv.Value.Mutant)),
                     // A reused verdict isn't observed, but a first-touch mark this run found for it is kept all the same,
                     // on an entry the first suite that reaches it wrote.
@@ -553,9 +553,7 @@ public static partial class Orchestrator
                             && history.Keys.ContainsKey(m.Id))
                         .Select(m => (Key: history.Keys[m.Id], Mark: lead.FirstTouchMarkOf(m)))
                         .Where(x => x.Mark is not null)
-                        .ToDictionary(x => x.Key, x => x.Mark!.Value),
-                    bySuite[reaching[0]].Memory,
-                    several ? reaching.Skip(1).Select(i => (bySuite[i].Recheck, bySuite[i].Memory)).ToList() : null);
+                        .ToDictionary(x => x.Key, x => x.Mark!.Value));
             }
         }
         return exitCode;
@@ -982,14 +980,13 @@ public static partial class Orchestrator
     /// some of the suite is reused only by a run with the same selection.</summary>
     private static void SaveHistory(RunUi ui, LoadedHistory history,
         IReadOnlyDictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> observed, HistorySource source,
-        RecheckObservation? recheck, IReadOnlyDictionary<ulong, uint> firstTouchKeys,
-        IReadOnlyDictionary<ulong, uint> reusedMarks, MemoryRecord? memory,
-        IReadOnlyList<(RecheckObservation? Recheck, MemoryRecord? Memory)>? otherSuites = null)
+        IReadOnlyList<SuiteObservation> suites, IReadOnlyDictionary<ulong, uint> firstTouchKeys,
+        IReadOnlyDictionary<ulong, uint> reusedMarks)
     {
         try
         {
             if (HistoryStore.Save(history.Path, observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), source,
-                    Console.Error, recheck, firstTouchKeys, reusedMarks, memory, otherSuites) is { } next)
+                    Console.Error, suites, firstTouchKeys, reusedMarks) is { } next)
             {
                 // Through the UI's report tail, so an interactive run files it with the run's other notes.
                 ui.Report($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");

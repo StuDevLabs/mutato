@@ -1002,13 +1002,13 @@ public class MemoryAdmissionTests
         try
         {
             var first = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>(), Source(), 20_000,
-                memory: new MemoryRecord("Fluid.Tests|net10.0|Debug", "Fluid.Tests.ForLoopUsageTests", 3400 * Mb,
-                    3500 * Mb, 20_000));
+                [new SuiteObservation(null, new MemoryRecord("Fluid.Tests|net10.0|Debug",
+                    "Fluid.Tests.ForLoopUsageTests", 3400 * Mb, 3500 * Mb, 20_000))]);
             var second = first.Next(new Dictionary<ulong, HistoryEntry>(), Source(), 20_001,
-                memory: new MemoryRecord("Fluid.Tests|net10.0|Debug", "Fluid.Tests.ForLoopUsageTests", 3100 * Mb,
-                    3300 * Mb, 20_001));
+                [new SuiteObservation(null, new MemoryRecord("Fluid.Tests|net10.0|Debug",
+                    "Fluid.Tests.ForLoopUsageTests", 3100 * Mb, 3300 * Mb, 20_001))]);
             var other = second.Next(new Dictionary<ulong, HistoryEntry>(), Source(), 20_002,
-                memory: new MemoryRecord("Other|net10.0|Debug", "", 0, 900 * Mb, 20_002));
+                [new SuiteObservation(null, new MemoryRecord("Other|net10.0|Debug", "", 0, 900 * Mb, 20_002))]);
             other.Write(path);
 
             var back = RunHistory.Load(path, TextWriter.Null).Memory;

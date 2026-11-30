@@ -351,24 +351,14 @@ public class SeveralSuitesTests : IDisposable
         };
 
         var next = new RunHistory().Next(observed, a, 100,
-            recheck: new RecheckObservation(
-                11,
-                VerdictEpoch.Engine,
-                "tunit-runner",
-                "tests=A",
-                RecheckAnswer.Clean,
-                []),
-            memory: new MemoryRecord("tests=A", "", 1, 1, 100),
-            otherSuites: [
-                (new RecheckObservation(
-                    22,
-                    VerdictEpoch.Engine,
-                    "tunit-runner",
-                    "tests=B",
-                    RecheckAnswer.Clean,
-                    []),
-                    new MemoryRecord("tests=B", "", 2, 2, 100)),
-            ]);
+        [
+            new SuiteObservation(
+                new RecheckObservation(11, VerdictEpoch.Engine, "tunit-runner", "tests=A", RecheckAnswer.Clean, []),
+                new MemoryRecord("tests=A", "", 1, 1, 100)),
+            new SuiteObservation(
+                new RecheckObservation(22, VerdictEpoch.Engine, "tunit-runner", "tests=B", RecheckAnswer.Clean, []),
+                new MemoryRecord("tests=B", "", 2, 2, 100)),
+        ]);
 
         // The kill is its killing suite's; the plain observation takes the run's source.
         await Assert.That(next.Entries[1].Source).IsEqualTo(b);

@@ -36,13 +36,18 @@ internal enum HistoryVerdict : byte
 }
 
 /// <summary>The run that last observed an entry: the commit it ran at (empty outside git), the
-/// <see cref="VerdictEpoch.Engine"/> it decided under (before #668, the mutato build's version), the warm host, and the <see cref="RunHistory.Fingerprint"/> of the suite's test names. One history file is shared by
+/// <see cref="VerdictEpoch"/> engine it decided under (before #668, the mutato build's version), the warm host, and the <see cref="RunHistory.Fingerprint"/> of the suite's test names. One history file is shared by
 /// every worktree of a clone, so its entries come from runs on different commits and branches, and each says
 /// which. <see cref="TimeoutSec"/> is the --timeout ceiling a hang was inferred against (0 when unknown).
 /// <see cref="Setup"/> names the test project, the target framework the tests ran against and the configuration
 /// (<see cref="RunHistory.SetupOf"/>): the file is keyed by the target project alone, so it serves them all.</summary>
 internal sealed record HistorySource(string Commit, string Engine, string Host, uint Suite, int TimeoutSec = 0,
     string Setup = "");
+
+/// <summary>What a run learned of one suite besides its verdicts, folded into the history under that suite's setup:
+/// its second unmutated pass (<see cref="RecheckMemory.Fold"/>) and the memory it measured
+/// (<see cref="MemoryRecord.Fold"/>), each null when the run has none.</summary>
+internal sealed record SuiteObservation(RecheckObservation? Recheck, MemoryRecord? Memory);
 
 /// <summary>How a run decides a mutant, as the history keys it (<see cref="RunHistory.CanReuse"/>): its covering key, its
 /// route, the suite's fingerprint, its setup and its host, and <see cref="Setups"/>, every setup that decides it
@@ -393,26 +398,25 @@ internal sealed class RunHistory
     /// <summary>The next history: <paramref name="observed"/> folded into this one (see <see cref="Observe"/>), each
     /// stamped with <paramref name="source"/> and <paramref name="today"/>. Nothing else is dropped except entries no
     /// run has observed for <see cref="RetainDays"/> days: other worktrees, on other branches, share this file, so a
-    /// mutant this run didn't see may be one another branch still has. <paramref name="recheck"/> is this run's second
-    /// unmutated pass, null when it didn't run one (<see cref="RecheckMemory.Fold"/>). <paramref name="firstTouchKeys"/>
-    /// is each observed mutant's <see cref="FirstTouchKey"/> under this run: an observation without a first-touch mark
-    /// keeps the one the history holds while it still matches (#611), since a run that read the file before another
-    /// run's pass marked the mutant couldn't carry that mark itself. <paramref name="reusedMarks"/> are the marks for
+    /// mutant this run didn't see may be one another branch still has. <paramref name="suites"/> are what the run
+    /// learned of each of its suites, the first suite first, each folded in under its own setup.
+    /// <paramref name="firstTouchKeys"/> is each observed mutant's <see cref="FirstTouchKey"/> under this run: an
+    /// observation without a first-touch mark keeps the one the history holds while it still matches (#611), since a
+    /// run that read the file before another run's pass marked the mutant couldn't carry that mark itself. <paramref name="reusedMarks"/> are the marks for
     /// mutants whose verdicts this run reused, by key. An observation that names its own
     /// <see cref="HistoryEntry.Source"/> keeps it (a run with several suites, ADR 0002, observes each mutant under the
-    /// suite that decided it); <paramref name="source"/> stamps the rest. <paramref name="otherSuites"/> are the second
-    /// unmutated pass and the memory of a run's other suites, each folded in under its own setup.</summary>
+    /// suite that decided it); <paramref name="source"/> stamps the rest.</summary>
     public RunHistory Next(IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source, int today,
-        RecheckObservation? recheck = null, IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null,
-        IReadOnlyDictionary<ulong, uint>? reusedMarks = null, MemoryRecord? memory = null,
-        IReadOnlyList<(RecheckObservation? Recheck, MemoryRecord? Memory)>? otherSuites = null)
+        IReadOnlyList<SuiteObservation>? suites = null, IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null,
+        IReadOnlyDictionary<ulong, uint>? reusedMarks = null)
     {
-        var rechecks = RecheckMemory.Fold(Rechecks, recheck, Runs, today);
-        var memories = MemoryRecord.Fold(Memory, memory, today);
-        foreach (var (otherRecheck, otherMemory) in otherSuites ?? [])
+        var rechecks = Rechecks;
+        var memories = Memory;
+        // Folded once even with no suite, which ages out the records no run has refreshed.
+        foreach (var suite in suites is { Count: > 0 } ? suites : [new SuiteObservation(null, null)])
         {
-            rechecks = RecheckMemory.Fold(rechecks, otherRecheck, Runs, today);
-            memories = MemoryRecord.Fold(memories, otherMemory, today);
+            rechecks = RecheckMemory.Fold(rechecks, suite.Recheck, Runs, today);
+            memories = MemoryRecord.Fold(memories, suite.Memory, today);
         }
         var next = new RunHistory
         {
@@ -450,8 +454,7 @@ internal sealed class RunHistory
             // Only on an entry this run's engine, host and setup wrote: another worktree may have written the entry since
             // this run read it, and a mark found under one setup says nothing about another.
             if (!observed.ContainsKey(k) && next.Entries.TryGetValue(k, out var kept) && kept.FirstTouch != mark
-                && kept.Source is { } src && src.Engine == source.Engine && src.Host == source.Host
-                && src.Setup == source.Setup)
+                && kept.Source is { } src && DecidedUnder(src, source.Host, source.Setup))
             {
                 next.Entries[k] = kept with { FirstTouch = mark };
             }
@@ -510,7 +513,8 @@ internal sealed class RunHistory
         && (before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived);
 
     /// <summary>Whether two observations were decided the same way: same covering tests and route, the same suite for a
-    /// mutant any test can reach, and the same engine, host and setup (#521).</summary>
+    /// mutant any test can reach, and the same engine, host and setup (#521). It compares the two runs' engines with
+    /// each other, not with this run's, so it doesn't use <see cref="DecidedUnder"/>.</summary>
     private static bool SameTests(HistoryEntry before, HistoryEntry now) =>
         before.Covering == now.Covering
         && before.Route == now.Route
@@ -571,9 +575,7 @@ internal sealed class RunHistory
         && e.Covering == covering
         && e.Route == route
         && e.Source is { } src
-        && src.Engine == VerdictEpoch.Engine
-        && src.Host == host
-        && src.Setup == setup;
+        && DecidedUnder(src, host, setup);
 
     /// <summary>Whether the history's last reading of this mutant was a kill (a hang counts) under the same code and
     /// tests as this run (#611): the same route and covering key, or a cold run under the same member and suite, as a
@@ -586,9 +588,7 @@ internal sealed class RunHistory
         string host, string setup, uint? firstTouchKey = null) =>
         e.Verdict != HistoryVerdict.Survived
         && e.Source is { } src
-        && src.Engine == VerdictEpoch.Engine
-        && src.Host == host
-        && src.Setup == setup
+        && DecidedUnder(src, host, setup)
         && ((firstTouchKey is not null && e.FirstTouch == firstTouchKey)
             || (e.Route == route
                 ? e.Covering == covering
@@ -645,9 +645,7 @@ internal sealed class RunHistory
     public static bool MarkedFirstTouch(HistoryEntry e, uint firstTouchKey, string host, string setup) =>
         e.FirstTouch == firstTouchKey
         && e.Source is { } src
-        && src.Engine == VerdictEpoch.Engine
-        && src.Host == host
-        && src.Setup == setup;
+        && DecidedUnder(src, host, setup);
 
     /// <summary>Never flipped, and decided the way this run would decide it: the entry's own run (other worktrees and
     /// branches write the same file) had the same engine and host, and the same suite where any test can reach it.
@@ -661,10 +659,14 @@ internal sealed class RunHistory
         && e.Covering == covering
         && e.Route == route
         && e.Source is { } src
-        && src.Engine == VerdictEpoch.Engine
-        && src.Host == host
-        && src.Setup == setup
+        && DecidedUnder(src, host, setup)
         && (route == HistoryRoute.Warm || src.Suite == suite);
+
+    /// <summary>Whether the run that wrote <paramref name="src"/> decided the way this run does: under this build's
+    /// <see cref="VerdictEpoch"/> engine (#668), on the same host and under the same setup (#521). Every rule that
+    /// takes something from the history asks this; each adds only its own conditions.</summary>
+    public static bool DecidedUnder(HistorySource src, string host, string setup) =>
+        src.Engine == VerdictEpoch.Engine && src.Host == host && src.Setup == setup;
 
     /// <summary>A set of setups as one string, order-free: what <see cref="SetupsOf"/> compares (ADR 0002).</summary>
     public static string SetupsKey(IEnumerable<string> setups) =>

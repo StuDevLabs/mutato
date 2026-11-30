@@ -33,12 +33,12 @@ public class DetachedRunTests
         var newer = RunStore.Create(dir, "20261102-000000-0000");
         RunStore.Write(newer, Status("20261102-000000-0000", RunPhase.Done, DateTimeOffset.Now.AddHours(-1)) with
         {
-            Counts = new RunCounts { Killed = 3, Survived = 1, Score = 75 },
+            Totals = new ResultTotals { Killed = 3, Survived = 1, Score = 75 },
         });
 
         await Assert.That(RunStore.Find(dir, null)?.Status.Id).IsEqualTo("20261102-000000-0000");
         await Assert.That(RunStore.Find(dir, "20261101-000000-0000")?.Status.Phase).IsEqualTo(RunPhase.Done);
-        await Assert.That(RunStore.Find(dir, "20261102-000000-0000")?.Status.Counts?.Survived).IsEqualTo(1);
+        await Assert.That(RunStore.Find(dir, "20261102-000000-0000")?.Status.Totals?.Survived).IsEqualTo(1);
         // Nothing but a run folder's own name can be asked for.
         await Assert.That(RunStore.Find(dir, "../20261101-000000-0000")).IsNull();
         await Assert.That(File.Exists(RunStore.StatusPath(newer) + $".{Environment.ProcessId}.tmp")).IsFalse();
@@ -265,7 +265,7 @@ public class DetachedRunTests
         {
             Problem = problem,
             Report = phase == RunPhase.Scoring ? "/r.html" : null,
-            Counts = phase == RunPhase.Scoring ? new RunCounts { Killed = 3, Survived = 1, Score = 75 } : null,
+            Totals = phase == RunPhase.Scoring ? new ResultTotals { Killed = 3, Survived = 1, Score = 75 } : null,
         });
 
         DetachedRun.Finish(runDir, exitCode, cancelled);

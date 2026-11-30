@@ -290,7 +290,7 @@ public class SurvivorsQueryTests
 
         await Assert.That(RunQueries.Describe(page!).First())
             .Contains("no verified score: all 3 survivors are unverified (covered)").And.DoesNotContain("score 0%");
-        var counts = new RunCounts { Killed = 0, Survived = 0, NoCoverage = 2, Unverified = 3, Score = 0 };
+        var counts = new ResultTotals { Killed = 0, Survived = 0, NoCoverage = 2, Unverified = 3, Score = 0 };
         await Assert.That(
                 DetachedRun.Outcome(
                     new RunStatus
@@ -301,7 +301,7 @@ public class SurvivorsQueryTests
                         Scope = "all types",
                         Args = [],
                         StartedAt = DateTimeOffset.Now,
-                        Counts = counts
+                        Totals = counts
                     },
                     ExitCodes.BelowBreak,
                     false))

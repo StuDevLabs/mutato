@@ -21,6 +21,9 @@ internal sealed record RecheckRecord(
     int SeenDay,
     IReadOnlyList<ulong> FirstTouch)
 {
+    /// <summary>The record's identity: <see cref="RecheckMemory.Fold"/> matches an observation to its record under
+    /// whatever engine both name, so this compares the engine it is given, not <see cref="RunHistory.DecidedUnder"/>'s.
+    /// </summary>
     public bool SameKey(ulong build, string engine, string host, string setup) =>
         Build == build && Engine == engine && Host == host && Setup == setup;
 }

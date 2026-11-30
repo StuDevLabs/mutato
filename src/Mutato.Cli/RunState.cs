@@ -57,42 +57,6 @@ internal sealed record RunProgress
     }
 }
 
-/// <summary>The end-of-run tallies, from the run's summary.</summary>
-internal sealed record RunCounts
-{
-    public int Scored
-    {
-        get; init;
-    }
-    public int Killed
-    {
-        get; init;
-    }
-    public int Survived
-    {
-        get; init;
-    }
-    public int NoCoverage
-    {
-        get; init;
-    }
-    /// <summary>Survivors not verified: first touch, over the reroute budget. Not in <see cref="Survived"/> or the
-    /// score (#682).</summary>
-    public int Unverified
-    {
-        get; init;
-    }
-    public int Timeouts
-    {
-        get; init;
-    }
-    /// <summary>The score the run's verdict reads, in percent (the covered basis unless the run chose all).</summary>
-    public double Score
-    {
-        get; init;
-    }
-}
-
 /// <summary>
 /// A detached run's <c>status.json</c> (#641): the run state every surface reads, CLI and MCP alike. Written by the
 /// run's own processes only, always whole (a temp file, then a rename), so a reader never sees half of one.
@@ -153,7 +117,9 @@ internal sealed record RunStatus
     {
         get; init;
     }
-    public RunCounts? Counts
+    /// <summary>The end-of-run totals, from the run's summary: the same shape as <see cref="RunResults.Totals"/>.
+    /// </summary>
+    public ResultTotals? Totals
     {
         get; init;
     }
