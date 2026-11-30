@@ -5100,21 +5100,20 @@ public static partial class Orchestrator
                     psi.Environment["MUTANT_DEADLINE_MS"] = budget.DeadlineMs.ToString();
                     TestHostEnv.Scrub(psi);
                     IdBases.ApplyTo(psi, pool.IdBases);
-                    // Only a bailing worker acts on this (a bare exec has nothing watching, and VSTest's
-                    // cold runner ignores it), and only when the baseline had timings to size the window
-                    // from.
-                    if (budget.StallMs > 0 && TestHostRegistry.Info(effHost).ColdWorkerBails)
+                    var viaWorker = TestHostRegistry.Info(effHost).ColdViaWorker;
+                    // Only our cold worker acts on this (a bare exec has nothing watching), and only when the
+                    // baseline had timings to size the window from.
+                    if (budget.StallMs > 0 && viaWorker)
                     {
                         psi.Environment["MUTANT_STALL_MS"] = budget.StallMs.ToString();
                     }
 
-                    var viaWorker = TestHostRegistry.Info(effHost).ColdViaWorker;
                     var attempt = RunTrace.ColdAttempt(
                         coldSpan,
                         m.Id,
-                        // A bailing cold worker always stops at the first failure; a bare exec only
-                        // when it was handed the fail-fast arguments.
-                        viaWorker ? TestHostRegistry.Info(effHost).ColdWorkerBails : withBail && execBail.Length > 0,
+                        // Our cold worker always stops at the first failure; a bare exec only when it was
+                        // handed the fail-fast arguments.
+                        viaWorker || (withBail && execBail.Length > 0),
                         viaWorker);
                     using var cp = Process.Start(psi)!;
                     attempt?.SetTag("pid", cp.Id);

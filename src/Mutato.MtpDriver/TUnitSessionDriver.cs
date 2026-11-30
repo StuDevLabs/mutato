@@ -533,27 +533,12 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
                     sink?.CaseStarting(uid, driver.DisplayName(uid) ?? node.DisplayName,
                         driver._tests.TryGetValue(uid, out var test) ? test.ClassName : TestNodeClass.Of(node));
                     break;
-                case PassedTestNodeStateProperty:
-                    Finish(uid, passed: true, detail: null);
-                    break;
-                case FailedTestNodeStateProperty f:
-                    Finish(
-                        uid,
-                        passed: false,
-                        (f.Explanation ?? f.Exception?.Message) ?? "(failure, details unavailable)");
-                    break;
-                case ErrorTestNodeStateProperty e:
-                    Finish(
-                        uid,
-                        passed: false,
-                        (e.Explanation ?? e.Exception?.Message) ?? "(failure, details unavailable)");
-                    break;
-                case TimeoutTestNodeStateProperty:
-                    Finish(uid, passed: false, detail: null);
-                    break;
-                case SkippedTestNodeStateProperty:
                 default:
-                    if (state is not null)
+                    if (TestNodeVerdict.Of(state) is { } verdict)
+                    {
+                        Finish(uid, verdict.Passed, verdict.Detail);
+                    }
+                    else if (state is not null)
                     {
                         Finish(uid, passed: null, detail: null);
                     }

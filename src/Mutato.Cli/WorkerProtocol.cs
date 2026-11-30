@@ -222,7 +222,7 @@ internal readonly record struct ReadyLine(int Cases, bool Prg, string? Host, str
 
 /// <summary>One `BIND` notice: the worker has asked for <see cref="Assembly"/> and been told
 /// "not found" <see cref="Count"/> times. UNSOLICITED — the worker pushes it the moment a name
-/// crosses <see cref="WorkerEntry.RecurringMissThreshold"/> rather than waiting to be asked,
+/// crosses <see cref="LastChanceResolver.RecurringMissThreshold"/> rather than waiting to be asked,
 /// because a worker leaves three ways and only the polite <c>BYE</c> could answer a request:
 /// recycle and crash both <c>Kill()</c>, which is exactly the set of workers that had the
 /// problem (#323). Safe to interleave with anything, because both orchestrator readers discard

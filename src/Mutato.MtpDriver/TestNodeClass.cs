@@ -26,3 +26,21 @@ internal static class TestNodeClass
         ? string.IsNullOrEmpty(method.Namespace) ? method.TypeName : $"{method.Namespace}.{method.TypeName}"
         : null;
 }
+
+/// <summary>What a test node's state says about its result, for both MTP drivers' sinks.</summary>
+internal static class TestNodeVerdict
+{
+    /// <summary>Passed or failed, with the failure's text, for a state that decides the test; null for any other
+    /// (in progress, discovered, skipped).</summary>
+    public static (bool Passed, string? Detail)? Of(TestNodeStateProperty? state) => state switch
+    {
+        PassedTestNodeStateProperty => (true, null),
+        FailedTestNodeStateProperty f => (false, Explain(f.Explanation, f.Exception)),
+        ErrorTestNodeStateProperty e => (false, Explain(e.Explanation, e.Exception)),
+        TimeoutTestNodeStateProperty => (false, null), // a timeout carries no diagnostic text
+        _ => null,
+    };
+
+    private static string Explain(string? explanation, Exception? exception) =>
+        explanation ?? exception?.Message ?? "(failure, details unavailable)";
+}

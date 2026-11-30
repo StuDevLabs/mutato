@@ -302,21 +302,9 @@ internal sealed class MtpCollector : IDataConsumer
             _sink.CaseStarting(node.Uid.Value, node.DisplayName, TestNodeClass.Of(node));
             return Task.CompletedTask;
         }
-        if (state is PassedTestNodeStateProperty)
+        if (TestNodeVerdict.Of(state) is { } verdict)
         {
-            Report(node, passed: true, detail: null);
-        }
-        else if (state is FailedTestNodeStateProperty f)
-        {
-            Report(node, passed: false, (f.Explanation ?? f.Exception?.Message) ?? "(failure, details unavailable)");
-        }
-        else if (state is ErrorTestNodeStateProperty e)
-        {
-            Report(node, passed: false, (e.Explanation ?? e.Exception?.Message) ?? "(failure, details unavailable)");
-        }
-        else if (state is TimeoutTestNodeStateProperty)
-        {
-            Report(node, passed: false, detail: null); // a timeout carries no diagnostic text
+            _sink.Result(node.Uid.Value, verdict.Passed, Millis(node), verdict.Detail);
         }
         else if (state is SkippedTestNodeStateProperty)
         {
@@ -332,9 +320,6 @@ internal sealed class MtpCollector : IDataConsumer
         _sink.CaseFinished(node.Uid.Value);
         return Task.CompletedTask;
     }
-
-    private void Report(Microsoft.Testing.Platform.Extensions.Messages.TestNode node, bool passed, string? detail)
-        => _sink.Result(node.Uid.Value, passed, Millis(node), detail);
 
     private static double Millis(Microsoft.Testing.Platform.Extensions.Messages.TestNode node)
     {

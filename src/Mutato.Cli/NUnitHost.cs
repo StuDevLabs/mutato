@@ -61,16 +61,8 @@ internal sealed class NUnitHost : ITestHost
             MutantContext.Recording = false;
         }
 
-        if (suite.Cases.Count == 0)
-        {
-            // As the VSTest host: a 0-case baseline would score everything Survived, so die before READY
-            // with the line WorkerPool.StartFailure turns into a plain message.
-            Console.Error.WriteLine(
-                $"NUnit host: [nunit.framework {suite.FrameworkVersion}] {VsTestHost.DiscoveredNoTests}{Path.GetFileName(testDll)}"
-              + (selection is null ? "" : $" for {selection.Describe()}"));
-            Environment.Exit(1);
-        }
-
+        WarmHostLoop.ExitIfNoCases(suite.Cases.Count, $"NUnit host: [nunit.framework {suite.FrameworkVersion}]", testDll,
+            selection);
         MutantContext.CurrentTestResolver = NUnitEvents.CurrentUidResolver;
         return new NUnitHost(suite);
     }

@@ -1013,15 +1013,14 @@ public static partial class Orchestrator
             {
                 // Two shapes of tail, and the difference is worth saying: where a killed mutant stops at
                 // its first failing test, the deadline is the worst case rather than the expected one.
-                // Two ways to get there — our own bailing cold worker, or a bare exec whose runner
+                // Two ways to get there — our own cold worker, or a bare exec whose runner
                 // accepts a fail-fast option — and only the worker also carries the stall guard.
-                var hostInfo = TestHostRegistry.Info(effHost);
+                var viaWorker = TestHostRegistry.Info(effHost).ColdViaWorker;
                 // The exec's fail-fast only applies where the bare exec is what runs: a ColdViaWorker
                 // host launches our own worker instead, whatever the test directory happens to carry.
-                var execBails = !hostInfo.ColdViaWorker && TestHostRegistry.ColdExecBailArgs(testDir).Length > 0;
-                var stops = hostInfo.ColdWorkerBails || execBails
+                var stops = viaWorker || TestHostRegistry.ColdExecBailArgs(testDir).Length > 0
                     ? "stops at first failure · "
-                        + (hostInfo.ColdWorkerBails && coldBudget.StallMs > 0
+                        + (viaWorker && coldBudget.StallMs > 0
                             ? $"{coldBudget.StallMs / 1000}s stall guard, "
                             : "")
                     : "";
