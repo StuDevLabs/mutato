@@ -178,10 +178,8 @@ public class SharedFailuresTests
 
     [Test]
     [Arguments("mtp", null, true)]
-    [Arguments("mtp-inproc", null, true)]
     [Arguments("xunit", null, false)]
     [Arguments("vstest", null, false)]
-    [Arguments("tunit-direct", null, false)]
     [Arguments("tunit-runner", null, false)]
     [Arguments("mtp", "0", false)]
     [Arguments("vstest", "1", true)]

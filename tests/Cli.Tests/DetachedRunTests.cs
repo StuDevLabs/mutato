@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Mutato;
 using Mutato.Cli;
 
 namespace Cli.Tests;
@@ -41,7 +42,7 @@ public class DetachedRunTests
         await Assert.That(RunStore.Find(dir, "20261102-000000-0000")?.Status.Totals?.Survived).IsEqualTo(1);
         // Nothing but a run folder's own name can be asked for.
         await Assert.That(RunStore.Find(dir, "../20261101-000000-0000")).IsNull();
-        await Assert.That(File.Exists(RunStore.StatusPath(newer) + $".{Environment.ProcessId}.tmp")).IsFalse();
+        await Assert.That(Directory.GetFiles(Path.GetDirectoryName(RunStore.StatusPath(newer))!, "*.tmp")).IsEmpty();
     }
 
     [Test]
@@ -115,11 +116,11 @@ public class DetachedRunTests
         await Assert.That(left).DoesNotContain("20261101-000000-0000");
     }
 
-    [Test, NotInParallel(HistoryStore.CacheDirVariable)]
+    [Test, NotInParallel("MUTATO_CACHE_DIR")]
     public async Task A_second_run_in_a_clone_is_refused_with_the_id_of_the_one_going()
     {
-        var before = Environment.GetEnvironmentVariable(HistoryStore.CacheDirVariable);
-        Environment.SetEnvironmentVariable(HistoryStore.CacheDirVariable, Path.Combine(dir, "cache"));
+        var before = Environment.GetEnvironmentVariable(EnvKnobs.CacheDir.Name);
+        Environment.SetEnvironmentVariable(EnvKnobs.CacheDir.Name, Path.Combine(dir, "cache"));
         try
         {
             using (var first = RunLock.TryAcquire(dir, "run-a", "/runs/run-a", out _))
@@ -140,11 +141,11 @@ public class DetachedRunTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable(HistoryStore.CacheDirVariable, before);
+            Environment.SetEnvironmentVariable(EnvKnobs.CacheDir.Name, before);
         }
     }
 
-    [Test, NotInParallel(HistoryStore.CacheDirVariable)]
+    [Test, NotInParallel("MUTATO_CACHE_DIR")]
     public async Task Every_worktree_of_a_clone_shares_one_lock()
     {
         // A clone and a linked worktree of it, as `git worktree add` lays one out.

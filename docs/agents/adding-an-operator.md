@@ -8,16 +8,21 @@ tickets run in parallel, also read [`delegating.md`](delegating.md).
 
 ## 1. The rewrite itself
 
-- `src/Mutato.CscWrapper/Support.cs`: `SchemataRewriter`. Add a `Visit*` override. It
+- `src/Mutato.CscWrapper/`: `SchemataRewriter`, one partial file per operator family
+  (`Binary.cs`, `Literals.cs`, `Calls.cs`, ...; the core and shared predicates in
+  `SchemataRewriter.cs`). Add a `Visit*` override in its family's file, or a new file. It
   rewrites children first (`base.Visit…`), returns them unchanged when the operator is off
   or refuses the site, and otherwise emits `Schemata(node, rewritten, "<Category>", …)`.
+  A new file also needs a `Compile` link in `tests/Rewriter.Tests/Rewriter.Tests.csproj`,
+  which lists the wrapper's files one by one.
 - `src/Mutato.CscWrapper/CarveOuts.cs`: the carve-out registry. Exception messages, log
   templates and trace output are never asserted. If the operator touches strings or calls,
   consult `CarveOuts`; don't write a private skip list. Declarative code (asserts, guards,
   `[ExcludeFromCodeCoverage]`) gets no mutants: [ADR 0001](../adr/0001-declarative-code-gets-no-mutants.md).
-- `src/Mutato.FscWrapper/RewriteCore.fs` mirrors the registry and the string, DateTime and
-  Math tables by hand, because the front-ends share no assembly. When you change a C# table,
-  change the F# one, or list the difference in its M5 comment ("Not yet mirrored here: …").
+- `src/Mutato.FscWrapper/RewriteCore.fs` keeps its own copy of the registry and the string,
+  DateTime and Math tables. When you change a C# table, change the F# one, or list the
+  difference in `KnownDifferences` in `tests/FscRewriter.Tests/ParityTests.cs`; that test
+  fails on any difference not listed there, gated operators and runtime cells included.
 - Both rewriter folders are under the verdict guard (#668), so the Cli.Tests case
   `VerdictEpochTests.The_source_that_decides_verdicts_matches_its_pin` fails on any change to
   them that isn't a comment or layout. A new operator only adds mutants, which are new keys in
@@ -59,7 +64,7 @@ finds every site:
 | File | Change |
 | --- | --- |
 | `src/Shared/GatedOperators.cs` | Add an enum value **last** (the CSV order is a cache stamp), a `const string` flag name, and an arm in `Name()`, `Description()` (the `--help` text) and `HonouredBy()` → `Csc` |
-| `src/Mutato.CscWrapper/Support.cs` | the `Visit*` override checks `_gated.Contains(GatedOperator.<Operator>)` |
+| `src/Mutato.CscWrapper/<Family>.cs` | the `Visit*` override checks `_gated.Contains(GatedOperator.<Operator>)` |
 | `web/public/schema/v1/config.json` | the flag name in `operators.items.enum`, with its description at the same index in `enumDescriptions` — the config's `operators` list takes every gated name (`MutationConfig.OperatorNames`), and `The_published_schema_lists_exactly_the_keys_the_loader_reads` fails until the schema lists it |
 | `tests/Cli.Tests/InstrumentationRequestTests.cs`, `MutationConfigTests.cs` | add the new row to the expected lists |
 | `tests/Engine.Tests/SelectionSentinelTests.cs` + `tests/fixtures/SelectionScope/SelectionScope/Alpha.cs` | a sentinel site in `Alpha.cs` and its row: each csc gate opens only its own category. The rows pin `Alpha.cs:<line>`, so after a rebase that moved `Alpha.cs`, re-read the line numbers before running Engine.Tests |

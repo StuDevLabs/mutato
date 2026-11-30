@@ -130,8 +130,6 @@ public class TestHostRegistryTests
         {
             "xunit",
             "mtp",
-            "mtp-inproc",
-            "tunit-direct",
             "tunit-runner",
             "nunit",
             "vstest"
@@ -153,24 +151,20 @@ public class TestHostRegistryTests
         // xunit: cold worker that bails first-failure + honours MUTANT_STALL_MS.
         var xunit = TestHostRegistry.Info("xunit");
         await Assert.That(xunit.ColdViaWorker).IsTrue();
-        await Assert.That(xunit.ColdWorkerBails).IsTrue();
 
-        // vstest: cold worker (empty auto-generated Main makes bare exec run nothing), but it
-        // replays the whole suite — advertising a bail or setting the stall env would lie.
+        // vstest: cold worker too (an empty auto-generated Main makes a bare exec run nothing).
         var vstest = TestHostRegistry.Info("vstest");
         await Assert.That(vstest.ColdViaWorker).IsTrue();
-        await Assert.That(vstest.ColdWorkerBails).IsFalse();
         await Assert.That(vstest.RequiresVsTestAdapters).IsTrue();
 
-        // nunit: its own cold worker, which bails at the first failure and runs the stall guard.
+        // nunit: its own cold worker.
         var nunit = TestHostRegistry.Info("nunit");
         await Assert.That(nunit.ColdViaWorker).IsTrue();
-        await Assert.That(nunit.ColdWorkerBails).IsTrue();
         await Assert.That(nunit.RequiresVsTestAdapters).IsFalse();
         await Assert.That(nunit.UsesMtpPlatform).IsFalse();
 
-        // The MTP family (including the tunit-direct fallback) is gated on the MTP 2.x floor.
-        foreach (var h in new[] { "mtp", "mtp-inproc", "tunit-direct", "tunit-runner" })
+        // The MTP family (including the tunit-runner fallback) is gated on the MTP 2.x floor.
+        foreach (var h in new[] { "mtp", "tunit-runner" })
         {
             var info = TestHostRegistry.Info(h);
             await Assert.That(info.UsesMtpPlatform).IsTrue();

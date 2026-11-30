@@ -12,11 +12,6 @@ namespace Mutato.Cli;
 /// </summary>
 internal sealed class BuildTimeline
 {
-    /// <summary>Where a compiler wrapper leaves its timings. Set on the build process directly, because
-    /// the instrumentation request also feeds the cache stamp, and tracing must not invalidate the cache.
-    /// </summary>
-    public const string WrapperDirVariable = "MUTATO_TRACE_BUILD_DIR";
-
     private readonly object gate = new();
     private readonly Dictionary<string, Stack<DateTime>> compiling = new();
     private readonly List<(string Project, DateTime Start, DateTime End)> compiles = [];

@@ -18,9 +18,11 @@
     <!-- The CLI↔wrapper instrumentation contract (arch #2), source-linked here and into
          Mutato.Cli — see InstrumentationRequest's type doc. -->
     <Compile Include="..\Shared\InstrumentationRequest.cs" Link="Shared\InstrumentationRequest.cs" />
+    <Compile Include="..\Shared\EnvKnobs.cs" Link="Shared\EnvKnobs.cs" />
     <Compile Include="..\Shared\GatedOperators.cs" Link="Shared\GatedOperators.cs" />
     <Compile Include="..\Shared\TargetCompiles.cs" Link="Shared\TargetCompiles.cs" />
     <Compile Include="..\Shared\FileGlob.cs" Link="Shared\FileGlob.cs" />
+    <Compile Include="..\Shared\TypeFilter.cs" Link="Shared\TypeFilter.cs" />
     <Compile Include="..\Shared\PackageSources.cs" Link="Shared\PackageSources.cs" />
   </ItemGroup>
   <!-- The runtime that instrumented targets call into is INJECTED as source (not

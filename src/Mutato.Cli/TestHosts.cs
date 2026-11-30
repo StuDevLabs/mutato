@@ -9,18 +9,13 @@ internal sealed record ShadowSplit(string Consumer, string Shadowed, Version Wan
 /// exposed as data so the parent never re-branches on the host string.</summary>
 /// <param name="Name">The canonical host string (aliases keep their spelling).</param>
 /// <param name="ColdViaWorker">The cold one-shot routes through a mutato cold worker
-/// (<see cref="TestHostRegistry.RunColdAsync"/>) rather than a bare `dotnet exec tests.dll`.
-/// Routing through the worker is what MAKES a first-failure bail and stall guard possible,
-/// but whether the worker actually implements them is <paramref name="ColdWorkerBails"/>.</param>
-/// <param name="ColdWorkerBails">The cold worker bails at the first failure and honours
-/// MUTANT_STALL_MS (see XunitV3Worker.RunCold). VSTest's cold runner replays the whole suite
-/// to completion and watches for neither, so the tail promise and the stall env must not be
-/// advertised/set for it.</param>
+/// (<see cref="TestHostRegistry.RunColdAsync"/>, which runs <see cref="ColdOneShot"/>) rather than a bare
+/// `dotnet exec tests.dll`, so it bails at the first failure and honours MUTANT_STALL_MS.</param>
 /// <param name="UsesMtpPlatform">The warm host drives Microsoft.Testing.Platform in-process
-/// (directly, or as the tunit-direct fallback) — subject to the MTP 2.x floor gate.</param>
+/// (directly, or as the tunit-runner fallback) — subject to the MTP 2.x floor gate.</param>
 /// <param name="RequiresVsTestAdapters">The warm host needs *testadapter*.dll files beside
 /// the tests to exist at all.</param>
-internal sealed record TestHostInfo(string Name, bool ColdViaWorker, bool ColdWorkerBails,
+internal sealed record TestHostInfo(string Name, bool ColdViaWorker,
     bool UsesMtpPlatform, bool RequiresVsTestAdapters);
 
 /// <summary>
@@ -31,12 +26,10 @@ internal sealed record TestHostInfo(string Name, bool ColdViaWorker, bool ColdWo
 /// </summary>
 internal static class TestHostRegistry
 {
-    /// <summary>Every value `--host` accepts. `mtp-inproc` is the legacy default-context escape hatch.</summary>
+    /// <summary>Every value `--host` accepts.</summary>
     public static readonly string[] KnownHosts = {
         "xunit",
         "mtp",
-        "mtp-inproc",
-        "tunit-direct",
         "tunit-runner",
         "nunit",
         "vstest"
@@ -84,8 +77,6 @@ internal static class TestHostRegistry
         if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
         {
             // The engine itself, so hooks, injection and conditional skips run and verdicts are TUnit's.
-            // tunit-direct, which invokes the generated test bodies itself, is a few percent faster on a
-            // suite it can run, and stays available as an opt-in.
             return "tunit-runner";
         }
 
@@ -223,38 +214,9 @@ internal static class TestHostRegistry
     }
 
     /// <summary>Whether <paramref name="dll"/> carries [InternalsVisibleTo] naming <paramref name="consumer"/>.</summary>
-    private static bool GrantsInternalsTo(string dll, string consumer)
-    {
-        try
-        {
-            using var pe = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(dll));
-            var md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
-            foreach (var handle in md.GetAssemblyDefinition().GetCustomAttributes())
-            {
-                var ca = md.GetCustomAttribute(handle);
-                if (ca.Constructor.Kind != System.Reflection.Metadata.HandleKind.MemberReference
-                    || md.GetMemberReference(
-                        (System.Reflection.Metadata.MemberReferenceHandle)ca.Constructor).Parent is not
-                    { Kind: System.Reflection.Metadata.HandleKind.TypeReference } parent
-                    || md.GetString(md.GetTypeReference((System.Reflection.Metadata.TypeReferenceHandle)parent).Name)
-                        != "InternalsVisibleToAttribute")
-                {
-                    continue;
-                }
-
-                var blob = md.GetBlobReader(ca.Value);
-                if (blob.ReadUInt16() == 1 && blob.ReadSerializedString() is { } friend
-                    && string.Equals(friend.Split(',')[0].Trim(), consumer, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-        }
-        catch (Exception e) when (e is BadImageFormatException or IOException or UnauthorizedAccessException
-            or InvalidOperationException) { }
-
-        return false;
-    }
+    private static bool GrantsInternalsTo(string dll, string consumer) =>
+        AssemblyAttributes.ReadStrings(dll, "InternalsVisibleToAttribute").Any(
+            friend => string.Equals(friend.Split(',')[0].Trim(), consumer, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The xunit.v3.core the in-process host is BUILT against — read off mutato's own
     /// deployed copy (no xUnit type is touched, so nothing JITs xUnit in the parent). Null if
@@ -316,26 +278,22 @@ internal static class TestHostRegistry
         "xunit" => new TestHostInfo(
             host,
             ColdViaWorker: true,
-            ColdWorkerBails: true,
             UsesMtpPlatform: false,
             RequiresVsTestAdapters: false),
         "nunit" => new TestHostInfo(
             host,
             ColdViaWorker: true,
-            ColdWorkerBails: true,
             UsesMtpPlatform: false,
             RequiresVsTestAdapters: false),
         "vstest" => new TestHostInfo(
             host,
             ColdViaWorker: true,
-            ColdWorkerBails: false,
             UsesMtpPlatform: false,
             RequiresVsTestAdapters: true),
-        "mtp" or "mtp-inproc" or "tunit-direct" or "tunit-runner" =>
+        "mtp" or "tunit-runner" =>
             new TestHostInfo(
                 host,
                 ColdViaWorker: false,
-                ColdWorkerBails: false,
                 UsesMtpPlatform: true,
                 RequiresVsTestAdapters: false),
         _ => throw new InvalidOperationException(
@@ -434,9 +392,9 @@ internal static class TestHostRegistry
         return []; // unknown runner: never risk an unrecognized option
     }
 
-    /// <summary>Build the warm host for the child's protocol loop. The tunit-direct → mtp fallback
-    /// decision lives HERE: the direct host feature-detects, and anything it cannot run
-    /// faithfully sends the WHOLE run to the MTP host so verdicts are never silently wrong.</summary>
+    /// <summary>Build the warm host for the child's protocol loop. The tunit-runner → mtp fallback
+    /// decision lives HERE: a suite whose TUnit the in-process driver cannot bind sends the WHOLE
+    /// run to the MTP host so verdicts are never silently wrong.</summary>
     /// <returns>The host, the name it goes by, and why that differs from
     /// <paramref name="hostKind"/> when it does.</returns>
     public static async Task<(ITestHost Host, string Name, string? FallbackReason)> CreateWarmHostAsync(
@@ -452,32 +410,6 @@ internal static class TestHostRegistry
                 return (VsTestHost.Create(testDll, selection), hostKind, null);
             case "nunit":
                 return (NUnitHost.Create(testDll, selection), hostKind, null);
-            case "tunit-direct":
-            {
-                TUnitDirectHost? direct;
-                string? reason;
-                try
-                {
-                    (direct, reason) = await TUnitDirectHost.TryCreateAsync(testDll, selection);
-                }
-                catch (Exception e)
-                {
-                    // Discovery reads TUnit's internals by reflection, and a run shouldn't die on a
-                    // TUnit that has moved them when the MTP host can still serve it.
-                    (direct, reason) = (null, $"discovery failed ({e.GetType().Name}: {e.Message})");
-                }
-
-                if (direct is not null)
-                {
-                    return (direct, hostKind, null);
-                }
-                // isolated: the promoted default — the fallback must behave exactly like
-                // --host mtp would have. (The default-context copies of the test assembly
-                // and TUnit that discovery above loaded stay idle; the child ALC loads
-                // its own, and MutantContext state is shared through the corlib cells.)
-                Console.Error.WriteLine($"[tunit-direct] {reason} — falling back to the MTP host for this run.");
-                return (Mtp(testDll, selection, isolated: true), "mtp", reason);
-            }
             case "tunit-runner":
                 try
                 {
@@ -486,22 +418,15 @@ internal static class TestHostRegistry
                 catch (Exception e) when (e is TypeLoadException or MissingMemberException or FileLoadException or FileNotFoundException or System.Reflection.TargetInvocationException)
                 {
                     // The suite's TUnit or MTP has moved an internal the driver binds. The MTP host
-                    // runs every TUnit, so the run goes there, as a tunit-direct fallback does.
+                    // runs every TUnit, so the run goes there.
                     var reason = $"the in-process TUnit driver could not bind this suite ({e.GetType().Name}: {e.Message})";
                     Console.Error.WriteLine($"[tunit-runner] {reason} — falling back to the MTP host for this run.");
-                    return (Mtp(testDll, selection, isolated: true), "mtp", reason);
+                    return (MtpHost.Create(testDll, selection), "mtp", reason);
                 }
             case "mtp":
-                // The MTP host runs ISOLATED by default (promoted 2026-07-21 after the
-                // Polly.Core A/B: 381/381 verdict-identical): the driver loads in a
-                // test-rooted ALC where the suite's own MTP wins the bind, retiring the
-                // "mutato's MTP must be newest, forever" treadmill (see IsolatedMtpHost).
-                return (Mtp(testDll, selection, isolated: true), hostKind, null);
-            case "mtp-inproc":
-                // Legacy escape hatch: the MTP driver in the DEFAULT load context, where
-                // mutato's own MTP wins the bind (the pre-promotion --host mtp). Only for
-                // A/B triage of suspected isolation regressions; slated for removal.
-                return (Mtp(testDll, selection, isolated: false), hostKind, null);
+                // The driver loads in a test-rooted ALC where the suite's own MTP wins the
+                // bind (see IsolatedMtpHost).
+                return (MtpHost.Create(testDll, selection), hostKind, null);
             default:
                 // A wiring assertion, not a user error: GateHost validated --host in the
                 // parent, so an unknown string here means the spawn recipe and this switch
@@ -510,9 +435,6 @@ internal static class TestHostRegistry
                     $"no warm host for '{hostKind}' (expected one of: {string.Join(", ", KnownHosts)})");
         }
     }
-
-    private static ITestHost Mtp(string testDll, TestSelection? selection, bool isolated) =>
-        MtpHost.Create(testDll, selection, isolated);
 
     /// <summary>The cold one-shot entry, for the hosts whose <see cref="TestHostInfo.ColdViaWorker"/>
     /// is set. Explicit, not a catch-all: routing an unimplemented host into the wrong runner
@@ -523,7 +445,7 @@ internal static class TestHostRegistry
         string testDll,
         TestSelection? selection) => hostKind switch
         {
-            "vstest" => VsTestWorker.RunCold(testDll, selection),
+            "vstest" => await VsTestHost.RunCold(testDll, selection),
             "nunit" => await NUnitHost.RunCold(testDll, selection),
             "xunit" => UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
                 ? await XunitDriverHost.RunCold(testDll, selection)

@@ -83,8 +83,8 @@ public sealed class GitScope
     {
         try
         {
-            var root = FindRepoRoot(PathCanon.Full(anchorDir));
-            var gitDir = root is null ? null : GitDir(root);
+            var root = GitDirs.FindRoot(PathCanon.Full(anchorDir));
+            var gitDir = root is null ? null : GitDirs.GitDirOf(root);
             if (gitDir is null)
             {
                 return "";
@@ -92,8 +92,8 @@ public sealed class GitScope
 
             if (AbbreviatedHash.OldPackIndexes(gitDir) is [var idx, .. var more])
             {
-                return $" — pack index {idx} is an old version (1) that mutato can't read; "
-                    + AbbreviatedHash.ReindexAdvice(idx)
+                return $" — pack index {idx} isn't version 2, which mutato can't read; "
+                    + "`git index-pack --index-version=2` on its pack rewrites it as version 2"
                     + (more.Count > 0 ? $" (and {more.Count} more pack index(es) need the same)" : "");
             }
 
@@ -142,7 +142,7 @@ public sealed class GitScope
 
     static async Task<GitScope?> ComputeAsync(string sinceRef, string anchorDir)
     {
-        var repoRoot = FindRepoRoot(PathCanon.Full(anchorDir));
+        var repoRoot = GitDirs.FindRoot(PathCanon.Full(anchorDir));
         if (repoRoot is null)
         {
             Console.Error.WriteLine($"--since: no git repository found walking up from {anchorDir}");
@@ -157,7 +157,7 @@ public sealed class GitScope
             return null;
         }
 
-        var target = await ResolveCommitAsync(repo, GitDir(repoRoot), sinceRef);
+        var target = await ResolveCommitAsync(repo, GitDirs.GitDirOf(repoRoot), sinceRef);
         if (target is null)
         {
             return null; // ResolveCommitAsync printed why
@@ -252,21 +252,6 @@ public sealed class GitScope
         return new GitScope(sinceRef, mergeBase.Hash.ToString(), repoRoot, changed);
     }
 
-    static string? FindRepoRoot(string dir)
-    {
-        for (var d = dir; d is not null; d = Path.GetDirectoryName(d)!)
-        {
-            // A .git FILE (not dir) is a linked worktree/submodule — GitReader follows it.
-            var dotGit = Path.Combine(d, ".git");
-            if (Directory.Exists(dotGit) || File.Exists(dotGit))
-            {
-                return d;
-            }
-        }
-
-        return null;
-    }
-
     // repo.Head is null on a detached HEAD — which is exactly what CI checkouts are
     // (actions/checkout detaches at the PR merge commit), so fall back to reading the
     // HEAD pseudo-ref ourselves.
@@ -277,7 +262,7 @@ public sealed class GitScope
             return await branch.GetHeadCommitAsync();
         }
 
-        var gitDir = GitDir(repoRoot);
+        var gitDir = GitDirs.GitDirOf(repoRoot);
         if (gitDir is null)
         {
             return null;
@@ -291,32 +276,6 @@ public sealed class GitScope
 
         var content = File.ReadAllText(headFile).Trim();
         return Hash.TryParse(content, out var hash) ? await repo.GetCommitAsync(hash) : null;
-    }
-
-    /// <summary>The worktree's own gitdir: <c>.git</c> itself, or where a <c>.git</c> file points (a linked
-    /// worktree or submodule).</summary>
-    static string? GitDir(string repoRoot)
-    {
-        var gitPath = Path.Combine(repoRoot, ".git");
-        return Directory.Exists(gitPath) ? gitPath : ReadGitFileIndirection(gitPath);
-    }
-
-    static string? ReadGitFileIndirection(string gitFile)
-    {
-        if (!File.Exists(gitFile))
-        {
-            return null;
-        }
-
-        var line = File.ReadAllText(gitFile).Trim();
-        const string Prefix = "gitdir:";
-        if (!line.StartsWith(Prefix, StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        var target = line[Prefix.Length..].Trim();
-        return Path.GetFullPath(target, Path.GetDirectoryName(gitFile)!);
     }
 
     // Supported ref forms: branch (local or remote-tracking), tag, commit hash (full, or
@@ -421,7 +380,7 @@ public sealed class GitScope
             catch (Exception e)
             {
                 throw new InvalidOperationException(
-                    $"short hash '{prefix}' matches object {hex}, which can't be read ({e.Message})", e);
+                    $"short hash '{prefix}' matches object {hex}, which can't be read ({e.Message}); pass the full commit hash", e);
             }
 
             using (raw.Stream)
@@ -443,7 +402,7 @@ public sealed class GitScope
                 Console.Error.WriteLine(
                     $"--since: short hash '{prefix}' is ambiguous — it matches {commits.Count} commits ("
                   + string.Join(", ", commits.Select(h => h.ToString()[..12]))
-                  + "). Give more digits.");
+                  + "). Give more digits, or the full commit hash.");
                 return (null, false);
         }
     }

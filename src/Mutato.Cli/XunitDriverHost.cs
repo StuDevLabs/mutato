@@ -77,8 +77,8 @@ internal sealed class XunitDriverHost : ITestHost
 }
 
 /// <summary>
-/// The cold one-shot's logic for the hosts that run it in their own worker (both xUnit v3 hosts and the
-/// NUnit host), with no framework type in it so the xUnit 4.x route never touches mutato's own 3.x copy. Replays the whole suite once in a fresh process with the mutant
+/// The cold one-shot's logic for the hosts that run it in their own worker (both xUnit v3 hosts, NUnit and
+/// VSTest), with no framework type in it so the xUnit 4.x route never touches mutato's own 3.x copy. Replays the whole suite once in a fresh process with the mutant
 /// already active (MutantContext's cctor reads MUTANT_ACTIVE_ID) and exits with the verdict in the
 /// exit code. See <see cref="XunitV3Worker.RunCold"/> for why this beats a bare exec.
 /// </summary>
@@ -93,7 +93,7 @@ internal static class ColdOneShot
     {
         // Deliberately NOT setting MutantContext.HostActive: a cold subprocess advertises itself
         // through MUTANT_ACTIVE_ID (which MutationTesting.IsRunning already reads), so setting it
-        // would be a no-op that implied this process is a warm host. Same as VsTestWorker.RunCold.
+        // would be a no-op that implied this process is a warm host.
 
         // A mutated Debug.Assert would FailFast, which reports as a crash rather than the test
         // failure it really is; make it throw (same reason as the warm host).

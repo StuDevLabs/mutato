@@ -205,7 +205,7 @@ internal static class DetachedRun
                 Phase = RunPhase.Failed,
                 FinishedAt = DateTimeOffset.Now,
                 ExitCode = ExitCodes.NoResult,
-                Outcome = $"not started: {e.Message}",
+                Outcome = $"not started: {e.Message}, so mutato can't keep to one run at a time",
             });
             return ExitCodes.NoResult;
         }

@@ -55,7 +55,7 @@ public sealed class WorkerPool : IDisposable
 
     /// <summary>What this run's workers reported about assembly names they could not bind. All
     /// zeros on a healthy run — the notice only exists above
-    /// <see cref="WorkerEntry.RecurringMissThreshold"/>.</summary>
+    /// <see cref="LastChanceResolver.RecurringMissThreshold"/>.</summary>
     internal BindRecurrence Binds
     {
         get
@@ -129,7 +129,7 @@ public sealed class WorkerPool : IDisposable
     internal static string StartFailure(string? workerStderr, string? testsProject, TestSelection? selection,
         string relativeTo)
     {
-        if (workerStderr?.Contains(VsTestHost.DiscoveredNoTests, StringComparison.Ordinal) != true)
+        if (workerStderr?.Contains(WarmHostLoop.DiscoveredNoTests, StringComparison.Ordinal) != true)
         {
             return "worker failed to start";
         }

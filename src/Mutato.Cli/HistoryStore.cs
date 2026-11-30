@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 
 namespace Mutato.Cli;
@@ -11,9 +10,6 @@ namespace Mutato.Cli;
 /// </summary>
 internal static class HistoryStore
 {
-    /// <summary>Overrides where the cache is: the directory a CI cache step saves and restores.</summary>
-    public const string CacheDirVariable = "MUTATO_CACHE_DIR";
-
     /// <summary>How long a writer waits for another run, in another worktree, to finish writing.</summary>
     private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(30);
 
@@ -21,7 +17,7 @@ internal static class HistoryStore
     /// (<c>$XDG_CACHE_HOME</c> or <c>~/.cache</c>, <c>~/Library/Caches</c>, <c>%LOCALAPPDATA%</c>).</summary>
     public static string CacheRoot()
     {
-        if (Environment.GetEnvironmentVariable(CacheDirVariable) is { Length: > 0 } dir)
+        if (EnvKnobs.CacheDir.Value is { Length: > 0 } dir)
         {
             return Path.GetFullPath(dir);
         }
@@ -56,7 +52,7 @@ internal static class HistoryStore
         var full = PathCanon.Full(project);
         var name = Safe(Path.GetFileNameWithoutExtension(full));
         string repoDir, projectId;
-        if (FindCheckout(Path.GetDirectoryName(full)!) is { } checkout)
+        if (GitDirs.Find(Path.GetDirectoryName(full)!) is { } checkout)
         {
             repoDir = CloneKey(checkout);
             projectId = Path.GetRelativePath(checkout.Root, full).Replace('\\', '/');
@@ -66,25 +62,25 @@ internal static class HistoryStore
             repoDir = "no-git";
             projectId = full;
         }
-        return Path.Combine(CacheRoot(), "history", repoDir, $"{name}-{ShortHash(projectId)}.bin");
+        return Path.Combine(CacheRoot(), "history", repoDir, $"{name}-{ShortHash.Of(projectId, 12)}.bin");
     }
 
     /// <summary>A name for the clone holding <paramref name="dir"/> that every worktree of it shares (the
     /// <c>&lt;repo&gt;-&lt;hash&gt;</c> folder of <see cref="DefaultPath"/>), or one for the directory itself outside
     /// git. What the one-run-per-clone lock of a detached run is named by (#641).</summary>
     public static string CloneKey(string dir) =>
-        FindCheckout(PathCanon.Full(dir)) is { } checkout
+        GitDirs.Find(PathCanon.Full(dir)) is { } checkout
             ? CloneKey(checkout)
-            : $"no-git-{ShortHash(PathCanon.Full(dir))}";
+            : $"no-git-{ShortHash.Of(PathCanon.Full(dir), 12)}";
 
-    private static string CloneKey(Checkout checkout)
+    private static string CloneKey(GitDirs checkout)
     {
         var common = PathCanon.Full(checkout.CommonDir);
         // The main worktree's folder name: <clone>/.git → <clone>. A bare clone's own folder otherwise.
         var repoName = Path.GetFileName(common) == ".git"
             ? Path.GetFileName(Path.GetDirectoryName(common))
             : Path.GetFileName(common);
-        return $"{Safe(repoName ?? "repo")}-{ShortHash(common)}";
+        return $"{Safe(repoName ?? "repo")}-{ShortHash.Of(common, 12)}";
     }
 
     /// <summary>How a run's setup names its test project (<see cref="RunHistory.SetupOf"/>): its path within the
@@ -93,20 +89,20 @@ internal static class HistoryStore
     public static string SuiteId(string testsProject)
     {
         var full = PathCanon.Full(testsProject);
-        return FindCheckout(Path.GetDirectoryName(full)!) is { } checkout
+        return GitDirs.Find(Path.GetDirectoryName(full)!) is { } checkout
             ? Path.GetRelativePath(checkout.Root, full).Replace('\\', '/')
             : full.Replace('\\', '/');
     }
 
     /// <summary>The git common directory of the clone holding <paramref name="dir"/>, which every worktree of the clone
     /// shares; null outside git.</summary>
-    public static string? CommonDir(string dir) => FindCheckout(PathCanon.Full(dir))?.CommonDir is { } c
+    public static string? CommonDir(string dir) => GitDirs.Find(PathCanon.Full(dir))?.CommonDir is { } c
         ? PathCanon.Full(c)
         : null;
 
     /// <summary>The root of the git checkout holding <paramref name="dir"/> (the directory with its <c>.git</c>), or
     /// null outside one.</summary>
-    public static string? CheckoutRoot(string dir) => FindCheckout(dir)?.Root;
+    public static string? CheckoutRoot(string dir) => GitDirs.Find(dir)?.Root;
 
     /// <summary>HEAD's commit hash for the checkout holding <paramref name="dir"/>, or empty: outside git, on an unborn
     /// branch, or when HEAD can't be read. Read straight from the git directory, as cheap as reading two small files.
@@ -115,7 +111,7 @@ internal static class HistoryStore
     {
         try
         {
-            if (FindCheckout(PathCanon.Full(dir)) is not { } c)
+            if (GitDirs.Find(PathCanon.Full(dir)) is not { } c)
             {
                 return "";
             }
@@ -162,7 +158,7 @@ internal static class HistoryStore
     {
         try
         {
-            if (FindCheckout(PathCanon.Full(dir)) is not { } c)
+            if (GitDirs.Find(PathCanon.Full(dir)) is not { } c)
             {
                 return null;
             }
@@ -210,13 +206,14 @@ internal static class HistoryStore
     /// not as this run read it at the start: another worktree's run may have written since. The read-merge-write
     /// happens under a lock file beside the history, so two runs finishing together both land. Null after saying why
     /// on <paramref name="diag"/> when another run held the lock too long; the history is a cache, so a run that
-    /// can't write it just doesn't.</summary>
+    /// can't write it just doesn't. Throws <see cref="NotSupportedException"/> on a filesystem without file locks.
+    /// </summary>
     public static RunHistory? Save(string path, IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source,
         TextWriter diag, IReadOnlyList<SuiteObservation>? suites = null,
         IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null, IReadOnlyDictionary<ulong, uint>? reusedMarks = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        using var held = Lock(path + ".lock");
+        using var held = FileLock.TryAcquire(path + ".lock", LockWait, TimeSpan.FromMilliseconds(100));
         if (held is null)
         {
             diag.WriteLine($"  ! history not written: another run held {path}.lock for {LockWait.TotalSeconds:F0}s");
@@ -246,68 +243,7 @@ internal static class HistoryStore
             : path;
     }
 
-    /// <summary>An exclusive lock on <paramref name="lockFile"/>, or null after <see cref="LockWait"/>. .NET takes
-    /// FileShare.None as an OS lock on every platform, which the OS drops if the process dies. The file is left in
-    /// place: deleting it would let a waiter lock a file a newcomer has already replaced.</summary>
-    private static FileStream? Lock(string lockFile)
-    {
-        var deadline = DateTime.UtcNow + LockWait;
-        while (true)
-        {
-            try
-            {
-                return new FileStream(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            }
-            catch (IOException) when (DateTime.UtcNow < deadline)
-            {
-                Thread.Sleep(100);
-            }
-            catch (IOException)
-            {
-                return null;
-            }
-        }
-    }
-
-    private sealed record Checkout(string Root, string GitDir, string CommonDir);
-
-    /// <summary>The checkout holding <paramref name="dir"/>: its root, its own git directory (where HEAD is) and the
-    /// clone's common one (where refs are). A <c>.git</c> file is a linked worktree or a submodule; a worktree's git
-    /// directory names the common one in its <c>commondir</c> file.</summary>
-    private static Checkout? FindCheckout(string dir)
-    {
-        for (var d = dir; d is not null; d = Path.GetDirectoryName(d))
-        {
-            var dotGit = Path.Combine(d, ".git");
-            if (Directory.Exists(dotGit))
-            {
-                return new Checkout(d, dotGit, dotGit);
-            }
-            if (!File.Exists(dotGit))
-            {
-                continue;
-            }
-
-            var line = File.ReadAllText(dotGit).Trim();
-            if (!line.StartsWith("gitdir:", StringComparison.Ordinal))
-            {
-                return null;
-            }
-
-            var gitDir = Path.GetFullPath(line["gitdir:".Length..].Trim(), d);
-            var commonFile = Path.Combine(gitDir, "commondir");
-            var common = File.Exists(commonFile)
-                ? Path.GetFullPath(File.ReadAllText(commonFile).Trim(), gitDir)
-                : gitDir;
-            return new Checkout(d, gitDir, common);
-        }
-        return null;
-    }
-
     private static bool IsHash(string s) => s.Length is 40 or 64 && s.All(char.IsAsciiHexDigit);
-
-    private static string ShortHash(string s) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s)), 0, 6);
 
     private static string Safe(string s)
     {

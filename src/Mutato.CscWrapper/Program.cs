@@ -14,8 +14,8 @@ using Mutato;
 // defines, langversion, nullable, analyzers) for free by parsing that rsp with
 // Roslyn's own command-line parser.
 
-static string RealHost() => Environment.GetEnvironmentVariable("MUTATO_DOTNET_HOST") ?? "/usr/local/share/dotnet/dotnet";
-static string RealDll() => Environment.GetEnvironmentVariable("MUTATO_REAL_CSC") ?? throw new("MUTATO_REAL_CSC not set");
+static string RealHost() => EnvKnobs.DotnetHost.Value ?? "/usr/local/share/dotnet/dotnet";
+static string RealDll() => EnvKnobs.RealCsc.Value ?? throw new($"{EnvKnobs.RealCsc.Name} not set");
 
 var argv = args; // e.g. [ "/noconfig", "@/tmp/x.rsp" ]
 var log = new StringBuilder();
@@ -48,6 +48,232 @@ try
     var parsed = CSharpCommandLineParser.Default.Parse(argv, baseDir, sdkDir);
     trace["assembly"] = parsed.OutputFileName ?? "";
 
+    if (RequestFor(parsed, baseDir) is not { } request)
+    {
+        return Passthrough(argv);
+    }
+
+    // Where the mutant catalog goes. MUTATO_CATALOG wins (CLI integration); else next to
+    // the compiler output. In reference-mode the CLI passes an ABSOLUTE catalog path.
+    var outDll = parsed.OutputFileName is { } o ? Path.GetFullPath(Path.Combine(parsed.OutputDirectory, o)) : null;
+    catPath = request.CatalogPath.Length > 0
+        ? request.CatalogPath
+        : outDll is not null ? Path.ChangeExtension(outDll, ".mutants.json") : null;
+    ledger = new RecoveryLedger();
+    // Like the `.generated` sidecar below, the record persists beside the cross-run catalog
+    // (a reusing run re-reports it), so it is reset on every rewrite: no exit path may leave
+    // a previous compile's losses to be read as this one's.
+    if (catPath is not null)
+    {
+        try
+        {
+            File.Delete(RecoveryLedger.PathFor(catPath));
+        }
+        catch { }
+    }
+
+    var (allSources, userSources) = SourcesInScope(parsed, request, baseDir);
+    if (userSources.Count == 0)
+    {
+        // "Nothing in scope" is a legitimate outcome of EVERY narrowing input — a --files
+        // glob matching no file, a --since diff touching none, a project whose only sources
+        // are generated — and the CLI must be able to tell it apart from "the compile never
+        // ran", which is what a MISSING catalog means (its stale-build error). Reaching this
+        // line at all means the wrapper ran, so the empty catalog is the honest answer;
+        // gating it on --since alone made an over-narrow --files report as an engine failure,
+        // under a message blaming obj state that no rerun could fix (#352).
+        if (request.CatalogPath.Length > 0)
+        {
+            try
+            {
+                File.WriteAllText(request.CatalogPath, "[]");
+                RecoveryLedger.Write(request.CatalogPath, ledger.Build([]));
+            }
+            catch { }
+        }
+
+        return Passthrough(argv);
+    }
+
+    var (comp, compOptions, refs, pathToTree, generatorRun) = LoadCompilation(parsed, allSources, baseDir);
+
+    // Where the rewritten sources (plus the injected runtime, the analyzer config and the
+    // rewritten rsp) land: a `mutants/` folder inside csc's OWN intermediate output directory
+    // — i.e. `obj/mutato/<config>/<tfm>/mutants/` under isolation, the project's normal
+    // `obj/<config>/<tfm>/` under --shared-output. Self-contained (the run leaves nothing in
+    // /tmp to leak or garbage-collect), discoverable (`ls obj/mutato/**/mutants` shows exactly
+    // what was compiled), and in-tree — which keeps SourceLink/deterministic-path tooling from
+    // tripping over compile inputs that live outside the repository root. Derived from the rsp
+    // rather than passed in, so every entry point (CLI, /t:Mutate, a bare csc invocation) gets
+    // it. Per-TFM by construction, so a multi-targeting build can't have two compiles racing
+    // on one directory. Falls back to a temp dir if that path is unusable for any reason.
+    var mutantDir = MutantSourceDir(parsed.OutputDirectory);
+
+    // Optional type filter (e.g. "Polly.Retry.RetryHelper") — only mutate matching
+    // declaring types. Comma-separated prefixes; empty = mutate everything (see
+    // TypeFilter for the generic-type stripping).
+    var typeMatches = TypeFilter.For(request.TypeFilter);
+    var numericLiterals = request.NumericLiterals;
+    // Emit the per-element mutants of large static data tables (scored as "data
+    // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.
+    var dataDetail = request.DataDetail;
+
+    var runtime = WireRuntime(parsed.ParseOptions, mutantDir, refs);
+
+    // First pass: rewrite each user file into an in-memory mutated tree. The loop itself
+    // (per-file boundary, guard weaving) lives in RewriteCore so the in-process
+    // rewriter tests drive the exact code this wrapper ships.
+    var phase = Stopwatch.StartNew();
+    var (mutatedTrees, catalog) = RewriteCore.Rewrite(comp, userSources, pathToTree,
+        parsed.ParseOptions,
+        // The gated rows csc-mutato reads (GatedOperators.HonouredBy); the rewriter ignores the fsc-only ones.
+        new RewriteOptions(typeMatches, request.Gated, numericLiterals, dataDetail,
+            IgnoreMethods: request.IgnoreMethods,
+            AwaitGuard: request.AwaitGuard,
+            Guards: EnvKnobs.NoGuards.Value != "1"),
+        Log, ledger);
+    Log(
+        $"[csc-mutato] phase rewrite {phase.ElapsedMilliseconds}ms ({userSources.Count} files in scope, {mutatedTrees.Count} touched)");
+    trace["rewrite_ms"] = phase.ElapsedMilliseconds;
+    trace["files"] = userSources.Count;
+    trace["files_touched"] = mutatedTrees.Count;
+
+    // Compile-error backstop (source analog of the ILVerify backstop): build the
+    // mutated compilation, drop any mutant whose rewrite doesn't compile (return-type
+    // changes, target-typing, etc), and only then hand valid sources to the real csc.
+    if (mutatedTrees.Count > 0 && EnvKnobs.NoBackstop.Value != "1")
+    {
+        phase.Restart();
+        var dropped = Backstop.Prune(comp, mutatedTrees, runtime.BackstopRefs, compOptions,
+            runtime.Tree, catalog, Log, ledger, generatorRun);
+        if (dropped > 0)
+        {
+            Log($"[csc-mutato] backstop dropped {dropped} uncompilable mutant(s)");
+        }
+
+        Log($"[csc-mutato] phase backstop {phase.ElapsedMilliseconds}ms");
+        trace["backstop_ms"] = phase.ElapsedMilliseconds;
+    }
+
+    var rewrittenMap = WriteMutatedSources(mutatedTrees, mutantDir, baseDir);
+
+    // MUTATO_FAULT_BAIL is test-only fault injection (never set in normal runs) for the two
+    // bail paths below, which the backstop otherwise keeps out of reach: `compile` plants an
+    // error the real csc rejects, `throw` fails the wrapper once the catalog is on disk.
+    var faultBail = EnvKnobs.FaultBail.Value;
+    if (faultBail == "compile" && rewrittenMap.Count > 0)
+    {
+        File.AppendAllText(rewrittenMap.Values.First(), "\n#error injected compile fault (MUTATO_FAULT_BAIL)\n");
+    }
+
+    var newRsp = WriteResponseFile(rspToken, rewrittenMap, runtime.InjectedPath, runtime.Dll, mutantDir, baseDir,
+        request.Optimize);
+
+    // Emit the mutant catalog (path resolved above) and its recovery record.
+    if (catPath is not null)
+    {
+        File.WriteAllText(
+            catPath,
+            JsonSerializer.Serialize(catalog, new JsonSerializerOptions { WriteIndented = true }));
+        RecoveryLedger.Write(catPath, ledger.Build(catalog));
+        Log($"[csc-mutato] {catalog.Count} mutants -> {catPath}");
+    }
+
+    if (faultBail == "throw")
+    {
+        throw new InvalidOperationException("injected wrapper fault (MUTATO_FAULT_BAIL)");
+    }
+
+    Log($"[csc-mutato] rsp={newRsp}");
+    // Invoke the real csc with the rewritten response file.
+    phase.Restart();
+    var newArgv = argv.Select(a => a == rspToken ? "@" + newRsp : a).ToArray();
+    var (code, output) = RunCapturing(newArgv);
+    Log($"[csc-mutato] phase real-csc {phase.ElapsedMilliseconds}ms");
+    trace["real_compile_ms"] = phase.ElapsedMilliseconds;
+
+    // The LAST fail-open. Everything upstream — the backstop above all — exists to
+    // guarantee the rewritten compile succeeds, and until now that guarantee had no net
+    // under it: if it was ever wrong the build simply broke, because the wrapper had
+    // already returned. A failed mutated compile is now a slow pass-through instead.
+    //
+    // An error in the injected runtime is mutato's own, never a mutant's or the target's
+    // (#607: a target pinned below the runtime's language version). Named first, ahead of
+    // whatever else failed, so the bail says whose fault it was.
+    var injectedError = code == 0 || runtime.InjectedPath is null
+        ? null
+        : Injected.FirstErrorIn(output, runtime.InjectedPath);
+
+    // Guarded on having actually rewritten something: with nothing rewritten the retry
+    // would fail identically, and the user's own diagnostics must reach them. Unless the
+    // injected runtime is what failed: the original sources don't carry it.
+    if (code != 0 && (rewrittenMap.Count > 0 || injectedError is not null))
+    {
+        // Deliberately NOT replayed: csc's task scrapes tool output for error-shaped
+        // lines, so replaying a failed attempt would fail the build we just rescued.
+        Log($"[csc-mutato] mutated compile FAILED (exit {code}) — recompiling the ORIGINAL sources");
+        Log(output);
+
+        // The rescued assembly is built from the ORIGINAL sources, so it carries none of
+        // the schemata the catalog just described — this is a bail, and is recorded as
+        // one. A backstop that stopped unclean is the explanation; a clean one means csc
+        // rejected what the in-process compile accepted, and its first error says why.
+        var firstError = output
+            .Split('\n')
+            .Select(l => l.Trim())
+            .FirstOrDefault(l => l.Contains(": error ")) ?? $"exit {code}";
+        Bail(
+            injectedError is not null ? $"injected runtime failed to compile: {injectedError}"
+                : ledger.BackstopVerdict is { } verdict ? $"{verdict}: {firstError}"
+                    : $"mutated compile failed: {firstError}");
+        return Passthrough(argv);
+    }
+
+    Console.Out.Write(output);
+    Log($"[csc-mutato] rewrote {rewrittenMap.Count} files, {catalog.Count} mutants, real csc exit={code}");
+    trace["instrumented"] = rewrittenMap.Count > 0;
+    trace["mutants"] = catalog.Count;
+    return code;
+}
+catch (Exception ex)
+{
+    // NEVER break the build: on any wrapper failure, compile the ORIGINAL sources.
+    Log($"[csc-mutato] ERROR {ex}");
+    if (ledger is not null)
+    {
+        Bail($"wrapper error: {ex.GetType().Name}: {ex.Message}");
+    }
+
+    return Passthrough(argv);
+}
+finally
+{
+    var logFile = EnvKnobs.Log.Value;
+    if (logFile is not null)
+    {
+        File.AppendAllText(logFile, log.ToString());
+    }
+
+    if (EnvKnobs.TraceBuildDir.Value is { Length: > 0 } traceDir)
+    {
+        trace["start_utc"] = traceStarted.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        trace["total_ms"] = traceClock.Elapsed.TotalMilliseconds;
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(traceDir, Guid.NewGuid().ToString("N") + ".json"),
+                JsonSerializer.Serialize(trace));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A diagnostic, in the one program that must never break the build.
+        }
+    }
+}
+
+// Decides whether this compile is the one to instrument, and returns its request; null passes it through.
+InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string baseDir)
+{
     // The instrumentation payload, read back through the same record the CLI writes it
     // with — see InstrumentationRequest (source-linked from src/Shared).
     var request = InstrumentationRequest.FromEnvironment(Environment.GetEnvironmentVariable);
@@ -56,8 +282,9 @@ try
     // reads; a compile the list doesn't name passes through, as one MUTATO_ONLY doesn't name does.
     if (request.ForCompile(parsed.OutputFileName) is not { } scoped)
     {
-        return Passthrough(argv);
+        return null;
     }
+
     request = scoped;
 
     // Scope to the intended output only: MSBuild flows CscToolPath down to project
@@ -67,7 +294,7 @@ try
     if (request.OnlyAssembly.Length > 0
         && !string.Equals(parsed.OutputFileName, request.OnlyAssembly, StringComparison.OrdinalIgnoreCase))
     {
-        return Passthrough(argv);
+        return null;
     }
 
     // The same assembly compiled for another framework passes through too (#605): a test project can reach a
@@ -98,28 +325,16 @@ try
     {
         Log(
             $"[csc-mutato] {parsed.OutputFileName} for {framework}: not {request.OnlyTargetFramework}, passing through");
-        return Passthrough(argv);
+        return null;
     }
 
-    // Where the mutant catalog goes. MUTATO_CATALOG wins (CLI integration); else next to
-    // the compiler output. In reference-mode the CLI passes an ABSOLUTE catalog path.
-    var outDll = parsed.OutputFileName is { } o ? Path.GetFullPath(Path.Combine(parsed.OutputDirectory, o)) : null;
-    catPath = request.CatalogPath.Length > 0
-        ? request.CatalogPath
-        : outDll is not null ? Path.ChangeExtension(outDll, ".mutants.json") : null;
-    ledger = new RecoveryLedger();
-    // Like the `.generated` sidecar below, the record persists beside the cross-run catalog
-    // (a reusing run re-reports it), so it is reset on every rewrite: no exit path may leave
-    // a previous compile's losses to be read as this one's.
-    if (catPath is not null)
-    {
-        try
-        {
-            File.Delete(RecoveryLedger.PathFor(catPath));
-        }
-        catch { }
-    }
+    return request;
+}
 
+// The user sources this compile mutates, narrowed by every scoping input; allSources is everything csc compiles.
+(List<string> AllSources, HashSet<string> UserSources) SourcesInScope(
+    CSharpCommandLineArguments parsed, InstrumentationRequest request, string baseDir)
+{
     // Which source files are real user code we should mutate? Skip anything the
     // SDK generated under obj/ (GlobalUsings, AssemblyInfo, AssemblyAttributes...).
     bool IsUserSource(string path)
@@ -287,31 +502,15 @@ try
         userSources.IntersectWith(sinceFiles);
     }
 
-    if (userSources.Count == 0)
-    {
-        // "Nothing in scope" is a legitimate outcome of EVERY narrowing input — a --files
-        // glob matching no file, a --since diff touching none, a project whose only sources
-        // are generated — and the CLI must be able to tell it apart from "the compile never
-        // ran", which is what a MISSING catalog means (its stale-build error). Reaching this
-        // line at all means the wrapper ran, so the empty catalog is the honest answer;
-        // gating it on --since alone made an over-narrow --files report as an engine failure,
-        // under a message blaming obj state that no rerun could fix (#352).
-        if (request.CatalogPath.Length > 0)
-        {
-            try
-            {
-                File.WriteAllText(request.CatalogPath, "[]");
-                RecoveryLedger.Write(request.CatalogPath, ledger.Build([]));
-            }
-            catch { }
-        }
+    return (allSources, userSources);
+}
 
-        return Passthrough(argv);
-    }
-
-    // Build a real compilation so the rewriter has a semantic model — that is the
-    // whole point: operand types are KNOWN, so `x != null` is never confused with
-    // `x < 0`, and string `+` is not mutated as arithmetic.
+// Build a real compilation so the rewriter has a semantic model — that is the
+// whole point: operand types are KNOWN, so `x != null` is never confused with
+// `x < 0`, and string `+` is not mutated as arithmetic.
+(CSharpCompilation Comp, CSharpCompilationOptions Options, List<MetadataReference> Refs, Dictionary<string, SyntaxTree> PathToTree, GeneratorRun? GeneratorRun) LoadCompilation(
+    CSharpCommandLineArguments parsed, List<string> allSources, string baseDir)
+{
     var parseOptions = parsed.ParseOptions;
     var phase = Stopwatch.StartNew();
     var trees = new List<SyntaxTree>();
@@ -362,35 +561,20 @@ try
     Log($"[csc-mutato] phase generators {phase.ElapsedMilliseconds}ms");
     trace["generators_ms"] = phase.ElapsedMilliseconds;
 
-    // Where the rewritten sources (plus the injected runtime, the analyzer config and the
-    // rewritten rsp) land: a `mutants/` folder inside csc's OWN intermediate output directory
-    // — i.e. `obj/mutato/<config>/<tfm>/mutants/` under isolation, the project's normal
-    // `obj/<config>/<tfm>/` under --shared-output. Self-contained (the run leaves nothing in
-    // /tmp to leak or garbage-collect), discoverable (`ls obj/mutato/**/mutants` shows exactly
-    // what was compiled), and in-tree — which keeps SourceLink/deterministic-path tooling from
-    // tripping over compile inputs that live outside the repository root. Derived from the rsp
-    // rather than passed in, so every entry point (CLI, /t:Mutate, a bare csc invocation) gets
-    // it. Per-TFM by construction, so a multi-targeting build can't have two compiles racing
-    // on one directory. Falls back to a temp dir if that path is unusable for any reason.
-    var mutantDir = MutantSourceDir(parsed.OutputDirectory);
+    return (comp, compOptions, refs, pathToTree, generatorRun);
+}
 
-    // Optional type filter (e.g. "Polly.Retry.RetryHelper") — only mutate matching
-    // declaring types. Comma-separated prefixes; empty = mutate everything (see
-    // RewriteCore.TypeFilter for the generic-type stripping).
-    var typeMatches = RewriteCore.TypeFilter(request.TypeFilter);
-    var numericLiterals = request.NumericLiterals;
-    // Emit the per-element mutants of large static data tables (scored as "data
-    // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.
-    var dataDetail = request.DataDetail;
-
-    // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
-    // self-contained MutantContext source, so the produced assembly is standalone. Any
-    // number of MutantContext copies coexist safely — they all alias the same corlib
-    // state cells (see MutantContext's class doc) — so the host and the opt-in hooks just
-    // use their own copies. The reference mode (MUTATO_RUNTIME set -> /reference a
-    // shared Mutato.Runtime.dll) is kept as an escape hatch; the CLI no longer sets it.
-    // Decided up-front so the compile backstop can resolve MutantContext.IsActive too.
-    var runtimeDll = Environment.GetEnvironmentVariable("MUTATO_RUNTIME");
+// Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
+// self-contained MutantContext source, so the produced assembly is standalone. Any
+// number of MutantContext copies coexist safely — they all alias the same corlib
+// state cells (see MutantContext's class doc) — so the host and the opt-in hooks just
+// use their own copies. The reference mode (MUTATO_RUNTIME set -> /reference a
+// shared Mutato.Runtime.dll) is kept as an escape hatch; the CLI no longer sets it.
+// Decided up-front so the compile backstop can resolve MutantContext.IsActive too.
+(string? InjectedPath, string? Dll, SyntaxTree? Tree, List<MetadataReference> BackstopRefs) WireRuntime(
+    CSharpParseOptions parseOptions, string mutantDir, List<MetadataReference> refs)
+{
+    var runtimeDll = EnvKnobs.Runtime.Value;
     string? injectedRuntimePath = null;
     SyntaxTree? runtimeTree = null;
     var backstopRefs = new List<MetadataReference>(refs);
@@ -414,46 +598,14 @@ try
         catch { }
     }
 
-    // First pass: rewrite each user file into an in-memory mutated tree. The loop itself
-    // (per-file boundary, guard weaving) lives in RewriteCore so the in-process
-    // rewriter tests drive the exact code this wrapper ships. MUTATO_FAULT_FILE is
-    // test-only fault injection (never set in normal runs) exercising the per-file
-    // boundary — the direct regression for #101/G-101.
-    phase.Restart();
-    var (mutatedTrees, catalog) = RewriteCore.Rewrite(comp, userSources, pathToTree,
-        (CSharpParseOptions)parseOptions,
-        // The gated rows csc-mutato reads (GatedOperators.HonouredBy); the rewriter ignores the fsc-only ones.
-        new RewriteOptions(typeMatches, request.Gated, numericLiterals, dataDetail,
-            IgnoreMethods: request.IgnoreMethods,
-            AwaitGuard: request.AwaitGuard,
-            Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
-            FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),
-        Log, ledger);
-    Log(
-        $"[csc-mutato] phase rewrite {phase.ElapsedMilliseconds}ms ({userSources.Count} files in scope, {mutatedTrees.Count} touched)");
-    trace["rewrite_ms"] = phase.ElapsedMilliseconds;
-    trace["files"] = userSources.Count;
-    trace["files_touched"] = mutatedTrees.Count;
+    return (injectedRuntimePath, runtimeDll, runtimeTree, backstopRefs);
+}
 
-    // Compile-error backstop (source analog of the ILVerify backstop): build the
-    // mutated compilation, drop any mutant whose rewrite doesn't compile (return-type
-    // changes, target-typing, etc), and only then hand valid sources to the real csc.
-    if (mutatedTrees.Count > 0 && Environment.GetEnvironmentVariable("MUTATO_NO_BACKSTOP") != "1")
-    {
-        phase.Restart();
-        var dropped = Backstop.Prune(comp, mutatedTrees, backstopRefs, compOptions,
-            runtimeTree, catalog, Log, ledger, generatorRun);
-        if (dropped > 0)
-        {
-            Log($"[csc-mutato] backstop dropped {dropped} uncompilable mutant(s)");
-        }
-
-        Log($"[csc-mutato] phase backstop {phase.ElapsedMilliseconds}ms");
-        trace["backstop_ms"] = phase.ElapsedMilliseconds;
-    }
-
-    // Write the cleaned mutated files.
-    var rewrittenMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // original abs -> mutated abs
+// Write the cleaned mutated files; returns original abs -> mutated abs.
+Dictionary<string, string> WriteMutatedSources(Dictionary<string, SyntaxTree> mutatedTrees, string mutantDir,
+    string baseDir)
+{
+    var rewrittenMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     foreach (var (abs, mt) in mutatedTrees)
     {
         var newText = mt.ToString();
@@ -467,17 +619,14 @@ try
         rewrittenMap[abs] = outPath;
     }
 
-    // MUTATO_FAULT_BAIL is test-only fault injection (never set in normal runs) for the two
-    // bail paths below, which the backstop otherwise keeps out of reach: `compile` plants an
-    // error the real csc rejects, `throw` fails the wrapper once the catalog is on disk.
-    var faultBail = Environment.GetEnvironmentVariable("MUTATO_FAULT_BAIL");
-    if (faultBail == "compile" && rewrittenMap.Count > 0)
-    {
-        File.AppendAllText(rewrittenMap.Values.First(), "\n#error injected compile fault (MUTATO_FAULT_BAIL)\n");
-    }
+    return rewrittenMap;
+}
 
-    // Rebuild the response file: swap each user source token for its mutated copy,
-    // append the injected runtime. Everything else (refs/options) stays byte-identical.
+// Rebuild the response file: swap each user source token for its mutated copy,
+// append the injected runtime. Everything else (refs/options) stays byte-identical.
+string WriteResponseFile(string rspToken, Dictionary<string, string> rewrittenMap, string? injectedRuntimePath,
+    string? runtimeDll, string mutantDir, string baseDir, bool optimize)
+{
     var rspPath = rspToken.Substring(1);
     var rspText = File.ReadAllText(rspPath).TrimStart('﻿');
     var tokens = ResponseFile.Tokenize(rspText);
@@ -510,7 +659,7 @@ try
     newTokens.Add("/warn:0");
     newTokens.Add("/warnaserror-");
     // Last /optimize wins: optimized code, the configuration's defines (DEBUG) untouched.
-    if (request.Optimize)
+    if (optimize)
     {
         newTokens.Add("/optimize+");
     }
@@ -542,107 +691,7 @@ try
 
     var newRsp = Path.Combine(mutantDir, "mutated.rsp");
     File.WriteAllText(newRsp, string.Join(Environment.NewLine, newTokens), new UTF8Encoding(false));
-
-    // Emit the mutant catalog (path resolved above) and its recovery record.
-    if (catPath is not null)
-    {
-        File.WriteAllText(
-            catPath,
-            JsonSerializer.Serialize(catalog, new JsonSerializerOptions { WriteIndented = true }));
-        RecoveryLedger.Write(catPath, ledger.Build(catalog));
-        Log($"[csc-mutato] {catalog.Count} mutants -> {catPath}");
-    }
-
-    if (faultBail == "throw")
-    {
-        throw new InvalidOperationException("injected wrapper fault (MUTATO_FAULT_BAIL)");
-    }
-
-    Log($"[csc-mutato] rsp={newRsp}");
-    // Invoke the real csc with the rewritten response file.
-    phase.Restart();
-    var newArgv = argv.Select(a => a == rspToken ? "@" + newRsp : a).ToArray();
-    var (code, output) = RunCapturing(newArgv);
-    Log($"[csc-mutato] phase real-csc {phase.ElapsedMilliseconds}ms");
-    trace["real_compile_ms"] = phase.ElapsedMilliseconds;
-
-    // The LAST fail-open. Everything upstream — the backstop above all — exists to
-    // guarantee the rewritten compile succeeds, and until now that guarantee had no net
-    // under it: if it was ever wrong the build simply broke, because the wrapper had
-    // already returned. A failed mutated compile is now a slow pass-through instead.
-    //
-    // An error in the injected runtime is mutato's own, never a mutant's or the target's
-    // (#607: a target pinned below the runtime's language version). Named first, ahead of
-    // whatever else failed, so the bail says whose fault it was.
-    var injectedError = code == 0 || injectedRuntimePath is null
-        ? null
-        : Injected.FirstErrorIn(output, injectedRuntimePath);
-
-    // Guarded on having actually rewritten something: with nothing rewritten the retry
-    // would fail identically, and the user's own diagnostics must reach them. Unless the
-    // injected runtime is what failed: the original sources don't carry it.
-    if (code != 0 && (rewrittenMap.Count > 0 || injectedError is not null))
-    {
-        // Deliberately NOT replayed: csc's task scrapes tool output for error-shaped
-        // lines, so replaying a failed attempt would fail the build we just rescued.
-        Log($"[csc-mutato] mutated compile FAILED (exit {code}) — recompiling the ORIGINAL sources");
-        Log(output);
-
-        // The rescued assembly is built from the ORIGINAL sources, so it carries none of
-        // the schemata the catalog just described — this is a bail, and is recorded as
-        // one. A backstop that stopped unclean is the explanation; a clean one means csc
-        // rejected what the in-process compile accepted, and its first error says why.
-        var firstError = output
-            .Split('\n')
-            .Select(l => l.Trim())
-            .FirstOrDefault(l => l.Contains(": error ")) ?? $"exit {code}";
-        Bail(
-            injectedError is not null ? $"injected runtime failed to compile: {injectedError}"
-                : ledger.BackstopVerdict is { } verdict ? $"{verdict}: {firstError}"
-                    : $"mutated compile failed: {firstError}");
-        return Passthrough(argv);
-    }
-
-    Console.Out.Write(output);
-    Log($"[csc-mutato] rewrote {rewrittenMap.Count} files, {catalog.Count} mutants, real csc exit={code}");
-    trace["instrumented"] = rewrittenMap.Count > 0;
-    trace["mutants"] = catalog.Count;
-    return code;
-}
-catch (Exception ex)
-{
-    // NEVER break the build: on any wrapper failure, compile the ORIGINAL sources.
-    Log($"[csc-mutato] ERROR {ex}");
-    if (ledger is not null)
-    {
-        Bail($"wrapper error: {ex.GetType().Name}: {ex.Message}");
-    }
-
-    return Passthrough(argv);
-}
-finally
-{
-    var logFile = Environment.GetEnvironmentVariable("MUTATO_LOG");
-    if (logFile is not null)
-    {
-        File.AppendAllText(logFile, log.ToString());
-    }
-
-    if (Environment.GetEnvironmentVariable("MUTATO_TRACE_BUILD_DIR") is { Length: > 0 } traceDir)
-    {
-        trace["start_utc"] = traceStarted.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
-        trace["total_ms"] = traceClock.Elapsed.TotalMilliseconds;
-        try
-        {
-            File.WriteAllText(
-                Path.Combine(traceDir, Guid.NewGuid().ToString("N") + ".json"),
-                JsonSerializer.Serialize(trace));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            // A diagnostic, in the one program that must never break the build.
-        }
-    }
+    return newRsp;
 }
 
 // A bail forwards the original argv, so any catalog on disk describes a DIFFERENT assembly
@@ -803,3 +852,51 @@ static string? SafeFullPath(string tok, string baseDir)
 }
 
 static string Quote(string s) => "\"" + s + "\"";
+
+static class ResponseFile
+{
+    // Minimal csc response-file tokenizer. Returns each token's RAW text (quotes
+    // intact) plus its unquoted value. We must preserve raw text verbatim: csc's
+    // comma-list switches (/embed:"a,b" /analyzer:...) rely on the quotes staying
+    // exactly where they were, so we only rewrite the tokens we actually change.
+    public static List<(string Raw, string Value)> Tokenize(string text)
+    {
+        var toks = new List<(string, string)>();
+        var raw = new System.Text.StringBuilder();
+        var val = new System.Text.StringBuilder();
+        bool inQuote = false, has = false;
+
+        void Flush()
+        {
+            if (has)
+            {
+                toks.Add((raw.ToString(), val.ToString()));
+                raw.Clear();
+                val.Clear();
+                has = false;
+            }
+        }
+
+        foreach (var c in text)
+        {
+            if (c == '"')
+            {
+                raw.Append(c);
+                inQuote = !inQuote;
+                has = true;
+            }
+            else if (!inQuote && (c == ' ' || c == '\t' || c == '\r' || c == '\n'))
+            {
+                Flush();
+            }
+            else
+            {
+                raw.Append(c);
+                val.Append(c);
+                has = true;
+            }
+        }
+        Flush();
+        return toks;
+    }
+}

@@ -22,5 +22,6 @@
     <Project Path="src/Mutato.XunitDriver/Mutato.XunitDriver.csproj" />
     <Project Path="src/Mutato.Testing/Mutato.Testing.csproj" />
     <Project Path="src/Mutato.Cli/Mutato.Cli.csproj" />
+    <Project Path="src/Shared/Mutato.Shared.csproj" />
   </Folder>
 </Solution>

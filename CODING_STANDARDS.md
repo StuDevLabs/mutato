@@ -10,9 +10,10 @@ judgement calls a reviewer should hold a diff to.
   flag on, and each shape it refuses has a refusal test (`docs/agents/adding-an-operator.md` §2).
   A review finding of a mutant that fails to compile is fixed **and** added as a row to
   `HostileShapesTests`, so the shape is checked for every operator from then on.
-- **C# and F# stay in step.** A change to a C# table or the carve-out registry
-  (`CarveOuts.cs`, the string/DateTime/Math tables) changes the F# mirror in
-  `RewriteCore.fs`, or lists the difference in its M5 comment.
+- **C# and F# stay in step.** A change to a C# table, the carve-out registry, a gated
+  operator or a runtime cell changes the F# mirror too, or lists the difference in
+  `KnownDifferences` in `tests/FscRewriter.Tests/ParityTests.cs`, which fails on any
+  difference not listed there.
 - **Declarative code gets no mutants** ([ADR 0001](docs/adr/0001-declarative-code-gets-no-mutants.md)).
   A new carve-out of that kind goes in the registry, not in a private skip list in one operator.
 - **Evidence comes from a committed build.** Measurement output names the commit it ran and

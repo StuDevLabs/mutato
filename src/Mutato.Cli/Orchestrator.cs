@@ -603,7 +603,7 @@ public static partial class Orchestrator
     /// MUTATO_KNOWN_KILLER_PAYOFF overrides it, for fixtures whose whole suite runs in a second; never a real run's
     /// setting.</summary>
     private static readonly double KnownKillerPayoff =
-        double.TryParse(Environment.GetEnvironmentVariable("MUTATO_KNOWN_KILLER_PAYOFF"), System
+        double.TryParse(EnvKnobs.KnownKillerPayoff.Value, System
             .Globalization
             .NumberStyles
             .Float,
@@ -613,14 +613,14 @@ public static partial class Orchestrator
     /// (<see cref="ColdProbePlan.PayoffStarts"/>). MUTATO_COLD_PROBE_PAYOFF overrides it, for fixtures whose whole suite
     /// runs in a second; never a real run's setting.</summary>
     private static readonly double ColdProbePayoff =
-        double.TryParse(Environment.GetEnvironmentVariable("MUTATO_COLD_PROBE_PAYOFF"),
+        double.TryParse(EnvKnobs.ColdProbePayoff.Value,
             System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
             out var payoff) ? payoff : ColdProbePlan.PayoffStarts;
 
     /// <summary>The cold probe (<see cref="WarmSweep.ProbeColdAsync"/>): on by default where a cold run is worth
     /// <see cref="ColdProbePayoff"/> worker starts. MUTATO_COLD_PROBE=0 turns it off, to compare against or to rule
     /// it out.</summary>
-    private static readonly bool ColdProbeEnabled = Environment.GetEnvironmentVariable("MUTATO_COLD_PROBE") != "0";
+    private static readonly bool ColdProbeEnabled = EnvKnobs.ColdProbe.Value != "0";
 
     /// <summary>The run history as this run reads it: the file, every mutant's key, the uids each known killer
     /// resolves to here, and the commit the run started at, which its observations are recorded against.</summary>
@@ -992,7 +992,7 @@ public static partial class Orchestrator
                 ui.Report($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             Console.Error.WriteLine($"  ! history not written to {history.Path}: {e.Message}");
         }
@@ -2813,8 +2813,7 @@ public static partial class Orchestrator
         public int UnreachedRechecks, UnreachedNever, UnreachedFreshNever, UnreachedOverturned, UnreachedToCold;
 
         /// <summary>The unreached recheck (#569) is on unless MUTATO_UNREACHED_RECHECK=0.</summary>
-        public static readonly bool UnreachedRecheckOn = Environment.GetEnvironmentVariable(
-            "MUTATO_UNREACHED_RECHECK") != "0";
+        public static readonly bool UnreachedRecheckOn = EnvKnobs.UnreachedRecheck.Value != "0";
 
         /// <summary>First-touch survivors left warm read again in a fresh worker (#701), how many of those ran more tests
         /// than their own covering ones, how many still didn't run their own code there, how many were killed there, and
@@ -2826,8 +2825,7 @@ public static partial class Orchestrator
         public int FirstTouchReadsVoided;
 
         /// <summary>The first-touch read (#701) is on unless MUTATO_FIRST_TOUCH_READ=0.</summary>
-        public static readonly bool FirstTouchReadOn = Environment.GetEnvironmentVariable(
-            "MUTATO_FIRST_TOUCH_READ") != "0";
+        public static readonly bool FirstTouchReadOn = EnvKnobs.FirstTouchRead.Value != "0";
 
         // The first-touch read's tests (#701): every test covering a warm mutant in the same source file. A first-touch
         // mutant's own covering tests are whichever filled the cache first, often one test (Scriban's builtins
@@ -2867,14 +2865,14 @@ public static partial class Orchestrator
         /// <summary>MUTATO_KILL_RECHECK_CONTROL=fail takes every fresh read's kill as unvouched for, so it goes on to a
         /// cold run: for fixtures, whose tests can't fail alone on cue; never a real run's setting.</summary>
         private static readonly bool KillRecheckControlFails =
-            Environment.GetEnvironmentVariable("MUTATO_KILL_RECHECK_CONTROL") == "fail";
+            EnvKnobs.KillRecheckControl.Value == "fail";
         // Clean replay (#568): a warm kill's failing test runs again in the same worker with no mutant active. On a
         // first reading, a failure there means the worker fails it whatever the mutant does (an earlier mutant built a
         // cached object, a leaked thread wrote to the console), so the worker is replaced and the mutant re-decided in a
         // fresh one. On a kill already decided in a fresh worker, it means the mutant left the worker failing its own
         // killer: the verdict stands and the worker is replaced before the next mutant inherits it.
         // MUTATO_CLEAN_REPLAY=0 turns it off.
-        public static readonly bool CleanReplayOn = Environment.GetEnvironmentVariable("MUTATO_CLEAN_REPLAY") != "0";
+        public static readonly bool CleanReplayOn = EnvKnobs.CleanReplay.Value != "0";
         public int CleanReplays, CleanReplayFails, CleanReplayOverturned, CleanReplayRecycles, CleanReplaysTrusted, CleanReplayUnreplayable;
         /// <summary>Re-decided fresh after a failed clean replay, whose covering tests all passed there, so a cold
         /// full-suite run decides between an earlier mutant's leftovers and state the mutant builds up itself (#683).</summary>
@@ -5102,21 +5100,20 @@ public static partial class Orchestrator
                     psi.Environment["MUTANT_DEADLINE_MS"] = budget.DeadlineMs.ToString();
                     TestHostEnv.Scrub(psi);
                     IdBases.ApplyTo(psi, pool.IdBases);
-                    // Only a bailing worker acts on this (a bare exec has nothing watching, and VSTest's
-                    // cold runner ignores it), and only when the baseline had timings to size the window
-                    // from.
-                    if (budget.StallMs > 0 && TestHostRegistry.Info(effHost).ColdWorkerBails)
+                    var viaWorker = TestHostRegistry.Info(effHost).ColdViaWorker;
+                    // Only our cold worker acts on this (a bare exec has nothing watching), and only when the
+                    // baseline had timings to size the window from.
+                    if (budget.StallMs > 0 && viaWorker)
                     {
                         psi.Environment["MUTANT_STALL_MS"] = budget.StallMs.ToString();
                     }
 
-                    var viaWorker = TestHostRegistry.Info(effHost).ColdViaWorker;
                     var attempt = RunTrace.ColdAttempt(
                         coldSpan,
                         m.Id,
-                        // A bailing cold worker always stops at the first failure; a bare exec only
-                        // when it was handed the fail-fast arguments.
-                        viaWorker ? TestHostRegistry.Info(effHost).ColdWorkerBails : withBail && execBail.Length > 0,
+                        // Our cold worker always stops at the first failure; a bare exec only when it was
+                        // handed the fail-fast arguments.
+                        viaWorker || (withBail && execBail.Length > 0),
                         viaWorker);
                     using var cp = Process.Start(psi)!;
                     attempt?.SetTag("pid", cp.Id);

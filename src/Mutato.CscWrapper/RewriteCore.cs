@@ -22,57 +22,6 @@ sealed record RewriteOptions(
 
 static class RewriteCore
 {
-    /// <summary>Build the declaring-type predicate for a comma-separated `--filter` list
-    /// (empty/null = mutate everything). Both sides are compared with type-parameter
-    /// lists stripped, so a bare filter ("Ns.Chunk") matches a generic type
-    /// ("Ns.Chunk&lt;TEnumerator, TSource&gt;") — otherwise whole libraries of generic
-    /// structs (LINQ operators, etc.) are unfilterable.</summary>
-    public static Func<string, bool> TypeFilter(string? csv)
-    {
-        var filters = (csv ?? "")
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(StripGenerics).ToArray();
-        return filters.Length == 0
-            ? _ => true
-            : t =>
-            {
-                var b = StripGenerics(t);
-                return filters.Any(f => b == f || b.StartsWith(f + ".", StringComparison.Ordinal));
-            };
-    }
-
-    // Remove every angle-bracket type-parameter/argument group from a type display string:
-    // "Ns.Chunk<TEnumerator, TSource>" -> "Ns.Chunk", "Outer<T>.Inner<U>" -> "Outer.Inner".
-    // Depth-counted to survive nested generics.
-    public static string StripGenerics(string s)
-    {
-        if (s.IndexOf('<') < 0)
-        {
-            return s;
-        }
-        var sb = new StringBuilder(s.Length);
-        int depth = 0;
-        foreach (var c in s)
-        {
-            if (c == '<')
-            {
-                depth++;
-            }
-            else if (c == '>')
-            {
-                if (depth > 0)
-                {
-                    depth--;
-                }
-            }
-            else if (depth == 0)
-            {
-                sb.Append(c);
-            }
-        }
-        return sb.ToString();
-    }
-
     /// <summary>
     /// First pass: rewrite each user file into an in-memory mutated tree.
     /// Untouched files are absent from the returned map. <paramref name="ledger"/>, when
@@ -128,7 +77,7 @@ static class RewriteCore
                         options.FaultFile,
                         StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidOperationException("injected rewrite fault (MUTATO_FAULT_FILE)");
+                    throw new InvalidOperationException("injected rewrite fault (FaultFile)");
                 }
 
                 var model = comp.GetSemanticModel(tree);

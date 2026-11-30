@@ -323,13 +323,13 @@ public class RunHistoryTests
         }
     }
 
-    [Test, NotInParallel(HistoryStore.CacheDirVariable)]
+    [Test, NotInParallel("MUTATO_CACHE_DIR")]
     public async Task Every_worktree_of_a_clone_shares_one_history_per_project()
     {
         var dir = Scratch();
         var cache = Path.Combine(dir, "cache");
-        var before = Environment.GetEnvironmentVariable(HistoryStore.CacheDirVariable);
-        Environment.SetEnvironmentVariable(HistoryStore.CacheDirVariable, cache);
+        var before = Environment.GetEnvironmentVariable(EnvKnobs.CacheDir.Name);
+        Environment.SetEnvironmentVariable(EnvKnobs.CacheDir.Name, cache);
         try
         {
             // A clone, and a linked worktree of it the way `git worktree add` lays one out.
@@ -357,7 +357,8 @@ public class RunHistoryTests
             await Assert.That(inWorktree).IsEqualTo(inClone);
             await Assert.That(otherProject).IsNotEqualTo(inClone);
             await Assert.That(inClone).StartsWith(Path.Combine(cache, "history", "repo-"));
-            await Assert.That(Path.GetFileName(inClone)).StartsWith("Lib-");
+            // Pinned (#720): the hash of the project's path within the checkout names its file.
+            await Assert.That(Path.GetFileName(inClone)).IsEqualTo("Lib-937a7fa9d0d8.bin");
 
             // HEAD is the worktree's own; the branch it names is the clone's, loose or packed.
             await Assert.That(HistoryStore.HeadCommit(Path.Combine(clone, "src"))).IsEqualTo(new string('a', 40));
@@ -365,7 +366,7 @@ public class RunHistoryTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable(HistoryStore.CacheDirVariable, before);
+            Environment.SetEnvironmentVariable(EnvKnobs.CacheDir.Name, before);
             Directory.Delete(dir, recursive: true);
         }
     }

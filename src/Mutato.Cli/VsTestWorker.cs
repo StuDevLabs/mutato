@@ -37,27 +37,37 @@ internal sealed class VsTestHost : ITestHost
         byUid = cases.ToDictionary(VsTestWorker.Uid);
     }
 
-    /// <summary>What the worker's last words say when discovery came back empty: the parent reads it
-    /// (<see cref="WorkerPool.StartFailure"/>) to say so plainly instead of "worker failed to start".</summary>
-    internal const string DiscoveredNoTests = "discovered 0 tests in ";
-
     public static VsTestHost Create(string testDll, TestSelection? selection)
     {
-        var (adapters, cases) = AdapterSet.LoadAndDiscover(
-            Path.GetDirectoryName(Path.GetFullPath(testDll))!,
-            testDll,
-            selection);
-        if (cases.Count == 0)
-        {
-            // A silent 0-case baseline would score everything Survived; die pre-READY so the
-            // orchestrator surfaces this stderr instead ("worker failed to start").
-            Console.Error.WriteLine(
-                $"VSTest host: [{adapters.Names}] {DiscoveredNoTests}{Path.GetFileName(testDll)}"
-              + (selection is null ? "" : $" for {selection.Describe()}"));
-            Environment.Exit(1);
-        }
+        var (adapters, cases) = Discover(testDll, selection);
+        WarmHostLoop.ExitIfNoCases(cases.Count, $"VSTest host: [{adapters.Names}]", testDll, selection);
         MutantContext.CurrentTestResolver = VsTestWorker.CurrentUidResolver;
         return new VsTestHost(adapters, cases);
+    }
+
+    private static (AdapterSet, List<TestCase>) Discover(string testDll, TestSelection? selection) =>
+        AdapterSet.LoadAndDiscover(Path.GetDirectoryName(Path.GetFullPath(testDll))!, testDll, selection);
+
+    /// <summary>The cold one-shot on the same adapters: see <see cref="ColdOneShot"/>. It has to run in our worker:
+    /// a VSTest test app's auto-generated Main is EMPTY, so `dotnet exec tests.dll` runs nothing and exits 0, which
+    /// would score every cold mutant Survived.</summary>
+    public static async Task<int> RunCold(string testDll, TestSelection? selection)
+    {
+        ColdOneShot.Prepare();
+        var (adapters, cases) = Discover(testDll, selection);
+        if (cases.Count == 0)
+        {
+            return ColdVerdict.DiscoveryEmpty;
+        }
+
+        var host = new VsTestHost(adapters, cases);
+        return await ColdOneShot.RunAsync(
+            uid => host.byUid.TryGetValue(uid, out var c) ? c.DisplayName : null,
+            (sink, cts) =>
+            {
+                host.Run(cases, sink, cts.Token);
+                return Task.FromResult(cts.IsCancellationRequested);
+            });
     }
 
     public int TestCount => cases.Count;
@@ -81,6 +91,12 @@ internal sealed class VsTestHost : ITestHost
                 run.Add(c);
             }
         }
+        Run(run, sink, ct);
+        return Task.FromResult(default(HostRunOutcome));
+    }
+
+    private void Run(IReadOnlyList<TestCase> run, RunSink sink, CancellationToken ct)
+    {
         // ITestExecutor has no fail-fast option, but it HAS Cancel() — wire the loop's token
         // (total budget, first-failure bail, overstay watchdog) to it. Our Handle records the
         // failure before the bail cancels, so (unlike TUnit --fail-fast) the verdict can't be
@@ -138,12 +154,11 @@ internal sealed class VsTestHost : ITestHost
         // The next run must not meet this one's cancel. NUnit's returns as the run it stopped
         // ends; the bound only keeps an adapter whose Cancel() hangs from stalling the lane.
         Volatile.Read(ref cancelling)?.Wait(VsTestWorker.CancelSettleMs);
-        return Task.FromResult(default(HostRunOutcome));
     }
 }
 
-/// <summary>Static plumbing shared by <see cref="VsTestHost"/> and the cold one-shot:
-/// the current-test cell, uid derivation, runsettings, and the executor loop.</summary>
+/// <summary>Static plumbing for <see cref="VsTestHost"/>: the current-test cell, uid derivation, runsettings, and
+/// the executor loop.</summary>
 internal static class VsTestWorker
 {
     // The currently-executing test's uid, RecordStart/RecordEnd-bracketed — valid only
@@ -194,42 +209,6 @@ internal static class VsTestWorker
           </NUnit>
         </RunSettings>
         """;
-
-    /// <summary>The cold-phase one-shot: run the (class-scoped) suite ONCE in this fresh
-    /// process — MUTANT_ACTIVE_ID seeded the runtime state cells at load — and exit like a
-    /// test runner: 0 all-passed, non-zero otherwise. Exists because a VSTest test app's
-    /// auto-generated Main is EMPTY: `dotnet exec tests.dll` runs nothing and exits 0, which
-    /// would score every cold .cctor mutant Survived.</summary>
-    public static int RunCold(string testDll, TestSelection? selection)
-    {
-        try
-        {
-            var (adapters, cases) = AdapterSet.LoadAndDiscover(
-                Path.GetDirectoryName(Path.GetFullPath(testDll))!,
-                testDll,
-                selection);
-            if (cases.Count == 0)
-            {
-                // The warm worker discovered tests from this same deployment, so an empty
-                // cold discovery means the mutant broke it — a kill, not an error.
-                return 3;
-            }
-
-            var sink = new RunSink();
-            RunCases(adapters, cases, new RunHandle(sink, quiet: true));
-            Console.Error.WriteLine(ColdVerdict.FormatTestsRun(sink.Passed, sink.Failed));
-            if (sink.FirstFailedUid is { } uid)
-            {
-                Console.Error.WriteLine(ColdVerdict.FormatKilledBy(uid, sink.FirstFailDetail));
-            }
-            return sink.Failed > 0 ? 2 : 0;
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine("VSTest cold run crashed: " + ex.Message);
-            return 1; // non-zero = Killed — the mutant took the runner down with it
-        }
-    }
 
     /// <summary>How long a run waits, after RunTests returns, for its own Cancel() to finish.</summary>
     internal const int CancelSettleMs = 5000;

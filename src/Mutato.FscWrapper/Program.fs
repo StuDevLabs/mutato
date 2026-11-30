@@ -8,14 +8,12 @@ module Mutato.FscWrapper.Program
 // Env contract, shared with csc-mutato: MUTATO_DOTNET_HOST + MUTATO_REAL_FSC locate the
 // real compiler (MUTATO_REAL_CSC is the C# half), and the instrumentation payload is the
 // MUTATO_* family defined ONCE by the CLI's InstrumentationRequest (src/Shared/
-// InstrumentationRequest.cs — its ToEnvironment is the only writer). Each wrapper honours
-// a DECLARED SUBSET of it: this one reads ONLY / CATALOG / FILTER / FILES / GATED, while
-// SINCE_FILES / NUMERIC / DATA_DETAIL / INCLUDE_GENERATED are csc-mutato-only — the CLI
-// warns up front when a flag the target's front-end ignores is set (UnhonouredBy), so an
-// unread key can never report success (the --files-on-F# no-op of REALWORLD-FANTOMAS.md,
-// closed by #230).
-// The record below mirrors the request field-for-field; InstrumentationContractTests
-// (FscRewriter.Tests) round-trips the C# writer through this reader to pin the pairing.
+// InstrumentationRequest.cs, which this wrapper references: its ToEnvironment is the only
+// writer and its FromEnvironment the only reader). Each wrapper honours a DECLARED SUBSET of
+// it: this one reads ONLY / CATALOG / FILTER / FILES / GATED / TARGETS, while SINCE_FILES /
+// NUMERIC / DATA_DETAIL / INCLUDE_GENERATED are csc-mutato-only — the CLI warns up front when
+// a flag the target's front-end ignores is set (UnhonouredBy), so an unread key can never
+// report success (the --files-on-F# no-op of REALWORLD-FANTOMAS.md, closed by #230).
 // The prefix was `CSC_MUT_` until 2026-08-04, from when csc-mutato was the only front-end;
 // it never meant "C#", and the F#-only knob MUTATO_FSHARP_TYPES made the misnomer actively
 // misleading. These are internal to the CLI↔wrapper pair, which ship together — not a
@@ -25,103 +23,16 @@ open System
 open System.Diagnostics
 open System.IO
 open System.Text
-open System.Text.Json
-
-/// The instrumentation payload, mirrored from the C# InstrumentationRequest — one field
-/// per MUTATO_* key, unset = "" / false. The C#-only fields are carried too, so this
-/// record documents the WHOLE wire contract and a reader can see at a glance what this
-/// front-end ignores (only CatalogPath / OnlyAssembly / TypeFilter / FileGlobs / GatedOps
-/// reach RewriteCore.Run).
-type InstrumentationRequest =
-    {
-        CatalogPath: string
-        OnlyAssembly: string
-        /// MUTATO_ONLY_TF (#605): ignored here — fsc-mutato instruments every compile of
-        /// OnlyAssembly, whatever its framework.
-        OnlyTargetFramework: string
-        TypeFilter: string
-        FileGlobs: string
-        SinceFilesPath: string
-        NumericLiterals: bool
-        DataDetail: bool
-        GatedOps: string
-        IncludeGenerated: bool
-        IgnoreMethods: string
-        /// MUTATO_TARGETS (ADR 0002): the run's target list, a JSON file. When set, a compile takes its own entry's
-        /// assembly, framework and catalog (ForCompile), and one the list doesn't name passes through.
-        TargetsPath: string
-    }
-
-    /// Read the eleven keys through one lookup — the environment in production, any map in
-    /// tests (InstrumentationContractTests round-trips the C# ToEnvironment through this).
-    static member FromLookup(get: Func<string, string>) =
-        let s name =
-            match get.Invoke name with
-            | null -> ""
-            | v -> v
-
-        let b name = s name = "1"
-
-        {
-            CatalogPath = s "MUTATO_CATALOG"
-            OnlyAssembly = s "MUTATO_ONLY"
-            OnlyTargetFramework = s "MUTATO_ONLY_TF"
-            TypeFilter = s "MUTATO_FILTER"
-            FileGlobs = s "MUTATO_FILES"
-            SinceFilesPath = s "MUTATO_SINCE_FILES"
-            NumericLiterals = b "MUTATO_NUMERIC"
-            DataDetail = b "MUTATO_DATA_DETAIL"
-            GatedOps = s "MUTATO_GATED"
-            IncludeGenerated = b "MUTATO_INCLUDE_GENERATED"
-            IgnoreMethods = s "MUTATO_IGNORE_METHODS"
-            TargetsPath = s "MUTATO_TARGETS"
-        }
-
-    /// The request the compile of `outputFileName` acts on, InstrumentationRequest.ForCompile's mirror: itself without
-    /// a target list; with one, its entry in the single-target fields, or None when the list doesn't name it. An
-    /// unreadable list names nothing, so every compile passes through and the CLI, finding no catalog, says so.
-    member this.ForCompile(outputFileName: string) : InstrumentationRequest option =
-        if this.TargetsPath = "" then
-            Some this
-        else
-            let entries =
-                try
-                    use doc = JsonDocument.Parse(File.ReadAllText this.TargetsPath)
-
-                    [
-                        for t in doc.RootElement.GetProperty("targets").EnumerateArray() do
-                            let str (name: string) =
-                                match t.GetProperty(name).GetString() with
-                                | null -> ""
-                                | v -> v
-
-                            str "assembly", str "framework", str "catalog"
-                    ]
-                with _ ->
-                    []
-
-            entries
-            |> List.tryFind (fun (assembly, _, _) ->
-                String.Equals(assembly, outputFileName, StringComparison.OrdinalIgnoreCase))
-            |> Option.map (fun (assembly, framework, catalog) ->
-                { this with
-                    TargetsPath = ""
-                    OnlyAssembly = assembly
-                    OnlyTargetFramework = framework
-                    CatalogPath = catalog
-                })
-
-    static member FromEnvironment() =
-        InstrumentationRequest.FromLookup(Func<string, string> Environment.GetEnvironmentVariable)
+open Mutato
 
 let private realHost () =
-    Environment.GetEnvironmentVariable "MUTATO_DOTNET_HOST"
+    EnvKnobs.DotnetHost.Value
     |> Option.ofObj
     |> Option.defaultValue "/usr/local/share/dotnet/dotnet"
 
 let private passthrough (argv: string[]) =
     let psi = ProcessStartInfo(realHost ())
-    psi.ArgumentList.Add(Environment.GetEnvironmentVariable "MUTATO_REAL_FSC")
+    psi.ArgumentList.Add(EnvKnobs.RealFsc.Value)
 
     for a in argv do
         psi.ArgumentList.Add a
@@ -148,7 +59,7 @@ let private runCapturing (argv: string[]) =
             RedirectStandardError = true
         )
 
-    psi.ArgumentList.Add(Environment.GetEnvironmentVariable "MUTATO_REAL_FSC")
+    psi.ArgumentList.Add(EnvKnobs.RealFsc.Value)
 
     for a in argv do
         psi.ArgumentList.Add a
@@ -185,7 +96,7 @@ let main argv =
 
     try
         try
-            let realDll = Environment.GetEnvironmentVariable "MUTATO_REAL_FSC"
+            let realDll = EnvKnobs.RealFsc.Value
 
             if isNull realDll || not (File.Exists realDll) then
                 eprintfn $"fsc-mutato: MUTATO_REAL_FSC not set or missing ({realDll})"
@@ -224,13 +135,16 @@ let main argv =
                             None)
                     |> Option.defaultValue ""
 
-                let scoped = InstrumentationRequest.FromEnvironment().ForCompile outFileName
+                let req =
+                    InstrumentationRequest
+                        .FromEnvironment(Func<string, string> Environment.GetEnvironmentVariable)
+                        .ForCompile
+                        outFileName
 
-                if scoped.IsNone then
+                if isNull req then
                     passthrough argv
                 else
 
-                    let req = scoped.Value
                     let phase = Stopwatch.StartNew()
 
                     let rewritten =
@@ -241,11 +155,11 @@ let main argv =
                             realHost (),
                             realDll,
                             req.OnlyAssembly,
-                            req.TypeFilter,
-                            req.FileGlobs,
-                            req.GatedOps,
-                            (Environment.GetEnvironmentVariable "MUTATO_NO_BACKSTOP" = "1"),
-                            (Environment.GetEnvironmentVariable "MUTATO_FSHARP_TYPES" = "1"),
+                            string req.TypeFilter,
+                            string req.FileGlobs,
+                            GatedOperators.Csv req.Gated,
+                            (EnvKnobs.NoBackstop.Value = "1"),
+                            (EnvKnobs.FSharpTypes.Value = "1"),
                             Action<string>(fun s -> log.AppendLine s |> ignore)
                         )
                     // Same derivation Run used (emptyFirst=false: Run already emptied it and the
@@ -303,7 +217,7 @@ let main argv =
             log.AppendLine $"[fsc-mutato] ERROR {ex}" |> ignore
             passthrough argv
     finally
-        match Environment.GetEnvironmentVariable "MUTATO_LOG" with
+        match EnvKnobs.Log.Value with
         | null -> ()
         | file ->
             try
@@ -311,7 +225,7 @@ let main argv =
             with _ ->
                 ()
 
-        match Environment.GetEnvironmentVariable "MUTATO_TRACE_BUILD_DIR" with
+        match EnvKnobs.TraceBuildDir.Value with
         | null
         | "" -> ()
         | dir ->

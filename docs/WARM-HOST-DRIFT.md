@@ -430,7 +430,7 @@ counts the ordinary misses discovery fires before the host ALC has the closure).
 this fires on unknown projects with their own resolvers, where crying wolf retires the signal before
 the run that needed it. The evidence base is two points, 0 and 10,000, which is not enough to
 calibrate anything finer — the same reason #302 rejected a ratio. The constant is
-`WorkerEntry.RecurringMissThreshold`.
+`LastChanceResolver.RecurringMissThreshold`.
 
 **The worker pushes; the orchestrator never asks.** A worker leaves three ways and only `ByeAsync`
 can answer a request — recycle and crash both `Kill()` — so ask-at-teardown would lose the number for

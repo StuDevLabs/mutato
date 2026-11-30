@@ -7,7 +7,7 @@ namespace Mutato.Cli;
 /// protocol, coverage/sidecar writes, budget arming, the overstay watchdog, heartbeats,
 /// first-failure bail and the RES verdict — lives once in <see cref="WarmHostLoop"/>.
 /// Implementations: <see cref="XunitV3Host"/>, <see cref="MtpHost"/>,
-/// <see cref="TUnitDirectHost"/>, <see cref="VsTestHost"/>.
+/// <see cref="TUnitRunnerHost"/>, <see cref="VsTestHost"/>.
 /// </summary>
 internal interface ITestHost
 {
@@ -47,7 +47,10 @@ internal interface ITestHost
     /// loop's cooperative kill switch — total budget, first-failure bail, overstay watchdog —
     /// and each host wires it to whatever cancel mechanism its framework has. Exceptions other
     /// than <see cref="OperationCanceledException"/> should propagate if the host wants a crash
-    /// to kill the worker (the orchestrator respawns and scores the mutant Killed).</summary>
+    /// to kill the worker (the orchestrator respawns and scores the mutant Killed).
+    /// <paramref name="timeoutMs"/> is the same total budget the token already carries. Only
+    /// <see cref="MtpHost"/> reads it: MTP's run takes no token, so the budget has to reach it as the
+    /// platform's own --timeout option on the fresh application each run builds.</summary>
     Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
         RunSink sink, CancellationToken ct);
 }
@@ -94,7 +97,7 @@ internal static class WarmHostLoop
         // The resolver installed in WorkerEntry pushes a BIND notice when one assembly name keeps
         // coming back unresolved (#334). It is installed before this point — it has to be, the
         // worker's own types need it — so this is where it gets somewhere to write.
-        WorkerEntry.AttachIpc(ipc);
+        LastChanceResolver.AttachIpc(ipc);
         System.Diagnostics.Trace.Listeners.Clear();
         System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
         return ipc;
@@ -175,13 +178,13 @@ internal static class WarmHostLoop
               // The #298 leak reads here directly rather than through its symptoms: a recurring
               // failed bind is what pinned an exception per attempt, so this column grows per
               // rerun exactly when the pathology is live, and is pinned when it is not.
-              + $" binds={WorkerEntry.UnresolvedBinds}"
+              + $" binds={LastChanceResolver.UnresolvedBinds}"
               // ... and beside the total, the number that actually discriminates: the worst
               // RECURRENCE on a single name. The total's healthy floor is a property of the
               // target (discovery misses before the host ALC has the closure); a name that keeps
               // missing is the pathology, and it is what both the CI guard and the field signal
               // read (#323/#334).
-              + $" missrepeat={WorkerEntry.WorstRepeatedMiss}";
+              + $" missrepeat={LastChanceResolver.WorstRepeatedMiss}";
         try
         {
             using var p = System.Diagnostics.Process.GetCurrentProcess();
@@ -330,10 +333,10 @@ internal static class WarmHostLoop
     // 449 mutants, spread over 11 lanes, never came close to three in a row) and what separates
     // this from the burst rule's territory.
     private static readonly int InjectDriftMs =
-        int.TryParse(Environment.GetEnvironmentVariable("MUTATO_INJECT_DRIFT_MS"), out var ms) ? ms : 0;
-    private static readonly bool InjectHang = Environment.GetEnvironmentVariable("MUTATO_INJECT_HANG") == "1";
+        int.TryParse(EnvKnobs.InjectDriftMs.Value, out var ms) ? ms : 0;
+    private static readonly bool InjectHang = EnvKnobs.InjectHang.Value == "1";
     private static readonly int InjectSqueezeEvery =
-        int.TryParse(Environment.GetEnvironmentVariable("MUTATO_INJECT_SQUEEZE"), out var n) && n > 0 ? n : 0;
+        int.TryParse(EnvKnobs.InjectSqueeze.Value, out var n) && n > 0 ? n : 0;
     private static int injectRunOrdinal, injectSqueezeOrdinal;
     private static readonly HashSet<int> injectSqueezed = new();
 
@@ -550,6 +553,25 @@ internal static class WarmHostLoop
         MutantContext.ActiveReached,
         MutantContext.ReachedTests() is { } reached ? sink.PassedReach(reached) : null,
         MutantContext.ReachCapped);
+
+    /// <summary>What the worker's last words say when discovery came back empty: the parent reads it
+    /// (<see cref="WorkerPool.StartFailure"/>) to say so plainly instead of "worker failed to start".</summary>
+    internal const string DiscoveredNoTests = "discovered 0 tests in ";
+
+    /// <summary>For a host that counts its cases at discovery: a 0-case baseline would score everything Survived, so
+    /// with none the worker dies before READY, naming <paramref name="host"/> on the line
+    /// <see cref="WorkerPool.StartFailure"/> reads.</summary>
+    public static void ExitIfNoCases(int count, string host, string testDll, TestSelection? selection)
+    {
+        if (count > 0)
+        {
+            return;
+        }
+
+        Console.Error.WriteLine($"{host} {DiscoveredNoTests}{Path.GetFileName(testDll)}"
+            + (selection is null ? "" : $" for {selection.Describe()}"));
+        Environment.Exit(1);
+    }
 }
 
 internal sealed class ThrowingTraceListener : System.Diagnostics.TraceListener

@@ -21,7 +21,17 @@
          internal and ships as an exe, so source-linking (not IVT / a reference) is what
          guarantees the tests drive byte-identical rewrite code. Program.cs (the rsp/env
          adapter) and Generators.cs (analyzer loading) stay out — the harness replaces them. -->
-    <Compile Include="..\..\src\Mutato.CscWrapper\Support.cs" Link="Rewrite\Support.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Catalog.cs" Link="Rewrite\Catalog.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\SchemataRewriter.cs" Link="Rewrite\SchemataRewriter.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Binary.cs" Link="Rewrite\Binary.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Literals.cs" Link="Rewrite\Literals.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\DataTables.cs" Link="Rewrite\DataTables.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Unary.cs" Link="Rewrite\Unary.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Calls.cs" Link="Rewrite\Calls.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\StatementRemoval.cs" Link="Rewrite\StatementRemoval.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Conditionals.cs" Link="Rewrite\Conditionals.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\ReturnValues.cs" Link="Rewrite\ReturnValues.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Guards.cs" Link="Rewrite\Guards.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\SiblingSwap.cs" Link="Rewrite\SiblingSwap.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Patterns.cs" Link="Rewrite\Patterns.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\InitializerValue.cs" Link="Rewrite\InitializerValue.cs" />
@@ -39,6 +49,8 @@
          hand-kept list going stale when a row is added. -->
     <Compile Include="..\..\src\Shared\GatedOperators.cs" Link="Shared\GatedOperators.cs" />
     <Compile Include="..\..\src\Shared\InstrumentationRequest.cs" Link="Shared\InstrumentationRequest.cs" />
+    <Compile Include="..\..\src\Shared\EnvKnobs.cs" Link="Shared\EnvKnobs.cs" />
+    <Compile Include="..\..\src\Shared\TypeFilter.cs" Link="Shared\TypeFilter.cs" />
     <!-- Same trick as csc-mutato's own csproj: Injected.Load reads this resource, so the
          harness injects the real, single-source-of-truth runtime into mutated snippets. -->
     <EmbeddedResource Include="..\..\src\Mutato.Runtime\MutantContext.cs" LogicalName="MutantContext.cs" />

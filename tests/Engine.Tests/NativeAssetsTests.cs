@@ -7,15 +7,14 @@ namespace Engine.Tests;
 /// search path was mutato's, and the suite's DllImport failed on every in-process host
 /// (thomhurst/Kevlar's EF Core tests: baseline NOT green, "The type initializer for
 /// 'Microsoft.Data.Sqlite.SqliteConnection' threw"). Each host loads the suite in a different
-/// load context, so each one is run: tunit-runner and mtp the test-rooted context, tunit-direct and
-/// xunit the Default context, vstest its adapter context.
+/// load context, so each one is run: tunit-runner and mtp the test-rooted context, xunit the Default
+/// context, vstest its adapter context.
 /// </summary>
 [NotInParallel("fixture:NativeAssets")]
 public class NativeAssetsTests
 {
     [Test]
     [Arguments("tunit-runner", "NativeAssets.Tests")]
-    [Arguments("tunit-direct", "NativeAssets.Tests")]
     [Arguments("mtp", "NativeAssets.Tests")]
     [Arguments("xunit", "NativeAssets.XunitTests")]
     [Arguments("vstest", "NativeAssets.VsTests")]

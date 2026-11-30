@@ -385,14 +385,7 @@ internal sealed class RunHistory
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        // Written aside and moved over, so a run killed mid-write never leaves half a file for the next to read. The
-        // name is this process's own, so a writer that doesn't hold the store's lock still can't tear another's.
-        var tmp = $"{path}.{Environment.ProcessId}.tmp";
-        using (var s = File.Create(tmp))
-        {
-            file.WriteTo(s);
-        }
-        File.Move(tmp, path, overwrite: true);
+        AtomicFile.Write(path, file.WriteTo);
     }
 
     /// <summary>The next history: <paramref name="observed"/> folded into this one (see <see cref="Observe"/>), each
@@ -753,35 +746,10 @@ internal sealed class RunHistory
 
     /// <summary>The framework an assembly was built for, from its <c>[TargetFramework]</c>
     /// (<c>.NETCoreApp,Version=v10.0</c>), or empty when it can't be read: the target the tests load can be another
-    /// TFM than --tf names (#522).</summary>
-    public static string TargetFrameworkOf(string dll)
-    {
-        try
-        {
-            using var pe = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(dll));
-            var md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
-            foreach (var h in md.GetAssemblyDefinition().GetCustomAttributes())
-            {
-                var ca = md.GetCustomAttribute(h);
-                if (ca.Constructor.Kind == System.Reflection.Metadata.HandleKind.MemberReference
-                    && md.GetMemberReference((System.Reflection.Metadata.MemberReferenceHandle)ca.Constructor).Parent is
-                    { Kind: System.Reflection.Metadata.HandleKind.TypeReference } p
-                    && md.GetString(md.GetTypeReference((System.Reflection.Metadata.TypeReferenceHandle)p).Name)
-                        == "TargetFrameworkAttribute")
-                {
-                    var blob = md.GetBlobReader(ca.Value);
-                    blob.ReadUInt16(); // prolog
-                    return blob.ReadSerializedString() ?? "";
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or BadImageFormatException or InvalidOperationException
-            or UnauthorizedAccessException)
-        {
-            // Unreadable: an empty framework still keys verdicts apart from one read as something.
-        }
-        return "";
-    }
+    /// TFM than --tf names (#522). An unreadable one gives empty, which still keys verdicts apart from one read as
+    /// something.</summary>
+    public static string TargetFrameworkOf(string dll) =>
+        AssemblyAttributes.ReadStrings(dll, "TargetFrameworkAttribute").FirstOrDefault() ?? "";
 
     /// <summary>Whether <paramref name="e"/> last ran more than <see cref="RefreshDays"/> days before
     /// <paramref name="today"/>. A reused verdict isn't observed, so its <see cref="HistoryEntry.SeenDay"/> is the last day
@@ -885,8 +853,7 @@ internal static class MutantKeys
         return keys;
     }
 
-    private static string Hash(string s) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s)), 0, 6);
+    private static string Hash(string s) => ShortHash.Of(s, 12);
 }
 
 /// <summary>

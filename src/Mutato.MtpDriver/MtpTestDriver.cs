@@ -19,26 +19,19 @@ namespace Mutato.MtpDriver;
 public sealed class MtpTestDriver : IMutatoDriver
 {
     private readonly FrameworkShim _shim;
-
-    /// <summary>The loaded test assembly — exposed for the host's tunit-direct
-    /// eligibility probe (default-context runs only; Assembly is corlib, so the
-    /// property itself is boundary-safe).</summary>
-    public Assembly TestAssembly
-    {
-        get;
-    }
+    private readonly Assembly _testAssembly;
 
     public MtpTestDriver(string testDll)
     {
         var path = Path.GetFullPath(testDll);
-        TestAssembly = LoadInOwnContext(path);
+        _testAssembly = LoadInOwnContext(path);
         // The MTP adapters locate the test assembly via Assembly.GetEntryAssembly()
         // (E28: proven by IL for xunit.v3.mtp-v2). Repoint it at the target (.NET 10 API).
-        Assembly.SetEntryAssembly(TestAssembly);
-        _shim = FrameworkShim.Detect(Path.GetDirectoryName(path)!, TestAssembly);
+        Assembly.SetEntryAssembly(_testAssembly);
+        _shim = FrameworkShim.Detect(Path.GetDirectoryName(path)!, _testAssembly);
     }
 
-    public void Prime() => _shim.Prime(TestAssembly);
+    public void Prime() => _shim.Prime(_testAssembly);
 
     public Func<string?>? BuildCurrentTestResolver() => _shim.BuildCurrentTestResolver();
 
@@ -269,7 +262,7 @@ internal sealed class TUnitShim : FrameworkShim
     /// entry point, registration completes too late and lazily: the engine runs a
     /// discovery-that-executes PLUS an execution pass, so every test's [Before(Test)] setup runs
     /// TWICE (a mock's call count silently doubles). Module initializers are idempotent, so this
-    /// is safe if the assembly was already touched. (TUnitDirectHost relies on the same call.)</summary>
+    /// is safe if the assembly was already touched.</summary>
     public override void Prime(Assembly testAsm) =>
         System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(testAsm.ManifestModule.ModuleHandle);
 }
@@ -302,21 +295,9 @@ internal sealed class MtpCollector : IDataConsumer
             _sink.CaseStarting(node.Uid.Value, node.DisplayName, TestNodeClass.Of(node));
             return Task.CompletedTask;
         }
-        if (state is PassedTestNodeStateProperty)
+        if (TestNodeVerdict.Of(state) is { } verdict)
         {
-            Report(node, passed: true, detail: null);
-        }
-        else if (state is FailedTestNodeStateProperty f)
-        {
-            Report(node, passed: false, (f.Explanation ?? f.Exception?.Message) ?? "(failure, details unavailable)");
-        }
-        else if (state is ErrorTestNodeStateProperty e)
-        {
-            Report(node, passed: false, (e.Explanation ?? e.Exception?.Message) ?? "(failure, details unavailable)");
-        }
-        else if (state is TimeoutTestNodeStateProperty)
-        {
-            Report(node, passed: false, detail: null); // a timeout carries no diagnostic text
+            _sink.Result(node.Uid.Value, verdict.Passed, Millis(node), verdict.Detail);
         }
         else if (state is SkippedTestNodeStateProperty)
         {
@@ -332,9 +313,6 @@ internal sealed class MtpCollector : IDataConsumer
         _sink.CaseFinished(node.Uid.Value);
         return Task.CompletedTask;
     }
-
-    private void Report(Microsoft.Testing.Platform.Extensions.Messages.TestNode node, bool passed, string? detail)
-        => _sink.Result(node.Uid.Value, passed, Millis(node), detail);
 
     private static double Millis(Microsoft.Testing.Platform.Extensions.Messages.TestNode node)
     {

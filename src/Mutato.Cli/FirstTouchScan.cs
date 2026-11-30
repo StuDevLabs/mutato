@@ -48,7 +48,7 @@ internal sealed class FirstTouchScan
     /// <c>MUTATO_FIRST_TOUCH_BUDGET_MS</c> sets it, for fixtures and measurement: 0 leaves every first-touch mutant warm.
     /// </summary>
     private static readonly int RerouteBudgetMs =
-        int.TryParse(Environment.GetEnvironmentVariable("MUTATO_FIRST_TOUCH_BUDGET_MS"), out var ms) && ms >= 0
+        int.TryParse(EnvKnobs.FirstTouchBudgetMs.Value, out var ms) && ms >= 0
             ? ms
             : 60_000;
 
