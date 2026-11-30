@@ -17,17 +17,22 @@ namespace FscRewriter.Tests;
 public class ParityTests
 {
     /// <summary>Every row only one front-end has, prefixed with that side. A row ending in <c>*</c> covers every row it
-    /// starts. A <c>behaviour</c> row is a difference in what an operator emits, which no table shows: listed here so
+    /// starts; only the <c>Debug</c> and <c>Trace</c> carve rows use one, since their members come from the BCL, not a
+    /// table here. A <c>behaviour</c> row is a difference in what an operator emits, which no table shows: listed here so
     /// every difference is in one place, but not checked.</summary>
     internal static readonly (string Row, string Reason)[] KnownDifferences =
     [
         ("C# sibling Linq: Sum -> Max", "not ported to F#"),
         ("C# sibling Linq: Average -> Sum",
             "changes the result type over ints (double to int), so it is not closed under overload, F#'s only proof"),
-        ("C# sibling LinqExtended: *",
+        .. Each("C# sibling LinqExtended: ",
             "#414: C# binds each swap before offering it; `Except` with a comparer has no `Concat` twin and "
-            + "`Count -> Sum` holds only over ints, so neither is closed under overload"),
-        ("C# sibling Math: MathF.*", "F# keys a static call on its qualifier and has no `MathF` row"),
+            + "`Count -> Sum` holds only over ints, so neither is closed under overload",
+            "MaxBy -> MinBy", "MinBy -> MaxBy", "Order -> OrderDescending", "OrderDescending -> Order",
+            "SkipLast -> TakeLast", "TakeLast -> SkipLast", "Append -> Prepend", "Prepend -> Append",
+            "Union -> Intersect", "Intersect -> Union", "Concat -> Except", "Except -> Concat", "Count -> Sum"),
+        .. Each("C# sibling Math: MathF.", "F# keys a static call on its qualifier and has no `MathF` row",
+            "Min -> Max", "Max -> Min", "Floor -> Ceiling", "Ceiling -> Floor", "Round -> Truncate", "Truncate -> Round"),
         ("C# carve Call: System.Diagnostics.Debug.*", "not ported: F# carves `Debug.Assert`/`Fail` only"),
         ("C# carve Call: System.Diagnostics.Trace.*", "not ported: F# carves `Trace.Assert`/`Fail` only"),
         ("C# carve Call: System.GC.SuppressFinalize", "not ported to F#"),
@@ -77,6 +82,9 @@ public class ParityTests
         await Assert.That(stale).IsEmpty()
             .Because("the front-ends agree on these now: delete them from ParityTests.KnownDifferences");
     }
+
+    static IEnumerable<(string Row, string Reason)> Each(string prefix, string reason, params string[] rows) =>
+        rows.Select(r => (prefix + r, reason));
 
     static bool Covers(string known, string row) =>
         known.EndsWith('*') ? row.StartsWith(known[..^1], StringComparison.Ordinal) : row == known;
