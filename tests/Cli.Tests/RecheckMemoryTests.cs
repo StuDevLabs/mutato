@@ -25,7 +25,7 @@ public class RecheckMemoryTests
         foreach (var a in answers)
         {
             h = h.Next(new Dictionary<ulong, HistoryEntry>(), new HistorySource("", Engine, Host, 0), today,
-                a is { } answer ? Saw(answer, 7, 9) : null);
+                [new SuiteObservation(a is { } answer ? Saw(answer, 7, 9) : null, null)]);
         }
         return h;
     }

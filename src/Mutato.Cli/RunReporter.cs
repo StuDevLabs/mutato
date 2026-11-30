@@ -100,15 +100,16 @@ internal sealed class RunReporter : IDisposable
         }
         Update(st => st with
         {
-            Counts = new RunCounts
+            Totals = new ResultTotals
             {
-                Scored = s.Scored,
                 Killed = s.Killed,
                 Survived = s.Survived,
                 NoCoverage = s.NoCoverage,
                 Unverified = s.Unverified,
                 Timeouts = s.TimeoutCoop + s.TimeoutHard,
-                Score = Math.Round(s.Score, 1),
+                Pending = s.Scored - s.Killed - s.Survived - s.NoCoverage - s.Unverified,
+                Score = Math.Round(ScoreBases.Of(s.Basis, s.Killed, s.Survived, s.NoCoverage).Score, 1),
+                Basis = s.Basis == ScoreBasis.All ? "all" : "covered",
             },
             Eta = null,
         }, force: true);

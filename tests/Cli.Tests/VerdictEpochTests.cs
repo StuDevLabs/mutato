@@ -78,7 +78,11 @@ public class VerdictEpochTests
         for (var i = 0; i < 2; i++)
         {
             h = h.Next(new Dictionary<ulong, HistoryEntry>(), WrittenUnder(engine), RunHistory.Today,
-                new RecheckObservation(0xB01D, engine, Host, Setup, RecheckAnswer.Clean, []));
+                [
+                    new SuiteObservation(
+                        new RecheckObservation(0xB01D, engine, Host, Setup, RecheckAnswer.Clean, []),
+                        null)
+                ]);
         }
         return h;
     }
