@@ -2913,9 +2913,9 @@ public static partial class Orchestrator
         private readonly IReadOnlySet<int> replayTrusted;
         /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying (#501).</summary>
         public readonly ConcurrentDictionary<int, byte> KnownKillerMissed = new();
-        /// <summary>Survivors the unreached recheck (#569) or the first-touch read (#701) would have read again, in a run
-        /// with it off: the history leaves them unrecorded, so a later run with it on doesn't reuse a verdict that tested
-        /// nothing.</summary>
+        /// <summary>Survivors the unreached recheck (#569) or the first-touch read (#701) would have read again but didn't
+        /// settle: it was off, the run aborted first, or the read was voided. The history leaves them unrecorded, so a
+        /// later run reads them rather than reusing a verdict that tested nothing.</summary>
         public readonly ConcurrentDictionary<int, byte> Unread = new();
 
         // Sweep-mechanics counters, frozen into a SweepStats by Stats() once RunAsync completes.
@@ -4138,9 +4138,10 @@ public static partial class Orchestrator
                     && !abort.IsCancellationRequested && res is { Failed: 0, Cancelled: false } leftWarm
                     && !leftWarm.UnderRan(tests.Length);
                 var fileSet = firstTouchSurvivor ? FileTests(m) : [];
-                // A mutant already decided in a fresh worker gains nothing from the same tests there again.
+                // A mutant already decided in a fresh worker gains nothing from the same tests there again, in the same
+                // order (an order-dependent suite can tell two orders apart).
                 bool firstTouchRead = firstTouchSurvivor && !killRecheck
-                    && (!ranFresh || fileSet.Length > tests.Length);
+                    && (!ranFresh || !fileSet.SequenceEqual(covTests[m.Id], StringComparer.Ordinal));
                 bool fileRead = firstTouchRead || (firstTouchSurvivor && killRecheck);
                 // Off, or the run aborting before the read: the survivor is kept out of the history, so a later run reads
                 // it rather than reusing a pass that tested nothing.
@@ -4449,6 +4450,8 @@ public static partial class Orchestrator
                         Interlocked.Increment(ref FirstTouchReadsVoided);
                         (res, tests, tmo) = (warmPass, warmTests, warmTmo);
                         fileReadVoided = true;
+                        // The warm pass tested nothing, and a survivor is reused on sight: the next run reads it again.
+                        Unread.TryAdd(m.Id, 0);
                     }
                 }
                 // The run is aborting before a fresh read's failure was vetted: nothing vouches for the kill and no cold
