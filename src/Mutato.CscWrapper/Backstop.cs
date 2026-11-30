@@ -173,121 +173,16 @@ static class Backstop
                 break;
             }
 
-            // Each dropped id remembers the first error that named it, and each reverted file
-            // the first error nothing could be pinned on: those are the diagnostics the log
-            // and the recovery record carry. NOT the file's first error — that is often an
-            // attributable one beside the real culprit (on Dekaf a CS0220 inside a Sel arm
-            // stood in for the CS0165 that actually reverted the file, and sent the
-            // diagnosis the wrong way twice).
-            var badIds = new Dictionary<int, Diagnostic>();
-            var revertFiles = new Dictionary<string, Diagnostic>(StringComparer.OrdinalIgnoreCase);
-            var unguardFiles = new Dictionary<string, Diagnostic>(StringComparer.OrdinalIgnoreCase);
-            // An error in generator output: the culprit is a source file the generator read. Take
-            // the await guard out of it first, since that keeps its mutants; revert it only once
-            // it has none left. A type the generator emits on its own maps to no file, and then
-            // every guarded file goes unguarded: --no-await-guard for this project, which is what
-            // the user would otherwise have had to pass.
-            void BlameGeneratorInput(Diagnostic e)
-            {
-                var culprits = DeclaringFiles(comp, e.Location, mutated);
-                if (culprits.Count == 0)
-                {
-                    culprits = mutated.Keys.Where(f => HasAwaitGuard(mutated[f])).ToList();
-                    if (culprits.Count == 0)
-                    {
-                        log(
-                            $"[csc-mutato] backstop: unattributable error in generator output {Path.GetFileName(e.Location.SourceTree!.FilePath)}: {e.Id} {e.GetMessage()}");
-                    }
-                }
-
-                foreach (var f in culprits)
-                {
-                    if (HasAwaitGuard(mutated[f]))
-                    {
-                        unguardFiles.TryAdd(f, e);
-                    }
-                    else
-                    {
-                        revertFiles.TryAdd(f, e);
-                    }
-                }
-            }
-
-            foreach (var e in errors)
-            {
-                var inGenerated = generated.Contains(e.Location.SourceTree!);
-                if (inGenerated && InGuardCall(e.Location))
-                {
-                    // Checked before the Sel ids: the copied guard sits inside whatever mutant
-                    // arms enclose the await, and it is not their fault.
-                    BlameGeneratorInput(e);
-                }
-                else if (TryAttribute(e.Location, out var ids))
-                {
-                    foreach (var id in ids)
-                    {
-                        badIds.TryAdd(id, e);
-                    }
-                }
-                else if (inGenerated)
-                {
-                    BlameGeneratorInput(e);
-                }
-                else
-                {
-                    revertFiles.TryAdd(e.Location.SourceTree!.FilePath, e); // unattributable -> revert file
-                }
-            }
-
-            foreach (var (f, why) in unguardFiles)
-            {
-                if (revertFiles.ContainsKey(f))
-                {
-                    continue;
-                }
-
-                mutated[f] = mutated[f].WithRootAndOptions(
-                    new GuardStripper().Visit(mutated[f].GetRoot()),
-                    mutated[f].Options);
-                log(
-                    $"[csc-mutato] backstop: await guard off in {Path.GetFileName(f)} (generator output {Path.GetFileName(why.Location.SourceTree!.FilePath)}: {why.Id} {why.GetMessage()})");
-            }
-
-            // Revert whole files whose errors we couldn't pin on a specific mutant.
-            foreach (var (f, first) in revertFiles)
-            {
-                mutated.Remove(f);
-                var lost = catalog.RemoveAll(m => string.Equals(m.File, f, StringComparison.OrdinalIgnoreCase));
-                ledger?.AddLoss(f, "backstop", lost, reverted: true, first.ToString());
-                log(
-                    $"[csc-mutato] backstop: reverted {Path.GetFileName(f)} (unattributable: {first.Id} {first.GetMessage()} @ {first.Location.GetLineSpan().StartLinePosition})");
-            }
-
-            if (badIds.Count > 0)
-            {
-                foreach (var m in catalog)
-                {
-                    if (badIds.TryGetValue(m.Id, out var why))
-                    {
-                        ledger?.AddLoss(m.File, "backstop", 1, reverted: false, why.ToString());
-                    }
-                }
-
-                catalog.RemoveAll(m => badIds.ContainsKey(m.Id));
-                var bad = badIds.Keys.ToHashSet();
-                foreach (var abs in mutated.Keys.ToList())
-                {
-                    var pruned = new Pruner(bad).Visit(mutated[abs].GetRoot());
-                    mutated[abs] = mutated[abs].WithRootAndOptions(pruned, mutated[abs].Options);
-                }
-            }
-            else if (revertFiles.Count == 0 && unguardFiles.Count == 0)
+            var (badIds, revertFiles, unguardFiles) = Classify(errors, comp, generated, mutated, log);
+            if (badIds.Count == 0 && revertFiles.Count == 0 && unguardFiles.Count == 0)
             {
                 // errors we can neither attribute nor revert — give up pruning
                 ledger?.BackstopVerdict = "backstop made no progress";
                 LogGenerators();
                 return startCount - catalog.Count;
             }
+
+            Apply(badIds, revertFiles, unguardFiles, mutated, catalog, ledger, log);
         }
 
         // Out of passes while still pruning: the last pass's drops were never re-checked.
@@ -299,6 +194,130 @@ static class Backstop
 
         LogGenerators();
         return startCount - catalog.Count;
+    }
+
+    // Sorts one pass's errors into the mutants to drop, the files to revert and the files to take the await guard
+    // out of.
+    private static (Dictionary<int, Diagnostic> BadIds, Dictionary<string, Diagnostic> RevertFiles, Dictionary<string, Diagnostic> UnguardFiles) Classify(List<Diagnostic> errors, CSharpCompilation comp,
+        HashSet<SyntaxTree> generated, Dictionary<string, SyntaxTree> mutated, Action<string> log)
+    {
+        // Each dropped id remembers the first error that named it, and each reverted file
+        // the first error nothing could be pinned on: those are the diagnostics the log
+        // and the recovery record carry. NOT the file's first error — that is often an
+        // attributable one beside the real culprit (on Dekaf a CS0220 inside a Sel arm
+        // stood in for the CS0165 that actually reverted the file, and sent the
+        // diagnosis the wrong way twice).
+        var badIds = new Dictionary<int, Diagnostic>();
+        var revertFiles = new Dictionary<string, Diagnostic>(StringComparer.OrdinalIgnoreCase);
+        var unguardFiles = new Dictionary<string, Diagnostic>(StringComparer.OrdinalIgnoreCase);
+        // An error in generator output: the culprit is a source file the generator read. Take
+        // the await guard out of it first, since that keeps its mutants; revert it only once
+        // it has none left. A type the generator emits on its own maps to no file, and then
+        // every guarded file goes unguarded: --no-await-guard for this project, which is what
+        // the user would otherwise have had to pass.
+        void BlameGeneratorInput(Diagnostic e)
+        {
+            var culprits = DeclaringFiles(comp, e.Location, mutated);
+            if (culprits.Count == 0)
+            {
+                culprits = mutated.Keys.Where(f => HasAwaitGuard(mutated[f])).ToList();
+                if (culprits.Count == 0)
+                {
+                    log(
+                        $"[csc-mutato] backstop: unattributable error in generator output {Path.GetFileName(e.Location.SourceTree!.FilePath)}: {e.Id} {e.GetMessage()}");
+                }
+            }
+
+            foreach (var f in culprits)
+            {
+                if (HasAwaitGuard(mutated[f]))
+                {
+                    unguardFiles.TryAdd(f, e);
+                }
+                else
+                {
+                    revertFiles.TryAdd(f, e);
+                }
+            }
+        }
+
+        foreach (var e in errors)
+        {
+            var inGenerated = generated.Contains(e.Location.SourceTree!);
+            if (inGenerated && InGuardCall(e.Location))
+            {
+                // Checked before the Sel ids: the copied guard sits inside whatever mutant
+                // arms enclose the await, and it is not their fault.
+                BlameGeneratorInput(e);
+            }
+            else if (TryAttribute(e.Location, out var ids))
+            {
+                foreach (var id in ids)
+                {
+                    badIds.TryAdd(id, e);
+                }
+            }
+            else if (inGenerated)
+            {
+                BlameGeneratorInput(e);
+            }
+            else
+            {
+                revertFiles.TryAdd(e.Location.SourceTree!.FilePath, e); // unattributable -> revert file
+            }
+        }
+
+        return (badIds, revertFiles, unguardFiles);
+    }
+
+    // Applies one pass's verdicts: unguards, then reverts, then prunes the dropped mutants, entering each loss in
+    // the ledger.
+    private static void Apply(Dictionary<int, Diagnostic> badIds, Dictionary<string, Diagnostic> revertFiles,
+        Dictionary<string, Diagnostic> unguardFiles, Dictionary<string, SyntaxTree> mutated, List<Mutant> catalog,
+        RecoveryLedger? ledger, Action<string> log)
+    {
+        foreach (var (f, why) in unguardFiles)
+        {
+            if (revertFiles.ContainsKey(f))
+            {
+                continue;
+            }
+
+            mutated[f] = mutated[f].WithRootAndOptions(
+                new GuardStripper().Visit(mutated[f].GetRoot()),
+                mutated[f].Options);
+            log(
+                $"[csc-mutato] backstop: await guard off in {Path.GetFileName(f)} (generator output {Path.GetFileName(why.Location.SourceTree!.FilePath)}: {why.Id} {why.GetMessage()})");
+        }
+
+        // Revert whole files whose errors we couldn't pin on a specific mutant.
+        foreach (var (f, first) in revertFiles)
+        {
+            mutated.Remove(f);
+            var lost = catalog.RemoveAll(m => string.Equals(m.File, f, StringComparison.OrdinalIgnoreCase));
+            ledger?.AddLoss(f, "backstop", lost, reverted: true, first.ToString());
+            log(
+                $"[csc-mutato] backstop: reverted {Path.GetFileName(f)} (unattributable: {first.Id} {first.GetMessage()} @ {first.Location.GetLineSpan().StartLinePosition})");
+        }
+
+        if (badIds.Count > 0)
+        {
+            foreach (var m in catalog)
+            {
+                if (badIds.TryGetValue(m.Id, out var why))
+                {
+                    ledger?.AddLoss(m.File, "backstop", 1, reverted: false, why.ToString());
+                }
+            }
+
+            catalog.RemoveAll(m => badIds.ContainsKey(m.Id));
+            var bad = badIds.Keys.ToHashSet();
+            foreach (var abs in mutated.Keys.ToList())
+            {
+                var pruned = new Pruner(bad).Visit(mutated[abs].GetRoot());
+                mutated[abs] = mutated[abs].WithRootAndOptions(pruned, mutated[abs].Options);
+            }
+        }
     }
 
     // Walk out from the error to the nearest enclosing schema (ternary / if-switch) and
