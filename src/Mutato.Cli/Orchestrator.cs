@@ -992,7 +992,7 @@ public static partial class Orchestrator
                 ui.Report($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             Console.Error.WriteLine($"  ! history not written to {history.Path}: {e.Message}");
         }

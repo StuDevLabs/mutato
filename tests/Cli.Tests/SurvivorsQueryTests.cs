@@ -84,6 +84,18 @@ public class SurvivorsQueryTests
     }
 
     [Test]
+    public async Task Handles_keys_and_line_hashes_keep_their_persisted_values()
+    {
+        // Pinned (#720): handles, history keys and line hashes are persisted, so a change to ShortHash or to what a
+        // call site hashes would orphan every saved one.
+        var file = Source(Calc);
+        await Assert.That(MutantKeys.Readable(Catalog(file), dir)[1]).IsEqualTo(
+            "src/Calc.cs|Calc.Add|Arithmetic|981a391d25e7#0");
+        await Assert.That(MutantHandles.For(Catalog(file), dir, _ => "Calc.dll")[1]).IsEqualTo("f213b9c18c7a");
+        await Assert.That(RunResults.LinesHash("a + b")).IsEqualTo("cb23f6635a581786");
+    }
+
+    [Test]
     public async Task A_linked_file_compiled_into_two_targets_gives_each_its_own_handle()
     {
         var file = Source(Calc);

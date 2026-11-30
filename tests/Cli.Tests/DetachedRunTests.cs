@@ -42,7 +42,7 @@ public class DetachedRunTests
         await Assert.That(RunStore.Find(dir, "20261102-000000-0000")?.Status.Totals?.Survived).IsEqualTo(1);
         // Nothing but a run folder's own name can be asked for.
         await Assert.That(RunStore.Find(dir, "../20261101-000000-0000")).IsNull();
-        await Assert.That(File.Exists(RunStore.StatusPath(newer) + $".{Environment.ProcessId}.tmp")).IsFalse();
+        await Assert.That(Directory.GetFiles(Path.GetDirectoryName(RunStore.StatusPath(newer))!, "*.tmp")).IsEmpty();
     }
 
     [Test]

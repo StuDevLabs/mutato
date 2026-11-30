@@ -335,9 +335,7 @@ internal sealed record RunResults
                             : null;
 
     /// <summary>A short hash of source lines, for telling later whether they are the same.</summary>
-    internal static string LinesHash(string lines) =>
-        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(lines)),
-            0, 8);
+    internal static string LinesHash(string lines) => ShortHash.Of(lines, 16);
 
     private static string Cap(string s) => s.Length <= MaxText ? s : s[..MaxText] + "…";
 
@@ -381,9 +379,7 @@ internal sealed record RunResults
     public void Write(string runDir)
     {
         var path = PathIn(runDir);
-        var tmp = $"{path}.{Environment.ProcessId}.tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, RunResultsJsonContext.Default.RunResults));
-        File.Move(tmp, path, overwrite: true);
+        AtomicFile.WriteAllText(path, JsonSerializer.Serialize(this, RunResultsJsonContext.Default.RunResults));
     }
 
     public static RunResults? Read(string runDir)
@@ -477,9 +473,7 @@ internal static class MutantHandles
     /// <summary>True for a string shaped like a handle.</summary>
     public static bool IsHandle(string s) => s.Length == Length && s.All(char.IsAsciiHexDigitLower);
 
-    private static string Hash(string key) =>
-        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)), 0,
-            Length / 2);
+    private static string Hash(string key) => ShortHash.Of(key, Length);
 }
 
 [JsonSourceGenerationOptions(
