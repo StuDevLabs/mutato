@@ -2900,7 +2900,10 @@ public static partial class Orchestrator
 
         // Sweep-mechanics counters, frozen into a SweepStats by Stats() once RunAsync completes.
         public long WarmMs;
-        public int TimeoutKilled, CrashKilled, Respawns;
+        public int TimeoutKilled, CrashKilled;
+        /// <summary>Every replacement worker a lane started (<see cref="SwapWorkerAsync"/>): after a hard kill, a
+        /// recycle, or to read a mutant again fresh. The recycle counters below say why for some of them.</summary>
+        public int Respawns;
         // #110 / G-100 passed-count gate: reruns triggered by a would-be-survivor shortfall,
         // and the mutants whose covering tests never ran even after the rerun (scored Killed,
         // never a clean survivor).
@@ -3061,7 +3064,7 @@ public static partial class Orchestrator
                             continue;
                         }
 
-                        var r = await RunOneTestAsync(worker, m, uid, lane + 1);
+                        var r = await RunOnAsync(worker, m.Id, [uid], TracePhase, lane + 1, alone: uid);
                         if (r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, GuardKill: false } failed
                             && failed.Detail?.Contains(
                                 nameof(MutationTimeoutException),
@@ -3367,31 +3370,9 @@ public static partial class Orchestrator
         /// </summary>
         private async Task<bool?> ReplaysCleanTwiceAsync(Worker worker, string uid, Activity? span)
         {
-            string[] uids = [uid];
-            var tmo = budget.AdaptiveMs(uids);
-            var inact = budget.InactivityMs(uids);
             for (var i = 0; i < 2; i++)
             {
-                var runSpan = RunTrace.WarmRun(span, 0, 0, worker);
-                runSpan?.SetTag("alone", "clean-replay-vet");
-                RunResult? result = null;
-                try
-                {
-                    await worker.SendAsync(RunCommand.Format(0, tmo, inact, budget.EnvelopeCeiling(uids),
-                        budget.PerTestBudgets(uids, tmo), baseline.Skipped));
-                    var line = worker.Prg
-                        ? await worker.ReadResRollingAsync("RES 0 ", tmo + ResGraceMs, inact + ResGraceMs)
-                        : await worker.ReadUntilAsync("RES 0 ", tmo + ResGraceMs);
-                    result = RunResult.Parse(line);
-                }
-                catch (Exception e) when (e is IOException or ObjectDisposedException)
-                {
-                    result = null;
-                }
-                finally
-                {
-                    RunTrace.EndWarmRun(runSpan, result);
-                }
+                var result = await RunOnAsync(worker, 0, [uid], span, alone: "clean-replay-vet");
 
                 // No answer, or a cooperative timeout, says nothing about the test: a busy machine can cause either,
                 // and a verdict here holds for every lane for the rest of the sweep.
@@ -3431,28 +3412,12 @@ public static partial class Orchestrator
                 return (false, null);
             }
 
-            var tmo = budget.AdaptiveMs(uids);
-            var inact = budget.InactivityMs(uids);
-            var runSpan = RunTrace.WarmRun(span, mutantId, 0, worker);
-            runSpan?.SetTag("alone", why);
-            RunResult? result = null;
             try
             {
-                await worker.SendAsync(RunCommand.Format(mutantId, tmo, inact, budget.EnvelopeCeiling(uids),
-                    budget.PerTestBudgets(uids, tmo), baseline.Skipped));
-                var line = worker.Prg
-                    ? await worker.ReadResRollingAsync($"RES {mutantId} ", tmo + ResGraceMs, inact + ResGraceMs)
-                    : await worker.ReadUntilAsync($"RES {mutantId} ", tmo + ResGraceMs);
-                result = RunResult.Parse(line);
-                return (true, result);
-            }
-            catch (Exception e) when (e is IOException or ObjectDisposedException)
-            {
-                return (true, null);
+                return (true, await RunOnAsync(worker, mutantId, uids, span, alone: why));
             }
             finally
             {
-                RunTrace.EndWarmRun(runSpan, result);
                 worker.Kill(why);
             }
         }
@@ -3543,26 +3508,37 @@ public static partial class Orchestrator
                 : null;
         }
 
-        private async Task<RunResult?> RunOneTestAsync(Worker worker, Mutant m, string uid, int lane)
+        /// <summary>One RUN of <paramref name="uids"/> on their own budgets, as the overload below.</summary>
+        private Task<RunResult?> RunOnAsync(Worker worker, int mutantId, string[] uids, Activity? parent, int lane = 0,
+            string? alone = null)
         {
-            string[] only = [uid];
-            var tmo = budget.AdaptiveMs(only);
-            var inact = budget.InactivityMs(only);
-            var span = RunTrace.WarmRun(TracePhase, m.Id, lane, worker);
-            span?.SetTag("alone", uid);
+            var tmo = budget.AdaptiveMs(uids);
+            return RunOnAsync(worker, mutantId, tmo, budget.InactivityMs(uids), budget.EnvelopeCeiling(uids),
+                budget.PerTestBudgets(uids, tmo), parent, lane, alone);
+        }
+
+        /// <summary>One RUN of <paramref name="tests"/> in <paramref name="worker"/> with <paramref name="mutantId"/>
+        /// active (0: none), traced under <paramref name="parent"/>: its RES, or null when the worker gave none.</summary>
+        private async Task<RunResult?> RunOnAsync(Worker worker, int mutantId, int tmo, int inact, int envelope,
+            (string Uid, int BudgetMs)[] tests, Activity? parent, int lane = 0, string? alone = null)
+        {
+            var span = RunTrace.WarmRun(parent, mutantId, lane, worker);
+            span?.SetTag("alone", alone);
             RunResult? result = null;
             try
             {
-                await worker.SendAsync(RunCommand.Format(m.Id, tmo, inact, budget.EnvelopeCeiling(only),
-                    budget.PerTestBudgets(only, tmo), baseline.Skipped));
+                await worker.SendAsync(RunCommand.Format(mutantId, tmo, inact, envelope, tests, baseline.Skipped));
                 var line = worker.Prg
-                    ? await worker.ReadResRollingAsync($"RES {m.Id} ", tmo + ResGraceMs, inact + ResGraceMs)
-                    : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + ResGraceMs);
+                    ? await worker.ReadResRollingAsync($"RES {mutantId} ", tmo + ResGraceMs, inact + ResGraceMs)
+                    : await worker.ReadUntilAsync($"RES {mutantId} ", tmo + ResGraceMs); // outer = budget + grace
                 result = RunResult.Parse(line);
                 return result;
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException)
             {
+                // The worker died mid-flight (broken pipe on the RUN send, or its stdout closed) — a mutant that
+                // crashed the host, or a host killed out from under us. Treated exactly like a non-response, so the
+                // caller's null path decides, instead of an unhandled broken pipe aborting the whole sweep.
                 return null;
             }
             finally
@@ -3769,24 +3745,61 @@ public static partial class Orchestrator
             }
         }
 
-        private static void Retire(Worker worker, string why, LaneGap gap)
+        /// <summary>Retires <paramref name="worker"/> and starts its replacement: null when none started, or none was
+        /// started because the run is aborting or, between mutants (not <paramref name="midMutant"/>), nothing is left
+        /// to run. The sweep waits on every lane, so a worker started after the last mutant held its end for a whole
+        /// worker start, the other lanes idle. The gap closes whether or not the replacement started, since a lane
+        /// without one ends.</summary>
+        private async Task<Worker?> SwapWorkerAsync(Worker worker, string why, LaneGap gap, int lane, bool midMutant)
         {
             gap.Open();
             worker.Kill(why);
-        }
+            if (abort.IsCancellationRequested || (!midMutant && queue.IsEmpty))
+            {
+                return null;
+            }
 
-        /// <summary>The replacement for a retired worker; the gap closes whether or not it started, since a lane
-        /// without one ends.</summary>
-        private async Task<Worker?> ReplaceAsync(string why, LaneGap gap)
-        {
+            // Mid-mutant, the lane still shows the mutant it reruns.
+            if (!midMutant && !auditPass)
+            {
+                ui.Respawn(lane);
+            }
+
             try
             {
-                return await pool.SpawnAsync(why: why);
+                var next = await pool.SpawnAsync(why: why);
+                if (next is not null)
+                {
+                    Interlocked.Increment(ref Respawns);
+                }
+
+                return next;
             }
             finally
             {
                 gap.Close();
             }
+        }
+
+        /// <summary>Leaves <paramref name="m"/> Pending for the cold phase, whose full-suite run decides it, and counts
+        /// it in <paramref name="counter"/>. Recorded before the enqueue, so the only writer that can follow is that
+        /// cold run, and a Ctrl-C leaves it unscored. A <paramref name="coldVerdict"/> is recorded in the history as
+        /// cold (<see cref="KillRecheckCold"/>).</summary>
+        private void DeferToCold(Mutant m, long elapsedMs, ref int counter, bool coldVerdict)
+        {
+            ledger.Record(m.Id, MutantStatus.Pending, elapsedMs);
+            Interlocked.Increment(ref counter);
+            if (coldVerdict)
+            {
+                KillRecheckCold.TryAdd(m.Id, 0);
+            }
+
+            if (!auditPass)
+            {
+                ui.ColdQueued(m);
+            }
+
+            coldQueue!.TryWrite(m);
         }
 
         private async Task DriveAsync(int lane)
@@ -3873,35 +3886,16 @@ public static partial class Orchestrator
                     }
                 }
 
+                // No RES (null) is hard-killed below, and the worker replaced.
                 async Task<RunResult?> RunOnce()
                 {
-                    var runSpan = RunTrace.WarmRun(mutantSpan, m.Id, lane, worker);
-                    RunResult? result = null;
-                    try
+                    var result = await RunOnAsync(worker, m.Id, tmo, inact, envelope, tests, mutantSpan, lane);
+                    if (!auditPass && result is { Failed: > 0, Cancelled: false, CarriedFrom: 0, KilledBy: { } by })
                     {
-                        await worker.SendAsync(RunCommand.Format(m.Id, tmo, inact, envelope, tests, baseline.Skipped));
-                        var line = worker.Prg
-                            ? await worker.ReadResRollingAsync($"RES {m.Id} ", tmo + ResGraceMs, inact + ResGraceMs)
-                            : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + ResGraceMs); // outer = budget + grace
-                        result = RunResult.Parse(line);
-                        return result;
+                        TallyKiller(m, by);
                     }
-                    catch (Exception e) when (e is IOException or ObjectDisposedException)
-                    {
-                        // The worker died mid-flight (broken pipe on the RUN send, or its stdout closed) —
-                        // a mutant that crashed the host, or a host killed out from under us. Treat exactly
-                        // like a non-response: the null path below hard-kills + respawns instead of letting
-                        // an unhandled broken-pipe abort the whole sweep.
-                        return null;
-                    }
-                    finally
-                    {
-                        RunTrace.EndWarmRun(runSpan, result);
-                        if (!auditPass && result is { Failed: > 0, Cancelled: false, CarriedFrom: 0, KilledBy: { } by })
-                        {
-                            TallyKiller(m, by);
-                        }
-                    }
+
+                    return result;
                 }
                 // The drift watch measures the DECIDING run, not the pair below: a re-check for
                 // the passed-count gate doubles the wall without the worker having slowed at all.
@@ -3965,8 +3959,7 @@ public static partial class Orchestrator
                     sizedWorker = null;
                     sizeBefore = sizeAfter = null;
 
-                    Retire(worker, why, gap);
-                    worker = abort.IsCancellationRequested ? null : await ReplaceAsync(why, gap);
+                    worker = await SwapWorkerAsync(worker, why, gap, lane, midMutant: true);
                     if (worker is null)
                     {
                         ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
@@ -3974,7 +3967,6 @@ public static partial class Orchestrator
                         return false;
                     }
 
-                    Interlocked.Increment(ref Respawns);
                     drift = new DriftDetector();
                     if (runsMutant)
                     {
@@ -4471,30 +4463,18 @@ public static partial class Orchestrator
                         one = [(killer, tmo)];
                     }
 
-                    RunResult? clean = null;
-                    var replaySpan = RunTrace.WarmRun(mutantSpan, 0, 0, worker);
-                    replaySpan?.SetTag("alone", "clean-replay");
-                    try
-                    {
-                        await worker.SendAsync(RunCommand.Format(0, tmo, inact, envelope, one, baseline.Skipped));
-                        var line = worker.Prg
-                            ? await worker.ReadResRollingAsync("RES 0 ", tmo + ResGraceMs, inact + ResGraceMs)
-                            : await worker.ReadUntilAsync("RES 0 ", tmo + ResGraceMs);
-                        clean = RunResult.Parse(line);
-                    }
-                    catch (Exception e) when (e is IOException or ObjectDisposedException)
-                    {
-                        clean = null;
-                    }
-                    finally
-                    {
-                        RunTrace.EndWarmRun(replaySpan, clean);
-                        Interlocked.Add(
-                            ref CleanReplayMs,
-                            (long)Stopwatch.GetElapsedTime(replayStart).TotalMilliseconds);
-                        // The drift watch times the deciding run alone: a replay after it isn't the worker slowing.
-                        lastRunAt += Stopwatch.GetTimestamp() - replayStart;
-                    }
+                    var clean = await RunOnAsync(
+                        worker,
+                        0,
+                        tmo,
+                        inact,
+                        envelope,
+                        one,
+                        mutantSpan,
+                        alone: "clean-replay");
+                    Interlocked.Add(ref CleanReplayMs, (long)Stopwatch.GetElapsedTime(replayStart).TotalMilliseconds);
+                    // The drift watch times the deciding run alone: a replay after it isn't the worker slowing.
+                    lastRunAt += Stopwatch.GetTimestamp() - replayStart;
 
                     return clean is { Failed: 0, Cancelled: false } replayed
                         && !replayed.UnderRan(1);
@@ -4572,18 +4552,15 @@ public static partial class Orchestrator
                     {
                         // The fresh read of last run's kill answered nothing: no test vouches for a kill, so the cold
                         // full-suite run decides (#611).
-                        ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
                         TraceVerdict(MutantStatus.Pending, "kill-recheck-unvouched", 0, 0);
-                        Interlocked.Increment(ref firstTouchRead ? ref FirstTouchReadToCold
-                        : ref unreachedRecheck ? ref UnreachedToCold : ref KillRechecksToCold);
-                        KillRecheckCold.TryAdd(m.Id, 0);
+                        DeferToCold(m, t.ElapsedMilliseconds,
+                            ref firstTouchRead ? ref FirstTouchReadToCold
+                            : ref unreachedRecheck ? ref UnreachedToCold : ref KillRechecksToCold,
+                            coldVerdict: true);
                         if (!auditPass)
                         {
-                            ui.ColdQueued(m);
                             ui.WarmFinished(lane, m, MutantStatus.Pending, coopTimeout: false, hardKill: true);
                         }
-
-                        coldQueue!.TryWrite(m);
                     }
                     else
                     {
@@ -4607,25 +4584,12 @@ public static partial class Orchestrator
                             ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
                         }
                     }
-                    Retire(worker, "hard-kill", gap);
-                    // Replaced only while there is work left for the replacement. The sweep waits on every lane, so
-                    // a worker started after the last mutant held its end for a whole worker start, the other lanes idle.
-                    if (queue.IsEmpty)
-                    {
-                        return;
-                    }
-
-                    if (!auditPass)
-                    {
-                        ui.Respawn(lane);
-                    }
-                    worker = await ReplaceAsync("hard-kill", gap);
+                    worker = await SwapWorkerAsync(worker, "hard-kill", gap, lane, midMutant: false);
                     if (worker is null)
                     {
                         return;
                     }
 
-                    Interlocked.Increment(ref Respawns);
                     drift = new DriftDetector();
                     continue;
                 }
@@ -4641,18 +4605,10 @@ public static partial class Orchestrator
                     // Not a survivor yet: the context outside any test hasn't been replayed. Nor
                     // does an under-run earn the conservative kill below, when a run that can
                     // observe the answer is on offer. Pending until the cold run decides, so a
-                    // Ctrl-C leaves it unscored. Recorded BEFORE the enqueue, so the only writer
-                    // that can follow it is that cold run.
+                    // Ctrl-C leaves it unscored.
                     status = MutantStatus.Pending;
-                    ledger.Record(m.Id, status, t.ElapsedMilliseconds);
                     TraceVerdict(status, "warm-first", r.Passed, r.Failed);
-                    Interlocked.Increment(ref ColdConfirmations);
-                    if (!auditPass)
-                    {
-                        ui.ColdQueued(m);
-                    }
-
-                    coldQueue!.TryWrite(m);
+                    DeferToCold(m, t.ElapsedMilliseconds, ref ColdConfirmations, coldVerdict: false);
                 }
                 else if (killRecheckToCold)
                 {
@@ -4660,17 +4616,11 @@ public static partial class Orchestrator
                     // active, or no test is named, or it timed out or under-ran): no evidence either way, so the cold
                     // full-suite run decides, as it does a warm-first survivor's.
                     status = MutantStatus.Pending;
-                    ledger.Record(m.Id, status, t.ElapsedMilliseconds);
                     TraceVerdict(status, "kill-recheck-control", r.Passed, r.Failed);
-                    Interlocked.Increment(ref firstTouchRead ? ref FirstTouchReadToCold
-                        : ref unreachedRecheck ? ref UnreachedToCold : ref KillRechecksToCold);
-                    KillRecheckCold.TryAdd(m.Id, 0);
-                    if (!auditPass)
-                    {
-                        ui.ColdQueued(m);
-                    }
-
-                    coldQueue!.TryWrite(m);
+                    DeferToCold(m, t.ElapsedMilliseconds,
+                        ref firstTouchRead ? ref FirstTouchReadToCold
+                            : ref unreachedRecheck ? ref UnreachedToCold : ref KillRechecksToCold,
+                            coldVerdict: true);
                 }
                 else if (cleanReplayToCold)
                 {
@@ -4678,13 +4628,9 @@ public static partial class Orchestrator
                     // fresh worker: the whole suite decides whether the mutant's own build-up or a leftover failed it
                     // (#683). Recorded as a cold verdict, as a fresh read's unvouched kill is.
                     status = MutantStatus.Pending;
-                    ledger.Record(m.Id, status, t.ElapsedMilliseconds);
                     TraceVerdict(status, "clean-replay-cold", r.Passed, r.Failed);
-                    Interlocked.Increment(ref CleanReplaysToCold);
-                    KillRecheckCold.TryAdd(m.Id, 0);
                     CleanReplayCold.TryAdd(m.Id, 0);
-                    ui.ColdQueued(m);
-                    coldQueue!.TryWrite(m);
+                    DeferToCold(m, t.ElapsedMilliseconds, ref CleanReplaysToCold, coldVerdict: true);
                 }
                 else if (r.UnderRan(tests.Length))
                 {
@@ -4846,19 +4792,7 @@ public static partial class Orchestrator
                         _ when poisonedBy is null && fileReadVoided => "first-touch-read-voided",
                         _ => "clean-replay-poisoned",
                     };
-                    Retire(worker, why, gap);
-                    // Ctrl-C: don't spend a spawn on a lane that is about to drain; nor on one with nothing left to run.
-                    if (abort.IsCancellationRequested || queue.IsEmpty)
-                    {
-                        return;
-                    }
-
-                    if (!auditPass)
-                    {
-                        ui.Respawn(lane);
-                    }
-
-                    worker = await ReplaceAsync(why, gap);
+                    worker = await SwapWorkerAsync(worker, why, gap, lane, midMutant: false);
                     if (worker is null)
                     {
                         return;
@@ -4881,10 +4815,7 @@ public static partial class Orchestrator
                             replayable.TryAdd(vet, true);
                         }
 
-                        Retire(worker, "clean-replay-vet", gap);
-                        worker = abort.IsCancellationRequested || queue.IsEmpty
-                            ? null
-                            : await ReplaceAsync("clean-replay-vet", gap);
+                        worker = await SwapWorkerAsync(worker, "clean-replay-vet", gap, lane, midMutant: false);
                         if (worker is null)
                         {
                             return;
