@@ -53,6 +53,9 @@ namespace Mutato
         private static readonly int[] _guardFired; // MutationTimeoutException throws, process-wide
         private static readonly int[] _testGen; // bumped by TestChanged; never reused, so a stale stamp never matches
         private static readonly int[][] _genMemo; // box: mutantId -> generation it was recorded in; null = off
+        private static readonly bool[] _reached; // the active mutant's own Sel ran since the host's last BeginReach
+        private static readonly HashSet<string>[] _reachTests; // box: the tests it ran in; null = not tracked
+        private static readonly int[] _reachHits; // its hits since BeginReach, counted up to ReachHitCap
 
         static MutantContext()
         {
@@ -136,6 +139,13 @@ namespace Mutato
                     cells["TestGen"] = new int[1];
                     cells["GenMemo"] = new int[1][];
                 }
+
+                if (!cells.ContainsKey("Reached"))
+                {
+                    cells["Reached"] = new bool[1];
+                    cells["ReachTests"] = new HashSet<string>[1];
+                    cells["ReachHits"] = new int[1];
+                }
             }
             _activeId = (int[])cells["ActiveId"];
             _hostActive = (bool[])cells["HostActive"];
@@ -156,6 +166,9 @@ namespace Mutato
             _guardFired = (int[])cells["GuardFired"];
             _testGen = (int[])cells["TestGen"];
             _genMemo = (int[][])cells["GenMemo"];
+            _reached = (bool[])cells["Reached"];
+            _reachTests = (HashSet<string>[])cells["ReachTests"];
+            _reachHits = (int[])cells["ReachHits"];
             _idBase = ReadIdBase();
         }
 
@@ -270,8 +283,83 @@ namespace Mutato
                 IdBaseOf(Environment.GetEnvironmentVariable(IdBasesVariable), OwnAssembly());
             }
 
-            Hit(mutantId + idBase);
-            return _activeId[0] - idBase;
+            var id = mutantId + idBase;
+            Hit(id);
+            var active = _activeId[0];
+            if (active == id)
+            {
+                Reach();
+            }
+
+            return active - idBase;
+        }
+
+        // ---- Reach of the active mutant (#569) ----------------------------------------------------
+        // A warm survivor is only a survivor if its covering tests ran its code. They reached it in the coverage pass,
+        // but a warm worker can have cached what that code builds (a pattern cache, a lazily built table, a memo filled
+        // under an earlier mutant), so this time the tests pass without running it at all. A host clears these before
+        // each mutant's run and reads them after, so it can tell an untested pass from a survivor.
+
+        /// <summary>Hits past this many in one run aren't attributed to tests: a point that hot is no cache's
+        /// construction, and resolving the test on every pass of a hot loop would slow the run it observes.</summary>
+        public const int ReachHitCap = 1 << 16;
+
+        /// <summary>Clears what <see cref="ActiveReached"/> and <see cref="ReachedTests"/> report, for the mutant about to
+        /// run. <paramref name="perTest"/> also records which tests ran its point.</summary>
+        public static void BeginReach(bool perTest)
+        {
+            lock (_gate)
+            {
+                _reachHits[0] = 0;
+                _reachTests[0] = perTest ? new HashSet<string>() : null;
+                Volatile.Write(ref _reached[0], false);
+            }
+        }
+
+        /// <summary>True once the active mutant's own mutation point has run since <see cref="BeginReach"/>.</summary>
+        public static bool ActiveReached => Volatile.Read(ref _reached[0]);
+
+        /// <summary>The tests the active mutant's point ran in since <see cref="BeginReach"/> asked for them; null when
+        /// it didn't. Once the point has run <see cref="ReachHitCap"/> times (<see cref="ReachCapped"/>), the tests it ran
+        /// in after that go unrecorded, so the set is only some of them.</summary>
+        public static HashSet<string> ReachedTests()
+        {
+            lock (_gate)
+            {
+                var tests = _reachTests[0];
+                return tests == null ? null : new HashSet<string>(tests);
+            }
+        }
+
+        /// <summary>True once the active mutant's point has run <see cref="ReachHitCap"/> times since
+        /// <see cref="BeginReach"/>: <see cref="ReachedTests"/> may miss tests it ran in after that.</summary>
+        public static bool ReachCapped => Volatile.Read(ref _reachHits[0]) >= ReachHitCap;
+
+        // Out of line, so Sel stays small at every other point. Read before the write: the point can sit in a hot
+        // loop, and a store on every pass would bounce the cache line between the threads running it.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void Reach()
+        {
+            if (!_reached[0])
+            {
+                Volatile.Write(ref _reached[0], true);
+            }
+
+            if (_reachTests[0] == null || Volatile.Read(ref _reachHits[0]) >= ReachHitCap)
+            {
+                return;
+            }
+
+            var test = ResolveTest(out _);
+            lock (_gate)
+            {
+                var tests = _reachTests[0];
+                if (tests != null && _reachHits[0] < ReachHitCap)
+                {
+                    _reachHits[0]++;
+                    tests.Add(test);
+                }
+            }
         }
 
         /// <summary>The variable that gives each instrumented assembly of a run its id base, as

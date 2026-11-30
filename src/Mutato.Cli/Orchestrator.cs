@@ -384,7 +384,7 @@ public static partial class Orchestrator
         var stats = swept.Select(s => s.Sweep.Stats()).Aggregate(SweepStats.Plus);
         var coldOutcome = ColdPhaseOutcome.Combine(swept.Select(s => s.ColdOutcome).ToList());
         var coldRuns = swept.Sum(s => s.Cold.Count + s.Sweep.ColdConfirmations + s.Sweep.KillRechecksToCold
-            + s.Sweep.CleanReplaysToCold);
+            + s.Sweep.UnreachedToCold + s.Sweep.CleanReplaysToCold);
         if (run is not null)
         {
             run.SetTag("scored", outcome.Scored);
@@ -412,6 +412,8 @@ public static partial class Orchestrator
             run.SetTag("probe_misses", swept.Sum(s => s.Sweep.ProbeMisses));
             run.SetTag("probe_shelved", swept.Sum(s => s.Sweep.ProbeShelved));
             run.SetTag("untrusted_killers", swept.Sum(s => s.Sweep.KnownKillersUntrusted));
+            run.SetTag("unreached_rechecks", swept.Sum(s => s.Sweep.UnreachedRechecks));
+            run.SetTag("unreached_killed", swept.Sum(s => s.Sweep.UnreachedOverturned));
             if (several)
             {
                 run.SetTag("suites", scored.Count);
@@ -459,7 +461,8 @@ public static partial class Orchestrator
             ? null
             : swept.Select(s => ObserveVerdicts(s.History!, catalog.Where(s.Considers).ToList(), s.Outcome(catalog),
                 s.Coverage.Names, s.RouteOf, s.CoveringOf, s.Sweep.KnownKillerMissed, s.Reuse?.Reused ?? [],
-                s.FirstTouchMarkOf, s.Sweep.KillRecheckCold.Keys.ToHashSet(), SuiteRun.ColdCoveringOf)).ToList();
+                s.FirstTouchMarkOf, s.Sweep.KillRecheckCold.Keys.ToHashSet(), SuiteRun.ColdCoveringOf,
+                s.Sweep.UnreachedUnread.Keys.ToHashSet())).ToList();
         var (observedVerdicts, decidedBy) = observedBySuite is null
             ? (null, null)
             : several
@@ -871,7 +874,8 @@ public static partial class Orchestrator
     private static Dictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> ObserveVerdicts(LoadedHistory history,
         IReadOnlyList<Mutant> catalog, RunOutcome outcome, TestNames names, IReadOnlyDictionary<int, HistoryRoute> routeOf,
         Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused,
-        Func<Mutant, uint?> firstTouchOf, IReadOnlySet<int> wentCold, Func<Mutant, uint> coldCoveringOf)
+        Func<Mutant, uint?> firstTouchOf, IReadOnlySet<int> wentCold, Func<Mutant, uint> coldCoveringOf,
+        IReadOnlySet<int> unreachedUnread)
     {
         var observed = new Dictionary<ulong, (Mutant, HistoryEntry)>();
         foreach (var m in catalog)
@@ -917,6 +921,12 @@ public static partial class Orchestrator
             }
             else if (v.Status == MutantStatus.Survived)
             {
+                // Decided with the unreached recheck off while its own code didn't run (#569): it tested nothing, and a
+                // survivor is reused on sight.
+                if (unreachedUnread.Contains(m.Id))
+                {
+                    continue;
+                }
                 now = new HistoryEntry(HistoryVerdict.Survived, Route: route, Covering: covering);
             }
             else
@@ -2812,6 +2822,16 @@ public static partial class Orchestrator
         // fresh worker, where no earlier mutant has filled a cache the mutant would build.
         private readonly IReadOnlySet<int> killedLastRun;
         public int KillRechecks, KillRechecksOverturned, KillRechecksToCold;
+
+        /// <summary>Warm survivors read again in a fresh worker because their own point didn't run in some or all of their
+        /// passing tests (#569), how many of them never ran it at all, and how many still didn't in the fresh worker; how
+        /// many were killed there, and how many of those kills nothing vouched for, so a cold run decides.</summary>
+        public int UnreachedRechecks, UnreachedNever, UnreachedFreshNever, UnreachedOverturned, UnreachedToCold;
+
+        /// <summary>The unreached recheck (#569) is on unless MUTATO_UNREACHED_RECHECK=0, which the workers read too.</summary>
+        public static readonly bool UnreachedRecheckOn = Environment.GetEnvironmentVariable(
+            "MUTATO_UNREACHED_RECHECK") != "0";
+
         /// <summary>The mutants a fresh read sent on to a cold full-suite run (#611): the history records them as cold,
         /// since the whole suite decided them.</summary>
         public readonly ConcurrentDictionary<int, byte> KillRecheckCold = new();
@@ -2845,6 +2865,9 @@ public static partial class Orchestrator
         private readonly IReadOnlySet<int> replayTrusted;
         /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying (#501).</summary>
         public readonly ConcurrentDictionary<int, byte> KnownKillerMissed = new();
+        /// <summary>Survivors the unreached recheck would have read again, in a run with it off (#569): the history
+        /// leaves them unrecorded, so a later run with it on doesn't reuse a verdict that tested nothing.</summary>
+        public readonly ConcurrentDictionary<int, byte> UnreachedUnread = new();
 
         // Sweep-mechanics counters, frozen into a SweepStats by Stats() once RunAsync completes.
         public long WarmMs;
@@ -2887,6 +2910,13 @@ public static partial class Orchestrator
         {
             get; init;
         }
+
+        /// <summary>The first-touch mutants the scan left in a warm lane over its reroute budget (#567), which the
+        /// unreached recheck leaves to #701; set for the scoring sweep.</summary>
+        public IReadOnlySet<int> FirstTouchLeftWarm
+        {
+            get; init;
+        } = new HashSet<int>();
         public readonly ConcurrentBag<Mutant> SharedSuspects = new();
         private int recycleWarned, requeueWarned, carriedWarned;
         // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that coop-times
@@ -3934,6 +3964,8 @@ public static partial class Orchestrator
                     return;
                 }
 
+                // Nothing ran in this worker before this mutant: what its tests find cached, the mutant built (#569).
+                bool ranFresh = !ReferenceEquals(worker, lastSized);
                 SizeBefore();
                 var res = await RunGated();
 
@@ -4009,15 +4041,54 @@ public static partial class Orchestrator
                 bool killRecheck = carriedFrom == 0 && !confirmCold.Contains(m.Id) && killedLastRun.Contains(m.Id)
                     && !abort.IsCancellationRequested && res is { Failed: 0, Cancelled: false } survived
                     && !survived.UnderRan(tests.Length);
+                // A survivor whose own mutation point didn't run while it was active (#569), in any of its passing tests or
+                // in some of them: its covering tests reached it in the coverage pass, but this worker holds what that code
+                // builds (a pattern cache, a table filled on first use) from an earlier mutant's run, so those passes tested
+                // nothing. It is read again in a fresh worker, where the mutant is active before anything is cached, and a
+                // kill there is vetted as a kill recheck's is. The first-touch scan finds code that runs only once per
+                // process; this finds what it can't: a cache keyed on input, which other tests keep reaching (NodaTime's
+                // pattern cache), and a suite the scan stands down on. The first-touch mutants it left warm over its budget
+                // are left out: they're already out of the score as unverified, and a fresh read decides few of them,
+                // since their covering tests are whichever filled the cache first (Scriban on a quiet box: 181 reads,
+                // 19% of lane time, 6 kills); #701 decides them.
+                bool unreachedSurvivor = !killRecheck && sweepKind == SweepKind.Scoring && !FirstTouchLeftWarm.Contains(
+                    m.Id)
+                    && carriedFrom == 0 && !confirmCold.Contains(m.Id) && !ranFresh && !abort.IsCancellationRequested
+                    && res is { Failed: 0, Cancelled: false } untested && !untested.UnderRan(tests.Length)
+                    && untested.Reach.UnreachedTests != 0;
+                bool unreachedRecheck = unreachedSurvivor && UnreachedRecheckOn;
+                if (unreachedSurvivor && !UnreachedRecheckOn)
+                {
+                    UnreachedUnread.TryAdd(m.Id, 0);
+                }
+                if (unreachedRecheck)
+                {
+                    Interlocked.Increment(ref UnreachedRechecks);
+                    if (res!.Value.Reach.NeverRan)
+                    {
+                        Interlocked.Increment(ref UnreachedNever);
+                    }
+
+                    killRecheck = true;
+                }
+
                 if (killRecheck)
                 {
-                    Interlocked.Increment(ref KillRechecks);
-                    if (!await MoveToFreshWorkerAsync("kill-recheck"))
+                    if (!unreachedRecheck)
+                    {
+                        Interlocked.Increment(ref KillRechecks);
+                    }
+
+                    if (!await MoveToFreshWorkerAsync(unreachedRecheck ? "unreached-recheck" : "kill-recheck"))
                     {
                         return;
                     }
 
                     res = await RunGated();
+                    if (unreachedRecheck && res is { Failed: 0, Cancelled: false, Reach.NeverRan: true })
+                    {
+                        Interlocked.Increment(ref UnreachedFreshNever);
+                    }
                 }
                 if (warmFirstRecheck || offFlowRecheck)
                 {
@@ -4244,7 +4315,7 @@ public static partial class Orchestrator
                 }
                 if (killRecheck && !killRecheckToCold && res is { } freshRead && (freshRead.Failed > 0 || freshRead.Cancelled))
                 {
-                    Interlocked.Increment(ref KillRechecksOverturned);
+                    Interlocked.Increment(ref unreachedRecheck ? ref UnreachedOverturned : ref KillRechecksOverturned);
                 }
 
                 // The failing test alone, with no mutant active, in this worker: true when it passed there.
@@ -4303,15 +4374,17 @@ public static partial class Orchestrator
                                     ? "fresh worker, a kill hit off its test's flow read a second time"
                                     : survivorRecheck
                                         ? "fresh worker, a kill of last run's survivor read a second time"
-                                        : killRecheck
-                                            ? "fresh worker, a survivor of last run's kill read a second time"
-                                            : seenBefore || replaySkippedTrusted
-                                                ? "warm lane, the kill the run history saw last run, by the same test"
-                                                : requeuedOnce.ContainsKey(m.Id)
-                                                    ? "warm lane, re-scored after a cooperative timeout"
-                                                    : sweepKind == SweepKind.SnapshotRecheck
-                                                        ? "warm lane, re-decided alone after failing on a snapshot file"
-                                                        : "warm lane";
+                                        : unreachedRecheck
+                                            ? "fresh worker, a survivor whose own code didn't run in its warm run read a second time"
+                                            : killRecheck
+                                                ? "fresh worker, a survivor of last run's kill read a second time"
+                                                : seenBefore || replaySkippedTrusted
+                                                    ? "warm lane, the kill the run history saw last run, by the same test"
+                                                    : requeuedOnce.ContainsKey(m.Id)
+                                                        ? "warm lane, re-scored after a cooperative timeout"
+                                                        : sweepKind == SweepKind.SnapshotRecheck
+                                                            ? "warm lane, re-decided alone after failing on a snapshot file"
+                                                            : "warm lane";
 
                 void TraceVerdict(
                     MutantStatus verdict,
@@ -4348,7 +4421,7 @@ public static partial class Orchestrator
                         // full-suite run decides (#611).
                         ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
                         TraceVerdict(MutantStatus.Pending, "kill-recheck-unvouched", 0, 0);
-                        Interlocked.Increment(ref KillRechecksToCold);
+                        Interlocked.Increment(ref unreachedRecheck ? ref UnreachedToCold : ref KillRechecksToCold);
                         KillRecheckCold.TryAdd(m.Id, 0);
                         if (!auditPass)
                         {
@@ -4435,7 +4508,7 @@ public static partial class Orchestrator
                     status = MutantStatus.Pending;
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds);
                     TraceVerdict(status, "kill-recheck-control", r.Passed, r.Failed);
-                    Interlocked.Increment(ref KillRechecksToCold);
+                    Interlocked.Increment(ref unreachedRecheck ? ref UnreachedToCold : ref KillRechecksToCold);
                     KillRecheckCold.TryAdd(m.Id, 0);
                     if (!auditPass)
                     {

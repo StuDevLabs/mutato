@@ -158,6 +158,31 @@ public class ActivationTests
     }
 
     [Test]
+    public async Task The_active_mutants_reach_is_recorded_through_the_shared_cells()
+    {
+        // The unreached recheck (#569) reads, through the host's C# copy, whether the active mutant's own Sel ran:
+        // the F# copy inside the snippet must set the same cells, or every F# survivor would read as untested.
+        var r = Snippets.Rewrite(Calc);
+        var mutated = r.LoadMutated();
+        var addMutant = r.Catalog.Single(m => m.MethodName == "add");
+        using (new Activation(addMutant.Id))
+        {
+            global::Mutato.MutantContext.BeginReach(perTest: true);
+            await Assert.That(global::Mutato.MutantContext.ActiveReached).IsFalse();
+            Snippets.Call(mutated, "Probe.Calc", "add", [1, 2]);
+            await Assert.That(global::Mutato.MutantContext.ActiveReached).IsTrue().Because(r.Dump());
+            await Assert.That(global::Mutato.MutantContext.ReachedTests()!.Count).IsEqualTo(1).Because(r.Dump());
+
+            // Another mutant's point running is not this one's reach.
+            global::Mutato.MutantContext.BeginReach(perTest: false);
+            global::Mutato.MutantContext.ActiveId = addMutant.Id + 10_000;
+            Snippets.Call(mutated, "Probe.Calc", "add", [1, 2]);
+            await Assert.That(global::Mutato.MutantContext.ActiveReached).IsFalse().Because(r.Dump());
+            await Assert.That(global::Mutato.MutantContext.ReachedTests()).IsNull();
+        }
+    }
+
+    [Test]
     public async Task Every_mutant_inside_a_lambda_is_live()
     {
         // The duplicate-candidate regression at its observable end: before the
