@@ -2914,7 +2914,7 @@ let private matchGuardRows (cx: FileScan) (e: SynExpr) =
     [
         // Row 9 — the match-guard family, keyed by SPAN rather than by shape (a guard is an
         // arbitrary expression, so this is ADDITIVE to whichever row the expression itself
-        // matches below). `g` → `true` is guard REMOVAL spelled as an expression: identical
+        // matches in `candidatesInFile`'s dispatch). `g` → `true` is guard REMOVAL spelled as an expression: identical
         // behaviour, and it keeps the guard's text in the dormant arm, so it cannot make a
         // later arm look unreachable the way deleting the `when` clause would. The negation
         // is the other half of the roadmap's row.
@@ -3767,7 +3767,7 @@ let private isGenerated (full: string) =
 // check is 2,672ms cold and 846ms warm even on a FRESH checker), so whichever of the
 // two runs first pays it and the other rides.
 //
-// The module-level `checker` above stays legacy and serves `ParseFile` only:
+// `Run`'s own `checker` stays legacy and serves `ParseFile` only:
 // `ParseAndCheckProject` on legacy `FSharpProjectOptions` THROWS under
 // `useTransparentCompiler = true`, and the two obvious ways to serve in-memory text
 // to a legacy checker are SILENT no-ops that return the PRISTINE project's
@@ -3921,7 +3921,7 @@ let private typedIndex
         try
             // The shared checker, checking the pristine snapshot — the SAME project
             // identity the blame front-run will re-check with mutated text, which is
-            // what turns the front-run's first check incremental (see above).
+            // what turns the front-run's first check incremental (see `projectSnapshots`).
             let res =
                 tcChecker.Value.ParseAndCheckProject(mkSnapshot (fun _ -> None))
                 |> Async.RunSynchronously
@@ -4454,6 +4454,134 @@ let private buildArgv (cx: Rewrite) =
     items.Add "--warnaserror-"
     items.ToArray()
 
+/// One whole-project check of the mutated sources with exactly `liveSet` spliced:
+/// the errors, plus the per-file text and spans the blame loop measures offsets
+/// against. The snapshot serves mutated text BY VERSION at the ORIGINAL paths, so
+/// signature files sit beside their implementations and the relocation that
+/// caused #210 is not in this loop at all.
+///
+/// `None` is the check refusing to answer inside its bound (#285), and the
+/// phase is over the moment it happens: the cancellation returns control to US
+/// without stopping the WORK. Measured — two minutes after the token fired, one
+/// thread was still 98.9% busy inside `ConstraintSolver.AddMemberConstraint`,
+/// and a log2-deep narrowing (which needs one timed-out check per level) left
+/// five such threads and 3.2 GB behind it, degrading the very checks the bound
+/// is judged against until nothing converged. An in-process check is bounded
+/// but NOT abandonable, so it may be bounded once and then must be left alone.
+let private checkProject
+    (cx: Rewrite)
+    (before: Cand list[])
+    (idxByPath: Dictionary<string, int>)
+    (checkBoundMs: int)
+    (liveSet: HashSet<int>)
+    =
+    let mutFiles, say, tcChecker, mkSnapshot =
+        cx.MutFiles, cx.Say, cx.TcChecker, cx.MkSnapshot
+
+    let candsFor (liveSet: HashSet<int>) (i: int) =
+        before.[i]
+        |> List.map (fun c ->
+            { c with
+                Muts = c.Muts |> List.filter (fun m -> liveSet.Contains m.Id)
+            })
+        |> List.filter (fun c -> not (List.isEmpty c.Muts))
+
+    let state = Dictionary<int, FileText * ResizeArray<Span>>()
+    let texts = Dictionary<int, string>()
+
+    for i in 0 .. mutFiles.Count - 1 do
+        let cands = candsFor liveSet i
+
+        if not (List.isEmpty cands) then
+            let text, spans = renderCands mutFiles.[i] cands
+            texts.[i] <- text
+            state.[i] <- (mkFileText text, spans)
+
+    let snap =
+        mkSnapshot (fun full ->
+            match idxByPath.TryGetValue full with
+            | true, i ->
+                (match texts.TryGetValue i with
+                 | true, t -> Some t
+                 | _ -> None)
+            | _ -> None)
+
+    let csw = Diagnostics.Stopwatch.StartNew()
+    use cts = new Threading.CancellationTokenSource()
+
+    if checkBoundMs > 0 then
+        cts.CancelAfter checkBoundMs
+
+    match
+        (try
+            Some(Async.RunSynchronously(tcChecker.Value.ParseAndCheckProject snap, cancellationToken = cts.Token))
+         with :? OperationCanceledException ->
+             None)
+    with
+    | None ->
+
+        say
+            $"[fsc-mutato] blame front-run: the whole-project check of {liveSet.Count} live arm(s) did not answer in {csw.ElapsedMilliseconds}ms (bound {checkBoundMs}ms) — standing down to the fsc probe (MUTATO_FSHARP_CHECK_BOUND_MS=0 restores the unbounded check)"
+
+        None
+    | Some res ->
+        let errors =
+            res.Diagnostics
+            |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+
+        Some(errors, state)
+
+/// One front-run diagnostic: the line the probe would print for it, the mutated file it lands in, and
+/// the recorded spans that contain it, mutated and innermost first.
+let private blameDiagnostic
+    (idxByPath: Dictionary<string, int>)
+    (state: Dictionary<int, FileText * ResizeArray<Span>>)
+    (d: FSharpDiagnostic)
+    =
+    // Rendered the way the probe's own blame line reads, so a loss
+    // recorded here and one recorded by the probe are comparable in the
+    // sidecar. The path is the ORIGINAL file rather than the relocated
+    // copy, which is what this loop actually checked.
+    let raw =
+        $"{d.FileName}({d.StartLine},{d.StartColumn + 1}): error FS{d.ErrorNumber:D4}: {d.Message}"
+
+    let full =
+        try
+            Path.GetFullPath d.FileName
+        with _ ->
+            d.FileName
+
+    let fi =
+        match idxByPath.TryGetValue full with
+        | true, i -> Some i
+        | _ -> None
+    // No "already reverted" skip for a file whose arms have all gone. A
+    // file emptied by an earlier diagnostic simply has no spans in
+    // `state`, so a later diagnostic landing in it reads as unattributable
+    // — which is what it is, and what the version-skew guarantee needs it
+    // to be. (PR #271: the skip made blame ORDER-DEPENDENT, and the probe
+    // loop's identical-looking one is safe only because it re-compiles.)
+    let containing =
+        match
+            fi
+            |> Option.bind (fun i ->
+                match state.TryGetValue i with
+                | true, v -> Some v
+                | _ -> None)
+        with
+        | Some(ft, spans) ->
+            // FCS columns are 0-based, so unlike the probe's parse of
+            // fsc's TEXT output there is nothing to subtract.
+            let off = offsetAt ft d.StartLine d.StartColumn
+
+            spans
+            |> Seq.filter (fun s -> off >= s.Start && off < s.End)
+            |> Seq.sortBy (fun s -> (not s.Mutated), s.End - s.Start)
+            |> Seq.toList
+        | None -> []
+
+    raw, fi, containing
+
 // ---------- the in-process blame front-run (M6d, #240) + the recovery (#237) ----------
 // Ask FCS which arms do not type-check BEFORE spending an out-of-process `fsc` probe
 // on the question — every attributable arm dropped in-process — then hand the survivors
@@ -4628,86 +4756,24 @@ let private frontRun (cx: Rewrite) (dropped: HashSet<int>) =
     let checkBoundMs = defaultArg checkBoundOverride 120_000
 
     try
-        let candsFor (liveSet: HashSet<int>) (i: int) =
-            before.[i]
-            |> List.map (fun c ->
-                { c with
-                    Muts = c.Muts |> List.filter (fun m -> liveSet.Contains m.Id)
-                })
-            |> List.filter (fun c -> not (List.isEmpty c.Muts))
-
-        /// One whole-project check of the mutated sources with exactly `liveSet` spliced:
-        /// the errors, plus the per-file text and spans the blame loop measures offsets
-        /// against. The snapshot serves mutated text BY VERSION at the ORIGINAL paths, so
-        /// signature files sit beside their implementations and the relocation that
-        /// caused #210 is not in this loop at all.
-        ///
-        /// `None` is the check refusing to answer inside its bound (#285), and the
-        /// phase is over the moment it happens: the cancellation returns control to US
-        /// without stopping the WORK. Measured — two minutes after the token fired, one
-        /// thread was still 98.9% busy inside `ConstraintSolver.AddMemberConstraint`,
-        /// and a log2-deep narrowing (which needs one timed-out check per level) left
-        /// five such threads and 3.2 GB behind it, degrading the very checks the bound
-        /// is judged against until nothing converged. An in-process check is bounded
-        /// but NOT abandonable, so it may be bounded once and then must be left alone.
+        /// `checkProject`, counted; a check that does not answer ends the phase.
         let checkLive (liveSet: HashSet<int>) =
             checks <- checks + 1
-            let state = Dictionary<int, FileText * ResizeArray<Span>>()
-            let texts = Dictionary<int, string>()
 
-            for i in 0 .. mutFiles.Count - 1 do
-                let cands = candsFor liveSet i
-
-                if not (List.isEmpty cands) then
-                    let text, spans = renderCands mutFiles.[i] cands
-                    texts.[i] <- text
-                    state.[i] <- (mkFileText text, spans)
-
-            let snap =
-                mkSnapshot (fun full ->
-                    match idxByPath.TryGetValue full with
-                    | true, i ->
-                        (match texts.TryGetValue i with
-                         | true, t -> Some t
-                         | _ -> None)
-                    | _ -> None)
-
-            let csw = Diagnostics.Stopwatch.StartNew()
-            use cts = new Threading.CancellationTokenSource()
-
-            if checkBoundMs > 0 then
-                cts.CancelAfter checkBoundMs
-
-            match
-                (try
-                    Some(
-                        Async.RunSynchronously(tcChecker.Value.ParseAndCheckProject snap, cancellationToken = cts.Token)
-                    )
-                 with :? OperationCanceledException ->
-                     None)
-            with
+            match checkProject cx before idxByPath checkBoundMs liveSet with
             | None ->
                 timedOut <- true
                 cx.FrontRunBoundExpired <- true
-
-                say
-                    $"[fsc-mutato] blame front-run: the whole-project check of {liveSet.Count} live arm(s) did not answer in {csw.ElapsedMilliseconds}ms (bound {checkBoundMs}ms) — standing down to the fsc probe (MUTATO_FSHARP_CHECK_BOUND_MS=0 restores the unbounded check)"
-
                 None
-            | Some res ->
-                let errors =
-                    res.Diagnostics
-                    |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
-
-                Some(errors, state)
+            | answer -> answer
         // A check that did not answer is not evidence of anything, so it must never
         // read as one: `false` here would convict whichever half the bisect had in
         // hand. `timedOut` is what the caller acts on, and it ends the phase.
         //
         // Once one check has timed out the phase is already standing down, so short of
-        // that the bisect must not run another: `checkLive`'s cancellation stops the
+        // that the bisect must not run another: `checkProject`'s cancellation stops the
         // caller, not the solver, so every further timed-out check leaves an abandoned
-        // FCS solver behind (the log2-deep, multi-solver leak that comment describes).
+        // FCS solver behind (the log2-deep, multi-solver leak its comment describes).
         // Returning `false` immediately is sound because the downstream `timedOut`
         // guards discard whatever verdict the bisect then reaches.
         let isCleanSet (l: int list) =
@@ -4742,7 +4808,7 @@ let private frontRun (cx: Rewrite) (dropped: HashSet<int>) =
             else
 
                 let answered = checkLive live
-                // Stand down, do not narrow. See `checkLive`: the cancellation stops the
+                // Stand down, do not narrow. See `checkProject`: the cancellation stops the
                 // caller, not the solver, so every further timed-out check is a core and a
                 // heap this process never gets back.
                 if answered.IsNone then
@@ -4760,47 +4826,7 @@ let private frontRun (cx: Rewrite) (dropped: HashSet<int>) =
                         let mutable stuck: (int option * string) option = None
 
                         for d in errors do
-                            // Rendered the way the probe's own blame line reads, so a loss
-                            // recorded here and one recorded by the probe are comparable in the
-                            // sidecar. The path is the ORIGINAL file rather than the relocated
-                            // copy, which is what this loop actually checked.
-                            let raw =
-                                $"{d.FileName}({d.StartLine},{d.StartColumn + 1}): error FS{d.ErrorNumber:D4}: {d.Message}"
-
-                            let full =
-                                try
-                                    Path.GetFullPath d.FileName
-                                with _ ->
-                                    d.FileName
-
-                            let fi =
-                                match idxByPath.TryGetValue full with
-                                | true, i -> Some i
-                                | _ -> None
-                            // No "already reverted" skip for a file whose arms have all gone. A
-                            // file emptied by an earlier diagnostic simply has no spans in
-                            // `state`, so a later diagnostic landing in it reads as unattributable
-                            // — which is what it is, and what the version-skew guarantee needs it
-                            // to be. (PR #271: the skip made blame ORDER-DEPENDENT, and the probe
-                            // loop's identical-looking one is safe only because it re-compiles.)
-                            let containing =
-                                match
-                                    fi
-                                    |> Option.bind (fun i ->
-                                        match state.TryGetValue i with
-                                        | true, v -> Some v
-                                        | _ -> None)
-                                with
-                                | Some(ft, spans) ->
-                                    // FCS columns are 0-based, so unlike the probe's parse of
-                                    // fsc's TEXT output there is nothing to subtract.
-                                    let off = offsetAt ft d.StartLine d.StartColumn
-
-                                    spans
-                                    |> Seq.filter (fun s -> off >= s.Start && off < s.End)
-                                    |> Seq.sortBy (fun s -> (not s.Mutated), s.End - s.Start)
-                                    |> Seq.toList
-                                | None -> []
+                            let raw, fi, containing = blameDiagnostic idxByPath state d
 
                             match containing |> List.tryFind (fun s -> live.Contains s.Id) with
                             | Some s ->
@@ -5172,7 +5198,7 @@ let private narrowPathologicalFiles (cx: Rewrite) (dropped: HashSet<int>) : int 
 //
 // Its two maximal moves — revert the file, bail the project — are what #237 replaced,
 // and they stay HERE, unchanged, as the floor beneath the recovery. The recovery lives
-// in the front-run below, one layer earlier and out of process, for a reason that is
+// in the front-run (`frontRun`), one layer earlier and out of process, for a reason that is
 // not convenience: a narrowing pass there is a re-check on a warm checker against a
 // whole `fsc` compile here, ~45x cheaper on the one target that needed it, and FCS
 // blames where fsc blames on 41 of 41 errors (#185). Putting a bisect here as well
