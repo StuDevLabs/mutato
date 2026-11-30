@@ -1,0 +1,43 @@
+name: quality
+
+# Complexity ratchet (#732): src/ may not get more complex, more coupled or longer than
+# build/complexity-baseline.txt allows. scripts/complexity-gate.sh builds src/ with the
+# CA1502/CA1505/CA1506 analyzers on (a separate build: the normal one never turns them on)
+# and counts file lines. A failure names each offender; see CODING_STANDARDS.md "Complexity".
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'build/**'
+      - 'global.json'
+      - 'scripts/complexity-gate.sh'
+      - '.github/workflows/quality.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'build/**'
+      - 'global.json'
+      - 'scripts/complexity-gate.sh'
+      - '.github/workflows/quality.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  complexity:
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - run: scripts/complexity-gate.sh

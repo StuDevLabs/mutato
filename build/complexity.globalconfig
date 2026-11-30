@@ -1,0 +1,11 @@
+# Complexity gate (scripts/complexity-gate.sh, #732). Loaded only when a src/ project builds
+# with -p:MutatoComplexityGate=true; normal builds, tests and fixtures never see it.
+is_global = true
+global_level = 100
+
+# Cyclomatic complexity over the threshold in CodeMetricsConfig.txt (25).
+dotnet_diagnostic.CA1502.severity = warning
+# Maintainability index under 10.
+dotnet_diagnostic.CA1505.severity = warning
+# Class coupling: over 95 types for a type, over 40 for a member (SDK defaults).
+dotnet_diagnostic.CA1506.severity = warning

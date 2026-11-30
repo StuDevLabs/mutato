@@ -28,6 +28,15 @@ judgement calls a reviewer should hold a diff to.
   `~/.cache`, and delete what they create (a `finally` or `IDisposable` in tests). Nothing
   hard-codes `/tmp`, a 14 GB RAM tmpfs shared by every session on the dev box.
 
+## Complexity
+
+- **The ratchet only turns down.** `scripts/complexity-gate.sh` (the `quality` workflow) fails a
+  change that adds a method over cyclomatic complexity 25 (CA1502), a member under
+  maintainability index 10 (CA1505), a coupling hotspot (CA1506) or a `src/` file over 1,000
+  lines, or that makes a baselined one worse. Split the code instead of raising
+  `build/complexity-baseline.txt`; when a change improves an entry, run `--update` and commit
+  the smaller baseline.
+
 ## Tests
 
 - A regression lands in the **cheapest** suite that can hold it: a `Rewriter.Tests` snippet

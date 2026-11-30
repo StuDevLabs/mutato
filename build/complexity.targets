@@ -1,0 +1,11 @@
+<Project>
+  <!-- The complexity gate's analyzer pass (#732). Imported by src/Directory.Build.targets only
+       when MutatoComplexityGate=true. A GlobalAnalyzerConfigFiles item set at evaluation did not
+       reach csc in this repo; an EditorConfigFiles item added just before CoreCompile does. -->
+  <Target Name="MutatoComplexityGate" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <EditorConfigFiles Include="$(MSBuildThisFileDirectory)complexity.globalconfig" />
+      <AdditionalFiles Include="$(MSBuildThisFileDirectory)CodeMetricsConfig.txt" />
+    </ItemGroup>
+  </Target>
+</Project>

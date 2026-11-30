@@ -12,6 +12,10 @@ Before adding, gating, measuring or shipping a C# mutation operator, read `docs/
 
 Four TUnit suites: `dotnet test --project tests/<Suite>` (or `dotnet run --project tests/<Suite>`). `Rewriter.Tests` and `Cli.Tests` take seconds to a minute; run `FscRewriter.Tests` (~1.5 min on 16 cores, ~2.5 on 4; peaks ~8G of fsc processes) and `Engine.Tests` (~8 min) through `job run` (`~/.claude/docs/long-jobs.md`), and tee their output to a file so a missed summary line never costs a rerun.
 
+### Complexity ratchet
+
+`scripts/complexity-gate.sh` (~30 s, run it through `job run`) fails on new or worse CA1502/CA1505/CA1506 hits or `src/` files over 1,000 lines against `build/complexity-baseline.txt`; `--update` rewrites the baseline after an improvement.
+
 ### C# formatting
 
 Curb formats C#, F# (through Fantomas) and project/solution XML from `.editorconfig`. Hooks run it for you: before every `git commit` on the staged files (`scripts/format-before-commit.sh`), and at the end of each turn on everything changed (`scripts/format-changed.sh`); CI gates on `dotnet curb check .`. Don't hand-format or reflow code to fit a style, and don't fight the hooks' rewrites. To bump Curb or Fantomas, follow `docs/agents/updating-curb.md`.

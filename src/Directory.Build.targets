@@ -1,0 +1,4 @@
+<Project>
+  <!-- scripts/complexity-gate.sh turns the complexity analyzers on with this property (#732). -->
+  <Import Project="../build/complexity.targets" Condition="'$(MutatoComplexityGate)' == 'true'" />
+</Project>
