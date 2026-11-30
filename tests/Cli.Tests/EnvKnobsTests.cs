@@ -16,18 +16,7 @@ public class EnvKnobsTests
     [
         ("src/Mutato.Runtime/MutantContext.cs", "MUTATO_ID_BASES"),
         ("src/Mutato.FscWrapper/InjectedMutantContext.fs", "MUTATO_ID_BASES"),
-        // Until #741 merges: fsc-mutato can't reference src/Shared yet, so these come off with it.
-        .. FscWrapper("Program.fs", "MUTATO_CATALOG", "MUTATO_DATA_DETAIL", "MUTATO_DOTNET_HOST", "MUTATO_FILES",
-            "MUTATO_FILTER", "MUTATO_FSHARP_TYPES", "MUTATO_GATED", "MUTATO_IGNORE_METHODS", "MUTATO_INCLUDE_GENERATED",
-            "MUTATO_LOG", "MUTATO_NO_BACKSTOP", "MUTATO_NUMERIC", "MUTATO_ONLY", "MUTATO_ONLY_TF", "MUTATO_REAL_FSC",
-            "MUTATO_SINCE_FILES", "MUTATO_TARGETS", "MUTATO_TRACE_BUILD_DIR"),
-        .. FscWrapper("RewriteCore.fs", "MUTATO_FSHARP_CHECK_BOUND_MS", "MUTATO_FSHARP_MUTATE_GENERATED",
-            "MUTATO_FSHARP_NARROW_BOUND_MS", "MUTATO_FSHARP_NO_BISECT", "MUTATO_FSHARP_NO_FRONTRUN",
-            "MUTATO_FSHARP_NO_NARROW", "MUTATO_FSHARP_PROBE_BOUND_MS"),
     ];
-
-    private static IEnumerable<(string File, string Name)> FscWrapper(string file, params string[] names) =>
-        names.Select(n => ($"src/Mutato.FscWrapper/{file}", n));
 
     private const string Registry = "src/Shared/EnvKnobs.cs";
 

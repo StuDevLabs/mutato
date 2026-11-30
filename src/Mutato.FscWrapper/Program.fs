@@ -26,13 +26,13 @@ open System.Text
 open Mutato
 
 let private realHost () =
-    Environment.GetEnvironmentVariable "MUTATO_DOTNET_HOST"
+    EnvKnobs.DotnetHost.Value
     |> Option.ofObj
     |> Option.defaultValue "/usr/local/share/dotnet/dotnet"
 
 let private passthrough (argv: string[]) =
     let psi = ProcessStartInfo(realHost ())
-    psi.ArgumentList.Add(Environment.GetEnvironmentVariable "MUTATO_REAL_FSC")
+    psi.ArgumentList.Add(EnvKnobs.RealFsc.Value)
 
     for a in argv do
         psi.ArgumentList.Add a
@@ -59,7 +59,7 @@ let private runCapturing (argv: string[]) =
             RedirectStandardError = true
         )
 
-    psi.ArgumentList.Add(Environment.GetEnvironmentVariable "MUTATO_REAL_FSC")
+    psi.ArgumentList.Add(EnvKnobs.RealFsc.Value)
 
     for a in argv do
         psi.ArgumentList.Add a
@@ -96,7 +96,7 @@ let main argv =
 
     try
         try
-            let realDll = Environment.GetEnvironmentVariable "MUTATO_REAL_FSC"
+            let realDll = EnvKnobs.RealFsc.Value
 
             if isNull realDll || not (File.Exists realDll) then
                 eprintfn $"fsc-mutato: MUTATO_REAL_FSC not set or missing ({realDll})"
@@ -158,8 +158,8 @@ let main argv =
                             string req.TypeFilter,
                             string req.FileGlobs,
                             GatedOperators.Csv req.Gated,
-                            (Environment.GetEnvironmentVariable "MUTATO_NO_BACKSTOP" = "1"),
-                            (Environment.GetEnvironmentVariable "MUTATO_FSHARP_TYPES" = "1"),
+                            (EnvKnobs.NoBackstop.Value = "1"),
+                            (EnvKnobs.FSharpTypes.Value = "1"),
                             Action<string>(fun s -> log.AppendLine s |> ignore)
                         )
                     // Same derivation Run used (emptyFirst=false: Run already emptied it and the
@@ -217,7 +217,7 @@ let main argv =
             log.AppendLine $"[fsc-mutato] ERROR {ex}" |> ignore
             passthrough argv
     finally
-        match Environment.GetEnvironmentVariable "MUTATO_LOG" with
+        match EnvKnobs.Log.Value with
         | null -> ()
         | file ->
             try
@@ -225,7 +225,7 @@ let main argv =
             with _ ->
                 ()
 
-        match Environment.GetEnvironmentVariable "MUTATO_TRACE_BUILD_DIR" with
+        match EnvKnobs.TraceBuildDir.Value with
         | null
         | "" -> ()
         | dir ->

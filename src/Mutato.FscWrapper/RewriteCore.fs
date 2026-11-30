@@ -3558,7 +3558,7 @@ let private ProbeBoundDefaultMs = 900_000
 /// compile is KILLABLE, so unlike the in-process check's cancellation this really does
 /// reclaim the work. `0` disables it.
 let private probeBoundMs () =
-    match Int32.TryParse(Environment.GetEnvironmentVariable "MUTATO_FSHARP_PROBE_BOUND_MS") with
+    match Int32.TryParse(EnvKnobs.FSharpProbeBoundMs.Value) with
     | true, n when n >= 0 -> n
     | _ -> ProbeBoundDefaultMs
 
@@ -3668,7 +3668,7 @@ let Run
         // trust. The blame loops' own fail-open branches are only reachable from there, which is
         // what the fixtures use it for.
         let mutateGenerated =
-            Environment.GetEnvironmentVariable "MUTATO_FSHARP_MUTATE_GENERATED" = "1"
+            EnvKnobs.FSharpMutateGenerated.Value = "1"
 
         let defines =
             argv
@@ -4472,7 +4472,7 @@ let Run
             // revert and a project bail are FCS's to suggest and `fsc`'s to make.
             let frontRunEnabled =
                 not noBackstop
-                && Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_FRONTRUN" <> "1"
+                && EnvKnobs.FSharpNoFrontRun.Value <> "1"
             // The recovery bisect's escape hatch (#237) — the same shape and the same reason as
             // `MUTATO_FSHARP_NO_FRONTRUN` and #244's `MUTATO_FSHARP_MUTATE_GENERATED`. Set it and
             // the front-run reverts to #240's all-or-nothing handover: the A/B that prices the
@@ -4480,7 +4480,7 @@ let Run
             // that will not check clean at all, an error nothing can attribute — stay reachable from
             // a fixture whether or not today's engine can still get to them.
             let bisectEnabled =
-                Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_BISECT" <> "1"
+                EnvKnobs.FSharpNoBisect.Value <> "1"
             // Set when a whole-project check refuses to answer inside its bound (#285). It is not a
             // verdict about any arm — nothing an expired check saw is kept — but it IS evidence
             // about the PROJECT, and #287's narrowing is the one consumer that may act on it: this
@@ -4493,7 +4493,7 @@ let Run
             // a fixture), and any other value forces the first bound — which is what makes the
             // timeout branch testable in milliseconds instead of in minutes.
             let checkBoundOverride =
-                match Int32.TryParse(Environment.GetEnvironmentVariable "MUTATO_FSHARP_CHECK_BOUND_MS") with
+                match Int32.TryParse(EnvKnobs.FSharpCheckBoundMs.Value) with
                 | true, n when n >= 0 -> Some n
                 | _ -> None
 
@@ -4921,12 +4921,12 @@ let Run
             // a cap would be a number deciding which mutants exist, which is exactly what #241
             // objected to, and this cannot be.
             let narrowEnabled =
-                Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_NARROW" <> "1"
+                EnvKnobs.FSharpNoNarrow.Value <> "1"
 
             /// Replaces the DERIVED per-pass bound below. It can only tighten: the clamp against
             /// the probe bound is what keeps the bisect's premise true (see there).
             let narrowBoundOverride =
-                match Int32.TryParse(Environment.GetEnvironmentVariable "MUTATO_FSHARP_NARROW_BOUND_MS") with
+                match Int32.TryParse(EnvKnobs.FSharpNarrowBoundMs.Value) with
                 | true, n when n > 0 -> Some n
                 | _ -> None
 
