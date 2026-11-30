@@ -151,6 +151,36 @@ public class RecoveryRecordTests
         await Assert.That(bail.Collected).IsEqualTo(5);
     }
 
+    [Test]
+    public async Task Pruning_a_mutant_leaves_a_users_own_IsActive_call_alone()
+    {
+        // The backstop knows a schema by its call to the emitted MutantContext.IsActive. A user type whose name
+        // merely ends in MutantContext, called with the same literal as a dropped mutant, is not a schema: pruning
+        // it would quietly swap the user's conditional for its false branch.
+        var poisonedId = -1;
+        var r = Snippets.Rewrite(Calc, backstop: true, damage: t =>
+        {
+            var root = t.GetRoot();
+            var first = root.DescendantNodes().OfType<ConditionalExpressionSyntax>()
+                .First(c => c.Condition.ToString().Contains("IsActive("));
+            poisonedId = (int)first.Condition.DescendantNodes().OfType<LiteralExpressionSyntax>().First().Token.Value!;
+            var damaged = root.ReplaceNode(first,
+                first.WithWhenTrue(SyntaxFactory.ParseExpression("\"damaged\"").WithTriviaFrom(first.WhenTrue)));
+            return CSharpSyntaxTree.ParseText(
+                damaged.ToFullString() + $$"""
+
+                    static class UserMutantContext { public static bool IsActive(int id) => id < 0; }
+                    static class User { public static int Keep() => UserMutantContext.IsActive({{poisonedId}}) ? 1 : 2; }
+                    """,
+                (CSharpParseOptions)t.Options, t.FilePath);
+        });
+        var dump = r.Dump() + "\n" + string.Join("\n", r.Log);
+
+        await Assert.That(r.Catalog).DoesNotContain(m => m.Id == poisonedId).Because(dump);
+        var text = r.Mutated.SyntaxTrees.Single(t => t.FilePath == "/snippets/Snippet.cs").ToString();
+        await Assert.That(text).Contains($"UserMutantContext.IsActive({poisonedId}) ? 1 : 2").Because(dump);
+    }
+
     // The outermost schema in each method gets a string-typed mutant arm.
     private static SyntaxTree PoisonFirstArmPerMethod(SyntaxTree tree)
     {

@@ -341,7 +341,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         return hash;
     }
 
-    // The call every schema selects on.
+    // The call every schema selects on. LoopWrapper.IsActiveCall and the backstop recognise exactly this name.
     internal const string IsActiveName = "global::Mutato.MutantContext.IsActive";
 
     private static ExpressionSyntax IsActive(int id) =>

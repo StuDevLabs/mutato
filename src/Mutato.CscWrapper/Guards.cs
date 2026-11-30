@@ -413,7 +413,9 @@ sealed class LoopWrapper : CSharpSyntaxRewriter
     public static bool IsNestedScope(SyntaxNode n) =>
         n is LambdaExpressionSyntax or AnonymousMethodExpressionSyntax or LocalFunctionStatementSyntax;
 
+    // The emitted name exactly, not a suffix: a user's own `UserMutantContext.IsActive(1)` is not a schema, and
+    // the backstop would otherwise prune its conditional along with mutant 1's.
     public static bool IsActiveCall(SyntaxNode n) =>
         n is InvocationExpressionSyntax inv &&
-        inv.Expression.ToString().EndsWith("MutantContext.IsActive", StringComparison.Ordinal);
+        inv.Expression.ToString() == SchemataRewriter.IsActiveName;
 }
