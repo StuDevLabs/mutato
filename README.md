@@ -264,7 +264,7 @@ See the full mapping table at
 | --- | --- |
 | `--filter <prefix>` / `--files <glob>` | Scope by type/namespace, or by source file when a partial type spans files. |
 | `--since <git-ref>` | Mutate only code changed since a git ref (merge-base semantics, uncommitted edits included) — ideal for PR gates. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
-| `--host <xunit\|mtp\|tunit-runner\|nunit\|vstest>` | Override auto-detected test host (see note below). |
+| `--host <xunit\|mtp\|tunit\|nunit\|vstest>` | Override auto-detected test host (see note below). |
 | `--workers <n>` / `--timeout <s>` | Warm lane count and per-mutant timeout ceiling. |
 | `--configuration <name>` | Build configuration (default `Debug`). Use `Release` for suites that only pass optimised, or to skip `#if DEBUG` code. |
 | `--json` / `--html` / `--no-html` | Control report outputs. |
@@ -273,7 +273,7 @@ See the full mapping table at
 | `--threshold-basis covered\|all` | Score used by the verdict and break threshold (`covered` default excludes uncovered mutants; `all` counts them as survived, like Stryker). Both scores always print. |
 
 > [!TIP]
-> **When to override `--host`:** TUnit suites default to `tunit-runner` (TUnit's in-process engine).
+> **When to override `--host`:** TUnit suites default to `tunit` (TUnit's in-process engine; `tunit-runner` still works as an older spelling).
 > NUnit 3.14+ suites default to `nunit` (the framework driven in-process) unless another
 > framework's VSTest adapter is beside the tests; when NUnit3TestAdapter is deployed, `--host vstest`
 > runs them through it instead. For an xUnit v3 suite that ships a different version of an assembly Mutato itself carries

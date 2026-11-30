@@ -290,7 +290,7 @@ public class RunTraceTests
         await Assert.That(t.Points("host.fallback")).IsEmpty();
 
         var failure = t.Points("baseline.failure").First();
-        await Assert.That((string?)failure["host"]).IsEqualTo("tunit-runner");
+        await Assert.That((string?)failure["host"]).IsEqualTo("tunit");
         await Assert.That((int?)failure["attempt"]).IsEqualTo(1);
         await Assert.That((string?)failure["pass"]).IsEqualTo("coverage.first");
         await Assert.That((string?)failure["failure"]).IsNotNull();
@@ -302,6 +302,6 @@ public class RunTraceTests
             .Contains(((string?)failure["test"])!);
 
         var passes = t.Spans("mutato.phase").Where(p => (string?)p["phase"] == "coverage.first").ToList();
-        await Assert.That(passes.Select(p => (string?)p["host"])).IsEquivalentTo(new string?[] { "tunit-runner" });
+        await Assert.That(passes.Select(p => (string?)p["host"])).IsEquivalentTo(new string?[] { "tunit" });
     }
 }

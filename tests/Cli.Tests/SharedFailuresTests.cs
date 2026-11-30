@@ -180,7 +180,7 @@ public class SharedFailuresTests
     [Arguments("mtp", null, true)]
     [Arguments("xunit", null, false)]
     [Arguments("vstest", null, false)]
-    [Arguments("tunit-runner", null, false)]
+    [Arguments("tunit", null, false)]
     [Arguments("mtp", "0", false)]
     [Arguments("vstest", "1", true)]
     public async Task It_runs_on_the_mtp_hosts_unless_the_switch_says_otherwise(string host, string? env, bool on)

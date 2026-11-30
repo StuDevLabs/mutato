@@ -247,13 +247,16 @@ internal sealed class RunHistory
                 return new RunHistory();
             }
 
+            // A host recorded under an old spelling (tunit-runner) is the same host: its verdicts stay reusable.
             var sources = file.Sources.Select(
-                    x => new HistorySource(x.Commit, x.Engine, x.Host, x.Suite, (int)x.TimeoutSec, x.Setup))
+                    x => new HistorySource(x.Commit, x.Engine, TestHostRegistry.Canonical(x.Host), x.Suite,
+                        (int)x.TimeoutSec, x.Setup))
                 .ToArray();
             var history = new RunHistory
             {
                 Runs = file.Runs,
-                Rechecks = file.Rechecks.Select(r => new RecheckRecord(r.Build, r.Engine, r.Host, r.Setup,
+                Rechecks = file.Rechecks.Select(r => new RecheckRecord(r.Build, r.Engine, TestHostRegistry.Canonical(
+                    r.Host), r.Setup,
                     (int)Math.Min(r.CleanStreak, HistoryEntry.MaxCount), r.Failed, r.SeenRun, (int)r.SeenDay,
                     r.FirstTouch.ToArray())).ToList(),
                 // A record from before #643 has only lane_bytes, a worst lane's size, and no lane size is read

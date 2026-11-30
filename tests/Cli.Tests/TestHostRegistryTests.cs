@@ -53,7 +53,30 @@ public class TestHostRegistryTests
     [Test]
     public async Task Tunit_routes_to_its_in_process_host()
     {
-        await Assert.That(TestHostRegistry.Resolve(TempDir("TUnit.Engine.dll"), null)).IsEqualTo("tunit-runner");
+        await Assert.That(TestHostRegistry.Resolve(TempDir("TUnit.Engine.dll"), null)).IsEqualTo("tunit");
+    }
+
+    [Test]
+    public async Task Tunit_wins_over_an_xunit_core_some_reference_deployed()
+    {
+        // mutato's own Cli.Tests: TUnit tests, with xunit.v3.core.dll beside them through the Mutato.Cli reference.
+        var dir = TempDir("TUnit.Engine.dll", "xunit.v3.core.dll", "Microsoft.Testing.Platform.dll");
+        await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo("tunit");
+    }
+
+    [Test]
+    [Arguments("tunit-runner", "tunit")]
+    [Arguments("tunit", "tunit")]
+    [Arguments("mtp", "mtp")]
+    [Arguments("xunit-v2", "xunit-v2")]
+    public async Task Old_host_spellings_read_as_their_canonical_name(string given, string canonical)
+    {
+        await Assert.That(TestHostRegistry.Canonical(given)).IsEqualTo(canonical);
+        foreach (var (alias, host) in TestHostRegistry.HostAliases)
+        {
+            await Assert.That(TestHostRegistry.IsKnown(alias)).IsFalse();
+            await Assert.That(TestHostRegistry.IsKnown(host)).IsTrue();
+        }
     }
 
     [Test]
@@ -130,7 +153,7 @@ public class TestHostRegistryTests
         {
             "xunit",
             "mtp",
-            "tunit-runner",
+            "tunit",
             "nunit",
             "vstest"
         })
@@ -163,8 +186,8 @@ public class TestHostRegistryTests
         await Assert.That(nunit.RequiresVsTestAdapters).IsFalse();
         await Assert.That(nunit.UsesMtpPlatform).IsFalse();
 
-        // The MTP family (including the tunit-runner fallback) is gated on the MTP 2.x floor.
-        foreach (var h in new[] { "mtp", "tunit-runner" })
+        // The MTP family (including the tunit fallback) is gated on the MTP 2.x floor.
+        foreach (var h in new[] { "mtp", "tunit" })
         {
             var info = TestHostRegistry.Info(h);
             await Assert.That(info.UsesMtpPlatform).IsTrue();

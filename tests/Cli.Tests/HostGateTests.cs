@@ -55,7 +55,7 @@ public class HostGateTests : IDisposable
     }
 
     [Test]
-    [Arguments("tunit-direct", "--host tunit-runner")]
+    [Arguments("tunit-direct", "--host tunit")]
     [Arguments("mtp-inproc", "--host mtp")]
     public async Task A_removed_host_is_refused_naming_its_replacement(string removed, string replacement)
     {
@@ -85,7 +85,7 @@ public class HostGateTests : IDisposable
     {
         var dir = TempDirWith("TUnit.Engine.dll");
         WriteAssembly(dir, "Microsoft.Testing.Platform", new Version(2, 0, 0, 0));
-        await Assert.That(HostGate.Evaluate(dir, null)).IsEqualTo("tunit-runner");
+        await Assert.That(HostGate.Evaluate(dir, null)).IsEqualTo("tunit");
     }
 
     [Test]
