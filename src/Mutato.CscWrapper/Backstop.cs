@@ -261,16 +261,6 @@ static class Backstop
                 ledger?.AddLoss(f, "backstop", lost, reverted: true, first.ToString());
                 log(
                     $"[csc-mutato] backstop: reverted {Path.GetFileName(f)} (unattributable: {first.Id} {first.GetMessage()} @ {first.Location.GetLineSpan().StartLinePosition})");
-                if (Environment.GetEnvironmentVariable("MUTATO_DEBUG") == "1")
-                {
-                    var n = first.Location.SourceTree!.GetRoot().FindNode(
-                        first.Location.SourceSpan,
-                        getInnermostNodeForTie: true);
-                    var sc = n.AncestorsAndSelf().FirstOrDefault(
-                        a => a is StatementSyntax or MemberDeclarationSyntax) ?? n;
-                    log(
-                        $"[csc-mutato]   node={n.Kind()} scope={sc.Kind()}: {sc.ToString().ReplaceLineEndings(" ")[..Math.Min(240, sc.ToString().Length)]}");
-                }
             }
 
             if (badIds.Count > 0)

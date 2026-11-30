@@ -393,7 +393,7 @@ All four acceptance criteria **pass**. Implementation notes and deltas from the 
   `AssemblyDependencyResolver` over the test's deps.json first, then a test-dir file
   probe; a mutato-bin fallback ONLY for `Microsoft.Testing.*` (a broad fallback would
   quietly reintroduce mutato's copies); everything else defers to the default context
-  (framework/corlib). `MUTATO_ALC_LOG=1` logs every resolution to stderr.
+  (framework/corlib). `MUTATO_ALC_LOG=1` logged every resolution to stderr (removed in #716).
 - **Regression pinning:** `tests/Engine.Tests/IsolatedMtpHostTests.cs` pins (a), (b)
   and the corlib-only contract purity check (§8's CI check — it fails the suite if
   `Mutato.HostContract.dll` ever grows a non-framework reference).

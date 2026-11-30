@@ -55,8 +55,8 @@ logic on top of it.
 | 9 | increment/decrement swap | Update | kind-only (`UnarySwap`) | negligible (a custom type defining only `operator ++`) | type-universal in practice |
 | 10 | statement removal | BlockRemoval | **`GetSymbolInfo(...).ReturnsVoid`** + `!DeclaresVariable`; emitted as a *guard*, never a deletion | no (can't cause CS0161) | **semantically gated** |
 
-The standalone rewriters in `Support.cs` — `GuardRewriter`, `TimeProviderWrapper`,
-`LoopWrapper`, `RuntimeVisibilityRewriter` — are **not** mutation operators (they emit no
+The standalone rewriters in `Support.cs` — `GuardRewriter`, `TimeProviderWrapper` (removed
+in #716), `LoopWrapper`, `RuntimeVisibilityRewriter` — are **not** mutation operators (they emit no
 catalog entry; they are cooperative time-guard / visibility instrumentation) and are out of
 scope here.
 

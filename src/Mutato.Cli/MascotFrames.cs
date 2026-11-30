@@ -119,8 +119,6 @@ internal sealed class MascotFrames : IDisposable
         get;
     }
 
-    public int AnimationMs => FrameCount * FrameIntervalMs;
-
     /// <summary>Decodes the next frame and renders it into a <paramref name="pixelWidth"/> x
     /// <paramref name="pixelHeight"/> box. Null once every frame has been read.</summary>
     public MascotFrame? RenderNext(int pixelWidth, int pixelHeight, Rgb? background) =>

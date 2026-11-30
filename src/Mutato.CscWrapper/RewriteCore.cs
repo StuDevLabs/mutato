@@ -18,7 +18,6 @@ sealed record RewriteOptions(
     bool CallRemoval = false,
     bool ForceConditionals = false,
     bool Guards = true,
-    bool WrapTimeProviders = false,
     string? FaultFile = null,
     bool PatternConstants = false,
     bool LinqUnwrap = false,
@@ -83,8 +82,7 @@ static class RewriteCore
     }
 
     /// <summary>
-    /// First pass: rewrite each user file into an in-memory mutated tree (or, in
-    /// wrap mode, install the TimeProvider adapter instead of weaving schemata).
+    /// First pass: rewrite each user file into an in-memory mutated tree.
     /// Untouched files are absent from the returned map. <paramref name="ledger"/>, when
     /// given, is told what each file offered — and what a faulted file took back with it.
     /// </summary>
@@ -105,16 +103,13 @@ static class RewriteCore
         // refinement only, so a failure here costs the refinement (everything stays warm, recheck
         // still backstops), never the rewrite.
         var staticInit = StaticInitReach.None;
-        if (!options.WrapTimeProviders)
+        try
         {
-            try
-            {
-                staticInit = StaticInitReach.Compute(comp);
-            }
-            catch (Exception ex)
-            {
-                log($"[csc-mutato] static-init routing skipped: {ex.GetType().Name} {ex.Message}");
-            }
+            staticInit = StaticInitReach.Compute(comp);
+        }
+        catch (Exception ex)
+        {
+            log($"[csc-mutato] static-init routing skipped: {ex.GetType().Name} {ex.Message}");
         }
         if (staticInit.Count > 0)
         {
@@ -145,56 +140,39 @@ static class RewriteCore
                 }
 
                 var model = comp.GetSemanticModel(tree);
-                SyntaxNode newRoot;
-                if (options.WrapTimeProviders)
+                var rewriter = new SchemataRewriter(
+                    model,
+                    abs,
+                    () => nextId++,
+                    catalog,
+                    options.TypeMatches,
+                    options.NumericLiterals,
+                    options.DataDetail,
+                    options.GuardRemoval,
+                    options.AssignmentRemoval,
+                    options.CallRemoval,
+                    options.ForceConditionals,
+                    staticInit,
+                    options.PatternConstants,
+                    options.LinqUnwrap,
+                    options.MathMethods,
+                    options.DateTimeUnits,
+                    options.NumericUnary,
+                    ignoredMethods,
+                    options.ForIncrements,
+                    options.AwaitGuard);
+                var newRoot = rewriter.Visit(tree.GetRoot())!;
+                if (newRoot.ToFullString() == tree.ToString())
                 {
-                    // Dedicated TimeProvider auto-wrap pass (no mutation): install the cooperative
-                    // budget guard into the assembly without editing its source.
-                    var w = new TimeProviderWrapper(model);
-                    newRoot = w.Visit(tree.GetRoot())!;
-                    if (w.Count == 0)
-                    {
-                        continue; // nothing flowed into a TimeProvider slot in this file
-                    }
-
-                    log($"[csc-mutato] wrapped {w.Count} TimeProvider site(s) in {Path.GetFileName(abs)}");
+                    continue; // untouched
                 }
-                else
+                // Second pass: weave loop/recursion guards into the mutated methods (parity
+                // with the retired IL weave's hazard hardening). Keys off the Sel() markers so
+                // only scopes that actually contain a mutation are guarded — same blast radius
+                // as "woven methods", so the loop budget never fires on an un-mutated hot loop.
+                if (options.Guards)
                 {
-                    var rewriter = new SchemataRewriter(
-                        model,
-                        abs,
-                        () => nextId++,
-                        catalog,
-                        options.TypeMatches,
-                        options.NumericLiterals,
-                        options.DataDetail,
-                        options.GuardRemoval,
-                        options.AssignmentRemoval,
-                        options.CallRemoval,
-                        options.ForceConditionals,
-                        staticInit,
-                        options.PatternConstants,
-                        options.LinqUnwrap,
-                        options.MathMethods,
-                        options.DateTimeUnits,
-                        options.NumericUnary,
-                        ignoredMethods,
-                        options.ForIncrements,
-                        options.AwaitGuard);
-                    newRoot = rewriter.Visit(tree.GetRoot())!;
-                    if (newRoot.ToFullString() == tree.ToString())
-                    {
-                        continue; // untouched
-                    }
-                    // Second pass: weave loop/recursion guards into the mutated methods (parity
-                    // with the retired IL weave's hazard hardening). Keys off the Sel() markers so
-                    // only scopes that actually contain a mutation are guarded — same blast radius
-                    // as "woven methods", so the loop budget never fires on an un-mutated hot loop.
-                    if (options.Guards)
-                    {
-                        newRoot = new GuardRewriter().Visit(newRoot)!;
-                    }
+                    newRoot = new GuardRewriter().Visit(newRoot)!;
                 }
                 mutatedTrees[abs] = CSharpSyntaxTree.Create(
                     (CSharpSyntaxNode)newRoot,

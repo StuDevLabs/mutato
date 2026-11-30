@@ -61,7 +61,7 @@ internal interface ITestHost
 internal readonly record struct HostRunOutcome(bool? CancelledOverride = null, bool FrameworkSawFailure = false);
 
 /// <summary>
-/// The warm worker's protocol loop, once for all four hosts: READY, then over stdin
+/// The warm worker's protocol loop, once for every host: READY, then over stdin
 /// COVER (record per-mutant coverage + baseline verdict), RECHECK (the second unmutated
 /// pass, #170), RUN (one mutant's covering tests with ActiveId flipped in-process),
 /// and BYE. Owns everything framework-agnostic: budget arming (woven deadline +
@@ -95,11 +95,8 @@ internal static class WarmHostLoop
         // coming back unresolved (#334). It is installed before this point — it has to be, the
         // worker's own types need it — so this is where it gets somewhere to write.
         WorkerEntry.AttachIpc(ipc);
-        if (Environment.GetEnvironmentVariable("MUTATE_NO_ASSERT_LISTENER") != "1")
-        {
-            System.Diagnostics.Trace.Listeners.Clear();
-            System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
-        }
+        System.Diagnostics.Trace.Listeners.Clear();
+        System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
         return ipc;
     }
 

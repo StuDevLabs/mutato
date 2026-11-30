@@ -742,7 +742,7 @@ let private staticFnSwap =
 /// The one sibling in the table above that is not closed at zero arguments:
 /// `Enumerable.All` always takes a predicate, while `Any` has both forms. This is the F#
 /// spelling of the arity check the C# side runs against the semantic model (`SiblingExists`
-/// in `Support.cs`, added there after `Any()` → `All()` emitted uncompilable calls on
+/// in `SiblingSwap.cs`, added there after `Any()` → `All()` emitted uncompilable calls on
 /// Brighter); untyped, the only arity fact in reach is whether the call passes `()`.
 let private siblingNeedsArgument =
     HashSet<string>([ "All" ], StringComparer.Ordinal)
@@ -2405,13 +2405,6 @@ let private sourceAt (ft: FileText) (m: Range) =
 let private wrapSlice (pre: string) (src: string) (post: string) =
     pre + src.Replace("\n", "\n" + String(' ', pre.Length)) + post
 
-/// Sub-phase accumulators for the collect loop. `phase parse+collect` is the front-end's
-/// most expensive step by a margin, and it is four different things in a trenchcoat —
-/// without the split, any optimisation of it is aimed by guesswork.
-let mutable internal MsWalk = 0L
-let mutable internal MsScopes = 0L
-let mutable internal MsCarve = 0L
-
 let private candidatesInFile
     (ft: FileText)
     (parsed: ParsedInput)
@@ -2423,21 +2416,15 @@ let private candidatesInFile
     (nextId: unit -> int)
     (defines: string list)
     : Cand list =
-    let sw = Diagnostics.Stopwatch.StartNew()
-
     let exprs, bindingScopes, guardSpans, unpinnedSpans =
         collectExprsAndBindings ft parsed
 
-    MsWalk <- MsWalk + sw.ElapsedMilliseconds
-    sw.Restart()
     let types = typeScopes ft parsed
     // Every binding bounds the member hash; only a named one attributes MethodName.
     let allBindings = List.ofSeq bindingScopes
     let tokens = codeTokens ft defines
     let memberHashes = Dictionary<int * int, string>()
     let bindings = allBindings |> List.filter (fun b -> b.Name <> "")
-    MsScopes <- MsScopes + sw.ElapsedMilliseconds
-    sw.Restart()
     let carved, printers = carvedSpans ft exprs
     // The type and module names this file declares, for `isInvariantHead`'s look-alike screen.
     let declared =
@@ -2451,7 +2438,6 @@ let private candidatesInFile
     let namedArgEqs = namedArgEqSpans ft exprs
     let comprehensions = comprehensionSpans ft exprs
     let ceConstructs = ceConstructSpans ft exprs
-    MsCarve <- MsCarve + sw.ElapsedMilliseconds
 
     /// One candidate spanning `mFull` whose replacements each target their OWN sub-range of
     /// it. Every family funnels through here — the binary-operator branch points its range at
@@ -4033,12 +4019,6 @@ let Run
                 | _ -> TypeIndex.Empty
 
         // Parse + collect per user source, in argv order (ids are order-stable).
-        // Reset the module-level sub-phase accumulators: in-process callers (the test harness)
-        // invoke Run repeatedly, and left cumulative they would outrun this Run's `phase` clock
-        // and drive the parse+lex+emit remainder negative.
-        MsWalk <- 0L
-        MsScopes <- 0L
-        MsCarve <- 0L
         let phase = Diagnostics.Stopwatch.StartNew()
         let mutFiles = ResizeArray<MutFile>()
 
@@ -4106,10 +4086,6 @@ let Run
                     | None -> collect a full text ft unshiftable
 
         say $"[fsc-mutato] phase parse+collect {phase.ElapsedMilliseconds}ms ({mutFiles.Count} files with candidates)"
-        let msOther = phase.ElapsedMilliseconds - MsWalk - MsScopes - MsCarve
-
-        say
-            $"[fsc-mutato]   collect split: walk {MsWalk}ms · scopes {MsScopes}ms · carve {MsCarve}ms · parse+lex+emit {msOther}ms"
 
         // ---------- recovery record (#238) ----------
         // Collected is snapshotted HERE, before the first gate: `mf.Cands` is mutable and

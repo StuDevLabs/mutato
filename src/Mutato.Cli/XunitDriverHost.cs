@@ -97,11 +97,8 @@ internal static class ColdOneShot
 
         // A mutated Debug.Assert would FailFast, which reports as a crash rather than the test
         // failure it really is; make it throw (same reason as the warm host).
-        if (Environment.GetEnvironmentVariable("MUTATE_NO_ASSERT_LISTENER") != "1")
-        {
-            System.Diagnostics.Trace.Listeners.Clear();
-            System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
-        }
+        System.Diagnostics.Trace.Listeners.Clear();
+        System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
     }
 
     /// <param name="nameOf">A case's display name, or null when unknown.</param>

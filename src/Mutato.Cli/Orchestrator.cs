@@ -2832,7 +2832,7 @@ public static partial class Orchestrator
         /// many were killed there, and how many of those kills nothing vouched for, so a cold run decides.</summary>
         public int UnreachedRechecks, UnreachedNever, UnreachedFreshNever, UnreachedOverturned, UnreachedToCold;
 
-        /// <summary>The unreached recheck (#569) is on unless MUTATO_UNREACHED_RECHECK=0, which the workers read too.</summary>
+        /// <summary>The unreached recheck (#569) is on unless MUTATO_UNREACHED_RECHECK=0.</summary>
         public static readonly bool UnreachedRecheckOn = Environment.GetEnvironmentVariable(
             "MUTATO_UNREACHED_RECHECK") != "0";
 
