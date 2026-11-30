@@ -39,11 +39,6 @@ public class ParityTests
         ("C# cell: GuardFired",
             "F# weaves no await guard (#540): an F# mutant that never completes a task rides the overstay watchdog "
             + "to a hard kill"),
-        ("C# cell: SeenOnly", "until #726"),
-        ("C# cell: Seen", "until #726"),
-        ("C# cell: RunningTest", "until #726"),
-        ("C# cell: TestGen", "until #726"),
-        ("C# cell: GenMemo", "until #726"),
         ("C# gated: guard-removal", "a C# row; not ported to F#"),
         ("C# gated: assignment-removal", "a C# row; not ported to F#"),
         ("C# gated: call-removal", "a C# row; not ported to F#"),
@@ -204,12 +199,13 @@ public class ParityTests
             .Distinct();
     }
 
-    /// <summary>The state cells a runtime copy names (<c>cells["ActiveId"]</c>, <c>d.["ActiveId"]</c>).</summary>
+    /// <summary>The state cells a runtime copy names (<c>cells["ActiveId"]</c>, <c>d.["ActiveId"]</c>, F#'s
+    /// <c>cell "SeenOnly"</c>).</summary>
     static IEnumerable<string> Cells(string resource, Assembly from)
     {
         using var reader = new StreamReader(from.GetManifestResourceStream(resource)!);
         return Regex
-            .Matches(reader.ReadToEnd(), @"\[""(\w+)""\]")
+            .Matches(reader.ReadToEnd(), @"(?:\[|\bcell )""(\w+)""")
             .Select(m => $"cell: {m.Groups[1].Value}")
             .Distinct()
             .ToList();

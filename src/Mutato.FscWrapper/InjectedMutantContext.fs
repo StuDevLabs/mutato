@@ -11,10 +11,11 @@ namespace Mutato
 // behave as one. That is the whole integration: the existing hosts set Recording /
 // ActiveId and read Coverage through their own copy, and this copy answers.
 //
-// Deliberately ported SUBSET: Sel/Hit (coverage + selection) and the cold-run env
-// seeding. The guard surface (LoopStep/GuardStack/deadlines/envelope, and the await
-// guard, #540) is not woven into F# schemata yet, so it is not ported; runaway mutants fall to the
-// orchestrator's outer timeout exactly like any unguarded code path.
+// Deliberately ported SUBSET: Sel/Hit (coverage + selection, with the C# copy's SeenOnly pass,
+// generation memo and off-flow attribution) and the cold-run env seeding. The guard surface
+// (LoopStep/GuardStack/deadlines/envelope, and the await guard, #540) is not woven into F#
+// schemata yet, so it is not ported; runaway mutants fall to the orchestrator's outer timeout
+// exactly like any unguarded code path.
 
 open System
 open System.Collections.Generic
@@ -75,23 +76,41 @@ module internal MutantContext =
     let private currentTest = cells.["CurrentTest"] :?> AsyncLocal<string>
     let private resolver = cells.["Resolver"] :?> Func<string>[]
 
-    // The active mutant's reach (#569), added without bumping the key as the C# copy does: whichever copy loads
-    // first creates them, and the host reads them through its own copy.
-    let private reached, reachTests, reachHits =
+    // The cells the C# copy added without bumping the key: whichever copy loads first creates them, and the host sets
+    // and reads them through its own copy. SeenOnly/Seen: the second unmutated pass records only which mutants ran.
+    // TestGen/GenMemo: on a host that signals its test boundaries (TestChanged, #562), a mutant is recorded once per
+    // test. RunningTest: the test a serial host is running, for a hit off the test's async flow. Reached/ReachTests/
+    // ReachHits: the active mutant's reach (#569).
+    let private seenOnly, seen, runningTest, testGen, genMemo, reached, reachTests, reachHits =
         lock (String.Intern "Mutato.MutantState.v2") (fun () ->
-            if not (cells.ContainsKey "Reached") then
-                cells.["Reached"] <- box (Array.zeroCreate<bool> 1)
-                cells.["ReachTests"] <- box (Array.zeroCreate<HashSet<string>> 1)
-                cells.["ReachHits"] <- box (Array.zeroCreate<int> 1)
+            let cell name (fresh: 'T) : 'T =
+                match cells.TryGetValue name with
+                | true, existing -> existing :?> 'T
+                | _ ->
+                    cells.[name] <- box fresh
+                    fresh
 
-            cells.["Reached"] :?> bool[], cells.["ReachTests"] :?> HashSet<string>[], cells.["ReachHits"] :?> int[])
+            cell "SeenOnly" (Array.zeroCreate<bool> 1),
+            cell "Seen" (Array.zeroCreate<bool[]> 1),
+            cell "RunningTest" (Array.zeroCreate<string> 1),
+            cell "TestGen" (Array.zeroCreate<int> 1),
+            cell "GenMemo" (Array.zeroCreate<int[]> 1),
+            cell "Reached" (Array.zeroCreate<bool> 1),
+            cell "ReachTests" (Array.zeroCreate<HashSet<string>> 1),
+            cell "ReachHits" (Array.zeroCreate<int> 1))
 
     // Mirrors the C# MutantContext.ReachHitCap.
     let private reachHitCap = 1 <<< 16
 
+    // Mirrors the C# MutantContext.MemoCap: an id past it is never stamped in the generation memo.
+    let private memoCap = 1 <<< 18
+
     // Never throws — attribution is best-effort, and coverage may not perturb the
-    // code it observes (mirrors the C# ResolveTest contract).
-    let private resolveTest () =
+    // code it observes (mirrors the C# ResolveTest contract). A hit the test's own flow can't
+    // attribute belongs to the test a serial host is running, if it set one, and sets offFlow.
+    let private resolveTest (offFlow: byref<bool>) =
+        offFlow <- false
+
         try
             let viaResolver =
                 let r = resolver.[0]
@@ -103,22 +122,96 @@ module internal MutantContext =
                 else
                     viaResolver
 
-            if isNull t then "*" else t
+            if not (isNull t) then
+                t
+            else
+                let running = Volatile.Read(&runningTest.[0])
+
+                if isNull running then
+                    "*"
+                else
+                    offFlow <- true
+                    running
         with _ ->
             "*"
+
+    // Caller holds gate. "~" is the C# copy's OffFlow, recorded beside a test that came from RunningTest.
+    let private record (mutantId: int) (test: string) (offFlow: bool) =
+        let set =
+            match coverage.TryGetValue mutantId with
+            | true, set -> set
+            | _ ->
+                let set = HashSet<string>()
+                coverage.[mutantId] <- set
+                set
+
+        set.Add test |> ignore
+
+        if offFlow then
+            set.Add "~" |> ignore
+
+    // The C# copy's MarkSeen: the second unmutated pass records each mutant that ran once, under no test.
+    let private markSeen (mutantId: int) =
+        let s = seen.[0]
+
+        if isNull s || mutantId >= s.Length || not s.[mutantId] then
+            lock gate (fun () ->
+                let mutable s = seen.[0]
+
+                if isNull s || mutantId >= s.Length then
+                    Array.Resize(&s, max 1024 (mutantId * 2))
+                    seen.[0] <- s
+
+                if not s.[mutantId] then
+                    s.[mutantId] <- true
+                    coverage.[mutantId] <- HashSet<string>([| "seen" |]))
+
+    // The C# copy's HitOncePerTest: record a hit, and stamp the generation it was recorded in unless the test changed
+    // (or the coverage was cleared) meanwhile, when what was resolved may not be its test. 0 is never a live
+    // generation, so a hit with no memo passes it and stamps nothing.
+    let private recordHit (mutantId: int) (gen: int) =
+        let mutable offFlow = false
+        let test = resolveTest &offFlow
+        let offFlow = offFlow
+
+        lock gate (fun () ->
+            record mutantId test offFlow
+            let mutable gens = genMemo.[0]
+
+            if
+                not (isNull gens)
+                && uint32 mutantId < uint32 memoCap
+                && Volatile.Read(&testGen.[0]) = gen
+            then
+                if mutantId >= gens.Length then
+                    let mutable size = gens.Length
+
+                    while size <= mutantId do
+                        size <- size * 2
+
+                    Array.Resize(&gens, size)
+                    genMemo.[0] <- gens
+
+                gens.[mutantId] <- gen)
 
     /// Called from woven code at every mutation point; must not throw.
     let Hit (mutantId: int) : unit =
         if recording.[0] then
-            let test = resolveTest ()
+            if seenOnly.[0] then
+                markSeen mutantId
+            else
+                // A host that signals its test boundaries: already recorded in this test, done. The array before the
+                // generation, so an array from before a clear is only compared against a generation newer than
+                // anything stamped into it.
+                let gens = genMemo.[0]
 
-            lock gate (fun () ->
-                match coverage.TryGetValue mutantId with
-                | true, set -> set.Add test |> ignore
-                | _ ->
-                    let set = HashSet<string>()
-                    set.Add test |> ignore
-                    coverage.[mutantId] <- set)
+                if isNull gens then
+                    recordHit mutantId 0
+                else
+                    let gen = Volatile.Read(&testGen.[0])
+
+                    if not (uint32 mutantId < uint32 gens.Length && gens.[mutantId] = gen) then
+                        recordHit mutantId gen
 
     // This assembly's id base (ADR 0002), the C# copy's IdBaseOf: the woven ids are local to the assembly, and the
     // run keeps its targets' ranges apart by base, since every copy shares one active id. 0 with no map, as outside a
@@ -178,7 +271,8 @@ module internal MutantContext =
                 Volatile.Write(&reached.[0], true)
 
             if not (isNull reachTests.[0]) && Volatile.Read(&reachHits.[0]) < reachHitCap then
-                let test = resolveTest ()
+                let mutable offFlow = false
+                let test = resolveTest &offFlow
 
                 lock gate (fun () ->
                     let tests = reachTests.[0]
