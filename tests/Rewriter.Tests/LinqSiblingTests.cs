@@ -209,7 +209,7 @@ public class LinqSiblingTests
     {
         // #547: inside a `?.` chain the call's receiver is a member binding
         // (`.Descendants().Where(..).TakeWhile(..)`), which a ternary cannot carry out of the
-        // chain: the switch emitted `d?(Sel(n)==n?(.Descendants()…` (CS1525) and the backstop
+        // chain: the switch emitted `d?(IsActive(n)?(.Descendants()…` (CS1525) and the backstop
         // reverted the whole file. The mutants inside the chain's lambdas are not in the chain
         // and stay.
         const string Source = """

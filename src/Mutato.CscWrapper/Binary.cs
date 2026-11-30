@@ -36,7 +36,7 @@ sealed partial class SchemataRewriter
             return rewritten;
         }
         // The ternary duplicates operands; a declaration in one (`is T x`, `out var x`)
-        // would be redeclared. And a Sel()-ternary is not valid in a constant context.
+        // would be redeclared. And an IsActive() ternary is not valid in a constant context.
         if (!ExprMutable(node) || DeclaresVariable(node.Left) || DeclaresVariable(node.Right))
         {
             return rewritten;
@@ -60,7 +60,7 @@ sealed partial class SchemataRewriter
         }
 
         // A constant that reaches its slot only because it is constant (`byte b = 127 + 1;`,
-        // `byte b = 1 << 3;`) would stop converting once it is a Sel() ternary (CS0266).
+        // `byte b = 1 << 3;`) would stop converting once it is an IsActive() ternary (CS0266).
         if (ConvertsOnlyAsConstant(node))
         {
             return rewritten;

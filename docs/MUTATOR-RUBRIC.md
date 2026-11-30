@@ -84,7 +84,7 @@ populations of tests, in which case neither is redundant with the other however 
 site counts overlap.
 
 ### Attribution is **not** a gate
-The backstop's inability to pin a compile error to a `Sel()` id → whole-file revert is an
+The backstop's inability to pin a compile error to an `IsActive()` id → whole-file revert is an
 **engine** property — the downstream symptom of a *type-invalid* mutant (G1), not an independent
 reason. It never changes an operator's disposition, and **no rejection reason should ever cite
 it**. The operator property is type-validity; the blast-radius is the engine's problem to

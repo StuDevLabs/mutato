@@ -58,7 +58,7 @@ mutato CLI (src/Mutato.Cli) ──▶ COVER pass (coverage + baseline durations 
                               └─▶ Stryker JSON + HTML
 
 runtime the instrumented code calls into:
-  src/Mutato.Runtime (netstandard2.0, dependency-free): ActiveId, Hit/Sel (coverage),
+  src/Mutato.Runtime (netstandard2.0, dependency-free): ActiveId, Hit/IsActive (coverage),
      LoopStep + GuardStack (loop/recursion guard), ArmDeadline/Checkpoint (deadline),
      Report/BudgetCeiling (generic cooperative-budget seam — knows nothing of TimeProvider)
   src/Mutato.Testing (net8): GuardedTimeProvider — the ONLY TimeProvider-aware component;

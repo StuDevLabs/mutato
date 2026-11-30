@@ -54,7 +54,7 @@ sealed partial class SchemataRewriter
     // - a statement-expression slot (a for incrementor or initializer, the body of a void
     //   lambda or member): the value is discarded, so only the flip, and the swap would be
     //   equivalent. A ternary is not a statement expression (CS0201), so the schema is
-    //   `_ = (Sel(n)==n ? i-- : i++)`. Labelled (for) for an incrementor, which runs every
+    //   `_ = (IsActive(n) ? i-- : i++)`. Labelled (for) for an incrementor, which runs every
     //   iteration, and (stmt) for the rest, which are the shipped statement row in another
     //   spelling.
     // Refused:
@@ -189,7 +189,7 @@ sealed partial class SchemataRewriter
     // - unsigned operands: `+u` is a uint and `-u` a long, so the flip changes the type the
     //   schema has to fit (`uint v = +u;` CS0266), and `-` on a ulong does not exist;
     // - a constant that converts only because it is constant: `short s = -1;` and
-    //   `uint u = +5;` stop compiling once the literal is inside a Sel() ternary (CS0266);
+    //   `uint u = +5;` stop compiling once the literal is inside an IsActive() ternary (CS0266);
     // - a zero operand, where -0 is 0;
     // - a signed minimum (`+int.MinValue`): its negation overflows a checked constant
     //   (CS0220), and in an unchecked context it is itself again.

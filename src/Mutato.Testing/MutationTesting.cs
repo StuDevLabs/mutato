@@ -28,7 +28,7 @@ public static class MutationTesting
     /// <c>MUTANT_ACTIVE_ID</c> environment variable. Use it to gate hooks that should
     /// not run under a normal <c>dotnet test</c>.
     /// </summary>
-    public static bool IsActive =>
+    public static bool IsRunning =>
         MutantContext.HostActive || Environment.GetEnvironmentVariable("MUTANT_ACTIVE_ID") is not null;
 
     /// <summary>The mutant currently switched on; 0 during baseline/coverage passes.</summary>

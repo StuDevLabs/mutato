@@ -19,7 +19,7 @@ sealed partial class SchemataRewriter
             // EnumerableAsyncProcessor, 53 of 96 survivors were ConfigureAwait(false)->true.)
             // Skip an infinite loop's condition too: reachability reads `while (true)` as a
             // constant, and a method whose only exits are returns inside the loop compiles only
-            // because the loop's end is unreachable. A Sel() ternary is not constant, so the
+            // because the loop's end is unreachable. An IsActive() ternary is not constant, so the
             // method falls off its end (CS0161) on its NAME, where no mutant can be blamed and
             // the backstop reverts the whole file. (Real-world: Dekaf, a CAS-retry loop.)
             if (IsConfigureAwaitArgument(node) || IsLoopCondition(node) || !ExprMutable(node)
@@ -60,7 +60,7 @@ sealed partial class SchemataRewriter
         }
 
         // Numeric literal: n -> n±1 (opt-in; noisy, many equivalents). A literal that reaches
-        // its slot only as a constant (`byte b = 127;`) stops converting inside a Sel() ternary.
+        // its slot only as a constant (`byte b = 127;`) stops converting inside an IsActive() ternary.
         if (_numericLiterals && kind == SyntaxKind.NumericLiteralExpression && node.Token.Value is int v)
         {
             if (!ExprMutable(node) || ConvertsOnlyAsConstant(node))

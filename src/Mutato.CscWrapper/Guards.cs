@@ -36,7 +36,7 @@ sealed class RuntimeVisibilityRewriter : CSharpSyntaxRewriter
 /// <summary>
 /// Second pass — weaves the loop / recursion guards into the schemata-rewritten tree,
 /// giving the source front-end parity with the retired IL weave's hazard hardening.
-/// Runs AFTER <see cref="SchemataRewriter"/>: it keys off the <c>MutantContext.Sel(id)</c>
+/// Runs AFTER <see cref="SchemataRewriter"/>: it keys off the <c>MutantContext.IsActive(id)</c>
 /// markers the schemata leaves behind, so a guard is only injected into a scope that
 /// actually contains a mutation — matching the IL weave's "only woven methods" blast
 /// radius (crucial: the loop budget must never fire on an un-mutated legitimate hot loop).
@@ -298,7 +298,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
         return !(returnType is PredefinedTypeSyntax p && p.Keyword.IsKind(SyntaxKind.VoidKeyword));
     }
 
-    // A mutation is "own" if a Sel() marker sits in this scope's body but NOT inside a
+    // A mutation is "own" if an IsActive() marker sits in this scope's body but NOT inside a
     // nested lambda / local function (those are separate scopes with their own guards).
     private static bool HasOwnMutation(SyntaxNode scopeBody)
     {
@@ -319,7 +319,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
                 return false;
             }
 
-            if (LoopWrapper.IsSelCall(n))
+            if (LoopWrapper.IsActiveCall(n))
             {
                 return true;
             }
@@ -413,7 +413,9 @@ sealed class LoopWrapper : CSharpSyntaxRewriter
     public static bool IsNestedScope(SyntaxNode n) =>
         n is LambdaExpressionSyntax or AnonymousMethodExpressionSyntax or LocalFunctionStatementSyntax;
 
-    public static bool IsSelCall(SyntaxNode n) =>
+    // The emitted name exactly, not a suffix: a user's own `UserMutantContext.IsActive(1)` is not a schema, and
+    // the backstop would otherwise prune its conditional along with mutant 1's.
+    public static bool IsActiveCall(SyntaxNode n) =>
         n is InvocationExpressionSyntax inv &&
-        inv.Expression.ToString().EndsWith("MutantContext.Sel", StringComparison.Ordinal);
+        inv.Expression.ToString() == SchemataRewriter.IsActiveName;
 }

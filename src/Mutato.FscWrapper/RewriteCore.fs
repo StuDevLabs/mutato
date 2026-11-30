@@ -358,7 +358,7 @@ let private lineTextAt (ft: FileText) (line: int) =
 // ---------- candidates ----------
 
 /// One catalogued mutant: a replacement, the sub-range of the site it replaces, and the id
-/// the Sel-chain dispatches on. N of these share a Cand — the site is collected once, and
+/// the IsActive chain dispatches on. N of these share a Cand — the site is collected once, and
 /// the site's whole slice is copied once per Mut into the schema chain.
 ///
 /// The RANGE belongs here rather than on the Cand, and that is not tidiness: two candidates
@@ -411,7 +411,7 @@ type private Cand =
     }
 
 /// The replacement SET per operator — every entry becomes its own catalogued mutant at
-/// the site, dispatched by the Sel-chain (see `render`). Keyed by the operator names the
+/// the site, dispatched by the IsActive chain (see `render`). Keyed by the operator names the
 /// parser produces for infix applications; categories match the C# engine's catalog
 /// vocabulary.
 ///
@@ -2882,7 +2882,7 @@ let private patternRows (cx: FileScan) (e: SynExpr) =
     [
         if gated GatedOperator.PatternConstants then
             // The site is the WHOLE `match`, never the pattern, and that is forced rather than
-            // chosen: a schema is `(if Mutato.MutantContext.Sel … then A else B)`, an
+            // chosen: a schema is `(if Mutato.MutantContext.IsActive … then A else B)`, an
             // EXPRESSION, and no F# pattern position admits one. The only place a schema can
             // stand is around the match itself, so each arm carries a complete copy of it and
             // the constant differs between them — `mk`'s `mRepl` sub-range does the rest,
@@ -3313,16 +3313,16 @@ let private candidatesInFile
         })
 
 // ---------- splicing ----------
-// Schemata — one Sel-chain per site, one arm per replacement, the F# spelling of the
-// C# engine's `(Sel(a)==a ? m1 : Sel(b)==b ? m2 : orig)` ternary chain:
+// Schemata — one IsActive chain per site, one arm per replacement, the F# spelling of the
+// C# engine's `(IsActive(a) ? m1 : IsActive(b) ? m2 : orig)` ternary chain:
 //
-//   (if Mutato.MutantContext.Sel <id1> = <id1> then <mut1>
-//    elif Mutato.MutantContext.Sel <id2> = <id2> then <mut2>
+//   (if Mutato.MutantContext.IsActive <id1> then <mut1>
+//    elif Mutato.MutantContext.IsActive <id2> then <mut2>
 //    else <orig>)
 //
 // A DISTINCT id per arm, not one group id per site: the coverage map is keyed by mutant
 // id, so a shared id would leave every sibling looking uncovered and the orchestrator
-// would never schedule it. Sel records coverage on every evaluation (dormant included),
+// would never schedule it. IsActive records coverage on every evaluation (dormant included),
 // which is what feeds the baseline coverage pass — and at baseline (ActiveId = 0) no arm
 // matches, so every id in the chain is evaluated and recorded, exactly as before.
 // Nested candidates duplicate inner schemata into EVERY arm (same shape a bottom-up
@@ -3413,7 +3413,7 @@ let rec private render
             if n.C.Start >= cur then
                 appendGap n.C.Start
                 let schemStart = sb.Length
-                let mutable opener = n.C.Prefix + "(if Mutato.MutantContext.Sel "
+                let mutable opener = n.C.Prefix + "(if Mutato.MutantContext.IsActive "
 
                 for m in n.C.Muts do
                     // Each arm is PARENTHESISED (#229). An arm's text is the site's own slice,
@@ -3429,8 +3429,8 @@ let rec private render
                     // which `outCol` already carries into the copy's re-indent delta. The final
                     // `else` arm needs no wrap: the schema's own `)` closes right behind it, so
                     // there is no following token for a trailing construct to swallow.
-                    appendText (opener + string m.Id + " = " + string m.Id + " then (")
-                    opener <- " elif Mutato.MutantContext.Sel "
+                    appendText (opener + string m.Id + " then (")
+                    opener <- " elif Mutato.MutantContext.IsActive "
                     let mutStart = sb.Length
 
                     let mutText, mutSpans =
@@ -4984,7 +4984,7 @@ let private frontRun (cx: Rewrite) (dropped: HashSet<int>) =
 // wrong. The parse gate drops 2 of 1,476 in the guilty file and the other 6,523
 // candidates in the library compile in 87s. What is wrong is how much TEXT one file
 // renders: `Fitting/NonLinearRegression.fs` carries 1,442 sites in 1,270 lines, nested
-// up to 12 deep, and the Sel-chain copies a site's whole slice per arm — so nested
+// up to 12 deep, and the IsActive chain copies a site's whole slice per arm — so nested
 // sites MULTIPLY, and 74 KB of source renders as 6.5 MB. That is 88x, against the
 // library's median of 2.0x and a next-worst file of 293 KB. The compiler's
 // trait-constraint solver then rescans an unsolved set that grew with the copies.

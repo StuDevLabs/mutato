@@ -311,7 +311,7 @@ sealed partial class SchemataRewriter
     //
     // Flow-validity — the CS0161 blocker parked on the general jump/return/throw removal
     // row — cannot fire on this shape. The schema KEEPS the original statement and makes it
-    // conditional on Sel(), so the compiler sees exactly the guard-not-taken fall-through
+    // conditional on IsActive(), so the compiler sees exactly the guard-not-taken fall-through
     // the original `if` already forced it to accept. `Else: null` is load-bearing for that:
     // removing an `if/else` whose arms both return would delete every return on the path.
     public override SyntaxNode? VisitIfStatement(IfStatementSyntax node)
@@ -336,7 +336,7 @@ sealed partial class SchemataRewriter
             // to the ENCLOSING block, which is precisely why the jump-bodied idiom works —
             // `text` is definitely assigned on the fall-through. The schema's wrapper block
             // re-scopes it, and every later use becomes CS0103 reported at `Use(text)`, OUTSIDE
-            // the schema, so the backstop cannot pin it on a Sel() id and reverts the whole
+            // the schema, so the backstop cannot pin it on an IsActive() id and reverts the whole
             // file — taking every innocent mutant in it. Same reason BlockRemoval refuses
             // `M(out var x);`, and deliberately the same conservative shape: a condition whose
             // declaration is used only inside the jump would be safe, but proving that needs a

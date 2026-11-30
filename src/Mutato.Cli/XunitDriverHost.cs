@@ -92,7 +92,7 @@ internal static class ColdOneShot
     public static void Prepare()
     {
         // Deliberately NOT setting MutantContext.HostActive: a cold subprocess advertises itself
-        // through MUTANT_ACTIVE_ID (which MutationTesting.IsActive already reads), so setting it
+        // through MUTANT_ACTIVE_ID (which MutationTesting.IsRunning already reads), so setting it
         // would be a no-op that implied this process is a warm host.
 
         // A mutated Debug.Assert would FailFast, which reports as a crash rather than the test
