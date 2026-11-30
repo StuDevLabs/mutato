@@ -93,7 +93,7 @@ public sealed class GitScope
             if (AbbreviatedHash.OldPackIndexes(gitDir) is [var idx, .. var more])
             {
                 return $" — pack index {idx} is an old version (1) that mutato can't read; "
-                    + AbbreviatedHash.ReindexAdvice(idx)
+                    + "`git index-pack --index-version=2` on its pack rewrites it as version 2"
                     + (more.Count > 0 ? $" (and {more.Count} more pack index(es) need the same)" : "");
             }
 
@@ -380,7 +380,7 @@ public sealed class GitScope
             catch (Exception e)
             {
                 throw new InvalidOperationException(
-                    $"short hash '{prefix}' matches object {hex}, which can't be read ({e.Message})", e);
+                    $"short hash '{prefix}' matches object {hex}, which can't be read ({e.Message}); pass the full commit hash", e);
             }
 
             using (raw.Stream)
@@ -402,7 +402,7 @@ public sealed class GitScope
                 Console.Error.WriteLine(
                     $"--since: short hash '{prefix}' is ambiguous — it matches {commits.Count} commits ("
                   + string.Join(", ", commits.Select(h => h.ToString()[..12]))
-                  + "). Give more digits.");
+                  + "). Give more digits, or the full commit hash.");
                 return (null, false);
         }
     }
