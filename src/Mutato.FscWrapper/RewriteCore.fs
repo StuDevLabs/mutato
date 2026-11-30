@@ -3667,8 +3667,7 @@ let Run
         // bearing files are mutated, and their diagnostics come back at coordinates blame cannot
         // trust. The blame loops' own fail-open branches are only reachable from there, which is
         // what the fixtures use it for.
-        let mutateGenerated =
-            EnvKnobs.FSharpMutateGenerated.Value = "1"
+        let mutateGenerated = EnvKnobs.FSharpMutateGenerated.Value = "1"
 
         let defines =
             argv
@@ -4470,17 +4469,14 @@ let Run
             //
             // The expensive verdicts stay with the real compiler for the same reason: a whole-file
             // revert and a project bail are FCS's to suggest and `fsc`'s to make.
-            let frontRunEnabled =
-                not noBackstop
-                && EnvKnobs.FSharpNoFrontRun.Value <> "1"
+            let frontRunEnabled = not noBackstop && EnvKnobs.FSharpNoFrontRun.Value <> "1"
             // The recovery bisect's escape hatch (#237) — the same shape and the same reason as
             // `MUTATO_FSHARP_NO_FRONTRUN` and #244's `MUTATO_FSHARP_MUTATE_GENERATED`. Set it and
             // the front-run reverts to #240's all-or-nothing handover: the A/B that prices the
             // bisect on a real target, and the way the fail-open branches underneath it — a project
             // that will not check clean at all, an error nothing can attribute — stay reachable from
             // a fixture whether or not today's engine can still get to them.
-            let bisectEnabled =
-                EnvKnobs.FSharpNoBisect.Value <> "1"
+            let bisectEnabled = EnvKnobs.FSharpNoBisect.Value <> "1"
             // Set when a whole-project check refuses to answer inside its bound (#285). It is not a
             // verdict about any arm — nothing an expired check saw is kept — but it IS evidence
             // about the PROJECT, and #287's narrowing is the one consumer that may act on it: this
@@ -4920,8 +4916,7 @@ let Run
             // a narrowing and not the collection-time byte cap the same measurement would support:
             // a cap would be a number deciding which mutants exist, which is exactly what #241
             // objected to, and this cannot be.
-            let narrowEnabled =
-                EnvKnobs.FSharpNoNarrow.Value <> "1"
+            let narrowEnabled = EnvKnobs.FSharpNoNarrow.Value <> "1"
 
             /// Replaces the DERIVED per-pass bound below. It can only tighten: the clamp against
             /// the probe bound is what keeps the bisect's premise true (see there).
