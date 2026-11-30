@@ -20,6 +20,10 @@ public class CalcTests
     [Fact]
     public void Threshold_pins_the_cctor() => Assert.Equal(15, Calc.Threshold);
 
+    // The .cctor mutant fails this one too: a cold run that stops at its first failure fails one of the two.
+    [Fact]
+    public void Threshold_is_above_ten() => Assert.True(Calc.Threshold > 10);
+
     // Covers Twice without killing its mutant: 0 + 0 == 0 - 0.
     [Fact]
     public void Twice_zero() => Assert.Equal(0, Calc.Twice(0));

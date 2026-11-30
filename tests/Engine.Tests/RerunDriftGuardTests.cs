@@ -89,7 +89,7 @@ public class RerunDriftGuardTests
 
         // The FIELD signal's healthy half (#334). CI reads the trace file; a user's run has no
         // trace and no guard, so the worker pushes the same number to the run itself once one name
-        // crosses WorkerEntry.RecurringMissThreshold. A clean resolver crosses nothing, and a
+        // crosses LastChanceResolver.RecurringMissThreshold. A clean resolver crosses nothing, and a
         // signal that fires on healthy runs is the cry-wolf failure #302 named — so silence here
         // is as load-bearing as the note in the leaking half below.
         await Assert.That(clean.Merged).DoesNotContain("repeatedly failed to bind");
@@ -147,7 +147,7 @@ public class RerunDriftGuardTests
         // first worker to cross, while the summary note carries the run's totals. (This run is
         // --no-html, so the trust banner renders nothing; TrustNotesTests asserts that sentence.)
         await Assert.That(leaky.Merged).Contains("and never got it").Because(
-            "the worker crossed WorkerEntry.RecurringMissThreshold and said nothing to the run. "
+            "the worker crossed LastChanceResolver.RecurringMissThreshold and said nothing to the run. "
             + $"MUTATO_BIND_TRACE worst repeat over the whole run: {WorstRepeatedMiss(leakyTrace)}."
             + $"\n{leaky.Merged}");
         await Assert.That(leaky.Merged).Contains("repeatedly failed to bind");

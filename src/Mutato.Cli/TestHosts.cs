@@ -9,18 +9,13 @@ internal sealed record ShadowSplit(string Consumer, string Shadowed, Version Wan
 /// exposed as data so the parent never re-branches on the host string.</summary>
 /// <param name="Name">The canonical host string (aliases keep their spelling).</param>
 /// <param name="ColdViaWorker">The cold one-shot routes through a mutato cold worker
-/// (<see cref="TestHostRegistry.RunColdAsync"/>) rather than a bare `dotnet exec tests.dll`.
-/// Routing through the worker is what MAKES a first-failure bail and stall guard possible,
-/// but whether the worker actually implements them is <paramref name="ColdWorkerBails"/>.</param>
-/// <param name="ColdWorkerBails">The cold worker bails at the first failure and honours
-/// MUTANT_STALL_MS (see XunitV3Worker.RunCold). VSTest's cold runner replays the whole suite
-/// to completion and watches for neither, so the tail promise and the stall env must not be
-/// advertised/set for it.</param>
+/// (<see cref="TestHostRegistry.RunColdAsync"/>, which runs <see cref="ColdOneShot"/>) rather than a bare
+/// `dotnet exec tests.dll`, so it bails at the first failure and honours MUTANT_STALL_MS.</param>
 /// <param name="UsesMtpPlatform">The warm host drives Microsoft.Testing.Platform in-process
 /// (directly, or as the tunit-direct fallback) — subject to the MTP 2.x floor gate.</param>
 /// <param name="RequiresVsTestAdapters">The warm host needs *testadapter*.dll files beside
 /// the tests to exist at all.</param>
-internal sealed record TestHostInfo(string Name, bool ColdViaWorker, bool ColdWorkerBails,
+internal sealed record TestHostInfo(string Name, bool ColdViaWorker,
     bool UsesMtpPlatform, bool RequiresVsTestAdapters);
 
 /// <summary>
@@ -287,26 +282,22 @@ internal static class TestHostRegistry
         "xunit" => new TestHostInfo(
             host,
             ColdViaWorker: true,
-            ColdWorkerBails: true,
             UsesMtpPlatform: false,
             RequiresVsTestAdapters: false),
         "nunit" => new TestHostInfo(
             host,
             ColdViaWorker: true,
-            ColdWorkerBails: true,
             UsesMtpPlatform: false,
             RequiresVsTestAdapters: false),
         "vstest" => new TestHostInfo(
             host,
             ColdViaWorker: true,
-            ColdWorkerBails: false,
             UsesMtpPlatform: false,
             RequiresVsTestAdapters: true),
         "mtp" or "mtp-inproc" or "tunit-direct" or "tunit-runner" =>
             new TestHostInfo(
                 host,
                 ColdViaWorker: false,
-                ColdWorkerBails: false,
                 UsesMtpPlatform: true,
                 RequiresVsTestAdapters: false),
         _ => throw new InvalidOperationException(
@@ -494,7 +485,7 @@ internal static class TestHostRegistry
         string testDll,
         TestSelection? selection) => hostKind switch
         {
-            "vstest" => VsTestWorker.RunCold(testDll, selection),
+            "vstest" => await VsTestHost.RunCold(testDll, selection),
             "nunit" => await NUnitHost.RunCold(testDll, selection),
             "xunit" => UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
                 ? await XunitDriverHost.RunCold(testDll, selection)

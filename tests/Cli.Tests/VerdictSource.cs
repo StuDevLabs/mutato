@@ -46,6 +46,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/TestHosts.cs",
         "src/Mutato.Cli/WarmHostLoop.cs",
         "src/Mutato.Cli/WorkerEntry.cs",
+        "src/Mutato.Cli/LastChanceResolver.cs",
         "src/Mutato.Cli/WorkerProtocol.cs",
         "src/Mutato.Cli/WorkerPool.cs",
         "src/Mutato.Cli/RunSink.cs",

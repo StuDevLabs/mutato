@@ -7,7 +7,8 @@ namespace Engine.Tests;
 /// a green baseline, exact warm verdicts (kill + covered-survivor), theory-row handling,
 /// --test-class scoping (tripwire), and BOTH cold verdicts — the cold path must run through
 /// the host's one-shot worker, because a VSTest app's auto-generated Main is empty
-/// (`dotnet exec tests.dll` exits 0, which would score every cold mutant Survived).
+/// (`dotnet exec tests.dll` exits 0, which would score every cold mutant Survived). That worker
+/// stops at the first failure (<see cref="ColdKillStopsAtFirstFailure"/>).
 /// </summary>
 public class VsTestHostTests
 {
@@ -20,8 +21,10 @@ public class VsTestHostTests
         var fx = Harness.Fixture("VsTestOnly");
         var scratch = Harness.ScratchDir("vstest-host");
         var report = Path.Combine(scratch, "report.json");
+        var traceFile = Path.Combine(scratch, "trace.jsonl");
 
         var r = Harness.Mutate("VsTestOnly",
+            ColdTraceEnv(traceFile),
             "--project", Path.Combine(fx, "VsTestOnly", "VsTestOnly.csproj"),
             "--test-project", Path.Combine(fx, "VsTestOnly.Tests", "VsTestOnly.Tests.csproj"),
             flag, value,
@@ -47,6 +50,28 @@ public class VsTestHostTests
         await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — via the one-shot worker
         await Assert.That(StatusOf("2 - 3")).IsEqualTo("Survived"); // cold survivor: scope never inits Untouched
+        await ColdKillStopsAtFirstFailure(report, traceFile, r.Merged);
+    }
+
+    /// <summary>A trace to read the cold attempts from, with the cold probe off so the .cctor mutant reaches one.</summary>
+    private static Dictionary<string, string> ColdTraceEnv(string traceFile) =>
+        new() { ["MUTATO_TRACE"] = traceFile, ["MUTATO_COLD_PROBE"] = "0" };
+
+    /// <summary>The cold one-shot for "10 - 5" exits at its first failure: two tests fail under it, and a run to the
+    /// end of the suite fails both. This is the assertion that reverts if VSTest's cold path stops bailing.</summary>
+    private static async Task ColdKillStopsAtFirstFailure(string report, string traceFile, string merged)
+    {
+        var id = Harness.ReportMutantNodes(report).Single(m => (string?)m["replacement"] == "10 - 5")["id"]!.ToString();
+        var attempts = RunTraceTests.Trace.Read(traceFile)
+            .Spans("mutato.cold.attempt")
+            .Where(a => a["id"]?.ToString() == id)
+            .ToList();
+        await Assert.That(attempts).IsNotEmpty().Because(merged);
+        foreach (var attempt in attempts)
+        {
+            await Assert.That((string?)attempt["exit_reason"]).IsEqualTo("test-failed").Because(attempt.ToJsonString());
+            await Assert.That((int?)attempt["tests_failed"]).IsEqualTo(1).Because(attempt.ToJsonString());
+        }
     }
 
     [Test, NotInParallel("fixture:NUnitVsTest")]
@@ -247,8 +272,10 @@ public class VsTestHostTests
         var fx = Harness.Fixture("MsTestClassic");
         var scratch = Harness.ScratchDir("mstest-classic-host");
         var report = Path.Combine(scratch, "report.json");
+        var traceFile = Path.Combine(scratch, "trace.jsonl");
 
         var r = Harness.Mutate("MsTestClassic",
+            ColdTraceEnv(traceFile),
             "--project", Path.Combine(fx, "MsTestClassic", "MsTestClassic.csproj"),
             "--test-project", Path.Combine(fx, "MsTestClassic.Tests", "MsTestClassic.Tests.csproj"),
             "--json", report,
@@ -271,6 +298,7 @@ public class VsTestHostTests
         await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // warm kill: Adds + both DataRow rows
         await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — MSTest one-shot
+        await ColdKillStopsAtFirstFailure(report, traceFile, r.Merged);
     }
 
     [Test, NotInParallel("fixture:VsTestOnly")]
