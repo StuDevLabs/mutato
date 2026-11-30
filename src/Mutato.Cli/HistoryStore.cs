@@ -11,9 +11,6 @@ namespace Mutato.Cli;
 /// </summary>
 internal static class HistoryStore
 {
-    /// <summary>Overrides where the cache is: the directory a CI cache step saves and restores.</summary>
-    public const string CacheDirVariable = "MUTATO_CACHE_DIR";
-
     /// <summary>How long a writer waits for another run, in another worktree, to finish writing.</summary>
     private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(30);
 
@@ -21,7 +18,7 @@ internal static class HistoryStore
     /// (<c>$XDG_CACHE_HOME</c> or <c>~/.cache</c>, <c>~/Library/Caches</c>, <c>%LOCALAPPDATA%</c>).</summary>
     public static string CacheRoot()
     {
-        if (Environment.GetEnvironmentVariable(CacheDirVariable) is { Length: > 0 } dir)
+        if (EnvKnobs.CacheDir.Value is { Length: > 0 } dir)
         {
             return Path.GetFullPath(dir);
         }

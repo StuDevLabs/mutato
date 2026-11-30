@@ -15,7 +15,7 @@ internal static class SuiteSilence
     // Fault injection for the hung-test E2E tests, in the MUTATO_INJECT_* family: never set by a real
     // run, and the only way to reach these paths without waiting out the real limits.
     private static readonly TimeSpan? Injected =
-        int.TryParse(Environment.GetEnvironmentVariable("MUTATO_INJECT_SILENCE_MS"), out var ms) && ms > 0
+        int.TryParse(EnvKnobs.InjectSilenceMs.Value, out var ms) && ms > 0
             ? TimeSpan.FromMilliseconds(ms)
             : null;
 

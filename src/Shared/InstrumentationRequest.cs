@@ -37,21 +37,6 @@ internal sealed record InstrumentationTarget(string Project, string Assembly, st
 /// </summary>
 internal sealed record InstrumentationRequest
 {
-    public const string CatalogKey = "MUTATO_CATALOG";
-    public const string OnlyKey = "MUTATO_ONLY";
-    public const string OnlyTfKey = "MUTATO_ONLY_TF";
-    public const string FilterKey = "MUTATO_FILTER";
-    public const string FilesKey = "MUTATO_FILES";
-    public const string SinceFilesKey = "MUTATO_SINCE_FILES";
-    public const string NumericKey = "MUTATO_NUMERIC";
-    public const string DataDetailKey = "MUTATO_DATA_DETAIL";
-    public const string GatedKey = "MUTATO_GATED";
-    public const string IncludeGeneratedKey = "MUTATO_INCLUDE_GENERATED";
-    public const string IgnoreMethodsKey = "MUTATO_IGNORE_METHODS";
-    public const string NoAwaitGuardKey = "MUTATO_NO_AWAIT_GUARD";
-    public const string NoOptimizeKey = "MUTATO_NO_OPTIMIZE";
-    public const string TargetsKey = "MUTATO_TARGETS";
-
     // ignore-methods travels as one value: `|` can't appear in a method name or a glob.
     const char IgnoreMethodsSeparator = '|';
 
@@ -159,7 +144,7 @@ internal sealed record InstrumentationRequest
     /// <summary>The run's targets, when it names them in a list (ADR 0002): each compile looks itself up in it
     /// (<see cref="ForCompile"/>), and one that isn't there passes through. It replaces <see cref="OnlyAssembly"/>,
     /// <see cref="OnlyTargetFramework"/> and <see cref="CatalogPath"/>, which a request with a list leaves empty: they
-    /// are each target's own. Travels as a file (<see cref="TargetsKey"/>), since paths and framework monikers carry
+    /// are each target's own. Travels as a file (<see cref="EnvKnobs.Targets"/>), since paths and framework monikers carry
     /// every separator a single value could use. Null = the single-target keys.</summary>
     public IReadOnlyList<InstrumentationTarget>? Targets
     {
@@ -205,73 +190,73 @@ internal sealed record InstrumentationRequest
         var env = new Dictionary<string, string>();
         if (CatalogPath.Length > 0)
         {
-            env[CatalogKey] = CatalogPath;
+            env[EnvKnobs.Catalog.Name] = CatalogPath;
         }
 
         if (Targets is { } targets)
         {
-            env[TargetsKey] = WriteTargets(targets);
+            env[EnvKnobs.Targets.Name] = WriteTargets(targets);
         }
 
         if (OnlyAssembly.Length > 0)
         {
-            env[OnlyKey] = OnlyAssembly;
+            env[EnvKnobs.Only.Name] = OnlyAssembly;
         }
 
         if (OnlyTargetFramework.Length > 0)
         {
-            env[OnlyTfKey] = OnlyTargetFramework;
+            env[EnvKnobs.OnlyTf.Name] = OnlyTargetFramework;
         }
 
         if (TypeFilter is not null)
         {
-            env[FilterKey] = TypeFilter;
+            env[EnvKnobs.Filter.Name] = TypeFilter;
         }
 
         if (FileGlobs is not null)
         {
-            env[FilesKey] = FileGlobs;
+            env[EnvKnobs.Files.Name] = FileGlobs;
         }
 
         if (SinceFiles is { } sinceFiles)
         {
-            env[SinceFilesKey] = WriteSinceList(sinceFiles);
+            env[EnvKnobs.SinceFiles.Name] = WriteSinceList(sinceFiles);
         }
 
         if (NumericLiterals)
         {
-            env[NumericKey] = "1";
+            env[EnvKnobs.Numeric.Name] = "1";
         }
 
         if (DataDetail)
         {
-            env[DataDetailKey] = "1";
+            env[EnvKnobs.DataDetail.Name] = "1";
         }
 
         if (Gated.Count > 0)
         {
-            env[GatedKey] = GatedOperators.Csv(Gated);
+            env[EnvKnobs.Gated.Name] = GatedOperators.Csv(Gated);
         }
 
         if (IncludeGenerated)
         {
-            env[IncludeGeneratedKey] = "1";
+            env[EnvKnobs.IncludeGenerated.Name] = "1";
         }
 
         if (IgnoreMethods.Count > 0)
         {
-            env[IgnoreMethodsKey] = string.Join(IgnoreMethodsSeparator, IgnoreMethods);
+            env[EnvKnobs.IgnoreMethods.Name] = string.Join(IgnoreMethodsSeparator, IgnoreMethods);
         }
 
         // Default-on, so the keys carry the opt-outs: a bare wrapper invocation guards and optimizes too.
         if (!AwaitGuard)
         {
-            env[NoAwaitGuardKey] = "1";
+            env[EnvKnobs.NoAwaitGuard.Name] = "1";
         }
 
         if (!Optimize)
         {
-            env[NoOptimizeKey] = "1";
+            env[EnvKnobs.NoOptimize.Name] = "1";
         }
 
         return env;
@@ -375,7 +360,7 @@ internal sealed record InstrumentationRequest
     public static InstrumentationRequest FromEnvironment(Func<string, string?> env)
     {
         IReadOnlyList<string>? sinceFiles = null;
-        if (env(SinceFilesKey) is { Length: > 0 } sinceList && File.Exists(sinceList))
+        if (env(EnvKnobs.SinceFiles.Name) is { Length: > 0 } sinceList && File.Exists(sinceList))
         {
             try
             {
@@ -390,22 +375,22 @@ internal sealed record InstrumentationRequest
 
         return new InstrumentationRequest
         {
-            CatalogPath = env(CatalogKey) ?? "",
-            OnlyAssembly = env(OnlyKey) ?? "",
-            OnlyTargetFramework = env(OnlyTfKey) ?? "",
-            TypeFilter = NonEmpty(env(FilterKey)),
-            FileGlobs = NonEmpty(env(FilesKey)),
+            CatalogPath = env(EnvKnobs.Catalog.Name) ?? "",
+            OnlyAssembly = env(EnvKnobs.Only.Name) ?? "",
+            OnlyTargetFramework = env(EnvKnobs.OnlyTf.Name) ?? "",
+            TypeFilter = NonEmpty(env(EnvKnobs.Filter.Name)),
+            FileGlobs = NonEmpty(env(EnvKnobs.Files.Name)),
             SinceFiles = sinceFiles,
-            NumericLiterals = env(NumericKey) == "1",
-            DataDetail = env(DataDetailKey) == "1",
-            Gated = GatedOperators.Parse(env(GatedKey)),
-            IncludeGenerated = env(IncludeGeneratedKey) == "1",
-            IgnoreMethods = (env(IgnoreMethodsKey) ?? "").Split(
+            NumericLiterals = env(EnvKnobs.Numeric.Name) == "1",
+            DataDetail = env(EnvKnobs.DataDetail.Name) == "1",
+            Gated = GatedOperators.Parse(env(EnvKnobs.Gated.Name)),
+            IncludeGenerated = env(EnvKnobs.IncludeGenerated.Name) == "1",
+            IgnoreMethods = (env(EnvKnobs.IgnoreMethods.Name) ?? "").Split(
                 IgnoreMethodsSeparator,
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-            AwaitGuard = env(NoAwaitGuardKey) != "1",
-            Optimize = env(NoOptimizeKey) != "1",
-            Targets = env(TargetsKey) is { Length: > 0 } targets ? ReadTargets(targets) : null,
+            AwaitGuard = env(EnvKnobs.NoAwaitGuard.Name) != "1",
+            Optimize = env(EnvKnobs.NoOptimize.Name) != "1",
+            Targets = env(EnvKnobs.Targets.Name) is { Length: > 0 } targets ? ReadTargets(targets) : null,
         };
     }
 

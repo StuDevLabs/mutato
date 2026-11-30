@@ -14,8 +14,8 @@ using Mutato;
 // defines, langversion, nullable, analyzers) for free by parsing that rsp with
 // Roslyn's own command-line parser.
 
-static string RealHost() => Environment.GetEnvironmentVariable("MUTATO_DOTNET_HOST") ?? "/usr/local/share/dotnet/dotnet";
-static string RealDll() => Environment.GetEnvironmentVariable("MUTATO_REAL_CSC") ?? throw new("MUTATO_REAL_CSC not set");
+static string RealHost() => EnvKnobs.DotnetHost.Value ?? "/usr/local/share/dotnet/dotnet";
+static string RealDll() => EnvKnobs.RealCsc.Value ?? throw new($"{EnvKnobs.RealCsc.Name} not set");
 
 var argv = args; // e.g. [ "/noconfig", "@/tmp/x.rsp" ]
 var log = new StringBuilder();
@@ -122,9 +122,7 @@ try
 
     // First pass: rewrite each user file into an in-memory mutated tree. The loop itself
     // (per-file boundary, guard weaving) lives in RewriteCore so the in-process
-    // rewriter tests drive the exact code this wrapper ships. MUTATO_FAULT_FILE is
-    // test-only fault injection (never set in normal runs) exercising the per-file
-    // boundary — the direct regression for #101/G-101.
+    // rewriter tests drive the exact code this wrapper ships.
     var phase = Stopwatch.StartNew();
     var (mutatedTrees, catalog) = RewriteCore.Rewrite(comp, userSources, pathToTree,
         parsed.ParseOptions,
@@ -132,8 +130,7 @@ try
         new RewriteOptions(typeMatches, request.Gated, numericLiterals, dataDetail,
             IgnoreMethods: request.IgnoreMethods,
             AwaitGuard: request.AwaitGuard,
-            Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
-            FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),
+            Guards: EnvKnobs.NoGuards.Value != "1"),
         Log, ledger);
     Log(
         $"[csc-mutato] phase rewrite {phase.ElapsedMilliseconds}ms ({userSources.Count} files in scope, {mutatedTrees.Count} touched)");
@@ -144,7 +141,7 @@ try
     // Compile-error backstop (source analog of the ILVerify backstop): build the
     // mutated compilation, drop any mutant whose rewrite doesn't compile (return-type
     // changes, target-typing, etc), and only then hand valid sources to the real csc.
-    if (mutatedTrees.Count > 0 && Environment.GetEnvironmentVariable("MUTATO_NO_BACKSTOP") != "1")
+    if (mutatedTrees.Count > 0 && EnvKnobs.NoBackstop.Value != "1")
     {
         phase.Restart();
         var dropped = Backstop.Prune(comp, mutatedTrees, runtime.BackstopRefs, compOptions,
@@ -163,7 +160,7 @@ try
     // MUTATO_FAULT_BAIL is test-only fault injection (never set in normal runs) for the two
     // bail paths below, which the backstop otherwise keeps out of reach: `compile` plants an
     // error the real csc rejects, `throw` fails the wrapper once the catalog is on disk.
-    var faultBail = Environment.GetEnvironmentVariable("MUTATO_FAULT_BAIL");
+    var faultBail = EnvKnobs.FaultBail.Value;
     if (faultBail == "compile" && rewrittenMap.Count > 0)
     {
         File.AppendAllText(rewrittenMap.Values.First(), "\n#error injected compile fault (MUTATO_FAULT_BAIL)\n");
@@ -251,13 +248,13 @@ catch (Exception ex)
 }
 finally
 {
-    var logFile = Environment.GetEnvironmentVariable("MUTATO_LOG");
+    var logFile = EnvKnobs.Log.Value;
     if (logFile is not null)
     {
         File.AppendAllText(logFile, log.ToString());
     }
 
-    if (Environment.GetEnvironmentVariable("MUTATO_TRACE_BUILD_DIR") is { Length: > 0 } traceDir)
+    if (EnvKnobs.TraceBuildDir.Value is { Length: > 0 } traceDir)
     {
         trace["start_utc"] = traceStarted.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
         trace["total_ms"] = traceClock.Elapsed.TotalMilliseconds;
@@ -577,7 +574,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
 (string? InjectedPath, string? Dll, SyntaxTree? Tree, List<MetadataReference> BackstopRefs) WireRuntime(
     CSharpParseOptions parseOptions, string mutantDir, List<MetadataReference> refs)
 {
-    var runtimeDll = Environment.GetEnvironmentVariable("MUTATO_RUNTIME");
+    var runtimeDll = EnvKnobs.Runtime.Value;
     string? injectedRuntimePath = null;
     SyntaxTree? runtimeTree = null;
     var backstopRefs = new List<MetadataReference>(refs);

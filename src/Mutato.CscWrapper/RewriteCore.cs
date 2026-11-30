@@ -128,7 +128,7 @@ static class RewriteCore
                         options.FaultFile,
                         StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidOperationException("injected rewrite fault (MUTATO_FAULT_FILE)");
+                    throw new InvalidOperationException("injected rewrite fault (FaultFile)");
                 }
 
                 var model = comp.GetSemanticModel(tree);

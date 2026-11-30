@@ -49,6 +49,7 @@
          hand-kept list going stale when a row is added. -->
     <Compile Include="..\..\src\Shared\GatedOperators.cs" Link="Shared\GatedOperators.cs" />
     <Compile Include="..\..\src\Shared\InstrumentationRequest.cs" Link="Shared\InstrumentationRequest.cs" />
+    <Compile Include="..\..\src\Shared\EnvKnobs.cs" Link="Shared\EnvKnobs.cs" />
     <!-- Same trick as csc-mutato's own csproj: Injected.Load reads this resource, so the
          harness injects the real, single-source-of-truth runtime into mutated snippets. -->
     <EmbeddedResource Include="..\..\src\Mutato.Runtime\MutantContext.cs" LogicalName="MutantContext.cs" />

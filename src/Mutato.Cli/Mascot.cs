@@ -107,7 +107,7 @@ internal static class Mascot
     /// <summary>`--mascot`, else MUTATO_MASCOT, else auto. An unrecognised value is auto rather
     /// than an error: a mascot is not worth failing a run over.</summary>
     public static Mode ParseMode(string? flag) =>
-        (flag ?? Environment.GetEnvironmentVariable("MUTATO_MASCOT"))?.Trim().ToLowerInvariant() switch
+        (flag ?? EnvKnobs.Mascot.Value)?.Trim().ToLowerInvariant() switch
         {
             "never" or "off" or "no" or "false" or "0" => Mode.Never,
             "always" or "on" or "yes" or "true" or "1" => Mode.Always,
@@ -192,7 +192,7 @@ internal static class Mascot
             "SSH_CONNECTION",
             "SSH_TTY",
             "KITTY_WINDOW_ID",
-            "MUTATO_MASCOT"
+            EnvKnobs.Mascot.Name
         ])
         {
             w.WriteLine($"  {name,-23} : {Fmt(Environment.GetEnvironmentVariable(name))}");

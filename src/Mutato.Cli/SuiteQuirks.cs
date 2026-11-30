@@ -45,7 +45,7 @@ internal static class SuiteQuirks
     {
         // The escape hatch, and the A/B switch the regression fixture uses to prove the quirk is what
         // makes it pass.
-        if (Environment.GetEnvironmentVariable("MUTATO_NO_QUIRKS") == "1")
+        if (EnvKnobs.NoQuirks.Value == "1")
         {
             return;
         }

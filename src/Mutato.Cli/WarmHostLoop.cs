@@ -330,10 +330,10 @@ internal static class WarmHostLoop
     // 449 mutants, spread over 11 lanes, never came close to three in a row) and what separates
     // this from the burst rule's territory.
     private static readonly int InjectDriftMs =
-        int.TryParse(Environment.GetEnvironmentVariable("MUTATO_INJECT_DRIFT_MS"), out var ms) ? ms : 0;
-    private static readonly bool InjectHang = Environment.GetEnvironmentVariable("MUTATO_INJECT_HANG") == "1";
+        int.TryParse(EnvKnobs.InjectDriftMs.Value, out var ms) ? ms : 0;
+    private static readonly bool InjectHang = EnvKnobs.InjectHang.Value == "1";
     private static readonly int InjectSqueezeEvery =
-        int.TryParse(Environment.GetEnvironmentVariable("MUTATO_INJECT_SQUEEZE"), out var n) && n > 0 ? n : 0;
+        int.TryParse(EnvKnobs.InjectSqueeze.Value, out var n) && n > 0 ? n : 0;
     private static int injectRunOrdinal, injectSqueezeOrdinal;
     private static readonly HashSet<int> injectSqueezed = new();
 

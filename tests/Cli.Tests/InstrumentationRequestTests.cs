@@ -108,19 +108,19 @@ public class InstrumentationRequestTests
 
         await Assert.That(keys.SetEquals(
         [
-            InstrumentationRequest.CatalogKey,
-            InstrumentationRequest.OnlyKey,
-            InstrumentationRequest.OnlyTfKey,
-            InstrumentationRequest.FilterKey,
-            InstrumentationRequest.FilesKey,
-            InstrumentationRequest.SinceFilesKey,
-            InstrumentationRequest.NumericKey,
-            InstrumentationRequest.DataDetailKey,
-            InstrumentationRequest.GatedKey,
-            InstrumentationRequest.IncludeGeneratedKey,
-            InstrumentationRequest.IgnoreMethodsKey,
-            InstrumentationRequest.NoAwaitGuardKey,
-            InstrumentationRequest.NoOptimizeKey,
+            EnvKnobs.Catalog.Name,
+            EnvKnobs.Only.Name,
+            EnvKnobs.OnlyTf.Name,
+            EnvKnobs.Filter.Name,
+            EnvKnobs.Files.Name,
+            EnvKnobs.SinceFiles.Name,
+            EnvKnobs.Numeric.Name,
+            EnvKnobs.DataDetail.Name,
+            EnvKnobs.Gated.Name,
+            EnvKnobs.IncludeGenerated.Name,
+            EnvKnobs.IgnoreMethods.Name,
+            EnvKnobs.NoAwaitGuard.Name,
+            EnvKnobs.NoOptimize.Name,
         ])).IsTrue().Because($"got: {string.Join(", ", keys)}");
     }
 
@@ -130,8 +130,8 @@ public class InstrumentationRequestTests
     public async Task The_since_list_rides_beside_the_catalog()
     {
         var req = Full();
-        var first = req.ToEnvironment()[InstrumentationRequest.SinceFilesKey];
-        var again = req.ToEnvironment()[InstrumentationRequest.SinceFilesKey];
+        var first = req.ToEnvironment()[EnvKnobs.SinceFiles.Name];
+        var again = req.ToEnvironment()[EnvKnobs.SinceFiles.Name];
 
         await Assert.That(again).IsEqualTo(first);
         await Assert.That(Path.GetDirectoryName(first)).IsEqualTo(catalogDir);
@@ -158,12 +158,12 @@ public class InstrumentationRequestTests
         var env = req.ToEnvironment();
         var back = RoundTrip(req);
 
-        await Assert.That(env.ContainsKey(InstrumentationRequest.OnlyKey)).IsFalse();
-        await Assert.That(env.ContainsKey(InstrumentationRequest.CatalogKey)).IsFalse();
+        await Assert.That(env.ContainsKey(EnvKnobs.Only.Name)).IsFalse();
+        await Assert.That(env.ContainsKey(EnvKnobs.Catalog.Name)).IsFalse();
         // Both sidecars beside the first target's catalog, where a single target's since list always went.
-        await Assert.That(env[InstrumentationRequest.TargetsKey])
+        await Assert.That(env[EnvKnobs.Targets.Name])
             .IsEqualTo(Path.Combine(catalogDir, "mutants.json.targets"));
-        await Assert.That(env[InstrumentationRequest.SinceFilesKey])
+        await Assert.That(env[EnvKnobs.SinceFiles.Name])
             .IsEqualTo(Path.Combine(catalogDir, "mutants.json.since"));
         await Assert.That(back.Targets!.SequenceEqual(req.Targets!)).IsTrue();
 
