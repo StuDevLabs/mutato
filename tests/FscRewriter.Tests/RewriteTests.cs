@@ -40,7 +40,7 @@ public class RewriteTests
     [Test]
     public async Task Each_site_emits_its_whole_replacement_set()
     {
-        // M2: a site is spliced ONCE and dispatched by a Sel-chain with one arm per
+        // M2: a site is spliced ONCE and dispatched by an IsActive chain with one arm per
         // replacement, so the catalog carries one row per (site, replacement) — sharing a
         // span, differing in Symbol/Replacement, each with its own id. Comparisons carry
         // {boundary shift, negation}; the single-replacement families stay at one. The

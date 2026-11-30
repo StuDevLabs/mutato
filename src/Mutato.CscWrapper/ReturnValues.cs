@@ -66,7 +66,7 @@ sealed partial class SchemataRewriter
     private ExpressionSyntax? ReturnValue(ExpressionSyntax e, ExpressionSyntax rw)
     {
         // A collection expression has no natural type, but a return is a target-typed slot,
-        // so `(Sel(id)==id ? null : [x])` binds exactly as `return [x];` did.
+        // so `(IsActive(id) ? null : [x])` binds exactly as `return [x];` did.
         //
         // A preprocessor directive INSIDE the value (`o is int\n#if NET5_0_OR_GREATER\n or
         // Half\n#endif`) is refused: the schema writes the value twice for the negation,
@@ -162,7 +162,7 @@ sealed partial class SchemataRewriter
     // a target-typed `new()` or collection expression (the return slot types those exactly
     // as before). Anything else is a TARGET-TYPED conversion the ternary would
     // break: `$"…"` returned as FormattableString / IFormattable has the natural type string
-    // inside `(Sel(id)==id ? null : $"…")`, and string does not convert (CS0029). The same
+    // inside `(IsActive(id) ? null : $"…")`, and string does not convert (CS0029). The same
     // goes for interpolated-string handlers and user-defined conversions.
     private bool PlainConversion(ExpressionSyntax e)
     {
@@ -272,7 +272,7 @@ sealed partial class SchemataRewriter
             ContainingType.SpecialType: SpecialType.System_String
         };
 
-    // A zero OF the declared type, so the ternary `(Sel(id)==id ? 0L : e)` has the type the
+    // A zero OF the declared type, so the ternary `(IsActive(id) ? 0L : e)` has the type the
     // original had and no conversion question arises; the sub-int types have no suffix.
     private static string TypedZero(SpecialType t) => t switch
     {

@@ -46,7 +46,7 @@ public class IdBaseTests
         {
             var a = r.LoadMutated();
             var b = Snippets.Load(r.Mutated.WithAssemblyName("TargetB"));
-            // A copy reads the map when it initializes, at its first Sel, so call each while it's set.
+            // A copy reads the map when it initializes, at its first IsActive, so call each while it's set.
             Add(a);
             Add(b);
             return (a, b);

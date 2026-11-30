@@ -6,8 +6,8 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 /// <summary>
 /// Type-aware schemata rewriter. Each mutation point becomes a runtime selection on
-/// MutantContext.ActiveId — expressions via a ternary chain `(Sel(id)==id ? mutant : orig)`,
-/// statements via `if (Sel(id)…) … else …`. Because it runs against a semantic model it only
+/// MutantContext.ActiveId — expressions via a ternary chain `(IsActive(id) ? mutant : orig)`,
+/// statements via `if (IsActive(id)) … else …`. Because it runs against a semantic model it only
 /// emits mutations valid for the operand types (the class of bug the IL weave hit: cgt.un /
 /// ref !=), and it skips constant contexts, expression trees, and declaration-duplicating
 /// operands. A type filter restricts mutation to matching declaring types.
@@ -122,7 +122,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // ======================================================================
 
     // Expression ternary chain with a distinct coverage id per mutant:
-    //   (Sel(a)==a ? m1 : Sel(b)==b ? m2 : original)
+    //   (IsActive(a) ? m1 : IsActive(b) ? m2 : original)
     private ExpressionSyntax Schemata(SyntaxNode loc, ExpressionSyntax original, string category,
         List<(ExpressionSyntax mut, string sym, string repl)> mutants)
         => Schemata(loc, original, mutants.Select(m => (category, m.mut, m.sym, m.repl)).ToList());
@@ -151,7 +151,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         ExpressionSyntax chain = ParenNoTrivia(original);
         for (int i = mutants.Count - 1; i >= 0; i--)
         {
-            chain = ConditionalExpression(SelEq(ids[i]), ParenNoTrivia(Deschema(mutants[i].mut)), chain)
+            chain = ConditionalExpression(IsActive(ids[i]), ParenNoTrivia(Deschema(mutants[i].mut)), chain)
                 .WithAdditionalAnnotations(SchemaArm);
         }
 
@@ -216,7 +216,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         public override SyntaxNode? VisitQueryBody(QueryBodySyntax node) => node;
     }
 
-    // { if (Sel(id)==id) { mutated } else { original } }
+    // { if (IsActive(id)) { mutated } else { original } }
     // The outer BLOCK is load-bearing: the schema replaces a bare statement, and when
     // that statement is the then-branch of a brace-less if/else, an unbraced `if`
     // replacement re-binds the original `else` to ITSELF (dangling else) — silently
@@ -228,11 +228,11 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         var (type, method) = Describe(loc);
         var id = _nextId();
         Record(id, loc, type, method, category, symbol, replacement);
-        return Block(IfStatement(SelEq(id), Block(mutated.WithoutTrivia()))
+        return Block(IfStatement(IsActive(id), Block(mutated.WithoutTrivia()))
             .WithElse(ElseClause(Block(original.WithoutTrivia())))).WithTriviaFrom(loc);
     }
 
-    // { if (Sel(a)==a) { m1 } else { if (Sel(b)==b) { m2 } else { original } } } — several
+    // { if (IsActive(a)) { m1 } else { if (IsActive(b)) { m2 } else { original } } } — several
     // mutants of one statement (x ^= y -> x &= y, x |= y). Nested blocks, not `else if`:
     // csc lexes the text, and a token-built `else if` prints as `elseif`.
     private StatementSyntax StmtSwitch(ExpressionStatementSyntax loc, ExpressionStatementSyntax original,
@@ -248,14 +248,14 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         StatementSyntax chain = Block(original.WithoutTrivia());
         for (int i = mutants.Count - 1; i >= 0; i--)
         {
-            chain = Block(IfStatement(SelEq(ids[i]), Block(mutants[i].mutated.WithoutTrivia()))
+            chain = Block(IfStatement(IsActive(ids[i]), Block(mutants[i].mutated.WithoutTrivia()))
                 .WithElse(ElseClause(chain)));
         }
 
         return chain.WithTriviaFrom(loc);
     }
 
-    // { if (Sel(id)!=id) { statement } }   — statement runs UNLESS this mutant is active
+    // { if (!IsActive(id)) { statement } } — statement runs UNLESS this mutant is active
     // (outer block for the same dangling-else reason as StmtSwitch). Typed on
     // StatementSyntax, not ExpressionStatementSyntax: BlockRemoval removes a void CALL and
     // guard removal (#357) removes a whole `if`, and the schema is the same either way.
@@ -265,7 +265,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         var (type, method) = Describe(loc);
         var id = _nextId();
         Record(id, loc, type, method, category, symbol, ""); // "" = statement removed
-        var cond = BinaryExpression(SyntaxKind.NotEqualsExpression, SelCall(id), NumLit(id));
+        var cond = PrefixUnaryExpression(SyntaxKind.LogicalNotExpression, IsActive(id));
         return Block(IfStatement(cond, Block(original.WithoutTrivia()))).WithTriviaFrom(loc);
     }
 
@@ -341,14 +341,14 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         return hash;
     }
 
-    private static ExpressionSyntax SelEq(int id) =>
-        BinaryExpression(SyntaxKind.EqualsExpression, SelCall(id), NumLit(id));
-    private static ExpressionSyntax SelCall(int id) =>
-        InvocationExpression(ParseExpression("global::Mutato.MutantContext.Sel"),
-            ArgumentList(SingletonSeparatedList(Argument(NumLit(id)))));
-    private static LiteralExpressionSyntax NumLit(int v) => LiteralExpression(
-        SyntaxKind.NumericLiteralExpression,
-        Literal(v));
+    // The call every schema selects on. LoopWrapper.IsActiveCall and the backstop recognise exactly this name.
+    internal const string IsActiveName = "global::Mutato.MutantContext.IsActive";
+
+    private static ExpressionSyntax IsActive(int id) =>
+        InvocationExpression(ParseExpression(IsActiveName),
+            ArgumentList(SingletonSeparatedList(Argument(LiteralExpression(
+                SyntaxKind.NumericLiteralExpression,
+                Literal(id))))));
     private static ExpressionSyntax ParenNoTrivia(ExpressionSyntax e) => ParenthesizedExpression(e.WithoutTrivia());
 
     // ======================================================================
@@ -356,7 +356,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // ======================================================================
 
     // A node is mutable if its declaring type matches the filter and it is not in a
-    // context where a Sel()-schema is invalid (constant context / expression tree).
+    // context where an IsActive() schema is invalid (constant context / expression tree).
     private bool ExprMutable(SyntaxNode node) =>
         _typeMatches(Describe(node).Type) && !InConstantContext(node) && !InExpressionTree(node);
 
@@ -437,7 +437,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         n.DescendantNodesAndSelf().Any(d => d is SingleVariableDesignationSyntax or DeclarationExpressionSyntax);
 
     // True if the node is inside a lambda converted to an expression tree
-    // (Expression<TDelegate>) — injecting a Sel() call would corrupt query translation.
+    // (Expression<TDelegate>) — injecting an IsActive() call would corrupt query translation.
     private bool InExpressionTree(SyntaxNode node)
     {
         foreach (var a in node.Ancestors())
@@ -454,7 +454,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             // Query syntax over an IQueryable source compiles its clauses (where / select /
             // let / orderby / join conditions) to an expression tree with NO lambda syntax
             // node, so the lambda branch above never catches it (G-99C, #99/#108). The LINQ
-            // provider must TRANSLATE that tree, so an injected Sel() schema is a runtime
+            // provider must TRANSLATE that tree, so an injected IsActive() schema is a runtime
             // NotSupportedException the compile backstop never sees — it poisons the very
             // baseline. Suppress mutation of any expression inside a query whose source binds
             // to System.Linq.IQueryable. (IEnumerable query syntax compiles to real delegates
@@ -513,7 +513,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 case ConstantPatternSyntax:
                 case RelationalPatternSyntax:
                     return true;
-                // `goto case <const>;` requires a compile-time constant target — a Sel()
+                // `goto case <const>;` requires a compile-time constant target — an IsActive()
                 // schema in that slot is CS0150 "constant value expected". The `case` label
                 // above is CaseSwitchLabelSyntax; the goto-case form is a GotoStatementSyntax
                 // the ancestor-walk otherwise never matches (#96/#97, G-96b/G-97).
@@ -592,7 +592,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // A constant expression from `node` up to the outermost one reaches its slot through a
     // conversion only a constant has: `short s = -1;`, `byte b = 1 << 3;`, `M(1 << 3)` for an
     // M(byte), and less visibly `byte? b = 128 >> 1;`, `E e = 1 >> 1;` (a zero) and the inner
-    // `(1 << 3)` of `uint v = 256u + (1 << 3);`. A Sel() ternary at `node` makes every one of
+    // `(1 << 3)` of `uint v = 256u + (1 << 3);`. An IsActive() ternary at `node` makes every one of
     // them a plain value, which no longer converts (CS0266). So each level's conversion is
     // classified by its types alone, and one that is implicit only for a constant refuses.
     private bool ConvertsOnlyAsConstant(ExpressionSyntax node)

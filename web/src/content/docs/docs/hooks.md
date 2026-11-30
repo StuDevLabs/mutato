@@ -278,7 +278,7 @@ The two hooks split the hang space between them:
   operation about to start (a delay in ms, a retry count, …). The baseline pass
   learns each test's envelope; a mutant that declares far outside it throws a
   catchable exception at the request site, before the wait begins.
-- **`MutationTesting.IsActive` / `IsMutantActive`** — gate hooks so they only
+- **`MutationTesting.IsRunning` / `IsMutantActive`** — gate hooks so they only
   engage under the runner.
 - **`MutationTimeGuard.Wrap(timeProvider)`** — a ready-made delegating
   `TimeProvider` adapter for `DeclareOperationSize`.

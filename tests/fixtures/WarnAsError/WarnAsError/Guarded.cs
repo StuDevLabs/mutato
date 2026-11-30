@@ -1,6 +1,6 @@
 namespace WarnAsError;
 
-// Pins the warnaserror/nullable backstop revert (Brighter CS86xx): the Sel() dispatch
+// Pins the warnaserror/nullable backstop revert (Brighter CS86xx): the IsActive() dispatch
 // makes the null-check condition opaque to nullable flow analysis, so the compiler
 // can no longer prove `s` non-null after the guard — CS8602 on every dereference
 // below, fatal under TreatWarningsAsErrors. Before the fix that reverted these files

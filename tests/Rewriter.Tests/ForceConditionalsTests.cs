@@ -188,7 +188,7 @@ public class ForceConditionalsTests
                 private const int K = Debug ? 1 : 2;
 
                 // Literal and constant conditions: forcing is a no-op or Boolean's mutant,
-                // and a non-constant Sel() changes reachability.
+                // and a non-constant IsActive() changes reachability.
                 public static int Spin(int n)
                 {
                     while (true)
@@ -238,7 +238,7 @@ public class ForceConditionalsTests
                     return b && n > 0;
                 }
 
-                // Expression trees: a Sel() call would be translated, not run.
+                // Expression trees: an IsActive() call would be translated, not run.
                 public static Expression<Func<bool, int>> Tree() => f => f ? 1 : 2;
             }
             """;

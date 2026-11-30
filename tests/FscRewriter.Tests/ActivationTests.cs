@@ -72,7 +72,7 @@ public class ActivationTests
     [Test]
     public async Task Each_arm_of_a_Sel_chain_selects_its_own_replacement()
     {
-        // The Sel-chain's failure mode is quiet: an off-by-one in arm order still compiles,
+        // The IsActive chain's failure mode is quiet: an off-by-one in arm order still compiles,
         // still stays inert at baseline, and every mutant still "diverges" — it just
         // diverges as the WRONG replacement, so the report names an operator the code never
         // ran. So pin each arm against an independently-computed oracle rather than against
@@ -134,7 +134,7 @@ public class ActivationTests
     [Test]
     public async Task Coverage_is_recorded_through_the_shared_cells()
     {
-        // The schemata call Sel on every evaluation; with Recording on (set through the
+        // The schemata call IsActive on every evaluation; with Recording on (set through the
         // host's C# copy) the F# copy inside the snippet assembly must land hits in the
         // SAME coverage map the host reads — this is exactly the baseline coverage pass
         // the orchestrator runs, at unit scale.
@@ -160,7 +160,7 @@ public class ActivationTests
     [Test]
     public async Task The_active_mutants_reach_is_recorded_through_the_shared_cells()
     {
-        // The unreached recheck (#569) reads, through the host's C# copy, whether the active mutant's own Sel ran:
+        // The unreached recheck (#569) reads, through the host's C# copy, whether the active mutant's own IsActive ran:
         // the F# copy inside the snippet must set the same cells, or every F# survivor would read as untested.
         var r = Snippets.Rewrite(Calc);
         var mutated = r.LoadMutated();

@@ -53,7 +53,7 @@ namespace Mutato
         private static readonly int[] _guardFired; // MutationTimeoutException throws, process-wide
         private static readonly int[] _testGen; // bumped by TestChanged; never reused, so a stale stamp never matches
         private static readonly int[][] _genMemo; // box: mutantId -> generation it was recorded in; null = off
-        private static readonly bool[] _reached; // the active mutant's own Sel ran since the host's last BeginReach
+        private static readonly bool[] _reached; // the active mutant's own IsActive ran since the host's last BeginReach
         private static readonly HashSet<string>[] _reachTests; // box: the tests it ran in; null = not tracked
         private static readonly int[] _reachHits; // its hits since BeginReach, counted up to ReachHitCap
 
@@ -267,14 +267,14 @@ namespace Mutato
 
         /// <summary>
         /// Called from SOURCE-rewritten schemata (the csc-wrapper front-end) at each
-        /// mutation point: records coverage for the mutant and returns the active id
-        /// the ternary chain selects on — i.e. <c>Sel(id)==id ? mutated : original</c>.
-        /// Folds Hit + ActiveId into one call so the rewrite is a pure expression
+        /// mutation point: records coverage for the mutant and says whether it is the active one,
+        /// which the ternary chain selects on — i.e. <c>IsActive(id) ? mutated : original</c>.
+        /// Folds Hit + the active-id check into one call so the rewrite is a pure expression
         /// (no statement, no lambda/closure — safe around ref structs and spans).
         /// <paramref name="mutantId"/> is the id the front-end wove, local to this assembly; what is recorded and
         /// compared is the run's global id, this assembly's base plus it (ADR 0002).
         /// </summary>
-        public static int Sel(int mutantId)
+        public static bool IsActive(int mutantId)
         {
             var idBase = _idBase;
             if (idBase == UnknownIdBase)
@@ -285,13 +285,13 @@ namespace Mutato
 
             var id = mutantId + idBase;
             Hit(id);
-            var active = _activeId[0];
-            if (active == id)
+            if (_activeId[0] != id)
             {
-                Reach();
+                return false;
             }
 
-            return active - idBase;
+            Reach();
+            return true;
         }
 
         // ---- Reach of the active mutant (#569) ----------------------------------------------------
@@ -335,7 +335,7 @@ namespace Mutato
         /// <see cref="BeginReach"/>: <see cref="ReachedTests"/> may miss tests it ran in after that.</summary>
         public static bool ReachCapped => Volatile.Read(ref _reachHits[0]) >= ReachHitCap;
 
-        // Out of line, so Sel stays small at every other point. Read before the write: the point can sit in a hot
+        // Out of line, so IsActive stays small at every other point. Read before the write: the point can sit in a hot
         // loop, and a store on every pass would bounce the cache line between the threads running it.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static void Reach()
@@ -368,9 +368,9 @@ namespace Mutato
 
         // Each front-end numbers a target's mutants from its own start, so its compiled output doesn't depend on which
         // other targets share the run. The run gives each target a base that keeps their ranges apart, because every
-        // copy of this type shares one active id and one memo (the cells above). Read in the static constructor, so Sel
+        // copy of this type shares one active id and one memo (the cells above). Read in the static constructor, so IsActive
         // reads a field of its own type and pays no initialization check; a map that doesn't name this copy's assembly
-        // leaves the sentinel, and only Sel acts on it: the host's and the hooks' copies never call Sel, and aren't in it.
+        // leaves the sentinel, and only IsActive acts on it: the host's and the hooks' copies never call IsActive, and aren't in it.
         private const int UnknownIdBase = int.MinValue;
         private static readonly int _idBase;
 
@@ -390,7 +390,7 @@ namespace Mutato
 
         /// <summary>
         /// The base <paramref name="map"/> (<see cref="IdBasesVariable"/>) gives <paramref name="assembly"/>: 0 with no
-        /// map, as outside a run. A map that doesn't name the assembly throws, and Sel throws it again at every mutant
+        /// map, as outside a run. A map that doesn't name the assembly throws, and IsActive throws it again at every mutant
         /// of the assembly, failing every test that reaches one: its mutants came from a build the run didn't make (a
         /// target an earlier run instrumented), and scoring them under some other target's ids would activate both at
         /// once.

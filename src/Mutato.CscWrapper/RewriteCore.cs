@@ -89,7 +89,7 @@ static class RewriteCore
                     continue; // untouched
                 }
                 // Second pass: weave loop/recursion guards into the mutated methods (parity
-                // with the retired IL weave's hazard hardening). Keys off the Sel() markers so
+                // with the retired IL weave's hazard hardening). Keys off the IsActive() markers so
                 // only scopes that actually contain a mutation are guarded — same blast radius
                 // as "woven methods", so the loop budget never fires on an un-mutated hot loop.
                 if (options.Guards)
@@ -106,7 +106,7 @@ static class RewriteCore
             catch (Exception ex)
             {
                 // Roll back any mutants this file contributed before the throw — otherwise they
-                // orphan the catalog as phantom NoCoverage "survivors" (their Sel() schema never
+                // orphan the catalog as phantom NoCoverage "survivors" (their IsActive() schema never
                 // reaches a compiled tree). Leave the file unmutated and carry on; sibling files
                 // still populate the catalog and the run reports normally.
                 if (catalog.Count > catalogMark)

@@ -55,7 +55,7 @@ sealed partial class SchemataRewriter
 
     // The forced condition, or null where the row is off or refuses the site:
     // - a constant condition (`true`, `Debug && x` over a `const`): forcing it is a no-op or
-    //   the Boolean operator's mutant, and Sel() makes it non-constant, which changes
+    //   the Boolean operator's mutant, and IsActive() makes it non-constant, which changes
     //   reachability — `while (true)` with only inner returns becomes CS0161 on the method
     //   name, outside every schema (InfiniteLoopConditionTests);
     // - a condition that is not `bool` (a user type's `operator true`): no common type with

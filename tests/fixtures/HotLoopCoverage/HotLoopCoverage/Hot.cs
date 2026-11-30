@@ -7,7 +7,7 @@ namespace HotLoopCoverage;
 public static class Hot
 {
     // The += statement is the single hot mutation point: during the coverage pass
-    // every iteration calls Sel(id) -> Hit(id).
+    // every iteration calls IsActive(id) -> Hit(id).
     public static long Hammer(int n)
     {
         long acc = 0;

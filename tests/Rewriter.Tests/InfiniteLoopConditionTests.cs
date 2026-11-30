@@ -5,7 +5,7 @@ namespace Rewriter.Tests;
 /// <c>for (; true;)</c>) is not an ordinary literal: the compiler's reachability analysis
 /// reads it as a constant, and a method whose only exits are returns inside the loop compiles
 /// only because the loop's end is unreachable. Schemata turn it into
-/// <c>Sel(n)==n ? false : true</c>, which is not constant, so the method can now fall off its
+/// <c>IsActive(n) ? false : true</c>, which is not constant, so the method can now fall off its
 /// end (CS0161). The error sits on the method's name rather than on any mutant, the backstop
 /// cannot attribute it, and the whole file reverts. The Boolean operator must not offer it.
 /// Real-world: Dekaf's RecordAccumulator.cs, a CAS-retry <c>while (true)</c> in

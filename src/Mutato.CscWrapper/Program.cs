@@ -570,7 +570,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
 // state cells (see MutantContext's class doc) — so the host and the opt-in hooks just
 // use their own copies. The reference mode (MUTATO_RUNTIME set -> /reference a
 // shared Mutato.Runtime.dll) is kept as an escape hatch; the CLI no longer sets it.
-// Decided up-front so the compile backstop can resolve MutantContext.Sel too.
+// Decided up-front so the compile backstop can resolve MutantContext.IsActive too.
 (string? InjectedPath, string? Dll, SyntaxTree? Tree, List<MetadataReference> BackstopRefs) WireRuntime(
     CSharpParseOptions parseOptions, string mutantDir, List<MetadataReference> refs)
 {
