@@ -4,7 +4,7 @@ namespace Engine.Tests;
 
 /// <summary>
 /// The ALC-isolated MTP warm host (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md) — since
-/// the 2026-07-21 promotion this IS --host mtp (mtp-isolated is an alias;
+/// the 2026-07-21 promotion this IS --host mtp (mtp-isolated was its spike name;
 /// mtp-inproc is the legacy default-context variant). The driver loads in a
 /// test-rooted AssemblyLoadContext where the suite's OWN Microsoft.Testing.Platform
 /// wins the bind, retiring the "mutato's baked MTP must be newest, forever"
@@ -30,8 +30,8 @@ public class IsolatedMtpHostTests
         var r = Harness.Mutate("KnownVerdicts",
             new Dictionary<string, string> { ["MUTATO_VERDICT_LOG"] = verdictLog },
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
-            "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
-            "--host", "mtp-isolated",
+            "--test-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+            "--host", "mtp",
             "--json", report,
             "--workers", "2");
 
@@ -58,7 +58,7 @@ public class IsolatedMtpHostTests
             "TheoryRows.Tests/TheoryRows.Tests.csproj",
             baselineOnly: false,
             env: null,
-            "--host", "mtp-isolated");
+            "--host", "mtp");
 
         await Assert.That(await SerialSuiteTests.BaselineCount(mutate)).IsEqualTo(25);
         var killed = report!.Count(m => m.Status == "Killed");
@@ -85,7 +85,7 @@ public class IsolatedMtpHostTests
 
         var r = Harness.Mutate("MtpRollForward",
             "--project", Path.Combine(fx, "MtpRollForward", "MtpRollForward.csproj"),
-            "--tests-project", Path.Combine(fx, "MtpRollForward.Tests", "MtpRollForward.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "MtpRollForward.Tests", "MtpRollForward.Tests.csproj"),
             "--json", report,
             "--workers", "2");
 
@@ -116,7 +116,7 @@ public class IsolatedMtpHostTests
         // for — same maintenance signal as the version guard above.
         var legacy = Harness.Mutate("MtpRollForward",
             "--project", Path.Combine(fx, "MtpRollForward", "MtpRollForward.csproj"),
-            "--tests-project", Path.Combine(fx, "MtpRollForward.Tests", "MtpRollForward.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "MtpRollForward.Tests", "MtpRollForward.Tests.csproj"),
             "--host", "mtp-inproc",
             "--baseline-only");
         await Assert.That(legacy.ExitCode).IsNotEqualTo(0).Because(
@@ -140,7 +140,7 @@ public class IsolatedMtpHostTests
 
         var r = Harness.Mutate("MtpOlderFloor",
             "--project", Path.Combine(fx, "MtpOlderFloor", "MtpOlderFloor.csproj"),
-            "--tests-project", Path.Combine(fx, "MtpOlderFloor.Tests", "MtpOlderFloor.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "MtpOlderFloor.Tests", "MtpOlderFloor.Tests.csproj"),
             "--json", report,
             "--workers", "2");
 

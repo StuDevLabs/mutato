@@ -130,7 +130,6 @@ public class TestHostRegistryTests
         {
             "xunit",
             "mtp",
-            "mtp-isolated",
             "mtp-inproc",
             "tunit-direct",
             "tunit-runner",
@@ -144,6 +143,8 @@ public class TestHostRegistryTests
         // the wrong host without a word. Unknown now means unknown.
         await Assert.That(TestHostRegistry.IsKnown("nunit2")).IsFalse();
         await Assert.That(TestHostRegistry.IsKnown("xunit-v2")).IsFalse();
+        // The isolated MTP host's spike-era name went before the first release.
+        await Assert.That(TestHostRegistry.IsKnown("mtp-isolated")).IsFalse();
     }
 
     [Test]
@@ -169,7 +170,7 @@ public class TestHostRegistryTests
         await Assert.That(nunit.UsesMtpPlatform).IsFalse();
 
         // The MTP family (including the tunit-direct fallback) is gated on the MTP 2.x floor.
-        foreach (var h in new[] { "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct", "tunit-runner" })
+        foreach (var h in new[] { "mtp", "mtp-inproc", "tunit-direct", "tunit-runner" })
         {
             var info = TestHostRegistry.Info(h);
             await Assert.That(info.UsesMtpPlatform).IsTrue();

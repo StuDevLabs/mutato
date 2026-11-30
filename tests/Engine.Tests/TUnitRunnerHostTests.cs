@@ -95,7 +95,7 @@ public class TUnitRunnerHostTests
         var report = Path.Combine(Harness.ScratchDir("tunit-runner-suppressed-flow"), "report.json");
         var r = Harness.Mutate("TUnitDirectSuppressedFlow",
             "--project", Path.Combine(fx, "TUnitDirectSuppressedFlow/TUnitDirectSuppressedFlow.csproj"),
-            "--tests-project", Path.Combine(
+            "--test-project", Path.Combine(
                 fx,
                 "TUnitDirectSuppressedFlow.Tests/TUnitDirectSuppressedFlow.Tests.csproj"),
             "--json", report,
@@ -131,7 +131,7 @@ public class TUnitRunnerHostTests
         var r = Harness.Mutate("TUnitOlderLostFailure",
             new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
             "--project", Path.Combine(fx, "TUnitOlderLostFailure/TUnitOlderLostFailure.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitOlderLostFailure.Tests/TUnitOlderLostFailure.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TUnitOlderLostFailure.Tests/TUnitOlderLostFailure.Tests.csproj"),
             "--host", "tunit-runner",
             "--workers", "2");
 
@@ -158,7 +158,7 @@ public class TUnitRunnerHostTests
             new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
             [
                 "--project", Path.Combine(fx, $"{fixture}/{fixture}.csproj"),
-                "--tests-project", Path.Combine(fx, $"{fixture}.Tests/{fixture}.Tests.csproj"),
+                "--test-project", Path.Combine(fx, $"{fixture}.Tests/{fixture}.Tests.csproj"),
                 "--json", report,
                 "--host", "tunit-runner",
                 .. extra.Length > 0 ? extra : ["--workers", "2"],

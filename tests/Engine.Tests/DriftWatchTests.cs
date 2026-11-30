@@ -37,7 +37,7 @@ public class DriftWatchTests
         var fx = Harness.Fixture("RerunDrift");
         return Harness.Mutate("RerunDrift", env,
             "--project", Path.Combine(fx, "RerunDrift", "RerunDrift.csproj"),
-            "--tests-project", Path.Combine(fx, "RerunDrift.Xunit.Tests", "RerunDrift.Xunit.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "RerunDrift.Xunit.Tests", "RerunDrift.Xunit.Tests.csproj"),
             "--filter", filter,
             "--json", report,
             "--workers", workers,

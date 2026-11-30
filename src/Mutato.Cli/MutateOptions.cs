@@ -8,12 +8,11 @@ public sealed record MutateOptions(
     /// <summary>The targets (--project, repeatable; ADR 0002); null when none was given.</summary>
     string[]? Project,
     string? Tests,
-    /// <summary>The suites (--tests-project, repeatable; ADR 0002), in the order given; null when none was given.
+    /// <summary>The suites (--test-project, repeatable; ADR 0002), in the order given; null when none was given.
     /// </summary>
-    string[]? TestsProject,
+    string[]? TestProject,
     string? Tf,
     string? Configuration,
-    string? Target,
     string? Filter,
     string? Files,
     string? Since,

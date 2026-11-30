@@ -108,7 +108,7 @@ cp <dir>/StrykerOutput/<stamp>/reports/mutation-report.json $O/stryker-1.json
 cp <dir>/StrykerOutput/<stamp>/reports/mutation-report.html $O/stryker-1.html
 
 # mutato: import the Stryker config, then run at the same concurrency.
-cd ~/realworld/clones/$R && $M init --from-stryker --project <lib.csproj> --tests-project <tests.csproj>
+cd ~/realworld/clones/$R && $M init --from-stryker --project <lib.csproj> --test-project <tests.csproj>
 job run $R-mutato-1 --mem 12G --dir ~/realworld/clones/$R -- \
   /usr/bin/time -v $M --plain --workers 12 --json $O/mutato-1.json
 job wait $R-mutato-1

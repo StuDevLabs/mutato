@@ -67,7 +67,7 @@ public static class StrykerImport
     /// <see cref="Imported"/> describes them for init's output; <see cref="NotImported"/> is every
     /// other key the file set. <see cref="ProjectName"/> is not imported as a value — mutato keeps its own discovery —
     /// but init checks the pair against it and <see cref="TestProjects"/>, as written; test-projects is also imported
-    /// whole, rebased to the init root, as <c>tests-project</c>.
+    /// whole, rebased to the init root, as <c>test-project</c>.
     /// </summary>
     public sealed record Mapping(
         MutationConfig Config,
@@ -137,7 +137,7 @@ public static class StrykerImport
     /// targets and the Stryker project names none of them: then the globs aren't mapped, since they are relative to
     /// one project's folder and there is no telling which.
     /// <paramref name="configDir"/> is the Stryker config's own directory relative to the init root, in the same form:
-    /// its test-projects are relative to it, mutato's tests-project to the root.
+    /// its test-projects are relative to it, mutato's test-project to the root.
     /// </summary>
     public static Mapping Map(JsonElement options, string? projectDir, string configDir = "")
     {
@@ -258,10 +258,10 @@ public static class StrykerImport
                         v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!));
                     if (testProjects.Count > 0)
                     {
-                        cfg.TestsProject = [
+                        cfg.TestProject = [
                             .. testProjects.Select(t => Rooted(configDir, t)).Distinct(StringComparer.Ordinal)
                         ];
-                        imported.Add($"tests-project {string.Join(", ", cfg.TestsProject)} (from test-projects)");
+                        imported.Add($"test-project {string.Join(", ", cfg.TestProject)} (from test-projects)");
                     }
                     break;
 
@@ -452,8 +452,8 @@ public static class StrykerImport
             return;
         }
 
-        cfg.Files = string.Join(',', mapped.Select(m => m.To));
-        imported.Add($"files {cfg.Files} (from mutate)");
+        cfg.Files = [.. mapped.Select(m => m.To)];
+        imported.Add($"files {string.Join(',', cfg.Files)} (from mutate)");
     }
 
     /// <summary>Does <paramref name="pair"/> agree with the Stryker config's project / test-projects?

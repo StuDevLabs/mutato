@@ -95,7 +95,7 @@ public static class Parity
         {
             "--project",
             Path.Combine(fx, targetProj),
-            "--tests-project",
+            "--test-project",
             testsProjPath,
         };
         string? reportPath = null;

@@ -7,8 +7,7 @@ namespace Cli.Tests;
 
 /// <summary>
 /// The config loader's #224 shape: `.mutato/config.json` with keys that mirror the CLI
-/// flag names, the legacy `./mutation-config.json` still loading silently underneath it,
-/// and the .mutato-aware path anchor (a committed config points at sources relative to
+/// flag names, every list an array, and the .mutato-aware path anchor (a committed config points at sources relative to
 /// the REPO ROOT, not to siblings of itself inside .mutato/). Only happy paths run here —
 /// the malformed-config arms call Environment.Exit, which would take the test host down.
 /// </summary>
@@ -39,85 +38,90 @@ public class MutationConfigTests : IDisposable
         Write(".mutato/config.json",
             """
             {
-              "project": "src/Foo/Foo.csproj",
-              "tests-project": "test/Foo.Tests/Foo.Tests.csproj",
+              "project": ["src/Foo/Foo.csproj"],
+              "test-project": ["test/Foo.Tests/Foo.Tests.csproj"],
               "filter": "Foo.Bar",
-              "test-class": "Foo.Tests.BarTests",
-              "exclude-test-class": "*EndToEnd*,SlowTests",
+              "files": ["Window*.cs", "**/Retry/*.cs"],
+              "test-class": ["Foo.Tests.BarTests"],
+              "exclude-test-class": ["*EndToEnd*", "SlowTests"],
               "since": "origin/main",
               "configuration": "Release",
               "workers": 4,
               "timeout": 12,
               "audit": 25,
               "recheck": true,
-              "numeric-literals": true,
+              "operators": ["numeric-literals", "guard-removal"],
               "data-detail": true,
-              "collection-literals": true,
-              "pattern-constants": true,
-              "force-conditionals": true,
-              "option-defaults": true,
-              "blank-predicates": true,
-              "guard-removal": true,
-              "assignment-removal": true,
-              "call-removal": true,
-              "linq-unwrap": true,
-              "math-methods": true,
-              "date-time-units": true,
-              "numeric-unary": true,
-              "for-increments": true,
               "include-generated": true,
-              "shared-output": true,
               "precompile": false,
               "optimize": false,
               "thresholds": { "high": 80, "break": 60 }
             }
             """);
 
-        var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
+        var diag = new StringWriter();
+        var cfg = MutationConfig.Load(null, _root, out var loadedFrom, diag);
 
+        await Assert.That(diag.ToString()).IsEmpty();
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
         await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
-        await Assert.That(cfg.TestsProject).IsEquivalentTo([
+        await Assert.That(cfg.TestProject).IsEquivalentTo([
             Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj")
         ]);
         await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
-        await Assert.That(cfg.TestClass).IsEqualTo("Foo.Tests.BarTests");
-        await Assert.That(cfg.ExcludeTestClass).IsEqualTo("*EndToEnd*,SlowTests");
+        await Assert.That(cfg.Files).IsEquivalentTo(["Window*.cs", "**/Retry/*.cs"]);
+        await Assert.That(cfg.TestClass).IsEquivalentTo(["Foo.Tests.BarTests"]);
+        await Assert.That(cfg.ExcludeTestClass).IsEquivalentTo(["*EndToEnd*", "SlowTests"]);
         await Assert.That(cfg.Since).IsEqualTo("origin/main");
         await Assert.That(cfg.Configuration).IsEqualTo("Release");
         await Assert.That(cfg.Workers).IsEqualTo(4);
         await Assert.That(cfg.Timeout).IsEqualTo(12);
         await Assert.That(cfg.Audit).IsEqualTo(25);
         await Assert.That(cfg.Recheck).IsTrue();
-        await Assert.That(cfg.NumericLiterals).IsTrue();
+        await Assert.That(cfg.HasOperator(MutationConfig.NumericLiteralsOperator)).IsTrue();
+        await Assert.That(cfg.HasOperator(GatedOperators.GuardRemoval)).IsTrue();
+        await Assert.That(cfg.HasOperator(GatedOperators.CallRemoval)).IsFalse();
         await Assert.That(cfg.DataDetail).IsTrue();
-        // The gated operators (#191). They mirror flag names like every other key, and the
-        // point of listing all thirteen is that the CLI's thirteen booleans and the config's
-        // thirteen keys are what fan back into ONE MUTATO_GATED entry — a key that silently never
-        // reached the wrapper would look exactly like a row that found nothing to mutate.
-        // Three are fsc-only rows; guard-removal (#357), assignment-removal (#361),
-        // call-removal (#418), linq-unwrap (#415), math-methods (#419), date-time-units
-        // (#420), numeric-unary (#417) and for-increments (#527) are the csc ones; force-conditionals and pattern-constants are
-        // honoured by both.
-        await Assert.That(cfg.CollectionLiterals).IsTrue();
-        await Assert.That(cfg.PatternConstants).IsTrue();
-        await Assert.That(cfg.ForceConditionals).IsTrue();
-        await Assert.That(cfg.OptionDefaults).IsTrue();
-        await Assert.That(cfg.BlankPredicates).IsTrue();
-        await Assert.That(cfg.GuardRemoval).IsTrue();
-        await Assert.That(cfg.AssignmentRemoval).IsTrue();
-        await Assert.That(cfg.CallRemoval).IsTrue();
-        await Assert.That(cfg.LinqUnwrap).IsTrue();
-        await Assert.That(cfg.MathMethods).IsTrue();
-        await Assert.That(cfg.DateTimeUnits).IsTrue();
-        await Assert.That(cfg.NumericUnary).IsTrue();
-        await Assert.That(cfg.ForIncrements).IsTrue();
         await Assert.That(cfg.IncludeGenerated).IsTrue();
-        await Assert.That(cfg.SharedOutput).IsTrue();
         await Assert.That(cfg.Precompile).IsFalse();
         await Assert.That(cfg.Optimize).IsFalse();
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
+    }
+
+    [Test]
+    public async Task A_list_key_takes_only_an_array()
+    {
+        // No string shorthand for a list (pre-release, ADR 0002's amendment): one shape, so a second entry is a line,
+        // not a rewrite. Each arm here is a JsonException, which Load turns into an exit; the deserializer is the seam.
+        foreach (var key in new[]
+        {
+            "project",
+            "test-project",
+            "files",
+            "test-class",
+            "exclude-test-class",
+            "operators"
+        })
+        {
+            await Assert
+                .That(() => JsonSerializer.Deserialize($$"""{ "{{key}}": "one" }""",
+                    ConfigJsonContext.Default.MutationConfig))
+                .Throws<JsonException>()
+                .Because(key);
+        }
+    }
+
+    [Test]
+    public async Task An_unknown_operator_warns_but_does_not_fail()
+    {
+        Write(".mutato/config.json", """{ "operators": ["guard-removal", "guard-remval"] }""");
+
+        var diag = new StringWriter();
+        var cfg = MutationConfig.Load(null, _root, out _, diag);
+
+        await Assert.That(cfg.HasOperator(GatedOperators.GuardRemoval)).IsTrue();
+        await Assert.That(diag.ToString()).Contains("unknown operator 'guard-remval'");
     }
 
     [Test]
@@ -129,7 +133,7 @@ public class MutationConfigTests : IDisposable
         Write(".mutato/config.json",
             """
             {
-              "project": "src/Foo/Foo.csproj",
+              "project": ["src/Foo/Foo.csproj"],
               "html": ".mutato/reports/my.html",
               "json": ".mutato/reports/my.json"
             }
@@ -143,55 +147,26 @@ public class MutationConfigTests : IDisposable
     }
 
     [Test]
-    public async Task Legacy_json_still_loads_silently_when_no_config_json_exists()
+    public async Task Only_the_mutato_dir_config_is_found()
     {
-        Write("mutation-config.json",
-            """
-            {
-              // the legacy shape: camelCase keys, comments allowed
-              "project": "src/Foo/Foo.csproj",
-              "testsProject": "test/Foo.Tests/Foo.Tests.csproj",
-              "workers": 2,
-            }
-            """);
-
-        var diag = new StringWriter();
-        var cfg = MutationConfig.Load(null, _root, out var loadedFrom, diag);
-
-        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, "mutation-config.json"));
-        await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
-        await Assert.That(cfg.Workers).IsEqualTo(2);
-        await Assert
-            .That(diag.ToString())
-            .IsEmpty()
-            .Because("silent migration: the legacy file must load without nagging");
-    }
-
-    [Test]
-    public async Task Config_json_wins_over_a_legacy_json_sitting_beside_it()
-    {
-        Write(".mutato/config.json", """{ "workers": 8 }""");
+        // The pre-.mutato ./mutation-config.json went before the first release: nothing reads it.
         Write("mutation-config.json", """{ "workers": 2 }""");
 
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
 
-        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
-        await Assert.That(cfg.Workers).IsEqualTo(8);
+        await Assert.That(loadedFrom).IsNull();
+        await Assert.That(cfg.Workers).IsNull();
     }
 
     [Test]
-    public async Task An_explicit_config_reads_the_current_shape_unless_named_like_the_legacy_file()
+    public async Task An_explicit_config_resolves_against_its_own_folder()
     {
-        var current = Write("elsewhere/custom.json", """{ "tests-project": "T.csproj", "workers": 6 }""");
-        var legacy = Write("elsewhere/mutation-config.json", """{ "testsProject": "T.csproj", "workers": 3 }""");
+        var custom = Write("elsewhere/custom.json", """{ "test-project": ["T.csproj"], "workers": 6 }""");
 
-        var fromCurrent = MutationConfig.Load(current, _root, out _, new StringWriter());
-        var fromLegacy = MutationConfig.Load(legacy, _root, out _, new StringWriter());
+        var cfg = MutationConfig.Load(custom, _root, out _, new StringWriter());
 
-        await Assert.That(fromCurrent.Workers).IsEqualTo(6);
-        await Assert.That(fromCurrent.TestsProject).IsEquivalentTo([Path.Combine(_root, "elsewhere", "T.csproj")]);
-        await Assert.That(fromLegacy.Workers).IsEqualTo(3);
-        await Assert.That(fromLegacy.TestsProject).IsEquivalentTo([Path.Combine(_root, "elsewhere", "T.csproj")]);
+        await Assert.That(cfg.Workers).IsEqualTo(6);
+        await Assert.That(cfg.TestProject).IsEquivalentTo([Path.Combine(_root, "elsewhere", "T.csproj")]);
     }
 
     [Test]
@@ -206,7 +181,8 @@ public class MutationConfigTests : IDisposable
               // comments and trailing commas are tolerated
               "workers": 4,
               "filtr": "Oops",
-              "testsProject": "T.csproj",
+              "testsProject": ["T.csproj"],
+              "guard-removal": true,
               "thresholds": { "high": 80, "hgih": 1 },
             }
             """);
@@ -215,39 +191,22 @@ public class MutationConfigTests : IDisposable
         var cfg = MutationConfig.Load(null, _root, out _, diag);
 
         await Assert.That(cfg.Workers).IsEqualTo(4);
-        await Assert.That(cfg.TestsProject).IsNull();
+        await Assert.That(cfg.TestProject).IsNull();
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
         await Assert.That(diag.ToString()).Contains("unknown key 'filtr'");
         await Assert.That(diag.ToString()).Contains("unknown key 'testsProject'");
+        // A gated operator is a name in operators, not a key of its own.
+        await Assert.That(diag.ToString()).Contains("unknown key 'guard-removal'");
         await Assert.That(diag.ToString()).Contains("unknown key 'thresholds.hgih'");
     }
 
     [Test]
-    public async Task Gated_operator_names_are_the_config_keys()
+    public async Task Operator_names_are_the_flag_names()
     {
-        // The keys come from a kebab-case naming policy, not from GatedOperators — this pins
-        // that the two spellings agree, row by row.
-        var json = new MutationConfig
-        {
-            CollectionLiterals = true,
-            PatternConstants = true,
-            ForceConditionals = true,
-            OptionDefaults = true,
-            BlankPredicates = true,
-            GuardRemoval = true,
-            AssignmentRemoval = true,
-            CallRemoval = true,
-            LinqUnwrap = true,
-            MathMethods = true,
-            DateTimeUnits = true,
-            NumericUnary = true,
-            ForIncrements = true,
-        }.ToJson();
-
-        foreach (var op in GatedOperators.All)
-        {
-            await Assert.That(json).Contains($"\"{GatedOperators.Name(op)}\": true");
-        }
+        // operators takes numeric-literals and every gated operator, each by the name its flag has.
+        await Assert.That(MutationConfig.OperatorNames).IsEquivalentTo([
+            "numeric-literals", .. GatedOperators.All.Select(GatedOperators.Name)
+        ]);
     }
 
     [Test]
@@ -298,6 +257,9 @@ public class MutationConfigTests : IDisposable
         // "auto" is the config's explicit spelling of "unset" (Orchestrator.ResolvePlan maps
         // it to auto-detection), not a host the registry knows.
         await Assert.That(hosts).IsEquivalentTo(["auto", .. TestHostRegistry.KnownHosts]);
+        var operators = root.GetProperty("properties").GetProperty("operators").GetProperty("items")
+            .GetProperty("enum").EnumerateArray().Select(e => e.GetString()!).ToArray();
+        await Assert.That(operators).IsEquivalentTo(MutationConfig.OperatorNames);
     }
 
     [Test]

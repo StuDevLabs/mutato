@@ -22,7 +22,7 @@ public class HtmlReportTests
 
         var r = Harness.MutateIn(fx,
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
-            "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--html", html,
             "--workers", "2");
 

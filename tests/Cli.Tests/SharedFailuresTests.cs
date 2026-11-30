@@ -178,7 +178,6 @@ public class SharedFailuresTests
 
     [Test]
     [Arguments("mtp", null, true)]
-    [Arguments("mtp-isolated", null, true)]
     [Arguments("mtp-inproc", null, true)]
     [Arguments("xunit", null, false)]
     [Arguments("vstest", null, false)]

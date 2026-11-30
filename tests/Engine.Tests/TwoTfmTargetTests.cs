@@ -22,7 +22,7 @@ public class TwoTfmTargetTests
         var report = Path.Combine(Harness.ScratchDir("two-tfm-target"), "report.json");
         var r = Harness.Mutate("TwoTfmTarget",
             "--project", Path.Combine(fx, "TwoTfmTarget", "TwoTfmTarget.csproj"),
-            "--tests-project", Path.Combine(fx, "TwoTfmTarget.Tests", "TwoTfmTarget.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TwoTfmTarget.Tests", "TwoTfmTarget.Tests.csproj"),
             "--json", report,
             "--workers", "2");
 
@@ -44,7 +44,7 @@ public class TwoTfmTargetTests
         var report = Path.Combine(Harness.ScratchDir("two-tfm-target-tf"), "report.json");
         var r = Harness.Mutate("TwoTfmTarget",
             "--project", Path.Combine(fx, "TwoTfmTarget", "TwoTfmTarget.csproj"),
-            "--tests-project", Path.Combine(fx, "TwoTfmTarget.Tests", "TwoTfmTarget.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TwoTfmTarget.Tests", "TwoTfmTarget.Tests.csproj"),
             "--tf", "net8.0",
             "--json", report,
             "--workers", "2");
@@ -67,7 +67,7 @@ public class TwoTfmTargetTests
         string[] args =
         [
             "--project", Path.Combine(root, "TwoTfmTarget", "TwoTfmTarget.csproj"),
-            "--tests-project", Path.Combine(root, "TwoTfmTarget.Tests", "TwoTfmTarget.Tests.csproj"),
+            "--test-project", Path.Combine(root, "TwoTfmTarget.Tests", "TwoTfmTarget.Tests.csproj"),
             "--baseline-only",
             "--no-html",
         ];

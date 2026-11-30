@@ -21,7 +21,7 @@ public class OwnStackGuardTests
         var r = Harness.Mutate(
             "OwnStackGuard",
             "--project", Path.Combine(fx, "OwnStackGuard/OwnStackGuard.csproj"),
-            "--tests-project", Path.Combine(fx, "OwnStackGuard.Tests/OwnStackGuard.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "OwnStackGuard.Tests/OwnStackGuard.Tests.csproj"),
             "--json", report,
             "--workers", "2");
 

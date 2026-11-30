@@ -48,10 +48,9 @@ mutato           # your first mutation score
 there is nothing to deploy alongside your tests: the runtime is compiled *into*
 the instrumented target as injected source.
 
-With no `--project`/`--tests`, Mutato reads `.mutato/config.json` (or a legacy
-`./mutation-config.json`) if present, otherwise auto-discovers the target and
-test project pair under the current directory (preferring test projects that
-reference `Mutato.Testing`).
+With no `--project`/`--tests`, Mutato reads `.mutato/config.json` if present,
+otherwise auto-discovers the target and test project pair under the current
+directory (preferring test projects that reference `Mutato.Testing`).
 
 If your repo has several plausible pairs, `mutato init` doesn't give up — on a
 terminal it offers them as a ranked pick-list, each row showing why it's a
@@ -74,7 +73,7 @@ mutato · which project should I mutate?
 ```
 
 Arrow keys move, typing filters, enter picks — and the chosen pair is echoed back
-as the `--project`/`--tests-project` flags that would have skipped the prompt.
+as the `--project`/`--test-project` flags that would have skipped the prompt.
 Piped, in CI, or with `--plain`, the same shortlist prints as ready-to-paste
 commands instead.
 
@@ -92,7 +91,7 @@ You can also point Mutato at specific projects and narrow what it mutates:
 ```bash
 mutato \
   --project src/Polly.Core/Polly.Core.csproj \
-  --tests-project test/Polly.Core.Tests/Polly.Core.Tests.csproj \
+  --test-project test/Polly.Core.Tests/Polly.Core.Tests.csproj \
   --filter Polly.Retry.RetryHelper \
   --workers 4 \
   --json report.json \
@@ -100,7 +99,7 @@ mutato \
 ```
 
 - `--filter` scopes mutation to a type or namespace prefix — start narrow.
-- `--tests-project` builds the test project and locates its assembly; pass a
+- `--test-project` builds the test project and locates its assembly; pass a
   prebuilt `--tests <tests.dll>` to skip the build.
 - `--json` / `--html` emit a Stryker-schema report you can open in the standard
   viewer.

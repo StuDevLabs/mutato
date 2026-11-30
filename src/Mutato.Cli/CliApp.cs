@@ -14,15 +14,15 @@ public static class CliApp
         // orchestrator can tell "unset" from "default" when merging the config file.
         var config = new Option<string?>("--config")
         {
-            Description = "config file (default: .mutato/config.json, else the legacy ./mutation-config.json); CLI flags override its values"
+            Description = "config file (default: .mutato/config.json); CLI flags override its values"
         };
-        var project = new Option<string[]>("--project", "--source-project")
+        var project = new Option<string[]>("--project")
         {
             Description = "project to mutate (config / auto-discovered if omitted). Repeatable: every target the tests project reaches is mutated and scored in one run"
         };
         var tests = new Option<string?>("--tests")
         { Description = "test assembly (.dll) that exercises the target" };
-        var testsProject = new Option<string[]>("--tests-project")
+        var testsProject = new Option<string[]>("--test-project")
         {
             Description = "single-pass build: build the test project through csc-mutato (target instrumented, rest passthrough+incremental) and locate the test assembly from it — no separate instrument build. Repeatable: each suite is scored in turn, and a mutant one kills is not run by the next"
         };
@@ -32,8 +32,6 @@ public static class CliApp
         {
             Description = "MSBuild configuration to build and mutate (default: Debug). Use the one the suite's own CI runs: a suite that is only green in Release (allocation, GC-lifetime or timing assertions) needs Release, which also stops #if DEBUG code that never ships from being mutated and scored"
         };
-        var target = new Option<string?>("--target")
-        { Description = "the test-dir copy of the target to overwrite (default: derived from the project)" };
         var filter = new Option<string?>("--filter")
         { Description = "restrict mutation to this type / namespace prefix" };
         var files = new Option<string?>("--files")
@@ -54,7 +52,7 @@ public static class CliApp
         };
         var host = new Option<string?>("--host")
         {
-            Description = "warm-host flavour: xunit (in-process xUnit v3, 3.x and 4.x; other majors auto-route to mtp), mtp (framework-agnostic Microsoft.Testing.Platform, driven in an isolated load context so the suite's own MTP version wins; mtp-isolated is an alias, mtp-inproc the legacy default-context variant), tunit-runner (the TUnit default: runs TUnit's own engine in-process, a session per run, so hooks, injection and conditional skips run as TUnit runs them; mtp where it can't bind the suite's TUnit), tunit-direct (opt-in: drives TUnit's generated test delegates itself, a few percent faster on the suites it can run, and falls back to mtp on the rest), nunit (the NUnit default from 3.14: drives the suite's own NUnit in-process, without the VSTest adapter), vstest (in-process VSTest adapter — xUnit v2/older NUnit/classic MSTest; auto-selected last). Default: auto-detect"
+            Description = "warm-host flavour: xunit (in-process xUnit v3, 3.x and 4.x; other majors auto-route to mtp), mtp (framework-agnostic Microsoft.Testing.Platform, driven in an isolated load context so the suite's own MTP version wins; mtp-inproc the legacy default-context variant), tunit-runner (the TUnit default: runs TUnit's own engine in-process, a session per run, so hooks, injection and conditional skips run as TUnit runs them; mtp where it can't bind the suite's TUnit), tunit-direct (opt-in: drives TUnit's generated test delegates itself, a few percent faster on the suites it can run, and falls back to mtp on the rest), nunit (the NUnit default from 3.14: drives the suite's own NUnit in-process, without the VSTest adapter), vstest (in-process VSTest adapter — xUnit v2/older NUnit/classic MSTest; auto-selected last). Default: auto-detect"
         };
         var workers = new Option<int?>("--workers", "-w")
         { Description = "parallel warm workers (default: physical cores, at most CPUs-1)" };
@@ -186,6 +184,9 @@ public static class CliApp
         };
         var sharedOutput = new Option<bool>("--shared-output")
         {
+            // Hidden, and command-line only: an escape hatch for a build that can't take the private tree, never a
+            // setting to commit.
+            Hidden = true,
             Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato-<config> tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them"
         };
 
@@ -215,7 +216,6 @@ public static class CliApp
             testsProject,
             tf,
             configuration,
-            target,
             filter,
             files,
             since,
@@ -291,10 +291,9 @@ public static class CliApp
                 Config: pr.GetValue(config),
                 Project: pr.GetValue(project) is { Length: > 0 } projects ? projects : null,
                 Tests: pr.GetValue(tests),
-                TestsProject: pr.GetValue(testsProject) is { Length: > 0 } suites ? suites : null,
+                TestProject: pr.GetValue(testsProject) is { Length: > 0 } suites ? suites : null,
                 Tf: pr.GetValue(tf),
                 Configuration: pr.GetValue(configuration),
-                Target: pr.GetValue(target),
                 Filter: pr.GetValue(filter),
                 Files: pr.GetValue(files),
                 Since: pr.GetValue(since),
@@ -393,7 +392,7 @@ public static class CliApp
         {
             Description = "project to mutate (picked from a list, or discovered, if omitted). Repeatable: one run mutates every target given"
         };
-        var testsProject = new Option<string[]>("--tests-project")
+        var testsProject = new Option<string[]>("--test-project")
         {
             Description = "a test project to run against them (picked from a list of those that reach the targets, or discovered, if omitted). Repeatable"
         };
@@ -425,9 +424,8 @@ public static class CliApp
 
         var init = new Command("init",
             "Set a repo up for mutation testing: create the .mutato/ home (a starter config.json, "
-          + "plus a .gitignore that keeps reports/ untracked; a legacy mutation-config.json is "
-          + "migrated) and suggest "
-          + "a pinned tool manifest for CI. With no --project/--tests-project it asks for the projects to mutate, "
+          + "plus a .gitignore that keeps reports/ untracked) and suggest "
+          + "a pinned tool manifest for CI. With no --project/--test-project it asks for the projects to mutate, "
           + "then for the test projects that reach them, as two checklists with suggestions checked (a repo with one "
           + "of each asks nothing). Pass --hooks to also "
           + "add the optional Mutato.Testing hooks package to the test projects. A Stryker.NET config "
@@ -488,8 +486,7 @@ public static class CliApp
         First time in a repo? `mutato init` sets up the .mutato/ home — a starter config.json
         (keys mirror the flag names) plus a .gitignore that keeps reports/ untracked (and, with
         --hooks, adds the optional Mutato.Testing hooks package to the test project). With no
-        --project/--tests, mutato reads .mutato/config.json (or a legacy ./mutation-config.json)
-        if present, else auto-discovers a target/test project pair under the current directory
+        --project/--tests, mutato reads .mutato/config.json if present, else auto-discovers a target/test project pair under the current directory
         (preferring tests that reference Mutato.Testing).
 
         Cooperative hooks (optional): reference Mutato.Testing from the test project and wire
@@ -505,7 +502,7 @@ public static class CliApp
           130  aborted with Ctrl-C; the partial results are still reported
 
         e.g.  mutato --project src/Polly.Core/Polly.Core.csproj \
-                     --tests-project test/Polly.Core.Tests/Polly.Core.Tests.csproj \
+                     --test-project test/Polly.Core.Tests/Polly.Core.Tests.csproj \
                      --filter Polly.Retry.RetryHelper -w 4
         """;
 }

@@ -1,6 +1,6 @@
 # Several targets and several suites in one run
 
-**Status:** accepted. Follows #570 / PR #580; related: #584.
+**Status:** accepted. Follows #570 / PR #580; related: #584. Config and CLI amended before the first release (below).
 
 Today a run is one pair: one project under mutation (the **target**) and one test project (the **suite**).
 Real repos are not shaped like that. Across the ~45 repos in the init corpus, most with more than one suite
@@ -132,6 +132,13 @@ references derives nothing, and the run is refused as now. A run given
 targets but no suites takes every suite that reaches one of them and is named for, or directly references, one
 of them. The hooks package's `/t:Mutate` passes its own project as the one suite, so it stays a single-suite run
 with a derived target.
+
+**Amended before the first release.** With no released configs to keep loading, the compatibility above went:
+`project` and `test-project` (renamed from `tests-project`, as its flag `--test-project` is, to match `--test-class`
+and Stryker.NET's flag) take an array only, and `init` writes one even for a single value, so a second suite is a
+line added rather than a value reshaped. The same holds for every list key (`files`, `test-class`,
+`exclude-test-class`, `operators`). The schema changed in place in v1: nothing has linked it yet. The two-step
+path keeps `--tests` and loses `--target`.
 
 ## `init`
 

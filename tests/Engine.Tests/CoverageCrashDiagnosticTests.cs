@@ -22,7 +22,7 @@ public class CoverageCrashDiagnosticTests
 
         var r = Harness.Mutate("CoverageCrash",
             "--project", Path.Combine(fx, "CoverageCrash", "CoverageCrash.csproj"),
-            "--tests-project", Path.Combine(fx, "CoverageCrash.Tests", "CoverageCrash.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "CoverageCrash.Tests", "CoverageCrash.Tests.csproj"),
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);

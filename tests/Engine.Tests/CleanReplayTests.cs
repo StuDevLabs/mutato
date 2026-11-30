@@ -12,7 +12,7 @@ public class CleanReplayTests
         replay ? null : new Dictionary<string, string> { ["MUTATO_CLEAN_REPLAY"] = "0" },
         [
             "--project", Path.Combine(root, "PoisonedCache", "PoisonedCache.csproj"),
-            "--tests-project", Path.Combine(root, "PoisonedCache.Tests", "PoisonedCache.Tests.csproj"),
+            "--test-project", Path.Combine(root, "PoisonedCache.Tests", "PoisonedCache.Tests.csproj"),
             "--json", report,
             "--workers", "1",
             .. extra,

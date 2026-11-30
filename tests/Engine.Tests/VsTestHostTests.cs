@@ -23,7 +23,7 @@ public class VsTestHostTests
 
         var r = Harness.Mutate("VsTestOnly",
             "--project", Path.Combine(fx, "VsTestOnly", "VsTestOnly.csproj"),
-            "--tests-project", Path.Combine(fx, "VsTestOnly.Tests", "VsTestOnly.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "VsTestOnly.Tests", "VsTestOnly.Tests.csproj"),
             flag, value,
             "--json", report,
             "--workers", "2");
@@ -81,7 +81,7 @@ public class VsTestHostTests
 
         string[] args = [
             "--project", Path.Combine(fx, fixture, fixture + ".csproj"),
-            "--tests-project", Path.Combine(fx, fixture + ".Tests", fixture + ".Tests.csproj"),
+            "--test-project", Path.Combine(fx, fixture + ".Tests", fixture + ".Tests.csproj"),
             "--json", report,
             "--workers", "2",
             .. host is null ? Array.Empty<string>() : ["--host", host]];
@@ -140,7 +140,7 @@ public class VsTestHostTests
         var r = Harness.Mutate("NUnitMtp",
             new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
             "--project", Path.Combine(fx, "NUnitMtp", "NUnitMtp.csproj"),
-            "--tests-project", Path.Combine(fx, "NUnitMtp.Tests", "NUnitMtp.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "NUnitMtp.Tests", "NUnitMtp.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             "--host", "vstest"); // the adapter's Cancel() is what this pins; NUnit defaults to its own host (#663)
@@ -199,7 +199,7 @@ public class VsTestHostTests
         var r = Harness.Mutate("MsTestMtpHost",
             new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
             "--project", Path.Combine(fx, "MsTestMtpHost", "MsTestMtpHost.csproj"),
-            "--tests-project", Path.Combine(fx, "MsTestMtpHost.Tests", "MsTestMtpHost.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "MsTestMtpHost.Tests", "MsTestMtpHost.Tests.csproj"),
             "--json", report,
             "--workers", "2");
 
@@ -250,7 +250,7 @@ public class VsTestHostTests
 
         var r = Harness.Mutate("MsTestClassic",
             "--project", Path.Combine(fx, "MsTestClassic", "MsTestClassic.csproj"),
-            "--tests-project", Path.Combine(fx, "MsTestClassic.Tests", "MsTestClassic.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "MsTestClassic.Tests", "MsTestClassic.Tests.csproj"),
             "--json", report,
             "--workers", "2");
 
@@ -280,7 +280,7 @@ public class VsTestHostTests
         var fx = Harness.Fixture("VsTestOnly");
         var mutate = Harness.Mutate("VsTestOnly",
             "--project", Path.Combine(fx, "VsTestOnly", "VsTestOnly.csproj"),
-            "--tests-project", Path.Combine(fx, "VsTestOnly.NoRunner.Tests", "VsTestOnly.NoRunner.Tests.csproj"));
+            "--test-project", Path.Combine(fx, "VsTestOnly.NoRunner.Tests", "VsTestOnly.NoRunner.Tests.csproj"));
 
         await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
         // Precondition failure, not a crash and not a run: exit 1, never 0/2 (clean/survivors).

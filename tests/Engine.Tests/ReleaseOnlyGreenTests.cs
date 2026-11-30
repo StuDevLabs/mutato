@@ -25,7 +25,7 @@ public class ReleaseOnlyGreenTests
         {
             "--project",
             Path.Combine(root, "ReleaseOnlyGreen", "ReleaseOnlyGreen.csproj"),
-            "--tests-project",
+            "--test-project",
             Path.Combine(root, "ReleaseOnlyGreen.Tests", "ReleaseOnlyGreen.Tests.csproj"),
             "--baseline-only",
             "--no-html",

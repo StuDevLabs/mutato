@@ -73,7 +73,7 @@ public class AnalyzerStrictTests
         var fx = Harness.Fixture("AnalyzerStrict");
         var mutate = Harness.Mutate("AnalyzerStrict",
             "--project", Path.Combine(fx, "AnalyzerStrict/AnalyzerStrict.csproj"),
-            "--tests-project", Path.Combine(fx, "AnalyzerStrict.Tests/AnalyzerStrict.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "AnalyzerStrict.Tests/AnalyzerStrict.Tests.csproj"),
             "--baseline-only");
 
         await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);

@@ -3,7 +3,7 @@ using System.Xml.Linq;
 namespace Mutato.Cli;
 
 // Zero-config first-run UX: when the user runs `mutato` in a repo with no --project /
-// --tests / --tests-project and no config, find the obvious (target, test) csproj pair.
+// --tests / --test-project and no config, find the obvious (target, test) csproj pair.
 //
 // Heuristics, cheapest-signal-first:
 //   * a project is a TEST project if it sets <IsTestProject>true</IsTestProject>, or
@@ -75,7 +75,7 @@ public static class ProjectDiscovery
         }
 
         err.WriteLine(
-            "could not auto-select a project/test pair — specify --project and --tests-project (or a config). Candidates:");
+            "could not auto-select a project/test pair — specify --project and --test-project (or a config). Candidates:");
         foreach (var t in analysis.Tests)
         {
             err.WriteLine($"    test  : {Rel(root, t)}");
@@ -313,7 +313,7 @@ public static class ProjectDiscovery
     }
 
     // The target for a known test project: its single non-test ProjectReference, or the project
-    // named for the suite behind it (#570). (Used when only --tests-project is given, e.g. by the
+    // named for the suite behind it (#570). (Used when only --test-project is given, e.g. by the
     // hooks package's /t:Mutate target, which runs from the test project's own directory.)
     public static string? TargetForTests(string testsProject)
     {
@@ -429,7 +429,7 @@ public static class ProjectDiscovery
 
     /// <summary>
     /// init's lists for the repo under <paramref name="root"/>, or for <paramref name="suites"/> alone when the user
-    /// named the test projects (<c>--tests-project</c>): then the targets are what those reach, and checked by default
+    /// named the test projects (<c>--test-project</c>): then the targets are what those reach, and checked by default
     /// are those they are named for, else the ones they derive (<see cref="TargetForTests"/>). Empty when no test
     /// project reaches any other project (a suite that consumes its target as a package): the caller falls back to
     /// <see cref="Analyze"/>'s pairs.

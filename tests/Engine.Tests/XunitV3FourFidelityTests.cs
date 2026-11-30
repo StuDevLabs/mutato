@@ -54,7 +54,7 @@ public class XunitV3FourFidelityTests
         var r = Harness.Mutate("XunitV3FourFidelity",
             [
                 "--project", Path.Combine(fx, "XunitV3FourFidelity", "XunitV3FourFidelity.csproj"),
-                "--tests-project", Path.Combine(fx, "XunitV3FourFidelity.Tests", "XunitV3FourFidelity.Tests.csproj"),
+                "--test-project", Path.Combine(fx, "XunitV3FourFidelity.Tests", "XunitV3FourFidelity.Tests.csproj"),
                 "--json", report,
                 "--workers", "2",
                 .. extra,

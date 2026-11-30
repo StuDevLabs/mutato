@@ -18,7 +18,7 @@ public class UnreachedRecheckTests
         new Dictionary<string, string> { ["MUTATO_UNREACHED_RECHECK"] = recheck ? "1" : "0" },
         [
             "--project", Path.Combine(root, "CachedEffect", "CachedEffect.csproj"),
-            "--tests-project", Path.Combine(root, "CachedEffect.Tests", "CachedEffect.Tests.csproj"),
+            "--test-project", Path.Combine(root, "CachedEffect.Tests", "CachedEffect.Tests.csproj"),
             "--json", report,
             "--workers", "1",
             "--no-recheck",

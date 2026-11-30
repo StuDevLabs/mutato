@@ -47,7 +47,7 @@ public class TUnitDirectHostTests
 
         var r = Harness.Mutate("TUnitDirectLeftovers",
             "--project", Path.Combine(fx, "TUnitDirectLeftovers/TUnitDirectLeftovers.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitDirectLeftovers.Tests/TUnitDirectLeftovers.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TUnitDirectLeftovers.Tests/TUnitDirectLeftovers.Tests.csproj"),
             "--json", report,
             "--host", "tunit-direct",
             "--workers", "1");
@@ -69,7 +69,7 @@ public class TUnitDirectHostTests
         var fx = Harness.Fixture("TUnitDirectRedBaseline");
         var asked = Harness.Mutate("TUnitDirectRedBaseline",
             "--project", Path.Combine(fx, "TUnitDirectRedBaseline/TUnitDirectRedBaseline.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitDirectRedBaseline.Tests/TUnitDirectRedBaseline.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TUnitDirectRedBaseline.Tests/TUnitDirectRedBaseline.Tests.csproj"),
             "--host", "tunit-direct",
             "--workers", "2");
 
@@ -87,7 +87,7 @@ public class TUnitDirectHostTests
         var report = Path.Combine(Harness.ScratchDir("tunit-direct-overloads"), "report.json");
         var r = Harness.Mutate("TUnitDirectOverloads",
             "--project", Path.Combine(fx, "TUnitDirectOverloads/TUnitDirectOverloads.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitDirectOverloads.Tests/TUnitDirectOverloads.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TUnitDirectOverloads.Tests/TUnitDirectOverloads.Tests.csproj"),
             "--json", report,
             "--host", "tunit-direct",
             "--workers", "2");
@@ -127,7 +127,7 @@ public class TUnitDirectHostTests
         var report = Path.Combine(Harness.ScratchDir(fixture), "report.json");
         var r = Harness.Mutate(fixture,
             "--project", Path.Combine(fx, $"{fixture}/{fixture}.csproj"),
-            "--tests-project", Path.Combine(fx, $"{fixture}.Tests/{fixture}.Tests.csproj"),
+            "--test-project", Path.Combine(fx, $"{fixture}.Tests/{fixture}.Tests.csproj"),
             "--json", report,
             "--host", "tunit-direct",
             "--workers", "2");
@@ -155,7 +155,7 @@ public class TUnitDirectHostTests
             string[] args =
             [
                 "--project", Path.Combine(fx, "TUnitDirectSuppressedFlow/TUnitDirectSuppressedFlow.csproj"),
-                "--tests-project",
+                "--test-project",
                 Path.Combine(fx, "TUnitDirectSuppressedFlow.Tests/TUnitDirectSuppressedFlow.Tests.csproj"),
                 "--json", report,
                 "--workers", "2",
@@ -200,7 +200,7 @@ public class TUnitDirectHostTests
         string[] args =
         [
             "--project", Path.Combine(fx, "TUnitDirectWaitingSuite/TUnitDirectWaitingSuite.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitDirectWaitingSuite.Tests/TUnitDirectWaitingSuite.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "TUnitDirectWaitingSuite.Tests/TUnitDirectWaitingSuite.Tests.csproj"),
         ];
 
         var auto = Harness.Mutate("TUnitDirectWaitingSuite", args);
@@ -229,7 +229,7 @@ public class TUnitDirectHostTests
         var fx = Harness.Fixture(fixture);
         return Harness.Mutate(fixture,
             "--project", Path.Combine(fx, project),
-            "--tests-project", Path.Combine(fx, tests),
+            "--test-project", Path.Combine(fx, tests),
             "--host", "tunit-direct",
             "--workers", "2");
     }

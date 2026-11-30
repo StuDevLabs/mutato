@@ -31,12 +31,10 @@ internal sealed record TestHostInfo(string Name, bool ColdViaWorker, bool ColdWo
 /// </summary>
 internal static class TestHostRegistry
 {
-    /// <summary>Every value `--host` accepts. `mtp-isolated` is the spike-era alias for the
-    /// promoted isolated default; `mtp-inproc` the legacy default-context escape hatch.</summary>
+    /// <summary>Every value `--host` accepts. `mtp-inproc` is the legacy default-context escape hatch.</summary>
     public static readonly string[] KnownHosts = {
         "xunit",
         "mtp",
-        "mtp-isolated",
         "mtp-inproc",
         "tunit-direct",
         "tunit-runner",
@@ -333,7 +331,7 @@ internal static class TestHostRegistry
             ColdWorkerBails: false,
             UsesMtpPlatform: false,
             RequiresVsTestAdapters: true),
-        "mtp" or "mtp-isolated" or "mtp-inproc" or "tunit-direct" or "tunit-runner" =>
+        "mtp" or "mtp-inproc" or "tunit-direct" or "tunit-runner" =>
             new TestHostInfo(
                 host,
                 ColdViaWorker: false,
@@ -493,12 +491,11 @@ internal static class TestHostRegistry
                     Console.Error.WriteLine($"[tunit-runner] {reason} — falling back to the MTP host for this run.");
                     return (Mtp(testDll, selection, isolated: true), "mtp", reason);
                 }
-            case "mtp" or "mtp-isolated":
+            case "mtp":
                 // The MTP host runs ISOLATED by default (promoted 2026-07-21 after the
                 // Polly.Core A/B: 381/381 verdict-identical): the driver loads in a
                 // test-rooted ALC where the suite's own MTP wins the bind, retiring the
                 // "mutato's MTP must be newest, forever" treadmill (see IsolatedMtpHost).
-                // mtp-isolated is the spike-era alias.
                 return (Mtp(testDll, selection, isolated: true), hostKind, null);
             case "mtp-inproc":
                 // Legacy escape hatch: the MTP driver in the DEFAULT load context, where

@@ -4,25 +4,23 @@ using System.Text.Json.Serialization;
 namespace Mutato.Cli;
 
 // The config file (`.mutato/config.json` — #224). Keys mirror the CLI flag names
-// (`tests-project`, `test-class`, …) so `mutato --help` and the config share one
+// (`test-project`, `test-class`, …) so `mutato --help` and the config share one
 // vocabulary: the source-generated ConfigJsonContext maps them with a kebab-case naming
 // policy, so a property's name IS its key (GatedOperators' names follow the same rule).
 // Every field is nullable so "unset" is distinguishable from "set to the default" — CLI
 // flags always win over the file. Relative paths resolve against the
 // config file's directory, EXCEPT from inside `.mutato/`, where the parent (the repo
 // root) is the anchor — the committed config points at sources, not at siblings of
-// itself. The pre-.mutato shape (`./mutation-config.json`, camelCase keys) still loads
-// silently through LegacyConfigJsonContext; `mutato init` migrates it.
+// itself. A list is always a JSON array, even of one entry.
 public sealed class MutationConfig
 {
     /// <summary>Where the config's JSON Schema is published (web/public/schema/v1/config.json).
     /// Besides completion and validation it carries VS Code's <c>allowComments</c> and
     /// <c>allowTrailingCommas</c>, so the JSONC the loader accepts isn't flagged as an error.
     /// The version is the config FORMAT's, not mutato's: a new key goes into v1 in place;
-    /// only a breaking change (a key removed or renamed, a type narrowed or changed) starts v2 —
+    /// once mutato is released, a breaking change (a key removed or renamed, a type narrowed or changed) starts v2 —
     /// this constant moves to it, and v1 stays published for repos whose committed config still
-    /// links it. A type widened so that every v1 config stays valid (<c>project</c> and
-    /// <c>tests-project</c> taking an array too, ADR 0002) stays in v1.</summary>
+    /// links it. Before the first release v1 is changed in place.</summary>
     public const string SchemaUrl = "https://mutato.dev/schema/v1/config.json";
 
     /// <summary>The `$schema` key: for editors only, ignored by the loader.</summary>
@@ -31,17 +29,13 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    /// <summary>The targets: one path, or several (ADR 0002). Written back as a plain string when there is one, so a
-    /// config with one target reads as it always has.</summary>
-    [JsonConverter(typeof(StringOrArrayConverter))]
+    /// <summary>The targets (ADR 0002): an array, even of one.</summary>
     public string[]? Project
     {
         get; set;
     }
-    /// <summary>The suites: one test project, or several, scored one after another in this order (ADR 0002). Written
-    /// back as a plain string when there is one.</summary>
-    [JsonConverter(typeof(StringOrArrayConverter))]
-    public string[]? TestsProject
+    /// <summary>The suites, scored one after another in this order (ADR 0002): an array, even of one.</summary>
+    public string[]? TestProject
     {
         get; set;
     }
@@ -53,7 +47,8 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    public string? Files
+    /// <summary>Source-file globs to mutate (<c>--files</c>).</summary>
+    public string[]? Files
     {
         get; set;
     }
@@ -63,14 +58,14 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    /// <summary>Test classes to run (comma-separated patterns, see <see cref="TestSelection"/>).</summary>
-    public string? TestClass
+    /// <summary>Test classes to run (patterns, see <see cref="TestSelection"/>).</summary>
+    public string[]? TestClass
     {
         get; set;
     }
-    /// <summary>Test classes never to run (comma-separated patterns, see <see cref="TestSelection"/>) — the place
+    /// <summary>Test classes never to run (patterns, see <see cref="TestSelection"/>) — the place
     /// for a repo to say once that its slow end-to-end tests don't decide verdicts.</summary>
-    public string? ExcludeTestClass
+    public string[]? ExcludeTestClass
     {
         get; set;
     }
@@ -105,65 +100,14 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    public bool? NumericLiterals
-    {
-        get; set;
-    }
     public bool? DataDetail
     {
         get; set;
     }
-    /// <summary>Gated F# operators (#191) — each clears both law-gates and fails a Stage-2
-    /// floor, so it is opt-in until measured corpus evidence promotes it.</summary>
-    public bool? CollectionLiterals
-    {
-        get; set;
-    }
-    public bool? PatternConstants
-    {
-        get; set;
-    }
-    public bool? ForceConditionals
-    {
-        get; set;
-    }
-    public bool? OptionDefaults
-    {
-        get; set;
-    }
-    public bool? BlankPredicates
-    {
-        get; set;
-    }
-    public bool? GuardRemoval
-    {
-        get; set;
-    }
-    public bool? AssignmentRemoval
-    {
-        get; set;
-    }
-    public bool? CallRemoval
-    {
-        get; set;
-    }
-    public bool? LinqUnwrap
-    {
-        get; set;
-    }
-    public bool? MathMethods
-    {
-        get; set;
-    }
-    public bool? DateTimeUnits
-    {
-        get; set;
-    }
-    public bool? NumericUnary
-    {
-        get; set;
-    }
-    public bool? ForIncrements
+    /// <summary>The opt-in operators to turn on, by their flag names (<c>guard-removal</c>, <c>numeric-literals</c>;
+    /// <see cref="OperatorNames"/>). A list, so promoting or retiring an operator leaves no dead key behind: a name
+    /// the loader doesn't know is warned about, never fatal.</summary>
+    public string[]? Operators
     {
         get; set;
     }
@@ -175,10 +119,6 @@ public sealed class MutationConfig
         get; set;
     }
     public bool? IncludeGenerated
-    {
-        get; set;
-    }
-    public bool? SharedOutput
     {
         get; set;
     }
@@ -247,7 +187,15 @@ public sealed class MutationConfig
         }
     }
 
-    public const string LegacyFileName = "mutation-config.json";
+    /// <summary>Every name <see cref="Operators"/> takes: <c>numeric-literals</c>, then the gated operators'.</summary>
+    public static readonly IReadOnlyList<string> OperatorNames =
+        [NumericLiteralsOperator, .. GatedOperators.All.Select(GatedOperators.Name)];
+
+    /// <summary>The <see cref="Operators"/> name of <c>--numeric-literals</c>.</summary>
+    public const string NumericLiteralsOperator = "numeric-literals";
+
+    /// <summary>Whether <see cref="Operators"/> turns <paramref name="name"/> on.</summary>
+    public bool HasOperator(string name) => Operators?.Contains(name, StringComparer.Ordinal) ?? false;
 
     /// <summary>Keys the file carried that no property claims — warned about, never fatal.</summary>
     [JsonExtensionData]
@@ -256,8 +204,7 @@ public sealed class MutationConfig
         get; set;
     }
 
-    // Load config from `explicitPath` (--config), else `.mutato/config.json`, else the
-    // legacy `./mutation-config.json`. No file anywhere → empty config (zero-config is
+    // Load config from `explicitPath` (--config), else `.mutato/config.json`. No file → empty config (zero-config is
     // valid). Missing explicit file or a malformed file → hard error (the user asked for a
     // config that isn't usable). `diag` receives non-fatal warnings (unknown keys); it
     // defaults to stderr.
@@ -281,21 +228,17 @@ public sealed class MutationConfig
         }
         else
         {
-            var current = MutatoDir.ConfigPath(baseDir);
-            var legacy = Path.Combine(baseDir, LegacyFileName);
-            path = File.Exists(current) ? current : File.Exists(legacy) ? legacy : null;
-            if (path is null)
+            path = MutatoDir.ConfigPath(baseDir);
+            if (!File.Exists(path))
             {
                 return new MutationConfig();
             }
         }
 
-        // The legacy shape is recognised by its file name: anything else is the current one.
-        var isLegacy = string.Equals(Path.GetFileName(path), LegacyFileName, StringComparison.OrdinalIgnoreCase);
         MutationConfig cfg;
         try
         {
-            cfg = Deserialize(File.ReadAllText(path), isLegacy) ?? new MutationConfig();
+            cfg = Deserialize(File.ReadAllText(path)) ?? new MutationConfig();
         }
         catch (JsonException e)
         {
@@ -304,18 +247,20 @@ public sealed class MutationConfig
             throw; // unreachable
         }
 
-        // Unknown keys warn instead of silently doing nothing (or failing on a config
-        // written for a newer mutato). The legacy file loads silently, as it always has.
-        if (!isLegacy)
+        // Unknown keys and operator names warn instead of silently doing nothing (or failing on a config
+        // written for a newer mutato).
+        foreach (var (key, _) in cfg.UnknownKeys ?? [])
         {
-            foreach (var (key, _) in cfg.UnknownKeys ?? [])
-            {
-                WarnUnknown(diag, path, key);
-            }
-            foreach (var (key, _) in cfg.Thresholds?.UnknownKeys ?? [])
-            {
-                WarnUnknown(diag, path, $"thresholds.{key}");
-            }
+            WarnUnknown(diag, path, key);
+        }
+        foreach (var (key, _) in cfg.Thresholds?.UnknownKeys ?? [])
+        {
+            WarnUnknown(diag, path, $"thresholds.{key}");
+        }
+        foreach (var op in (cfg.Operators ?? []).Where(o => !OperatorNames.Contains(o, StringComparer.Ordinal)))
+        {
+            diag.WriteLine(
+                $"warning: {path}: unknown operator '{op}' ignored (one of: {string.Join(", ", OperatorNames)})");
         }
 
         var dir = Path.GetDirectoryName(path)!;
@@ -326,7 +271,7 @@ public sealed class MutationConfig
         cfg.Project = cfg.Project?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is { Length: > 0 } projects
             ? projects
             : null;
-        cfg.TestsProject = cfg.TestsProject?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is
+        cfg.TestProject = cfg.TestProject?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is
         {
             Length: > 0
         } suites
@@ -347,15 +292,10 @@ public sealed class MutationConfig
     {
         var path = explicitPath is not null
             ? Path.GetFullPath(explicitPath, baseDir)
-            : File.Exists(MutatoDir.ConfigPath(baseDir))
-                ? MutatoDir.ConfigPath(baseDir)
-                : Path.Combine(baseDir, LegacyFileName);
+            : MutatoDir.ConfigPath(baseDir);
         try
         {
-            return File.Exists(path)
-                ? Deserialize(File.ReadAllText(path),
-                    string.Equals(Path.GetFileName(path), LegacyFileName, StringComparison.OrdinalIgnoreCase))
-                : null;
+            return File.Exists(path) ? Deserialize(File.ReadAllText(path)) : null;
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -363,28 +303,8 @@ public sealed class MutationConfig
         }
     }
 
-    static MutationConfig? Deserialize(string json, bool legacy) => legacy
-        ? JsonSerializer.Deserialize(json, LegacyConfigJsonContext.Default.MutationConfig)
-        : JsonSerializer.Deserialize(json, ConfigJsonContext.Default.MutationConfig);
-
-    /// <summary>The legacy JSON deserialized verbatim — paths left relative — for init's
-    /// migration to config.json. Null when the file is malformed (init then writes a
-    /// fresh starter instead of failing setup over a broken old file).</summary>
-    internal static MutationConfig? TryLoadLegacyRaw(string path)
-    {
-        try
-        {
-            // Unknown keys are dropped so init's migrated config doesn't carry them over.
-            var cfg = Deserialize(File.ReadAllText(path), legacy: true);
-            cfg?.UnknownKeys = null;
-            cfg?.Thresholds?.UnknownKeys = null;
-            return cfg;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
+    static MutationConfig? Deserialize(string json) =>
+        JsonSerializer.Deserialize(json, ConfigJsonContext.Default.MutationConfig);
 
     /// <summary>The config as `.mutato/config.json` text — what `mutato init` writes.</summary>
     internal string ToJson() => JsonSerializer.Serialize(
@@ -411,55 +331,3 @@ public sealed class MutationConfig
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(MutationConfig))]
 internal sealed partial class ConfigJsonContext : JsonSerializerContext;
-
-// The pre-.mutato `./mutation-config.json`: camelCase keys, matched case-insensitively.
-[JsonSourceGenerationOptions(
-    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
-    PropertyNameCaseInsensitive = true,
-    ReadCommentHandling = JsonCommentHandling.Skip,
-    AllowTrailingCommas = true)]
-[JsonSerializable(typeof(MutationConfig))]
-internal sealed partial class LegacyConfigJsonContext : JsonSerializerContext;
-
-/// <summary>A key that takes one string or an array of them (ADR 0002): read as an array either way, written as a plain
-/// string when it holds one, so every config written before the array existed reads, and writes, as it did.</summary>
-internal sealed class StringOrArrayConverter : JsonConverter<string[]>
-{
-    public override string[] Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-    {
-        if (reader.TokenType == JsonTokenType.String)
-        {
-            return [reader.GetString()!];
-        }
-
-        if (reader.TokenType != JsonTokenType.StartArray)
-        {
-            throw new JsonException("expected a string or an array of strings");
-        }
-
-        var values = new List<string>();
-        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
-        {
-            values.Add(reader.TokenType == JsonTokenType.String
-                ? reader.GetString()!
-                : throw new JsonException("expected a string or an array of strings"));
-        }
-        return [.. values];
-    }
-
-    public override void Write(Utf8JsonWriter writer, string[] value, JsonSerializerOptions options)
-    {
-        if (value.Length == 1)
-        {
-            writer.WriteStringValue(value[0]);
-            return;
-        }
-
-        writer.WriteStartArray();
-        foreach (var v in value)
-        {
-            writer.WriteStringValue(v);
-        }
-        writer.WriteEndArray();
-    }
-}

@@ -25,7 +25,7 @@ public class NativeAssetsTests
         var fx = Harness.Fixture("NativeAssets");
         var r = Harness.Mutate("NativeAssets",
             "--project", Path.Combine(fx, "NativeAssets", "NativeAssets.csproj"),
-            "--tests-project", Path.Combine(fx, testsProject, testsProject + ".csproj"),
+            "--test-project", Path.Combine(fx, testsProject, testsProject + ".csproj"),
             "--host", host,
             "--baseline-only");
 

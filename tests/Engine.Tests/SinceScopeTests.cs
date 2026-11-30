@@ -103,7 +103,7 @@ public class SinceScopeTests
             .TakeWhile(l => !l.Contains("class Extra")).Count();
         var json = Path.Combine(dir, "report.json");
 
-        var run = Mutate(dir, "--project", Target, "--tests-project", Tests,
+        var run = Mutate(dir, "--project", Target, "--test-project", Tests,
             "--since", "HEAD", "--json", json, "--no-html");
 
         await Assert.That(run.TimedOut).IsFalse();
@@ -126,7 +126,7 @@ public class SinceScopeTests
         var dir = SetUpRepo("since-clean-tree");
         var json = Path.Combine(dir, "report.json");
 
-        var run = Mutate(dir, "--project", Target, "--tests-project", Tests,
+        var run = Mutate(dir, "--project", Target, "--test-project", Tests,
             "--since", "HEAD", "--json", json, "--no-html");
 
         await Assert.That(run.ExitCode).IsEqualTo(0);
@@ -142,7 +142,7 @@ public class SinceScopeTests
     {
         var dir = SetUpRepo("since-bad-ref");
 
-        var run = Mutate(dir, "--project", Target, "--tests-project", Tests,
+        var run = Mutate(dir, "--project", Target, "--test-project", Tests,
             "--since", "no-such-ref", "--no-html");
 
         await Assert.That(run.ExitCode).IsEqualTo(1);
@@ -168,7 +168,7 @@ public class SinceScopeTests
         Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
         File.WriteAllText(Path.Combine(dir, ".mutato", "config.json"),
             $$"""
-             { "project": "{{Target}}", "tests-project": "{{Tests}}", "since": "HEAD" }
+             { "project": ["{{Target}}"], "test-project": ["{{Tests}}"], "since": "HEAD" }
              """);
         var json = Path.Combine(dir, "report.json");
 
@@ -208,12 +208,12 @@ public class SinceScopeTests
         AppendNewMethod(dir);
         var json = Path.Combine(dir, "report.json");
 
-        var scoped = Mutate(dir, "--project", Target, "--tests-project", Tests,
+        var scoped = Mutate(dir, "--project", Target, "--test-project", Tests,
             "--since", "HEAD", "--json", json, "--no-html");
         await Assert.That(scoped.TimedOut).IsFalse();
         var scopedRows = Harness.ParseReport(json);
 
-        var full = Mutate(dir, "--project", Target, "--tests-project", Tests,
+        var full = Mutate(dir, "--project", Target, "--test-project", Tests,
             "--json", json, "--no-html");
         await Assert.That(full.TimedOut).IsFalse();
         var fullRows = Harness.ParseReport(json);

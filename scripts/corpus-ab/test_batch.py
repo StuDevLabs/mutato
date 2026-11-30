@@ -86,7 +86,7 @@ class Show(unittest.TestCase):
                             'printf "%s|" "$T_LOCAL" "${T_ENV[@]}"; echo; printf "%s|" "${T_ARGS[@]}"')
         env, args = out.splitlines()
         self.assertEqual(env, os.path.expanduser('~/repos/t') + '|TestPath=/o/clones/t/Files/|X=a b|')
-        self.assertEqual(args, '--project|src/T.csproj|--tests-project|tests/T.Tests.csproj|--tf|net8.0|'
+        self.assertEqual(args, '--project|src/T.csproj|--test-project|tests/T.Tests.csproj|--tf|net8.0|'
                                '--test-class|A B|')
 
     def test_env_must_be_assignments(self):

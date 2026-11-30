@@ -7,7 +7,7 @@ public class SymlinkedPathTests
     public async Task Symlinked_entry_path_keeps_transitive_package_refs_flowing()
     {
         // NuGet keys the restore graph by project full path. Invoke mutato with --project /
-        // --tests-project paths whose directory chain contains a symlink — exactly what a repo
+        // --test-project paths whose directory chain contains a symlink — exactly what a repo
         // cloned under macOS /tmp (-> /private/tmp) gets — and restore splits identity: the
         // entry project keeps the symlinked path while the ProjectReference walk registers the
         // target under its RESOLVED path. The closure join misses, the target's
@@ -31,7 +31,7 @@ public class SymlinkedPathTests
 
         var mutate = Harness.Mutate("SymlinkedPath",
             "--project", Path.Combine(link, "SymlinkedPath/SymlinkedPath.csproj"),
-            "--tests-project", Path.Combine(link, "SymlinkedPath.Tests/SymlinkedPath.Tests.csproj"),
+            "--test-project", Path.Combine(link, "SymlinkedPath.Tests/SymlinkedPath.Tests.csproj"),
             "--baseline-only");
 
         await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);

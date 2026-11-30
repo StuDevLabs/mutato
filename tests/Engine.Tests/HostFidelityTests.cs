@@ -84,7 +84,7 @@ public class ColdCctorTests
         string[] args =
         [
             "--project", Path.Combine(fx, "ColdCctor", "ColdCctor.csproj"),
-            "--tests-project", Path.Combine(fx, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
+            "--test-project", Path.Combine(fx, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
             flag, value,
             "--json", report,
             "--workers", "2",
@@ -170,7 +170,7 @@ public class ColdCctorTests
         var report = Path.Combine(Harness.ScratchDir("excluded-theory-data-out"), "report.json");
         var r = Harness.MutateIn(root,
             "--project", Path.Combine(root, "ColdCctor", "ColdCctor.csproj"),
-            "--tests-project", Path.Combine(root, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
+            "--test-project", Path.Combine(root, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
             "--exclude-test-class", "OtherTests,DataTheoryTests",
             "--json", report,
             "--workers", "2",

@@ -36,7 +36,7 @@ public class HungTestTests
             },
             [
                 "--project", Path.Combine(fx, fixture, fixture + ".csproj"),
-                "--tests-project", Path.Combine(fx, fixture + ".Tests", fixture + ".Tests.csproj"),
+                "--test-project", Path.Combine(fx, fixture + ".Tests", fixture + ".Tests.csproj"),
                 "--json", report,
                 "--workers", "2",
                 .. extra

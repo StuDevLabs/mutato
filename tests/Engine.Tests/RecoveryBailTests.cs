@@ -18,7 +18,7 @@ public class RecoveryBailTests
     static ProcResult Run(string root, IReadOnlyDictionary<string, string>? env = null) =>
         Harness.MutateIn(root, env,
             "--project", Path.Combine(root, "KnownVerdicts", "KnownVerdicts.csproj"),
-            "--tests-project", Path.Combine(root, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+            "--test-project", Path.Combine(root, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--baseline-only", "--no-html");
 
     static string CatalogPath(string root) => Path.Combine(root, "KnownVerdicts", "obj", "mutato", "mutants.json");

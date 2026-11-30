@@ -24,7 +24,7 @@ public class TwoTargetsTests
         // Extras first on the command line: the run orders its targets by path, whatever order they're given in.
         var r = Harness.Mutate("TwoTargets",
             "--project", extras, "--project", core,
-            "--tests-project", testsProject,
+            "--test-project", testsProject,
             "--json", report, "--history", history, "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
@@ -55,7 +55,7 @@ public class TwoTargetsTests
 
         // Extras alone: Core was a target of the run before, and is still woven in its obj/mutato.
         var alone = Harness.Mutate("TwoTargets",
-            "--project", extras, "--tests-project", testsProject, "--json", report, "--workers", "2");
+            "--project", extras, "--test-project", testsProject, "--json", report, "--workers", "2");
 
         await Assert.That(alone.Merged).Contains("Core.csproj: an earlier run instrumented it as its target");
         var aloneMutants = Harness.ParseReport(report);
@@ -76,7 +76,7 @@ public class TwoTargetsTests
 
         var r = Harness.Mutate("TwoTargets",
             "--project", Path.Combine(fx, "Core", "Core.csproj"), "--project", stray,
-            "--tests-project", Path.Combine(fx, "TwoTargets.Tests", "TwoTargets.Tests.csproj"));
+            "--test-project", Path.Combine(fx, "TwoTargets.Tests", "TwoTargets.Tests.csproj"));
 
         await Assert.That(r.ExitCode).IsNotEqualTo(0);
         await Assert.That(r.Merged).Contains("doesn't reference Stray.csproj");

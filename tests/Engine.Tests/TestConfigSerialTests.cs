@@ -46,7 +46,7 @@ public class TestConfigSerialTests
         string[] args =
         [
             "--project", Path.Combine(root, "TestConfigSerial", "TestConfigSerial.csproj"),
-            "--tests-project", testsProj,
+            "--test-project", testsProj,
             "--json", report,
             "--workers", "2",
         ];
@@ -96,7 +96,7 @@ public class TestConfigSerialTests
 
         var r = Harness.MutateIn(root,
             "--project", Path.Combine(root, "TestConfigSerial", "TestConfigSerial.csproj"),
-            "--tests-project", testsProj,
+            "--test-project", testsProj,
             "--baseline-only");
 
         await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);

@@ -62,7 +62,7 @@ public class HotLoopCoverageTests
         var report = Path.Combine(scratch, "report.json");
         var r = Harness.Mutate("HotLoopCoverage",
             "--project", Path.Combine(fx, "HotLoopCoverage", "HotLoopCoverage.csproj"),
-            "--tests-project", testsProj,
+            "--test-project", testsProj,
             "--json", report, "--workers", "2");
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.ExitCode).IsEqualTo(0).Because($"full run exited {r.ExitCode}:\n" + r.Merged);

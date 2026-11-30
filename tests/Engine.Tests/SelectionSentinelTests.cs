@@ -57,7 +57,7 @@ public class SelectionSentinelTests
         {
             "--project",
             Path.Combine(dir, Target),
-            "--tests-project",
+            "--test-project",
             Path.Combine(dir, Tests),
             "--json",
             report,
@@ -201,15 +201,15 @@ public class SelectionSentinelTests
         void Config(string body) => File.WriteAllText(
             Path.Combine(dir, ".mutato", "config.json"),
             $$"""
-             { "project": "{{Target}}", "tests-project": "{{Tests}}", {{body}} }
+             { "project": ["{{Target}}"], "test-project": ["{{Tests}}"], {{body}} }
              """);
 
         // Project/tests come from the config too, so these runs pass no selection ARGS at
         // all — anything that scopes the report came through the file.
-        Config("""  "files": "**/Alpha.cs" """);
+        Config("""  "files": ["**/Alpha.cs"] """);
         await AssertScopedToAlpha(RunConfigured(dir));
 
-        Config($"""  "files": "{NoFile}" """);
+        Config($"""  "files": ["{NoFile}"] """);
         await AssertSelectedNothing(RunConfigured(dir), NoFile);
 
         Config("""  "filter": "SelectionScope.Alpha" """);
@@ -218,22 +218,22 @@ public class SelectionSentinelTests
         Config($"""  "filter": "{NoType}" """);
         await AssertSelectedNothing(RunConfigured(dir), NoType);
 
-        Config("\"guard-removal\": true");
-        await AssertOpensOnly(RunConfigured(dir), "the guard-removal key", "GuardRemoval", "AssignmentRemoval",
+        Config("\"operators\": [\"guard-removal\"]");
+        await AssertOpensOnly(RunConfigured(dir), "the guard-removal operator", "GuardRemoval", "AssignmentRemoval",
             "CallRemoval");
 
-        Config("\"call-removal\": true");
-        await AssertOpensOnly(RunConfigured(dir), "the call-removal key", "CallRemoval", "GuardRemoval",
+        Config("\"operators\": [\"call-removal\"]");
+        await AssertOpensOnly(RunConfigured(dir), "the call-removal operator", "CallRemoval", "GuardRemoval",
             "AssignmentRemoval");
 
-        Config("\"math-methods\": true");
-        await AssertOpensOnly(RunConfigured(dir), "the math-methods key", "Math", "DateTime", "CallRemoval");
+        Config("\"operators\": [\"math-methods\"]");
+        await AssertOpensOnly(RunConfigured(dir), "the math-methods operator", "Math", "DateTime", "CallRemoval");
 
-        Config("\"date-time-units\": true");
-        await AssertOpensOnly(RunConfigured(dir), "the date-time-units key", "DateTime", "Math", "CallRemoval");
+        Config("\"operators\": [\"date-time-units\"]");
+        await AssertOpensOnly(RunConfigured(dir), "the date-time-units operator", "DateTime", "Math", "CallRemoval");
 
-        Config("\"for-increments\": true");
-        await AssertOpensOnly(RunConfigured(dir), "the for-increments key", "Update", "CallRemoval");
+        Config("\"operators\": [\"for-increments\"]");
+        await AssertOpensOnly(RunConfigured(dir), "the for-increments operator", "Update", "CallRemoval");
     }
 
     static Selection RunConfigured(string dir)

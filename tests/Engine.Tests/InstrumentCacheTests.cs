@@ -28,7 +28,7 @@ public class InstrumentCacheTests
         {
             "--project",
             Path.Combine(root, "KnownVerdicts", "KnownVerdicts.csproj"),
-            "--tests-project",
+            "--test-project",
             Path.Combine(root, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--baseline-only",
             "--no-html",

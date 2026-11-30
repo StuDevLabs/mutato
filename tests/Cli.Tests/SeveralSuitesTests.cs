@@ -1,10 +1,11 @@
+using System.Text.Json;
 using Mutato;
 using Mutato.Cli;
 
 namespace Cli.Tests;
 
 /// <summary>
-/// Several suites in one run (ADR 0002, #631, #632), the config, plan, verdict and history side. <c>tests-project</c>
+/// Several suites in one run (ADR 0002, #631, #632), the config, plan, verdict and history side. <c>test-project</c>
 /// takes a string or an array; each suite must reach the run's one target; the run's verdict is a pure merge of the
 /// suites' own (Killed &gt; Pending &gt; Survived &gt; NoCoverage); and a survivor several suites ran is recorded under
 /// every one of their setups, so it is reused only under the same set.
@@ -38,16 +39,16 @@ public class SeveralSuitesTests : IDisposable
     // ---- config ------------------------------------------------------------------------------------------------------
 
     [Test]
-    public async Task Tests_project_takes_an_array_and_resolves_each_path_in_order()
+    public async Task Test_project_takes_an_array_and_resolves_each_path_in_order()
     {
         Write(
             ".mutato/config.json",
-            """{ "tests-project": ["test/B.Tests/B.Tests.csproj", "test/A.Tests/A.Tests.csproj"] }""");
+            """{ "test-project": ["test/B.Tests/B.Tests.csproj", "test/A.Tests/A.Tests.csproj"] }""");
 
         var cfg = MutationConfig.Load(null, _root, out _);
 
         // Config order, not path order: the suites sweep in it.
-        await Assert.That(cfg.TestsProject!.SequenceEqual(
+        await Assert.That(cfg.TestProject!.SequenceEqual(
             [
                 Path.Combine(_root, "test", "B.Tests", "B.Tests.csproj"),
                 Path.Combine(_root, "test", "A.Tests", "A.Tests.csproj"),
@@ -55,27 +56,31 @@ public class SeveralSuitesTests : IDisposable
     }
 
     [Test]
-    public async Task One_suite_writes_back_as_a_string_and_several_as_an_array()
+    public async Task One_suite_writes_back_as_an_array()
     {
-        var one = new MutationConfig { TestsProject = ["test/A.Tests.csproj"] }.ToJson();
-        var two = new MutationConfig { TestsProject = ["test/A.Tests.csproj", "test/B.Tests.csproj"] }.ToJson();
+        var one = new MutationConfig { TestProject = ["test/A.Tests.csproj"] }.ToJson();
 
-        await Assert.That(one).Contains("\"tests-project\": \"test/A.Tests.csproj\"");
-        await Assert.That(two.Replace(" ", "").Replace("\n", "").Replace("\r", ""))
-            .Contains("\"tests-project\":[\"test/A.Tests.csproj\",\"test/B.Tests.csproj\"]");
+        await Assert.That(one.Replace(" ", "").Replace("\n", "").Replace("\r", ""))
+            .Contains("\"test-project\":[\"test/A.Tests.csproj\"]");
     }
 
     [Test]
-    public async Task A_tests_project_that_is_neither_string_nor_array_is_a_config_error()
+    public async Task A_test_project_that_is_not_an_array_of_strings_is_a_config_error()
     {
-        // Through the raw reader: Load exits the process on a malformed config.
-        var bad = Write("mutation-config.json", """{ "testsProject": 3 }""");
-        var mixed = Write("mixed/mutation-config.json", """{ "testsProject": ["a.csproj", true] }""");
-        var good = Write("good/mutation-config.json", """{ "testsProject": ["a.csproj", "b.csproj"] }""");
-
-        await Assert.That(MutationConfig.TryLoadLegacyRaw(bad)).IsNull();
-        await Assert.That(MutationConfig.TryLoadLegacyRaw(mixed)).IsNull();
-        await Assert.That(MutationConfig.TryLoadLegacyRaw(good)!.TestsProject).IsEquivalentTo(["a.csproj", "b.csproj"]);
+        // Through the deserializer: Load exits the process on a malformed config. A JsonException is what it reports as
+        // "invalid config"; anything else would escape as a crash.
+        foreach (var bad in new[]
+        {
+            """{ "test-project": 3 }""",
+            """{ "test-project": "a.csproj" }""",
+            """{ "test-project": ["a.csproj", true] }"""
+        })
+        {
+            await Assert.That(() => JsonSerializer.Deserialize(bad, ConfigJsonContext.Default.MutationConfig))
+                .Throws<JsonException>().Because(bad);
+        }
+        await Assert.That(JsonSerializer.Deserialize("""{ "test-project": ["a.csproj", "b.csproj"] }""",
+            ConfigJsonContext.Default.MutationConfig)!.TestProject).IsEquivalentTo(["a.csproj", "b.csproj"]);
     }
 
     // ---- the plan ----------------------------------------------------------------------------------------------------
@@ -104,9 +109,8 @@ public class SeveralSuitesTests : IDisposable
     [Test]
     public async Task Several_suites_take_no_prebuilt_assembly()
     {
-        await Assert.That(Orchestrator.SeveralSuitesProblem(null, null)).IsNull();
-        await Assert.That(Orchestrator.SeveralSuitesProblem("tests.dll", null)).Contains("--tests");
-        await Assert.That(Orchestrator.SeveralSuitesProblem(null, "Core.dll")).Contains("--target");
+        await Assert.That(Orchestrator.SeveralSuitesProblem(null)).IsNull();
+        await Assert.That(Orchestrator.SeveralSuitesProblem("tests.dll")).Contains("--tests");
     }
 
     // ---- several targets and several suites (#632) -------------------------------------------------------------------

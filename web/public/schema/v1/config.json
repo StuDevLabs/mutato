@@ -13,18 +13,20 @@
       "description": "URL of this JSON Schema, used by editors for autocompletion and validation."
     },
     "project": {
-      "description": "Target project (or list of projects) to mutate and score in a single run. Each test project exercises every target it references, directly or transitively. Auto-discovered when omitted. If tests-project is also omitted, matching test projects are discovered in the first project's git repository (or the current directory outside git); set tests-project explicitly for test projects elsewhere.",
-      "anyOf": [
-        { "type": "string" },
-        { "type": "array", "items": { "type": "string" }, "minItems": 1 }
-      ]
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "description": "Target projects to mutate and score in a single run, as an array even of one. Each test project exercises every target it references, directly or transitively. Auto-discovered when omitted. If test-project is also omitted, matching test projects are discovered in the first project's git repository (or the current directory outside git); set test-project explicitly for test projects elsewhere."
     },
-    "tests-project": {
-      "description": "Test project (or list of test projects) to build and run against the target projects it references. When multiple are listed, they run in order and any mutant killed by an earlier test project is skipped by later ones.",
-      "anyOf": [
-        { "type": "string" },
-        { "type": "array", "items": { "type": "string" }, "minItems": 1 }
-      ]
+    "test-project": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "description": "Test projects to build and run against the target projects they reference, as an array even of one. They run in order, and a mutant killed by an earlier test project is skipped by later ones."
     },
     "tests": {
       "type": "string",
@@ -35,26 +37,47 @@
       "description": "Only mutate types matching this type or namespace prefix."
     },
     "files": {
-      "type": "string",
-      "description": "Only mutate source files matching these comma-separated globs (for example, \"Window*.cs,**/Retry/*.cs\")."
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "description": "Only mutate source files matching these globs (for example, \"Window*.cs\", \"**/Retry/*.cs\")."
     },
     "since": {
       "type": "string",
       "description": "Only mutate code changed since this git ref, using merge-base semantics against HEAD and including uncommitted changes."
     },
     "test-class": {
-      "type": "string",
-      "description": "Comma-separated test class patterns to run (default: all). Accepts full names (\"MyLib.Tests.ParserTests\"), bare class names (\"ParserTests\"), and * wildcards (\"MyLib.Tests.*\")."
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "description": "Test class patterns to run (default: all). Accepts full names (\"MyLib.Tests.ParserTests\"), bare class names (\"ParserTests\"), and * wildcards (\"MyLib.Tests.*\")."
     },
     "exclude-test-class": {
-      "type": "string",
-      "description": "Comma-separated test class patterns to exclude from coverage and mutation runs (same syntax as test-class, for example \"*EndToEnd*\"). Takes precedence over test-class."
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "description": "Test class patterns to exclude from coverage and mutation runs (same syntax as test-class, for example \"*EndToEnd*\"). Takes precedence over test-class."
     },
     "host": {
       "type": "string",
       "default": "auto",
-      "description": "Test host runner used by warm workers (default: \"auto\", which auto-detects the test framework). Options: xunit (xUnit v3), mtp / mtp-isolated / mtp-inproc (Microsoft.Testing.Platform), tunit-runner / tunit-direct (TUnit), nunit (NUnit 3.14 and later, in-process without the VSTest adapter), or vstest (xUnit v2, older NUnit, classic MSTest).",
-      "enum": ["auto", "xunit", "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct", "tunit-runner", "nunit", "vstest"]
+      "description": "Test host runner used by warm workers (default: \"auto\", which auto-detects the test framework). Options: xunit (xUnit v3), mtp / mtp-inproc (Microsoft.Testing.Platform), tunit-runner / tunit-direct (TUnit), nunit (NUnit 3.14 and later, in-process without the VSTest adapter), or vstest (xUnit v2, older NUnit, classic MSTest).",
+      "enum": [
+        "auto",
+        "xunit",
+        "mtp",
+        "mtp-inproc",
+        "tunit-direct",
+        "tunit-runner",
+        "nunit",
+        "vstest"
+      ]
     },
     "tf": {
       "type": "string",
@@ -87,84 +110,56 @@
       "type": "boolean",
       "description": "Run the unmutated test suite a second time at baseline to verify in-process idempotence and route first-touch-only mutants (such as static caches or Lazy<T> initializers) to isolated cold runs. Enabled automatically when the coverage pass finishes within 60 seconds; set true to force it or false to skip it."
     },
-    "numeric-literals": {
-      "type": "boolean",
-      "default": false,
-      "description": "Also mutate numeric literals. Off by default because it tends to produce noisy survivors."
+    "operators": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "numeric-literals",
+          "collection-literals",
+          "pattern-constants",
+          "force-conditionals",
+          "option-defaults",
+          "blank-predicates",
+          "guard-removal",
+          "assignment-removal",
+          "call-removal",
+          "linq-unwrap",
+          "math-methods",
+          "date-time-units",
+          "numeric-unary",
+          "for-increments"
+        ],
+        "enumDescriptions": [
+          "Also mutate numeric literals. Off by default because it tends to produce noisy survivors.",
+          "F#: remove one element at a time from small collection literals (for example, [ GET; HEAD ] -> [ GET ]). Off by default.",
+          "C# and F#: mutate char and string constants in patterns (match arms, is-patterns, switch arms, and case labels). Off by default.",
+          "C# and F#: force conditional expressions to true and to false (F# if-conditions; C# if, ternary, and loop conditions; C# ternaries over a bare bool are already forced by default). Off by default.",
+          "F#: replace option fallbacks with their default value (Option.defaultValue d x -> d). Off by default.",
+          "F#: swap String.IsNullOrEmpty with String.IsNullOrWhiteSpace. Off by default.",
+          "C#: delete guard clauses (an if without an else whose body is a single throw or return). Off by default because fast-path checks often produce noisy survivors.",
+          "C#: delete simple assignment statements. Off by default.",
+          "C#: delete call statements whose return value is discarded (for example, list.Remove(x); or sb.Append(y);). Off by default.",
+          "C#: unwrap Enumerable.Where, Distinct, and Reverse calls to their receiver (xs.Where(p) -> xs). Off by default because most surviving mutants are defensive filters that tests rarely observe.",
+          "C#: swap paired System.Math and System.MathF methods (Min/Max, Floor/Ceiling, Round/Truncate). Off by default because it tends to produce noisy survivors.",
+          "C#: swap units in DateTime/DateTimeOffset adders (AddDays/AddHours, etc.) and TimeSpan factories (FromSeconds/FromMinutes, etc.). Off by default because most survivors are constant timeouts or intervals that tests do not assert.",
+          "C#: flip numeric signs (-x <-> +x) and drop bitwise complement (~x -> x). Off by default because it mostly mutates -1 sentinel values.",
+          "C#: swap ++ and -- in a for loop's incrementor (i++ -> i--). Off by default because kills are usually index faults or loop timeouts rather than failed assertions; ++ and -- elsewhere are mutated by default."
+        ]
+      },
+      "uniqueItems": true,
+      "description": "Opt-in mutation operators to turn on, by their CLI flag names (each also has its own flag, for example --guard-removal). All are off by default."
     },
     "data-detail": {
       "type": "boolean",
       "default": false,
       "description": "Mutate individual entries of large static data tables and report them in a separate \"data coverage\" bucket excluded from the mutation score. Off by default, which collapses each table into one mutant."
     },
-    "collection-literals": {
-      "type": "boolean",
-      "default": false,
-      "description": "F#: remove one element at a time from small collection literals (for example, [ GET; HEAD ] -> [ GET ]). Off by default."
-    },
-    "pattern-constants": {
-      "type": "boolean",
-      "default": false,
-      "description": "C# and F#: mutate char and string constants in patterns (match arms, is-patterns, switch arms, and case labels). Off by default."
-    },
-    "force-conditionals": {
-      "type": "boolean",
-      "default": false,
-      "description": "C# and F#: force conditional expressions to true and to false (F# if-conditions; C# if, ternary, and loop conditions; C# ternaries over a bare bool are already forced by default). Off by default."
-    },
-    "option-defaults": {
-      "type": "boolean",
-      "default": false,
-      "description": "F#: replace option fallbacks with their default value (Option.defaultValue d x -> d). Off by default."
-    },
-    "blank-predicates": {
-      "type": "boolean",
-      "default": false,
-      "description": "F#: swap String.IsNullOrEmpty with String.IsNullOrWhiteSpace. Off by default."
-    },
-    "guard-removal": {
-      "type": "boolean",
-      "default": false,
-      "description": "C#: delete guard clauses (an if without an else whose body is a single throw or return). Off by default because fast-path checks often produce noisy survivors."
-    },
-    "assignment-removal": {
-      "type": "boolean",
-      "default": false,
-      "description": "C#: delete simple assignment statements. Off by default."
-    },
-    "call-removal": {
-      "type": "boolean",
-      "default": false,
-      "description": "C#: delete call statements whose return value is discarded (for example, list.Remove(x); or sb.Append(y);). Off by default."
-    },
-    "linq-unwrap": {
-      "type": "boolean",
-      "default": false,
-      "description": "C#: unwrap Enumerable.Where, Distinct, and Reverse calls to their receiver (xs.Where(p) -> xs). Off by default because most surviving mutants are defensive filters that tests rarely observe."
-    },
-    "math-methods": {
-      "type": "boolean",
-      "default": false,
-      "description": "C#: swap paired System.Math and System.MathF methods (Min/Max, Floor/Ceiling, Round/Truncate). Off by default because it tends to produce noisy survivors."
-    },
-    "date-time-units": {
-      "type": "boolean",
-      "default": false,
-      "description": "C#: swap units in DateTime/DateTimeOffset adders (AddDays/AddHours, etc.) and TimeSpan factories (FromSeconds/FromMinutes, etc.). Off by default because most survivors are constant timeouts or intervals that tests do not assert."
-    },
-    "numeric-unary": {
-      "type": "boolean",
-      "default": false,
-      "description": "C#: flip numeric signs (-x <-> +x) and drop bitwise complement (~x -> x). Off by default because it mostly mutates -1 sentinel values."
-    },
-    "for-increments": {
-      "type": "boolean",
-      "default": false,
-      "description": "C#: swap ++ and -- in a for loop's incrementor (i++ -> i--). Off by default because kills are usually index faults or loop timeouts rather than failed assertions; ++ and -- elsewhere are mutated by default."
-    },
     "ignore-methods": {
       "type": "array",
-      "items": { "type": "string" },
+      "items": {
+        "type": "string"
+      },
       "description": "C# only. Method call patterns to exclude from mutation, using Stryker.NET ignore-methods globs: * matches within one dotted segment and constructors use Type.ctor (for example, \"*Exception.ctor\" or \"MyLib.*.Throw*\"). Nothing inside a matched call is mutated, and the call itself is not removed."
     },
     "include-generated": {
@@ -205,11 +200,6 @@
       "default": true,
       "description": "C#: compile mutated projects with /optimize+ while keeping the configuration's defines (such as DEBUG, so Debug.Assert still runs) and building test projects normally (default: true). Speeds up instrumented Debug code and prevents larger unoptimized stack frames from overflowing deep-recursion tests. Run history tracks each setting separately. Override for one run with --no-optimize."
     },
-    "shared-output": {
-      "type": "boolean",
-      "default": false,
-      "description": "Legacy escape hatch: build instrumented assemblies into the project's normal obj/ and bin/ directories instead of mutato's isolated output tree. Leaves mutated assemblies in your regular build output. Off by default."
-    },
     "thresholds": {
       "type": "object",
       "description": "Mutation score thresholds (0-100). Both colour the score in the run summary; break also gates the process exit code.",
@@ -229,7 +219,10 @@
         },
         "basis": {
           "type": "string",
-          "enum": ["covered", "all"],
+          "enum": [
+            "covered",
+            "all"
+          ],
           "default": "covered",
           "description": "Which score high and break compare against (default: \"covered\"). \"covered\" excludes mutants no test reaches; \"all\" counts uncovered mutants as survived, matching Stryker's score (set automatically by mutato init --from-stryker). Overridden by --threshold-basis."
         }

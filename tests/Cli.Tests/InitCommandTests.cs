@@ -4,9 +4,7 @@ namespace Cli.Tests;
 
 /// <summary>
 /// `mutato init`'s #224 output: the .mutato/ home with a config.json the loader can read
-/// back, a legacy mutation-config.json migrated into it (values carried verbatim — they
-/// were cwd-relative and config.json resolves against the same directory), and the
-/// .gitignore upgrade from the bare-run self-hiding variant to the committable one.
+/// back, and the .gitignore upgrade from the bare-run self-hiding variant to the committable one.
 /// Runs in-process with an explicit cwd (init never reads the ambient current directory).
 /// </summary>
 public class InitCommandTests : IDisposable
@@ -58,9 +56,14 @@ public class InitCommandTests : IDisposable
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
         await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
-        await Assert.That(cfg.TestsProject).IsEquivalentTo([
+        await Assert.That(cfg.TestProject).IsEquivalentTo([
             Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj")
         ]);
+
+        // A list is an array even of one, so a second suite is a line added, not a shape changed.
+        var written = await File.ReadAllTextAsync(Path.Combine(_root, ".mutato", "config.json"));
+        await Assert.That(written).Contains("\"project\": [");
+        await Assert.That(written).Contains("\"test-project\": [");
 
         var gitignore = await File.ReadAllTextAsync(Path.Combine(_root, ".mutato", ".gitignore"));
         await Assert.That(gitignore).IsEqualTo(MutatoDir.CommittableGitIgnore);
@@ -86,60 +89,6 @@ public class InitCommandTests : IDisposable
         await Assert.That(cfg.Workers).IsEqualTo(4);
         await Assert.That(cfg.Since).IsEqualTo("origin/main");
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
-    }
-
-    [Test]
-    public async Task A_legacy_config_that_sets_every_knob_still_migrates()
-    {
-        // Every commented knob is filtered out as already set, which used to leave Max() an empty list.
-        File.WriteAllText(Path.Combine(_root, "mutation-config.json"),
-            """
-            {
-              "project": "src/Foo/Foo.csproj", "testsProject": "test/Foo.Tests/Foo.Tests.csproj",
-              "filter": "Foo.Bar", "since": "origin/main", "workers": 4, "timeout": 10,
-              "configuration": "Release", "audit": 25, "recheck": false,
-              "json": "out/report.json", "html": "out/report.html",
-              "thresholds": { "high": 80, "break": 60 }
-            }
-            """);
-
-        await Assert.That(RunInit()).IsEqualTo(0);
-        var cfg = MutationConfig.Load(null, _root, out _);
-        await Assert.That(cfg.Audit).IsEqualTo(25);
-        await Assert.That(cfg.Since).IsEqualTo("origin/main");
-    }
-
-    [Test]
-    public async Task A_legacy_json_config_migrates_into_config_json()
-    {
-        File.WriteAllText(Path.Combine(_root, "mutation-config.json"),
-            """
-            {
-              "project":      "src/Foo/Foo.csproj",
-              "testsProject": "test/Foo.Tests/Foo.Tests.csproj",
-              "filter":       "Foo.Bar",
-              "workers":      4,
-              "recheck":      true,
-              "configuration": "Release",
-              "thresholds":   { "high": 80, "break": 60 }
-            }
-            """);
-
-        var exit = RunInit();
-
-        await Assert.That(exit).IsEqualTo(0);
-        var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
-        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
-        await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
-        await Assert.That(cfg.Workers).IsEqualTo(4);
-        await Assert.That(cfg.Configuration).IsEqualTo("Release");
-        await Assert.That(cfg.Recheck).IsTrue();
-        await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
-        await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
-        // A migrated mutato config keeps mutato's default basis; only a Stryker import sets "all".
-        await Assert.That(cfg.Thresholds?.Basis).IsNull();
-        // The old file is left in place (the user deletes it when ready); config.json wins.
-        await Assert.That(File.Exists(Path.Combine(_root, "mutation-config.json"))).IsTrue();
     }
 
     [Test]
@@ -233,7 +182,7 @@ public class InitCommandTests : IDisposable
     }
 
     /// <summary>A Stryker config's test-projects are the suites checked by default (ADR 0002, #633), so --yes writes all
-    /// of them, in the order runs sweep them; a --tests-project given to init wins over them.</summary>
+    /// of them, in the order runs sweep them; a --test-project given to init wins over them.</summary>
     [Test]
     public async Task From_stryker_writes_every_test_project_unless_init_was_given_one()
     {
@@ -259,13 +208,13 @@ public class InitCommandTests : IDisposable
 
         await Assert.That(exit).IsEqualTo(0);
         var cfg = MutationConfig.Load(null, _root, out _);
-        await Assert.That(string.Join(", ", cfg.TestsProject!)).IsEqualTo(
+        await Assert.That(string.Join(", ", cfg.TestProject!)).IsEqualTo(
             Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj") + ", "
             + Path.Combine(_root, "test", "Foo.Integration.Tests", "Foo.Integration.Tests.csproj"));
 
         File.Delete(Path.Combine(_root, ".mutato", "config.json"));
         await Assert.That(RunInit(InitCommand.StrykerMode.Import)).IsEqualTo(0);
-        await Assert.That(MutationConfig.Load(null, _root, out _).TestsProject).IsEquivalentTo([
+        await Assert.That(MutationConfig.Load(null, _root, out _).TestProject).IsEquivalentTo([
             Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj")
         ]);
     }
@@ -304,7 +253,7 @@ public class InitCommandTests : IDisposable
 
         var cfg = MutationConfig.Load(null, _root, out _);
         await Assert.That(cfg.Workers).IsEqualTo(3);
-        await Assert.That(cfg.Files).IsEqualTo("src/Foo/Retry/*.cs");
+        await Assert.That(cfg.Files).IsEquivalentTo(["src/Foo/Retry/*.cs"]);
     }
 
     [Test]
@@ -347,24 +296,6 @@ public class InitCommandTests : IDisposable
     }
 
     [Test]
-    public async Task A_legacy_value_wins_over_the_stryker_one()
-    {
-        File.WriteAllText(
-            Path.Combine(_root, "mutation-config.json"),
-            """{ "since": "origin/main", "thresholds": { "high": 70 } }""");
-        File.WriteAllText(Path.Combine(_root, "stryker-config.json"), StrykerJson);
-
-        await Assert.That(RunInit(InitCommand.StrykerMode.Import)).IsEqualTo(0);
-
-        var cfg = MutationConfig.Load(null, _root, out _);
-        await Assert.That(cfg.Since).IsEqualTo("origin/main");
-        await Assert.That(cfg.Thresholds?.High).IsEqualTo(70);
-        await Assert.That(cfg.Thresholds?.Break).IsEqualTo(80);
-        // The legacy thresholds keep the basis they were written for, not Stryker's "all" (#575).
-        await Assert.That(cfg.Thresholds?.Basis).IsNull();
-    }
-
-    [Test]
     public async Task The_stryker_project_narrows_an_ambiguous_pick()
     {
         // Two libraries, one name-blind test project referencing both: discovery can't choose.
@@ -392,7 +323,7 @@ public class InitCommandTests : IDisposable
 
         var cfg = MutationConfig.Load(null, _root, out _);
         await Assert.That(cfg.Project).IsEquivalentTo([Path.Combine(_root, "src", "Bar", "Bar.csproj")]);
-        await Assert.That(cfg.TestsProject).IsEquivalentTo([tests]);
+        await Assert.That(cfg.TestProject).IsEquivalentTo([tests]);
     }
 
     [Test]
@@ -421,6 +352,6 @@ public class InitCommandTests : IDisposable
 
         var cfg = MutationConfig.Load(null, _root, out _);
         await Assert.That(cfg.Project).IsEquivalentTo([foo]);
-        await Assert.That(string.Join(", ", cfg.TestsProject!)).IsEqualTo(string.Join(", ", suites));
+        await Assert.That(string.Join(", ", cfg.TestProject!)).IsEqualTo(string.Join(", ", suites));
     }
 }

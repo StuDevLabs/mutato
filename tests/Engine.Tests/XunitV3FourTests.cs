@@ -56,7 +56,7 @@ public class XunitV3FourTests
         return (Harness.Mutate("XunitV3Four",
             [
                 "--project", Path.Combine(fx, "XunitV3Four", "XunitV3Four.csproj"),
-                "--tests-project", Path.Combine(fx, "XunitV3Four.Tests", "XunitV3Four.Tests.csproj"),
+                "--test-project", Path.Combine(fx, "XunitV3Four.Tests", "XunitV3Four.Tests.csproj"),
                 "--test-class", "XunitV3Four.Tests.ConfigTests",
                 "--json", report,
                 "--workers", "2",

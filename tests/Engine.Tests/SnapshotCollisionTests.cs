@@ -31,7 +31,7 @@ public class SnapshotCollisionTests
         var r = Harness.Mutate("SnapshotCollision", env,
             [
                 "--project", Path.Combine(fx, "SnapshotCollision", "SnapshotCollision.csproj"),
-                "--tests-project", Path.Combine(TestsDir, "SnapshotCollision.Tests.csproj"),
+                "--test-project", Path.Combine(TestsDir, "SnapshotCollision.Tests.csproj"),
                 "--json", report,
                 "--workers", "4",
                 .. extra,
