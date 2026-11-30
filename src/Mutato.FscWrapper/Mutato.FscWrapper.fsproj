@@ -21,6 +21,17 @@
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
+    <!-- ParityTests reads the sibling tables and the carve-out registry against their C# copies. -->
+    <InternalsVisibleTo Include="FscRewriter.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The instrumentation request, the gated-operator names and the file-glob and type-filter rules: the same code
+         csc-mutato source-links. PrivateAssets keeps it from flowing to the CLI as a reference of its own, where it
+         would build per RID (see the CLI's note on this project's reference); it only has to ride along beside this
+         dll. -->
+    <ProjectReference Include="..\Shared\Mutato.Shared.csproj" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The runtime the mutated code calls into is INJECTED as source (not referenced
          as a dll) — same stance as csc-mutato. InjectedMutantContext.fs is the F# port
          of the cells-v2 rendezvous protocol; it is NOT compiled into this wrapper,

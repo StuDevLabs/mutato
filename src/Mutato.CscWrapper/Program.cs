@@ -111,8 +111,8 @@ try
 
     // Optional type filter (e.g. "Polly.Retry.RetryHelper") — only mutate matching
     // declaring types. Comma-separated prefixes; empty = mutate everything (see
-    // RewriteCore.TypeFilter for the generic-type stripping).
-    var typeMatches = RewriteCore.TypeFilter(request.TypeFilter);
+    // TypeFilter for the generic-type stripping).
+    var typeMatches = TypeFilter.For(request.TypeFilter);
     var numericLiterals = request.NumericLiterals;
     // Emit the per-element mutants of large static data tables (scored as "data
     // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.

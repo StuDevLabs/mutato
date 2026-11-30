@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The code both wrappers share: the CLI↔wrapper instrumentation contract, the gated-operator names, and the
+       file-glob and type-filter rules. fsc-mutato references this library; the C# projects source-link the same
+       files, so its types stay internal and only fsc-mutato sees them. The runtimes injected into a target never
+       reference it: they stay corlib-only. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The xUnit runner settings reader binds xUnit; the CLI and the xUnit driver link it themselves. -->
+    <Compile Remove="XunitTestConfig.cs" />
+    <InternalsVisibleTo Include="fsc-mutato" />
+  </ItemGroup>
+</Project>

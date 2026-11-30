@@ -19,9 +19,10 @@ tickets run in parallel, also read [`delegating.md`](delegating.md).
   templates and trace output are never asserted. If the operator touches strings or calls,
   consult `CarveOuts`; don't write a private skip list. Declarative code (asserts, guards,
   `[ExcludeFromCodeCoverage]`) gets no mutants: [ADR 0001](../adr/0001-declarative-code-gets-no-mutants.md).
-- `src/Mutato.FscWrapper/RewriteCore.fs` mirrors the registry and the string, DateTime and
-  Math tables by hand, because the front-ends share no assembly. When you change a C# table,
-  change the F# one, or list the difference in its M5 comment ("Not yet mirrored here: …").
+- `src/Mutato.FscWrapper/RewriteCore.fs` keeps its own copy of the registry and the string,
+  DateTime and Math tables. When you change a C# table, change the F# one, or list the
+  difference in `KnownDifferences` in `tests/FscRewriter.Tests/ParityTests.cs`; that test
+  fails on any difference not listed there, gated operators and runtime cells included.
 - Both rewriter folders are under the verdict guard (#668), so the Cli.Tests case
   `VerdictEpochTests.The_source_that_decides_verdicts_matches_its_pin` fails on any change to
   them that isn't a comment or layout. A new operator only adds mutants, which are new keys in
