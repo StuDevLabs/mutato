@@ -1,0 +1,370 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
+
+sealed partial class SchemataRewriter
+{
+    // ======================================================================
+    //  Expression-level mutations (ternary schemata)
+    // ======================================================================
+
+    public override SyntaxNode? VisitBinaryExpression(BinaryExpressionSyntax node)
+    {
+        // A long || chain of constant ranges is a data table (#613, RangeTables.cs). A directive
+        // inside it would leave the collapse unemitted (Schemata), so that chain mutates per term.
+        if (AsRangeTable(node) is { } table && ExprMutable(node) && !HasInnerDirective(node))
+        {
+            return EmitRangeTable(node, table, () => (ExpressionSyntax)MutateBinary(node));
+        }
+
+        return MutateBinary(node);
+    }
+
+    private SyntaxNode MutateBinary(BinaryExpressionSyntax node)
+    {
+        var rewritten = (BinaryExpressionSyntax)base.VisitBinaryExpression(node)!;
+        if (TypeTestFlip(node, rewritten) is { } typeTest)
+        {
+            return typeTest;
+        }
+
+        var (category, ops) = BinaryCandidates(node);
+        var bitwiseOps = BitwiseCandidates(node);
+        if (ops.Count == 0 && bitwiseOps.Count == 0)
+        {
+            return rewritten;
+        }
+        // The ternary duplicates operands; a declaration in one (`is T x`, `out var x`)
+        // would be redeclared. And a Sel()-ternary is not valid in a constant context.
+        if (!ExprMutable(node) || DeclaresVariable(node.Left) || DeclaresVariable(node.Right))
+        {
+            return rewritten;
+        }
+
+        // && <-> || changes which operand is sure to run, so a local the original assigns
+        // through `out` is no longer definitely assigned where it is read next (CS0165).
+        if (node.Kind() is SyntaxKind.LogicalAndExpression or SyntaxKind.LogicalOrExpression
+            && FirstAssignsOuterVariable(node))
+        {
+            return rewritten;
+        }
+
+        // == <-> != flips the value an operand's conditional `out` write rides on. The other
+        // swaps keep it: a relational on a lifted `x?.Count(out v)` is false on null either way,
+        // and arithmetic carries no when-true state at all.
+        if (node.Kind() is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression
+            && ValueDecidesAssignment(node))
+        {
+            return rewritten;
+        }
+
+        // A constant that reaches its slot only because it is constant (`byte b = 127 + 1;`,
+        // `byte b = 1 << 3;`) would stop converting once it is a Sel() ternary (CS0266).
+        if (ConvertsOnlyAsConstant(node))
+        {
+            return rewritten;
+        }
+
+        // Two constant operands stay constant in the mutant, so csc folds it there as well,
+        // and an overflow (`int.MaxValue - 1` -> `+`, CS0220) or a division by a constant
+        // zero (`n * 0` -> `/`, CS0020) is a compile error rather than a mutant.
+        ops.RemoveAll(op => FoldsToError(node, op));
+        if (ops.Count == 0 && bitwiseOps.Count == 0)
+        {
+            return rewritten;
+        }
+
+        // Bitwise (#417): its rows join the same schema as the & <-> | swap, after it, so
+        // the shipped rows keep their shape.
+        // csc lexes the schema's text, so a bare binary operand of a Bitwise swap is
+        // parenthesised: ^ -> & binds tighter than the ^ it replaces.
+        var mutants = ops.Select(op => (category, op, rewritten.Left, rewritten.Right))
+            .Concat(bitwiseOps.Select(op => ("Bitwise", op, Grouped(rewritten.Left), Grouped(rewritten.Right))))
+            .Select(m => (
+                m.Item1,
+                (ExpressionSyntax)BinaryExpression(m.op, m.Item3, m.Item4),
+                $"{node.OperatorToken.Text}  ->  {OpText(m.op)}",
+                $"{node.Left} {OpText(m.op)} {node.Right}")).ToList();
+        return Schemata(node, rewritten, mutants);
+    }
+
+    // Would `left op right` be a constant csc refuses to fold? Integral results are folded
+    // exactly and range-checked against the result type; decimal arithmetic throws on the
+    // same overflow csc reports. Floating-point folds to infinity or NaN, which is legal. An
+    // explicit unchecked context would allow the overflow, but refusing there too is cheap.
+    private bool FoldsToError(BinaryExpressionSyntax node, SyntaxKind op)
+    {
+        if (op is not (SyntaxKind.AddExpression or SyntaxKind.SubtractExpression
+                or SyntaxKind.MultiplyExpression or SyntaxKind.DivideExpression)
+            || _model.GetConstantValue(node.Left) is not { HasValue: true, Value: { } l }
+            || _model.GetConstantValue(node.Right) is not { HasValue: true, Value: { } r }
+            || _model.GetTypeInfo(node).Type is not { } type)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (type.SpecialType == SpecialType.System_Decimal)
+            {
+                decimal a = Convert.ToDecimal(l), b = Convert.ToDecimal(r);
+                _ = op switch
+                {
+                    SyntaxKind.AddExpression => a + b,
+                    SyntaxKind.SubtractExpression => a - b,
+                    SyntaxKind.MultiplyExpression => a * b,
+                    _ => a / b,
+                };
+                return false;
+            }
+
+            if (IntegralRange(type.SpecialType) is not var (min, max))
+            {
+                return false;
+            }
+
+            System.Numerics.BigInteger x = Whole(l), y = Whole(r);
+            if (op == SyntaxKind.DivideExpression && y.IsZero)
+            {
+                return true;
+            }
+
+            var v = op switch
+            {
+                SyntaxKind.AddExpression => x + y,
+                SyntaxKind.SubtractExpression => x - y,
+                SyntaxKind.MultiplyExpression => x * y,
+                _ => x / y,
+            };
+            return v < min || v > max;
+        }
+        catch (Exception e) when (e is OverflowException or DivideByZeroException or InvalidCastException)
+        {
+            return true;
+        }
+
+        static System.Numerics.BigInteger Whole(object o) =>
+            o is char c ? c : new System.Numerics.BigInteger(Convert.ToDecimal(o));
+    }
+
+    private static (System.Numerics.BigInteger Min, System.Numerics.BigInteger Max)? IntegralRange(SpecialType t) =>
+        t switch
+        {
+            SpecialType.System_Int32 => (int.MinValue, int.MaxValue),
+            SpecialType.System_UInt32 => (uint.MinValue, uint.MaxValue),
+            SpecialType.System_Int64 => (long.MinValue, long.MaxValue),
+            SpecialType.System_UInt64 => (ulong.MinValue, ulong.MaxValue),
+            _ => null,
+        };
+
+    // ======================================================================
+    //  Operator tables
+    // ======================================================================
+
+    private (string Category, List<SyntaxKind> Ops) BinaryCandidates(BinaryExpressionSyntax node)
+    {
+        switch (node.Kind())
+        {
+            // Valid for ANY type — exactly where the IL path went wrong (signed clt for
+            // a reference !=). At source it is trivially safe.
+            case SyntaxKind.EqualsExpression:
+                return ("Equality", new() { SyntaxKind.NotEqualsExpression });
+            case SyntaxKind.NotEqualsExpression:
+                return ("Equality", new() { SyntaxKind.EqualsExpression });
+            case SyntaxKind.LogicalAndExpression:
+                return ("Logical", new() { SyntaxKind.LogicalOrExpression });
+            case SyntaxKind.LogicalOrExpression:
+                return ("Logical", new() { SyntaxKind.LogicalAndExpression });
+            case SyntaxKind.BitwiseAndExpression:
+                return (AndOrCategory(node), new() { SyntaxKind.BitwiseOrExpression });
+            case SyntaxKind.BitwiseOrExpression:
+                return (AndOrCategory(node), new() { SyntaxKind.BitwiseAndExpression });
+        }
+
+        // Arithmetic & relational require NUMERIC operands. Ask the model.
+        var lt = _model.GetTypeInfo(node.Left).ConvertedType;
+        var rt = _model.GetTypeInfo(node.Right).ConvertedType;
+        if (!(IsNumeric(lt) && IsNumeric(rt)))
+        {
+            return ("", new());
+        }
+
+        return node.Kind() switch
+        {
+            SyntaxKind.AddExpression => ("Arithmetic", new() { SyntaxKind.SubtractExpression }),
+            SyntaxKind.SubtractExpression => ("Arithmetic", new() { SyntaxKind.AddExpression }),
+            SyntaxKind.MultiplyExpression => ("Arithmetic", new() { SyntaxKind.DivideExpression }),
+            SyntaxKind.DivideExpression => ("Arithmetic", new() { SyntaxKind.MultiplyExpression }),
+            SyntaxKind.ModuloExpression => ("Arithmetic", new() { SyntaxKind.MultiplyExpression }),
+            // Relational: boundary shift + negation (Stryker-principled, symmetric).
+            SyntaxKind.LessThanExpression => ("Comparison", new()
+                {
+                    SyntaxKind.LessThanOrEqualExpression,
+                    SyntaxKind.GreaterThanOrEqualExpression
+                }),
+            SyntaxKind.LessThanOrEqualExpression => ("Comparison", new()
+                {
+                    SyntaxKind.LessThanExpression,
+                    SyntaxKind.GreaterThanExpression
+                }),
+            SyntaxKind.GreaterThanExpression => ("Comparison", new()
+                {
+                    SyntaxKind.GreaterThanOrEqualExpression,
+                    SyntaxKind.LessThanOrEqualExpression
+                }),
+            SyntaxKind.GreaterThanOrEqualExpression => ("Comparison", new()
+                {
+                    SyntaxKind.GreaterThanExpression,
+                    SyntaxKind.LessThanExpression
+                }),
+            _ => ("", new())
+        };
+    }
+
+    // & <-> | is the same swap on every operand type, but on integers and flags enums (nullable or not) it is a bit
+    // operation, which the by-operator summary reports as Bitwise; on bools, and a user type's own operator, Logical.
+    private string AndOrCategory(BinaryExpressionSyntax node)
+    {
+        if (_model.GetSymbolInfo(node).Symbol is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator })
+        {
+            return "Logical";
+        }
+        var t = _model.GetTypeInfo(node.Left).ConvertedType;
+        if (t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            t = nullable.TypeArguments[0];
+        }
+        return IsIntegral(t) || t?.TypeKind == TypeKind.Enum ? "Bitwise" : "Logical";
+    }
+
+    // Bitwise (#417) on integral operands only: bool & / | / ^ are Logical's (it already swaps
+    // & <-> | there), and enums and nullables are left out like the numeric rows leave them.
+    // A shift's count is an int whatever the left operand is. `|` gains no `^`: integral `|`
+    // packs disjoint bit fields (`tag | (n << 2)`, `(x >> 15) | (x << 17)`), where the two
+    // agree, and on Snappier 10 of its 19 covered mutants survived, nearly all of them that
+    // equivalent (E50). Logical's `|` -> `&` stays the site's mutant.
+    private List<SyntaxKind> BitwiseCandidates(BinaryExpressionSyntax node)
+    {
+        var swaps = node.Kind() switch
+        {
+            SyntaxKind.LeftShiftExpression => new List<SyntaxKind> { SyntaxKind.RightShiftExpression },
+            SyntaxKind.RightShiftExpression => new() { SyntaxKind.LeftShiftExpression },
+            SyntaxKind.UnsignedRightShiftExpression => new() { SyntaxKind.LeftShiftExpression },
+            SyntaxKind.ExclusiveOrExpression => new()
+            {
+                SyntaxKind.BitwiseAndExpression,
+                SyntaxKind.BitwiseOrExpression
+            },
+            SyntaxKind.BitwiseAndExpression => new() { SyntaxKind.ExclusiveOrExpression },
+            _ => new(),
+        };
+        if (swaps.Count == 0
+            || !IsIntegral(_model.GetTypeInfo(node.Left).ConvertedType)
+            || !IsIntegral(_model.GetTypeInfo(node.Right).ConvertedType))
+        {
+            return new();
+        }
+
+        return swaps;
+    }
+
+    private List<SyntaxKind> BitwiseCompound(AssignmentExpressionSyntax asn)
+    {
+        var swaps = asn.Kind() switch
+        {
+            SyntaxKind.ExclusiveOrAssignmentExpression =>
+                new List<SyntaxKind> { SyntaxKind.AndAssignmentExpression, SyntaxKind.OrAssignmentExpression },
+            SyntaxKind.LeftShiftAssignmentExpression => new() { SyntaxKind.RightShiftAssignmentExpression },
+            SyntaxKind.RightShiftAssignmentExpression => new() { SyntaxKind.LeftShiftAssignmentExpression },
+            SyntaxKind.UnsignedRightShiftAssignmentExpression => new() { SyntaxKind.LeftShiftAssignmentExpression },
+            _ => new(),
+        };
+        // A variable the statement declares (`h ^= Read(out var v);`) would be scoped to each
+        // switch arm's block, out of reach of the statements after it (CS0103).
+        if (swaps.Count == 0 || DeclaresVariable(asn)
+            || !IsIntegral(_model.GetTypeInfo(asn.Left).Type)
+            || !IsIntegral(_model.GetTypeInfo(asn.Right).ConvertedType))
+        {
+            return new();
+        }
+
+        return swaps;
+    }
+
+    // The compound swap is syntax-only, so the SWAPPED operator must actually compile for
+    // the operand types. `+=` is defined on string (concat) and delegates, but the swapped
+    // `-=` is not → CS0019 (mutato's default-on CE source, #96). Arithmetic swaps therefore
+    // require numeric operands on both sides, mirroring BinaryCandidates' semantic gate.
+    // Bitwise `&=`/`|=` swap within one type domain (bool/integral), so they need no gate —
+    // exactly as BinaryCandidates keeps `&`/`|` un-gated.
+    private bool CompoundOperandsValid(AssignmentExpressionSyntax asn, SyntaxKind swapKind)
+    {
+        if (swapKind is SyntaxKind.AndAssignmentExpression or SyntaxKind.OrAssignmentExpression)
+        {
+            return true;
+        }
+        var lt = _model.GetTypeInfo(asn.Left).ConvertedType;
+        var rt = _model.GetTypeInfo(asn.Right).ConvertedType;
+        return IsNumeric(lt) && IsNumeric(rt);
+    }
+
+    private static SyntaxKind? CompoundSwap(SyntaxKind k) => k switch
+    {
+        SyntaxKind.AddAssignmentExpression => SyntaxKind.SubtractAssignmentExpression,
+        SyntaxKind.SubtractAssignmentExpression => SyntaxKind.AddAssignmentExpression,
+        SyntaxKind.MultiplyAssignmentExpression => SyntaxKind.DivideAssignmentExpression,
+        SyntaxKind.DivideAssignmentExpression => SyntaxKind.MultiplyAssignmentExpression,
+        SyntaxKind.ModuloAssignmentExpression => SyntaxKind.MultiplyAssignmentExpression,
+        SyntaxKind.AndAssignmentExpression => SyntaxKind.OrAssignmentExpression,
+        SyntaxKind.OrAssignmentExpression => SyntaxKind.AndAssignmentExpression,
+        _ => null
+    };
+    private static string CompoundText(SyntaxKind k) => k switch
+    {
+        SyntaxKind.AddAssignmentExpression => "+=",
+        SyntaxKind.SubtractAssignmentExpression => "-=",
+        SyntaxKind.MultiplyAssignmentExpression => "*=",
+        SyntaxKind.DivideAssignmentExpression => "/=",
+        SyntaxKind.ModuloAssignmentExpression => "%=",
+        SyntaxKind.AndAssignmentExpression => "&=",
+        SyntaxKind.OrAssignmentExpression => "|=",
+        SyntaxKind.ExclusiveOrAssignmentExpression => "^=",
+        SyntaxKind.LeftShiftAssignmentExpression => "<<=",
+        SyntaxKind.RightShiftAssignmentExpression => ">>=",
+        SyntaxKind.UnsignedRightShiftAssignmentExpression => ">>>=",
+        _ => "?"
+    };
+    private static SyntaxKind? UnarySwap(SyntaxKind k) => k switch
+    {
+        SyntaxKind.PostIncrementExpression => SyntaxKind.PostDecrementExpression,
+        SyntaxKind.PostDecrementExpression => SyntaxKind.PostIncrementExpression,
+        SyntaxKind.PreIncrementExpression => SyntaxKind.PreDecrementExpression,
+        SyntaxKind.PreDecrementExpression => SyntaxKind.PreIncrementExpression,
+        _ => null
+    };
+
+    private static string OpText(SyntaxKind k) => k switch
+    {
+        SyntaxKind.AddExpression => "+",
+        SyntaxKind.SubtractExpression => "-",
+        SyntaxKind.MultiplyExpression => "*",
+        SyntaxKind.DivideExpression => "/",
+        SyntaxKind.ModuloExpression => "%",
+        SyntaxKind.LessThanExpression => "<",
+        SyntaxKind.GreaterThanExpression => ">",
+        SyntaxKind.LessThanOrEqualExpression => "<=",
+        SyntaxKind.GreaterThanOrEqualExpression => ">=",
+        SyntaxKind.EqualsExpression => "==",
+        SyntaxKind.NotEqualsExpression => "!=",
+        SyntaxKind.LogicalAndExpression => "&&",
+        SyntaxKind.LogicalOrExpression => "||",
+        SyntaxKind.BitwiseAndExpression => "&",
+        SyntaxKind.BitwiseOrExpression => "|",
+        SyntaxKind.ExclusiveOrExpression => "^",
+        SyntaxKind.LeftShiftExpression => "<<",
+        SyntaxKind.RightShiftExpression => ">>",
+        SyntaxKind.UnsignedRightShiftExpression => ">>>",
+        _ => k.ToString()
+    };
+}

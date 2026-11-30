@@ -803,3 +803,51 @@ static string? SafeFullPath(string tok, string baseDir)
 }
 
 static string Quote(string s) => "\"" + s + "\"";
+
+static class ResponseFile
+{
+    // Minimal csc response-file tokenizer. Returns each token's RAW text (quotes
+    // intact) plus its unquoted value. We must preserve raw text verbatim: csc's
+    // comma-list switches (/embed:"a,b" /analyzer:...) rely on the quotes staying
+    // exactly where they were, so we only rewrite the tokens we actually change.
+    public static List<(string Raw, string Value)> Tokenize(string text)
+    {
+        var toks = new List<(string, string)>();
+        var raw = new System.Text.StringBuilder();
+        var val = new System.Text.StringBuilder();
+        bool inQuote = false, has = false;
+
+        void Flush()
+        {
+            if (has)
+            {
+                toks.Add((raw.ToString(), val.ToString()));
+                raw.Clear();
+                val.Clear();
+                has = false;
+            }
+        }
+
+        foreach (var c in text)
+        {
+            if (c == '"')
+            {
+                raw.Append(c);
+                inQuote = !inQuote;
+                has = true;
+            }
+            else if (!inQuote && (c == ' ' || c == '\t' || c == '\r' || c == '\n'))
+            {
+                Flush();
+            }
+            else
+            {
+                raw.Append(c);
+                val.Append(c);
+                has = true;
+            }
+        }
+        Flush();
+        return toks;
+    }
+}
