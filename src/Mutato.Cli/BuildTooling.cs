@@ -329,9 +329,7 @@ public sealed class BuildTooling
 
         // Published by rename, so an evaluation running beside this one (another mutato run on the same tree) or an
         // interrupted write never reads half a file.
-        var temp = $"{path}.{Environment.ProcessId}.tmp";
-        File.WriteAllText(temp, content);
-        File.Move(temp, path, overwrite: true);
+        AtomicFile.WriteAllText(path, content);
     }
 
     // The stamp for the cross-run instrumentation cache (see InstrumentCache): every input

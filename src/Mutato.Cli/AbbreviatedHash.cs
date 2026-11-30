@@ -102,7 +102,7 @@ public static class AbbreviatedHash
     /// <summary>Whether the repository reads objects from a store besides its own, through
     /// <c>objects/info/alternates</c> (<c>git clone --shared</c> or <c>--reference</c>). Reads only this repository's own alternates file, so the error path that asks never walks the chain.</summary>
     public static bool BorrowsObjects(string gitDir) =>
-        AlternateEntries(Path.Combine(CommonDir(gitDir), "objects")).Count > 0;
+        AlternateEntries(Path.Combine(GitDirs.CommonDirOf(gitDir), "objects")).Count > 0;
 
     /// <summary>Rewrites one pack's index as version 2 in place, run from inside the repository. Not
     /// <c>git repack</c>: it leaves a pack with a <c>.keep</c> file as it is, and under <c>pack.indexVersion=1</c>
@@ -132,7 +132,7 @@ public static class AbbreviatedHash
     {
         var old = new List<string>();
         Span<byte> head = stackalloc byte[8];
-        foreach (var idx in Files(Path.Combine(CommonDir(gitDir), "objects", "pack"), "*.idx"))
+        foreach (var idx in Files(Path.Combine(GitDirs.CommonDirOf(gitDir), "objects", "pack"), "*.idx"))
         {
             using var f = new FileStream(idx, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             if (f.Length < head.Length || IndexVersion(f, head) != 2)
@@ -164,7 +164,7 @@ public static class AbbreviatedHash
     static List<string> ObjectStores(string gitDir)
     {
         var stores = new List<string>();
-        var pending = new Queue<(string Dir, int Depth)>([(Path.Combine(CommonDir(gitDir), "objects"), 0)]);
+        var pending = new Queue<(string Dir, int Depth)>([(Path.Combine(GitDirs.CommonDirOf(gitDir), "objects"), 0)]);
         while (pending.TryDequeue(out var next))
         {
             var dir = Path.GetFullPath(next.Dir);
@@ -185,12 +185,6 @@ public static class AbbreviatedHash
 
         return stores;
     }
-
-    /// <summary>The gitdir holding shared state: a linked worktree's <c>commondir</c> names it.</summary>
-    static string CommonDir(string gitDir) =>
-        ReadIfPresent(Path.Combine(gitDir, "commondir")) is { } common
-            ? Path.GetFullPath(common.Trim(), gitDir)
-            : gitDir;
 
     /// <summary>The stores an objects dir's <c>info/alternates</c> lists, as absolute paths; relative entries are
     /// relative to the objects dir. Parsed the way git's <c>parse_alt_odb_entry</c> does: an entry starting with

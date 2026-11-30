@@ -342,28 +342,12 @@ internal static class RunStore
 
     public static bool CancelRequested(string runDir) => File.Exists(CancelPath(runDir));
 
-    private static int writes;
-
-    /// <summary>Writes <paramref name="status"/> whole: a temp file, then a rename over the old one.</summary>
     public static void Write(string runDir, RunStatus status)
     {
-        var path = StatusPath(runDir);
-        var tmp = $"{path}.{Environment.ProcessId}.{Interlocked.Increment(ref writes)}.tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(status with { UpdatedAt = DateTimeOffset.Now },
-            RunStateJsonContext.Default.RunStatus));
-        for (var attempt = 0; ; attempt++)
-        {
-            try
-            {
-                File.Move(tmp, path, overwrite: true);
-                return;
-            }
-            catch (IOException) when (attempt < 10)
-            {
-                // Windows refuses to replace a file a reader has open; the reader is quick.
-                Thread.Sleep(20);
-            }
-        }
+        var stamped = status with { UpdatedAt = DateTimeOffset.Now };
+        AtomicFile.WriteAllText(
+            StatusPath(runDir),
+            JsonSerializer.Serialize(stamped, RunStateJsonContext.Default.RunStatus));
     }
 
     /// <summary>The status as written, or null when the run has none (yet) or it can't be read.</summary>
@@ -560,46 +544,18 @@ internal sealed class RunLock : IDisposable
     {
         var path = LockPath(repoDir);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        FileStream fs;
-        for (var attempt = 0; ; attempt++)
+        // A reader's probe (Holder) takes the lock for an instant: a short wait rides over one.
+        if (FileLock.TryAcquire(path, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(50)) is not { } fs)
         {
-            try
-            {
-                // FileShare.None is an OS lock on every platform .NET runs on.
-                fs = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-                break;
-            }
-            catch (IOException) when (attempt < 10)
-            {
-                // A reader's probe (Holder) takes the lock for an instant: a few tries ride over one.
-                Thread.Sleep(50);
-            }
-            catch (IOException)
-            {
-                holder = ReadInfo(path + ".json");
-                return null;
-            }
-        }
-
-        // On a filesystem without file locks .NET opens the file anyway and says nothing: a second open from here would
-        // then succeed too, and two runs could each believe they hold the clone.
-        try
-        {
-            using var probe = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-            fs.Dispose();
-            throw new NotSupportedException(
-                $"the filesystem holding {path} doesn't support file locks, so mutato can't keep to one run at a time");
-        }
-        catch (IOException)
-        {
-            // Refused: the lock holds.
+            holder = ReadInfo(path + ".json");
+            return null;
         }
 
         holder = null;
         var info = new RunLockInfo { Id = id, RunDir = runDir, Pid = Environment.ProcessId };
-        var tmp = $"{path}.{Environment.ProcessId}.tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(info, RunStateJsonContext.Default.RunLockInfo));
-        File.Move(tmp, path + ".json", overwrite: true);
+        AtomicFile.WriteAllText(
+            path + ".json",
+            JsonSerializer.Serialize(info, RunStateJsonContext.Default.RunLockInfo));
         return new RunLock(fs, path + ".json");
     }
 

@@ -223,38 +223,9 @@ internal static class TestHostRegistry
     }
 
     /// <summary>Whether <paramref name="dll"/> carries [InternalsVisibleTo] naming <paramref name="consumer"/>.</summary>
-    private static bool GrantsInternalsTo(string dll, string consumer)
-    {
-        try
-        {
-            using var pe = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(dll));
-            var md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
-            foreach (var handle in md.GetAssemblyDefinition().GetCustomAttributes())
-            {
-                var ca = md.GetCustomAttribute(handle);
-                if (ca.Constructor.Kind != System.Reflection.Metadata.HandleKind.MemberReference
-                    || md.GetMemberReference(
-                        (System.Reflection.Metadata.MemberReferenceHandle)ca.Constructor).Parent is not
-                    { Kind: System.Reflection.Metadata.HandleKind.TypeReference } parent
-                    || md.GetString(md.GetTypeReference((System.Reflection.Metadata.TypeReferenceHandle)parent).Name)
-                        != "InternalsVisibleToAttribute")
-                {
-                    continue;
-                }
-
-                var blob = md.GetBlobReader(ca.Value);
-                if (blob.ReadUInt16() == 1 && blob.ReadSerializedString() is { } friend
-                    && string.Equals(friend.Split(',')[0].Trim(), consumer, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-        }
-        catch (Exception e) when (e is BadImageFormatException or IOException or UnauthorizedAccessException
-            or InvalidOperationException) { }
-
-        return false;
-    }
+    private static bool GrantsInternalsTo(string dll, string consumer) =>
+        AssemblyAttributes.ReadStrings(dll, "InternalsVisibleToAttribute").Any(
+            friend => string.Equals(friend.Split(',')[0].Trim(), consumer, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The xunit.v3.core the in-process host is BUILT against — read off mutato's own
     /// deployed copy (no xUnit type is touched, so nothing JITs xUnit in the parent). Null if
