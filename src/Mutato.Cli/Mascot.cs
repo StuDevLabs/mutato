@@ -170,7 +170,7 @@ internal static class Mascot
 
         // XenoAtom's Unsupported is an environment guess; a terminal that answered our query has
         // settled the question.
-        return DetectProtocol() != Protocol.None
+        return DetectProtocol(plain) != Protocol.None
             && (ProbeConfirmed || caps.SupportState != TerminalGraphicsSupportState.Unsupported);
     }
 
@@ -232,7 +232,7 @@ internal static class Mascot
             w.WriteLine($"  !! capability probe threw: {ex.GetType().Name}: {ex.Message}");
         }
 
-        w.WriteLine($"  => mascot protocol       : {DetectProtocol()}");
+        w.WriteLine($"  => mascot protocol       : {DetectProtocol(plain)}");
         w.WriteLine($"  kitty probe             : {s_kittyProbeNote ?? "(not needed, environment named a protocol)"}");
         w.WriteLine($"  => ShouldShow            : {ShouldShow(mode, plain)}");
         w.WriteLine();
@@ -306,7 +306,7 @@ internal static class Mascot
                 return WriteResult.NotDrawn;
             }
 
-            var protocol = DetectProtocol();
+            var protocol = DetectProtocol(plainFlag: false);
             if (protocol == Protocol.None)
             {
                 if (debug)
@@ -628,7 +628,7 @@ internal static class Mascot
     /// The env sniff is the same signal the library's own detector uses, and keeping it here means
     /// the draw path does not depend on the library's detection having run.
     /// </summary>
-    private static Protocol DetectProtocol()
+    private static Protocol DetectProtocol(bool plainFlag)
     {
         try
         {
@@ -674,7 +674,7 @@ internal static class Mascot
         // Nothing in the environment names a protocol, so ask the terminal itself. Identity is a
         // closed list and terminals are not: rex, for one, speaks kitty graphics while presenting
         // as plain xterm-256color, and XenoAtom (2.2) only sniffs the environment, never probes.
-        return ProbeKitty() ? Protocol.Kitty : Protocol.None;
+        return ProbeKitty(plainFlag) ? Protocol.Kitty : Protocol.None;
     }
 
     // Once per process. Null until a probe has actually run; a skipped probe is not an answer.
@@ -688,7 +688,7 @@ internal static class Mascot
     /// support costs one DA1 round trip rather than the whole timeout. Same rules as the OSC 11
     /// probe: never into plain/piped output, never past keystrokes the user already typed.
     /// </summary>
-    private static bool ProbeKitty()
+    private static bool ProbeKitty(bool plainFlag)
     {
         if (s_kittyProbe is { } known)
         {
@@ -697,8 +697,9 @@ internal static class Mascot
 
         try
         {
-            // Diagnose reaches this even under --plain: the byte-stability rule holds here too.
-            if (RunUi.IsPlain(false) || Console.IsInputRedirected)
+            // Diagnose reaches this even under --plain, so the caller's flag comes along: the
+            // byte-stability rule holds here too.
+            if (RunUi.IsPlain(plainFlag) || Console.IsInputRedirected)
             {
                 s_kittyProbeNote = "skipped (plain output or redirected input)";
                 return false;
