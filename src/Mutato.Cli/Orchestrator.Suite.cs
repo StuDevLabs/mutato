@@ -1228,6 +1228,19 @@ public static partial class Orchestrator
                         + "alone with no mutant active, no named test, a timeout or no answer), so a cold full-suite run decides them"
                         : ""));
             }
+            if (sweep.FirstTouchReads > 0)
+            {
+                ui.Note($"  1st-touch : {sweep.FirstTouchReads} survivor(s) among the first-touch mutants left warm read again "
+                    + $"in a fresh worker with their file's tests ({sweep.FirstTouchReadsWidened} more than their own "
+                    + $"covering tests); {sweep.FirstTouchReadKills} killed there"
+                    + (sweep.FirstTouchReadToCold > 0
+                        ? $", {sweep.FirstTouchReadToCold} with nothing to vouch for the kill, so a cold full-suite run decides them"
+                        : "")
+                    + (sweep.FirstTouchReadNever > 0
+                        ? $"; {sweep.FirstTouchReadNever} didn't run their own code there"
+                        : "")
+                    + "; the rest stay unverified");
+            }
             if (sweep.UnreachedRechecks > 0)
             {
                 ui.Note($"  unreached : {sweep.UnreachedRechecks} survivor(s) whose own code didn't run in their warm run "

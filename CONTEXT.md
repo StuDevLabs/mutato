@@ -119,10 +119,19 @@ passes that tested nothing. The runtime notes when, and in which test, the activ
 survivor is read again in a fresh worker, where the mutant is active before anything is cached; a kill there is vetted
 as the survivor read of last run's kill is (see Reused verdict). It catches what the first-touch scan can't: a cache
 keyed on input, which other tests keep reaching, and a suite the scan stands down on. First-touch mutants left warm
-over the reroute budget aren't read again: they stay unverified, since their only covering test is the one that built
-the cache, which is seldom the one that would see the mutant, so a fresh read decides few of them (#701). Not caught: a
-point that runs on every call while only its effect is cached (#599). `MUTATO_UNREACHED_RECHECK=0` turns it off.
+over the reroute budget have their own read (see First-touch read). Not caught: a point that runs on every call while
+only its effect is cached (#599). `MUTATO_UNREACHED_RECHECK=0` turns it off.
 _Avoid_: uncovered (coverage did see it), not reached (a kill whose point didn't run stays a kill)
+
+**First-touch read**:
+A survivor among the first-touch mutants the scan left warm over its reroute budget, read again in a fresh worker
+(#701). Its own covering tests are whichever filled the cache first, often one, and seldom the one that would see the
+mutant, so the read runs every test covering a warm mutant in its source file. A kill there is vetted as the survivor
+read of last run's kill is, and counts. A survivor stays unverified, out of the score: a suite whose tests depend on
+what ran before them passes a subset in a fresh worker that the whole suite fails (Humanizer's inflection rules), and
+the same order dependence makes a subset fail where the whole suite passes, which the vetting catches.
+`MUTATO_FIRST_TOUCH_READ=0` turns it off.
+_Avoid_: first-touch recheck (that is the second unmutated pass)
 
 **Run trace**:
 The JSON-lines record of what one run did and when: phases, workers, warm readings, cold attempts.
