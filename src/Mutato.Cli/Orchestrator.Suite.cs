@@ -896,6 +896,9 @@ public static partial class Orchestrator
             var (coldBudget, firstTouch, routeOf, warmFirstRouted) = (ColdBudget, FirstTouch, RouteOf, WarmFirstRouted);
             var (pool, effHost, tests, testDir, historyHost) = (Pool, EffHost, Tests, TestDir, HistoryHost);
 
+            // Every warm mutant in a source file, reused or not, lends its covering tests to that file's first-touch
+            // reads (#701).
+            var fileSiblings = warmCovered.ToList();
             var reuse = history is not null && plan.Reuse
                 ? ReuseFromHistory(history, warmCovered, cold,
                     (m, e) => e.Verdict == HistoryVerdict.Survived ? survivorDecision(m) : DecisionOf(m), plan.TimeoutSec,
@@ -974,7 +977,8 @@ public static partial class Orchestrator
                 trustedKills: trustedKills,
                 survivedLastRun: survivedLastRun,
                 replayTrusted: killsSeenBefore,
-                killedLastRun: killedLastRun)
+                killedLastRun: killedLastRun,
+                fileSiblings: fileSiblings)
             {
                 // The host the workers really built, since a TUnit host can fall back to the MTP one.
                 SharedFailuresOn = SharedFailureRecheck.OnFor(historyHost,
@@ -1227,6 +1231,22 @@ public static partial class Orchestrator
                         ? $"; {sweep.KillRechecksToCold} failed there with nothing to vouch for the kill (a test that also fails "
                         + "alone with no mutant active, no named test, a timeout or no answer), so a cold full-suite run decides them"
                         : ""));
+            }
+            if (sweep.FirstTouchReads > 0)
+            {
+                ui.Note($"  1st-touch : {sweep.FirstTouchReads} survivor(s) among the first-touch mutants left warm read again "
+                    + $"in a fresh worker with their file's tests ({sweep.FirstTouchReadsWidened} more than their own "
+                    + $"covering tests); {sweep.FirstTouchReadKills} killed there"
+                    + (sweep.FirstTouchReadToCold > 0
+                        ? $", {sweep.FirstTouchReadToCold} with nothing to vouch for the kill, so a cold full-suite run decides them"
+                        : "")
+                    + (sweep.FirstTouchReadsVoided > 0
+                        ? $"; {sweep.FirstTouchReadsVoided} voided, their file's tests failing in that order with no mutant active too"
+                        : "")
+                    + (sweep.FirstTouchReadNever > 0
+                        ? $"; {sweep.FirstTouchReadNever} didn't run their own code there"
+                        : "")
+                    + "; the rest stay unverified");
             }
             if (sweep.UnreachedRechecks > 0)
             {

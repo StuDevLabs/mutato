@@ -233,6 +233,25 @@ public class FirstTouchMarkTests
     }
 
     [Test]
+    public async Task An_aborted_fresh_read_kill_stands_only_with_the_vetting_it_already_has()
+    {
+        // A passing clean replay vouches for a recheck's kill whatever comes after it.
+        await Assert.That(RunHistory.KillStandsOnAbort(replayPassed: true, controlFails: false, fileRead: false,
+            fileControlClean: false)).IsTrue();
+        // A first-touch file read also needs its file's tests to have passed with no mutant active (#701): an abort after
+        // the replay passed but before that control ran leaves it Pending.
+        await Assert.That(RunHistory.KillStandsOnAbort(replayPassed: true, controlFails: false, fileRead: true,
+            fileControlClean: false)).IsFalse();
+        await Assert.That(RunHistory.KillStandsOnAbort(replayPassed: true, controlFails: false, fileRead: true,
+            fileControlClean: true)).IsTrue();
+        // No passing replay, or a control set to fail: nothing vouches for it on the way out.
+        await Assert.That(RunHistory.KillStandsOnAbort(replayPassed: false, controlFails: false, fileRead: true,
+            fileControlClean: true)).IsFalse();
+        await Assert.That(RunHistory.KillStandsOnAbort(replayPassed: true, controlFails: true, fileRead: false,
+            fileControlClean: false)).IsFalse();
+    }
+
+    [Test]
     public async Task A_mark_another_run_saved_meanwhile_survives_an_observation_without_one()
     {
         // Run B marked mutant 1 after run A read the file; A's observation carries no mark. Saving folds A's

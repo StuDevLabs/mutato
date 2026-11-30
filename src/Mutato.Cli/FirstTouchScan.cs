@@ -44,8 +44,13 @@ internal sealed class FirstTouchScan
     /// the CSLA reproduction reroutes ~210 mutants, which is 12s against its 377ms suite but would be
     /// most of an hour against a two-minute one. Past the cap the remainder are LEFT WARM and
     /// reported, which keeps today's behaviour (a suspect verdict, but a verdict) instead of silently
-    /// dropping them from the score.</summary>
-    private const int RerouteBudgetMs = 60_000;
+    /// dropping them from the score; a survivor among them is read again in a fresh worker (#701).
+    /// <c>MUTATO_FIRST_TOUCH_BUDGET_MS</c> sets it, for fixtures and measurement: 0 leaves every first-touch mutant warm.
+    /// </summary>
+    private static readonly int RerouteBudgetMs =
+        int.TryParse(Environment.GetEnvironmentVariable("MUTATO_FIRST_TOUCH_BUDGET_MS"), out var ms) && ms >= 0
+            ? ms
+            : 60_000;
 
     private readonly List<Mutant> warm;
     private readonly List<Mutant> cold;
@@ -142,8 +147,9 @@ internal sealed class FirstTouchScan
         // measured WALL, not the sum of per-test times, which over-states a parallel suite by however
         // many tests run at once and so under-spent this budget by the same factor); the pool runs
         // `workers` of them at once.
-        capacity = coldRunMs <= 0 ? int.MaxValue
-            : Math.Max(1, RerouteBudgetMs * Math.Max(1, workers) / coldRunMs);
+        capacity = RerouteBudgetMs == 0 ? 0
+            : coldRunMs <= 0 ? int.MaxValue
+                : (int)Math.Clamp((long)RerouteBudgetMs * Math.Max(1, workers) / coldRunMs, 1, int.MaxValue);
 
         if (Remembered is not null)
         {

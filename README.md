@@ -375,10 +375,20 @@ Five checks measure warm-lane isolation instead of assuming it away:
   a pattern cache, a table filled on first use) wasn't tested by them, so Mutato reads it again in a
   fresh worker, where the mutant is active before anything is cached. A kill there is vetted like any
   other fresh read's. This catches what the second baseline pass can't: caches keyed on input, and
-  suites the pass stands down on. First-touch mutants the pass left warm over its budget stay
-  unverified instead: a fresh read decides few of them, since their only covering test is whichever
-  built the cache.
+  suites the pass stands down on. First-touch mutants the pass left warm over its budget have a read
+  of their own (below).
   - Overhead: 2–8% of warm-lane time on NodaTime.Text, Cronos, SmartFormat and Scriban.
+- **First-touch read** *(default on; `MUTATO_FIRST_TOUCH_READ=0` disables)* — A survivor among the
+  first-touch mutants the second baseline pass left warm over its budget is read again in a fresh
+  worker, where the mutant is active before anything is cached. That read runs every test covering
+  a warm mutant in the same source file: its own covering tests are whichever built the cache, seldom
+  the one that would catch it. A kill there is vetted like any other fresh read's, and the file's
+  tests must also pass in the same order with no mutant active, so it isn't one test failing after
+  another; if they don't, the read is void and the warm verdict stands. Such a kill counts.
+  A survivor stays unverified (out of the score), since a suite whose tests depend on what ran before
+  them can pass a subset that the whole suite would fail.
+  - Against sending every first-touch mutant cold: Scriban 40 of 46 kills, Fluid all, Humanizer 215
+    of 457, with no false kill. Each read costs 0.35–1 s, against 4–30 s for a cold run.
 - **Shared-failure check** *(default on for MTP; `MUTATO_SHARED_FAILURES=0|1`)* — Re-decides a kill
   in a fresh worker when its failing test produces the exact same failure message as another mutant
   (in another file or the same worker), until a fresh worker proves the failure belongs to the

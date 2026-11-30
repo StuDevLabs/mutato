@@ -601,6 +601,13 @@ internal sealed class RunHistory
     public static bool KillRecheckStands(bool replayPassed, bool passesAloneUnmutated) =>
         replayPassed || passesAloneUnmutated;
 
+    /// <summary>Whether a fresh read's named kill stands when the run aborts before the rest of its vetting runs: only
+    /// with a clean replay that passed, and for a first-touch file read (#701), only once its file's tests also passed
+    /// in the read's order with no mutant active, since a passing replay doesn't rule out one test failing after
+    /// another. Anything else is left Pending.</summary>
+    public static bool KillStandsOnAbort(bool replayPassed, bool controlFails, bool fileRead, bool fileControlClean) =>
+        replayPassed && !controlFails && (!fileRead || fileControlClean);
+
     /// <summary>How a fresh read of a survivor <see cref="KilledLastRun"/> picked (#611) ended, for what decides it: it
     /// passed, so the survivor stands; a named test failed, which the clean replay or its vet then checks
     /// (<see cref="KillRecheckStands"/>); or anything else, with no test to check (a failure no test is named for, a
