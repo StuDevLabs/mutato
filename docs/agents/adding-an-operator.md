@@ -13,6 +13,8 @@ tickets run in parallel, also read [`delegating.md`](delegating.md).
   `SchemataRewriter.cs`). Add a `Visit*` override in its family's file, or a new file. It
   rewrites children first (`base.Visit…`), returns them unchanged when the operator is off
   or refuses the site, and otherwise emits `Schemata(node, rewritten, "<Category>", …)`.
+  A new file also needs a `Compile` link in `tests/Rewriter.Tests/Rewriter.Tests.csproj`,
+  which lists the wrapper's files one by one.
 - `src/Mutato.CscWrapper/CarveOuts.cs`: the carve-out registry. Exception messages, log
   templates and trace output are never asserted. If the operator touches strings or calls,
   consult `CarveOuts`; don't write a private skip list. Declarative code (asserts, guards,
