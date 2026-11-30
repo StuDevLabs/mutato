@@ -127,7 +127,10 @@ public class EnvKnobsTests
     [Test]
     public async Task Every_test_seam_is_set_by_a_test()
     {
-        var tests = string.Join('\n', SourceFiles("tests").Select(File.ReadAllText));
+        // Not this file: its allow-list names variables without setting them.
+        var tests = string.Join('\n', SourceFiles("tests")
+            .Where(f => Relative(f) != "tests/Cli.Tests/EnvKnobsTests.cs")
+            .Select(File.ReadAllText));
         var unused = Knobs
             .Where(k => k.Knob.Kind == KnobKind.TestSeam
                 && !Mentions(tests, k.Knob.Name)
