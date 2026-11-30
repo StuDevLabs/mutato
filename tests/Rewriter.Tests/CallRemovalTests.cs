@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -165,14 +167,14 @@ public class CallRemovalTests
         await Assert.That(closed.Catalog.Where(m => m.Category == "CallRemoval")).IsEmpty()
             .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
 
-        var open = Snippets.Rewrite(Calls, callRemoval: true);
+        var open = Snippets.Rewrite(Calls, gated: [GatedOperator.CallRemoval]);
         await Assert.That(open.Catalog.Where(m => m.Category == "CallRemoval")).IsNotEmpty();
     }
 
     [Test]
     public async Task Removes_each_discarded_result_call_statement_once()
     {
-        var r = Snippets.Rewrite(Calls, callRemoval: true);
+        var r = Snippets.Rewrite(Calls, gated: [GatedOperator.CallRemoval]);
         await Snippets.AssertMutatedCompiles(r);
 
         async Task Expect(string method, params string[] symbols) =>
@@ -200,7 +202,7 @@ public class CallRemovalTests
     public async Task A_void_call_stays_BlockRemoval_and_its_rows_do_not_move()
     {
         var closed = Snippets.Rewrite(Calls);
-        var open = Snippets.Rewrite(Calls, callRemoval: true);
+        var open = Snippets.Rewrite(Calls, gated: [GatedOperator.CallRemoval]);
 
         // ForEach is void: BlockRemoval's, never CallRemoval's too.
         await Assert.That(open.In("Nested").Where(m => m.Category == "BlockRemoval").Select(m => m.Symbol))
@@ -221,7 +223,7 @@ public class CallRemovalTests
     [Test]
     public async Task Leaves_alone_every_shape_it_must_not_remove()
     {
-        var r = Snippets.Rewrite(NotRemovable, callRemoval: true);
+        var r = Snippets.Rewrite(NotRemovable, gated: [GatedOperator.CallRemoval]);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "CallRemoval")).IsEmpty()
@@ -252,7 +254,7 @@ public class CallRemovalTests
             }
             """;
 
-        var r = Snippets.Rewrite(Source, callRemoval: true);
+        var r = Snippets.Rewrite(Source, gated: [GatedOperator.CallRemoval]);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(Removals(r, "Record").Select(m => m.Symbol))
             .IsEquivalentTo(new[] { "remove Log()" }).Because(r.Dump());
@@ -261,7 +263,7 @@ public class CallRemovalTests
     [Test]
     public async Task Activating_the_mutant_skips_the_call()
     {
-        var r = Snippets.Rewrite(Calls, callRemoval: true);
+        var r = Snippets.Rewrite(Calls, gated: [GatedOperator.CallRemoval]);
         var asm = r.LoadMutated();
         var id = Removals(r, "Removed").Single().Id;
 

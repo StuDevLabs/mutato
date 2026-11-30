@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -92,7 +94,11 @@ public class IgnoreMethodsTests
     [Test]
     public async Task Nothing_inside_an_ignored_call_is_mutated_and_it_is_not_removed()
     {
-        var r = Snippets.Rewrite(Source, guardRemoval: true, assignmentRemoval: true, callRemoval: true,
+        var r = Snippets.Rewrite(Source, gated: [
+            GatedOperator.GuardRemoval,
+            GatedOperator.AssignmentRemoval,
+            GatedOperator.CallRemoval
+        ],
             ignoreMethods: Patterns);
         await Snippets.AssertMutatedCompiles(r);
 

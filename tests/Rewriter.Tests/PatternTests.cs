@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -15,7 +17,7 @@ namespace Rewriter.Tests;
 public class PatternTests
 {
     private static Rewritten Both(string source) =>
-        Snippets.Rewrite(source, patternConstants: true);
+        Snippets.Rewrite(source, gated: [GatedOperator.PatternConstants]);
 
     private static string[] Rows(Rewritten r, string method) =>
         r.In(method).Where(m => m.Category is "Pattern" or "PatternConstant")
@@ -54,7 +56,7 @@ public class PatternTests
             .Because(closed.Dump());
         await Assert.That(closed.Catalog.Where(m => m.Category == "Pattern")).IsNotEmpty();
 
-        var open = Snippets.Rewrite(Tests, patternConstants: true);
+        var open = Snippets.Rewrite(Tests, gated: [GatedOperator.PatternConstants]);
         await Assert.That(open.Catalog.Where(m => m.Category == "PatternConstant")).IsNotEmpty();
     }
 
@@ -485,7 +487,7 @@ public class PatternReviewTests
     [Test]
     public async Task A_target_typed_switch_is_refused()
     {
-        var r = Snippets.Rewrite(TargetTyped, patternConstants: true);
+        var r = Snippets.Rewrite(TargetTyped, gated: [GatedOperator.PatternConstants]);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(Rows(r, "Call")).IsEmpty().Because(r.Dump());
         await Assert.That(Rows(r, "Natural")).IsNotEmpty().Because(r.Dump());

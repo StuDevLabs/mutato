@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -97,14 +99,14 @@ public class GuardRemovalTests
         await Assert.That(closed.Catalog.Where(m => m.Category == "GuardRemoval")).IsEmpty()
             .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
 
-        var open = Snippets.Rewrite(Guards, guardRemoval: true);
+        var open = Snippets.Rewrite(Guards, gated: [GatedOperator.GuardRemoval]);
         await Assert.That(open.Catalog.Where(m => m.Category == "GuardRemoval")).IsNotEmpty();
     }
 
     [Test]
     public async Task Removes_every_jump_bodied_guard_and_labels_its_position()
     {
-        var r = Snippets.Rewrite(Guards, guardRemoval: true);
+        var r = Snippets.Rewrite(Guards, gated: [GatedOperator.GuardRemoval]);
         await Snippets.AssertMutatedCompiles(r);
 
         string[] Symbols(string method) =>
@@ -128,7 +130,7 @@ public class GuardRemovalTests
     [Test]
     public async Task Leaves_if_else_and_multi_statement_bodies_alone()
     {
-        var r = Snippets.Rewrite(NotGuards, guardRemoval: true);
+        var r = Snippets.Rewrite(NotGuards, gated: [GatedOperator.GuardRemoval]);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "GuardRemoval")).IsEmpty()
@@ -170,7 +172,7 @@ public class GuardRemovalTests
             }
             """;
 
-        var r = Snippets.Rewrite(Returning, guardRemoval: true);
+        var r = Snippets.Rewrite(Returning, gated: [GatedOperator.GuardRemoval]);
         await Assert.That(r.Catalog.Where(m => m.Category == "GuardRemoval")).IsNotEmpty();
         await Snippets.AssertMutatedCompiles(r);
     }
@@ -205,7 +207,7 @@ public class GuardRemovalTests
             }
             """;
 
-        var r = Snippets.Rewrite(Declaring, guardRemoval: true);
+        var r = Snippets.Rewrite(Declaring, gated: [GatedOperator.GuardRemoval]);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(r.Catalog.Where(m => m.Category == "GuardRemoval")).IsEmpty()
             .Because($"the guard's condition declares a variable the code BELOW it uses\n{r.Dump()}");
@@ -214,7 +216,7 @@ public class GuardRemovalTests
     [Test]
     public async Task Each_removal_is_inert_at_baseline_and_live_when_selected()
     {
-        var r = Snippets.Rewrite(Guards, guardRemoval: true);
+        var r = Snippets.Rewrite(Guards, gated: [GatedOperator.GuardRemoval]);
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
 

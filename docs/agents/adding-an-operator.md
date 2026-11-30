@@ -27,9 +27,9 @@ tickets run in parallel, also read [`delegating.md`](delegating.md).
 
 ## 2. Tests (TDD seam)
 
-- `tests/Rewriter.Tests/<Operator>Tests.cs` drives `Snippets.Rewrite(source, <flag>: true)`.
-  Every case that emits mutants calls `Snippets.AssertMutatedCompiles`. Add the flag
-  parameter to both `Snippets.Rewrite` overloads.
+- `tests/Rewriter.Tests/<Operator>Tests.cs` drives
+  `Snippets.Rewrite(source, gated: [GatedOperator.<Operator>])`. Every case that emits mutants
+  calls `Snippets.AssertMutatedCompiles`.
 - Write a **refusal** test for each shape where the mutant can't compile or can't be
   observed. These are the shapes that broke past operators:
   - constant contexts: `const`, attribute arguments, case labels, parameter defaults
@@ -42,27 +42,25 @@ tickets run in parallel, also read [`delegating.md`](delegating.md).
   - receiver and argument side effects that skipping a call would also skip
 - A new operator must pass `tests/Rewriter.Tests/HostileShapesTests.cs` with its flag on.
   That table rewrites every shape above (and every one a reviewer has caught since) with
-  every opt-in operator on and the backstop off, so thread the new flag through
-  `Snippets.RewriteWithEveryOperator` (it throws on a csc row it doesn't know). When a
-  reviewer finds a new shape that breaks an operator, add a row there as well as the fix.
+  every opt-in operator on and the backstop off (`Snippets.RewriteWithEveryOperator` turns on
+  every csc row of `GatedOperators.All`). When a reviewer finds a new shape that breaks an
+  operator, add a row there as well as the fix.
 - `dotnet run --project tests/Rewriter.Tests -c Debug` takes seconds; iterate on it.
   `tests/Engine.Tests` (about 8 minutes) and, when you touched `RewriteCore.fs`,
   `tests/FscRewriter.Tests` (1-3 minutes, ~8G) run once at the end, through `job run`.
 
 ## 3. The gate (first commit)
 
-Thread one boolean through each of these. `grep -rn AssignmentRemoval src tests` finds every
-site:
+The CLI flag, the config's `operators` entry, the `MUTATO_GATED` wire name and the
+`RewriteOptions.Gated` set all come from `GatedOperators`, so the gate is the enum value and
+its arms beside it, plus the tables that pin them. `grep -rn AssignmentRemoval src tests`
+finds every site:
 
 | File | Change |
 | --- | --- |
-| `src/Shared/GatedOperators.cs` | Add an enum value **last** (the CSV order is a cache stamp), a `const string` flag name, `Name()`, and `HonouredBy()` → `Csc` |
-| `src/Mutato.Cli/CliApp.cs` | `Option<bool>` with a description, add it to the root, pass it to `MutateOptions` |
-| `src/Mutato.Cli/MutateOptions.cs` | record parameter |
+| `src/Shared/GatedOperators.cs` | Add an enum value **last** (the CSV order is a cache stamp), a `const string` flag name, and an arm in `Name()`, `Description()` (the `--help` text) and `HonouredBy()` → `Csc` |
+| `src/Mutato.CscWrapper/Support.cs` | the `Visit*` override checks `_gated.Contains(GatedOperator.<Operator>)` |
 | `web/public/schema/v1/config.json` | the flag name in `operators.items.enum`, with its description at the same index in `enumDescriptions` — the config's `operators` list takes every gated name (`MutationConfig.OperatorNames`), and `The_published_schema_lists_exactly_the_keys_the_loader_reads` fails until the schema lists it |
-| `src/Mutato.Cli/Orchestrator.cs` | an entry in the gated-set tuple list (search `GatedOperator.AssignmentRemoval`) |
-| `src/Mutato.CscWrapper/Program.cs` | `request.Gated.Contains(...)` and pass it to `RewriteOptions` |
-| `src/Mutato.CscWrapper/RewriteCore.cs` | `RewriteOptions` field, passed to the `SchemataRewriter` constructor |
 | `tests/Cli.Tests/InstrumentationRequestTests.cs`, `MutationConfigTests.cs` | add the new row to the expected lists |
 | `tests/Engine.Tests/SelectionSentinelTests.cs` + `tests/fixtures/SelectionScope/SelectionScope/Alpha.cs` | a sentinel site in `Alpha.cs` and its row: each csc gate opens only its own category. The rows pin `Alpha.cs:<line>`, so after a rebase that moved `Alpha.cs`, re-read the line numbers before running Engine.Tests |
 | `tests/FscRewriter.Tests/GatedTests.cs` | only if the F# front-end honours the gate |
@@ -109,8 +107,8 @@ Say which in the PR.
 
 If the ticket's disposition rule passes, remove the gate: undo every row of the table in
 step 3 and keep the `Visit*` body unconditional. Update the operator's row in
-`docs/ROADMAP-MUTATORS.md`. Then re-run the Rewriter tests: the flag parameter disappears
-from `Snippets.Rewrite` callers.
+`docs/ROADMAP-MUTATORS.md`. Then re-run the Rewriter tests: the `gated:` argument disappears
+from the operator's `Snippets.Rewrite` callers.
 
 ## 6. Ship
 

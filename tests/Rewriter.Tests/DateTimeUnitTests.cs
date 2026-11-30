@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -110,7 +112,7 @@ public class DateTimeUnitTests
         var closed = Snippets.Rewrite(Units);
         await Assert.That(closed.Catalog.Where(m => m.Category == "DateTime")).IsEmpty().Because(closed.Dump());
 
-        var open = Snippets.Rewrite(Units, dateTimeUnits: true);
+        var open = Snippets.Rewrite(Units, gated: [GatedOperator.DateTimeUnits]);
         await Assert.That(open.Catalog.Where(m => m.Category == "DateTime")).IsNotEmpty();
 
         static string[] Shipped(Rewritten r) => r.Catalog.Where(m => m.Category != "DateTime")
@@ -122,7 +124,7 @@ public class DateTimeUnitTests
     [Test]
     public async Task Swaps_each_unit_for_its_sibling_within_its_family()
     {
-        var r = Snippets.Rewrite(Units, dateTimeUnits: true);
+        var r = Snippets.Rewrite(Units, gated: [GatedOperator.DateTimeUnits]);
         await Snippets.AssertMutatedCompiles(r);
 
         var expected = new Dictionary<string, string[]>
@@ -165,7 +167,7 @@ public class DateTimeUnitTests
     [Test]
     public async Task Leaves_alone_look_alikes_unpaired_overloads_zero_and_unspellable_sites()
     {
-        var r = Snippets.Rewrite(Untouched, dateTimeUnits: true);
+        var r = Snippets.Rewrite(Untouched, gated: [GatedOperator.DateTimeUnits]);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "DateTime")).IsEmpty()
@@ -175,7 +177,7 @@ public class DateTimeUnitTests
     [Test]
     public async Task Each_swap_is_inert_at_baseline_and_live_when_selected()
     {
-        var r = Snippets.Rewrite(Units, dateTimeUnits: true);
+        var r = Snippets.Rewrite(Units, gated: [GatedOperator.DateTimeUnits]);
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
 

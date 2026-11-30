@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Mutato;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 // Rich catalog record — carries everything the mutato CLI's Mutant POCO needs
@@ -92,16 +93,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly Func<string, bool> _typeMatches;
     private readonly bool _numericLiterals;
     private readonly bool _dataDetail;
-    private readonly bool _guardRemoval;
-    private readonly bool _assignmentRemoval;
-    private readonly bool _callRemoval;
-    private readonly bool _forceConditionals;
+    private readonly IReadOnlySet<GatedOperator> _gated;
     private readonly StaticInitReach _staticInit;
-    private readonly bool _patternConstants;
-    private readonly bool _linqUnwrap;
     private readonly IReadOnlyList<SiblingTable> _siblingTables;
-    private readonly bool _numericUnary;
-    private readonly bool _forIncrements;
     private readonly IgnoredMethods _ignoredMethods;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
@@ -116,33 +110,21 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private const int DataTableMinElements = 8;
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
-        Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
-        bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
-        bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false,
-        bool linqUnwrap = false,
-        bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IgnoredMethods? ignoredMethods = null, bool forIncrements = false,
-        bool awaitGuard = true)
+        RewriteOptions options, StaticInitReach staticInit, IgnoredMethods ignoredMethods)
     {
         _model = model;
         _file = file;
         _nextId = nextId;
         _catalog = catalog;
-        _typeMatches = typeMatches;
-        _numericLiterals = numericLiterals;
-        _dataDetail = dataDetail;
-        _guardRemoval = guardRemoval;
-        _assignmentRemoval = assignmentRemoval;
-        _callRemoval = callRemoval;
-        _forceConditionals = forceConditionals;
-        _staticInit = staticInit ?? StaticInitReach.None;
-        _patternConstants = patternConstants;
-        _linqUnwrap = linqUnwrap;
-        _siblingTables = SiblingSwap.TablesFor(mathMethods, dateTimeUnits);
-        _numericUnary = numericUnary;
-        _forIncrements = forIncrements;
-        _ignoredMethods = ignoredMethods ?? IgnoredMethods.None;
-        _awaitGuard = awaitGuard;
+        _typeMatches = options.TypeMatches;
+        _numericLiterals = options.NumericLiterals;
+        _dataDetail = options.DataDetail;
+        _gated = options.Gated;
+        _staticInit = staticInit;
+        _siblingTables = SiblingSwap.TablesFor(
+            _gated.Contains(GatedOperator.MathMethods), _gated.Contains(GatedOperator.DateTimeUnits));
+        _ignoredMethods = ignoredMethods;
+        _awaitGuard = options.AwaitGuard;
     }
 
     // A declaration marked [ExcludeFromCodeCoverage] is returned untouched: no mutant inside
@@ -716,7 +698,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         if (node.Kind() is SyntaxKind.UnaryMinusExpression or SyntaxKind.UnaryPlusExpression
             or SyntaxKind.BitwiseNotExpression)
         {
-            return _numericUnary ? NumericUnary(node, rewritten) : rewritten;
+            return _gated.Contains(GatedOperator.NumericUnary) ? NumericUnary(node, rewritten) : rewritten;
         }
 
         if (node.Kind() != SyntaxKind.LogicalNotExpression)
@@ -766,7 +748,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         ExpressionSyntax operand, ExpressionSyntax rwOperand, SyntaxKind flipped)
     {
         var slot = IncrementSlot(node);
-        if (slot is null || slot == "for" && !_forIncrements)
+        if (slot is null || slot == "for" && !_gated.Contains(GatedOperator.ForIncrements))
         {
             return rewritten;
         }
@@ -1052,7 +1034,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        if (_linqUnwrap && LinqUnwrap(node, rewritten, ma, sym) is { } unwrapped)
+        if (_gated.Contains(GatedOperator.LinqUnwrap) && LinqUnwrap(node, rewritten, ma, sym) is { } unwrapped)
         {
             return unwrapped;
         }
@@ -1429,7 +1411,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         // advanced to the token it is on), which no registry context can spell. Fluent calls
         // returning their receiver survive least (3.2%), but 4 of their 7 survivors are that
         // same class, so return type is not the split that would promote a subset.
-        if (_callRemoval && node.Expression is InvocationExpressionSyntax call
+        if (_gated.Contains(GatedOperator.CallRemoval) && node.Expression is InvocationExpressionSyntax call
             && _model.GetSymbolInfo(call).Symbol is IMethodSymbol cm && !cm.ReturnsVoid
             && !DeclaresVariable(node.Expression)
             && !FirstAssignsOuterVariable(node)
@@ -1457,7 +1439,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         // CONDITIONAL, so a local that was assigned only here becomes "possibly unassigned"
         // at every later read. AssignmentRemovable answers that with Roslyn's own
         // definite-assignment analysis rather than a syntactic guess.
-        if (_assignmentRemoval && node.Expression is AssignmentExpressionSyntax plain
+        if (_gated.Contains(GatedOperator.AssignmentRemoval) && node.Expression is AssignmentExpressionSyntax plain
             && plain.IsKind(SyntaxKind.SimpleAssignmentExpression)
             && AssignmentRemovable(node, plain) is { } label)
         {
@@ -1665,7 +1647,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             rw = rw.WithCondition(forced);
         }
 
-        if (!_guardRemoval || node.Else is not null || GuardJump(node.Statement) is not { } jump
+        if (!_gated.Contains(GatedOperator.GuardRemoval) || node.Else is not null || GuardJump(
+                node.Statement) is not { } jump
             || !_typeMatches(Describe(node).Type)
             // Not when the CONDITION declares a variable (`if (v is not string text) return;`,
             // `if (!map.TryGetValue(k, out var found)) return;`). Such a declaration is scoped
@@ -1759,7 +1742,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         bool forceTrue = true, bool forceFalse = true)
     {
         var kind = ConditionKind(Unparenthesize(cond));
-        if (!(_forceConditionals || site == "ternary" && kind == "bare") || !ExprMutable(cond)
+        if (!(_gated.Contains(GatedOperator.ForceConditionals) || site == "ternary" && kind == "bare") || !ExprMutable(
+                cond)
             || _model.GetTypeInfo(cond).Type?.SpecialType != SpecialType.System_Boolean
             || _model.GetConstantValue(cond).HasValue
             || DeclaresVariable(cond) || FirstAssignsOuterVariable(cond))

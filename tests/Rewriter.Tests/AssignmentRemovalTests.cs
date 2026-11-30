@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -191,14 +193,14 @@ public class AssignmentRemovalTests
         await Assert.That(closed.Catalog.Where(m => m.Category == "AssignmentRemoval")).IsEmpty()
             .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
 
-        var open = Snippets.Rewrite(Assignments, assignmentRemoval: true);
+        var open = Snippets.Rewrite(Assignments, gated: [GatedOperator.AssignmentRemoval]);
         await Assert.That(open.Catalog.Where(m => m.Category == "AssignmentRemoval")).IsNotEmpty();
     }
 
     [Test]
     public async Task Removes_each_plain_assignment_and_labels_target_and_member()
     {
-        var r = Snippets.Rewrite(Assignments, assignmentRemoval: true);
+        var r = Snippets.Rewrite(Assignments, gated: [GatedOperator.AssignmentRemoval]);
         await Snippets.AssertMutatedCompiles(r);
 
         string[] Symbols(string method) =>
@@ -225,7 +227,7 @@ public class AssignmentRemovalTests
     [Test]
     public async Task Leaves_alone_every_write_whose_removal_would_not_compile()
     {
-        var r = Snippets.Rewrite(NotRemovable, assignmentRemoval: true);
+        var r = Snippets.Rewrite(NotRemovable, gated: [GatedOperator.AssignmentRemoval]);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "AssignmentRemoval")).IsEmpty()
@@ -263,7 +265,7 @@ public class AssignmentRemovalTests
             }
             """;
 
-        var r = Snippets.Rewrite(Flow, assignmentRemoval: true);
+        var r = Snippets.Rewrite(Flow, gated: [GatedOperator.AssignmentRemoval]);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(r.In("Third").Where(m => m.Category == "AssignmentRemoval").Select(m => m.Symbol))
             .IsEquivalentTo(new[] { "remove local assignment" }).Because(r.Dump());
@@ -274,7 +276,7 @@ public class AssignmentRemovalTests
     [Test]
     public async Task Each_removal_is_inert_at_baseline_and_live_when_selected()
     {
-        var r = Snippets.Rewrite(Assignments, assignmentRemoval: true);
+        var r = Snippets.Rewrite(Assignments, gated: [GatedOperator.AssignmentRemoval]);
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
 

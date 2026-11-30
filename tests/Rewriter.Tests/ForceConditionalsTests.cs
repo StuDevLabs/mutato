@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -105,14 +107,14 @@ public class ForceConditionalsTests
             "Para: force ternary true (bare)",
         }).Because(closed.Dump());
 
-        var open = Snippets.Rewrite(Shapes, forceConditionals: true);
+        var open = Snippets.Rewrite(Shapes, gated: [GatedOperator.ForceConditionals]);
         await Assert.That(open.Catalog.Where(m => m.Category == "ForcedConditional")).IsNotEmpty();
     }
 
     [Test]
     public async Task Labels_every_site_with_its_sub_shape_and_condition_kind()
     {
-        var r = Snippets.Rewrite(Shapes, forceConditionals: true);
+        var r = Snippets.Rewrite(Shapes, gated: [GatedOperator.ForceConditionals]);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(Symbols(r, "Para"))
@@ -149,11 +151,11 @@ public class ForceConditionalsTests
     [Test]
     public async Task Never_forces_a_guard_false_so_it_never_shares_a_site_with_guard_removal()
     {
-        var alone = Snippets.Rewrite(Shapes, forceConditionals: true);
+        var alone = Snippets.Rewrite(Shapes, gated: [GatedOperator.ForceConditionals]);
         await Assert.That(Symbols(alone, "Clamp")).IsEquivalentTo(new[] { "force if true (comparison)" })
             .Because($"force-false on a jump-bodied else-less if IS guard removal (#357)\n{alone.Dump()}");
 
-        var both = Snippets.Rewrite(Shapes, guardRemoval: true, forceConditionals: true);
+        var both = Snippets.Rewrite(Shapes, gated: [GatedOperator.GuardRemoval, GatedOperator.ForceConditionals]);
         await Snippets.AssertMutatedCompiles(both);
         var clamp = both.In("Clamp").Where(m => m.Category is "ForcedConditional" or "GuardRemoval")
             .Select(m => $"{m.Category}: {m.Symbol}").Order().ToArray();
@@ -241,7 +243,7 @@ public class ForceConditionalsTests
             }
             """;
 
-        var r = Snippets.Rewrite(Refused, forceConditionals: true);
+        var r = Snippets.Rewrite(Refused, gated: [GatedOperator.ForceConditionals]);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(r.Catalog.Where(m => m.Category == "ForcedConditional")).IsEmpty()
             .Because($"every site here is a refusal\n{r.Dump()}");
@@ -250,7 +252,7 @@ public class ForceConditionalsTests
     [Test]
     public async Task Each_forcing_is_inert_at_baseline_and_live_when_selected()
     {
-        var r = Snippets.Rewrite(Shapes, forceConditionals: true);
+        var r = Snippets.Rewrite(Shapes, gated: [GatedOperator.ForceConditionals]);
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
 

@@ -19,7 +19,7 @@ namespace Mutato.Cli;
 // after printing its own actionable error; the spine just maps that to exit code 1.
 public static partial class Orchestrator
 {
-    public static async Task<int> RunAsync(MutateOptions opts)
+    internal static async Task<int> RunAsync(MutateOptions opts)
     {
         // Nothing listens unless the environment asks, and then every span below is free.
         using var listener = RunTraceListener.FromEnvironment();
@@ -1624,26 +1624,9 @@ public static partial class Orchestrator
         }
         bool numericLiterals = opts.NumericLiterals || config.HasOperator(MutationConfig.NumericLiteralsOperator);
         bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
-        IReadOnlySet<GatedOperator> gated = new (bool On, GatedOperator Op)[]
-        {
-            (opts.CollectionLiterals || config.HasOperator(
-                GatedOperators.CollectionLiterals), GatedOperator.CollectionLiterals),
-            (opts.PatternConstants || config.HasOperator(
-                GatedOperators.PatternConstants), GatedOperator.PatternConstants),
-            (opts.ForceConditionals || config.HasOperator(
-                GatedOperators.ForceConditionals), GatedOperator.ForceConditionals),
-            (opts.OptionDefaults || config.HasOperator(GatedOperators.OptionDefaults), GatedOperator.OptionDefaults),
-            (opts.BlankPredicates || config.HasOperator(GatedOperators.BlankPredicates), GatedOperator.BlankPredicates),
-            (opts.GuardRemoval || config.HasOperator(GatedOperators.GuardRemoval), GatedOperator.GuardRemoval),
-            (opts.AssignmentRemoval || config.HasOperator(
-                GatedOperators.AssignmentRemoval), GatedOperator.AssignmentRemoval),
-            (opts.CallRemoval || config.HasOperator(GatedOperators.CallRemoval), GatedOperator.CallRemoval),
-            (opts.LinqUnwrap || config.HasOperator(GatedOperators.LinqUnwrap), GatedOperator.LinqUnwrap),
-            (opts.MathMethods || config.HasOperator(GatedOperators.MathMethods), GatedOperator.MathMethods),
-            (opts.DateTimeUnits || config.HasOperator(GatedOperators.DateTimeUnits), GatedOperator.DateTimeUnits),
-            (opts.NumericUnary || config.HasOperator(GatedOperators.NumericUnary), GatedOperator.NumericUnary),
-            (opts.ForIncrements || config.HasOperator(GatedOperators.ForIncrements), GatedOperator.ForIncrements),
-        }.Where(g => g.On).Select(g => g.Op).ToHashSet();
+        IReadOnlySet<GatedOperator> gated = GatedOperators.All
+            .Where(op => opts.Gated.Contains(op) || config.HasOperator(GatedOperators.Name(op)))
+            .ToHashSet();
         bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
         bool sharedOutput = opts.SharedOutput;
         if (sharedOutput)

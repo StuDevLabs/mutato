@@ -382,26 +382,6 @@ try
     // Emit the per-element mutants of large static data tables (scored as "data
     // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.
     var dataDetail = request.DataDetail;
-    // --guard-removal (#357), --assignment-removal (#361) and --call-removal (#418): delete a
-    // guard clause / a simple assignment statement / a discarded-result call outright.
-    // --force-conditionals (#453): force a condition to true / false. --pattern-constants:
-    // mutate the constants inside patterns (the C# half of the F# row). Those two are the
-    // gated rows both front-ends honour. --math-methods (#419) and --date-time-units (#420):
-    // the Math and DateTime/TimeSpan sibling-swap tables. The gated rows csc-mutato reads;
-    // the rest are fsc-only (GatedOperators.HonouredBy).
-    var guardRemoval = request.Gated.Contains(GatedOperator.GuardRemoval);
-    var assignmentRemoval = request.Gated.Contains(GatedOperator.AssignmentRemoval);
-    var callRemoval = request.Gated.Contains(GatedOperator.CallRemoval);
-    var forceConditionals = request.Gated.Contains(GatedOperator.ForceConditionals);
-    var patternConstants = request.Gated.Contains(GatedOperator.PatternConstants);
-    // --linq-unwrap (#415): Where / Distinct / Reverse unwrapped to the receiver.
-    var linqUnwrap = request.Gated.Contains(GatedOperator.LinqUnwrap);
-    var mathMethods = request.Gated.Contains(GatedOperator.MathMethods);
-    var dateTimeUnits = request.Gated.Contains(GatedOperator.DateTimeUnits);
-    // --numeric-unary (#417): -x <-> +x, ~x -> x.
-    var numericUnary = request.Gated.Contains(GatedOperator.NumericUnary);
-    // --for-increments (#527): ++ <-> -- in a for loop's incrementor.
-    var forIncrements = request.Gated.Contains(GatedOperator.ForIncrements);
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
     // self-contained MutantContext source, so the produced assembly is standalone. Any
@@ -442,14 +422,8 @@ try
     phase.Restart();
     var (mutatedTrees, catalog) = RewriteCore.Rewrite(comp, userSources, pathToTree,
         (CSharpParseOptions)parseOptions,
-        new RewriteOptions(typeMatches, numericLiterals, dataDetail, guardRemoval, assignmentRemoval, callRemoval,
-            forceConditionals,
-            PatternConstants: patternConstants,
-            LinqUnwrap: linqUnwrap,
-            MathMethods: mathMethods,
-            DateTimeUnits: dateTimeUnits,
-            NumericUnary: numericUnary,
-            ForIncrements: forIncrements,
+        // The gated rows csc-mutato reads (GatedOperators.HonouredBy); the rewriter ignores the fsc-only ones.
+        new RewriteOptions(typeMatches, request.Gated, numericLiterals, dataDetail,
             IgnoreMethods: request.IgnoreMethods,
             AwaitGuard: request.AwaitGuard,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",

@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -106,14 +108,14 @@ public class LinqUnwrapTests
         await Assert.That(closed.Catalog.Where(m => m.Category == "LinqUnwrap")).IsEmpty()
             .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
 
-        var open = Snippets.Rewrite(Unwraps, linqUnwrap: true);
+        var open = Snippets.Rewrite(Unwraps, gated: [GatedOperator.LinqUnwrap]);
         await Assert.That(open.Catalog.Where(m => m.Category == "LinqUnwrap")).IsNotEmpty();
     }
 
     [Test]
     public async Task Unwraps_each_call_to_its_receiver()
     {
-        var r = Snippets.Rewrite(Unwraps, linqUnwrap: true);
+        var r = Snippets.Rewrite(Unwraps, gated: [GatedOperator.LinqUnwrap]);
         await Snippets.AssertMutatedCompiles(r);
 
         async Task Expect(string method, params (string Symbol, string Replacement)[] rows) =>
@@ -133,7 +135,7 @@ public class LinqUnwrapTests
     [Test]
     public async Task Leaves_alone_every_call_whose_receiver_is_not_the_result()
     {
-        var r = Snippets.Rewrite(NotUnwrapped, linqUnwrap: true);
+        var r = Snippets.Rewrite(NotUnwrapped, gated: [GatedOperator.LinqUnwrap]);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "LinqUnwrap")).IsEmpty()
@@ -150,7 +152,7 @@ public class LinqUnwrapTests
         foreach (var source in new[] { Unwraps, NotUnwrapped })
         {
             var closed = Snippets.Rewrite(source);
-            var open = Snippets.Rewrite(source, linqUnwrap: true);
+            var open = Snippets.Rewrite(source, gated: [GatedOperator.LinqUnwrap]);
             await Assert.That(Rows(open.Catalog.Where(m => m.Category != "LinqUnwrap"))).IsEquivalentTo(
                 Rows(closed.Catalog));
         }
@@ -159,7 +161,7 @@ public class LinqUnwrapTests
     [Test]
     public async Task An_activated_Where_returns_the_unfiltered_sequence()
     {
-        var r = Snippets.Rewrite(Unwraps, linqUnwrap: true);
+        var r = Snippets.Rewrite(Unwraps, gated: [GatedOperator.LinqUnwrap]);
         var asm = r.LoadMutated();
         var id = Unwrapped(r, "Positives").Single().Id;
 

@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Mutato;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 /// <summary>
@@ -157,7 +158,8 @@ sealed partial class SchemataRewriter
         var slots = Capped(labels.SelectMany(l => l switch
         {
             CasePatternSwitchLabelSyntax p => PatternSlots(p.Pattern, designationsOutside: true),
-            CaseSwitchLabelSyntax c when _patternConstants && BlankedConstant(c.Value) is { } blank =>
+            CaseSwitchLabelSyntax c when _gated.Contains(GatedOperator.PatternConstants) && BlankedConstant(
+                c.Value) is { } blank =>
                 [new PatternSlot(c.Value, blank, "PatternConstant", ConstantSymbol(c.Value, orAlternative: false))],
             _ => [],
         }));
@@ -223,7 +225,7 @@ sealed partial class SchemataRewriter
             }
         }
 
-        if (!_patternConstants)
+        if (!_gated.Contains(GatedOperator.PatternConstants))
         {
             yield break;
         }

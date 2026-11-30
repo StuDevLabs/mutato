@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -108,7 +110,7 @@ public class MathMethodTests
         var closed = Snippets.Rewrite(Maths);
         await Assert.That(closed.Catalog.Where(m => m.Category == "Math")).IsEmpty().Because(closed.Dump());
 
-        var open = Snippets.Rewrite(Maths, mathMethods: true);
+        var open = Snippets.Rewrite(Maths, gated: [GatedOperator.MathMethods]);
         await Assert.That(open.Catalog.Where(m => m.Category == "Math")).IsNotEmpty();
 
         // Opening the gate adds Math rows and nothing else.
@@ -121,7 +123,7 @@ public class MathMethodTests
     [Test]
     public async Task Swaps_each_Math_method_for_its_sibling()
     {
-        var r = Snippets.Rewrite(Maths, mathMethods: true);
+        var r = Snippets.Rewrite(Maths, gated: [GatedOperator.MathMethods]);
         await Snippets.AssertMutatedCompiles(r);
 
         var expected = new Dictionary<string, string[]>
@@ -160,7 +162,7 @@ public class MathMethodTests
     [Test]
     public async Task Leaves_alone_look_alikes_unpaired_overloads_and_integral_roundings()
     {
-        var r = Snippets.Rewrite(Untouched, mathMethods: true);
+        var r = Snippets.Rewrite(Untouched, gated: [GatedOperator.MathMethods]);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "Math")).IsEmpty()
@@ -190,7 +192,7 @@ public class MathMethodTests
             }
             """;
 
-        var r = Snippets.Rewrite(Source, mathMethods: true);
+        var r = Snippets.Rewrite(Source, gated: [GatedOperator.MathMethods]);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(Rows(r, "FloorHalves"))
@@ -208,7 +210,7 @@ public class MathMethodTests
     [Test]
     public async Task Each_swap_is_inert_at_baseline_and_live_when_selected()
     {
-        var r = Snippets.Rewrite(Maths, mathMethods: true);
+        var r = Snippets.Rewrite(Maths, gated: [GatedOperator.MathMethods]);
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
 
