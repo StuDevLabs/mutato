@@ -11,7 +11,7 @@ namespace Rewriter.Tests;
 /// 2. <b>It cannot produce CS0161.</b> The general jump/`return`/`throw`/`yield` removal
 ///    row is parked behind flow-validity analysis — removal must not create "not all code
 ///    paths return". The constrained guard shape dodges it *by construction*: the schema
-///    keeps the original statement and makes it conditional on <c>Sel()</c>, so the
+///    keeps the original statement and makes it conditional on <c>IsActive()</c>, so the
 ///    compiler sees exactly the guard-not-taken fall-through the original `if` already
 ///    forced it to accept. That is an argument, so the shapes that would break it if it
 ///    were wrong — value-returning bodies, `if`/`else` where both arms return, a guard
@@ -185,7 +185,7 @@ public class GuardRemovalTests
         // works: `text` is definitely assigned on the fall-through path. Wrapping the `if`
         // in the schema's block re-scopes the declaration into it, and every later use
         // becomes CS0103 — reported at `Use(text)`, OUTSIDE the schema, so the backstop
-        // cannot pin it on a Sel() id and reverts the whole file, silently taking every
+        // cannot pin it on an IsActive() id and reverts the whole file, silently taking every
         // innocent mutant in it with it. BlockRemoval already refuses this shape
         // (`DeclaresVariable`, `M(out var x);`); removal of a guard has to refuse it too.
         const string Declaring = """

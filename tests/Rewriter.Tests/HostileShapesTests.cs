@@ -599,7 +599,7 @@ public class HostileShapesTests
         }
 
         var source = Prelude + "\npublic static partial class Shapes\n{\n" + shape.Body + "\n}\n";
-        // Both ways: --numeric-literals turns constant operands into Sel() ternaries, which
+        // Both ways: --numeric-literals turns constant operands into IsActive() ternaries, which
         // hides the shapes that only break while an expression is still constant.
         foreach (var numericLiterals in new[] { false, true })
         {

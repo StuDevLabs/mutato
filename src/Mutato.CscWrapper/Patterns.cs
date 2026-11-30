@@ -20,7 +20,7 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 /// same cap and the same reason as F#'s data-table boundary.
 ///
 /// A switch copy can be invalid where the original was not, and the error lands on a
-/// pattern or on the method's name, not on a Sel() id: a subsumed arm (CS8510, CS8120), a
+/// pattern or on the method's name, not on an IsActive() id: a subsumed arm (CS8510, CS8120), a
 /// duplicate case label (CS0152), or a switch statement whose patterns stop being exhaustive
 /// so the method's end becomes reachable (CS0161) or a local unassigned (CS0165). The
 /// backstop can only revert the file for those, so every mutant is bound once on its own
@@ -188,7 +188,7 @@ sealed partial class SchemataRewriter
             return rw;
         }
 
-        // { if (Sel(a)==a) { copy a } else if (Sel(b)==b) { copy b } else { original } } —
+        // { if (IsActive(a)) { copy a } else if (IsActive(b)) { copy b } else { original } } —
         // StmtSwitch's shape with N arms, outer block for the same dangling-else reason.
         StatementSyntax chain = Block(rw.WithoutTrivia());
         for (int k = mutants.Count - 1; k >= 0; k--)
@@ -197,7 +197,7 @@ sealed partial class SchemataRewriter
             var id = _nextId();
             var (type, method) = Describe(loc);
             Record(id, loc, type, method, category, symbol, repl);
-            chain = IfStatement(SelEq(id), Block(copy.WithoutTrivia()))
+            chain = IfStatement(IsActive(id), Block(copy.WithoutTrivia()))
                 .WithElse(ElseClause(Token(SyntaxKind.ElseKeyword).WithTrailingTrivia(Space), chain));
         }
 
@@ -323,7 +323,7 @@ sealed partial class SchemataRewriter
     private static PatternSyntax Splice(PatternSyntax root, PatternSlot s) =>
         s.Target == root ? (PatternSyntax)s.Replacement : root.ReplaceNode(s.Target, s.Replacement);
 
-    // (Sel(a)==a ? (copy a) : (Sel(b)==b ? (copy b) : (original))) — Schemata's chain, with
+    // (IsActive(a) ? (copy a) : (IsActive(b) ? (copy b) : (original))) — Schemata's chain, with
     // each mutant recorded at its own sub-span and category: a mutant's span and Replacement
     // are the constant or combinator it changes, not the switch that carries its copy.
     private ExpressionSyntax PatternSchemata(ExpressionSyntax original,
@@ -336,7 +336,7 @@ sealed partial class SchemataRewriter
             var id = _nextId();
             var (type, method) = Describe(loc);
             Record(id, loc, type, method, category, symbol, repl);
-            chain = ConditionalExpression(SelEq(id), ParenNoTrivia(Deschema(copy)), chain)
+            chain = ConditionalExpression(IsActive(id), ParenNoTrivia(Deschema(copy)), chain)
                 .WithAdditionalAnnotations(SchemaArm);
         }
 

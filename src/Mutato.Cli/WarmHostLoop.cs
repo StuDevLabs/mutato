@@ -80,7 +80,7 @@ internal static class WarmHostLoop
     /// Debug.Assert throw instead of FailFast-ing the worker.</summary>
     public static TextWriter Preamble()
     {
-        MutantContext.HostActive = true; // user hooks (MutationTesting.IsActive) light up
+        MutantContext.HostActive = true; // user hooks (MutationTesting.IsRunning) light up
         CarriedExceptions.Install(); // tag every thrown exception with the run that threw it first
         // Synchronized, because the protocol has more than one writer and a StreamWriter is not
         // thread-safe: PRG heartbeats come off framework threads, RES/COVERED off the loop's, and

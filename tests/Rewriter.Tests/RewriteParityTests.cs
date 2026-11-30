@@ -457,7 +457,7 @@ public class CompoundSwapGateTests
 
 /// <summary>
 /// Literal-in-constant-slot gate for `goto case &lt;const&gt;;` (#96/#97, G-96b/G-97):
-/// a Sel() runtime switch in a constant-required slot is CS0150. The ordinary-slot
+/// an IsActive() runtime switch in a constant-required slot is CS0150. The ordinary-slot
 /// literal must still mutate (the gate must not over-fire).
 /// </summary>
 public class GotoCaseConstSlotTests
@@ -473,7 +473,7 @@ public class GotoCaseConstSlotTests
                 switch (code)
                 {
                     case 0:
-                        goto case 5;    // const-required slot -> Sel() is CS0150 -> MUST be suppressed
+                        goto case 5;    // const-required slot -> IsActive() is CS0150 -> MUST be suppressed
                     case 5:
                         return bump;
                     default:
@@ -694,7 +694,7 @@ public class CeProbeSentinelTests
 
 /// <summary>
 /// The G-99C escape (#99/#108): LINQ query syntax over an IQueryable has no lambda
-/// SYNTAX node, so a Sel() schema would land inside a provider-translated expression
+/// SYNTAX node, so an IsActive() schema would land inside a provider-translated expression
 /// tree — a runtime NotSupportedException the compile backstop cannot see. The guard
 /// must suppress ONLY the IQueryable clause; the byte-identical IEnumerable clause
 /// keeps its mutant.

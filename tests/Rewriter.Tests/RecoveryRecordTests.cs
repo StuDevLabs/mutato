@@ -59,7 +59,7 @@ public class RecoveryRecordTests
     [Test]
     public async Task Backstop_arm_drops_merge_into_one_loss_with_the_first_diagnostic()
     {
-        // One arm poisoned in each method: `Sel(n) ? "damaged" : …` is CS0029 inside the schema
+        // One arm poisoned in each method: `IsActive(n) ? "damaged" : …` is CS0029 inside the schema
         // (target-typed to the member's return), so the backstop pins each on its own id and
         // the rest of the file stays.
         var clean = Snippets.Rewrite(Calc, backstop: true);
@@ -115,7 +115,7 @@ public class RecoveryRecordTests
     public async Task A_revert_names_the_unattributable_error_not_the_files_first()
     {
         // An attributable error FIRST — a mutant arm whose constant arithmetic overflows,
-        // CS0220 inside its Sel schema — then the unattributable member that actually
+        // CS0220 inside its IsActive schema — then the unattributable member that actually
         // reverts the file. The revert has to name the second one, in the record and in
         // the log alike.
         var r = Snippets.Rewrite(Calc, backstop: true, damage: t => AppendUnattributable(OverflowFirstArm(t)));
@@ -157,7 +157,7 @@ public class RecoveryRecordTests
         var root = tree.GetRoot();
         var targets = root.DescendantNodes().OfType<MethodDeclarationSyntax>()
             .Select(m => m.DescendantNodes().OfType<ConditionalExpressionSyntax>()
-                .FirstOrDefault(c => c.Condition.ToString().Contains("Sel(")))
+                .FirstOrDefault(c => c.Condition.ToString().Contains("IsActive(")))
             .OfType<ConditionalExpressionSyntax>()
             .ToList();
         var damaged = root.ReplaceNodes(targets, (_, c) =>
@@ -170,7 +170,7 @@ public class RecoveryRecordTests
     {
         var root = tree.GetRoot();
         var first = root.DescendantNodes().OfType<ConditionalExpressionSyntax>()
-            .First(c => c.Condition.ToString().Contains("Sel("));
+            .First(c => c.Condition.ToString().Contains("IsActive("));
         var damaged = root.ReplaceNode(first,
             first.WithWhenTrue(SyntaxFactory.ParseExpression("2147483647 + 1").WithTriviaFrom(first.WhenTrue)));
         return tree.WithRootAndOptions(damaged, tree.Options);

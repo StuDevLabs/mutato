@@ -20,7 +20,7 @@ project-graph reconstruction.
 ### Type-aware schemata rewrite
 
 Each mutation point becomes a runtime selection on `MutantContext.ActiveId`
-(`Sel(id) == id ? mutant : original`). Operators are chosen against the semantic
+(`IsActive(id) ? mutant : original`). Operators are chosen against the semantic
 model, so only **type-valid** mutants are emitted, each with an exact source span
 and replacement text recorded in the catalog. Every mutant is woven into one
 instrumented copy of the target assembly, and the active mutant is flipped by

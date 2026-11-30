@@ -117,7 +117,7 @@ public class ActivationTests
     public async Task Selecting_one_mutant_leaves_every_other_mutation_point_original()
     {
         // Cross-talk check: activating mutant A must not perturb an unrelated method's
-        // behaviour — each Sel(id) chain selects exactly its own id.
+        // behaviour — each IsActive(id) chain selects exactly its own id.
         var r = Snippets.Rewrite(Calc);
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();

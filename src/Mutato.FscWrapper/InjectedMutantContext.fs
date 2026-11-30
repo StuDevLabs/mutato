@@ -11,7 +11,7 @@ namespace Mutato
 // behave as one. That is the whole integration: the existing hosts set Recording /
 // ActiveId and read Coverage through their own copy, and this copy answers.
 //
-// Deliberately ported SUBSET: Sel/Hit (coverage + selection) and the cold-run env
+// Deliberately ported SUBSET: IsActive/Hit (coverage + selection) and the cold-run env
 // seeding. The guard surface (LoopStep/GuardStack/deadlines/envelope, and the await
 // guard, #540) is not woven into F# schemata yet, so it is not ported; runaway mutants fall to the
 // orchestrator's outer timeout exactly like any unguarded code path.
@@ -164,15 +164,15 @@ module internal MutantContext =
                     )
                 )
 
-    /// The schemata's single call: records coverage and returns the active id the
-    /// if-chain selects on — `(if Sel id = id then mutated else original)`. The woven id is local to this assembly;
+    /// The schemata's single call: records coverage and says whether this mutant is the active one,
+    /// which the if-chain selects on — `(if IsActive id then mutated else original)`. The woven id is local to this assembly;
     /// what is recorded and compared is the run's global one, base plus it.
-    let Sel (mutantId: int) : int =
+    let IsActive (mutantId: int) : bool =
         let id = mutantId + idBase
         Hit id
-        let active = activeId.[0]
+        let active = activeId.[0] = id
 
-        if active = id then
+        if active then
             // The C# copy's Reach: read before the write, and tests attributed up to the cap.
             if not (Volatile.Read(&reached.[0])) then
                 Volatile.Write(&reached.[0], true)
@@ -187,4 +187,4 @@ module internal MutantContext =
                         reachHits.[0] <- reachHits.[0] + 1
                         tests.Add test |> ignore)
 
-        active - idBase
+        active

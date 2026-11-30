@@ -9,7 +9,7 @@ namespace FscRewriter.Tests;
 /// but the second does not, and FSharp.Stats is the proof: <c>Fitting/NonLinearRegression.fs</c>
 /// alone never compiles, while the other 99 files of that library ship 6,494 mutants in 87
 /// seconds. Nothing is wrong with any arm; one file renders 74 KB of source as 6.5 MB,
-/// because the Sel-chain copies a site's whole slice per arm and that file's sites nest 12
+/// because the IsActive chain copies a site's whole slice per arm and that file's sites nest 12
 /// deep. Reverting the file is the smallest move that helps, and a file-granular bisect
 /// over KILLABLE out-of-process passes is the only way to find it — the in-process check's
 /// cancellation stops the caller, not the solver (#285).</para>
@@ -159,7 +159,7 @@ public class SpliceNarrowingTests
     /// <summary>
     /// A stand-in fsc that hangs on exactly one file: instant and clean for every argv, except
     /// one that lists a SPLICED copy of <paramref name="hangOn"/> (spliced = the schemata's own
-    /// <c>Mutato.MutantContext.Sel</c> is in the text, which is what tells a rewritten source
+    /// <c>Mutato.MutantContext.IsActive</c> is in the text, which is what tells a rewritten source
     /// from the original the narrowing reverts it to).
     /// </summary>
     /// <remarks>
@@ -189,7 +189,7 @@ public class SpliceNarrowingTests
                 let isSplicedHangFile (l: string) =
                     not (l.StartsWith "-")
                     && Path.GetFileName l = "{{hangOn}}"
-                    && (try (File.ReadAllText l).Contains "Mutato.MutantContext.Sel" with _ -> false)
+                    && (try (File.ReadAllText l).Contains "Mutato.MutantContext.IsActive" with _ -> false)
                 if Array.exists isSplicedHangFile lines then Thread.Sleep Timeout.Infinite
                 0
             """);

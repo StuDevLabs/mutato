@@ -145,7 +145,7 @@ internal sealed record InstrumentationRequest
     } = true;
 
     /// <summary>Compile the instrumented target with optimizations (<c>/optimize+</c>), keeping its configuration's
-    /// defines. Debug code runs every Sel/Hit call and the target's own code unoptimized: Markdig's test bodies took
+    /// defines. Debug code runs every IsActive/Hit call and the target's own code unoptimized: Markdig's test bodies took
     /// ~1.8 ms a test instrumented against 0.18 ms plain, and an optimized assembly is also one precompile takes.
     /// Only the compiles the wrapper instruments change; the tests' own assemblies stay as built. It changes the
     /// woven assembly, so it is in the stamp. On by default; --no-optimize (or config <c>optimize: false</c>) turns it

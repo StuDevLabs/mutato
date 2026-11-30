@@ -34,7 +34,7 @@ Every instrumented assembly carries its own copy of `MutantContext`, and every c
 set of state cells: the active id, the coverage map, the per-test memo and the first-touch seen-array. So two
 targets loaded by one test process must not share an id, and the memo and seen-array, which are indexed by id
 and shared by every copy, must see global ids. Each copy reads its own base from `MUTATO_ID_BASES` (assembly
-name → base) in its static constructor: `Sel(local)` matches when the active id is `base + local`, and
+name → base) in its static constructor: `IsActive(local)` is true when the active id is `base + local`, and
 `Hit(local)` records `base + local`. The ranges don't overlap, so a copy never matches another target's mutant.
 Dense ids keep the memo under its cap (2¹⁸; the largest run seen has ~19k mutants), past which every hit takes
 the lock. With no map set (outside a run) every base is 0. A run always sets the map, a single pair's included.

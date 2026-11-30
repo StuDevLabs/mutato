@@ -92,7 +92,7 @@ public class GeneratedTwinTests
     {
         // Wrap every mutant arm of the copied body in `OnlyAsync(arm)`, which the sync twin
         // renames to `Only(arm)`, a method that doesn't exist: CheckAsync's arms compile and the
-        // twin's don't. Each error sits inside a Sel arm of the generated tree, so it is pinned
+        // twin's don't. Each error sits inside an IsActive arm of the generated tree, so it is pinned
         // on that mutant; nothing is reverted, and the other file is untouched.
         var clean = Snippets.Rewrite(Sources, backstop: true, awaitGuard: false, generators: [new SyncTwinGenerator()]);
         var r = Snippets.Rewrite(Sources, backstop: true, awaitGuard: false, generators: [new SyncTwinGenerator()],
@@ -109,7 +109,7 @@ public class GeneratedTwinTests
     [Test]
     public async Task A_copy_that_still_fails_without_the_guard_reverts_its_file_alone()
     {
-        // A call outside every Sel arm of CheckAsync, `OnlyAsync(0);`, which the twin renames to a
+        // A call outside every IsActive arm of CheckAsync, `OnlyAsync(0);`, which the twin renames to a
         // method that doesn't exist. Taking the guard out (pass 1) doesn't fix it, so Validator.cs
         // is reverted (pass 2); Other.cs keeps its guard and its mutants.
         var clean = Snippets.Rewrite(Sources, backstop: true, generators: [new SyncTwinGenerator()]);
@@ -188,14 +188,14 @@ public class GeneratedTwinTests
         return tree.WithRootAndOptions(poisoned, tree.Options);
     }
 
-    // Wraps each mutant arm (the true branch of a `Sel(n) == n ? arm : original` schema) of
+    // Wraps each mutant arm (the true branch of an `IsActive(n) ? arm : original` schema) of
     // CheckAsync in OnlyAsync(arm).
     private static SyntaxTree PoisonArms(SyntaxTree tree)
     {
         var root = tree.GetRoot();
         var arms = root.DescendantNodes().OfType<ConditionalExpressionSyntax>()
-            .Where(c => c.Condition is BinaryExpressionSyntax { Left: InvocationExpressionSyntax sel }
-                && sel.Expression.ToString().EndsWith(".Sel", StringComparison.Ordinal)
+            .Where(c => c.Condition is InvocationExpressionSyntax active
+                && active.Expression.ToString().EndsWith(".IsActive", StringComparison.Ordinal)
                 && c.Ancestors().OfType<MethodDeclarationSyntax>().Any(m => m.Identifier.ValueText == "CheckAsync"))
             .Select(c => c.WhenTrue)
             .ToList();

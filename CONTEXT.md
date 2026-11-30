@@ -115,7 +115,7 @@ _Avoid_: kill recheck (the off-flow, warm-first and survivor rechecks re-run the
 A warm survivor whose own mutation point didn't run while it was active (#569), in any of its passing covering tests or
 in some of them. Those tests reached the point in the coverage pass, but the worker held what that code builds (a
 pattern cache, a table filled on first use, a memo) from an earlier mutant's run, so they passed without running it:
-passes that tested nothing. The runtime notes when, and in which test, the active mutant's `Sel` runs, and such a
+passes that tested nothing. The runtime notes when, and in which test, the active mutant's `IsActive` call runs, and such a
 survivor is read again in a fresh worker, where the mutant is active before anything is cached; a kill there is vetted
 as the survivor read of last run's kill is (see Reused verdict). It catches what the first-touch scan can't: a cache
 keyed on input, which other tests keep reaching, and a suite the scan stands down on. First-touch mutants left warm

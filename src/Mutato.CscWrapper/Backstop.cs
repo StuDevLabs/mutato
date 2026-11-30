@@ -15,7 +15,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// <para>The source generators run again on every pass, over the mutated sources, because the
 /// real csc runs them there too: a generator that copies a method body (Zomp.SyncMethodGenerator's
 /// sync twins on FluentValidation, #564) compiles whatever the rewrite left in that body a second
-/// time, in a generated tree. A mutant that breaks only the copy is pinned on its Sel id there as
+/// time, in a generated tree. A mutant that breaks only the copy is pinned on its IsActive id there as
 /// anywhere. An error the copy can't pin is traced to the source files that declare its type:
 /// their await guard goes first (in a sync twin <c>await Guard(x)</c> loses its await and is a type
 /// error), then, if the copy still fails, the files are reverted.</para>
@@ -69,7 +69,7 @@ static class Backstop
 
         // Warnings are meaningless for the throwaway mutant build, but a project that
         // elevates them (warnaserror / nullable) would fail here on schemata-shaped code:
-        // the Sel() dispatch breaks nullable FLOW analysis, so perfectly-runnable mutants
+        // the IsActive() dispatch breaks nullable FLOW analysis, so perfectly-runnable mutants
         // (and, via whole-file revert, every innocent neighbour) get dropped — Brighter's
         // CommandProcessor lost all its mutants to CS8602s. Judge REAL errors only; the
         // real csc invocation gets the matching /warn:0 (see Program's rsp rewrite).
@@ -85,7 +85,7 @@ static class Backstop
         // wrapper links resolves to 0 generators), so the file references a type that is
         // absent HERE but present in the real csc build (which runs the generator). Without
         // this subtraction the backstop attributes those CS0103s to mutation, fails to pin
-        // them on a Sel() id, and reverts the whole file — silently dropping every valid
+        // them on an IsActive() id, and reverts the whole file — silently dropping every valid
         // mutant in it (first seen on Humanizer's ByteSize referencing a .yml-generated
         // LocaleNumberFormattingOverrides). Signature-match by (file, id, message) so it
         // survives the line/column shifts the rewrite introduces.
@@ -138,7 +138,7 @@ static class Backstop
         for (int iter = 0; iter < MaxPasses && mutated.Count > 0; iter++)
         {
             // Compilation = the base trees with our rewritten versions swapped in, plus
-            // the injected runtime tree (inject mode) so MutantContext.Sel resolves.
+            // the injected runtime tree (inject mode) so MutantContext.IsActive resolves.
             // CRUCIAL: re-PARSE the mutated tree from its serialized text — that is exactly
             // what the real csc will lex, so this catches text-level breakage (e.g. an
             // injected statement fusing with a following #if directive) that validating the
@@ -176,7 +176,7 @@ static class Backstop
             // Each dropped id remembers the first error that named it, and each reverted file
             // the first error nothing could be pinned on: those are the diagnostics the log
             // and the recovery record carry. NOT the file's first error — that is often an
-            // attributable one beside the real culprit (on Dekaf a CS0220 inside a Sel arm
+            // attributable one beside the real culprit (on Dekaf a CS0220 inside an IsActive arm
             // stood in for the CS0165 that actually reverted the file, and sent the
             // diagnosis the wrong way twice).
             var badIds = new Dictionary<int, Diagnostic>();
@@ -218,7 +218,7 @@ static class Backstop
                 var inGenerated = generated.Contains(e.Location.SourceTree!);
                 if (inGenerated && InGuardCall(e.Location))
                 {
-                    // Checked before the Sel ids: the copied guard sits inside whatever mutant
+                    // Checked before the IsActive ids: the copied guard sits inside whatever mutant
                     // arms enclose the await, and it is not their fault.
                     BlameGeneratorInput(e);
                 }
@@ -302,7 +302,7 @@ static class Backstop
     }
 
     // Walk out from the error to the nearest enclosing schema (ternary / if-switch) and
-    // read the mutant id from its `Sel(id)` condition. When no ancestor carries one, the
+    // read the mutant id from its `IsActive(id)` condition. When no ancestor carries one, the
     // error spans the mutated construct itself (argument conversion, CS0161 at the method
     // declaration, ...) — then every schema INSIDE the error node is a candidate and all
     // are dropped: a method-sized blast radius still beats reverting the whole file.
@@ -319,7 +319,7 @@ static class Backstop
                 IfStatementSyntax f => f.Condition,
                 _ => null
             };
-            if (cond is not null && SelId(cond) is int found)
+            if (cond is not null && MutantIdOf(cond) is int found)
             {
                 ids.Add(found);
                 return true;
@@ -339,7 +339,7 @@ static class Backstop
                 IfStatementSyntax f => f.Condition,
                 _ => null
             };
-            if (cond is not null && SelId(cond) is int found)
+            if (cond is not null && MutantIdOf(cond) is int found)
             {
                 ids.Add(found);
             }
@@ -382,11 +382,11 @@ static class Backstop
     private static bool HasAwaitGuard(SyntaxTree tree) =>
         tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Any(GuardStripper.IsGuard);
 
-    private static int? SelId(ExpressionSyntax condition)
+    private static int? MutantIdOf(ExpressionSyntax condition)
     {
         foreach (var inv in condition.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
         {
-            if (inv.Expression.ToString().EndsWith("Sel", StringComparison.Ordinal)
+            if (LoopWrapper.IsActiveCall(inv)
                 && inv.ArgumentList.Arguments.Count == 1
                 && inv.ArgumentList.Arguments[0].Expression is LiteralExpressionSyntax lit
                 && lit.Token.Value is int v)
@@ -435,7 +435,7 @@ static class Backstop
         public override SyntaxNode? VisitConditionalExpression(ConditionalExpressionSyntax node)
         {
             var v = (ConditionalExpressionSyntax)base.VisitConditionalExpression(node)!;
-            if (SelId(v.Condition) is int id && _bad.Contains(id))
+            if (MutantIdOf(v.Condition) is int id && _bad.Contains(id))
             {
                 return v.WhenFalse.WithTriviaFrom(node); // drop this mutant, keep the rest of the chain
             }
@@ -446,7 +446,7 @@ static class Backstop
         public override SyntaxNode? VisitIfStatement(IfStatementSyntax node)
         {
             var v = (IfStatementSyntax)base.VisitIfStatement(node)!;
-            if (SelId(v.Condition) is int id && _bad.Contains(id))
+            if (MutantIdOf(v.Condition) is int id && _bad.Contains(id))
             {
                 // switch form -> the original lives in `else`; guard form -> in `then`.
                 var original = v.Else is not null ? v.Else.Statement : v.Statement;

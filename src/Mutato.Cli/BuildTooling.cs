@@ -88,7 +88,7 @@ public sealed class BuildTooling
     // mutants persist until something forces a recompile. A later Debug `pack`/`publish` then
     // ships them (verified: the nupkg carried the mutated assembly byte-for-byte). They are
     // inert — ActiveId 0 = original behaviour, ids start at 1 — but they carry a 2.5x size
-    // bloat, a Sel/Hit call at every mutation point, and an env var (MUTANT_ACTIVE_ID) that
+    // bloat, a IsActive/Hit call at every mutation point, and an env var (MUTANT_ACTIVE_ID) that
     // switches them on. Cheap to avoid, invisible if not.
     //
     // There is no cache-busting lever that fixes this, because the incremental check is

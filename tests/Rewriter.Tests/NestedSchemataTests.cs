@@ -83,13 +83,13 @@ public class NestedSchemataTests
         }
     }
 
-    private static int Sels(Rewritten r) =>
+    private static int ActiveCalls(Rewritten r) =>
         r
             .Mutated
             .SyntaxTrees
             .First(t => t.FilePath.EndsWith("Snippet.cs"))
             .ToString()
-            .Split("MutantContext.Sel(")
+            .Split("MutantContext.IsActive(")
             .Length - 1;
 
     [Test]
@@ -100,9 +100,10 @@ public class NestedSchemataTests
         await Snippets.AssertMutatedCompiles(stripped);
         await Assert.That(stripped.Catalog.Count).IsEqualTo(copied.Catalog.Count);
         // Copying: every arm repeated its operands' schemata, 2^11 copies of the first range's.
-        await Assert.That(Sels(stripped) * 10).IsLessThan(Sels(copied));
-        await Assert.That(Sels(stripped)).IsLessThan(stripped.Catalog.Count * 4)
-            .Because($"{stripped.Catalog.Count} mutants, {Sels(stripped)} Sel calls (copying: {Sels(copied)})");
+        await Assert.That(ActiveCalls(stripped) * 10).IsLessThan(ActiveCalls(copied));
+        await Assert.That(ActiveCalls(stripped)).IsLessThan(stripped.Catalog.Count * 4)
+            .Because(
+                $"{stripped.Catalog.Count} mutants, {ActiveCalls(stripped)} IsActive calls (copying: {ActiveCalls(copied)})");
     }
 
     [Test]
