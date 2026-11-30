@@ -158,11 +158,20 @@ internal static class Mascot
             return false; // capability probe is best-effort; no answer means no.
         }
 
+        // The cheap vetoes first: the protocol check can probe the terminal, a round trip that is
+        // wasted on a session these would refuse anyway.
+        if (caps.IsMultiplexer
+            || caps.IsRemoteSession
+            || caps.SupportState == TerminalGraphicsSupportState.Disabled
+            || Terminal.Size.Columns < MinTerminalWidth)
+        {
+            return false;
+        }
+
+        // XenoAtom's Unsupported is an environment guess; a terminal that answered our query has
+        // settled the question.
         return DetectProtocol() != Protocol.None
-            && caps.SupportState is not (TerminalGraphicsSupportState.Unsupported or TerminalGraphicsSupportState.Disabled)
-            && !caps.IsMultiplexer
-            && !caps.IsRemoteSession
-            && Terminal.Size.Columns >= MinTerminalWidth;
+            && (ProbeConfirmed || caps.SupportState != TerminalGraphicsSupportState.Unsupported);
     }
 
     /// <summary>
@@ -224,6 +233,7 @@ internal static class Mascot
         }
 
         w.WriteLine($"  => mascot protocol       : {DetectProtocol()}");
+        w.WriteLine($"  kitty probe             : {s_kittyProbeNote ?? "(not needed, environment named a protocol)"}");
         w.WriteLine($"  => ShouldShow            : {ShouldShow(mode, plain)}");
         w.WriteLine();
 
@@ -613,9 +623,10 @@ internal static class Mascot
     }
 
     /// <summary>
-    /// Which image protocol to speak, by capability report where the library detected one and by
-    /// terminal identity otherwise. The env sniff is the same signal the library's own detector
-    /// uses, and keeping it here means the draw path does not depend on the probe having run.
+    /// Which image protocol to speak, by capability report where the library detected one, by
+    /// terminal identity otherwise, and failing both by asking the terminal (<see cref="ProbeKitty"/>).
+    /// The env sniff is the same signal the library's own detector uses, and keeping it here means
+    /// the draw path does not depend on the library's detection having run.
     /// </summary>
     private static Protocol DetectProtocol()
     {
@@ -655,8 +666,99 @@ internal static class Mascot
             return Protocol.Kitty;
         }
 
-        return program.Contains("iTerm", StringComparison.OrdinalIgnoreCase) ? Protocol.ITerm2 : Protocol.None;
+        if (program.Contains("iTerm", StringComparison.OrdinalIgnoreCase))
+        {
+            return Protocol.ITerm2;
+        }
+
+        // Nothing in the environment names a protocol, so ask the terminal itself. Identity is a
+        // closed list and terminals are not: rex, for one, speaks kitty graphics while presenting
+        // as plain xterm-256color, and XenoAtom (2.2) only sniffs the environment, never probes.
+        return ProbeKitty() ? Protocol.Kitty : Protocol.None;
     }
+
+    // Once per process. Null until a probe has actually run; a skipped probe is not an answer.
+    private static bool? s_kittyProbe;
+    private static string? s_kittyProbeNote;
+
+    /// <summary>
+    /// Asks the terminal whether it speaks kitty graphics: a graphics query (<c>a=q</c> stores
+    /// nothing) fenced by a DA1 request. Every VT-compatible terminal answers DA1, and answers in
+    /// order, so a kitty reply, if any, arrives before the DA1 one, and a terminal without graphics
+    /// support costs one DA1 round trip rather than the whole timeout. Same rules as the OSC 11
+    /// probe: never into plain/piped output, never past keystrokes the user already typed.
+    /// </summary>
+    private static bool ProbeKitty()
+    {
+        if (s_kittyProbe is { } known)
+        {
+            return known;
+        }
+
+        try
+        {
+            // Diagnose reaches this even under --plain: the byte-stability rule holds here too.
+            if (RunUi.IsPlain(false) || Console.IsInputRedirected)
+            {
+                s_kittyProbeNote = "skipped (plain output or redirected input)";
+                return false;
+            }
+
+            using var raw = Terminal.UseRawMode();
+            if (Console.KeyAvailable)
+            {
+                s_kittyProbeNote = "skipped, a keystroke was already queued";
+                return false;
+            }
+
+            var o = Console.Out;
+            o.Write($"\e_Gi={KittyProbeId},s=1,v=1,a=q,t=d,f=24;AAAA\e\\\e[c");
+            o.Flush();
+
+            var reply = new StringBuilder();
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 300 && !KittyProbeReplyComplete(reply.ToString()))
+            {
+                if (!Console.KeyAvailable)
+                {
+                    Thread.Sleep(5);
+                    continue;
+                }
+
+                reply.Append(Console.ReadKey(intercept: true).KeyChar);
+            }
+
+            var ok = KittyProbeSaysSupported(reply.ToString(), KittyProbeId);
+            s_kittyProbe = ok;
+            s_kittyProbeNote = (ok ? "kitty graphics confirmed" : "no kitty graphics")
+                + $" after {clock.ElapsedMilliseconds} ms, reply {Visible(reply.ToString())}";
+            return ok;
+        }
+        catch (Exception ex)
+        {
+            s_kittyProbeNote = $"threw {ex.GetType().Name}: {ex.Message}";
+            return false; // best-effort, like every other probe here
+        }
+
+        static string Visible(string s) =>
+            s.Length == 0 ? "(none)" : s.Replace("\e", "\\e", StringComparison.Ordinal);
+    }
+
+    /// <summary>The query's own image id: anything the terminal echoes under another id is some
+    /// other program's business.</summary>
+    private const int KittyProbeId = 31;
+
+    /// <summary>True once the DA1 fence has answered; no reply can follow it.</summary>
+    internal static bool KittyProbeReplyComplete(string reply) =>
+        Regex.IsMatch(reply, @"\e\[\?[0-9;]*c");
+
+    /// <summary>Only an <c>OK</c> for our id counts. An error reply means the terminal parsed the
+    /// escape but would not take the image, which is no better than silence for drawing.</summary>
+    internal static bool KittyProbeSaysSupported(string reply, int id) =>
+        reply.Contains($"\e_Gi={id};OK", StringComparison.Ordinal);
+
+    /// <summary>A probe-confirmed protocol outranks the library's environment-only verdict.</summary>
+    private static bool ProbeConfirmed => s_kittyProbe == true;
 
     private static (int Width, int Height) CellPixelSize()
     {

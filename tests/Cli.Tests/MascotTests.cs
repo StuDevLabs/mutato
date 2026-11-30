@@ -55,6 +55,24 @@ public class MascotTests
         }
     }
 
+    // Replies as real terminals sent them to the kitty graphics query + DA1 fence. rex presents as
+    // xterm-256color, so only this probe finds its kitty support.
+    [Test]
+    [Arguments("\e_Gi=31;OK\e\\\e[?62;22c", true, true)] // rex
+    [Arguments("\e[?62;22c", false, true)] // DA1 only: no graphics
+    [Arguments("\e_Gi=31;EINVAL:bad\e\\\e[?62;22c", false, true)] // parsed, refused
+    [Arguments("\e_Gi=7;OK\e\\\e[?62;22c", false, true)] // someone else's id
+    [Arguments("\e_Gi=31;OK\e\\", true, false)] // fence not in yet: keep reading
+    [Arguments("", false, false)] // silent terminal: the timeout decides
+    public async Task The_kitty_probe_reads_only_its_own_OK_and_stops_at_DA1(
+        string reply,
+        bool supported,
+        bool complete)
+    {
+        await Assert.That(Mascot.KittyProbeSaysSupported(reply, 31)).IsEqualTo(supported);
+        await Assert.That(Mascot.KittyProbeReplyComplete(reply)).IsEqualTo(complete);
+    }
+
     [Test]
     public async Task The_flag_overrides_the_environment_variable()
     {
