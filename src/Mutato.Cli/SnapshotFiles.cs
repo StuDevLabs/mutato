@@ -26,7 +26,7 @@ internal static partial class SnapshotFiles
     private const string Marker = ".received.";
 
     /// <summary>The same switch that turns off <see cref="SuiteQuirks"/>, for the same A/B use.</summary>
-    public static bool RecheckEnabled => Environment.GetEnvironmentVariable("MUTATO_NO_QUIRKS") != "1";
+    public static bool RecheckEnabled => EnvKnobs.NoQuirks.Value != "1";
 
     /// <summary>The snapshot file a failure message names, without its directory, or null. Read from
     /// the whole message, before the protocol's cap: Shouldly's names the file past that cap. Two runs

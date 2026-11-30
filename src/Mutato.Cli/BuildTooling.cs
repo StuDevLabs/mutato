@@ -813,34 +813,36 @@ public sealed class BuildTooling
         if (fscWrapperDll is not null && fscDll is not null)
         {
             psi.ArgumentList.Add($"/p:DotnetFscCompilerPath=\"{fscWrapperDll}\"");
-            psi.Environment["MUTATO_REAL_FSC"] = fscDll;
+            psi.Environment[EnvKnobs.RealFsc.Name] = fscDll;
         }
 
-        psi.Environment["MUTATO_DOTNET_HOST"] = dotnet;
-        psi.Environment["MUTATO_REAL_CSC"] = cscDll;
+        psi.Environment[EnvKnobs.DotnetHost.Name] = dotnet;
+        psi.Environment[EnvKnobs.RealCsc.Name] = cscDll;
         // No MUTATO_RUNTIME: with it unset the wrapper INJECTS the runtime source into the
         // target (self-contained) rather than /reference-ing a shared Mutato.Runtime.dll.
         // The await guard is default-on, so the request carries only its opt-out: one inherited
         // from the caller's shell would turn the weave off under a stamp that says it is on.
-        psi.Environment.Remove(InstrumentationRequest.NoAwaitGuardKey);
+        psi.Environment.Remove(EnvKnobs.NoAwaitGuard.Name);
         // The target list wins over the single-target keys in the wrappers, so one inherited from the caller's shell
         // would decide what a two-step build instruments and where its catalog goes. Only the request sets it.
-        psi.Environment.Remove(InstrumentationRequest.TargetsKey);
+        psi.Environment.Remove(EnvKnobs.Targets.Name);
         // Likewise the optimize opt-out: an inherited one would compile unoptimized under a stamp that says optimized.
-        psi.Environment.Remove(InstrumentationRequest.NoOptimizeKey);
+        psi.Environment.Remove(EnvKnobs.NoOptimize.Name);
         foreach (var (k, v) in extraEnv)
         {
             psi.Environment[k] = v;
         }
 
+        // Set on the build process directly, not through the instrumentation request: the request also feeds the cache
+        // stamp, and tracing must not invalidate the cache.
         if (RunTrace.Build is { } timeline && timeline.TryWrapperDir() is { } wrapperDir)
         {
-            psi.Environment[BuildTimeline.WrapperDirVariable] = wrapperDir;
+            psi.Environment[EnvKnobs.TraceBuildDir.Name] = wrapperDir;
         }
         else
         {
             // One inherited from the shell would have the wrappers write timings nobody reads.
-            psi.Environment.Remove(BuildTimeline.WrapperDirVariable);
+            psi.Environment.Remove(EnvKnobs.TraceBuildDir.Name);
         }
 
         var startedUtc = DateTime.UtcNow;

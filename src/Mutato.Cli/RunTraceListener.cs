@@ -23,8 +23,6 @@ namespace Mutato.Cli;
 /// </summary>
 internal sealed class RunTraceListener : IDisposable
 {
-    public const string TraceVariable = "MUTATO_TRACE";
-    public const string VerdictLogVariable = "MUTATO_VERDICT_LOG";
     public const int SchemaVersion = 1;
 
     private static readonly JsonWriterOptions WriterOptions = new()
@@ -73,13 +71,16 @@ internal sealed class RunTraceListener : IDisposable
     /// <summary>The listener the environment asks for, or null when it asks for none.</summary>
     public static RunTraceListener? FromEnvironment()
     {
-        var tracePath = Environment.GetEnvironmentVariable(TraceVariable);
-        var verdictPath = Environment.GetEnvironmentVariable(VerdictLogVariable);
+        var tracePath = Environment.GetEnvironmentVariable(EnvKnobs.Trace.Name);
+        var verdictPath = Environment.GetEnvironmentVariable(EnvKnobs.VerdictLog.Name);
         var trace = tracePath is { Length: > 0 }
-            ? Open(tracePath, TraceVariable, p => new FileStream(p, FileMode.Create, FileAccess.Write, FileShare.Read))
+            ? Open(
+                tracePath,
+                EnvKnobs.Trace.Name,
+                p => new FileStream(p, FileMode.Create, FileAccess.Write, FileShare.Read))
             : null;
         var verdicts = verdictPath is { Length: > 0 }
-            ? Open(verdictPath, VerdictLogVariable, p => new StreamWriter(p, append: true) { AutoFlush = true })
+            ? Open(verdictPath, EnvKnobs.VerdictLog.Name, p => new StreamWriter(p, append: true) { AutoFlush = true })
             : null;
         if (trace is null && verdicts is null)
         {
@@ -274,7 +275,7 @@ internal sealed class RunTraceListener : IDisposable
         catch (Exception e)
         {
             traceBroken = true;
-            errors.WriteLine($"  ! {TraceVariable}: stopped writing the trace ({e.Message}); the run carries on");
+            errors.WriteLine($"  ! {EnvKnobs.Trace.Name}: stopped writing the trace ({e.Message}); the run carries on");
         }
     }
 

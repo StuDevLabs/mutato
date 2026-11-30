@@ -101,7 +101,7 @@ public class InstrumentationContractTests
     {
         var bad = Path.Combine(catalogDir, "broken.targets");
         File.WriteAllText(bad, "{ not json");
-        var env = new Dictionary<string, string> { [InstrumentationRequest.TargetsKey] = bad };
+        var env = new Dictionary<string, string> { [EnvKnobs.Targets.Name] = bad };
 
         await Assert.That(InstrumentationRequest.FromEnvironment(k => env.GetValueOrDefault(k)).ForCompile("A.dll"))
             .IsNull();

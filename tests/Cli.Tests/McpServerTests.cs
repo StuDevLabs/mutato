@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Mutato;
 using Mutato.Cli;
 
 namespace Cli.Tests;
@@ -289,11 +290,11 @@ public class McpServerTests
         await Assert.That(text).Contains("still in scoring");
     }
 
-    [Test, NotInParallel(HistoryStore.CacheDirVariable)]
+    [Test, NotInParallel("MUTATO_CACHE_DIR")]
     public async Task A_second_start_while_one_is_going_is_refused_and_names_it()
     {
-        var before = Environment.GetEnvironmentVariable(HistoryStore.CacheDirVariable);
-        Environment.SetEnvironmentVariable(HistoryStore.CacheDirVariable, Path.Combine(dir, "cache"));
+        var before = Environment.GetEnvironmentVariable(EnvKnobs.CacheDir.Name);
+        Environment.SetEnvironmentVariable(EnvKnobs.CacheDir.Name, Path.Combine(dir, "cache"));
         try
         {
             using var going = RunLock.TryAcquire(dir, "20261101-000000-0000", "/runs/x", out _);
@@ -312,7 +313,7 @@ public class McpServerTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable(HistoryStore.CacheDirVariable, before);
+            Environment.SetEnvironmentVariable(EnvKnobs.CacheDir.Name, before);
         }
     }
 

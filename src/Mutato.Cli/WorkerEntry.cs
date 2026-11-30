@@ -169,13 +169,13 @@ public static class WorkerEntry
         // This is the fault the CI guard (#302) injects — the bug class cannot be written down
         // as a fixture (it needs the runtime to pin an exception per failed attempt), but it can
         // be re-enabled, which is what lets the guard prove in CI that it still fails.
-        var naive = Environment.GetEnvironmentVariable("MUTATO_INJECT_NAIVE_RESOLVER") == "1";
+        var naive = EnvKnobs.InjectNaiveResolver.Value == "1";
         // MUTATO_BIND_TRACE=<path> — the investigation hatch for the #298 class, off unless set.
         // Every raise of the handler below appends a line, so a recurring MISS is visible by
         // eye, and the header records which FSharp.Core the worker's TPA actually carries: a
         // skew that has quietly evaporated (the fixture's pin catching down to ours) looks
         // exactly like a fixed engine, and this line is what tells the two apart.
-        var bindTrace = Environment.GetEnvironmentVariable("MUTATO_BIND_TRACE");
+        var bindTrace = EnvKnobs.BindTrace.Value;
         if (bindTrace is { Length: > 0 })
         {
             var tpa = (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ?? "")

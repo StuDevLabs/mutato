@@ -154,7 +154,7 @@ public sealed class BuildProgress : IDisposable
         // so it attaches with no live region. Only a run that asked for a trace pays for that, or takes
         // on the pipe risk the type doc describes.
         var timeline = RunTrace.Build;
-        var headless = plain || Environment.GetEnvironmentVariable("MUTATO_NO_BUILD_PROGRESS") is { Length: > 0 };
+        var headless = plain || EnvKnobs.NoBuildProgress.Value is { Length: > 0 };
         if (headless && timeline is null)
         {
             return null;
@@ -360,7 +360,7 @@ public sealed class BuildProgress : IDisposable
 
     private static void Log(string message)
     {
-        if (Environment.GetEnvironmentVariable("MUTATO_BUILD_PROGRESS_LOG") is { Length: > 0 })
+        if (EnvKnobs.BuildProgressLog.Value is { Length: > 0 })
         {
             Console.Error.WriteLine($"  [build-progress] {message}");
         }

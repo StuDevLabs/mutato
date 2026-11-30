@@ -981,7 +981,7 @@ public static partial class Orchestrator
             {
                 // The host the workers really built, since a TUnit host can fall back to the MTP one.
                 SharedFailuresOn = SharedFailureRecheck.OnFor(historyHost,
-                    Environment.GetEnvironmentVariable("MUTATO_SHARED_FAILURES")),
+                    EnvKnobs.SharedFailures.Value),
                 FirstTouchLeftWarm = FirstTouch.LeftWarm,
             };
             Sweep = sweep;
