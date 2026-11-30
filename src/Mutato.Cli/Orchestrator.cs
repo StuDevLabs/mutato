@@ -384,7 +384,7 @@ public static partial class Orchestrator
         var stats = swept.Select(s => s.Sweep.Stats()).Aggregate(SweepStats.Plus);
         var coldOutcome = ColdPhaseOutcome.Combine(swept.Select(s => s.ColdOutcome).ToList());
         var coldRuns = swept.Sum(s => s.Cold.Count + s.Sweep.ColdConfirmations + s.Sweep.KillRechecksToCold
-            + s.Sweep.UnreachedToCold + s.Sweep.CleanReplaysToCold);
+            + s.Sweep.UnreachedToCold + s.Sweep.FirstTouchReadToCold + s.Sweep.CleanReplaysToCold);
         if (run is not null)
         {
             run.SetTag("scored", outcome.Scored);
@@ -464,7 +464,7 @@ public static partial class Orchestrator
             : swept.Select(s => ObserveVerdicts(s.History!, catalog.Where(s.Considers).ToList(), s.Outcome(catalog),
                 s.Coverage.Names, s.RouteOf, s.CoveringOf, s.Sweep.KnownKillerMissed, s.Reuse?.Reused ?? [],
                 s.FirstTouchMarkOf, s.Sweep.KillRecheckCold.Keys.ToHashSet(), SuiteRun.ColdCoveringOf,
-                s.Sweep.Unread.Keys.ToHashSet())).ToList();
+                s.Sweep.Unread.Keys.ToHashSet(), s.Sweep.UnnamedKills.Keys.ToHashSet())).ToList();
         var (observedVerdicts, decidedBy) = observedBySuite is null
             ? (null, null)
             : several
@@ -877,7 +877,7 @@ public static partial class Orchestrator
         IReadOnlyList<Mutant> catalog, RunOutcome outcome, TestNames names, IReadOnlyDictionary<int, HistoryRoute> routeOf,
         Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused,
         Func<Mutant, uint?> firstTouchOf, IReadOnlySet<int> wentCold, Func<Mutant, uint> coldCoveringOf,
-        IReadOnlySet<int> unread)
+        IReadOnlySet<int> unread, IReadOnlySet<int>? unnamedKills = null)
     {
         var observed = new Dictionary<ulong, (Mutant, HistoryEntry)>();
         foreach (var m in catalog)
@@ -907,7 +907,9 @@ public static partial class Orchestrator
             {
                 // A warm kill decided with the clean replay off names no test: nothing checked that the worker didn't
                 // cause it, so a later run must neither reuse it nor skip its replay (#568).
+                // A first-touch read's kill by a test outside its covering key keeps no test either (#701).
                 uint? killer = v.KilledBy is { } uid && (WarmSweep.CleanReplayOn || route != HistoryRoute.Warm)
+                    && unnamedKills?.Contains(m.Id) != true
                     ? RunHistory.NameHash(names.NameOf(uid))
                     : null;
                 // A killer that didn't kill alone stays marked until another test takes its place: a new killer hasn't
@@ -2839,6 +2841,10 @@ public static partial class Orchestrator
         /// how many of those kills nothing vouched for, so a cold full-suite run decides.</summary>
         public int FirstTouchReads, FirstTouchReadsWidened, FirstTouchReadNever, FirstTouchReadKills, FirstTouchReadToCold;
 
+        /// <summary>First-touch reads whose kill was voided (#701): the file's tests also failed in the read's order with
+        /// no mutant active, so the warm pass stands.</summary>
+        public int FirstTouchReadsVoided;
+
         /// <summary>The first-touch read (#701) is on unless MUTATO_FIRST_TOUCH_READ=0.</summary>
         public static readonly bool FirstTouchReadOn = Environment.GetEnvironmentVariable(
             "MUTATO_FIRST_TOUCH_READ") != "0";
@@ -2849,10 +2855,28 @@ public static partial class Orchestrator
         private readonly ILookup<string, Mutant> warmByFile;
         private readonly ConcurrentDictionary<string, string[]> fileTests = new(StringComparer.Ordinal);
 
+        // Whether each file's read tests pass in their order in a worker of their own with no mutant active, run once
+        // per file the first time a read's kill needs it.
+        private readonly ConcurrentDictionary<string, Lazy<Task<bool>>> fileSetClean = new(StringComparer.Ordinal);
+
+        /// <summary>Kills a first-touch read decided by a test outside the mutant's own covering tests (#701): the
+        /// history records them with no killer, so they are never reused under a covering key that doesn't hold it.
+        /// </summary>
+        public readonly ConcurrentDictionary<int, byte> UnnamedKills = new();
+
+        private async Task<bool> FileRunsCleanAsync(string[] uids, Activity? span)
+        {
+            var (started, result) = await RunFreshAsync(0, uids, "first-touch-read-control", span);
+            return started && result is { Failed: 0, Cancelled: false } r && !r.UnderRan(uids.Length);
+        }
+
         private static string FileOf(Mutant m) => m.Source?.File ?? m.DeclaringType;
 
+        // Each sibling's tests fastest first before the union is, as measured (#701): the sort is stable, so tests of
+        // equal time keep that order, and an order-dependent suite (Humanizer's inflections) kills by it.
         private string[] FileTests(Mutant m) => fileTests.GetOrAdd(FileOf(m), f => warmByFile[f]
-            .SelectMany(o => covTests[o.Id])
+            .SelectMany(o => baseline.Map[o.Id].Where(u => u != CoverageMap.Sentinel)
+                .OrderBy(u => caseMs.GetValueOrDefault(u)))
             .Distinct(StringComparer.Ordinal)
             .OrderBy(u => caseMs.GetValueOrDefault(u))
             .ToArray());
@@ -2980,7 +3004,8 @@ public static partial class Orchestrator
             IReadOnlySet<int>? trustedKills = null,
             IReadOnlySet<int>? survivedLastRun = null,
             IReadOnlySet<int>? replayTrusted = null,
-            IReadOnlySet<int>? killedLastRun = null)
+            IReadOnlySet<int>? killedLastRun = null,
+            IReadOnlyList<Mutant>? fileSiblings = null)
         {
             this.killedLastRun = killedLastRun ?? new HashSet<int>();
             this.survivedLastRun = survivedLastRun ?? new HashSet<int>();
@@ -3015,7 +3040,7 @@ public static partial class Orchestrator
                         .ThenBy(u => coverage.CaseMs.GetValueOrDefault(u))
                         .ToArray();
                 });
-            warmByFile = warmCovered.ToLookup(FileOf, StringComparer.Ordinal);
+            warmByFile = (fileSiblings ?? warmCovered).ToLookup(FileOf, StringComparer.Ordinal);
             // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
             // overlap the fast body across the pool instead of trailing into an idle drain.
             // The audit pass (#170) inverts it — SPT — for one reason: it must not reproduce the
@@ -4106,37 +4131,50 @@ public static partial class Orchestrator
                 // the one that would see it. A kill there is vetted as a kill recheck's is. A survivor stays unverified:
                 // a suite whose tests depend on what ran before them (Humanizer's inflection rules) passes a subset in a
                 // fresh worker that the whole suite would fail. Measured against an all-cold run (#701): Scriban 40 of
-                // 46 kills, Fluid all, Humanizer 215 of 457, with no false kill.
-                bool firstTouchSurvivor = !killRecheck && sweepKind == SweepKind.Scoring
+                // 46 kills, Fluid all, Humanizer 215 of 457, with no false kill. A first-touch survivor the history saw
+                // killed is read again already (killedLastRun), and with the same tests, since its killer may be one
+                // only the file's tests hold.
+                bool firstTouchSurvivor = sweepKind == SweepKind.Scoring && FirstTouchReadOn
                     && FirstTouchLeftWarm.Contains(m.Id) && carriedFrom == 0 && !confirmCold.Contains(m.Id)
                     && !abort.IsCancellationRequested && res is { Failed: 0, Cancelled: false } leftWarm
                     && !leftWarm.UnderRan(tests.Length);
                 var fileSet = firstTouchSurvivor ? FileTests(m) : [];
                 // A mutant already decided in a fresh worker gains nothing from the same tests there again.
-                bool firstTouchRead = firstTouchSurvivor && FirstTouchReadOn
+                bool firstTouchRead = firstTouchSurvivor && !killRecheck
                     && (!ranFresh || fileSet.Length > tests.Length);
-                if (firstTouchSurvivor && !FirstTouchReadOn)
+                bool fileRead = firstTouchRead || (firstTouchSurvivor && killRecheck);
+                if (!FirstTouchReadOn && sweepKind == SweepKind.Scoring && !killRecheck
+                    && FirstTouchLeftWarm.Contains(m.Id) && carriedFrom == 0 && !confirmCold.Contains(m.Id)
+                    && res is { Failed: 0, Cancelled: false } unread && !unread.UnderRan(tests.Length))
                 {
                     Unread.TryAdd(m.Id, 0);
                 }
-                if (firstTouchRead)
+                var (warmTests, warmTmo) = (tests, tmo);
+                if (fileRead)
                 {
-                    Interlocked.Increment(ref FirstTouchReads);
+                    if (firstTouchRead)
+                    {
+                        Interlocked.Increment(ref FirstTouchReads);
+                    }
                     if (fileSet.Length > tests.Length)
                     {
                         Interlocked.Increment(ref FirstTouchReadsWidened);
-                        tmo = budget.AdaptiveMs(fileSet);
-                        inact = budget.InactivityMs(fileSet);
-                        envelope = budget.EnvelopeCeiling(fileSet);
-                        expectedMs = budget.TryPredictedMs(fileSet, out var fileMs)
-                            ? Math.Max(1, (long)Math.Round(fileMs))
-                            : 0;
-                        tests = budget.PerTestBudgets(fileSet, tmo);
                     }
+                    // The file's order for every file read, so its control (below) runs the same tests in the same order.
+                    tmo = budget.AdaptiveMs(fileSet);
+                    inact = budget.InactivityMs(fileSet);
+                    envelope = budget.EnvelopeCeiling(fileSet);
+                    expectedMs = budget.TryPredictedMs(fileSet, out var fileMs)
+                        ? Math.Max(1, (long)Math.Round(fileMs))
+                        : 0;
+                    tests = budget.PerTestBudgets(fileSet, tmo);
                     mutantSpan?.SetTag("first_touch_read", tests.Length);
                     killRecheck = true;
                 }
 
+                // The warm pass a file read starts from, which stands again if the read's tests fail with no mutant active.
+                var warmPass = res;
+                bool fileReadVoided = false;
                 if (killRecheck)
                 {
                     if (!unreachedRecheck && !firstTouchRead)
@@ -4384,8 +4422,43 @@ public static partial class Orchestrator
                     killRecheckToCold = KillRecheckControlFails
                         || !RunHistory.KillRecheckStands(replayPassed, passesAlone);
                 }
-                if (killRecheck && !killRecheckToCold && res is { } freshRead && (freshRead.Failed > 0 || freshRead.Cancelled))
+                // A file read's tests aren't the suite's: one can fail after another whatever the mutant does, where a test
+                // the read left out would have reset what the first left behind (Humanizer's Vocabularies tests, in some
+                // orders of equal-time tests). Neither a clean replay nor the test passing alone rules that out, so the
+                // file's tests also run once, in the read's order, in a worker of their own with no mutant active. A
+                // failure there voids the read: the warm pass stands, unverified, as it would without the read, rather
+                // than sending every mutant of the file to a cold run (Humanizer: 153 of them, +45% wall).
+                if (killRecheck && !killRecheckToCold && fileRead && !abort.IsCancellationRequested
+                    && freshEnd == FreshReadEnd.NamedKill)
                 {
+                    var clean = await fileSetClean.GetOrAdd(
+                            FileOf(m),
+                            _ => new(() => FileRunsCleanAsync(fileSet, mutantSpan)))
+                        .Value;
+                    mutantSpan?.SetTag("first_touch_read_control", clean);
+                    if (!clean)
+                    {
+                        Interlocked.Increment(ref FirstTouchReadsVoided);
+                        (res, tests, tmo) = (warmPass, warmTests, warmTmo);
+                        fileReadVoided = true;
+                    }
+                }
+                // The run is aborting before a fresh read's failure was vetted: nothing vouches for the kill and no cold
+                // run will decide it, so it is left unscored rather than Killed (below, once its path is named).
+                bool freshUnvetted = killRecheck && !killRecheckToCold && freshEnd != FreshReadEnd.Passed
+                    && abort.IsCancellationRequested
+                    && !(freshEnd == FreshReadEnd.NamedKill && replayPassed && !KillRecheckControlFails);
+                if (killRecheck && !killRecheckToCold && !freshUnvetted && res is { } freshRead
+                    && (freshRead.Failed > 0 || freshRead.Cancelled))
+                {
+                    // A killer only the file's tests hold isn't in the covering key the history keeps the kill under, so
+                    // an edit to it would leave a reused kill standing: the history records the kill without its test.
+                    if (fileRead && (freshRead.KilledBy is not { } fileKiller || Array.IndexOf(
+                            covTests[m.Id],
+                            fileKiller) < 0))
+                    {
+                        UnnamedKills.TryAdd(m.Id, 0);
+                    }
                     Interlocked.Increment(ref firstTouchRead ? ref FirstTouchReadKills
                         : ref unreachedRecheck ? ref UnreachedOverturned : ref KillRechecksOverturned);
                 }
@@ -4446,19 +4519,21 @@ public static partial class Orchestrator
                                     ? "fresh worker, a kill hit off its test's flow read a second time"
                                     : survivorRecheck
                                         ? "fresh worker, a kill of last run's survivor read a second time"
-                                        : firstTouchRead
-                                            ? "fresh worker, a first-touch survivor left warm read a second time with its file's tests"
-                                            : unreachedRecheck
-                                                ? "fresh worker, a survivor whose own code didn't run in its warm run read a second time"
-                                                : killRecheck
-                                                    ? "fresh worker, a survivor of last run's kill read a second time"
-                                                    : seenBefore || replaySkippedTrusted
-                                                        ? "warm lane, the kill the run history saw last run, by the same test"
-                                                        : requeuedOnce.ContainsKey(m.Id)
-                                                            ? "warm lane, re-scored after a cooperative timeout"
-                                                            : sweepKind == SweepKind.SnapshotRecheck
-                                                                ? "warm lane, re-decided alone after failing on a snapshot file"
-                                                                : "warm lane";
+                                        : fileReadVoided
+                                            ? "warm lane, a first-touch survivor left warm whose file read failed with no mutant active too"
+                                            : firstTouchRead
+                                                ? "fresh worker, a first-touch survivor left warm read a second time with its file's tests"
+                                                : unreachedRecheck
+                                                    ? "fresh worker, a survivor whose own code didn't run in its warm run read a second time"
+                                                    : killRecheck
+                                                        ? "fresh worker, a survivor of last run's kill read a second time"
+                                                        : seenBefore || replaySkippedTrusted
+                                                            ? "warm lane, the kill the run history saw last run, by the same test"
+                                                            : requeuedOnce.ContainsKey(m.Id)
+                                                                ? "warm lane, re-scored after a cooperative timeout"
+                                                                : sweepKind == SweepKind.SnapshotRecheck
+                                                                    ? "warm lane, re-decided alone after failing on a snapshot file"
+                                                                    : "warm lane";
 
                 void TraceVerdict(
                     MutantStatus verdict,
@@ -4475,6 +4550,13 @@ public static partial class Orchestrator
                         t.ElapsedMilliseconds,
                         path,
                         requeued);
+
+                if (freshUnvetted)
+                {
+                    ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
+                    TraceVerdict(MutantStatus.Pending, "kill-recheck-aborted", 0, 0);
+                    continue;
+                }
 
                 if (res is not { } r)
                 {

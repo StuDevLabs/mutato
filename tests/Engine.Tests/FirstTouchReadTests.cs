@@ -9,16 +9,18 @@ namespace Engine.Tests;
 /// </summary>
 public class FirstTouchReadTests
 {
-    private static ProcResult Run(string root, string report, Dictionary<string, string> env) => Harness.MutateIn(
-        root,
-        env,
-        [
-            "--project", Path.Combine(root, "CachedEffect", "CachedEffect.csproj"),
-            "--test-project", Path.Combine(root, "CachedEffect.Tests", "CachedEffect.Tests.csproj"),
-            "--json", report,
-            "--workers", "1",
-            "--recheck",
-        ]);
+    private static ProcResult Run(string root, string report, Dictionary<string, string> env, string? history = null) =>
+        Harness.MutateIn(
+            root,
+            env,
+            [
+                "--project", Path.Combine(root, "CachedEffect", "CachedEffect.csproj"),
+                "--test-project", Path.Combine(root, "CachedEffect.Tests", "CachedEffect.Tests.csproj"),
+                "--json", report,
+                "--workers", "1",
+                "--recheck",
+                .. history is null ? (string[])[] : ["--history", history],
+            ]);
 
     /// <summary>Widths' Measure mutants, from the report, in a stable order.</summary>
     private static List<ReportMutant> Measure(string root, string report)
@@ -34,7 +36,8 @@ public class FirstTouchReadTests
 
     /// <summary>
     /// With every first-touch mutant left warm, the read gives Measure's mutants the verdicts a cold full-suite run gives
-    /// them, and the run names it.
+    /// them, and the run names it. A second run on the first's history keeps them: a kill read once isn't reused yet, so
+    /// the warm survivor is read again as a survivor of last run's kill, with the same file tests.
     ///
     /// Revert check: with the read off (MUTATO_FIRST_TOUCH_READ=0), the Measure mutants after the equivalent one read
     /// Survived where the cold run kills them. That arm also keeps the fixture honest: if the lane stops hiding them, the
@@ -65,8 +68,9 @@ public class FirstTouchReadTests
             + off.Merged);
         await Assert.That(off.StdOut).DoesNotContain("left warm read again").Because(off.Merged);
 
+        var history = Path.Combine(scratch, "history.bin");
         var onReport = Path.Combine(scratch, "on.json");
-        var on = Run(root, onReport, new() { ["MUTATO_FIRST_TOUCH_BUDGET_MS"] = "0" });
+        var on = Run(root, onReport, new() { ["MUTATO_FIRST_TOUCH_BUDGET_MS"] = "0" }, history);
         await Assert.That(on.TimedOut).IsFalse().Because(on.Merged);
         await Assert
             .That(File.Exists(onReport))
@@ -75,5 +79,11 @@ public class FirstTouchReadTests
         await Assert.That(string.Join("\n", Measure(root, onReport))).IsEqualTo(string.Join("\n", reference))
             .Because(on.Merged);
         await Assert.That(on.StdOut).Contains("left warm read again in a fresh worker").Because(on.Merged);
+
+        var againReport = Path.Combine(scratch, "again.json");
+        var again = Run(root, againReport, new() { ["MUTATO_FIRST_TOUCH_BUDGET_MS"] = "0" }, history);
+        await Assert.That(again.TimedOut).IsFalse().Because(again.Merged);
+        await Assert.That(string.Join("\n", Measure(root, againReport))).IsEqualTo(string.Join("\n", reference))
+            .Because(again.Merged);
     }
 }

@@ -382,7 +382,9 @@ Five checks measure warm-lane isolation instead of assuming it away:
   first-touch mutants the second baseline pass left warm over its budget is read again in a fresh
   worker, where the mutant is active before anything is cached. That read runs every test covering
   a warm mutant in the same source file: its own covering tests are whichever built the cache, seldom
-  the one that would catch it. A kill there is vetted like any other fresh read's and counts.
+  the one that would catch it. A kill there is vetted like any other fresh read's, and the file's
+  tests must also pass in the same order with no mutant active, so it isn't one test failing after
+  another; if they don't, the read is void and the warm verdict stands. Such a kill counts.
   A survivor stays unverified (out of the score), since a suite whose tests depend on what ran before
   them can pass a subset that the whole suite would fail.
   - Against sending every first-touch mutant cold: Scriban 40 of 46 kills, Fluid all, Humanizer 215
