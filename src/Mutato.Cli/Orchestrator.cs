@@ -4450,8 +4450,12 @@ public static partial class Orchestrator
                 // run will decide it, so it is left unscored rather than Killed (below, once its path is named).
                 bool freshUnvetted = killRecheck && !killRecheckToCold && freshEnd != FreshReadEnd.Passed
                     && abort.IsCancellationRequested
-                    && !(freshEnd == FreshReadEnd.NamedKill && replayPassed && !KillRecheckControlFails
-                        && (!fileRead || fileControlClean));
+                    && !(freshEnd == FreshReadEnd.NamedKill
+                        && RunHistory.KillStandsOnAbort(
+                            replayPassed,
+                            KillRecheckControlFails,
+                            fileRead,
+                            fileControlClean));
                 if (killRecheck && !killRecheckToCold && !freshUnvetted && res is { } freshRead
                     && (freshRead.Failed > 0 || freshRead.Cancelled))
                 {
