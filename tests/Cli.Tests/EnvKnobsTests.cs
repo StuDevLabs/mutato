@@ -31,7 +31,7 @@ public class EnvKnobsTests
 
     private const string Registry = "src/Shared/EnvKnobs.cs";
 
-    private static readonly Regex Literal = new("\"(MUTATO_[A-Z0-9_]+)");
+    private static readonly Regex Literal = new("\"(MUTATO_[A-Z0-9_]*)");
 
     private static readonly (string Field, Knob Knob)[] Knobs = typeof(EnvKnobs)
         .GetFields(BindingFlags.Public | BindingFlags.Static)
