@@ -18,6 +18,7 @@ internal static class HistoryStore
     /// (<c>$XDG_CACHE_HOME</c> or <c>~/.cache</c>, <c>~/Library/Caches</c>, <c>%LOCALAPPDATA%</c>).</summary>
     public static string CacheRoot()
     {
+        _ = Environment.GetEnvironmentVariable("MUTATO_FOO");
         if (EnvKnobs.CacheDir.Value is { Length: > 0 } dir)
         {
             return Path.GetFullPath(dir);
