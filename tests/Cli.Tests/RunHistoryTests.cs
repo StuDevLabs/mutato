@@ -125,6 +125,66 @@ public class RunHistoryTests
         }
     }
 
+    /// <summary>A history with every field set, rechecks and memory included, as the file holds it (#721): pinned
+    /// so a refactor of the reuse rules can't move the format. Reading these bytes and writing them back gives the
+    /// same bytes, so nothing written is lost on the way through.</summary>
+    private const string PinnedHistory =
+        "CAEQDBp+CigwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3EgdlcG9jaC05GgV4dW5pdCUHAAAAKB4yO3Rl"
+        + "c3RzPUEuVGVzdHMvQS5UZXN0cy5jc3Byb2o7dGY9bmV0MTAuMDtjb25maWd1cmF0aW9uPURlYnVnGlESB2Vwb2NoLTkaBW51bml0"
+        + "JQgAAAAyOnRlc3RzPUIuVGVzdHMvQi5UZXN0cy5jc3Byb2o7dGY9bmV0OC4wO2NvbmZpZ3VyYXRpb249RGVidWciIQkBAAAAAAAA"
+        + "ABgBJe++rd4tBgAAADACQAFIAVCEnQFYCyInCQIAAAAAAAAAEAEYAi0HAAAAMAQ4AkgBUIOdAVgKbVcSDwByAgECIh4JAwAAAAAA"
+        + "AAAQAhgDLQkAAAAwD0gCUIKdAVgJYAciFAn//////////yUAAAAAMAFQo5wBKnAJHbAAAAAAAAASB2Vwb2NoLTkaBXh1bml0Ijt0"
+        + "ZXN0cz1BLlRlc3RzL0EuVGVzdHMuY3Nwcm9qO3RmPW5ldDEwLjA7Y29uZmlndXJhdGlvbj1EZWJ1ZygDOAtAhJ0BShAFAAAAAAAA"
+        + "AAkAAAAAAAAAKl0JrQsAAAAAAAASB2Vwb2NoLTgaBW51bml0Ijp0ZXN0cz1CLlRlc3RzL0IuVGVzdHMuY3Nwcm9qO3RmPW5ldDgu"
+        + "MDtjb25maWd1cmF0aW9uPURlYnVnMAE4BEDSnAEyXAo7dGVzdHM9QS5UZXN0cy9BLlRlc3RzLmNzcHJvajt0Zj1uZXQxMC4wO2Nv"
+        + "bmZpZ3VyYXRpb249RGVidWcSDUEuVGVzdHMuSGVhdnkggIb3hA0ohJ0BMIDEn9UM";
+
+    [Test]
+    public async Task A_history_written_before_reads_and_writes_back_byte_for_byte()
+    {
+        var dir = Scratch();
+        try
+        {
+            var a = new HistorySource("0123456789abcdef0123456789abcdef01234567", "epoch-9", "xunit", 7, 30,
+                "tests=A.Tests/A.Tests.csproj;tf=net10.0;configuration=Debug");
+            var b = new HistorySource("", "epoch-9", "nunit", 8, 0, "tests=B.Tests/B.Tests.csproj;tf=net8.0;configuration=Debug");
+            var history = new RunHistory
+            {
+                Runs = 12,
+                Rechecks =
+                [
+                    new RecheckRecord(0xB01D, "epoch-9", "xunit", a.Setup, 3, false, 11, 20_100, [5, 9]),
+                    new RecheckRecord(0xBAD, "epoch-8", "nunit", b.Setup, 0, true, 4, 20_050, []),
+                ],
+                Memory = [new MemoryRecord(a.Setup, "A.Tests.Heavy", 3_400_000_000, 3_500_000_000, 20_100)],
+            };
+            history.Entries[1] = new(HistoryVerdict.Killed, Killer: 0xDEADBEEF, Route: HistoryRoute.Warm, Covering: 6,
+                Streak: 2, KillerFailedAlone: true, Source: a, SeenDay: 20_100, SeenRun: 11);
+            history.Entries[2] = new(HistoryVerdict.Survived, Route: HistoryRoute.WarmFirst, Covering: 7, Streak: 4,
+                Flips: 2, Source: a, SeenDay: 20_099, SeenRun: 10, FirstTouch: 0xF1257, Sources: [a, b]);
+            history.Entries[3] = new(HistoryVerdict.Hung, Route: HistoryRoute.Cold, Covering: 9, Streak: 15, Source: b,
+                SeenDay: 20_098, SeenRun: 9, HangOverrun: 7);
+            history.Entries[ulong.MaxValue] = new(HistoryVerdict.Killed, Killer: 0, SeenDay: 20_003);
+            var written = Path.Combine(dir, "written.bin");
+            history.Write(written);
+            var bytes = await File.ReadAllBytesAsync(written);
+            await Assert.That(Convert.ToBase64String(bytes)).IsEqualTo(PinnedHistory);
+
+            var pinned = Path.Combine(dir, "pinned.bin");
+            await File.WriteAllBytesAsync(pinned, Convert.FromBase64String(PinnedHistory));
+            var back = RunHistory.Load(pinned, TextWriter.Null);
+            await Assert.That(back.Entries[2].Sources!).IsEquivalentTo(new[] { a, b });
+            await Assert.That(back.Rechecks[0].FirstTouch).IsEquivalentTo(new ulong[] { 5, 9 });
+            await Assert.That(back.Memory.Single()).IsEqualTo(history.Memory.Single());
+            back.Write(written);
+            await Assert.That(await File.ReadAllBytesAsync(written)).IsEquivalentTo(bytes);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     [Test]
     public async Task A_kill_costs_about_thirty_one_bytes()
     {
