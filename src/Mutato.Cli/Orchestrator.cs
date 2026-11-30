@@ -3822,6 +3822,11 @@ public static partial class Orchestrator
                 return;
             }
 
+            if (lane < 0)
+            {
+                return;
+            }
+
             var worker = await pool.SpawnAsync(why: sweepKind == SweepKind.Scoring ? "lane" : SweepTag);
             if (worker is null)
             {
