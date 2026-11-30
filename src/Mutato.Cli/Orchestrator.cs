@@ -3932,10 +3932,12 @@ public static partial class Orchestrator
                 // matched fewer tests than covered the mutant is re-run ONCE for a definitive
                 // count — a transient drop then heals, while a persistent shortfall (real
                 // test-id drift) is scored below, never a clean survivor.
-                async Task<RunResult?> RunGated()
+                // A first-touch file read isn't re-run in its worker: the tests already ran there, and in an order-dependent
+                // suite running them twice can fail with no mutant. Its under-run goes to a cold full-suite run instead.
+                async Task<RunResult?> RunGated(bool retryUnderRun = true)
                 {
                     var once = await RunOnce();
-                    if (once is { } first && first.UnderRan(tests.Length))
+                    if (retryUnderRun && once is { } first && first.UnderRan(tests.Length))
                     {
                         Interlocked.Increment(ref Requeued);
                         // That first result is itself a completed-but-unmeasurable run, so it breaks
@@ -4193,7 +4195,7 @@ public static partial class Orchestrator
                         return;
                     }
 
-                    res = await RunGated();
+                    res = await RunGated(retryUnderRun: !fileRead);
                     if ((unreachedRecheck || firstTouchRead) && res is
                         {
                             Failed: 0,
