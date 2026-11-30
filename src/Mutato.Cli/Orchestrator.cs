@@ -4555,7 +4555,7 @@ public static partial class Orchestrator
                         TraceVerdict(MutantStatus.Pending, "kill-recheck-unvouched", 0, 0);
                         DeferToCold(m, t.ElapsedMilliseconds,
                             ref firstTouchRead ? ref FirstTouchReadToCold
-                            : ref unreachedRecheck ? ref UnreachedToCold : ref KillRechecksToCold,
+                                : ref unreachedRecheck ? ref UnreachedToCold : ref KillRechecksToCold,
                             coldVerdict: true);
                         if (!auditPass)
                         {
