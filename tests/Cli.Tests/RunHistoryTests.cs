@@ -147,7 +147,13 @@ public class RunHistoryTests
         {
             var a = new HistorySource("0123456789abcdef0123456789abcdef01234567", "epoch-9", "xunit", 7, 30,
                 "tests=A.Tests/A.Tests.csproj;tf=net10.0;configuration=Debug");
-            var b = new HistorySource("", "epoch-9", "nunit", 8, 0, "tests=B.Tests/B.Tests.csproj;tf=net8.0;configuration=Debug");
+            var b = new HistorySource(
+                "",
+                "epoch-9",
+                "nunit",
+                8,
+                0,
+                "tests=B.Tests/B.Tests.csproj;tf=net8.0;configuration=Debug");
             var history = new RunHistory
             {
                 Runs = 12,
@@ -177,7 +183,7 @@ public class RunHistoryTests
             await Assert.That(back.Rechecks[0].FirstTouch).IsEquivalentTo(new ulong[] { 5, 9 });
             await Assert.That(back.Memory.Single()).IsEqualTo(history.Memory.Single());
             back.Write(written);
-            await Assert.That(await File.ReadAllBytesAsync(written)).IsEquivalentTo(bytes);
+            await Assert.That(Convert.ToBase64String(await File.ReadAllBytesAsync(written))).IsEqualTo(PinnedHistory);
         }
         finally
         {
