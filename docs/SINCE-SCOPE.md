@@ -47,14 +47,16 @@ expressions.
 A commit hash may be abbreviated to 4 or more hex digits, in either case, as in git. Like
 git reading a commit-ish, a prefix names the single *commit* it matches: blobs and trees
 sharing it don't make it ambiguous, but two commits do, and the run stops and asks for more
-digits. A branch or tag spelled like the prefix wins over it.
+digits. A branch or tag spelled like the prefix wins over it. When the object store can't be
+read cleanly (an unreadable or version 1 pack index, a quoted alternates entry, or two
+back-to-back reads that disagree because a repack ran between them), the run refuses the prefix
+and asks for the full commit hash rather than guess.
 
 Repository layouts GitReader can't read fail whatever the ref: a repository that borrows
 objects through `objects/info/alternates` (`git clone --shared` or `--reference`) — the
 error says so, and `git repack -a -d` copies the objects in — and packs with a version 1
 index (`git pack-objects --index-version=1`; git hasn't written them by default since 1.5.2) —
-the error names the index, and `git index-pack --index-version=2 <pack>` rewrites it in place
-(where `git repack` leaves a pack with a `.keep` file alone).
+the error names the index, and `git index-pack --index-version=2 <pack>` rewrites it in place.
 
 ## Implementation notes
 
@@ -65,9 +67,10 @@ in `src/Mutato.Cli/GitScope.cs` unless noted:
 - **abbreviated hashes** (`src/Mutato.Cli/AbbreviatedHash.cs`): GitReader looks objects up by full hash
   only, so a prefix is expanded by reading the object store: the loose-object directory, and
   a binary search of each pack `.idx` name table. A linked worktree's objects come from the
-  common gitdir (`commondir`), plus any `objects/info/alternates` — nested up to 5 deep, with
-  C-quoted entries decoded, as git does. A store or index it can't read is an error, never an empty answer: a match
-  missed there could make an ambiguous prefix look unique.
+  common gitdir (`commondir`), plus any `objects/info/alternates` (plain entries; C-quoted ones
+  are refused, not decoded). The store is read twice, and anything unusual — an index it can't
+  read or that isn't v2, two reads that disagree — refuses the prefix rather than answer short,
+  since a missed match could make an ambiguous prefix look unique. A full hash skips the lookup.
 - **merge-base**: a paint-down walk over the commit graph, newest-first by committer date.
   Skewed dates (rebases) can pick a slightly older ancestor — over-inclusive, never
   under-inclusive.

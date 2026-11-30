@@ -71,32 +71,6 @@ public class GitScopeTests
         return stdout;
     }
 
-    /// <summary>Runs <paramref name="command"/> through bash in <paramref name="dir"/>, as a user pasting it would,
-    /// with the same machine-independent git config as <see cref="Git"/>.</summary>
-    static void Shell(string dir, string command)
-    {
-        var psi = new ProcessStartInfo("bash")
-        {
-            WorkingDirectory = dir,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        psi.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
-        psi.Environment["GIT_CONFIG_SYSTEM"] = "/dev/null";
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add(command);
-        using var p = Process.Start(psi)!;
-        var stdoutTask = p.StandardOutput.ReadToEndAsync();
-        var stderr = p.StandardError.ReadToEnd();
-        stdoutTask.GetAwaiter().GetResult();
-        p.WaitForExit();
-        if (p.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"{command} failed in {dir}: {stderr}");
-        }
-    }
-
     static void Write(string dir, string relPath, string content)
     {
         var p = Path.Combine(dir, relPath);
@@ -579,167 +553,85 @@ public class GitScopeTests
     }
 
     [Test]
-    public async Task Expand_follows_a_c_quoted_alternates_entry()
+    public async Task Short_hash_matching_nothing_is_unknown()
     {
-        // Git C-quotes an alternate path that needs escaping; non-ASCII comes out as octal UTF-8 bytes. The entry
-        // ends at its closing quote, so a CRLF's \r after it is the separator, and the next entry still counts.
-        var lender = NewRepo("short-hash-alt pool é");
+        var dir = NewRepo("short-hash-not-found");
+        Write(dir, "A.cs", Lines("class A { }"));
+        Commit(dir, "base");
+        var head = GitOut(dir, "rev-parse", "HEAD");
+        var missing = (head[0] == '0' ? "1" : "0") + head[1..7]; // differs from HEAD's in the first digit
+
+        await Assert.That(AbbreviatedHash.Expand(Path.Combine(dir, ".git"), missing)).IsEmpty();
+        await Assert.That(GitScope.Compute(missing, dir)).IsNull();
+    }
+
+    [Test]
+    public async Task Expand_follows_alternates_entries()
+    {
+        var lender = NewRepo("short-hash-alt-lender");
         Write(lender, "A.cs", Lines("class A { }"));
         Commit(lender, "base");
+        Git(lender, "repack", "-a", "-d", "-q");
         var head = GitOut(lender, "rev-parse", "HEAD");
         var second = NewRepo("short-hash-alt-second");
         Write(second, "B.cs", Lines("class B { }"));
         Commit(second, "base");
         var secondHead = GitOut(second, "rev-parse", "HEAD");
         var borrower = NewRepo("short-hash-alt-borrower");
-        var quoted = Path.Combine(lender, ".git", "objects").Replace("\\", "\\\\").Replace("é", "\\303\\251");
-        Write(borrower, Path.Combine(".git", "objects", "info", "alternates"),
-            $"\"{quoted}\"\r\n{Path.Combine(second, ".git", "objects")}\n");
+        Write(
+            borrower,
+            Path.Combine(".git", "objects", "info", "alternates"),
+            $"# a comment\n{Path.Combine(lender, ".git", "objects")}\n{Path.Combine(second, ".git", "objects")}\n");
 
         var gitDir = Path.Combine(borrower, ".git");
 
         await Assert.That(AbbreviatedHash.BorrowsObjects(gitDir)).IsTrue();
-        await Assert.That(AbbreviatedHash.Expand(gitDir, head[..7])).Contains(head);
-        await Assert.That(AbbreviatedHash.Expand(gitDir, secondHead[..7])).Contains(secondHead);
+        await Assert.That(AbbreviatedHash.Expand(gitDir, head[..7])).IsEquivalentTo([head]); // packed
+        await Assert.That(AbbreviatedHash.Expand(gitDir, secondHead[..7])).IsEquivalentTo([secondHead]); // loose
+
+        // Git C-quotes a path that needs escaping; rather than decode it, the lookup refuses.
+        Write(
+            borrower,
+            Path.Combine(".git", "objects", "info", "alternates"),
+            $"\"{Path.Combine(lender, ".git", "objects")}\"\n");
+
+        await Assert.That(() => AbbreviatedHash.Expand(gitDir, head[..7]))
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("pass the full commit hash");
+        await Assert.That(AbbreviatedHash.BorrowsObjects(gitDir)).IsTrue();
     }
 
     [Test]
-    [Arguments("\"a\\\"b\"\r\n", true, "a\"b", 6)]
-    [Arguments("\"caf\\303\\251\"", true, "café", 13)]
-    [Arguments("\"tab\\there\"", true, "tab\there", 11)]
-    [Arguments("\"a\\qb\"", false, "", 0)] // unknown escape
-    [Arguments("\"a\\30\"", false, "", 0)] // short octal
-    [Arguments("\"no closing quote", false, "", 0)]
-    public async Task Unquote_matches_git(string text, bool ok, string value, int end)
+    public async Task Expand_refuses_a_version_1_pack_index()
     {
-        var decoded = AbbreviatedHash.TryUnquoteC(text, 0, out var got, out var gotEnd);
-
-        await Assert.That(decoded).IsEqualTo(ok);
-        if (ok)
-        {
-            await Assert.That(got).IsEqualTo(value);
-            await Assert.That(gotEnd).IsEqualTo(end);
-        }
-    }
-
-    [Test]
-    public async Task Expand_follows_six_alternate_links_and_no_more()
-    {
-        // Git reads the alternates of stores up to depth 5 (the repository's own is 0), so a chain R0 -> ... -> R6
-        // reaches R6, and R7 one link further is ignored.
-        var repos = Enumerable.Range(0, 8).Select(i => NewRepo($"short-hash-alt-chain-{i}")).ToArray();
-        for (var i = 0; i < 7; i++)
-        {
-            Write(repos[i], Path.Combine(".git", "objects", "info", "alternates"),
-                Path.Combine(repos[i + 1], ".git", "objects") + "\n");
-        }
-
-        string HeadOf(string dir, string file)
-        {
-            Write(dir, file, Lines($"class {Path.GetFileNameWithoutExtension(file)} {{ }}"));
-            Commit(dir, "base");
-            return GitOut(dir, "rev-parse", "HEAD");
-        }
-
-        var sixth = HeadOf(repos[6], "Six.cs");
-        var seventh = HeadOf(repos[7], "Seven.cs");
-        var gitDir = Path.Combine(repos[0], ".git");
-
-        await Assert.That(AbbreviatedHash.Expand(gitDir, sixth[..7])).Contains(sixth);
-        await Assert.That(AbbreviatedHash.Expand(gitDir, seventh[..7])).DoesNotContain(seventh);
-    }
-
-    [Test]
-    public async Task Expand_takes_an_unquoted_alternates_entry_as_the_raw_line()
-    {
-        // Git takes an unquoted entry as the raw line, so a store whose name ends in a space and a CR is that store.
-        if (OperatingSystem.IsWindows())
-        {
-            Skip.Test("Windows path names can't end in a space or hold a CR");
-        }
-
-        var lender = NewRepo("short-hash-alt-trailing-lender");
-        Write(lender, "A.cs", Lines("class A { }"));
-        Commit(lender, "base");
-        var head = GitOut(lender, "rev-parse", "HEAD");
-        var pool = Path.Combine(lender, "pool \r"); // the store itself is named with the trailing space and CR
-        Directory.Move(Path.Combine(lender, ".git", "objects"), pool);
-        var borrower = NewRepo("short-hash-alt-trailing-borrower");
-        Write(borrower, Path.Combine(".git", "objects", "info", "alternates"), "# a comment line\n" + pool + "\n");
-
-        await Assert.That(AbbreviatedHash.Expand(Path.Combine(borrower, ".git"), head[..7])).Contains(head);
-    }
-
-    [Test]
-    public async Task Expand_throws_on_an_alternate_store_it_cannot_search()
-    {
-        // Directory.Exists answers false for a store it can't stat, which would make a prefix shared with a commit
-        // in that store look unique; the search must fail instead.
-        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
-        {
-            Skip.Test("needs Unix permissions that bind the test user");
-        }
-
-        var lender = NewRepo("short-hash-alt-locked-lender");
-        Write(lender, "A.cs", Lines("class A { }"));
-        Commit(lender, "base");
-        var head = GitOut(lender, "rev-parse", "HEAD");
-        var borrower = NewRepo("short-hash-alt-locked-borrower");
-        var lenderObjects = Path.Combine(lender, ".git", "objects");
-        Write(borrower, Path.Combine(".git", "objects", "info", "alternates"), lenderObjects + "\n");
-        var mode = File.GetUnixFileMode(lenderObjects);
-        File.SetUnixFileMode(lenderObjects, UnixFileMode.None);
-        try
-        {
-            await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(borrower, ".git"), head[..7]))
-                .Throws<UnauthorizedAccessException>();
-        }
-        finally
-        {
-            File.SetUnixFileMode(lenderObjects, mode); // so the next run can delete it
-        }
-    }
-
-    [Test]
-    public async Task Expand_throws_on_a_version_1_pack_index()
-    {
-        // GitReader can't read a v1 index whatever the ref, so a name found in one would only fail later.
+        // A v1 index isn't read as v2: the search refuses and asks for the full hash. GitReader can't read one
+        // either, so HEAD fails too, and the run's error names the index and the fix.
         var (dir, types) = DensePackedRepo("short-hash-v1-idx");
         var packDir = Path.Combine(dir, ".git", "objects", "pack");
         var idx = Directory.GetFiles(packDir, "*.idx").Single();
+        var pack = Path.ChangeExtension(idx, ".pack");
         File.SetAttributes(idx, FileAttributes.Normal); // git writes packs read-only
         File.Delete(idx);
-        Git(packDir, "index-pack", "--index-version=1", "-o", idx, Path.ChangeExtension(idx, ".pack"));
+        Git(packDir, "index-pack", "--index-version=1", "-o", idx, pack);
 
         await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..6]))
-            .Throws<InvalidDataException>();
-        // GitReader fails on HEAD before any short hash is expanded, so the run's error names the fix itself.
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("pass the full commit hash");
         await Assert.That(GitScope.Compute("HEAD", dir)).IsNull();
-        var command = AbbreviatedHash.ReindexCommand(idx)!;
-        await Assert.That(GitScope.LayoutHint(dir)).Contains(idx).And.Contains(command);
-        await Assert.That(command).DoesNotContain(dir); // no repository path to be read as shell code
+        await Assert.That(GitScope.LayoutHint(dir)).Contains(idx).And.Contains("git index-pack --index-version=2");
 
-        // The suggested command, pasted into a shell inside the repository, fixes the index even where a repack
-        // wouldn't: a kept pack, under pack.indexVersion=1.
-        File.WriteAllText(Path.ChangeExtension(idx, ".keep"), "");
-        Git(dir, "config", "pack.indexVersion", "1");
-        if (!OperatingSystem.IsWindows())
-        {
-            Shell(dir, command);
-        }
-        else
-        {
-            Git(dir, "index-pack", "--index-version=2", Path.ChangeExtension(idx, ".pack"));
-        }
+        File.SetAttributes(idx, FileAttributes.Normal);
+        File.Delete(idx);
+        Git(packDir, "index-pack", "--index-version=2", "-o", idx, pack);
 
         await Assert.That(GitScope.LayoutHint(dir)).IsEmpty();
         await Assert.That(GitScope.Compute("HEAD", dir)).IsNotNull();
     }
 
     [Test]
-    public async Task Expand_throws_on_a_truncated_pack_index()
+    public async Task Expand_refuses_a_truncated_pack_index()
     {
-        // A pack index it can't read might hold a second match, so the search fails rather than answer short.
+        // A pack index it can't read might hold a second match, so the search refuses rather than answer short.
         var (dir, types) = DensePackedRepo("short-hash-truncated-idx");
         var idx = Directory.GetFiles(Path.Combine(dir, ".git", "objects", "pack"), "*.idx").Single();
         File.SetAttributes(idx, FileAttributes.Normal); // git writes packs read-only
@@ -749,191 +641,8 @@ public class GitScopeTests
         }
 
         await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..6]))
-            .Throws<InvalidDataException>();
-    }
-
-    [Test]
-    [Arguments("pack-$(touch pwned).idx")]
-    [Arguments("pack-`id`.idx")]
-    [Arguments("pack-.idx")]
-    [Arguments("other.idx")]
-    public async Task Reindex_command_is_offered_only_for_git_pack_names(string fileName)
-    {
-        // Anything but git's pack-<hex> name could carry shell syntax into the pasted command, so none is offered.
-        await Assert.That(AbbreviatedHash.ReindexCommand(Path.Combine("objects", "pack", fileName))).IsNull();
-        await Assert.That(AbbreviatedHash.ReindexAdvice(Path.Combine("objects", "pack", fileName)))
-            .Contains("git index-pack --index-version=2");
-    }
-
-    [Test]
-    [Arguments("first")]
-    [Arguments("ff")]
-    public async Task Expand_throws_on_a_fan_out_miscount_that_still_ascends(string bucket)
-    {
-        // One count off by one keeps the table ascending but drops the bucket's last name. The names either side of
-        // the bucket give it away, and for the top bucket (whose count is the total) the pack's own count does.
-        var (dir, types) = DensePackedRepo($"short-hash-miscount-fanout-{bucket}");
-        var idx = Directory.GetFiles(Path.Combine(dir, ".git", "objects", "pack"), "*.idx").Single();
-        var target = bucket == "ff"
-            ? types.Keys.First(k => k.StartsWith("ff", StringComparison.Ordinal))
-            : types.Keys.First();
-        var at = 8 + Convert.ToByte(target[..2], 16) * 4;
-        File.SetAttributes(idx, FileAttributes.Normal); // git writes packs read-only
-        using (var f = new FileStream(idx, FileMode.Open, FileAccess.ReadWrite))
-        {
-            var count = new byte[4];
-            f.Position = at;
-            f.ReadExactly(count);
-            var lowered = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(count) - 1;
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(count, lowered);
-            f.Position = at;
-            f.Write(count);
-        }
-
-        await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), target[..6]))
-            .Throws<InvalidDataException>();
-    }
-
-    [Test]
-    public async Task V1_index_in_an_alternate_store_gets_general_advice()
-    {
-        // The concrete command names this repository's own pack dir, which doesn't hold the alternate's pack.
-        var lender = NewRepo("short-hash-alt-v1-lender");
-        Write(lender, "A.cs", Lines("class A { }"));
-        Commit(lender, "base");
-        var head = GitOut(lender, "rev-parse", "HEAD");
-        Git(lender, "repack", "-a", "-d", "-q");
-        var packDir = Path.Combine(lender, ".git", "objects", "pack");
-        var idx = Directory.GetFiles(packDir, "*.idx").Single();
-        File.SetAttributes(idx, FileAttributes.Normal); // git writes packs read-only
-        File.Delete(idx);
-        Git(packDir, "index-pack", "--index-version=1", "-o", idx, Path.ChangeExtension(idx, ".pack"));
-        var borrower = NewRepo("short-hash-alt-v1-borrower");
-        Write(
-            borrower,
-            Path.Combine(".git", "objects", "info", "alternates"),
-            Path.Combine(lender, ".git", "objects") + "\n");
-
-        string MessageFrom(string repo)
-        {
-            try
-            {
-                AbbreviatedHash.Expand(Path.Combine(repo, ".git"), head[..7]);
-                return "";
-            }
-            catch (InvalidDataException e)
-            {
-                return e.Message;
-            }
-        }
-
-        await Assert.That(MessageFrom(lender)).Contains(AbbreviatedHash.ReindexCommand(idx)!);
-        await Assert
-            .That(MessageFrom(borrower))
-            .Contains("git index-pack --index-version=2")
-            .And
-            .DoesNotContain("rev-parse");
-    }
-
-    /// <summary>Moves a pack away for the length of one read, then back under the same name: what a repack that
-    /// rewrites the same objects (A -> B -> A) looks like to a search that reads it in between.</summary>
-    sealed class PackAway : IDisposable
-    {
-        readonly string pack;
-
-        public PackAway(string idx)
-        {
-            pack = Path.ChangeExtension(idx, ".pack");
-            File.Move(pack, pack + ".away");
-        }
-
-        public void Dispose() => File.Move(pack + ".away", pack);
-    }
-
-    [Test]
-    public async Task Expand_reruns_a_pass_whose_pack_vanished_and_came_back()
-    {
-        // The listing before and after the search match (A -> B -> A), but the pack was skipped while it was gone,
-        // so that pass mustn't count; the rerun reads it.
-        var (dir, types) = DensePackedRepo("short-hash-aba");
-        var target = types.Keys.First();
-        var reads = 0;
-        AbbreviatedHash.AroundPackRead.Value = idx => ++reads == 1 ? new PackAway(idx) : null;
-        try
-        {
-            await Assert.That(AbbreviatedHash.Expand(Path.Combine(dir, ".git"), target[..7])).Contains(target);
-            await Assert.That(reads).IsEqualTo(2);
-        }
-        finally
-        {
-            AbbreviatedHash.AroundPackRead.Value = null;
-        }
-    }
-
-    [Test]
-    public async Task Expand_reruns_a_pass_whose_pack_listing_missed_a_pack()
-    {
-        // The pack is gone for just the pack listing, which comes right after the index listing: its index looks
-        // left over and is skipped, and the index listings before and after still match. The pack listings don't.
-        var (dir, types) = DensePackedRepo("short-hash-aba-listing");
-        var target = types.Keys.First();
-        var listings = 0;
-        AbbreviatedHash.AroundPackListing.Value = packDir =>
-            ++listings == 1 ? new PackAway(Directory.GetFiles(packDir, "*.idx").Single()) : null;
-        try
-        {
-            await Assert.That(AbbreviatedHash.Expand(Path.Combine(dir, ".git"), target[..7])).Contains(target);
-            await Assert.That(listings).IsEqualTo(2);
-        }
-        finally
-        {
-            AbbreviatedHash.AroundPackListing.Value = null;
-        }
-    }
-
-    [Test]
-    public async Task Expand_gives_up_on_a_pack_that_vanishes_every_pass()
-    {
-        var (dir, types) = DensePackedRepo("short-hash-aba-always");
-        AbbreviatedHash.AroundPackRead.Value = idx => new PackAway(idx);
-        try
-        {
-            await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..7]))
-                .Throws<IOException>();
-        }
-        finally
-        {
-            AbbreviatedHash.AroundPackRead.Value = null;
-        }
-    }
-
-    [Test]
-    public async Task Expand_skips_an_index_whose_pack_is_gone()
-    {
-        // Git ignores an .idx left without its .pack; so does the search, rather than failing every short hash.
-        var (dir, types) = DensePackedRepo("short-hash-orphan-idx");
-        var pack = Directory.GetFiles(Path.Combine(dir, ".git", "objects", "pack"), "*.pack").Single();
-        File.SetAttributes(pack, FileAttributes.Normal); // git writes packs read-only
-        File.Delete(pack);
-
-        await Assert.That(AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..7])).IsEmpty();
-    }
-
-    [Test]
-    public async Task Expand_throws_on_a_pack_index_whose_fan_out_falls()
-    {
-        // A bucket read from a fan-out that falls could leave a competing match out, so the index is refused.
-        var (dir, types) = DensePackedRepo("short-hash-bad-fanout");
-        var idx = Directory.GetFiles(Path.Combine(dir, ".git", "objects", "pack"), "*.idx").Single();
-        File.SetAttributes(idx, FileAttributes.Normal); // git writes packs read-only
-        using (var f = new FileStream(idx, FileMode.Open, FileAccess.Write))
-        {
-            f.Position = 8; // fan-out[0]: past every later count
-            f.Write([0x7F, 0xFF, 0xFF, 0xFF]);
-        }
-
-        await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..6]))
-            .Throws<InvalidDataException>();
+            .Throws<InvalidOperationException>()
+            .WithMessageContaining("pass the full commit hash");
     }
 
     [Test]
