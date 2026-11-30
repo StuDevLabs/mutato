@@ -176,6 +176,17 @@ public class InstrumentationRequestTests
         await Assert.That(back.ForCompile(null)).IsNull();
     }
 
+    [Test]
+    public async Task A_target_list_that_cannot_be_read_names_no_target()
+    {
+        var bad = Path.Combine(catalogDir, "broken.targets");
+        File.WriteAllText(bad, "{ not json");
+        var env = new Dictionary<string, string> { [EnvKnobs.Targets.Name] = bad };
+
+        await Assert.That(InstrumentationRequest.FromEnvironment(k => env.GetValueOrDefault(k)).ForCompile("A.dll"))
+            .IsNull();
+    }
+
     /// <summary>A target stamps its instrument cache with its own entry, the same whether it is a run's only target
     /// or one of several, so a catalog cached by a single-target run is reused by a run that adds a target.</summary>
     [Test]

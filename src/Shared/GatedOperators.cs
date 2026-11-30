@@ -5,11 +5,8 @@ namespace Mutato;
 /// Stage-2 noise/value floor, so each ships behind its own opt-in flag. A closed set with
 /// ONE canonical name per row — the CLI flag (<c>--collection-literals</c>), the config's
 /// <c>operators</c> entry (<c>collection-literals</c>) and the wire CSV (<c>MUTATO_GATED</c>) are all the same
-/// string, and every C# site reads it from here instead of hand-typing it. The F# consumer
-/// (RewriteCore.fs's <c>gated "collection-literals"</c> checks) still spells each name as a
-/// literal — crossing into F# the name lands as a string on the wire either way — so
-/// FscRewriter.Tests' InstrumentationContractTests pins every canonical name against the
-/// row it must activate.
+/// string, and every site reads it from here instead of hand-typing it, fsc-mutato's
+/// RewriteCore.fs included (it references this library).
 /// </summary>
 internal enum GatedOperator
 {

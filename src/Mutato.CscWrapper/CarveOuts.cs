@@ -11,8 +11,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 //
 // The F# front-end's M5 registry (`diagnosticMessageFns`, `printOnlyFns` and
 // `isDiagnosticHead` in Mutato.FscWrapper/RewriteCore.fs) is this list's other spelling.
-// The front-ends share no assembly, so the two are kept in step by hand: change one, change
-// the other. Where they still differ is listed in that file's M5 comment.
+// FscRewriter.Tests' ParityTests compares the two and lists where they still differ.
 
 /// <summary>What the registry carves out of a call.</summary>
 enum Carve
@@ -45,7 +44,7 @@ static class CarveOuts
     // `[LoggerMessage]`-generated partials share no containing type to key on. Removing the
     // call is only carved when the receiver IS an ILogger, though: a user's own `audit.Log(x)`
     // is a side effect a test can read back, and loses nothing but its message mutants.
-    private static readonly HashSet<string> LogMethods = new(StringComparer.Ordinal)
+    internal static readonly HashSet<string> LogMethods = new(StringComparer.Ordinal)
     {
         "Log",
         "LogTrace",
@@ -59,7 +58,7 @@ static class CarveOuts
     // BCL diagnostic types, keyed by the RESOLVED method's containing type so a user type
     // that shares the name (`MyApp.Trace.WriteLine`) is still mutated, each mapping a member
     // name to its verdict.
-    private static readonly Dictionary<string, Func<string, Carve>> DiagnosticTypes = new(StringComparer.Ordinal)
+    internal static readonly Dictionary<string, Func<string, Carve>> DiagnosticTypes = new(StringComparer.Ordinal)
     {
         ["System.Diagnostics.Debug"] = m => m is "Assert" or "Fail" ? Carve.Invariant
             : m.StartsWith("Write", StringComparison.Ordinal) ? Carve.Call : Carve.None,

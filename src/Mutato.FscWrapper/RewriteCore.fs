@@ -28,6 +28,7 @@ open System.IO
 open System.Security.Cryptography
 open System.Text
 open System.Text.Json
+open Mutato
 open System.Text.RegularExpressions
 open Microsoft.FSharp.Reflection
 open FSharp.Compiler.CodeAnalysis
@@ -598,12 +599,11 @@ let private pipelineStageArity =
 // one BCL table the C# front-end had shipped before them — its `SiblingSwap.Linq`, in the instance
 // spelling F# reaches through `System.Linq`.
 //
-// **One law, two spellings**, the same resolution the M5 carve-out registry reached: the
-// front-ends share no assembly, and a third deployed dll carrying thirty strings would buy
-// less than it costs. Row 15's C# half is `SiblingSwap.StringMethods` in
-// `Mutato.CscWrapper/SiblingSwap.cs` (#410), and row 17's is `SiblingSwap.Math` (#419) and
-// `SiblingSwap.DateTime` (#420) there, each copied from the tables below entry for entry.
-// Change one, change the other.
+// **One law, two spellings**, the same resolution the M5 carve-out registry reached. Row 15's
+// C# half is `SiblingSwap.StringMethods` in `Mutato.CscWrapper/SiblingSwap.cs` (#410), and
+// row 17's is `SiblingSwap.Math` (#419) and `SiblingSwap.DateTime` (#420) there, each copied
+// from the tables below entry for entry. FscRewriter.Tests' ParityTests compares the copies
+// and lists every difference.
 //
 // What C# proves with the semantic model, this front-end proves by CLOSURE UNDER OVERLOAD:
 // every pair below has an arity-and-type-matching sibling for each of the original's
@@ -624,13 +624,13 @@ let private pipelineStageArity =
 /// between two of them (`(if … then Math.Ceiling else Math.Floor) x`) is FS0041, "a unique
 /// overload could not be determined". Row 10 gets away with the bare name because an F#
 /// module function IS a value; a .NET method is not one until it is applied.
-let private instanceMethodSwap =
+let internal instanceMethodSwap =
     dict
         [
             // Row 15 — System.String. Every pair is mirrored across the whole overload set
             // (`StartsWith(string)`, `(string, StringComparison)`, `(char)` … all have an
             // `EndsWith` twin), and every pair returns what its sibling returns. The C# copy is
-            // `SiblingSwap.StringMethods` (Mutato.CscWrapper/SiblingSwap.cs): keep the two in step.
+            // `SiblingSwap.StringMethods` (Mutato.CscWrapper/SiblingSwap.cs).
             // The tables match, but C# emits less from the same one: it proves each site's
             // overload has a twin, so it skips net10's `IndexOf(char, StringComparison)`, which
             // has no `LastIndexOf` twin (here, a compile error on the mutated line that the
@@ -652,8 +652,8 @@ let private instanceMethodSwap =
             // Row 17, instance half — `DateTime`/`DateTimeOffset`/`TimeSpan` arithmetic. The
             // float-taking adders are one closed family and the int-taking ones another, so the
             // pairs never cross between them: `AddDays 1.5` is legal, `AddMonths 1.5` is not.
-            // The C# copy is `SiblingSwap.DateTime` (Mutato.CscWrapper/SiblingSwap.cs, #420): keep
-            // the two in step. C# emits less from the same table: it skips a constant zero amount
+            // The C# copy is `SiblingSwap.DateTime` (Mutato.CscWrapper/SiblingSwap.cs, #420).
+            // C# emits less from the same table: it skips a constant zero amount
             // (`AddDays(0)`), which is zero in every unit.
             "AddDays", ("AddHours", "DateTime")
             "AddHours", ("AddDays", "DateTime")
@@ -666,11 +666,7 @@ let private instanceMethodSwap =
             // for `Seq.*` (row 10) far more often, so this is the thin half of the row — but it
             // is the one table this tranche genuinely REUSES rather than originates, and it costs
             // nothing to carry. `Count → LongCount` stays out for the reason the C# table names:
-            // it changes the result type. Not yet mirrored here: C#'s `SiblingSwap.LinqExtended`
-            // (#414: `MaxBy`/`MinBy`, `Order`/`OrderDescending`, `SkipLast`/`TakeLast`,
-            // `Append`/`Prepend`, `Union`/`Intersect`, `Concat`/`Except`, `Count → Sum`). C# binds
-            // each of those before offering it; `Except` with a comparer has no `Concat` twin and
-            // `Count → Sum` holds only over ints, so neither is closed under overload.
+            // it changes the result type.
             "First", ("Last", "Linq")
             "Last", ("First", "Linq")
             "FirstOrDefault", ("LastOrDefault", "Linq")
@@ -704,7 +700,7 @@ let private instanceMethodSwap =
 /// `Sign` and the trig family have no same-signature opposite at all.
 ///
 /// The C# copies are `SiblingSwap.Math` (#419) and the `TimeSpan` table of
-/// `SiblingSwap.DateTime` (#420) in Mutato.CscWrapper/SiblingSwap.cs: keep them in step. C#
+/// `SiblingSwap.DateTime` (#420) in Mutato.CscWrapper/SiblingSwap.cs. C#
 /// proves each overload against the semantic model instead, so it also reads `MathF`, which
 /// has no qualifier here, and it skips a rounding of an integral value
 /// (`Math.Floor(float (a / b))`) and a zero `TimeSpan` amount as equivalents.
@@ -713,7 +709,7 @@ let private instanceMethodSwap =
 /// so the unit swap is total; `FromTicks` is `int64` and has no same-typed sibling.
 /// `DateTime.Now ↔ UtcNow` is NOT here — the C# roadmap G2-rejects it as an equivalent-mutant
 /// factory, and a rejection is not resurrected by a new front-end.
-let private staticFnSwap =
+let internal staticFnSwap =
     dict
         [
             "Math",
@@ -826,8 +822,6 @@ let private optionDefaultArg =
 /// Above it, `--collection-literals` and `--pattern-constants` both decline the site and say
 /// so in the log rather than emitting per-element mutants: that is the data-table problem in
 /// its F# spelling, and its answer is the A3 collapse HOM, which this front-end does not have.
-/// Not yet mirrored here either: C#'s range-table collapse (#613, `RangeTables.cs`), so a long
-/// `||` chain of constant ranges still mutates term by term in F#.
 let private SmallCollectionMax = 8
 
 /// An APPLIED `.Method(…)` call in the two spellings F# gives one, reduced to what tranche 3
@@ -871,20 +865,9 @@ let private bclCall (e: SynExpr) =
 //
 // One registry, two spellings. The C# half is `Mutato.CscWrapper/CarveOuts.cs` (#409),
 // consulted by String and BlockRemoval the way `diagnosticMessageFns` / `printOnlyFns`
-// are consulted here by the literal carve and `isDiagnosticHead`, and the two are
-// deliberately kept in step by hand: the front-ends share no assembly, and a third
-// deployed dll carrying twenty strings would buy less than it costs. Change one, change
-// the other. Not yet mirrored here: C#'s `Trace.*` (bar `Assert`/`Fail`), `Debug.Write*` and
-// `GC.SuppressFinalize` rows, and the marker C# gives an empty string (`""`, `string.Empty`),
-// which the String row below skips. Invariants (`Carve.Invariant`) are `isInvariantCall`.
-// Not a carve-out, but not yet mirrored here either: C#'s await guard (#540,
-// `Mutato.CscWrapper/AwaitGuard.cs`), which routes every wait on a task through
-// `MutantContext.Guard`; F# weaves no guard (see InjectedMutantContext.fs), so an F# mutant
-// that never completes a task still rides the overstay watchdog to a hard kill.
-// Nor C#'s default-on InitializerValue row (#553, `Mutato.CscWrapper/InitializerValue.cs`):
-// a local's computed initializer there takes the Return family's value (`!(e)`, `0`, `""`,
-// `null` for an annotated `T?`), so the result of a BCL or library call is mutated. Here a
-// `let` binding keeps its computed value, and only the call's arguments are mutated.
+// are consulted here by the literal carve and `isDiagnosticHead`. Invariants
+// (`Carve.Invariant`) are `isInvariantCall`. FscRewriter.Tests' ParityTests compares the two
+// and lists every difference, with the other C# rows F# has not ported.
 
 /// The 0-based index of the FORMAT argument per printf-family function. Emptying it is a
 /// **type error**, not a mutant: the literal's type is a `PrintfFormat<…>` whose type
@@ -981,7 +964,7 @@ let internal hasPrintfSpecifier (s: string) =
 /// assertion inspects — blanking them manufactures survivors. The F# spelling of the C#
 /// exception-ctor / `ILogger.Log*` / `Debug.Assert` carve-out; `failwithf` appears here as
 /// well as above so its *value* arguments are covered too, not just its format.
-let private diagnosticMessageFns =
+let internal diagnosticMessageFns =
     HashSet<string>(
         [
             "failwith"
@@ -1313,7 +1296,7 @@ let private (|BareIdent|_|) (e: SynExpr) =
     | _ -> None
 
 /// The BCL types whose members declare an invariant, and the namespace each lives in.
-let private invariantTypes =
+let internal invariantTypes =
     dict
         [
             "Debug", "System.Diagnostics"
@@ -1340,7 +1323,7 @@ let private invariantTypes =
 /// matched by the member name alone, on any receiver: an expression receiver
 /// (`(getToken ()).ThrowIfCancellationRequested()`) reaches here as the bare member name. A
 /// user method or function of that name is carved with it.
-let private isInvariantHead (declared: HashSet<string>) (names: string list) =
+let internal isInvariantHead (declared: HashSet<string>) (names: string list) =
     match List.rev names with
     | "ThrowIfCancellationRequested" :: _ -> true
     | name :: ty :: qualifier ->
@@ -2411,7 +2394,7 @@ let private candidatesInFile
     (unshiftable: (int * int) list)
     (typeMatches: string -> bool)
     (typeIndex: TypeIndex)
-    (gated: string -> bool)
+    (gated: GatedOperator -> bool)
     (say: string -> unit)
     (nextId: unit -> int)
     (defines: string list)
@@ -2836,15 +2819,15 @@ let private candidatesInFile
             // ---- the gated rows (#191). Additive and independent of the default walk below: a
             // gated row must be invisible when its flag is off, so each one tests its own flag
             // here rather than being filtered out downstream.
-            if gated "force-conditionals" then
+            if gated GatedOperator.ForceConditionals then
                 // Conditional forcing — `if c then` → `if true` / `if false`, the F# spelling of
                 // the C# walk's row, and the one gated row whose floor is **V** rather than N:
                 // it asks a coverage question ("is this branch reached?") where the rest of the
                 // set asks assertion questions, and it doubles the mutants at every predicate.
                 // Both arms are `bool`, so it is total. A literal condition is skipped — forcing
                 // it is either a no-op or row 2's mutant wearing this row's category.
-                // Not yet mirrored here: csc-mutato forces a ternary over a bare bool by default
-                // (#453, docs/wayfinder/FORCE-CONDITIONALS.md). F# has no ternary apart from
+                // csc-mutato forces a ternary over a bare bool by default (#453,
+                // docs/wayfinder/FORCE-CONDITIONALS.md). F# has no ternary apart from
                 // `if … then … else`, so the whole row stays gated on this side.
                 match e with
                 | SynExpr.IfThenElse(ifExpr = cond) ->
@@ -2853,7 +2836,7 @@ let private candidatesInFile
                     | _ -> yield! whole cond.Range [ "true"; "false" ] "ForcedConditional"
                 | _ -> ()
 
-            if gated "option-defaults" then
+            if gated GatedOperator.OptionDefaults then
                 match appCall e with
                 | Some(names, args) when List.length args = 2 ->
                     match optionDefaultArg.TryGetValue(String.Join(".", names)) with
@@ -2865,7 +2848,7 @@ let private candidatesInFile
                     | _ -> ()
                 | _ -> ()
 
-            if gated "collection-literals" then
+            if gated GatedOperator.CollectionLiterals then
                 match listElements e with
                 | Some(elems, mFull) when not (List.isEmpty elems) ->
                     if List.length elems > SmallCollectionMax then
@@ -2875,7 +2858,7 @@ let private candidatesInFile
                         yield! mk mFull mFull (dropEach mFull elems) "CollectionLiteral"
                 | _ -> ()
 
-            if gated "pattern-constants" then
+            if gated GatedOperator.PatternConstants then
                 // The site is the WHOLE `match`, never the pattern, and that is forced rather than
                 // chosen: a schema is `(if Mutato.MutantContext.Sel … then A else B)`, an
                 // EXPRESSION, and no F# pattern position admits one. The only place a schema can
@@ -2939,7 +2922,7 @@ let private candidatesInFile
                     // the whole of tranche 3's emission path — a single-token replacement inside
                     // the call, everything else verbatim.
                     | None ->
-                        if gated "blank-predicates" then
+                        if gated GatedOperator.BlankPredicates then
                             lookupStatic gatedStaticFnSwap
                         else
                             None
@@ -3200,56 +3183,6 @@ let private candidatesInFile
         { c with
             Muts = c.Muts |> List.map (fun m -> { m with Id = nextId () })
         })
-
-/// The gated-operator set (#191): comma-separated flag names, empty = every gated row off.
-/// The inverse of `TypeFilter`'s default on purpose — an unset filter means "everything",
-/// an unset gate list means "nothing", because a gated row that turned itself on when the
-/// plumbing failed would be the one failure mode this whole mechanism exists to prevent.
-let GatedSet (csv: string) : string -> bool =
-    let set =
-        HashSet<string>(
-            (if isNull csv then "" else csv)
-                .Split(',', StringSplitOptions.RemoveEmptyEntries ||| StringSplitOptions.TrimEntries),
-            StringComparer.OrdinalIgnoreCase
-        )
-
-    fun name -> set.Contains name
-
-/// The C# engine's TypeFilter semantics: comma-separated prefixes, empty = everything.
-let TypeFilter (csv: string) : string -> bool =
-    let filters =
-        (if isNull csv then "" else csv)
-            .Split(',', StringSplitOptions.RemoveEmptyEntries ||| StringSplitOptions.TrimEntries)
-
-    if filters.Length = 0 then
-        (fun _ -> true)
-    else
-        fun t ->
-            filters
-            |> Array.exists (fun f -> t = f || t.StartsWith(f + ".", StringComparison.Ordinal))
-
-/// The C# engine's --files semantics (csc-mutato's FileGlobMatches, kept glob-for-glob):
-/// comma-separated globs, each matched case-insensitively against the file NAME
-/// ("CodePrinter.fs") or a whole PATH SUFFIX ("**/Printing/*.fs"); `*` stops at a
-/// directory separator, `**` does not. Empty = every user source.
-let FileGlobs (csv: string) : string -> bool =
-    let bodies =
-        (if isNull csv then "" else csv)
-            .Split(',', StringSplitOptions.RemoveEmptyEntries ||| StringSplitOptions.TrimEntries)
-        |> Array.map (fun g ->
-            Regex.Escape(g.Replace('\\', '/')).Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*").Replace(@"\?", "."))
-
-    if bodies.Length = 0 then
-        (fun _ -> true)
-    else
-        fun path ->
-            let norm = path.Replace('\\', '/')
-            let name = norm.Substring(norm.LastIndexOf '/' + 1)
-
-            bodies
-            |> Array.exists (fun b ->
-                Regex.IsMatch(name, "^" + b + "$", RegexOptions.IgnoreCase)
-                || Regex.IsMatch(norm, "(^|/)" + b + "$", RegexOptions.IgnoreCase))
 
 // ---------- splicing ----------
 // Schemata — one Sel-chain per site, one arm per replacement, the F# spelling of the
@@ -3625,7 +3558,7 @@ let private ProbeBoundDefaultMs = 900_000
 /// compile is KILLABLE, so unlike the in-process check's cancellation this really does
 /// reclaim the work. `0` disables it.
 let private probeBoundMs () =
-    match Int32.TryParse(Environment.GetEnvironmentVariable "MUTATO_FSHARP_PROBE_BOUND_MS") with
+    match Int32.TryParse(EnvKnobs.FSharpProbeBoundMs.Value) with
     | true, n when n >= 0 -> n
     | _ -> ProbeBoundDefaultMs
 
@@ -3734,8 +3667,7 @@ let Run
         // bearing files are mutated, and their diagnostics come back at coordinates blame cannot
         // trust. The blame loops' own fail-open branches are only reachable from there, which is
         // what the fixtures use it for.
-        let mutateGenerated =
-            Environment.GetEnvironmentVariable "MUTATO_FSHARP_MUTATE_GENERATED" = "1"
+        let mutateGenerated = EnvKnobs.FSharpMutateGenerated.Value = "1"
 
         let defines =
             argv
@@ -3746,13 +3678,16 @@ let Run
                     None)
             |> Array.toList
 
-        let typeMatches = TypeFilter typeFilter
-        let fileInScope = FileGlobs fileGlobs
+        let typeMatches = TypeFilter.For(typeFilter).Invoke
+        let globs = FileGlob.Split fileGlobs
+
+        let fileInScope (path: string) =
+            globs.Length = 0 || globs |> Array.exists (fun g -> FileGlob.Matches(g, path))
 
         if fileGlobs <> "" then
             say $"[fsc-mutato] file scope: {fileGlobs}"
 
-        let gated = GatedSet gatedOps
+        let gated = GatedOperators.Parse(gatedOps).Contains
 
         if gatedOps <> "" then
             say $"[fsc-mutato] gated operators on: {gatedOps}"
@@ -4534,17 +4469,14 @@ let Run
             //
             // The expensive verdicts stay with the real compiler for the same reason: a whole-file
             // revert and a project bail are FCS's to suggest and `fsc`'s to make.
-            let frontRunEnabled =
-                not noBackstop
-                && Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_FRONTRUN" <> "1"
+            let frontRunEnabled = not noBackstop && EnvKnobs.FSharpNoFrontRun.Value <> "1"
             // The recovery bisect's escape hatch (#237) — the same shape and the same reason as
             // `MUTATO_FSHARP_NO_FRONTRUN` and #244's `MUTATO_FSHARP_MUTATE_GENERATED`. Set it and
             // the front-run reverts to #240's all-or-nothing handover: the A/B that prices the
             // bisect on a real target, and the way the fail-open branches underneath it — a project
             // that will not check clean at all, an error nothing can attribute — stay reachable from
             // a fixture whether or not today's engine can still get to them.
-            let bisectEnabled =
-                Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_BISECT" <> "1"
+            let bisectEnabled = EnvKnobs.FSharpNoBisect.Value <> "1"
             // Set when a whole-project check refuses to answer inside its bound (#285). It is not a
             // verdict about any arm — nothing an expired check saw is kept — but it IS evidence
             // about the PROJECT, and #287's narrowing is the one consumer that may act on it: this
@@ -4557,7 +4489,7 @@ let Run
             // a fixture), and any other value forces the first bound — which is what makes the
             // timeout branch testable in milliseconds instead of in minutes.
             let checkBoundOverride =
-                match Int32.TryParse(Environment.GetEnvironmentVariable "MUTATO_FSHARP_CHECK_BOUND_MS") with
+                match Int32.TryParse(EnvKnobs.FSharpCheckBoundMs.Value) with
                 | true, n when n >= 0 -> Some n
                 | _ -> None
 
@@ -4984,13 +4916,12 @@ let Run
             // a narrowing and not the collection-time byte cap the same measurement would support:
             // a cap would be a number deciding which mutants exist, which is exactly what #241
             // objected to, and this cannot be.
-            let narrowEnabled =
-                Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_NARROW" <> "1"
+            let narrowEnabled = EnvKnobs.FSharpNoNarrow.Value <> "1"
 
             /// Replaces the DERIVED per-pass bound below. It can only tighten: the clamp against
             /// the probe bound is what keeps the bisect's premise true (see there).
             let narrowBoundOverride =
-                match Int32.TryParse(Environment.GetEnvironmentVariable "MUTATO_FSHARP_NARROW_BOUND_MS") with
+                match Int32.TryParse(EnvKnobs.FSharpNarrowBoundMs.Value) with
                 | true, n when n > 0 -> Some n
                 | _ -> None
 

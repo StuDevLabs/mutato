@@ -83,9 +83,9 @@ static class SiblingSwap
 
     // Roadmap tranche 1, row 2 (#410), default-on after measurement
     // (docs/wayfinder/STRING-METHOD-SWAP.md). Entry for entry the F#
-    // front-end's row 15 (`instanceMethodSwap` in Mutato.FscWrapper/RewriteCore.fs): the
-    // front-ends share no assembly, so the two copies are kept in step by hand — change one,
-    // change the other. Every pair returns what its sibling returns, and on net10 every
+    // front-end's row 15 (`instanceMethodSwap` in Mutato.FscWrapper/RewriteCore.fs);
+    // FscRewriter.Tests' ParityTests compares the copies. Every pair returns what its
+    // sibling returns, and on net10 every
     // overload has a twin except `IndexOf(char, StringComparison)`, which the per-site check
     // below refuses.
     public static readonly SiblingTable StringMethods = new("System.String", SiblingKind.Instance, "StringMethod",
@@ -108,7 +108,7 @@ static class SiblingSwap
     // Roadmap tranche 3, row 11 (#419), opt-in behind --math-methods after measurement
     // (docs/wayfinder/MATH-DATETIME-SWAPS.md: N fails on rate). Entry for entry the F#
     // front-end's static `Math` table (`staticFnSwap` in Mutato.FscWrapper/RewriteCore.fs),
-    // Round <-> Truncate included on both sides: change one, change the other. Every Min, Max,
+    // Round <-> Truncate included on both sides; ParityTests compares them. Every Min, Max,
     // Floor and Ceiling overload has a same-signature twin; Round has a Truncate twin only in
     // its one-argument forms, so `Round(x, digits)` and `Round(x, MidpointRounding)` are
     // refused by the exact-overload proof. MathF holds the same closure, so it reads the same
@@ -133,8 +133,8 @@ static class SiblingSwap
     // Roadmap tranche 3, row 12 (#420), opt-in behind --date-time-units after measurement
     // (docs/wayfinder/MATH-DATETIME-SWAPS.md: N fails on rate and composition). Entry for entry the
     // F# front-end's row 17 (the `DateTime` rows of `instanceMethodSwap` and the `TimeSpan`
-    // half of `staticFnSwap` in Mutato.FscWrapper/RewriteCore.fs): change one, change the
-    // other. The float-taking adders pair among themselves and the int-taking AddYears and
+    // half of `staticFnSwap` in Mutato.FscWrapper/RewriteCore.fs); ParityTests compares them.
+    // The float-taking adders pair among themselves and the int-taking AddYears and
     // AddMonths with each other, so no pair crosses families. net9's integer
     // `TimeSpan.From*` overloads swap only where the sibling has the same parameter list
     // (`FromDays(int)` <-> `FromHours(int)`), which the exact-overload proof decides per site.
