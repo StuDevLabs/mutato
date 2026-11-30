@@ -907,7 +907,7 @@ public static partial class Orchestrator
             {
                 // A warm kill decided with the clean replay off names no test: nothing checked that the worker didn't
                 // cause it, so a later run must neither reuse it nor skip its replay (#568).
-                // A first-touch read's kill by a test outside its covering key keeps no test either (#701).
+                // A first-touch read's kill rests on its file's tests, outside its covering key: it keeps no test either (#701).
                 uint? killer = v.KilledBy is { } uid && (WarmSweep.CleanReplayOn || route != HistoryRoute.Warm)
                     && unnamedKills?.Contains(m.Id) != true
                     ? RunHistory.NameHash(names.NameOf(uid))
@@ -2859,9 +2859,8 @@ public static partial class Orchestrator
         // per file the first time a read's kill needs it.
         private readonly ConcurrentDictionary<string, Lazy<Task<bool>>> fileSetClean = new(StringComparer.Ordinal);
 
-        /// <summary>Kills a first-touch read decided by a test outside the mutant's own covering tests (#701): the
-        /// history records them with no killer, so they are never reused under a covering key that doesn't hold it.
-        /// </summary>
+        /// <summary>Kills a first-touch read decided (#701): they rest on the file's tests, which the covering key doesn't
+        /// hold, so the history records them with no killer and they are never reused.</summary>
         public readonly ConcurrentDictionary<int, byte> UnnamedKills = new();
 
         private async Task<bool> FileRunsCleanAsync(string[] uids, Activity? span)
@@ -4150,6 +4149,8 @@ public static partial class Orchestrator
                     Unread.TryAdd(m.Id, 0);
                 }
                 var (warmTests, warmTmo) = (tests, tmo);
+                // The tests the mutant's last run ran, for the drift watch's prediction.
+                var ranUids = covTests[m.Id];
                 if (fileRead)
                 {
                     if (firstTouchRead)
@@ -4168,13 +4169,14 @@ public static partial class Orchestrator
                         ? Math.Max(1, (long)Math.Round(fileMs))
                         : 0;
                     tests = budget.PerTestBudgets(fileSet, tmo);
+                    ranUids = fileSet;
                     mutantSpan?.SetTag("first_touch_read", tests.Length);
                     killRecheck = true;
                 }
 
                 // The warm pass a file read starts from, which stands again if the read's tests fail with no mutant active.
                 var warmPass = res;
-                bool fileReadVoided = false;
+                bool fileReadVoided = false, fileControlClean = false;
                 if (killRecheck)
                 {
                     if (!unreachedRecheck && !firstTouchRead)
@@ -4436,6 +4438,7 @@ public static partial class Orchestrator
                             _ => new(() => FileRunsCleanAsync(fileSet, mutantSpan)))
                         .Value;
                     mutantSpan?.SetTag("first_touch_read_control", clean);
+                    fileControlClean = clean;
                     if (!clean)
                     {
                         Interlocked.Increment(ref FirstTouchReadsVoided);
@@ -4447,15 +4450,15 @@ public static partial class Orchestrator
                 // run will decide it, so it is left unscored rather than Killed (below, once its path is named).
                 bool freshUnvetted = killRecheck && !killRecheckToCold && freshEnd != FreshReadEnd.Passed
                     && abort.IsCancellationRequested
-                    && !(freshEnd == FreshReadEnd.NamedKill && replayPassed && !KillRecheckControlFails);
+                    && !(freshEnd == FreshReadEnd.NamedKill && replayPassed && !KillRecheckControlFails
+                        && (!fileRead || fileControlClean));
                 if (killRecheck && !killRecheckToCold && !freshUnvetted && res is { } freshRead
                     && (freshRead.Failed > 0 || freshRead.Cancelled))
                 {
-                    // A killer only the file's tests hold isn't in the covering key the history keeps the kill under, so
-                    // an edit to it would leave a reused kill standing: the history records the kill without its test.
-                    if (fileRead && (freshRead.KilledBy is not { } fileKiller || Array.IndexOf(
-                            covTests[m.Id],
-                            fileKiller) < 0))
+                    // A file read's kill rests on tests the covering key the history keeps it under doesn't hold: the
+                    // killer, or a sibling that set up what the killer read. An edit to one would leave a reused kill
+                    // standing, so the history records the kill without its test, and the next run reads it again.
+                    if (fileRead)
                     {
                         UnnamedKills.TryAdd(m.Id, 0);
                     }
@@ -4806,7 +4809,7 @@ public static partial class Orchestrator
                     drift.CompletedUnmeasurable();
                 }
                 else if (drift.Completed(lastRunMs,
-                    budget.TryPredictedMs(covTests[m.Id], out var predicted) ? predicted : null))
+                    budget.TryPredictedMs(ranUids, out var predicted) ? predicted : null))
                 {
                     recycle = DriftVerdict.SustainedDrift;
                     Interlocked.Increment(ref DriftRecycles);

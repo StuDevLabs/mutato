@@ -130,9 +130,9 @@ mutant, so the read runs every test covering a warm mutant in its source file. A
 read of last run's kill is, and the file's tests must also pass in the read's order in a worker of their own with no
 mutant active (once per file): one test can fail after another where a test the read left out would have reset what
 the first left behind (Humanizer's Vocabularies tests, in some orders). If they don't, the read is void and the warm
-pass stands. A kill that passes counts; one by a test outside the mutant's own covering tests is kept in the history
-without its test, so it is read again rather than reused. A survivor stays unverified, out of the score: a suite whose
-tests depend on what ran before them passes a subset in a fresh worker that the whole suite fails.
+pass stands. A kill that passes counts, and is kept in the history without its test, since it rests on tests outside
+the mutant's covering key: it is read again rather than reused. A survivor stays unverified, out of the score: a suite
+whose tests depend on what ran before them passes a subset in a fresh worker that the whole suite fails.
 `MUTATO_FIRST_TOUCH_READ=0` turns it off.
 _Avoid_: first-touch recheck (that is the second unmutated pass)
 
