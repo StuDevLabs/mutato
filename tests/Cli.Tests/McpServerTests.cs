@@ -142,15 +142,18 @@ public class McpServerTests
             Call(4, "start_run", """{"scope":"all","since":"main"}"""),
             Call(5, "describe_setup", """{"path":"/no/such/dir"}"""),
             Call(6, "list_survivors", """{"offset":"ten"}"""),
-            Call(7, "describe_setup", "[1]"));
+            Call(7, "describe_setup", "[1]"),
+            Call(8, "start_run", """{"project":["src/Lib.csproj"]}"""));
 
-        foreach (var id in new[] { "1", "2", "3", "4", "5", "6", "7" })
+        foreach (var id in new[] { "1", "2", "3", "4", "5", "6", "7", "8" })
         {
             var (text, isError) = ToolText(r[id]);
             await Assert.That(isError).IsTrue();
             await Assert.That(text).StartsWith("bad arguments:");
         }
         await Assert.That(ToolText(r["2"]).Text).Contains("unknown argument 'limt'");
+        // The list arguments are plural, as the config's keys are: the singular name is refused, not ignored.
+        await Assert.That(ToolText(r["8"]).Text).Contains("unknown argument 'project'");
     }
 
     [Test]
@@ -246,7 +249,7 @@ public class McpServerTests
     {
         Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
         File.WriteAllText(Path.Combine(dir, ".mutato", "config.json"),
-            """{ "project": ["src/Lib.csproj"], "test-project": ["test/Lib.Tests.csproj"] }""");
+            """{ "projects": ["src/Lib.csproj"], "test-projects": ["test/Lib.Tests.csproj"] }""");
 
         var (r, _) = await Exchange(Call(1, "describe_setup"));
 

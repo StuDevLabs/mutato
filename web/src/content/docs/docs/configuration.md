@@ -7,20 +7,22 @@ description: The .mutato/config.json file, CLI flags, and the test hosts.
 
 `mutato init` creates a `.mutato/` folder next to your solution holding the
 config (`config.json`) and a `.gitignore` that keeps report output out of your
-repo — reports land in `.mutato/reports/` by default. Config keys mirror the CLI
-flag names; any CLI flag overrides the matching config value, and relative paths
+repo — reports land in `.mutato/reports/` by default. Config keys share the CLI
+flag names, except that a key taking a list is plural (`projects` for
+`--project`) and a few keys spell out what their value is (`json-report` for
+`--json`); any CLI flag overrides the matching config value, and relative paths
 resolve against the folder holding `.mutato/`.
 
 ```json
 {
   "$schema": "https://mutato.dev/schema/v1/config.json",
-  "project": ["src/Polly.Core/Polly.Core.csproj"],
-  "test-project": ["test/Polly.Core.Tests/Polly.Core.Tests.csproj"],
+  "projects": ["src/Polly.Core/Polly.Core.csproj"],
+  "test-projects": ["test/Polly.Core.Tests/Polly.Core.Tests.csproj"],
   "filter": "Polly.Retry.RetryHelper",
   "workers": 4,
   "timeout": 10,
-  "json": ".mutato/reports/report.json",
-  "html": ".mutato/reports/report.html",
+  "json-report": ".mutato/reports/report.json",
+  "html-report": ".mutato/reports/report.html",
   "thresholds": { "high": 80, "break": 60 }
 }
 ```
@@ -35,8 +37,27 @@ both scores either way, and when more than 10% of mutants have no covering test
 it names the files they are in. Unknown keys print a warning rather than
 failing the run.
 
-A key that takes a list (`project`, `test-project`, `files`, `test-class`,
-`exclude-test-class`, `operators`, `ignore-methods`) always takes a JSON array,
+Where a key's name differs from its flag:
+
+| Key | Flag |
+| --- | --- |
+| `projects` | `--project`, repeated |
+| `test-projects` | `--test-project`, repeated |
+| `test-classes` | `--test-class` |
+| `exclude-test-classes` | `--exclude-test-class` |
+| `test-assembly` | `--test-assembly` (or `--tests`) |
+| `target-framework` | `--target-framework` (or `--tf`) |
+| `audit-percent` | `--audit-percent` (or `--audit`) |
+| `json-report` | `--json` |
+| `html-report` | `--html` |
+
+A config that still uses one of these keys' old names (`project`,
+`test-project`, `test-class`, `exclude-test-class`, `tests`, `tf`, `audit`,
+`json`, `html`) is refused with the new name, rather than having the key
+ignored.
+
+A key that takes a list (`projects`, `test-projects`, `files`, `test-classes`,
+`exclude-test-classes`, `operators`, `ignore-methods`) always takes a JSON array,
 even of one entry. On the command line, `--project` and `--test-project`
 repeat, `--files` takes a comma-separated list, and `--test-class` and
 `--exclude-test-class` take either; `ignore-methods` has no flag, and the
@@ -55,7 +76,7 @@ doesn't know prints a warning.
 
 ### Several projects and test projects
 
-`project` and `test-project` each take an array, and `--project` and
+`projects` and `test-projects` each take an array, and `--project` and
 `--test-project` can be given more than once (a flag replaces the config's
 list). A test project tests every project under mutation that it references,
 directly or through another project; nothing pairs them by hand. Every project
@@ -74,18 +95,18 @@ for each project and each test project under it, and the reports prefix each
 covering or killing test with its test project's name.
 
 ```json
-"project": ["src/Lib/Lib.csproj", "src/Lib.Extras/Lib.Extras.csproj"],
-"test-project": ["test/Lib.Tests/Lib.Tests.csproj", "test/Lib.Integration.Tests/Lib.Integration.Tests.csproj"]
+"projects": ["src/Lib/Lib.csproj", "src/Lib.Extras/Lib.Extras.csproj"],
+"test-projects": ["test/Lib.Tests/Lib.Tests.csproj", "test/Lib.Integration.Tests/Lib.Integration.Tests.csproj"]
 ```
 
 Given projects but no test projects, the run takes every test project that
 references one of them and is named for one of them (`Lib.Tests` for `Lib`) or
 references one directly; one named for a project the others depend on goes
 first. It looks for them in the git checkout of the first project listed (the
-working directory, outside git), and nowhere else: list `test-project`
+working directory, outside git), and nowhere else: list `test-projects`
 yourself when a test project lives outside it. Two test projects that load a
 project built for different target frameworks are refused, since each loads the
-framework its own reference picks and `--tf` can't change that: make their
+framework its own reference picks and `--target-framework` can't change that: make their
 references agree, or run them apart.
 
 ### Leaving code out
@@ -143,9 +164,9 @@ What maps, and what doesn't:
 | `since.ignore-changes-in` | Not imported (no equivalent). |
 | `concurrency` | `workers`. |
 | `configuration` | `configuration`. |
-| `target-framework` | `tf`. |
+| `target-framework` | `target-framework`. |
 | `mutate` | `files`, where the glob means the same files: a leading `**/` is kept as-is, a project-relative path is rooted at the project's folder, match-everything (`**/*`) needs no key. `!` exclusions, `{start..end}` spans and a `**` mid-path are listed as not imported — and if any include can't be mapped, none are, since a partial list would mutate less than Stryker did. |
-| `test-projects` | `test-project`, the whole list in its order, each path rebased from the Stryker config's folder. A `--test-project` given to init wins. |
+| `test-projects` | `test-projects`, the whole list in its order, each path rebased from the Stryker config's folder. A `--test-project` given to init wins. |
 | `project` | Checked against the discovered pair (and used to settle an ambiguous one, as `test-projects` is); discovery or your flags win a disagreement, and init says so. |
 | `solution` | Not imported: mutato builds the target/test pair. |
 | `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of measured test time isn't mutato's per-mutant ceiling (`timeout`). |
@@ -175,10 +196,11 @@ what to do about it:
 | --- | --- |
 | `--project <csproj>` | The project to mutate (code under test). |
 | `--test-project <csproj>` | The test project to build and run. Repeat it to run several against one project, in that order. |
-| `--tests <dll>` | Use a prebuilt test assembly and skip the build. |
+| `--test-assembly <dll>` | Use a prebuilt test assembly and skip the build. |
 | `--filter <prefix>` | Restrict mutation to a type or namespace prefix. |
 | `--test-class <classes>` | Run only these test classes. See [Choosing the tests](#choosing-the-tests). |
 | `--exclude-test-class <classes>` | Never run these test classes. |
+| `--target-framework <tfm>` | Target framework to build (default: matched to the test assembly's runtime). |
 | `--configuration <name>` / `-c` | MSBuild configuration to build and mutate (default `Debug`). Match your CI: a suite only green in `Release` (allocation, GC-lifetime or timing assertions) needs `Release`, which also keeps `#if DEBUG` code that never ships out of the score. |
 | `--workers <n>` | Number of warm worker hosts. Default: the machine's physical cores, at most logical CPUs minus one (Windows: logical CPUs minus one). Setting it also caps cold runs at the same number; by default they are limited by the CPU and memory in use, up to one per logical CPU. |
 | `--timeout <seconds>` | Per-mutant timeout ceiling. |
@@ -219,7 +241,7 @@ For a repo that never wants some tests used for mutation, put it in the config
 once:
 
 ```json
-"exclude-test-class": ["*EndToEnd*", "MyLib.Tests.Integration.*"]
+"exclude-test-classes": ["*EndToEnd*", "MyLib.Tests.Integration.*"]
 ```
 
 The two keys are separate, so a `--test-class` on the command line still keeps
@@ -455,7 +477,7 @@ run. The run prints how many it precompiled and how long that took.
   through your own NuGet sources the first time. If that fails (offline, a
   source that doesn't carry it), the run goes on without precompiling, says why,
   and tries again a day later.
-- **Only in mutato's own build output.** With `--tests` (a prebuilt test
+- **Only in mutato's own build output.** With `--test-assembly` (a prebuilt test
   assembly), the folder is yours, and mutato leaves it alone.
 
 Pass `--no-precompile`, or set `"precompile": false`, to turn it off.

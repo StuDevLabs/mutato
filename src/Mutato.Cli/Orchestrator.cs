@@ -1505,11 +1505,11 @@ public static partial class Orchestrator
         }
 
         // A flag replaces the config's list, as a flag replaces any config value (ADR 0002).
-        var projects = opts.Project ?? config.Project;
+        var projects = opts.Project ?? config.Projects;
         var project = projects?.FirstOrDefault();
-        var tests = opts.Tests ?? config.Tests;
+        var tests = opts.Tests ?? config.TestAssembly;
         // The suites, in the order given: they are scored in it (ADR 0002). A flag replaces the config's list.
-        IReadOnlyList<string>? testsProjects = opts.TestProject ?? config.TestProject;
+        IReadOnlyList<string>? testsProjects = opts.TestProject ?? config.TestProjects;
         var testsProject = testsProjects?.FirstOrDefault();
 
         // Zero-config first run: nothing specified anywhere → discover a target/test pair, or, where none stands out,
@@ -1576,7 +1576,7 @@ public static partial class Orchestrator
         if (project is null || (tests is null && testsProject is null))
         {
             SetupLog.Refuse(
-                "no project/tests resolved — pass --project with --tests/--test-project, add a "
+                "no project/tests resolved — pass --project with --test-assembly/--test-project, add a "
               + ".mutato/config.json, or run `mutato init`. See `mutato --help`.");
             return null;
         }
@@ -1682,15 +1682,15 @@ public static partial class Orchestrator
             TestsProjects: testsProject is null ? null : suites is { Count: > 1 } ? suites : [testsProject],
             Reaches: suites is { Count: > 1 } ? reaches : null,
             SuiteTargets: null,
-            Tf: opts.Tf ?? config.Tf,
+            Tf: opts.Tf ?? config.TargetFramework,
             Filter: opts.Filter ?? config.Filter,
             Files: opts.Files ?? Joined(config.Files),
             Since: since,
             SinceScope: sinceScope,
             // Each key on its own, CLI over config, so a repo's committed exclusion still applies under a CLI --test-class.
             Selection: TestSelection.From(
-                opts.TestClass ?? Joined(config.TestClass),
-                opts.ExcludeTestClass ?? Joined(config.ExcludeTestClass)),
+                opts.TestClass ?? Joined(config.TestClasses),
+                opts.ExcludeTestClass ?? Joined(config.ExcludeTestClasses)),
             // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
             Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null,
             Workers: opts.Workers ?? config.Workers ?? CpuTopology.DefaultWorkers(),
@@ -1699,7 +1699,7 @@ public static partial class Orchestrator
             // the default, ColdAdmission is the brake: a hung run holds a slot without using any CPU, so
             // a slot per lane made Polly's and Kevlar's later cold runs queue behind idle ones.
             ColdSlots: opts.Workers ?? config.Workers ?? Environment.ProcessorCount,
-            AuditPercent: Math.Clamp(opts.Audit ?? config.Audit ?? 0, 0, 100),
+            AuditPercent: Math.Clamp(opts.Audit ?? config.AuditPercent ?? 0, 0, 100),
             // On by default (#170), short of a slow suite (RecheckPolicy): without it, code reached
             // only from a static initializer runs once, unmutated, before any warm mutant is active,
             // and every mutant in it reads as a false survivor.
@@ -1711,8 +1711,8 @@ public static partial class Orchestrator
             IncludeGenerated: includeGenerated,
             Plain: opts.Plain,
             BaselineOnly: opts.BaselineOnly,
-            Json: opts.Json ?? config.Json,
-            Html: opts.Html ?? config.Html,
+            Json: opts.Json ?? config.JsonReport,
+            Html: opts.Html ?? config.HtmlReport,
             NoHtml: opts.NoHtml,
             ThresholdBreak: thresholdBreak,
             ThresholdBasis: thresholdBasis,
@@ -1748,7 +1748,7 @@ public static partial class Orchestrator
     /// </summary>
     internal static string? SeveralTargetsProblem(string? tests, IReadOnlyList<string>? testsProjects) =>
         testsProjects is not { Count: > 0 } || tests is not null
-            ? "several targets are built in one pass through --test-project; --tests takes one target"
+            ? "several targets are built in one pass through --test-project; --test-assembly takes one target"
             : null;
 
     /// <summary>
@@ -1757,7 +1757,7 @@ public static partial class Orchestrator
     /// </summary>
     internal static string? SeveralSuitesProblem(string? tests) =>
         tests is not null
-            ? "several test projects are built one after another through --test-project; --tests takes one"
+            ? "several test projects are built one after another through --test-project; --test-assembly takes one"
             : null;
 
     /// <summary>The targets each suite reaches (ADR 0002): those of <paramref name="targets"/> in its
@@ -2214,7 +2214,7 @@ public static partial class Orchestrator
             if (!HasCatalog(catFile))
             {
                 SetupLog.Refuse($"single-pass build produced no mutant catalog for {TargetFileName} — the target's "
-                    + "compile was skipped as up-to-date (obj assembly not deletable?); rerun or use --tests <dll>");
+                    + "compile was skipped as up-to-date (obj assembly not deletable?); rerun or use --test-assembly <dll>");
                 return null;
             }
             // The last word on #605, reused catalogs included: the catalog must describe the build the tests load.
@@ -2223,7 +2223,7 @@ public static partial class Orchestrator
             {
                 SetupLog.Refuse($"the mutant catalog describes {TargetFileName} built for {mismatch.Catalog}, but the "
                     + $"tests load it built for {mismatch.Loaded}: its verdicts would land on the wrong mutants. Rerun, "
-                    + "or pass --tf for the framework the tests load");
+                    + "or pass --target-framework for the framework the tests load");
                 Cache.Invalidate();
                 return null;
             }
@@ -2486,7 +2486,7 @@ public static partial class Orchestrator
             // at build output we did not produce, so the instrumented swap lands there. Same
             // reasoning as the --shared-output warning — after the run nothing can tell.
             SetupLog.Urgent($"  ! instrumenting in place: {target} will hold a MUTATED assembly after this run "
-                            + "(--tests points outside mutato's private output tree). Rebuild or clean "
+                            + "(--test-assembly points outside mutato's private output tree). Rebuild or clean "
                             + "that directory before packaging.");
         }
         // No framework filter here: this build compiles the target alone, for tf, so there's no second compile to

@@ -607,12 +607,13 @@ public class InitSelectionTests : IDisposable
 
     private string ConfigPath => Path.Combine(_root, ".mutato", "config.json");
 
-    // The project and test-project values as written, compact JSON.
+    // The projects and test-projects values as written, compact JSON.
     private (string Project, string Tests) Written()
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(ConfigPath),
             new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-        return (Compact(doc.RootElement.GetProperty("project")), Compact(doc.RootElement.GetProperty("test-project")));
+        return (Compact(doc.RootElement.GetProperty("projects")), Compact(
+            doc.RootElement.GetProperty("test-projects")));
 
         static string Compact(JsonElement e) => JsonSerializer.Serialize(e);
     }

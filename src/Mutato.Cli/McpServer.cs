@@ -610,8 +610,8 @@ internal sealed class McpTools(string defaultDir)
                 ["scope"] = Str(
                     "\"all\": no default narrowing to the branch's changes (a scope the repo's own config sets still applies)",
                     ["all"]),
-                ["project"] = StrArray("the projects to mutate (default: the config's, or discovered)"),
-                ["testProject"] = StrArray("the test projects to run (default: the config's, or discovered)"),
+                ["projects"] = StrArray("the projects to mutate (default: the config's, or discovered)"),
+                ["testProjects"] = StrArray("the test projects to run (default: the config's, or discovered)"),
             },
         },
         Annotations = new ToolAnnotations { ReadOnlyHint = false, DestructiveHint = false, OpenWorldHint = false },
@@ -783,11 +783,11 @@ internal sealed class McpTools(string defaultDir)
         Add("--since", since);
         Add("--files", files is null ? null : string.Join(',', files));
         Add("--filter", filter);
-        foreach (var p in args.Strings("project") ?? [])
+        foreach (var p in args.Strings("projects") ?? [])
         {
             Add("--project", p);
         }
-        foreach (var t in args.Strings("testProject") ?? [])
+        foreach (var t in args.Strings("testProjects") ?? [])
         {
             Add("--test-project", t);
         }
