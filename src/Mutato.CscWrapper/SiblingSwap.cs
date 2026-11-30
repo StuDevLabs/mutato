@@ -103,6 +103,7 @@ static class SiblingSwap
             ["PadRight"] = ["PadLeft"],
             ["IndexOf"] = ["LastIndexOf"],
             ["LastIndexOf"] = ["IndexOf"],
+            ["Trim"] = ["TrimStart"],
         });
 
     // Roadmap tranche 3, row 11 (#419), opt-in behind --math-methods after measurement
