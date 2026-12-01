@@ -87,17 +87,19 @@ internal abstract class FrameworkShim
 
     public static FrameworkShim Detect(string testDir, Assembly testAsm)
     {
+        // TUnit first: only a TUnit test project deploys its engine, while an xUnit MTP adapter can arrive beside
+        // TUnit tests as a referenced library's dependency (TestHostRegistry.IsTUnitSuite).
+        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+        {
+            return new TUnitShim(testDir, testAsm);
+        }
+
         foreach (var name in new[] { "xunit.v3.mtp-v2", "xunit.v3.mtp-v1" })
         {
             if (File.Exists(Path.Combine(testDir, name + ".dll")))
             {
                 return new XunitMtpShim(testDir, testAsm, name);
             }
-        }
-
-        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
-        {
-            return new TUnitShim(testDir, testAsm);
         }
 
         throw new InvalidOperationException(

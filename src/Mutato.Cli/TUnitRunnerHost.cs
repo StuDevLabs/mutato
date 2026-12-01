@@ -4,7 +4,7 @@ using Mutato.HostContract;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The in-process TUnit host (<c>--host tunit-runner</c>, the default for TUnit suites): drives TUnit's own framework session by
+/// The in-process TUnit host (<c>--host tunit</c>, the default for TUnit suites): drives TUnit's own framework session by
 /// session (see Mutato.MtpDriver.TUnitSessionDriver), so every run goes through TUnit's real engine (hooks,
 /// injection, data sources, skips, parallel constraints) without building an MTP application per run.
 /// Discovery happens once per worker.

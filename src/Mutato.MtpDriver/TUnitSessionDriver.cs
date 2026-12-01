@@ -24,7 +24,7 @@ using Mutato.HostContract;
 namespace Mutato.MtpDriver;
 
 /// <summary>
-/// The test side of the in-process TUnit host (<c>--host tunit-runner</c>): TUnit's own framework,
+/// The test side of the in-process TUnit host (<c>--host tunit</c>): TUnit's own framework,
 /// driven session by session without a Microsoft.Testing.Platform application.
 ///
 /// TUnit registers its engine with MTP as an <see cref="ITestFramework"/>. This driver constructs that

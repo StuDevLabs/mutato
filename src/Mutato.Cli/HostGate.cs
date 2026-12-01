@@ -3,10 +3,10 @@ using System.Reflection;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The up-front host gate. mutato drives a suite exactly three ways, in strict preference
-/// order (<see cref="TestHostRegistry.Resolve"/>): xUnit v3's native console runner (marker:
-/// xunit.v3.core.dll, on a major mutato has a host for — #363), an in-process Microsoft.Testing.Platform host (markers:
-/// xunit.v3.mtp-v*.dll / TUnit.Engine.dll — TUnit via its in-process runner, falling back to MTP — or a bare
+/// The up-front host gate. mutato drives a suite in strict preference order
+/// (<see cref="TestHostRegistry.Resolve"/>): TUnit's own engine in-process (marker: TUnit.Engine.dll, falling back
+/// to MTP), xUnit v3's native console runner (marker: xunit.v3.core.dll, on a major mutato has a host for — #363),
+/// an in-process Microsoft.Testing.Platform host (markers: xunit.v3.mtp-v*.dll, or a bare
 /// Microsoft.Testing.Platform.dll), the in-process NUnit host (marker: nunit.framework.dll 3.14+, #663), and
 /// — LAST — the in-process VSTest adapter host (marker: *testadapter*.dll) for VSTest-only suites (xUnit v2,
 /// older NUnit, classic MSTest).
@@ -32,7 +32,7 @@ internal static class HostGate
     /// <summary>The refusal for a --host the registry does not know, naming the replacement of a removed one.</summary>
     internal static string UnknownHostMessage(string host) => host switch
     {
-        "tunit-direct" => "--host tunit-direct: removed; use --host tunit-runner (the TUnit default)",
+        "tunit-direct" => "--host tunit-direct: removed; use --host tunit (the TUnit default)",
         "mtp-inproc" => "--host mtp-inproc: removed; use --host mtp",
         _ => $"--host {host}: unknown host (expected one of: {string.Join(", ", TestHostRegistry.KnownHosts)})",
     };
@@ -86,7 +86,8 @@ internal static class HostGate
         // --host mtp/vstest asked for that host and gets no reroute story. An EXPLICIT --host xunit
         // across the skew is refused outright: we know it discovers nothing, so running it can only
         // end in the zero-test abort.
-        if (hasXunitV3
+        // Not for a TUnit suite: an xunit.v3.core beside TUnit tests is some library's dependency, not the runner.
+        if (hasXunitV3 && effHost != "tunit"
             && TestHostRegistry.DeployedXunitV3Core(testDir) is { } deployed
             && TestHostRegistry.HostXunitV3Core is { } hostCore)
         {

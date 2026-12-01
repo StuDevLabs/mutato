@@ -81,7 +81,7 @@ public class RunHistoryTests
     private static readonly HistorySource Here = new(
         "0123456789abcdef0123456789abcdef01234567",
         "1.0",
-        "tunit-runner",
+        "tunit",
         42);
 
     [Test]
@@ -118,6 +118,29 @@ public class RunHistoryTests
             await Assert.That(back.Runs).IsEqualTo(3u);
             // No temp file is left beside it.
             await Assert.That(Directory.GetFiles(dir)).Count().IsEqualTo(1);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task A_host_written_under_its_old_spelling_reads_as_the_host_it_names()
+    {
+        // History from before the TUnit host was renamed (tunit-runner → tunit) stays reusable.
+        var dir = Scratch();
+        try
+        {
+            var path = Path.Combine(dir, "history.bin");
+            var old = Here with { Host = "tunit-runner" };
+            var history = new RunHistory { Runs = 1 };
+            history.Entries[1] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1, Source: old,
+                SeenDay: 20_000);
+            history.Write(path);
+
+            var back = RunHistory.Load(path, TextWriter.Null);
+            await Assert.That(back.Entries[1].Source!.Host).IsEqualTo("tunit");
         }
         finally
         {

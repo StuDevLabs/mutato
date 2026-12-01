@@ -539,7 +539,7 @@ Older NUnit, and a test project that also carries another framework's VSTest ada
 
 ## TUnit host
 
-For **TUnit** suites mutato runs TUnit's own engine in-process (`--host tunit-runner`, the default).
+For **TUnit** suites mutato runs TUnit's own engine in-process (`--host tunit`, the default; `tunit-runner` is an older spelling of it).
 It discovers once per worker and runs each mutant's covering tests as one TUnit session, without the
 per-run Microsoft Testing Platform pipeline (~85 ms/run), behind the same warm-pool, coverage and
 timeout machinery. Hooks, constructor and property injection, data sources, conditional skips and

@@ -286,8 +286,9 @@ public class MutationConfigTests : IDisposable
         var hosts = root.GetProperty("properties").GetProperty("host").GetProperty("enum")
             .EnumerateArray().Select(e => e.GetString()!).ToArray();
         // "auto" is the config's explicit spelling of "unset" (Orchestrator.ResolvePlan maps
-        // it to auto-detection), not a host the registry knows.
-        await Assert.That(hosts).IsEquivalentTo(["auto", .. TestHostRegistry.KnownHosts]);
+        // it to auto-detection), not a host the registry knows; an old spelling stays valid in a committed config.
+        await Assert.That(hosts)
+            .IsEquivalentTo(["auto", .. TestHostRegistry.KnownHosts, .. TestHostRegistry.HostAliases.Keys]);
         var operators = root.GetProperty("properties").GetProperty("operators").GetProperty("items")
             .GetProperty("enum").EnumerateArray().Select(e => e.GetString()!).ToArray();
         await Assert.That(operators).IsEquivalentTo(MutationConfig.OperatorNames);

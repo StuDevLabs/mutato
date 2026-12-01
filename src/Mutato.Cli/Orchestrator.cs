@@ -1691,8 +1691,9 @@ public static partial class Orchestrator
             Selection: TestSelection.From(
                 opts.TestClass ?? Joined(config.TestClasses),
                 opts.ExcludeTestClass ?? Joined(config.ExcludeTestClasses)),
-            // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
-            Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null,
+            // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through, in its
+            // canonical spelling (tunit-runner reads as tunit).
+            Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? TestHostRegistry.Canonical(hv) : null,
             Workers: opts.Workers ?? config.Workers ?? CpuTopology.DefaultWorkers(),
             WorkersSet: (opts.Workers ?? config.Workers) is not null,
             // A worker count someone set also caps cold runs, since it may be protecting memory. Left to

@@ -53,7 +53,30 @@ public class TestHostRegistryTests
     [Test]
     public async Task Tunit_routes_to_its_in_process_host()
     {
-        await Assert.That(TestHostRegistry.Resolve(TempDir("TUnit.Engine.dll"), null)).IsEqualTo("tunit-runner");
+        await Assert.That(TestHostRegistry.Resolve(TempDir("TUnit.Engine.dll"), null)).IsEqualTo("tunit");
+    }
+
+    [Test]
+    public async Task Tunit_wins_over_an_xunit_core_some_reference_deployed()
+    {
+        // mutato's own Cli.Tests: TUnit tests, with xunit.v3.core.dll beside them through the Mutato.Cli reference.
+        var dir = TempDir("TUnit.Engine.dll", "xunit.v3.core.dll", "Microsoft.Testing.Platform.dll");
+        await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo("tunit");
+    }
+
+    [Test]
+    [Arguments("tunit-runner", "tunit")]
+    [Arguments("tunit", "tunit")]
+    [Arguments("mtp", "mtp")]
+    [Arguments("xunit-v2", "xunit-v2")]
+    public async Task Old_host_spellings_read_as_their_canonical_name(string given, string canonical)
+    {
+        await Assert.That(TestHostRegistry.Canonical(given)).IsEqualTo(canonical);
+        foreach (var (alias, host) in TestHostRegistry.HostAliases)
+        {
+            await Assert.That(TestHostRegistry.IsKnown(alias)).IsFalse();
+            await Assert.That(TestHostRegistry.IsKnown(host)).IsTrue();
+        }
     }
 
     [Test]
@@ -130,7 +153,7 @@ public class TestHostRegistryTests
         {
             "xunit",
             "mtp",
-            "tunit-runner",
+            "tunit",
             "nunit",
             "vstest"
         })
@@ -163,8 +186,8 @@ public class TestHostRegistryTests
         await Assert.That(nunit.RequiresVsTestAdapters).IsFalse();
         await Assert.That(nunit.UsesMtpPlatform).IsFalse();
 
-        // The MTP family (including the tunit-runner fallback) is gated on the MTP 2.x floor.
-        foreach (var h in new[] { "mtp", "tunit-runner" })
+        // The MTP family (including the tunit fallback) is gated on the MTP 2.x floor.
+        foreach (var h in new[] { "mtp", "tunit" })
         {
             var info = TestHostRegistry.Info(h);
             await Assert.That(info.UsesMtpPlatform).IsTrue();
@@ -189,12 +212,32 @@ public class TestHostRegistryTests
         await Assert.That(TestHostRegistry.ColdExecFilterArgs(tunitDir, selection, classes))
             .IsEquivalentTo(new[] { "--treenode-filter", "/*/*/(Class)/*" });
 
+        // TUnit tests with xUnit beside them through a reference (mutato's own Cli.Tests): the exec enters TUnit,
+        // which rejects -class, so TUnit's filter wins as TUnit's host does in Resolve.
+        var mixedDir = TempDir("TUnit.Engine.dll", "xunit.v3.core.dll", "xunit.v3.mtp-v1.dll");
+        await Assert.That(TestHostRegistry.ColdExecFilterArgs(mixedDir, selection, classes))
+            .IsEquivalentTo(new[] { "--treenode-filter", "/*/*/(Class)/*" });
+
         // Unknown runner: an unrecognized option would exit non-zero and score the mutant
         // Killed spuriously, so nothing is passed — and the run refuses a selection up front.
         var bareDir = TempDir();
         await Assert.That(TestHostRegistry.ColdExecFilterArgs(bareDir, selection, classes)).IsEmpty();
         await Assert.That(TestHostRegistry.ColdExecCanFilter(bareDir)).IsFalse();
         await Assert.That(TestHostRegistry.ColdExecCanFilter(tunitDir)).IsTrue();
+    }
+
+    [Test]
+    public async Task Mtp_filter_speaks_tunit_when_an_xunit_adapter_came_along()
+    {
+        var selection = TestSelection.From("My.Ns.Class", null)!;
+        string[] classes = ["My.Ns.Class", "My.Ns.Other"];
+        var mixedDir = TempDir("TUnit.Engine.dll", "xunit.v3.core.dll", "xunit.v3.mtp-v1.dll");
+        await Assert.That(TestHostRegistry.MtpFilterArgs(mixedDir, selection, classes))
+            .IsEquivalentTo(new[] { "--treenode-filter", "/*/*/(Class)/*" });
+
+        var xunitDir = TempDir("xunit.v3.core.dll", "xunit.v3.mtp-v2.dll");
+        await Assert.That(TestHostRegistry.MtpFilterArgs(xunitDir, selection, classes))
+            .IsEquivalentTo(selection.XunitMtpClassArgs(classes));
     }
 
     [Test]
@@ -207,10 +250,14 @@ public class TestHostRegistryTests
         await Assert.That(TestHostRegistry.ColdExecBailArgs(tunitDir))
             .IsEquivalentTo(new[] { "--fail-fast" });
 
-        // xUnit v3's native console runner wins the same precedence it wins for the filter, and
-        // its spelling is not verified here — so no option rather than a guess that would exit
-        // non-zero and score every cold mutant Killed.
-        var xunitDir = TempDir("xunit.v3.core.dll", "TUnit.Engine.dll");
+        // TUnit tests with xUnit beside them through a reference: the exec enters TUnit, as for the filter.
+        var mixedDir = TempDir("xunit.v3.core.dll", "TUnit.Engine.dll");
+        await Assert.That(TestHostRegistry.ColdExecBailArgs(mixedDir))
+            .IsEquivalentTo(new[] { "--fail-fast" });
+
+        // xUnit v3's native console runner's spelling is not verified here — so no option rather than a guess
+        // that would exit non-zero and score every cold mutant Killed.
+        var xunitDir = TempDir("xunit.v3.core.dll", "xunit.v3.mtp-v2.dll");
         await Assert.That(TestHostRegistry.ColdExecBailArgs(xunitDir)).IsEmpty();
 
         var bareDir = TempDir();

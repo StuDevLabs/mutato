@@ -1,7 +1,7 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// The in-process TUnit host (--host tunit-runner) runs TUnit's own engine, so the suites the direct host
+/// The in-process TUnit host (--host tunit) runs TUnit's own engine, so the suites the direct host
 /// sends to MTP run on it without falling back, and give the verdicts TUnit's engine gives.
 /// </summary>
 public class TUnitRunnerHostTests
@@ -132,7 +132,7 @@ public class TUnitRunnerHostTests
             new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
             "--project", Path.Combine(fx, "TUnitOlderLostFailure/TUnitOlderLostFailure.csproj"),
             "--test-project", Path.Combine(fx, "TUnitOlderLostFailure.Tests/TUnitOlderLostFailure.Tests.csproj"),
-            "--host", "tunit-runner",
+            "--host", "tunit",
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
@@ -142,7 +142,7 @@ public class TUnitRunnerHostTests
         var t = RunTraceTests.Trace.Read(traceFile);
         await Assert.That(t.Points("host.fallback")).IsEmpty();
         await Assert.That(t.Points("baseline.failure").Select(p => ((string?)p["host"])!))
-            .All().Satisfy(h => h.IsEqualTo("tunit-runner"));
+            .All().Satisfy(h => h.IsEqualTo("tunit"));
     }
 
     private static async Task<(ProcResult Result, Dictionary<string, string> Statuses, Dictionary<string, string?> Reasons)> Run(
@@ -160,7 +160,7 @@ public class TUnitRunnerHostTests
                 "--project", Path.Combine(fx, $"{fixture}/{fixture}.csproj"),
                 "--test-project", Path.Combine(fx, $"{fixture}.Tests/{fixture}.Tests.csproj"),
                 "--json", report,
-                "--host", "tunit-runner",
+                "--host", "tunit",
                 .. extra.Length > 0 ? extra : ["--workers", "2"],
             ]);
 

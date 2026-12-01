@@ -12,7 +12,7 @@ internal sealed record ShadowSplit(string Consumer, string Shadowed, Version Wan
 /// (<see cref="TestHostRegistry.RunColdAsync"/>, which runs <see cref="ColdOneShot"/>) rather than a bare
 /// `dotnet exec tests.dll`, so it bails at the first failure and honours MUTANT_STALL_MS.</param>
 /// <param name="UsesMtpPlatform">The warm host drives Microsoft.Testing.Platform in-process
-/// (directly, or as the tunit-runner fallback) — subject to the MTP 2.x floor gate.</param>
+/// (directly, or as the tunit fallback) — subject to the MTP 2.x floor gate.</param>
 /// <param name="RequiresVsTestAdapters">The warm host needs *testadapter*.dll files beside
 /// the tests to exist at all.</param>
 internal sealed record TestHostInfo(string Name, bool ColdViaWorker,
@@ -30,18 +30,27 @@ internal static class TestHostRegistry
     public static readonly string[] KnownHosts = {
         "xunit",
         "mtp",
-        "tunit-runner",
+        "tunit",
         "nunit",
         "vstest"
     };
 
     public static bool IsKnown(string host) => KnownHosts.Contains(host);
 
+    /// <summary>Old --host spellings still accepted, each with the host it now names: <c>tunit-runner</c> was the
+    /// TUnit host's name while a second TUnit host existed.</summary>
+    public static readonly IReadOnlyDictionary<string, string> HostAliases = new Dictionary<string, string>
+    {
+        ["tunit-runner"] = "tunit",
+    };
+
+    /// <summary>The canonical spelling of a --host value; anything not an alias passes through for the gate to judge.</summary>
+    public static string Canonical(string host) => HostAliases.GetValueOrDefault(host, host);
+
     /// <summary>The effective host: an explicit choice wins verbatim (validated at the CLI
-    /// gate — see GateHost), otherwise auto-selection: xUnit v3's native runner first
-    /// (battle-tested, cancels cooperatively), the in-process TUnit host for TUnit (TUnit's own engine
-    /// without an MTP application per run; MTP when it can't bind the suite's TUnit), then the MTP host
-    /// for xunit.v3.mtp-v*, the in-process NUnit host for NUnit 3.14 and later (#663),
+    /// gate — see GateHost), otherwise auto-selection: the in-process TUnit host first for TUnit (TUnit's
+    /// own engine without an MTP application per run; MTP when it can't bind the suite's TUnit), then xUnit v3's
+    /// native runner (battle-tested, cancels cooperatively), then the MTP host for xunit.v3.mtp-v*, the in-process NUnit host for NUnit 3.14 and later (#663),
     /// and LAST the in-process VSTest adapter host for
     /// everything the others can't touch (xUnit v2, older NUnit, classic MSTest). A bare
     /// Microsoft.Testing.Platform.dll with no bindable shim and no VSTest adapter still
@@ -51,6 +60,15 @@ internal static class TestHostRegistry
         if (explicitHost is not null)
         {
             return explicitHost;
+        }
+
+        // TUnit first: only a TUnit test project deploys its engine, while xunit.v3.core can arrive beside TUnit
+        // tests as any referenced library's dependency (mutato's own Cli.Tests reaches it through Mutato.Cli), and
+        // the xUnit host would then discover none of the suite's tests.
+        if (IsTUnitSuite(testDir))
+        {
+            // The engine itself, so hooks, injection and conditional skips run and verdicts are TUnit's.
+            return "tunit";
         }
 
         // The in-process xUnit host comes in two builds, and a suite on any other MAJOR can use
@@ -72,12 +90,6 @@ internal static class TestHostRegistry
             || File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v1.dll")))
         {
             return "mtp";
-        }
-
-        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
-        {
-            // The engine itself, so hooks, injection and conditional skips run and verdicts are TUnit's.
-            return "tunit-runner";
         }
 
         if (NUnitCanServe(testDir))
@@ -290,7 +302,7 @@ internal static class TestHostRegistry
             ColdViaWorker: true,
             UsesMtpPlatform: false,
             RequiresVsTestAdapters: true),
-        "mtp" or "tunit-runner" =>
+        "mtp" or "tunit" =>
             new TestHostInfo(
                 host,
                 ColdViaWorker: false,
@@ -318,7 +330,14 @@ internal static class TestHostRegistry
     /// runner gets nothing, which the run refuses before it starts (<see cref="ColdExecCanFilter"/>).</summary>
     public static string[] ColdExecFilterArgs(string testDir, TestSelection selection, IReadOnlyList<string> classes)
     {
-        // xUnit v3 FIRST: even with an mtp-v2 adapter deployed, `dotnet exec tests.dll`
+        // TUnit first, as in Resolve: its engine means a TUnit entry point, while xunit.v3.core beside it is some
+        // reference's dependency (mutato's own Cli.Tests), and TUnit rejects xUnit's `-class`.
+        if (IsTUnitSuite(testDir))
+        {
+            return ["--treenode-filter", selection.TUnitTreeFilter(classes)];
+        }
+
+        // Then xUnit v3: even with an mtp-v2 adapter deployed, `dotnet exec tests.dll`
         // enters xunit's native in-proc console runner, which takes `-class` and REJECTS
         // `--filter-class` (exits non-zero -> every cold mutant scored Killed spuriously;
         // seen on the Brighter port). The mtp flavour only drives under an MTP host.
@@ -327,13 +346,13 @@ internal static class TestHostRegistry
             return selection.XunitClassArgs(classes, DeployedXunitV3Core(testDir));
         }
 
-        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
-        {
-            return ["--treenode-filter", selection.TUnitTreeFilter(classes)];
-        }
-
         return []; // unknown runner: don't risk an unrecognized option
     }
+
+    /// <summary>Whether TUnit's engine is beside the tests. Only a TUnit test project deploys it, so it wins over every
+    /// other framework's marker, which a referenced library can bring along (Cli.Tests carries xunit.v3.core and
+    /// xunit.v3.mtp-v1 through Mutato.Cli).</summary>
+    public static bool IsTUnitSuite(string testDir) => File.Exists(Path.Combine(testDir, "TUnit.Engine.dll"));
 
     /// <summary>The MTP host's spelling of <paramref name="selection"/> for a full pass, in the framework
     /// <c>FrameworkShim.Detect</c> picks from the same markers: xUnit's <c>--filter-class</c> /
@@ -341,15 +360,15 @@ internal static class TestHostRegistry
     /// <paramref name="classes"/>.</summary>
     public static string[] MtpFilterArgs(string testDir, TestSelection selection, IReadOnlyList<string> classes)
     {
+        if (IsTUnitSuite(testDir))
+        {
+            return ["--treenode-filter", selection.TUnitTreeFilter(classes)];
+        }
+
         if (File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v2.dll"))
             || File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v1.dll")))
         {
             return selection.XunitMtpClassArgs(classes);
-        }
-
-        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
-        {
-            return ["--treenode-filter", selection.TUnitTreeFilter(classes)];
         }
 
         throw new InvalidOperationException(
@@ -358,8 +377,7 @@ internal static class TestHostRegistry
 
     /// <summary>Whether a bare cold exec over this directory can be told which tests to run.</summary>
     public static bool ColdExecCanFilter(string testDir) =>
-        File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")) || File.Exists(
-            Path.Combine(testDir, "TUnit.Engine.dll"));
+        IsTUnitSuite(testDir) || File.Exists(Path.Combine(testDir, "xunit.v3.core.dll"));
 
     /// <summary>Fail-fast args for a bare cold `dotnet exec tests.dll` — the cold half of
     /// bail-on-first-failure, and on a hang-free suite the difference between paying one WHOLE
@@ -374,25 +392,20 @@ internal static class TestHostRegistry
     /// non-zero, which would score every cold mutant Killed spuriously. Silence beats a guess.</summary>
     public static string[] ColdExecBailArgs(string testDir)
     {
-        // xUnit v3 FIRST, mirroring ColdExecFilterArgs: a bare exec enters xunit's native console
-        // runner, whose spelling for this differs from MTP's and is not verified here. No option
-        // until it is.
-        if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
-        {
-            return [];
-        }
-
-        // TUnit's own "cancel the test run after the first test failure" — the same option the warm
-        // TUnit shim passes (TUnitShim.FailFastArgs), verified accepted by a bare exec on 1.66.
-        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+        // TUnit first, mirroring ColdExecFilterArgs: TUnit's own "cancel the test run after the first test
+        // failure" — the same option the warm TUnit shim passes (TUnitShim.FailFastArgs), verified accepted by a
+        // bare exec on 1.66.
+        if (IsTUnitSuite(testDir))
         {
             return ["--fail-fast"];
         }
 
-        return []; // unknown runner: never risk an unrecognized option
+        // xUnit v3: a bare exec enters xunit's native console runner, whose spelling for this differs from MTP's
+        // and is not verified here. No option until it is, and none for an unknown runner either.
+        return [];
     }
 
-    /// <summary>Build the warm host for the child's protocol loop. The tunit-runner → mtp fallback
+    /// <summary>Build the warm host for the child's protocol loop. The tunit → mtp fallback
     /// decision lives HERE: a suite whose TUnit the in-process driver cannot bind sends the WHOLE
     /// run to the MTP host so verdicts are never silently wrong.</summary>
     /// <returns>The host, the name it goes by, and why that differs from
@@ -410,7 +423,7 @@ internal static class TestHostRegistry
                 return (VsTestHost.Create(testDll, selection), hostKind, null);
             case "nunit":
                 return (NUnitHost.Create(testDll, selection), hostKind, null);
-            case "tunit-runner":
+            case "tunit":
                 try
                 {
                     return (await TUnitRunnerHost.CreateAsync(testDll, selection), hostKind, null);
@@ -420,7 +433,7 @@ internal static class TestHostRegistry
                     // The suite's TUnit or MTP has moved an internal the driver binds. The MTP host
                     // runs every TUnit, so the run goes there.
                     var reason = $"the in-process TUnit driver could not bind this suite ({e.GetType().Name}: {e.Message})";
-                    Console.Error.WriteLine($"[tunit-runner] {reason} — falling back to the MTP host for this run.");
+                    Console.Error.WriteLine($"[tunit] {reason} — falling back to the MTP host for this run.");
                     return (MtpHost.Create(testDll, selection), "mtp", reason);
                 }
             case "mtp":

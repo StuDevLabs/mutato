@@ -262,7 +262,7 @@ public class SeveralSuitesTests : IDisposable
     // ---- the history ------------------------------------------------------------------------------------------------
 
     private static SuiteDecision Decision(string setup, uint covering = 7, HistoryRoute route = HistoryRoute.Warm,
-        uint suite = 1) => new(covering, route, suite, setup, "tunit-runner");
+        uint suite = 1) => new(covering, route, suite, setup, "tunit");
 
     [Test]
     public async Task One_suites_decision_is_itself_and_several_combine_order_free()
@@ -290,7 +290,7 @@ public class SeveralSuitesTests : IDisposable
     }
 
     private static HistorySource Source(string setup) =>
-        new("", VerdictEpoch.Engine, "tunit-runner", 1, 10, setup);
+        new("", VerdictEpoch.Engine, "tunit", 1, 10, setup);
 
     [Test]
     public async Task A_survivor_of_several_suites_is_reused_only_under_the_same_set_of_setups()
@@ -310,9 +310,9 @@ public class SeveralSuitesTests : IDisposable
         var aOnly = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 7,
             Source: Source("tests=A"));
         await Assert.That(
-            h.CanReuse(aOnly, 7, HistoryRoute.Warm, "tunit-runner", 1, 10, "tests=A", "tests=A")).IsTrue();
+            h.CanReuse(aOnly, 7, HistoryRoute.Warm, "tunit", 1, 10, "tests=A", "tests=A")).IsTrue();
         await Assert.That(
-            h.CanReuse(aOnly, 7, HistoryRoute.Warm, "tunit-runner", 1, 10, "tests=A", ab.Setups)).IsFalse();
+            h.CanReuse(aOnly, 7, HistoryRoute.Warm, "tunit", 1, 10, "tests=A", ab.Setups)).IsFalse();
     }
 
     [Test]
@@ -353,10 +353,10 @@ public class SeveralSuitesTests : IDisposable
         var next = new RunHistory().Next(observed, a, 100,
         [
             new SuiteObservation(
-                new RecheckObservation(11, VerdictEpoch.Engine, "tunit-runner", "tests=A", RecheckAnswer.Clean, []),
+                new RecheckObservation(11, VerdictEpoch.Engine, "tunit", "tests=A", RecheckAnswer.Clean, []),
                 new MemoryRecord("tests=A", "", 1, 1, 100)),
             new SuiteObservation(
-                new RecheckObservation(22, VerdictEpoch.Engine, "tunit-runner", "tests=B", RecheckAnswer.Clean, []),
+                new RecheckObservation(22, VerdictEpoch.Engine, "tunit", "tests=B", RecheckAnswer.Clean, []),
                 new MemoryRecord("tests=B", "", 2, 2, 100)),
         ]);
 
