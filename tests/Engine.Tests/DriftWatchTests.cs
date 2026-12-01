@@ -16,8 +16,11 @@ namespace Engine.Tests;
 /// Both faults are injected through the worker's own <c>MUTATO_INJECT_*</c> knobs rather than a
 /// fixture that genuinely leaks: a real leak cannot be written down deterministically, and the
 /// detector's input is elapsed-vs-predicted either way.
+///
+/// <para>Each test works on its own copy of the fixture rather than under a fixture lock: locked,
+/// this class and its RerunDrift neighbour formed a ~2 min serial chain that outlasted the rest
+/// of the suite.</para>
 /// </summary>
-[NotInParallel("fixture:RerunDrift")]
 public class DriftWatchTests
 {
     // Two Ops classes of the drift-bench fixture: 24 mutants (16 before the Return family,
@@ -29,13 +32,13 @@ public class DriftWatchTests
     private const string OneClass = "RerunDrift.Ops00";
 
     private static ProcResult Run(
+        string fx,
         string filter,
         IReadOnlyDictionary<string, string>? env,
         string report,
         string workers)
     {
-        var fx = Harness.Fixture("RerunDrift");
-        return Harness.Mutate("RerunDrift", env,
+        return Harness.MutateIn(fx, env,
             "--project", Path.Combine(fx, "RerunDrift", "RerunDrift.csproj"),
             "--test-project", Path.Combine(fx, "RerunDrift.Xunit.Tests", "RerunDrift.Xunit.Tests.csproj"),
             "--filter", filter,
@@ -51,7 +54,7 @@ public class DriftWatchTests
     [Test]
     public async Task A_drifting_worker_is_recycled_and_no_verdict_moves()
     {
-        Harness.CleanFixture("RerunDrift");
+        var fx = Harness.CopyFixture("RerunDrift", "drift-recycle-fixture");
         var scratch = Harness.ScratchDir("drift-watch");
         var control = Path.Combine(scratch, "control.json");
         var drifting = Path.Combine(scratch, "drifting.json");
@@ -59,7 +62,7 @@ public class DriftWatchTests
         // The control, and the no-regression half of this test: a healthy worker on a healthy
         // suite must never trip the watch. A guard that fires on ordinary runs is worse than no
         // guard, because it teaches everyone to ignore it.
-        var clean = Run(OneClass, env: null, control, workers: "1");
+        var clean = Run(fx, OneClass, env: null, control, workers: "1");
         await Assert.That(clean.TimedOut).IsFalse().Because("mutato timed out:\n" + clean.Merged);
         await Assert.That(File.Exists(control)).IsTrue().Because($"no report (exit {clean.ExitCode}):\n{clean.Merged}");
         await Assert.That(clean.StdOut).DoesNotContain("drift watch recycled");
@@ -75,7 +78,7 @@ public class DriftWatchTests
         // and the one mutant after it cannot fill a second window. Exactly one recycle, and it
         // is that arithmetic rather than the wall clock that makes this deterministic. (Two
         // classes, 24 mutants since #412, would let the fresh worker fill a second window.)
-        var r = Run(OneClass, new Dictionary<string, string> { ["MUTATO_INJECT_DRIFT_MS"] = "120" },
+        var r = Run(fx, OneClass, new Dictionary<string, string> { ["MUTATO_INJECT_DRIFT_MS"] = "120" },
             drifting, workers: "1");
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(File.Exists(drifting)).IsTrue().Because($"no report (exit {r.ExitCode}):\n{r.Merged}");
@@ -101,12 +104,12 @@ public class DriftWatchTests
         // precondition: a squeeze scattered one-per-lane across a big sweep can never reach the
         // burst rule's three-in-a-row, and it is the only remedy that reaches contention mutato
         // did not create (a shared CI runner, where no internal gate can help).
-        Harness.CleanFixture("RerunDrift");
+        var fx = Harness.CopyFixture("RerunDrift", "drift-squeeze-fixture");
         var scratch = Harness.ScratchDir("drift-squeeze");
         var control = Path.Combine(scratch, "control.json");
         var squeezed = Path.Combine(scratch, "squeezed.json");
 
-        var clean = Run(TwoClasses, env: null, control, workers: "1");
+        var clean = Run(fx, TwoClasses, env: null, control, workers: "1");
         await Assert.That(clean.TimedOut).IsFalse().Because("mutato timed out:\n" + clean.Merged);
         await Assert.That(File.Exists(control)).IsTrue().Because($"no report (exit {clean.ExitCode}):\n{clean.Merged}");
         await Assert.That(clean.StdOut).DoesNotContain("re-scored once");
@@ -118,7 +121,7 @@ public class DriftWatchTests
         // NOT the remedy here, and a test that passed only because the worker was replaced would
         // be testing the wrong thing. The clean replay (#568) is off: its runs would take turns in the
         // every-4th count, and a squeezed replay moves its mutant to a fresh worker.
-        var r = Run(TwoClasses,
+        var r = Run(fx, TwoClasses,
             new Dictionary<string, string> { ["MUTATO_INJECT_SQUEEZE"] = "4", ["MUTATO_CLEAN_REPLAY"] = "0" },
             squeezed, workers: "1");
         await Assert
@@ -149,10 +152,10 @@ public class DriftWatchTests
         // EVERY run times out, so the burst rule fires — and the mutants it requeues are
         // genuinely hanging, which is the case that must not loop. Each gets exactly one
         // confirmation rerun in a fresh process, times out again, and keeps its Killed.
-        Harness.CleanFixture("RerunDrift");
+        var fx = Harness.CopyFixture("RerunDrift", "drift-timeouts-fixture");
         var report = Path.Combine(Harness.ScratchDir("drift-burst"), "report.json");
 
-        var r = Run(OneClass, new Dictionary<string, string> { ["MUTATO_INJECT_HANG"] = "1" },
+        var r = Run(fx, OneClass, new Dictionary<string, string> { ["MUTATO_INJECT_HANG"] = "1" },
             report, workers: "2");
 
         // Termination IS the requeue-once assertion: without the cap, every requeued mutant

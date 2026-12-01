@@ -90,37 +90,41 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "macOS nightly: run=$run ($reason)" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  test:
+  # The suites run as two jobs side by side, merged by a third. Engine.Tests is the long
+  # pole (~11 of a 16 min serial run on the 4-vCPU runner) and the only suite that needs the
+  # fixtures restored, so it gets a job and a bigger runner of its own; the rewriter, F# and
+  # CLI suites (~3.5 min together, no fixtures) fit inside its wall on a second runner.
+  #
+  # The platform list is shared by all three jobs. macOS runs nightly (scheduled, Linux
+  # already covered every push) and on manual dispatches, never on PRs or main pushes. Depot
+  # bills macOS at 20x its base Linux minute (10x the 4-vCPU runner). In the six weeks to
+  # 2026-09-11 the PR-triggered macOS lane was ~85% of this repo's Depot spend while catching
+  # nothing Linux missed outside one two-day window in early August; dropping it from PRs left
+  # the per-main-push lane at 55% of all Depot usage across the org (88 jobs, 28 Oct-27 Nov
+  # 2026). Nightly caps it at one run a day, and none on days main didn't change.
+  engine:
+    name: engine (${{ matrix.platform }})
     needs: macos-gate
     # The gate only runs on the nightly, so every other event sees it skipped.
     if: ${{ !cancelled() && (needs.macos-gate.result == 'skipped' || needs.macos-gate.outputs.run == 'true') }}
     strategy:
       fail-fast: false
       matrix:
-        # The engine suite runs fixture-keyed parallel pipelines, so cores are the
-        # bottleneck: the default depot-ubuntu-latest is 2 vCPUs and thrashes. The
-        # -4 runner halves-or-better the wall for ~the same vCPU-minutes.
-        #
-        # macOS runs nightly (scheduled, Linux already covered every push) and on
-        # manual dispatches, never on PRs or main pushes. Depot bills macOS at 20x
-        # its base Linux minute (10x the 4-vCPU runner). In the six weeks to
-        # 2026-09-11 the PR-triggered macOS lane was ~85% of this repo's Depot
-        # spend while catching nothing Linux missed outside one two-day window in
-        # early August; dropping it from PRs left the per-main-push lane at 55% of
-        # all Depot usage across the org (88 jobs, 28 Oct-27 Nov 2026). Nightly
-        # caps it at one run a day, and none on days main didn't change.
-        os: ${{ fromJSON(github.event_name == 'schedule' && '["depot-macos-latest"]' || github.event_name == 'workflow_dispatch' && '["depot-ubuntu-latest-4", "depot-macos-latest"]' || '["depot-ubuntu-latest-4"]') }}
-    runs-on: ${{ matrix.os }}
-    # A green Ubuntu run takes about 16 min, Engine.Tests about 13 of it, so 20 left no room for a slow runner.
+        platform: ${{ fromJSON(github.event_name == 'schedule' && '["macos"]' || github.event_name == 'workflow_dispatch' && '["linux", "macos"]' || '["linux"]') }}
+    # The engine suite runs fixture-keyed parallel pipelines (EnginePipelineLimit: 3/4 of
+    # the cores, capped at 6), so cores are the bottleneck: on 4 vCPUs it held 3 lanes busy
+    # for all but its serial tail. 8 vCPUs (6 lanes) is not the cheap win 2 -> 4 was: on
+    # #759 every test ran ~40% slower at 6 lanes, so the suite took 471 s vs ~650 s for
+    # ~45% more vCPU-minutes.
+    runs-on: ${{ matrix.platform == 'macos' && 'depot-macos-latest' || 'depot-ubuntu-latest-4' }}
     timeout-minutes: 30
-    env:
-      # TUnit writes an HTML report + a JSON sidecar per suite. The three suites
-      # below are separate STEPS of one job, and GitHub closes a step's summary
-      # file when the step ends — so TUnit's default cooperative merge can't
-      # rewrite an earlier step's block and each step would emit its own
-      # progressively-larger one. `defer` keeps the sidecars and the rolling
-      # merged report but writes no per-step blocks; the merge step at the end
-      # emits the single combined block instead.
+    env: &tunit-env
+      # TUnit writes an HTML report + a JSON sidecar per suite. Suites that are separate
+      # STEPS of one job can't share a summary block (GitHub closes a step's summary file
+      # when the step ends, so TUnit's cooperative merge can't rewrite an earlier step's
+      # block), and suites in separate JOBS can't see each other's at all. `defer` keeps
+      # the sidecars but writes no per-step blocks; each job uploads its sidecars and the
+      # report job merges them into the one combined block and HTML report.
       # github.workspace, not runner.temp: job-level env only resolves the github,
       # needs, strategy, matrix, vars, secrets and inputs contexts. `runner` here
       # fails the whole workflow at compile time — no jobs, no logs, just "this run
@@ -128,15 +132,9 @@ jobs:
       TUNIT_AGGREGATE_REPORTS: defer
       TUNIT_AGGREGATE_DIR: ${{ github.workspace }}/test-reports
       # TUnit self-uploads each suite's report when ACTIONS_RUNTIME_TOKEN is
-      # exported into the step. We upload one merged report ourselves below, so
-      # opt out rather than collect three redundant per-suite artifacts.
+      # exported into the step. We upload one merged report ourselves, so opt out
+      # rather than collect redundant per-suite artifacts.
       TUNIT_DISABLE_ARTIFACT_UPLOAD: true
-      # Stamp the runner into the FILE name, not just the artifact name: both jobs
-      # otherwise emit a `merged-report.html`, which is indistinguishable in a
-      # browser tab and collides the moment you download the two artifacts into
-      # one folder. matrix.os (not runner.os) — it's unique per job by construction
-      # even if the matrix ever grows a second runner on the same OS.
-      MERGED_REPORT: merged-report-${{ matrix.os }}.html
     steps:
       - uses: actions/checkout@v7
 
@@ -159,14 +157,55 @@ jobs:
       # .fsproj as well as .csproj: the RerunDrift fixture's F# leg (#302) is the only pairing
       # in the repo that can host the rerun-drift bug class, and a csproj-only glob would leave
       # its restore to the timed suite.
+      # One restore per core at a time: one after another, the 165 projects took ~2 min, nearly
+      # all of it per-invocation MSBuild startup; NuGet's global-folder locks make concurrent
+      # restores into one cache safe. xargs exits non-zero if any restore fails. getconf, not
+      # nproc: the macOS runner has no GNU coreutils.
+      # The first restore runs alone: a fresh SDK's first dotnet command runs the first-use
+      # setup (NuGet migrations, under a named mutex whose shm directory it creates), and
+      # concurrent first runs race on that directory (ENOENT from mkdirat, seen on #759).
       - name: Restore fixtures
         run: |
-          for proj in tests/fixtures/*/*/*.csproj tests/fixtures/*/*/*.fsproj; do
-            dotnet restore "$proj"
-          done
+          set -- tests/fixtures/*/*/*.csproj tests/fixtures/*/*/*.fsproj
+          dotnet restore -v q "$1"
+          shift
+          printf '%s\n' "$@" | xargs -P "$(getconf _NPROCESSORS_ONLN)" -n 1 dotnet restore -v q
 
       # TUnit runs on Microsoft.Testing.Platform: the test projects are executable
       # test hosts, run directly (not via `dotnet test`'s VSTest args like --logger).
+      - name: Engine regression suite
+        run: dotnet run --project tests/Engine.Tests/Engine.Tests.csproj -c Debug
+
+      # !cancelled() rather than always(): a failing suite is exactly the run you want the
+      # report for, but a cancelled one has nothing worth merging.
+      - name: Upload report sidecars
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: tunit-sidecars-engine-${{ matrix.platform }}
+          path: ${{ env.TUNIT_AGGREGATE_DIR }}/*.tunit-report.json
+          if-no-files-found: ignore
+          retention-days: 1
+
+  suites:
+    name: rewriter + cli (${{ matrix.platform }})
+    needs: macos-gate
+    if: ${{ !cancelled() && (needs.macos-gate.result == 'skipped' || needs.macos-gate.outputs.run == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(github.event_name == 'schedule' && '["macos"]' || github.event_name == 'workflow_dispatch' && '["linux", "macos"]' || '["linux"]') }}
+    runs-on: ${{ matrix.platform == 'macos' && 'depot-macos-latest' || 'depot-ubuntu-latest-4' }}
+    timeout-minutes: 20
+    env: *tunit-env
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      # None of these three suites reads tests/fixtures, so this job skips their restore.
       # The rewriter suite first: in-process over the linked rewrite core, seconds not
       # minutes, and it fails fastest on operator/schemata regressions.
       - name: Rewriter suite
@@ -174,47 +213,81 @@ jobs:
 
       # The F# twin of the rewriter suite: snippets through the real RewriteCore, each
       # compiled and activated by the target SDK's real fsc. It is the ONLY regression
-      # cover the F# front-end has. ~2.5 min here: it is CPU-bound on fsc launches, and
+      # cover the F# front-end has. ~2 min here: it is CPU-bound on fsc launches, and
       # only the snippet-EXECUTING part of a test is serialised (ExecutionGate), so keep
       # new fixtures off class-level [NotInParallel] — that left this runner at one core
       # for 3/4 of a 6-7 min step.
       - name: F# rewriter suite
+        if: ${{ !cancelled() }}
         run: dotnet run --project tests/FscRewriter.Tests/FscRewriter.Tests.csproj -c Debug
 
       # CLI unit suite: in-process over the CLI's internal pure pieces (ColdBudget.For,
-      # Worker.StderrDigest, git-scope diffing) via InternalsVisibleTo. Cheap, like the
-      # rewriter suite, and independent of the subprocess fixtures below.
+      # Worker.StderrDigest, git-scope diffing) via InternalsVisibleTo.
       - name: CLI unit suite
+        if: ${{ !cancelled() }}
         run: dotnet run --project tests/Cli.Tests/Cli.Tests.csproj -c Debug
 
-      - name: Engine regression suite
-        run: dotnet run --project tests/Engine.Tests/Engine.Tests.csproj -c Debug
+      - name: Upload report sidecars
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: tunit-sidecars-suites-${{ matrix.platform }}
+          path: ${{ env.TUNIT_AGGREGATE_DIR }}/*.tunit-report.json
+          if-no-files-found: ignore
+          retention-days: 1
 
-      # Fold the three suites into one HTML report and one job-summary block.
-      # !cancelled() rather than always(): a failing suite is exactly the run you
-      # want the report for, but a cancelled one has nothing worth merging. The
-      # sidecar guard keeps a build break from stacking a second red X on top of
-      # the real failure — merge exits 2 when it finds no sidecars at all.
+  # Fold every suite's sidecar into one HTML report and one job-summary block per platform.
+  report:
+    name: report (${{ matrix.platform }})
+    needs: [engine, suites]
+    # Skipped with the jobs it reports on (a nightly with nothing new); otherwise it runs
+    # whether they passed or failed, since a failing suite is the run you want the report for.
+    if: ${{ !cancelled() && (needs.engine.result != 'skipped' || needs.suites.result != 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(github.event_name == 'schedule' && '["macos"]' || github.event_name == 'workflow_dispatch' && '["linux", "macos"]' || '["linux"]') }}
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 5
+    env:
+      REPORT_DIR: ${{ github.workspace }}/test-reports
+      # Name the FILE by platform, not just the artifact: two downloaded
+      # `merged-report.html`s are indistinguishable in a browser tab and collide in one folder.
+      MERGED_REPORT: merged-report-${{ matrix.platform }}.html
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: tunit-sidecars-*-${{ matrix.platform }}
+          path: ${{ env.REPORT_DIR }}
+          merge-multiple: true
+
+      # The sidecar guard keeps a build break from stacking a second red X on top of
+      # the real failure: merge exits 2 when it finds no sidecars at all.
       # `tool exec` runs the tool straight from the feed: no global install, so
       # nothing depends on ~/.dotnet/tools being on PATH.
       - name: Merge test reports
-        if: ${{ !cancelled() }}
         run: |
-          if ! ls "$TUNIT_AGGREGATE_DIR"/*.tunit-report.json >/dev/null 2>&1; then
+          if ! ls "$REPORT_DIR"/*.tunit-report.json >/dev/null 2>&1; then
             echo "No TUnit report sidecars — the suites never got that far. Nothing to merge."
             exit 0
           fi
           dotnet tool exec TUnit.Reporting.Tool --version 1.63.0 --allow-roll-forward \
-            merge --directory "$TUNIT_AGGREGATE_DIR" \
-                  --output "$TUNIT_AGGREGATE_DIR/$MERGED_REPORT" \
+            merge --directory "$REPORT_DIR" \
+                  --output "$REPORT_DIR/$MERGED_REPORT" \
                   --github-summary
 
       # archive:false renders the single-file report inline in GitHub's artifact
       # viewer instead of handing back a zip (E32 finding — see report-spike.yml).
       - name: Upload merged test report
-        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: test-report-${{ matrix.os }}
-          path: ${{ env.TUNIT_AGGREGATE_DIR }}/${{ env.MERGED_REPORT }}
+          name: test-report-${{ matrix.platform }}
+          path: ${{ env.REPORT_DIR }}/${{ env.MERGED_REPORT }}
           archive: false
+          if-no-files-found: ignore

@@ -17,8 +17,10 @@ namespace Engine.Tests;
 /// operator each side, so a single leaked row names which side leaked. <c>--since</c>'s own
 /// pair lives in <see cref="SinceScopeTests"/>, where the scratch git repo it needs already
 /// stands up.</para>
+///
+/// <para>Every run works on its own copy of the fixture rather than under a fixture lock: locked,
+/// the class's ~2 min of runs formed one serial chain that outlasted the rest of the suite.</para>
 /// </summary>
-[NotInParallel("fixture:SelectionScope")]
 public class SelectionSentinelTests
 {
     const string Fixture = "SelectionScope";
@@ -42,17 +44,13 @@ public class SelectionSentinelTests
     /// here to catch.</summary>
     sealed record Selection(ProcResult Mutate, List<ReportMutant> Rows, string Report);
 
-    static Selection Run(params string[] extraArgs) =>
-        RunIn(Harness.Fixture(Fixture), clean: true, extraArgs);
+    static int runs;
 
-    static Selection RunIn(string dir, bool clean, params string[] extraArgs)
+    static Selection Run(params string[] extraArgs)
     {
-        if (clean)
-        {
-            Harness.CleanFixture(Fixture);
-        }
-
-        var report = Path.Combine(Harness.ScratchDir("selection-sentinel"), "report.json");
+        var key = "selection-sentinel-" + Interlocked.Increment(ref runs);
+        var dir = Harness.CopyFixture(Fixture, key + "-fixture");
+        var report = Path.Combine(Harness.ScratchDir(key), "report.json");
         var args = new List<string>
         {
             "--project",

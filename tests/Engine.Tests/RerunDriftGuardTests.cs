@@ -30,8 +30,11 @@ namespace Engine.Tests;
 /// What this asserts is therefore a shape, not a duration: no assembly name may MISS more than a
 /// handful of times. One miss is ordinary — discovery fires the handler before the host ALC has
 /// loaded the test closure. A miss that recurs thousands of times is the bug itself.</para>
+///
+/// <para>Each test works on its own copy of the fixture rather than under a fixture lock: locked,
+/// this class and its RerunDrift neighbour formed a ~2 min serial chain that outlasted the rest
+/// of the suite.</para>
 /// </summary>
-[NotInParallel("fixture:RerunDrift")]
 public class RerunDriftGuardTests
 {
     // Two of the fixture's twenty F# modules: 24 mutants, one lane, so a single worker sees more
@@ -49,10 +52,9 @@ public class RerunDriftGuardTests
             .DefaultIfEmpty(0)
             .Max();
 
-    private static ProcResult Run(IReadOnlyDictionary<string, string>? env, string report)
+    private static ProcResult Run(string fx, IReadOnlyDictionary<string, string>? env, string report)
     {
-        var fx = Harness.Fixture("RerunDrift");
-        return Harness.Mutate("RerunDrift", env,
+        return Harness.MutateIn(fx, env,
             "--project", Path.Combine(fx, "RerunDrift.FSharp", "RerunDrift.FSharp.fsproj"),
             "--test-project", Path.Combine(
                 fx,
@@ -67,7 +69,7 @@ public class RerunDriftGuardTests
     [Test]
     public async Task The_bind_odometer_catches_the_real_leak_and_stays_flat_without_it()
     {
-        Harness.CleanFixture("RerunDrift");
+        var fx = Harness.CopyFixture("RerunDrift", "rerun-drift-guard-fixture");
         var scratch = Harness.ScratchDir("rerun-drift-guard");
         var control = Path.Combine(scratch, "control.json");
         var leaking = Path.Combine(scratch, "leaking.json");
@@ -77,7 +79,7 @@ public class RerunDriftGuardTests
         // THE GUARD. A healthy engine runs the one pairing in this repo that CAN drift, and its
         // workers resolve everything they are asked for: no name comes back unresolved twice, so
         // nothing accumulates and no rerun can cost more than the one before it.
-        var clean = Run(new Dictionary<string, string> { ["MUTATO_BIND_TRACE"] = cleanTrace }, control);
+        var clean = Run(fx, new Dictionary<string, string> { ["MUTATO_BIND_TRACE"] = cleanTrace }, control);
         await Assert.That(clean.TimedOut).IsFalse().Because("mutato timed out:\n" + clean.Merged);
         await Assert.That(File.Exists(control)).IsTrue().Because($"no report (exit {clean.ExitCode}):\n{clean.Merged}");
         await Assert.That(WorstRepeatedMiss(cleanTrace)).IsLessThan(5).Because(
@@ -111,7 +113,7 @@ public class RerunDriftGuardTests
         var mine = AssemblyName.GetAssemblyName(
             Path.Combine(Path.GetDirectoryName(Harness.MutateDll)!, "FSharp.Core.dll")).Version!;
         var theirs = AssemblyName.GetAssemblyName(Path.Combine(
-            Harness.Fixture("RerunDrift"), "RerunDrift.FSharp.XunitV2.Tests",
+            fx, "RerunDrift.FSharp.XunitV2.Tests",
             "bin", "mutato-Debug", "net10.0", "FSharp.Core.dll")).Version!;
         await Assert.That(theirs).IsGreaterThan(mine).Because(
             $"the fixture carries FSharp.Core {theirs} and mutato now ships {mine}. This guard "
@@ -125,7 +127,7 @@ public class RerunDriftGuardTests
         // fixture that had quietly stopped reproducing (a pin that stopped skewing, an adapter
         // that stopped re-entering) would read exactly like a healthy engine — and it is a real
         // failure mode here, not a hypothetical: it is how this fixture behaved on its first draft.
-        var leaky = Run(new Dictionary<string, string>
+        var leaky = Run(fx, new Dictionary<string, string>
         {
             ["MUTATO_INJECT_NAIVE_RESOLVER"] = "1",
             ["MUTATO_BIND_TRACE"] = leakyTrace,
