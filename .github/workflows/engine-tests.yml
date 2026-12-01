@@ -113,9 +113,10 @@ jobs:
         platform: ${{ fromJSON(github.event_name == 'schedule' && '["macos"]' || github.event_name == 'workflow_dispatch' && '["linux", "macos"]' || '["linux"]') }}
     # The engine suite runs fixture-keyed parallel pipelines (EnginePipelineLimit: 3/4 of
     # the cores, capped at 6), so cores are the bottleneck: on 4 vCPUs it held 3 lanes busy
-    # for all but its serial tail. 8 vCPUs give it the full 6 lanes for about the same
-    # vCPU-minutes, as the move from 2 to 4 vCPUs did.
-    runs-on: ${{ matrix.platform == 'macos' && 'depot-macos-latest' || 'depot-ubuntu-latest-8' }}
+    # for all but its serial tail. 8 vCPUs (6 lanes) is not the cheap win 2 -> 4 was: on
+    # #759 every test ran ~40% slower at 6 lanes, so the suite took 471 s vs ~650 s for
+    # ~45% more vCPU-minutes.
+    runs-on: ${{ matrix.platform == 'macos' && 'depot-macos-latest' || 'depot-ubuntu-latest-4' }}
     timeout-minutes: 30
     env: &tunit-env
       # TUnit writes an HTML report + a JSON sidecar per suite. Suites that are separate
