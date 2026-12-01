@@ -347,7 +347,13 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
         } = new();
     }
 
-    /// <summary>The command line TUnit sees: fail-fast and a parallelism of one, set per run.</summary>
+    /// <summary>
+    /// The command line TUnit sees: fail-fast and a parallelism of one, set per run. Adaptive parallelism
+    /// (TUnit 1.88+) can be turned on from a suite's own [Before(TestDiscovery)] hook, which mutato runs, and
+    /// its maximum then replaces the configured one, so TUnit raises the limit past one once it finds headroom.
+    /// A maximum on the command line beats the hook's, so pinning it to one keeps the limit fixed; earlier
+    /// TUnit never asks for it.
+    /// </summary>
     private sealed class RunOptions : ICommandLineOptions
     {
         private volatile bool _failFast;
@@ -363,7 +369,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
             arguments = optionName switch
             {
                 "fail-fast" when _failFast => [],
-                "maximum-parallel-tests" => ["1"],
+                "maximum-parallel-tests" or "adaptive-max-parallel-tests" => ["1"],
                 "disable-logo" => [],
                 _ => null,
             };

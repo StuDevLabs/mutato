@@ -13,6 +13,14 @@ internal static class TestHostEnv
 {
     public const string TieredPgoVariable = "DOTNET_TieredPGO";
 
+    public static readonly string[] AdaptiveParallelismVariables =
+    [
+        "TUNIT_ADAPTIVE_PARALLELISM",
+        "TUNIT_ADAPTIVE_MIN_PARALLEL_TESTS",
+        "TUNIT_ADAPTIVE_MAX_PARALLEL_TESTS",
+        "TUNIT_SHARED_PARALLEL_BUDGET",
+    ];
+
     public static void Scrub(ProcessStartInfo psi)
     {
         // Verify-based snapshot tests pop a diff tool and write the clipboard on failure.
@@ -36,6 +44,15 @@ internal static class TestHostEnv
         psi.Environment["TUNIT_DISABLE_HTML_REPORTER"] = "true";
         psi.Environment.Remove("TUNIT_AGGREGATE_DIR");
         psi.Environment.Remove("TUNIT_AGGREGATE_REPORTS");
+
+        // TUnit's adaptive parallelism and shared budget (1.88+). Mutato decides how much runs at once on the
+        // machine. Adaptive mode would raise the in-process host past its one test at a time, and in a cold run
+        // it only adds overhead: our other lanes keep the CPUs busy, so it never finds the headroom to raise.
+        // A shared budget would add every worker to the user's own test processes' budget.
+        foreach (var name in AdaptiveParallelismVariables)
+        {
+            psi.Environment.Remove(name);
+        }
 
         // Tiered PGO puts an instrumented tier between tier 0 and tier 1 and JITs every hot method a
         // second time to collect a profile, an investment a long-running service repays and a test

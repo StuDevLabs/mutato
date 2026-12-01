@@ -17,6 +17,19 @@ public class TestHostEnvTests
     }
 
     [Test]
+    [Arguments("TUNIT_ADAPTIVE_PARALLELISM")]
+    [Arguments("TUNIT_ADAPTIVE_MIN_PARALLEL_TESTS")]
+    [Arguments("TUNIT_ADAPTIVE_MAX_PARALLEL_TESTS")]
+    [Arguments("TUNIT_SHARED_PARALLEL_BUDGET")]
+    public async Task A_test_host_does_not_inherit_TUnits_parallelism_controls(string name)
+    {
+        var psi = new ProcessStartInfo("dotnet");
+        psi.Environment[name] = "1";
+        TestHostEnv.Scrub(psi);
+        await Assert.That(psi.Environment.ContainsKey(name)).IsFalse();
+    }
+
+    [Test]
     [Arguments("DOTNET_TieredPGO")]
     [Arguments("COMPlus_TieredPGO")]
     public async Task A_tiered_PGO_setting_the_user_made_is_kept(string name)

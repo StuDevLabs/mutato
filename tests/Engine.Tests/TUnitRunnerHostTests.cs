@@ -71,6 +71,18 @@ public class TUnitRunnerHostTests
         await Assert.That(statuses["a - b"]).IsEqualTo("Killed").Because(r.Merged);
     }
 
+    /// <summary>The suite turns on TUnit's adaptive parallelism from a hook with a maximum of 8, and its tests
+    /// fail on this host if another test is in flight. Unpinned, TUnit raised the limit within seconds and the
+    /// baseline went red.</summary>
+    [Test, NotInParallel("fixture:TUnitAdaptiveLimit")]
+    public async Task Adaptive_parallelism_set_by_the_suite_keeps_one_test_at_a_time()
+    {
+        var (r, statuses, _) = await Run("TUnitAdaptiveLimit");
+
+        await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
+        await Assert.That(statuses["a - b"]).IsEqualTo("Killed").Because(r.Merged);
+    }
+
     /// <summary>Under the mutant the test's data source throws, so TUnit can't build the test, and a run
     /// filtered to its uid drops it without a result. The runner counts the missing result as a failure, as a
     /// whole-suite run reports it, so the mutant is killed.</summary>
