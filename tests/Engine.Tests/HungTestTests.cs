@@ -6,8 +6,10 @@ namespace Engine.Tests;
 /// A test that never completes during the coverage passes (#492). On every host the silence limit
 /// has to fire, the worker has to die, and the report has to say it was a hang and name the test.
 /// A hang in the first pass ends the run; a hang in the second loses only the recheck.
+///
+/// Each case runs on its own copy of its fixture, not under a fixture lock: locked, the eight
+/// cases (~2 min) ran as one serial chain that outlasted the rest of the suite on CI.
 /// </summary>
-[NotInParallel(["fixture:HungTest", "fixture:HungXunit", "fixture:HungVsTest"])]
 public class HungTestTests
 {
     // Above the 30 s at which the MTP worker writes its "running..." line to the protocol pipe, so a
@@ -22,12 +24,11 @@ public class HungTestTests
     private static (ProcResult Result, string Report, string PidFile) Run(string fixture, string name, int hangOnRun,
         int silenceMs, string[] extra)
     {
-        Harness.CleanFixture(fixture);
         var scratch = Harness.ScratchDir("hung-" + name);
         var pidFile = Path.Combine(scratch, "worker.pid");
         var report = Path.Combine(scratch, "report.json");
-        var fx = Harness.Fixture(fixture);
-        var r = Harness.Mutate(fixture,
+        var fx = Harness.CopyFixture(fixture, "hung-" + name + "-fixture");
+        var r = Harness.MutateIn(fx,
             new Dictionary<string, string>
             {
                 ["HUNG_TEST_ON_RUN"] = hangOnRun.ToString(),
