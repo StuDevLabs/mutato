@@ -161,10 +161,15 @@ jobs:
       # all of it per-invocation MSBuild startup; NuGet's global-folder locks make concurrent
       # restores into one cache safe. xargs exits non-zero if any restore fails. getconf, not
       # nproc: the macOS runner has no GNU coreutils.
+      # The first restore runs alone: a fresh SDK's first dotnet command runs the first-use
+      # setup (NuGet migrations, under a named mutex whose shm directory it creates), and
+      # concurrent first runs race on that directory (ENOENT from mkdirat, seen on #759).
       - name: Restore fixtures
         run: |
-          printf '%s\n' tests/fixtures/*/*/*.csproj tests/fixtures/*/*/*.fsproj \
-            | xargs -P "$(getconf _NPROCESSORS_ONLN)" -n 1 dotnet restore -v q
+          set -- tests/fixtures/*/*/*.csproj tests/fixtures/*/*/*.fsproj
+          dotnet restore -v q "$1"
+          shift
+          printf '%s\n' "$@" | xargs -P "$(getconf _NPROCESSORS_ONLN)" -n 1 dotnet restore -v q
 
       # TUnit runs on Microsoft.Testing.Platform: the test projects are executable
       # test hosts, run directly (not via `dotnet test`'s VSTest args like --logger).
