@@ -9,7 +9,7 @@ namespace Cli.Tests;
 /// <summary>
 /// #575: the covered score alone read "nice and tight" on Stateless (89.6%) while a quarter of its mutants had no
 /// covering test (67.4% counting them, Stryker's headline). The summary prints both scores; past a 10%
-/// NoCoverage share it qualifies a good verdict with "where tested" and names the untested files.
+/// NoCoverage share it qualifies an at/above-high verdict with "where tested" and names the untested files.
 /// <c>thresholds.basis: "all"</c> moves the verdict and the break gate onto the all-mutants score, as Stryker's
 /// thresholds read it. Fluent <c>return this → null</c> survivors fold into one row per file.
 /// The numbers are the Nov 2026 sweep's (docs/REALWORLD-OSS-SWEEP-2026-11.md).
@@ -69,12 +69,12 @@ public class ScoreSummaryTests
     }
 
     [Test]
-    public async Task A_large_untested_share_qualifies_the_verdict_and_names_the_files()
+    public async Task A_large_untested_share_names_the_files()
     {
         var lines = Lines(Stateless());
 
         await Assert.That(lines[0]).IsEqualTo(
-            "  score     89.6% covered · nice and tight where tested · 67.4% of all mutants (241 no-cover)");
+            "  score     89.6% covered · 67.4% of all mutants (241 no-cover)");
         await Assert.That(lines[1]).IsEqualTo(
             "  untested  241 of 972 mutants (25%) have no covering test — StateConfiguration.Async.cs 100, "
             + "StateConfiguration.cs 94, StateMachine.cs 10, +5 more files");
@@ -93,13 +93,13 @@ public class ScoreSummaryTests
     }
 
     [Test]
-    public async Task A_small_untested_share_leaves_the_verdict_alone_and_names_nothing()
+    public async Task A_small_untested_share_names_nothing()
     {
         // FluentValidation: 98 of 3,037 (3%).
         var lines = Lines(Summary(Outcome(2775, 164, noCoverage: 98), null));
 
         await Assert.That(lines[0]).IsEqualTo(
-            "  score     94.4% covered · nice and tight · 91.4% of all mutants (98 no-cover)");
+            "  score     94.4% covered · 91.4% of all mutants (98 no-cover)");
         await Assert.That(Row(lines, "untested")).IsNull();
     }
 
@@ -107,7 +107,7 @@ public class ScoreSummaryTests
     public async Task One_score_prints_when_the_two_are_the_same_or_one_is_empty()
     {
         await Assert.That(Lines(Summary(Outcome(94, 6), null))[0]).IsEqualTo(
-            "  score     94.0% covered · nice and tight");
+            "  score     94.0% covered");
         // Nothing covered: "no covered mutants" already says it, and 0% of all adds nothing.
         var none = Lines(Summary(Outcome(0, 0, noCoverage: 3), null));
         await Assert.That(none[0]).IsEqualTo("  score     0.0% covered · no covered mutants");
@@ -124,9 +124,8 @@ public class ScoreSummaryTests
         await Assert.That(ExitCodes.ForReport(
                 Outcome(655, 76, noCoverage: 241), aborted: false, thresholdBreak: 80, ScoreBasis.All))
             .IsEqualTo(2);
-        // The all-mutants score already counts the untested mutants, so its verdict isn't qualified.
         await Assert.That(Lines(Stateless(basis: ScoreBasis.All))[0])
-            .IsEqualTo("  score     67.4% of all mutants · room to grow · 89.6% covered (241 no-cover)");
+            .IsEqualTo("  score     67.4% of all mutants · 89.6% covered (241 no-cover)");
     }
 
     [Test]

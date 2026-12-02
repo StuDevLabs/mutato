@@ -87,7 +87,7 @@ mutato: 67 mutants (67 source-mapped) in all types — 67 warm, 0 cold(.cctor), 
   budget    : + 1.71 ms/test of dispatch in the prediction (coverage pass: 66 ms wall over 22 measured cases)
   replay    : 30 kill(s) replayed their failing test with no mutant active in the same worker (0.1s of lane time)
 
-  score     90.9% covered · nice and tight where tested · 44.8% of all mutants (34 no-cover)
+  score     90.9% covered · 44.8% of all mutants (34 no-cover)
   untested  34 of 67 mutants (51%) have no covering test — Operators.cs 34
 
   mutants   ✓ killed       30  █████████████████████▏
