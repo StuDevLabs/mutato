@@ -79,31 +79,34 @@ public static class ReportSchema
                 };
                 var replacement = Replacement(m);
 
+                var verdict = outcome.Of(m);
+                bool firstTouch = outcome.FirstTouchLeftWarm.Contains(m.Id);
+                bool unverified = !m.IsData && firstTouch && verdict.Status == MutantStatus.Survived;
                 var node = new JsonObject
                 {
                     ["id"] = m.Id.ToString(),
                     ["mutatorName"] = m.Operator,
                     ["replacement"] = replacement,
                     ["description"] = m.Symbol,
-                    // Static-data-table entries (--data-detail) are reported as Ignored so the
-                    // Stryker viewer/dashboard excludes them from the score, exactly as we do;
-                    // the real Killed/Survived outcome is preserved in statusReason.
-                    ["status"] = m.IsData ? "Ignored" : Status(outcome.StatusOf(m)),
+                    // Static-data-table entries (--data-detail) and unverified first-touch survivors (#682) are
+                    // reported as Ignored so the Stryker viewer/dashboard leaves them out of the score, exactly as we
+                    // do (#769); the real Killed/Survived outcome is preserved in statusReason.
+                    ["status"] = m.IsData || unverified ? "Ignored" : Status(verdict.Status),
                     ["location"] = location,
                 };
                 // Provenance (#467): the test that scored a kill, in the id space coveredBy uses so
                 // the viewer links the two, and a line on which path decided the verdict and why.
-                var verdict = outcome.Of(m);
                 if (verdict.KilledBy is { } killer)
                 {
                     node["killedBy"] = new JsonArray(killer);
                 }
-                // Most specific first: a data mutant's marker, then a caveat on the verdict (#567), then the path that
-                // decided it.
+                // Most specific first: why an Ignored mutant is ignored (its data or unverified marker, with the
+                // verdict it would have had), then a caveat on the verdict (#567), then the path that decided it.
                 string?[] reasons =
                 [
                     m.IsData ? $"data-coverage: {Status(verdict.Status)}" : null,
-                    outcome.FirstTouchLeftWarm.Contains(m.Id) ? RunOutcome.FirstTouchLeftWarmReason : null,
+                    unverified ? "unverified: Survived" : null,
+                    firstTouch ? RunOutcome.FirstTouchLeftWarmReason : null,
                     verdict.Reason ?? verdict.InferredReason,
                 ];
                 if (reasons.OfType<string>().ToList() is { Count: > 0 } parts)

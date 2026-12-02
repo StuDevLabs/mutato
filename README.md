@@ -125,7 +125,10 @@ a single test noticing. That is the whole point of mutation testing in one metho
 By default, every run also writes a self-contained **`.mutato/reports/mutation-report.html`**
 (gitignored automatically) showing each survivor as an exact source diff. Reports follow the
 standard [Stryker schema](https://stryker-mutator.io/), so `--json` output drops straight into any
-Stryker viewer or dashboard. Passing `--no-html` prints survivor diffs to the terminal instead, as
+Stryker viewer or dashboard. Mutants Mutato leaves out of its score, unverified first-touch survivors
+and data-table mutants, are `Ignored` there, with a `statusReason` that starts with the verdict they
+had (`unverified: Survived`, `data-coverage: Killed`), so a viewer scores the run as the console
+does. Passing `--no-html` prints survivor diffs to the terminal instead, as
 above. Pressing `Ctrl-C` aborts gracefully: in-flight mutants finish and the partial report is
 still written.
 

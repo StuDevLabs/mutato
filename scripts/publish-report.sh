@@ -72,16 +72,17 @@ import html, json, os, sys
 from collections import Counter
 
 # Scoring MUST agree with the number the report itself shows when you open it, or the index
-# quietly contradicts every link on it. Both rules below come from Assets/report.js: a
-# Timeout counts as killed (the mutant did change observable behaviour), and a `data`
-# mutant is excluded outright (it mutates test data, not the code under test).
+# quietly contradicts every link on it. The rules below come from Assets/report.js: a
+# Timeout counts as killed (the mutant did change observable behaviour), a `data` mutant is
+# excluded outright (it mutates test data, not the code under test), and so is a `firstTouch`
+# survivor (unverified, #682).
 def tally(report):
     c = Counter()
     for f in report.get("files", []):
         for m in f.get("mutants", []):
-            if m.get("data"):
-                continue
             s = m.get("status")
+            if m.get("data") or (m.get("firstTouch") and s == "Survived"):
+                continue
             c["Killed" if s == "Timeout" else s] += 1
     return c
 
