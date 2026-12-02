@@ -57,6 +57,9 @@ public class ParityTests
             + "value and only the call's arguments are mutated"),
         ("C# behaviour: range-table collapse (#613)",
             "a long `||` chain of constant ranges still mutates term by term in F#"),
+        ("C# behaviour: DEBUG/TRACE [Conditional] methods are invariants (#764)",
+            "C# carves a call whose resolved method's [Conditional] symbols are all DEBUG or TRACE; untyped F# sees no "
+            + "attributes on a callee declared in another file, so only the `invariantTypes` rows are carved"),
     ];
 
     [Test]
