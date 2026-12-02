@@ -52,13 +52,14 @@ Where a key's name differs from its flag:
 | `html-report` | `--html` |
 
 A config that still uses one of these keys' old names (`project`,
-`test-project`, `test-class`, `exclude-test-class`, `tests`, `tf`, `audit`,
-`json`, `html`) is refused with the new name, rather than having the key
-ignored.
+`tests-project`, `test-project`, `test-class`, `exclude-test-class`, `tests`,
+`tf`, `audit`, `json`, `html`) is refused with the new name, rather than having
+the key ignored. The run lists every old name the file uses at once.
 
 A key that takes a list (`projects`, `test-projects`, `files`, `test-classes`,
 `exclude-test-classes`, `operators`, `ignore-methods`) always takes a JSON array,
-even of one entry. On the command line, `--project` and `--test-project`
+even of one entry. A single value is refused with the array to write instead
+(`'projects' takes a list: ["src/Foo/Foo.csproj"]`). On the command line, `--project` and `--test-project`
 repeat, `--files` takes a comma-separated list, and `--test-class` and
 `--exclude-test-class` take either; `ignore-methods` has no flag, and the
 operators each have their own (below).

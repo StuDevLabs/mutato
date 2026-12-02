@@ -187,6 +187,9 @@ public class DetachedRunTests
         // A config the run would refuse on load is refused at the start, before a run id is handed out.
         File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "since": "release", "project": ["src/A.csproj"] }""");
         await Assert.That(RunCommands.DefaultScope(dir, none).Refusal!).Contains("'project' was renamed to 'projects'");
+        File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "since": "release", "tests-project": "t.csproj" }""");
+        await Assert.That(RunCommands.DefaultScope(dir, none).Refusal!)
+            .Contains("'tests-project' was renamed to 'test-projects', which takes a list");
     }
 
     [Test]

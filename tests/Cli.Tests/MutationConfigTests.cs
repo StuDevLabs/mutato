@@ -95,23 +95,61 @@ public class MutationConfigTests : IDisposable
     public async Task A_list_key_takes_only_an_array()
     {
         // No string shorthand for a list (pre-release, ADR 0002's amendment): one shape, so a second entry is a line,
-        // not a rewrite. Each arm here is a JsonException, which Load turns into an exit; the deserializer is the seam.
-        foreach (var key in new[]
+        // not a rewrite. Load refuses one value with the key and the array to write instead (#768), rather than
+        // System.Text.Json's "could not be converted to System.String[]"; Load exits, so UpgradeErrors is the seam.
+        string[] listKeys =
+        [
+            .. ConfigJsonContext.Default.MutationConfig.Properties
+                .Where(p => p.PropertyType == typeof(string[]))
+                .Select(p => p.Name)
+        ];
+        await Assert.That(listKeys).Contains("projects");
+        await Assert.That(listKeys).Contains("ignore-methods");
+
+        foreach (var key in listKeys)
         {
-            "projects",
-            "test-projects",
-            "files",
-            "test-classes",
-            "exclude-test-classes",
-            "operators"
-        })
-        {
-            await Assert
-                .That(() => JsonSerializer.Deserialize($$"""{ "{{key}}": "one" }""",
-                    ConfigJsonContext.Default.MutationConfig))
-                .Throws<JsonException>()
+            await Assert.That(MutationConfig.UpgradeErrors($$"""{ "{{key}}": "one" }"""))
+                .IsEquivalentTo([$$"""'{{key}}' takes a list: ["one"]"""])
                 .Because(key);
+            await Assert.That(MutationConfig.UpgradeErrors($$"""{ "{{key}}": ["one"] }""")).IsEmpty().Because(key);
         }
+        await Assert.That(MutationConfig.UpgradeErrors("""{ "files": 3 }""")).IsEquivalentTo([
+            "'files' takes a list: [3]"
+        ]);
+    }
+
+    [Test]
+    public async Task A_config_init_wrote_before_the_renames_gets_every_fix_in_one_run()
+    {
+        // The shape `mutato init` wrote until Nov 29 (one value as a plain string, `tests-project`): the run names both
+        // renames, and the array each value needs, at once (#768) instead of one problem per run.
+        var errors = MutationConfig.UpgradeErrors(
+            """
+            {
+              "$schema": "https://mutato.dev/schema/v1/config.json",
+              "project": "src/Foo/Foo.csproj",
+              "tests-project": "test/Foo.Tests/Foo.Tests.csproj",
+              "tf": "net8.0",
+              // JSONC, as the loader reads it
+              "workers": 2,
+            }
+            """);
+
+        await Assert.That(errors).IsEquivalentTo([
+            """'project' was renamed to 'projects', which takes a list: ["src/Foo/Foo.csproj"]""",
+            """'tests-project' was renamed to 'test-projects', which takes a list: ["test/Foo.Tests/Foo.Tests.csproj"]""",
+            "'tf' was renamed to 'target-framework'"
+        ]);
+    }
+
+    [Test]
+    public async Task A_type_error_elsewhere_does_not_hide_the_upgrade_errors()
+    {
+        // `workers` as a string fails deserialization; the renames still come out first, in the same run.
+        await Assert.That(MutationConfig.UpgradeErrors("""{ "test-project": ["t.csproj"], "workers": "4" }"""))
+            .IsEquivalentTo(["'test-project' was renamed to 'test-projects'"]);
+        await Assert.That(MutationConfig.UpgradeErrors("[]")).IsEmpty();
+        await Assert.That(() => MutationConfig.UpgradeErrors("{ not json")).Throws<JsonException>();
     }
 
     [Test]
@@ -207,13 +245,12 @@ public class MutationConfigTests : IDisposable
     [Test]
     public async Task A_renamed_key_is_an_error_naming_its_new_name()
     {
-        // Load exits on these, so the check is driven through the deserializer as Load drives it. Warning and ignoring
+        // Load exits on these, so the check is driven through UpgradeErrors as Load drives it. Warning and ignoring
         // `project` would let the run auto-discover a target other than the one the config names.
-        var cfg = JsonSerializer.Deserialize(
-            """{ "project": ["a.csproj"], "tf": "net8.0", "workers": 2, "filtr": "x" }""",
-            ConfigJsonContext.Default.MutationConfig)!;
+        var errors = MutationConfig.UpgradeErrors(
+            """{ "project": ["a.csproj"], "tf": "net8.0", "workers": 2, "filtr": "x" }""");
 
-        await Assert.That(cfg.RenamedKeyErrors()).IsEquivalentTo([
+        await Assert.That(errors).IsEquivalentTo([
             "'project' was renamed to 'projects'",
             "'tf' was renamed to 'target-framework'"
         ]);

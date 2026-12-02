@@ -256,15 +256,16 @@ internal static class RunQueries
     {
         repoDir = PathCanon.Full(repoDir);
         string? configPath = File.Exists(MutatoDir.ConfigPath(repoDir)) ? MutatoDir.ConfigPath(repoDir) : null;
-        var config = configPath is not null ? MutationConfig.TryPeek(null, repoDir) : null;
+        List<string> errors = [];
+        var config = configPath is not null ? MutationConfig.TryPeek(null, repoDir, out errors) : null;
         string? configProblem = configPath is null
             ? null
-            : config is null
-                ? $"{RunResults.Relative(repoDir, configPath)} can't be read (malformed JSON?): a run would refuse it"
-                : config.RenamedKeyErrors() is { Count: > 0 } renamed
-                    // As Load refuses it: the old key is otherwise only unknown, and discovery below would describe a
-                    // setup the run never reaches.
-                    ? $"{RunResults.Relative(repoDir, configPath)}: {string.Join("; ", renamed)}: a run would refuse it"
+            : errors.Count > 0
+                // As Load refuses it: an old key is otherwise only unknown, and discovery below would describe a setup
+                // the run never reaches.
+                ? $"{RunResults.Relative(repoDir, configPath)}: {string.Join("; ", errors)}: a run would refuse it"
+                : config is null
+                    ? $"{RunResults.Relative(repoDir, configPath)} can't be read (malformed JSON?): a run would refuse it"
                     : null;
 
         string Full(string p) => PathCanon.Full(Path.GetFullPath(p, repoDir));

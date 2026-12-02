@@ -63,11 +63,11 @@ internal static class RunCommands
     internal static (IReadOnlyList<string> Extra, string Label, string? Refusal) DefaultScope(string repoDir,
         ScopeFlags flags)
     {
-        var config = MutationConfig.TryPeek(flags.Config, repoDir);
-        if (config?.RenamedKeyErrors() is { Count: > 0 } renamed)
+        var config = MutationConfig.TryPeek(flags.Config, repoDir, out var errors);
+        if (errors.Count > 0)
         {
             // The run would refuse it on load; say so now rather than hand back the id of a run that fails at once.
-            return ([], "", $"the config uses renamed keys ({string.Join("; ", renamed)})");
+            return ([], "", $"the config needs upgrading ({string.Join("; ", errors)})");
         }
         var since = flags.Since ?? config?.Since;
         var files = flags.Files ?? (config?.Files is { Length: > 0 } globs ? string.Join(',', globs) : null);

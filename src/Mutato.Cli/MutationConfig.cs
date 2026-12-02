@@ -243,24 +243,25 @@ public sealed class MutationConfig
         MutationConfig cfg;
         try
         {
-            cfg = Deserialize(File.ReadAllText(path)) ?? new MutationConfig();
+            var json = File.ReadAllText(path);
+            // A key renamed before the first release fails rather than warning: ignoring `project` would let the
+            // run auto-discover a different target than the config names. Checked before deserializing, so a config
+            // from before the renames gets every fix in one run, not one per run (#768).
+            if (UpgradeErrors(json) is { Count: > 0 } errors)
+            {
+                foreach (var error in errors)
+                {
+                    Console.Error.WriteLine($"invalid config {path}: {error}");
+                }
+                Environment.Exit(1);
+            }
+            cfg = Deserialize(json) ?? new MutationConfig();
         }
         catch (JsonException e)
         {
             Console.Error.WriteLine($"invalid config {path}: {e.Message}");
             Environment.Exit(1);
             throw; // unreachable
-        }
-
-        // A key renamed before the first release fails rather than warning: ignoring `project` would let the
-        // run auto-discover a different target than the config names.
-        if (cfg.RenamedKeyErrors() is { Count: > 0 } renamed)
-        {
-            foreach (var error in renamed)
-            {
-                Console.Error.WriteLine($"invalid config {path}: {error}");
-            }
-            Environment.Exit(1);
         }
 
         // Unknown keys and operator names warn instead of silently doing nothing (or failing on a config
@@ -303,15 +304,23 @@ public sealed class MutationConfig
 
     /// <summary>The config a run in <paramref name="baseDir"/> would read, without any of <see cref="Load"/>'s exits or
     /// warnings: for a caller that only peeks at it (a detached start asking whether it names a scope, #641). Null when
-    /// there is none, or it can't be read.</summary>
-    internal static MutationConfig? TryPeek(string? explicitPath, string baseDir)
+    /// there is none, or it can't be read. <paramref name="errors"/> gets what <see cref="Load"/> would refuse it for
+    /// (<see cref="UpgradeErrors"/>); the config may still be null when there are some.</summary>
+    internal static MutationConfig? TryPeek(string? explicitPath, string baseDir, out List<string> errors)
     {
+        errors = [];
         var path = explicitPath is not null
             ? Path.GetFullPath(explicitPath, baseDir)
             : MutatoDir.ConfigPath(baseDir);
         try
         {
-            return File.Exists(path) ? Deserialize(File.ReadAllText(path)) : null;
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+            var json = File.ReadAllText(path);
+            errors = UpgradeErrors(json);
+            return Deserialize(json);
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -332,6 +341,8 @@ public sealed class MutationConfig
     internal static readonly IReadOnlyDictionary<string, string> RenamedKeys = new Dictionary<string, string>
     {
         ["project"] = "projects",
+        // init wrote `tests-project` until Nov 29 (#768); it went through `test-project` on the way.
+        ["tests-project"] = "test-projects",
         ["test-project"] = "test-projects",
         ["tests"] = "test-assembly",
         ["test-class"] = "test-classes",
@@ -342,13 +353,51 @@ public sealed class MutationConfig
         ["html"] = "html-report",
     };
 
-    /// <summary>One message per renamed key the file still uses (<see cref="RenamedKeys"/>); empty when none.</summary>
-    internal List<string> RenamedKeyErrors() =>
+    /// <summary>The keys that take a list (a JSON array, even of one entry).</summary>
+    static readonly HashSet<string> ListKeys =
     [
-        .. (UnknownKeys ?? []).Keys
-            .Where(RenamedKeys.ContainsKey)
-            .Select(key => $"'{key}' was renamed to '{RenamedKeys[key]}'")
+        .. ConfigJsonContext.Default.MutationConfig.Properties
+            .Where(p => p.PropertyType == typeof(string[]))
+            .Select(p => p.Name)
     ];
+
+    /// <summary>Every reason <see cref="Load"/> refuses a config that parses, one message each, read from the JSON
+    /// itself so a type error elsewhere can't hide them: a renamed key (<see cref="RenamedKeys"/>), and one value
+    /// where a list goes, with the array to write instead. Empty when none. Throws <see cref="JsonException"/> on
+    /// malformed JSON.</summary>
+    internal static List<string> UpgradeErrors(string json)
+    {
+        using var doc = JsonDocument.Parse(json, DocumentOptions);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            return [];
+        }
+        List<string> errors = [];
+        foreach (var prop in doc.RootElement.EnumerateObject())
+        {
+            var renamed = RenamedKeys.GetValueOrDefault(prop.Name);
+            var oneValue = ListKeys.Contains(renamed ?? prop.Name)
+                && prop.Value.ValueKind is not (JsonValueKind.Array or JsonValueKind.Null);
+            var shape = oneValue ? $"takes a list: [{prop.Value.GetRawText()}]" : null;
+            if (renamed is not null)
+            {
+                errors.Add(shape is null
+                    ? $"'{prop.Name}' was renamed to '{renamed}'"
+                    : $"'{prop.Name}' was renamed to '{renamed}', which {shape}");
+            }
+            else if (shape is not null)
+            {
+                errors.Add($"'{prop.Name}' {shape}");
+            }
+        }
+        return errors;
+    }
+
+    static readonly JsonDocumentOptions DocumentOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
 
     static void WarnUnknown(TextWriter diag, string path, string key) =>
         diag.WriteLine(

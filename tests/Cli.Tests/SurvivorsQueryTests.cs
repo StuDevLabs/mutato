@@ -467,6 +467,11 @@ public class SurvivorsQueryTests
         File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "project": ["src/A/A.csproj"], "tf": "net8.0" }""");
         await Assert.That(RunQueries.DescribeSetup(dir).ConfigProblem!)
             .Contains("'project' was renamed to 'projects'; 'tf' was renamed to 'target-framework'");
+
+        // One value where a list goes: named as Load names it, not "can't be read" (#768).
+        File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "projects": "src/A/A.csproj" }""");
+        await Assert.That(RunQueries.DescribeSetup(dir).ConfigProblem!)
+            .Contains("""'projects' takes a list: ["src/A/A.csproj"]""");
     }
 
     [Test]
