@@ -1,0 +1,28 @@
+before 5986 after 5902
+  KILLED gone: src/NodaTime/Calendars/BadiYearMonthDayCalculator.cs 63 Arithmetic | FirstYearOfStandardizedCalendar + YearInfoRaw.Length == BadiMaxYear + 1, | cold one-shot (static constructor): Addition — System.TypeInitializationException : The ty
+  KILLED gone: src/NodaTime/Calendars/BadiYearMonthDayCalculator.cs 63 Arithmetic | FirstYearOfStandardizedCalendar + YearInfoRaw.Length == BadiMaxYear + 1, | cold one-shot (static constructor): Addition — System.TypeInitializationException : The ty
+  KILLED gone: src/NodaTime/Calendars/BadiYearMonthDayCalculator.cs 63 Equality | FirstYearOfStandardizedCalendar + YearInfoRaw.Length == BadiMaxYear + 1, | cold one-shot (static constructor): Addition — System.TypeInitializationException : The ty
+  KILLED gone: src/NodaTime/Calendars/PersianYearMonthDayCalculator.cs 64 Arithmetic | Preconditions.DebugCheckArgumentRange(nameof(year), year, MinYear - 1, MaxYear + 1); | fresh worker, a warm-first kill read a second time: RoundtripFirstAndLastDays_AllCalendars
+  KILLED gone: src/NodaTime/Calendars/PersianYearMonthDayCalculator.cs 64 Arithmetic | Preconditions.DebugCheckArgumentRange(nameof(year), year, MinYear - 1, MaxYear + 1); | fresh worker, a warm-first kill read a second time: RoundtripFirstAndLastDays_AllCalendars
+  KILLED gone: src/NodaTime/Calendars/YearMonthDayCalculator.cs 111 Arithmetic | Preconditions.DebugCheckArgumentRange(nameof(year), year, MinYear - 1, MaxYear + 1); | fresh worker, a warm-first kill read a second time: GeneralWtoG(1,1,1,1844,3,21) — NodaTim
+  KILLED gone: src/NodaTime/Calendars/YearMonthDayCalculator.cs 111 Arithmetic | Preconditions.DebugCheckArgumentRange(nameof(year), year, MinYear - 1, MaxYear + 1); | fresh worker, a warm-first kill read a second time: FirstDayInWeekYearBeforeFirstYear_Badi
+  KILLED gone: src/NodaTime/OffsetTime.cs 49 Bitwise | Preconditions.DebugCheckArgument((nanosecondOfDayZeroOffset & ~NanosecondsMask) == 0, name | fresh worker, a warm-first kill read a second time: ToString_WithFormat — NodaTime.Utility
+  KILLED gone: src/NodaTime/OffsetTime.cs 49 Bitwise | Preconditions.DebugCheckArgument((nanosecondOfDayZeroOffset & ~NanosecondsMask) == 0, name | fresh worker, a warm-first kill read a second time: ToString_WithFormat — NodaTime.Utility
+  KILLED gone: src/NodaTime/OffsetTime.cs 49 Equality | Preconditions.DebugCheckArgument((nanosecondOfDayZeroOffset & ~NanosecondsMask) == 0, name | fresh worker, a warm-first kill read a second time: ToString_WithFormat — NodaTime.Utility
+  KILLED gone: src/NodaTime/Text/CompositePatternBuilder.cs 73 Pattern | Preconditions.DebugCheckState(patterns.All(p => p is IPartialPattern<T>), "All patterns sh | fresh worker, a warm-first kill read a second time: TestToString — NodaTime.Utility.DebugP
+  KILLED gone: src/NodaTime/Text/ValueCursor.cs 297 Comparison | Preconditions.DebugCheckArgument(maximumDigits <= scale, nameof(maximumDigits), | fresh worker, a warm-first kill read a second time: XmlSerialization — System.InvalidOpera
+  KILLED gone: src/NodaTime/Text/ValueCursor.cs 297 Comparison | Preconditions.DebugCheckArgument(maximumDigits <= scale, nameof(maximumDigits), | fresh worker, a warm-first kill read a second time: XmlSerialization — System.InvalidOpera
+  KILLED gone: src/NodaTime/TimeZones/PartialZoneIntervalMap.cs 108 Equality | Preconditions.DebugCheckArgument(current.Start == Instant.BeforeMinValue, nameof(maps), "F | warm lane: ToZonedClock_Iso — NodaTime.Utility.DebugPreconditionException : First partial 
+  KILLED gone: src/NodaTime/TimeZones/PartialZoneIntervalMap.cs 112 Equality | Preconditions.DebugCheckArgument(current.End == next.Start, nameof(maps), | warm lane: ToZonedClock_Iso — NodaTime.Utility.DebugPreconditionException : Maps must abut
+  KILLED gone: src/NodaTime/TimeZones/PartialZoneIntervalMap.cs 164 Equality | Preconditions.DebugCheckArgument(current != null, nameof(maps), "Collection of maps must n | warm lane: ToZonedClock_Iso — NodaTime.Utility.DebugPreconditionException : Collection of 
+  KILLED gone: src/NodaTime/TimeZones/PartialZoneIntervalMap.cs 165 Equality | Preconditions.DebugCheckArgument(current!.End == Instant.AfterMaxValue, nameof(maps), "Col | warm lane: ToZonedClock_Iso — NodaTime.Utility.DebugPreconditionException : Collection of 
+  KILLED gone: src/NodaTime/Utility/TickArithmetic.cs 63 Comparison | Preconditions.DebugCheckArgument(ticks >= 0, nameof(ticks), "Ticks must be non-negative"); | warm lane: ProviderReturnsBclDateTimeZoneForAllAdvertisedIds — NodaTime.Utility.DebugPreco
+  KILLED gone: src/NodaTime/Utility/TickArithmetic.cs 63 Comparison | Preconditions.DebugCheckArgument(ticks >= 0, nameof(ticks), "Ticks must be non-negative"); | warm lane: BclThroughHistory_Scriptural — NodaTime.Utility.DebugPreconditionException : Ti
+gone by sweep verdict: {'Survived': 65, 'Killed': 19}
+on a DebugCheck* line: {True: 79, False: 5}
+  other: ('src/NodaTime/CalendarSystem.cs', 505, 9, 505, 49, 'BlockRemoval') DebugValidateYearMonthDay(yearMonthDay);
+  other: ('src/NodaTime/CalendarSystem.cs', 516, 9, 516, 49, 'BlockRemoval') DebugValidateYearMonthDay(yearMonthDay);
+  other: ('src/NodaTime/CalendarSystem.cs', 591, 9, 591, 40, 'BlockRemoval') DebugValidateYearMonthDay(lhs);
+  other: ('src/NodaTime/CalendarSystem.cs', 592, 9, 592, 40, 'BlockRemoval') DebugValidateYearMonthDay(rhs);
+  other: ('src/NodaTime/CalendarSystem.cs', 600, 9, 600, 49, 'BlockRemoval') DebugValidateYearMonthDay(yearMonthDay);
+new: 0

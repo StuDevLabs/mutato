@@ -1,0 +1,10 @@
+== d52fec6a1
+semver-d52fec6a1.log:  ! lane 3: worker recycled — its reruns had drifted, getting steadily slower against what the coverage pass predicted. No budget was stretched; scored verdicts stand.
+semver-d52fec6a1.log:  score     90.2% covered · nice and tight · 88.1% of all mutants (30 no-cover)
+semver-d52fec6a1.log:            ✗ survived    126  ██▋
+semver-d52fec6a1.time:	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:53.44
+== 2a947f73a
+semver-2a947f73a.time:	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:19.09
+semver-2a947f73a.log:  ! lane 6: worker recycled — its reruns had drifted, getting steadily slower against what the coverage pass predicted. No budget was stretched; scored verdicts stand.
+semver-2a947f73a.log:  score     93.5% covered · nice and tight · 91.2% of all mutants (30 no-cover)
+semver-2a947f73a.log:            ✗ survived     80  █▋
