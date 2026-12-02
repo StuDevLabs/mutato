@@ -39,7 +39,23 @@ internal sealed class VsTestHost : ITestHost
 
     public static VsTestHost Create(string testDll, TestSelection? selection)
     {
-        var (adapters, cases) = Discover(testDll, selection);
+        // Discovery runs once per worker, and it runs the suite's data sources: xUnit 2 pre-enumerates theory rows,
+        // NUnit loads TestCaseSource. A row built in a static field is built here and never again, before any mutant is
+        // active, so neither a warm run nor a fresh worker's re-read sees a mutant in the code that built it (#763).
+        // Record what discovery reaches under the "*" of a hit outside any test, as the other in-process hosts do:
+        // that makes the mutant owe a cold run, which discovers with it active.
+        MutantContext.Recording = true;
+        AdapterSet adapters;
+        List<TestCase> cases;
+        try
+        {
+            (adapters, cases) = Discover(testDll, selection);
+        }
+        finally
+        {
+            MutantContext.Recording = false;
+        }
+
         WarmHostLoop.ExitIfNoCases(cases.Count, $"VSTest host: [{adapters.Names}]", testDll, selection);
         MutantContext.CurrentTestResolver = VsTestWorker.CurrentUidResolver;
         return new VsTestHost(adapters, cases);

@@ -184,3 +184,99 @@ public class ColdCctorTests
         await Assert.That(dataOnly[0].Status).IsEqualTo("NoCoverage").Because(r.Merged);
     }
 }
+
+/// <summary>
+/// #763: a test class's static theory data is built once, while the host discovers the suite, before any mutant is
+/// active. A mutant in the code that builds it is invisible to every warm read and to a fresh worker's re-read, which
+/// discovers first too; only a cold run, which discovers with the mutant active, sees it. Each in-process host records
+/// what discovery reaches under "*", the process sentinel, so the mutant owes that cold run.
+/// Revert check: discovering outside the recording (the VSTest host and the xUnit 3.x host before #763) scores the
+/// data-built mutant Survived: its one named test runs it but checks nothing.
+/// </summary>
+public class DiscoveryDataTests
+{
+    [Test]
+    [Arguments("VsTestOnly", "vstest", "using Xunit;")]
+    [Arguments("ColdCctor", "xunit", "")]
+    public async Task A_mutant_in_static_theory_data_built_at_discovery_is_killed_cold(
+        string fixture, string host, string usings)
+    {
+        var root = Harness.CopyFixture(fixture, $"discovery-data-{host}");
+        const string span = """
+            namespace Fixture;
+
+            public static class Span
+            {
+                public static string Describe(int lo, int hi)
+                {
+                    var wide = false;
+                    if (hi - lo > 10)
+                    {
+                        wide = true; // the mutant under test: true -> false
+                    }
+
+                    return wide ? "wide" : "narrow";
+                }
+            }
+            """;
+        File.WriteAllText(Path.Combine(root, fixture, "Span.cs"), span);
+        File.WriteAllText(Path.Combine(root, $"{fixture}.Tests", "SpanTests.cs"), usings + """
+
+            using Fixture;
+
+            namespace Fixture.Tests;
+
+            public class SpanTests
+            {
+                // Built in the class's static constructor, which discovery runs to enumerate the rows.
+                public static readonly TheoryData<int, int, string> Spans = new()
+                {
+                    { 0, 20, Span.Describe(0, 20) },
+                };
+
+                [Theory]
+                [MemberData(nameof(Spans))]
+                public void Wide_spans_are_wide(int lo, int hi, string described)
+                {
+                    Assert.Equal("wide", described);
+                    Assert.True(hi - lo > 10);
+                }
+
+                // Runs the mutant without checking what it returns, so it has a named covering test that passes.
+                [Fact]
+                public void Describes_any_span() => Assert.NotNull(Span.Describe(lo: 0, hi: 20));
+            }
+            """);
+        if (host == "xunit")
+        {
+            // xUnit 2 pre-enumerates theory rows at discovery by default; 3.x does when asked.
+            File.WriteAllText(
+                Path.Combine(root, $"{fixture}.Tests", "xunit.runner.json"),
+                """{ "preEnumerateTheories": true }""");
+            var csproj = Path.Combine(root, $"{fixture}.Tests", $"{fixture}.Tests.csproj");
+            File.WriteAllText(csproj, File.ReadAllText(csproj).Replace("</Project>", """
+                  <ItemGroup>
+                    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+                  </ItemGroup>
+                </Project>
+                """));
+        }
+
+        var report = Path.Combine(Harness.ScratchDir($"discovery-data-{host}-out"), "report.json");
+        var r = Harness.MutateIn(root,
+            "--project", Path.Combine(root, fixture, $"{fixture}.csproj"),
+            "--test-project", Path.Combine(root, $"{fixture}.Tests", $"{fixture}.Tests.csproj"),
+            "--test-class", "Fixture.Tests.SpanTests",
+            "--host", host,
+            "--json", report,
+            "--workers", "2",
+            "--no-history");
+
+        await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
+        var line = span.Split('\n').ToList().FindIndex(l => l.Contains("wide = true;")) + 1;
+        var mutant = Harness.ParseReport(report).Where(m => m.File == "Span.cs" && m.Line == line).ToList();
+        await Assert.That(mutant.Count).IsEqualTo(1).Because(r.Merged);
+        await Assert.That(mutant[0].Status).IsEqualTo("Killed").Because(r.Merged);
+    }
+}
