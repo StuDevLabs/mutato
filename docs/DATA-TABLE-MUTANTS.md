@@ -120,8 +120,12 @@ Calling the bucket **"data coverage"** communicates the same intent in language 
 
 A large all-literal collection is treated as data when it is either:
 
-1. **A static field/property initializer** — the classic reference table (its initializer runs in
-   the `.cctor`, so these are the expensive *cold* mutants). Covers `new T { … }`, `new[] { … }`,
+1. **A field or auto-property initializer**, static or instance. A static one is the classic reference
+   table (its initializer runs in the `.cctor`, so these are the expensive *cold* mutants). An instance
+   one runs once per instance, but its entries are the same reference data (#770: sqids'
+   settable `HashSet<string> BlockList { get; set; } = [ "0rgasm", … ]` gave 559 of the run's 575
+   survivors). A constructor body, a getter body and a lambda inside the initializer are not
+   initializers. Covers `new T { … }`, `new[] { … }`,
    the target-typed `new() { … }` idiom, **and the dictionary/indexer form
    `new() { [k] = v, … }`** (an `ObjectInitializerExpression`, distinguished from an
    object-*property* initializer by its `[key] =` / `ImplicitElementAccess` LHS).
@@ -314,8 +318,8 @@ excludes them from the score too while preserving each real outcome.
   `_inDataTable` set so each is tagged `Data`). The two object-creation visitors accept either a
   collection or a dictionary/indexer initializer via `IsTableInitializer`; `IsDataEntry` accepts
   literals, literal-argument object creations, and `[key] = data` dictionary entries (recursively).
-  `IsDataContext = InStaticDataMember || IsReadOnlyCollectionTarget || IsTableFactoryBody`
-  (pinned by `tests/Rewriter.Tests/TableFactoryTests.cs`). Catalog `Mutant` record gains
+  `IsDataContext = InDataMemberInitializer || IsReadOnlyCollectionTarget || IsTableFactoryBody`
+  (pinned by `tests/Rewriter.Tests/TableFactoryTests.cs` and `InstanceTableTests.cs`). Catalog `Mutant` record gains
   `Data`.
 - Env `MUTATO_DATA_DETAIL` (`src/Mutato.CscWrapper/Program.cs`), CLI `--data-detail` /
   config `DataDetail` (`src/Mutato.Cli/Program.cs`, `MutationConfig.cs`).
