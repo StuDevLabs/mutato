@@ -177,6 +177,51 @@ public class VerdictLedgerTests
     }
 
     [Test]
+    public async Task Stryker_json_scores_the_same_as_the_console_with_unverified_survivors()
+    {
+        // #769: the JSON marked unverified first-touch survivors Survived, so a Stryker-schema reader (the dashboard,
+        // mutation-testing-elements) scored them: Humanizer read 82.9% against the console's 85.6%. Score the JSON
+        // the way the elements metrics do and it must match the outcome, on both of its scores.
+        var dir = Directory.CreateTempSubdirectory("verdict-ledger-json-score");
+        try
+        {
+            var src = Path.Combine(dir.FullName, "Calc.cs");
+            await File.WriteAllTextAsync(src, "class Calc { int Add(int a, int b) => a + b; }\n");
+            var catalog = Enumerable.Range(1, 9).Select(i => M(i, isData: i == 9, file: src)).ToArray();
+            var ledger = new VerdictLedger();
+            ledger.Record(1, MutantStatus.Killed, killedBy: "T.A");
+            ledger.Record(2, MutantStatus.Killed, killedBy: "T.A");
+            ledger.Record(3, MutantStatus.Killed, killedBy: "T.A"); // first touch, but a kill stands
+            ledger.Record(4, MutantStatus.Survived);
+            ledger.Record(5, MutantStatus.Survived); // unverified
+            ledger.Record(6, MutantStatus.Survived); // unverified
+            ledger.Record(7, MutantStatus.NoCoverage);
+            ledger.Record(8, MutantStatus.Survived); // unverified
+            ledger.Record(9, MutantStatus.Survived); // data
+            var outcome = ledger.Snapshot(catalog, new HashSet<int> { 3, 5, 6, 8 });
+            await Assert.That(outcome.Unverified).IsEqualTo(3);
+
+            var statuses = JsonNode.Parse(ReportSchema.BuildReport(outcome))!["files"]!.AsObject()
+                .SelectMany(f => f.Value!["mutants"]!.AsArray())
+                .Select(m => m!["status"]!.GetValue<string>())
+                .ToList();
+
+            // mutation-testing-elements calculateMetrics: detected = Killed + Timeout; covered = detected + Survived;
+            // valid = covered + NoCoverage; Ignored, Pending, CompileError and RuntimeError are in neither.
+            int detected = statuses.Count(s => s is "Killed" or "Timeout");
+            int covered = detected + statuses.Count(s => s == "Survived");
+            int valid = covered + statuses.Count(s => s == "NoCoverage");
+            await Assert.That(100.0 * detected / covered).IsEqualTo(outcome.Score);
+            await Assert.That(100.0 * detected / valid).IsEqualTo(outcome.ScoreAll);
+            await Assert.That(statuses.Count(s => s == "Ignored")).IsEqualTo(outcome.Unverified + 1);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Stryker_json_traces_each_kill_to_its_test_and_reason()
     {
         // #467: a disputed kill must be traceable from the report alone — killedBy in the same
@@ -251,11 +296,16 @@ public class VerdictLedgerTests
             var byId = json["files"]!.AsObject()
                 .SelectMany(f => f.Value!["mutants"]!.AsArray())
                 .ToDictionary(m => m!["id"]!.GetValue<string>(), m => m!);
-            await Assert.That(byId["1"]["status"]!.GetValue<string>()).IsEqualTo("Survived");
+            // #769: Ignored, so a Stryker-schema reader leaves them out of its score as the console does; the verdict
+            // they would have had leads the statusReason, as a data mutant's does.
+            await Assert.That(byId["1"]["status"]!.GetValue<string>()).IsEqualTo("Ignored");
             await Assert.That(byId["1"]["statusReason"]!.GetValue<string>())
-                .IsEqualTo(RunOutcome.FirstTouchLeftWarmReason + "; warm lane: all 3 covering test(s) passed");
+                .IsEqualTo("unverified: Survived; " + RunOutcome.FirstTouchLeftWarmReason
+                    + "; warm lane: all 3 covering test(s) passed");
+            await Assert.That(byId["2"]["status"]!.GetValue<string>()).IsEqualTo("Ignored");
             await Assert.That(byId["2"]["statusReason"]!.GetValue<string>())
-                .IsEqualTo(RunOutcome.FirstTouchLeftWarmReason);
+                .IsEqualTo("unverified: Survived; " + RunOutcome.FirstTouchLeftWarmReason);
+            await Assert.That(byId["3"]["status"]!.GetValue<string>()).IsEqualTo("Killed");
             await Assert.That(byId["3"]["statusReason"]!.GetValue<string>()).IsEqualTo("warm lane: T.A — boom");
             await Assert.That(RunOutcome.FirstTouchLeftWarmReason).Contains("may not reproduce");
 
