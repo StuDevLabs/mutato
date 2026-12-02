@@ -545,10 +545,14 @@ public sealed class BuildTooling
     /// line above already states it verbatim.</summary>
     internal static string? ExplainBail(string reason) =>
         reason.StartsWith("injected runtime failed to compile", StringComparison.Ordinal)
-            ? IsLanguageVersionError(reason)
-                ? "mutato's own runtime, compiled into the target as __MutantContext.g.cs, uses a C# feature this project's LangVersion doesn't have. " +
-                  "That is a mutato bug, not yours: please report it. Raising <LangVersion> in the project works around it."
-                : "mutato's own runtime, compiled into the target as __MutantContext.g.cs, failed to compile there. That is a mutato bug, not the target's or a mutant's: please report it."
+            ? reason.Contains("error CS0103: The name 'AppDomain' does not exist", StringComparison.Ordinal)
+                ? "mutato's own runtime, compiled into the target as __MutantContext.g.cs, needs AppDomain, which this "
+                  + "target's framework lacks (.NET Standard 1.x and .NET Core 1.x have none). Retarget the project to "
+                  + "netstandard2.0 or later for the run."
+                : IsLanguageVersionError(reason)
+                    ? "mutato's own runtime, compiled into the target as __MutantContext.g.cs, uses a C# feature this project's LangVersion doesn't have. " +
+                      "That is a mutato bug, not yours: please report it. Raising <LangVersion> in the project works around it."
+                    : "mutato's own runtime, compiled into the target as __MutantContext.g.cs, failed to compile there. That is a mutato bug, not the target's or a mutant's: please report it."
             : reason.StartsWith("error outside mutated files", StringComparison.Ordinal)
                 ? "This is the engine failing open on a compile error it could not attribute to any one mutant."
                 : reason.StartsWith("backstop did not converge", StringComparison.Ordinal)

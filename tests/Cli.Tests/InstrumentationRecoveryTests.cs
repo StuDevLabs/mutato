@@ -157,6 +157,12 @@ public class InstrumentationRecoveryTests
                 BuildTooling.ExplainBail(
                 "injected runtime failed to compile: /src/obj/mutants/__MutantContext.g.cs(40,9): error CS0246: The type or namespace name 'AsyncLocal<>' could not be found"))
             .Contains("mutato bug").And.DoesNotContain("LangVersion");
+        // A framework without AppDomain (netstandard1.x is refused before the build, #767) is the target's
+        // framework, not a mutato bug.
+        await Assert.That(
+                BuildTooling.ExplainBail(
+                "injected runtime failed to compile: /src/obj/mutants/__MutantContext.g.cs(67,26): error CS0103: The name 'AppDomain' does not exist in the current context"))
+            .Contains("netstandard2.0").And.DoesNotContain("mutato bug");
         // The reason is free text from another process: an unrecognised verdict gets no
         // gloss rather than a guess, and the verbatim line above still stands.
         await Assert.That(BuildTooling.ExplainBail("something a later fsc-mutato invented")).IsNull();
