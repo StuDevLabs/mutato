@@ -151,6 +151,23 @@ public class ProjectDiscoveryTests : IDisposable
     }
 
     [Test]
+    public async Task A_shared_import_is_read_again_for_each_project_that_imports_it()
+    {
+        // A Directory.Build.props both projects share imports a file beside the project being built: only the helper
+        // has one, and that is where the suite's framework comes from. Reading the shared file once for the suite must
+        // not leave the helper's own reading of it unread.
+        var lib = Project("src/Foo", "Foo");
+        Write("shared/Directory.Build.props",
+            """<Project><Import Project="$(MSBuildProjectDirectory)/Framework.props" Condition="Exists('$(MSBuildProjectDirectory)/Framework.props')" /></Project>""");
+        Write("shared/Foo.Support/Framework.props",
+            """<Project><ItemGroup><PackageReference Include="xunit" /></ItemGroup></Project>""");
+        var support = Project("shared/Foo.Support", "Foo.Support", refs: [lib]);
+        var suite = Project("shared/Foo.Tests", "Foo.Tests", refs: [lib, support]);
+
+        await Assert.That(ProjectDiscovery.SuitesFor([lib], _root)).Contains(PathCanon.Full(suite));
+    }
+
+    [Test]
     public async Task A_suite_alone_derives_its_target_past_a_generator_it_takes_as_an_analyzer()
     {
         // --test-project src/Tomlyn.Tests with no --project (#765): the generator is no candidate target.

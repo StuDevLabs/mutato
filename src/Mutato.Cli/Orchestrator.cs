@@ -114,6 +114,8 @@ public static partial class Orchestrator
         var builds = new List<BuildOutput>();
         var hosts = new List<string?>();
         var left = new SortedDictionary<int, string>();
+        // Where each suite that built put its tests, those left out by their host gate too: their builds ran.
+        var builtDirs = new Dictionary<int, string>();
         plan.Bt.FailSoft = droppable;
         try
         {
@@ -144,6 +146,7 @@ public static partial class Orchestrator
                     buildPhase?.Stop();
                     return 1;
                 }
+                builtDirs[k] = PathCanon.Full(Path.GetDirectoryName(built.Tests)!);
                 string? host = null;
                 if (droppable)
                 {
@@ -168,6 +171,12 @@ public static partial class Orchestrator
             {
                 SetupLog.Line($"  ! {Path.GetFileName(plan.TestsProjects![k])} left out: {why}. Discovery found it; a "
                     + "suite named with --test-project stops the run instead");
+            }
+            if (LeftOutOverlap(plan.TestsProjects!, builtDirs, left.Keys.ToHashSet()) is { } overlap)
+            {
+                buildPhase?.Stop();
+                SetupLog.Refuse(overlap);
+                return 1;
             }
             if (Remaining(plan.Projects, plan.TestsProjects!, plan.Reaches!, left.Keys.ToHashSet(), plan.TargetsFound,
                     out var problem) is not { } kept)
@@ -1846,6 +1855,27 @@ public static partial class Orchestrator
         }
         problem = null;
         return (kept, Enumerable.Range(0, targets.Count).Where(i => reached.Contains(targets[i])).ToList());
+    }
+
+    /// <summary>Why a run can't go on without the suites at <paramref name="left"/> (#765); null when it can. A suite left
+    /// out by its host gate was built: if it built into a kept suite's output directory, its build may have replaced what
+    /// that suite's tests load, as <see cref="SuitesBuildProblem"/> refuses for two kept suites. <paramref name="builtDirs"/>:
+    /// each built suite's output directory, by its index in <paramref name="suites"/>.</summary>
+    internal static string? LeftOutOverlap(IReadOnlyList<string> suites, IReadOnlyDictionary<int, string> builtDirs,
+        IReadOnlySet<int> left)
+    {
+        foreach (var (k, dir) in builtDirs.Where(d => left.Contains(d.Key)).OrderBy(d => d.Key))
+        {
+            if (builtDirs.Where(d => !left.Contains(d.Key) && PathCanon.Comparer.Equals(d.Value, dir))
+                    .Select(d => d.Key).Order().FirstOrDefault(-1) is var kept and >= 0)
+            {
+                return $"{Path.GetFileName(suites[k])} and {Path.GetFileName(suites[kept])} both build into {dir}: "
+                    + $"the build of {Path.GetFileName(suites[k])}, left out, may have replaced what "
+                    + $"{Path.GetFileName(suites[kept])}'s tests load. Give them their own output paths, or name the "
+                    + "suites to run with --test-project";
+            }
+        }
+        return null;
     }
 
     /// <summary>The run as <see cref="Remaining"/> leaves it: its suites, targets, their history files and reach.</summary>

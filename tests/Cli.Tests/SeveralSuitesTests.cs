@@ -199,6 +199,21 @@ public class SeveralSuitesTests : IDisposable
         await Assert.That(p4).Contains("no test project is left to run");
     }
 
+    /// <summary>A suite left out by its host gate was built: one that built into a kept suite's output directory stops
+    /// the run, as two kept suites sharing one does (#765). One whose build failed has no directory to compare.</summary>
+    [Test]
+    public async Task A_left_out_suite_that_built_into_a_kept_suites_directory_stops_the_run()
+    {
+        IReadOnlyList<string> suites = ["/r/a/A.Tests.csproj", "/r/a/A.Aot.Tests.csproj", "/r/b/B.Tests.csproj"];
+        var dirs = new Dictionary<int, string> { [0] = "/r/a/bin", [1] = "/r/a/bin", [2] = "/r/b/bin" };
+
+        await Assert.That(Orchestrator.LeftOutOverlap(suites, dirs, new HashSet<int> { 1 }))
+            .Contains("A.Aot.Tests.csproj and A.Tests.csproj both build into /r/a/bin");
+        await Assert.That(Orchestrator.LeftOutOverlap(suites, dirs, new HashSet<int> { 2 })).IsNull();
+        // Both sharers left out: no kept suite loads what either built.
+        await Assert.That(Orchestrator.LeftOutOverlap(suites, dirs, new HashSet<int> { 0, 1 })).IsNull();
+    }
+
     /// <summary>A found suite left out for its build says why in one line: MSBuild's first error, as Mapster's read
     /// (#765), without the node and project MSBuild wraps it in.</summary>
     [Test]

@@ -325,14 +325,42 @@ public static class ProjectDiscovery
     /// </summary>
     internal static bool HasTestFramework(string project)
     {
-        var read = new HashSet<string>(PathCanon.Comparer);
+        var scan = new FrameworkScan();
         // Each project's build files are its own: a referenced helper can take its framework from the files above it.
         return ReferenceClosure([project]).Any(p =>
         {
             var projectDir = Path.GetDirectoryName(Path.GetFullPath(p))!;
-            return BuildFilesAbove(p).Any(f => DeclaresFramework(f, projectDir, read))
-                || DeclaresFramework(p, projectDir, read);
+            return BuildFilesAbove(p).Any(f => DeclaresFramework(f, projectDir, scan))
+                || DeclaresFramework(p, projectDir, scan);
         });
+    }
+
+    // One HasTestFramework question's reads: each file is parsed once, and visited once per project directory, since a
+    // shared import can name $(MSBuildProjectDirectory) and so lead somewhere else for each project that imports it.
+    sealed class FrameworkScan
+    {
+        readonly Dictionary<string, XDocument?> parsed = new(PathCanon.Comparer);
+        readonly HashSet<string> visited = new(PathCanon.Comparer);
+
+        // Paths compared as the platform compares them; NUL appears in neither.
+        public bool FirstVisit(string file, string projectDir) => visited.Add(file + '\0' + projectDir);
+
+        public XDocument? Parse(string file)
+        {
+            if (!parsed.TryGetValue(file, out var doc))
+            {
+                try
+                {
+                    doc = XDocument.Load(file);
+                }
+                catch
+                {
+                    doc = null;
+                }
+                parsed[file] = doc;
+            }
+            return doc;
+        }
     }
 
     // Every Directory.Build.props/.targets from the project's directory up to the filesystem root: MSBuild imports the
@@ -352,21 +380,12 @@ public static class ProjectDiscovery
         }
     }
 
-    // One MSBuild file, and those it imports, declare a test framework; each file is read once per question.
-    // <paramref name="projectDir"/> is the directory of the project being built, which $(MSBuildProjectDirectory) names
-    // in every file it imports.
-    static bool DeclaresFramework(string file, string projectDir, HashSet<string> read)
+    // One MSBuild file, and those it imports, declare a test framework, as built for the project in
+    // <paramref name="projectDir"/>, which $(MSBuildProjectDirectory) names in every file it imports.
+    static bool DeclaresFramework(string file, string projectDir, FrameworkScan scan)
     {
-        if (!read.Add(Path.GetFullPath(file)))
-        {
-            return false;
-        }
-        XDocument doc;
-        try
-        {
-            doc = XDocument.Load(file);
-        }
-        catch
+        file = Path.GetFullPath(file);
+        if (!scan.FirstVisit(file, projectDir) || scan.Parse(file) is not { } doc)
         {
             return false;
         }
@@ -411,7 +430,7 @@ public static class ProjectDiscovery
             {
                 continue; // a path no build could import is no evidence
             }
-            if (File.Exists(full) && DeclaresFramework(full, projectDir, read))
+            if (File.Exists(full) && DeclaresFramework(full, projectDir, scan))
             {
                 return true;
             }
