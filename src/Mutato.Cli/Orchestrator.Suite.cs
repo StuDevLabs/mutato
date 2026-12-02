@@ -651,9 +651,11 @@ public static partial class Orchestrator
             var baseline = Baseline;
             if (File.Exists(baseline.CovFile + ".fail"))
             {
+                // No cause named: a red baseline can be the suite's own failure, the instrumented build, or mutato's
+                // in-process host (#766), and telling them apart needs a run without mutato (#391).
                 Console.WriteLine(Several
-                    ? $"  first baseline failures in {Name} (instrumentation is not behaviour-preserving here):"
-                    : "  first baseline failures (instrumentation is not behaviour-preserving here):");
+                    ? $"  first baseline failures in {Name} (from the suite itself, or mutato's instrumentation or host; `dotnet test` tells them apart):"
+                    : "  first baseline failures (from the suite itself, or mutato's instrumentation or host; `dotnet test` tells them apart):");
                 foreach (var l in File.ReadLines(baseline.CovFile + ".fail").Take(15))
                 {
                     Console.WriteLine("    " + l);

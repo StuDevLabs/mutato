@@ -55,6 +55,10 @@ public static class WorkerEntry
         // Resolver must be installed before the worker types JIT (they reference the
         // framework/platform assemblies that live beside the test assembly).
         LastChanceResolver.Install(wDir);
+        // And TRUSTED_PLATFORM_ASSEMBLIES: the host filled it from mutato's deps.json, so a suite that compiles against
+        // it (generator and analyzer tests) could not see its own target (#766). After the resolver, whose bind trace
+        // records the list the runtime binds from; before any host, so the cold one-shot gets it too.
+        SuiteTrustedAssemblies.Install(wTests);
         // The parent passes the host its gate settled on (WorkerPool), so this is normally explicit;
         // auto-selection here is the registry's precedence ladder, the SAME rule the gate applies.
         var hostKind = TestHostRegistry.Resolve(wDir, host);

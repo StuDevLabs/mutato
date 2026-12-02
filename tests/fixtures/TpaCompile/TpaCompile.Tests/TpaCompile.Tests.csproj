@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- xUnit v2 on the classic VSTest adapter routes to the in-process vstest host, the host Moq.AutoMocker's
+         generator tests ran on when they hit #766. The WorkerEntry fix is host-agnostic. Roslyn is here because the
+         suite compiles a snippet against TRUSTED_PLATFORM_ASSEMBLIES, as source-generator and analyzer suites do. -->
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TpaCompile\TpaCompile.csproj" />
+  </ItemGroup>
+
+</Project>
