@@ -128,9 +128,26 @@ public class ProjectDiscoveryTests : IDisposable
         // ... and through a test helper project it references.
         var helper = Project("other/Cronos.Testing", "Cronos.Testing", ["xunit.v3"], [lib]);
         var shared = Project("other/Cronos.SharedTests", "Cronos.SharedTests", refs: [lib, helper]);
+        // ... through a helper whose framework comes from the build files above the helper, not above the suite.
+        Write("helpers/Directory.Build.props",
+            """<Project><ItemGroup><PackageReference Include="NUnit" /></ItemGroup></Project>""");
+        var plainHelper = Project("helpers/Cronos.Fixtures", "Cronos.Fixtures");
+        var viaHelper = Project("other/Cronos.HelperTests", "Cronos.HelperTests", refs: [lib, plainHelper]);
+        // ... and through a file an import names by the importing project's directory, as MSBuild binds it.
+        Write("build/Nested.props",
+            """<Project><Import Project="$(MSBuildProjectDirectory)/Framework.props" /></Project>""");
+        Write("other/Cronos.NestedTests/Framework.props",
+            """<Project><ItemGroup><PackageReference Include="xunit" /></ItemGroup></Project>""");
+        var nested = Write("other/Cronos.NestedTests/Cronos.NestedTests.csproj",
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <Import Project="../../build/Nested.props" />
+              <ItemGroup><ProjectReference Include="../../src/Cronos/Cronos.csproj" /></ItemGroup>
+            </Project>
+            """);
 
         await Assert.That(ProjectDiscovery.SuitesFor([lib], _root)).IsEquivalentTo(
-            new[] { props, import, sdk, helper, shared }.Select(PathCanon.Full));
+            new[] { props, import, sdk, helper, shared, viaHelper, nested }.Select(PathCanon.Full));
     }
 
     [Test]

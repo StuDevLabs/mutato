@@ -212,7 +212,8 @@ public class SeveralSuitesTests : IDisposable
         await Assert.That(BuildTooling.FirstError(errors)).IsEqualTo(
             "CSC : error CS7027: Error signing output with public key from file '/Mapster/Mapster.snk' -- Could not find a "
             + "part of the path '/Mapster/Mapster.snk'.");
-        await Assert.That(BuildTooling.FirstError("Foo.cs(3,5): error CS0029: no [x]")).IsEqualTo("Foo.cs(3,5): error CS0029: no");
+        await Assert.That(BuildTooling.FirstError("Foo.cs(3,5): error CS0029: no [x]")).IsEqualTo(
+            "Foo.cs(3,5): error CS0029: no");
     }
 
     /// <summary>Given targets and no suites, a run takes every suite that reaches one of them and is named for one or

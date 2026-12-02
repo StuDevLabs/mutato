@@ -318,16 +318,21 @@ public static class ProjectDiscovery
     /// <summary>
     /// Whether <paramref name="project"/>'s build brings in a test framework (#765): <c>IsTestProject</c>, a test
     /// framework package or an SDK that is one, in its own file, a <c>Directory.Build.props</c>/<c>.targets</c> above
-    /// it, a file one of those imports by a path that can be read without evaluating MSBuild, or a project it
-    /// references. Lenient on purpose: it only has to tell a project that is merely named like a suite (Tomlyn.AotTests,
+    /// it, a file one of those imports by a path that can be read without evaluating MSBuild, or any of those of a
+    /// project it references. Lenient on purpose: it only has to tell a project that is merely named like a suite (Tomlyn.AotTests,
     /// a console app that AOT-publishes the library) from the suites, as such a project deploys no test runner and a run
     /// of it can only be refused.
     /// </summary>
     internal static bool HasTestFramework(string project)
     {
         var read = new HashSet<string>(PathCanon.Comparer);
-        return BuildFilesAbove(project).Any(f => DeclaresFramework(f, read))
-            || ReferenceClosure([project]).Any(p => DeclaresFramework(p, read));
+        // Each project's build files are its own: a referenced helper can take its framework from the files above it.
+        return ReferenceClosure([project]).Any(p =>
+        {
+            var projectDir = Path.GetDirectoryName(Path.GetFullPath(p))!;
+            return BuildFilesAbove(p).Any(f => DeclaresFramework(f, projectDir, read))
+                || DeclaresFramework(p, projectDir, read);
+        });
     }
 
     // Every Directory.Build.props/.targets from the project's directory up to the filesystem root: MSBuild imports the
@@ -348,7 +353,9 @@ public static class ProjectDiscovery
     }
 
     // One MSBuild file, and those it imports, declare a test framework; each file is read once per question.
-    static bool DeclaresFramework(string file, HashSet<string> read)
+    // <paramref name="projectDir"/> is the directory of the project being built, which $(MSBuildProjectDirectory) names
+    // in every file it imports.
+    static bool DeclaresFramework(string file, string projectDir, HashSet<string> read)
     {
         if (!read.Add(Path.GetFullPath(file)))
         {
@@ -389,10 +396,22 @@ public static class ProjectDiscovery
                 "$(MSBuildThisFileDirectory)",
                 dir + Path.DirectorySeparatorChar,
                 StringComparison.OrdinalIgnoreCase)
-                .Replace("$(MSBuildProjectDirectory)", dir, StringComparison.OrdinalIgnoreCase)
+                .Replace("$(MSBuildProjectDirectory)", projectDir, StringComparison.OrdinalIgnoreCase)
                 .Replace('\\', Path.DirectorySeparatorChar);
-            if (path is not null && !path.Contains("$(", StringComparison.Ordinal)
-                && Path.GetFullPath(path, dir) is var full && File.Exists(full) && DeclaresFramework(full, read))
+            if (path is null || path.Contains("$(", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            string full;
+            try
+            {
+                full = Path.GetFullPath(path, dir);
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                continue; // a path no build could import is no evidence
+            }
+            if (File.Exists(full) && DeclaresFramework(full, projectDir, read))
             {
                 return true;
             }

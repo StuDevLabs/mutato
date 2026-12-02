@@ -137,15 +137,12 @@ public static partial class Orchestrator
                         + (failed.Log.Length > 0 ? $" (full log: {failed.Log})" : "");
                     continue;
                 }
+                // A refusal before or after the build (a framework-only suite, a target it can't name) stops the run, found
+                // suite or not: only a failed build and a host gate leave one out.
                 if (built is null)
                 {
-                    if (!droppable)
-                    {
-                        buildPhase?.Stop();
-                        return 1;
-                    }
-                    left[k] = "its build was refused (above)";
-                    continue;
+                    buildPhase?.Stop();
+                    return 1;
                 }
                 string? host = null;
                 if (droppable)
