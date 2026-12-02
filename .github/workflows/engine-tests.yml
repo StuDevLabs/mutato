@@ -157,19 +157,28 @@ jobs:
       # .fsproj as well as .csproj: the RerunDrift fixture's F# leg (#302) is the only pairing
       # in the repo that can host the rerun-drift bug class, and a csproj-only glob would leave
       # its restore to the timed suite.
-      # One restore per core at a time: one after another, the 165 projects took ~2 min, nearly
+      # Restores run in parallel: one after another, the 165 projects took ~2 min, nearly
       # all of it per-invocation MSBuild startup; NuGet's global-folder locks make concurrent
       # restores into one cache safe. xargs exits non-zero if any restore fails. getconf, not
       # nproc: the macOS runner has no GNU coreutils.
       # The first restore runs alone: a fresh SDK's first dotnet command runs the first-use
       # setup (NuGet migrations, under a named mutex whose shm directory it creates), and
       # concurrent first runs race on that directory (ENOENT from mkdirat, seen on #759).
+      # One fixture directory per core, its projects one after another: restoring a test
+      # project restores the library it references too, so the two side by side both wrote
+      # the library's obj/*.nuget.g.props and one failed with "already exists" (#779). Every
+      # ProjectReference stays inside its fixture directory, so directories don't collide.
       - name: Restore fixtures
         run: |
-          set -- tests/fixtures/*/*/*.csproj tests/fixtures/*/*/*.fsproj
+          set -- tests/fixtures/*/*/*.csproj
           dotnet restore -v q "$1"
-          shift
-          printf '%s\n' "$@" | xargs -P "$(getconf _NPROCESSORS_ONLN)" -n 1 dotnet restore -v q
+          printf '%s\n' tests/fixtures/*/ | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} sh -c '
+            rc=0
+            for p in "$1"*/*.csproj "$1"*/*.fsproj; do
+              [ -e "$p" ] || continue
+              dotnet restore -v q "$p" || rc=1
+            done
+            exit $rc' _ {}
 
       # TUnit runs on Microsoft.Testing.Platform: the test projects are executable
       # test hosts, run directly (not via `dotnet test`'s VSTest args like --logger).
