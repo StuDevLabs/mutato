@@ -1198,7 +1198,7 @@ public static partial class Orchestrator
         RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, int baselinePassed, string effHost, string tests, string testDir,
         ColdAdmission admission, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, TimeSpan runSoFar,
         IReadOnlySet<int> warmFirstIds, IReadOnlySet<int> offFlowIds, IReadOnlyList<Mutant> warmCovered,
-        IReadOnlyList<Mutant> coldMutants, CancellationToken abort, Activity? run)
+        IReadOnlyList<Mutant> coldMutants, SweepEta eta, int freshSlots, CancellationToken abort, Activity? run)
     {
         var warm = sweep.SnapshotKills.Values.OrderBy(k => k.M.Id).ToList();
         var cold = coldOutcome.SnapshotKills.OrderBy(k => k.M.Id).ToList();
@@ -1212,7 +1212,8 @@ public static partial class Orchestrator
         if (warm.Count + cold.Count == 0)
         {
             await RecheckSnapshotSurvivorsAsync(sweep, withdrawn, new HashSet<int>(), warmCovered, coldMutants, coverage,
-                plan, budget, ledger, route, TimeSpan.FromSeconds(Math.Max(60, runSoFar.TotalSeconds)), ui, abort);
+                plan, budget, ledger, route, TimeSpan.FromSeconds(Math.Max(60, runSoFar.TotalSeconds)), ui, eta, freshSlots,
+                abort);
             return;
         }
 
@@ -1315,7 +1316,7 @@ public static partial class Orchestrator
         // suites run side by side.
         var settledAlone = warm.Select(k => k.M.Id).Concat(unclear.Select(m => m.Id)).ToHashSet();
         await RecheckSnapshotSurvivorsAsync(sweep, [.. warm, .. cold, .. withdrawn], settledAlone, warmCovered, coldMutants, coverage,
-            plan, budget, ledger, route, coldLimit, ui, abort);
+            plan, budget, ledger, route, coldLimit, ui, eta, freshSlots, abort);
     }
 
     /// <summary>
@@ -1328,14 +1329,16 @@ public static partial class Orchestrator
     /// <para>
     /// Only tests that pass alone with no mutant decide anything. A cold mutant's coverage can't say which tests
     /// reach static initialization, nor can a warm-first one's say which reach what runs outside a test, so each such
-    /// survivor runs every snapshot test in a fresh worker, one mutant at a time, and stops at
-    /// <paramref name="limit"/> like the cold kills above.
+    /// survivor runs every snapshot test in a fresh worker started with it active, and stops at
+    /// <paramref name="limit"/> like the cold kills above. Up to <paramref name="freshSlots"/> of those workers start
+    /// at once, and their tests run one worker at a time: on NodaTime, starting each in turn was nearly all of a
+    /// 16-minute pass (#772). <paramref name="eta"/> counts the pass.
     /// </para>
     /// </summary>
     private static async Task RecheckSnapshotSurvivorsAsync(WarmSweep sweep, IReadOnlyList<SnapshotKill> kills,
         IReadOnlySet<int> settledAlone, IReadOnlyList<Mutant> warmCovered, IReadOnlyList<Mutant> coldMutants,
         CoverageData coverage, RunPlan plan, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route,
-        TimeSpan limit, RunUi ui, CancellationToken abort)
+        TimeSpan limit, RunUi ui, SweepEta eta, int freshSlots, CancellationToken abort)
     {
         // One file per test, standing for every file it or any test sharing one with it was seen to write: a mutant
         // can change the name a test writes to, and tests that overlap anywhere mustn't run at once.
@@ -1417,28 +1420,68 @@ public static partial class Orchestrator
         }
 
         var left = 0;
-        foreach (var m in cold)
+        var unsafeLeft = 0;
+        if (cold.Count > 0)
         {
-            if (abort.IsCancellationRequested || t.Elapsed > limit)
+            // Every one of them runs every snapshot test, so no two runs may overlap; their workers' start-up may.
+            using var oneRun = new SnapshotRunGate();
+            using var starting = new SemaphoreSlim(Math.Max(1, freshSlots));
+            eta.PassStarted("snapshot rechecks", cold.Count, sweep.FreshStartMs, freshSlots);
+            try
             {
-                left++;
-                continue;
+                bool Stop() => abort.IsCancellationRequested || t.Elapsed > limit;
+
+                await Task.WhenAll(cold.Select(async m =>
+                {
+                    await starting.WaitAsync(CancellationToken.None);
+                    try
+                    {
+                        if (Stop())
+                        {
+                            Interlocked.Increment(ref left);
+                            return;
+                        }
+
+                        var (skipped, kill) = await sweep.FailsFreshAsync(m, everyTest, budget, oneRun, Stop);
+                        if (skipped)
+                        {
+                            Interlocked.Increment(ref left);
+                        }
+                        else if (kill is { } hit)
+                        {
+                            ledger.Record(
+                                m.Id,
+                                MutantStatus.Killed,
+                                killedBy: hit.Uid,
+                                reason: $"{why(m)}: {hit.Uid} failed alone");
+                            Interlocked.Increment(ref killed);
+                        }
+                    }
+                    finally
+                    {
+                        starting.Release();
+                        eta.PassFinishedOne();
+                    }
+                }));
+            }
+            finally
+            {
+                eta.PassEnded();
             }
 
-            if (await sweep.FailsFreshAsync(m, everyTest, budget) is { } hit)
-            {
-                ledger.Record(
-                    m.Id,
-                    MutantStatus.Killed,
-                    killedBy: hit.Uid,
-                    reason: $"{why(m)}: {hit.Uid} failed alone");
-                killed++;
-            }
+            unsafeLeft = oneRun.Unsafe;
         }
 
+        var pastLimit = left - unsafeLeft;
         ui.Note($"  snapshots : {warmRuns.Count + cold.Count - left} survivor(s) ran their snapshot tests again alone; "
             + $"{killed} failed there, so a collision had passed them ({t.Elapsed.TotalSeconds:F1}s)"
-            + (left > 0 ? $"; {left} cold survivor(s) kept their reading, past the {limit.TotalSeconds:F0}s limit" : "")
+            + (pastLimit > 0
+                ? $"; {pastLimit} cold survivor(s) kept their reading, past the {limit.TotalSeconds:F0}s limit"
+                : "")
+            + (unsafeLeft > 0
+                ? $"; {unsafeLeft} cold survivor(s) kept their reading, as a worker outlived its kill and could still "
+                + "write the snapshot files"
+                : "")
             + (untried > 0
                 ? $"; {untried} cold survivor(s) kept their reading, as the snapshot tests fail together with no mutant"
                 : ""));
@@ -2351,19 +2394,23 @@ public static partial class Orchestrator
 
             Cache.Invalidate();
             var forced = ForceTargetCompile(ObjDll, Tf, Tfms);
-            if (forced == 0 && UpToDateSkipPlausible(ObjDll, Tf))
-            {
-                SetupLog.Line(
-                    $"  ! target obj assembly not found ({ObjDll}) — an up-to-date target may skip instrumentation");
-            }
+            skipSuspected = forced == 0 && UpToDateSkipPlausible(ObjDll, Tf);
         }
+
+        // Nothing to delete, beside an earlier build's outputs: MSBuild might skip the target's compile. Only the build
+        // can say whether it did, so Finish warns, if it didn't compile the target (#772).
+        bool skipSuspected;
 
         /// <summary>The target's catalog once the build is done, or null after saying why it can't be trusted.</summary>
         public IReadOnlyList<Mutant>? Finish(IReadOnlyList<TargetCompile> compiles, string testDir, string? explicitTf)
         {
             var catFile = CatalogPath;
-            if (compiles.Count == 0 && !RewrittenSince(catFile, CatalogBefore)
-                && ObjAssembliesOfEveryTfm(ObjDll, Tf, Tfms).Any(Cache.CompiledSinceStamp))
+            var compiled = compiles.Count > 0 || RewrittenSince(catFile, CatalogBefore);
+            if (ObjMissingWarning(ObjDll, skipSuspected, compiled) is { } warning)
+            {
+                SetupLog.Line(warning);
+            }
+            if (!compiled && ObjAssembliesOfEveryTfm(ObjDll, Tf, Tfms).Any(Cache.CompiledSinceStamp))
             {
                 // The target compiled, the wrapper recorded nothing and the catalog wasn't rewritten: it passed the
                 // compile through (an unreadable target list), so the assembly is plain and the catalog the stamp vouches
@@ -2575,6 +2622,15 @@ public static partial class Orchestrator
         }
         return null;
     }
+
+    /// <summary>The "target obj assembly not found" warning, once the build is done: only when a skip was
+    /// <paramref name="suspected"/> before it (<see cref="UpToDateSkipPlausible"/>) and the build then didn't compile
+    /// the target. A build that compiled it instrumented it, so the warning would only be noise: the first build after
+    /// a TFM change gave it, then instrumented fine (#772).</summary>
+    internal static string? ObjMissingWarning(string objDll, bool suspected, bool compiled) =>
+        suspected && !compiled
+            ? $"  ! target obj assembly not found ({objDll}) — an up-to-date target may have skipped instrumentation"
+            : null;
 
     // Whether MSBuild could plausibly skip the target's Csc as up to date even though the
     // obj assembly mutato derived is absent — the condition the "target obj assembly not
@@ -2894,6 +2950,23 @@ public static partial class Orchestrator
     /// <summary>A kill that named a snapshot file, and so isn't settled yet. <see cref="Failures"/> are the
     /// tests that failed that way; empty when the run couldn't name them (a bare exec).
     /// <see cref="SuiteFinished"/> says every other test in the run passed.</summary>
+    /// <summary>The snapshot survivor recheck's one run at a time (#772): <see cref="Turn"/> is held from a worker's
+    /// run until it has exited. Once a worker outlives its kill, nothing is known to have stopped writing the snapshot
+    /// files, so the gate is <see cref="Broken"/> and every later turn runs nothing (<see cref="Unsafe"/> of them).
+    /// </summary>
+    private sealed class SnapshotRunGate : IDisposable
+    {
+        public readonly SemaphoreSlim Turn = new(1);
+        public int Unsafe;
+        private volatile bool broken;
+
+        public bool Broken => broken;
+
+        public void Break() => broken = true;
+
+        public void Dispose() => Turn.Dispose();
+    }
+
     private sealed record SnapshotKill(Mutant M, IReadOnlyList<(string Uid, string File)> Failures, bool SuiteFinished);
 
     /// <summary>What running failed tests alone showed, by mutant id. A mutant in neither set had every
@@ -3606,6 +3679,10 @@ public static partial class Orchestrator
             }
         }
 
+        /// <summary>How long the run's first worker took to start: about what a fresh worker's run costs when its
+        /// tests are few.</summary>
+        public double FreshStartMs => pool.FirstReadyMs;
+
         /// <summary>The tests among <paramref name="uids"/> that pass with no mutant active, each in a worker of its
         /// own (<c>Alone</c>), and the same tests run together in one (<c>Together</c>, empty unless that run is clean).
         /// A test that fails there fails whatever the mutant does, so its failure can't decide one. Each set vouches
@@ -3682,14 +3759,58 @@ public static partial class Orchestrator
         /// <summary>Runs <paramref name="uids"/> in a worker of its own, started with <paramref name="m"/> active so
         /// static initialization runs mutated as it does in a cold run. The test that failed cleanly and what it
         /// said, or null. Startup is held to <paramref name="cold"/>'s hard kill, not a fresh-worker try's shorter
-        /// bound: this re-checks a survivor after its cold run, so nothing follows if it gives up.</summary>
-        public async Task<(string Uid, string? Detail)?> FailsFreshAsync(Mutant m, string[] uids, ColdBudget cold)
+        /// bound: this re-checks a survivor after its cold run, so nothing follows if it gives up.
+        /// <para>
+        /// Workers for several mutants may start side by side, but only the holder of <paramref name="oneRun"/> runs
+        /// tests, and it holds it until its worker has exited: a worker that timed out or never answered may still be
+        /// writing the snapshot files the next one reads. A worker still alive after its kill and the wait may still be
+        /// writing them, so it breaks the gate (<see cref="SnapshotRunGate.Broken"/>), and no later turn runs anything.
+        /// <paramref name="stop"/> is asked again once the turn comes, and a mutant stopped then, or after a broken
+        /// gate, runs nothing (<c>Skipped</c>), as one stopped before its worker started.
+        /// </para>
+        /// </summary>
+        public async Task<(bool Skipped, (string Uid, string? Detail)? Kill)> FailsFreshAsync(Mutant m, string[] uids,
+            ColdBudget cold, SnapshotRunGate oneRun, Func<bool> stop)
         {
-            var (_, r) = await RunFreshAsync(m.Id, uids, "snapshot-survivor", TracePhase, cold);
-            return r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, GuardKill: false } k
-                && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true
-                ? (k.KilledBy ?? uids[0], k.Detail)
-                : null;
+            const string why = "snapshot-survivor";
+            var worker = await pool.SpawnAsync(m.Id, why, readyTimeoutMs: cold.HardKillMs, deadlineMs: cold.DeadlineMs);
+            if (worker is null)
+            {
+                return (false, null);
+            }
+
+            await oneRun.Turn.WaitAsync(CancellationToken.None);
+            try
+            {
+                if (oneRun.Broken)
+                {
+                    Interlocked.Increment(ref oneRun.Unsafe);
+                    return (true, null);
+                }
+
+                if (stop())
+                {
+                    return (true, null);
+                }
+
+                var r = await RunOnAsync(worker, m.Id, uids, TracePhase, alone: why);
+                return (false, r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, GuardKill: false } k
+                    && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true
+                    ? (k.KilledBy ?? uids[0], k.Detail)
+                    : null);
+            }
+            finally
+            {
+                worker.Kill(why);
+                // The kill is a signal: wait for the exit, so the next holder's tests start alone. A worker that
+                // outlives it (stuck in the kernel, or the kill failed) could still write, so nothing runs after it.
+                if (worker.ExitCodeWithin(10_000) is null)
+                {
+                    oneRun.Break();
+                }
+
+                oneRun.Turn.Release();
+            }
         }
 
         /// <summary>One RUN of <paramref name="uids"/> on their own budgets, as the overload below.</summary>
