@@ -422,18 +422,23 @@ public class AwaitGuardTests
     {
         var pair = new ConcurrentExclusiveSchedulerPair();
         var before = Mutato.MutantContext.GuardFiredCount;
-        var sw = Stopwatch.StartNew();
+        // Armed and timed from inside the parent: the waits are the claim. On a busy pool (parallel tests'
+        // compiles on a 4-core runner) the parent itself can sit queued for ~1.8 s before it starts.
+        var sw = new Stopwatch();
         Mutato.MutantContext.ActiveId = 1;
-        Mutato.MutantContext.ArmDeadline(3000);
         try
         {
             var parent = Task.Factory.StartNew(() =>
             {
+                Mutato.MutantContext.ArmDeadline(3000);
+                sw.Start();
                 var child = Task.Factory.StartNew(() => 42, CancellationToken.None, TaskCreationOptions.None,
                     pair.ExclusiveScheduler);
-                return Mutato.MutantContext.GuardSync(child).Result
+                var sum = Mutato.MutantContext.GuardSync(child).Result
                     + Mutato.MutantContext.GuardSync(Task.Factory.StartNew(() => 1, CancellationToken.None,
                         TaskCreationOptions.None, pair.ExclusiveScheduler)).GetAwaiter().GetResult();
+                sw.Stop();
+                return sum;
             }, CancellationToken.None, TaskCreationOptions.None, pair.ExclusiveScheduler);
             await Assert.That(await parent).IsEqualTo(43);
         }
