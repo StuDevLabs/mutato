@@ -225,8 +225,10 @@ sealed partial class SchemataRewriter
     };
 
     // Where a large literal collection is treated as DATA rather than logic:
-    //   (a) a static field/property initializer (the classic reference table — its
-    //       initializer runs in the .cctor, so these are the expensive cold mutants), OR
+    //   (a) a field or auto-property initializer: static (the classic reference table — its
+    //       initializer runs in the .cctor, so these are the expensive cold mutants) or instance
+    //       (#770: sqids' settable `HashSet<string> BlockList { get; set; } = [ … ]`, 559 words; it
+    //       runs once per instance, but its entries are the same reference data), OR
     //   (b) a collection the author DECLARED immutable by target type (ReadOnlySpan<T>,
     //       IReadOnlyList<T>, ImmutableArray<T>, FrozenSet<T>, …) — "effectively immutable"
     //       by construction, so it can't be an accumulator/buffer, wherever it lives.
@@ -242,7 +244,7 @@ sealed partial class SchemataRewriter
     // tables from unrelated types (they inflate the cold .cctor phase and pollute survivors).
     private bool IsDataContext(SyntaxNode node) =>
         _typeMatches(Describe(node).Type)
-        && (InStaticDataMember(node) || IsReadOnlyCollectionTarget(node) || IsTableFactoryBody(node));
+        && (InDataMemberInitializer(node) || IsReadOnlyCollectionTarget(node) || IsTableFactoryBody(node));
 
     // The table is everything its member does. A lambda is not a member (it may run long after,
     // over captured state), a void or async Task body only keeps an initializer's Add side effects, and a table
@@ -260,14 +262,12 @@ sealed partial class SchemataRewriter
             && _model.GetEnclosingSymbol(node.SpanStart) is IMethodSymbol m && !ReturnsNoValue(m);
     }
 
-    // The literal's directly-enclosing symbol is a static field/property (i.e. its
-    // initializer runs in the type's .cctor). Lazy forms (a lambda in the initializer)
-    // resolve to the lambda symbol and are correctly excluded.
-    private bool InStaticDataMember(SyntaxNode node) =>
-        _model.GetEnclosingSymbol(node.SpanStart) is IFieldSymbol { IsStatic: true } or IPropertySymbol
-        {
-            IsStatic: true
-        };
+    // The literal's directly-enclosing symbol is a field or property: it sits in that member's
+    // initializer, static (run in the .cctor) or instance (run by each constructor). A getter body
+    // resolves to its accessor method, and lazy forms (a lambda in the initializer) to the lambda,
+    // so both are correctly excluded; so is a constructor body.
+    private bool InDataMemberInitializer(SyntaxNode node) =>
+        _model.GetEnclosingSymbol(node.SpanStart) is IFieldSymbol or IPropertySymbol;
 
     // The collection's TARGET type is a read-only collection — the author's own promise
     // that the sequence is fixed (you cannot mutate through such a reference).
