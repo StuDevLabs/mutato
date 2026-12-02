@@ -13,7 +13,7 @@ internal sealed record ShadowSplit(string Consumer, string Shadowed, Version Wan
 /// `dotnet exec tests.dll`, so it bails at the first failure and honours MUTANT_STALL_MS.</param>
 /// <param name="UsesMtpPlatform">The warm host drives Microsoft.Testing.Platform in-process
 /// (directly, or as the tunit fallback) — subject to the MTP 2.x floor gate.</param>
-/// <param name="RequiresVsTestAdapters">The warm host needs *testadapter*.dll files beside
+/// <param name="RequiresVsTestAdapters">The warm host needs *TestAdapter.dll files beside
 /// the tests to exist at all.</param>
 internal sealed record TestHostInfo(string Name, bool ColdViaWorker,
     bool UsesMtpPlatform, bool RequiresVsTestAdapters);
@@ -312,13 +312,18 @@ internal static class TestHostRegistry
                 $"unknown host '{host}' (expected one of: {string.Join(", ", KnownHosts)})"),
     };
 
-    /// <summary>The *testadapter*.dll files beside the tests — the VSTest host's marker and
+    /// <summary>The *TestAdapter.dll files beside the tests, in name order — the VSTest host's marker and
     /// its load list (xunit.runner.visualstudio.testadapter.dll, NUnit3.TestAdapter.dll,
-    /// Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll, ...).</summary>
+    /// Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll, MSTest.TestAdapter.dll, ...). The name must
+    /// END in TestAdapter.dll, VSTest's own rule: a name that only contains it is MSTest's
+    /// MSTestAdapter.PlatformServices*.dll, a dependency the adapter resolves itself, and loading it ahead of the
+    /// adapter crashed MSTest 2.x discovery (#762). Name order, because directory order changes as the build
+    /// rewrites the output dir, and the load order must not change with it.</summary>
     public static string[] AdapterFiles(string testDir) =>
         Directory.Exists(testDir)
             ? Directory.GetFiles(testDir, "*.dll")
-                .Where(f => Path.GetFileName(f).Contains("testadapter", StringComparison.OrdinalIgnoreCase))
+                .Where(f => Path.GetFileName(f).EndsWith("testadapter.dll", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
                 .ToArray()
             : Array.Empty<string>();
 

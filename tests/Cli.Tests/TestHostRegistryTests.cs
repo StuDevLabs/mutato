@@ -286,4 +286,54 @@ public class TestHostRegistryTests
         await Assert.That(found.Length).IsEqualTo(2);
         await Assert.That(TestHostRegistry.AdapterFiles(Path.Combine(dir, "does-not-exist"))).IsEmpty();
     }
+
+    [Test]
+    [Arguments( // MSTest 2.x: the layout that crashed KaosCombinatorics (#762)
+        "Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll",
+        new[]
+        {
+            "Microsoft.VisualStudio.TestPlatform.MSTestAdapter.PlatformServices.dll",
+            "Microsoft.VisualStudio.TestPlatform.MSTestAdapter.PlatformServices.Interface.dll",
+            "Microsoft.VisualStudio.TestPlatform.TestFramework.dll",
+            "Microsoft.TestPlatform.AdapterUtilities.dll",
+        })]
+    [Arguments( // MSTest 4.x renamed its assemblies, PlatformServices included
+        "MSTest.TestAdapter.dll",
+        new[]
+        {
+            "MSTestAdapter.PlatformServices.dll",
+            "MSTest.TestFramework.dll",
+            "Microsoft.TestPlatform.AdapterUtilities.dll"
+        })]
+    public async Task Mstest_platform_services_are_adapter_dependencies_not_adapters(
+        string adapter,
+        string[] dependencies)
+    {
+        // A name that merely contains "testadapter" matched PlatformServices too. Loading it ahead of the adapter
+        // bound MSTest 2.x's ITestSource to the wrong copy, and the worker died before READY (#762). Only the
+        // adapter itself goes on the load list; its dependencies resolve through the adapter's own references.
+        var dir = TempDir([.. dependencies, adapter]);
+        var found = TestHostRegistry.AdapterFiles(dir).Select(Path.GetFileName).ToArray();
+        await Assert.That(string.Join(", ", found)).IsEqualTo(adapter);
+        await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo("vstest");
+    }
+
+    [Test]
+    public async Task Adapter_files_come_back_in_name_order_whatever_the_directory_order()
+    {
+        // The load order followed directory enumeration, which changes as the build rewrites the output dir, so the
+        // same suite loaded its adapters in a different order from run to run (#762).
+        string[] sorted =
+        [
+            "Alpha.TestAdapter.dll",
+            "Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll",
+            "MSTest.TestAdapter.dll",
+            "NUnit3.TestAdapter.dll",
+            "xunit.runner.visualstudio.testadapter.dll",
+            "Zeta.TestAdapter.dll",
+        ];
+        var dir = TempDir([.. sorted.Reverse()]);
+        var found = TestHostRegistry.AdapterFiles(dir).Select(Path.GetFileName).ToArray();
+        await Assert.That(string.Join(", ", found)).IsEqualTo(string.Join(", ", sorted));
+    }
 }

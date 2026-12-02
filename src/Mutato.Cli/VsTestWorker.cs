@@ -11,7 +11,7 @@ namespace Mutato.Cli;
 /// The warm host for VSTest-only suites (xUnit v2, NUnit, classic MSTest) — the LAST-RESORT
 /// host, auto-selected only when neither xUnit v3's native runner nor a bindable MTP shim is
 /// deployed (see <see cref="TestHostRegistry"/>). It skips vstest.console/testhost entirely:
-/// the VSTest adapter beside the tests (*.testadapter.dll) implements ITestDiscoverer /
+/// the VSTest adapter beside the tests (*TestAdapter.dll) implements ITestDiscoverer /
 /// ITestExecutor from the stable ObjectModel ABI, so we load it IN-PROCESS and drive
 /// RunTests directly against stub IRunContext/IFrameworkHandle implementations — tests then
 /// run in this process, which is what mutant activation and coverage recording require.
@@ -449,7 +449,7 @@ internal sealed class AdapterLoadContext : AssemblyLoadContext
     }
 }
 
-/// <summary>The loaded VSTest adapter surface of a test dir: every *testadapter*.dll's
+/// <summary>The loaded VSTest adapter surface of a test dir: every *TestAdapter.dll's
 /// discoverers plus executors keyed by ExtensionUri (a multi-adapter dir routes each
 /// TestCase back to its owner). Our Microsoft.TestPlatform.ObjectModel is the one true copy —
 /// adapters built against an older ObjectModel roll forward onto it (found >= requested),
@@ -564,7 +564,7 @@ internal sealed class AdapterSet
             }
             catch
             {
-                continue; // native or unloadable — the *testadapter* name glob over-matched
+                continue; // native or unloadable — a *TestAdapter.dll that isn't a managed adapter
             }
             bool any = false;
             foreach (var t in types.Where(t => t is { IsClass: true, IsAbstract: false }))
@@ -591,7 +591,7 @@ internal sealed class AdapterSet
         if (set.discoverers.Count == 0 || set.executorsByUri.Count == 0)
         {
             throw new InvalidOperationException(
-                $"no VSTest adapter (ITestDiscoverer + ITestExecutor in a *testadapter*.dll) found in {testDir}");
+                $"no VSTest adapter (ITestDiscoverer + ITestExecutor in a *TestAdapter.dll) found in {testDir}");
         }
 
         return set;

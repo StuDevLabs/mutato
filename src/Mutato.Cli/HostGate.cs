@@ -8,7 +8,7 @@ namespace Mutato.Cli;
 /// to MTP), xUnit v3's native console runner (marker: xunit.v3.core.dll, on a major mutato has a host for — #363),
 /// an in-process Microsoft.Testing.Platform host (markers: xunit.v3.mtp-v*.dll, or a bare
 /// Microsoft.Testing.Platform.dll), the in-process NUnit host (marker: nunit.framework.dll 3.14+, #663), and
-/// — LAST — the in-process VSTest adapter host (marker: *testadapter*.dll) for VSTest-only suites (xUnit v2,
+/// — LAST — the in-process VSTest adapter host (marker: *TestAdapter.dll) for VSTest-only suites (xUnit v2,
 /// older NUnit, classic MSTest).
 /// A project deploying none of these has nothing we can bind; fail fast with a
 /// comprehensible message instead of dying mid-flight in a worker.
