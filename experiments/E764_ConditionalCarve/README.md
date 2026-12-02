@@ -19,7 +19,8 @@ helpers and `CalendarSystem.DebugValidateYearMonthDay`.
   It prints the sweep verdict of every mutant that left the set.
 
 Both runners take their clone, build and output paths from the environment (see each script's header) and stop
-on a failed run instead of reusing a previous report. Both diff scripts report a verdict as `ambiguous` where a
-match group with mixed verdicts lost members; neither result has one.
+on a failed run instead of reusing a previous report. Both diff scripts report a verdict as `ambiguous` only where
+part of a match group with mixed verdicts left; a group that left whole keeps each mutant's own verdict. Neither
+result has an ambiguous group.
 
 The raw JSON (~8 MB) stays out of the repo, in `~/.cache/fix-764/runs/`.

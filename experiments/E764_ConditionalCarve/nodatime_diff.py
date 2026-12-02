@@ -4,8 +4,8 @@
 #   AFTER_CATALOG the after build's catalog (run-nodatime.sh's noda-after-mutants.json)
 #   AFTER_ROOT    the clone run-nodatime.sh ran in; its source is read to show each line
 # Prints the sweep verdict of every mutant that left the set. Mutants are matched by file, span, operator and
-# replacement (BlockRemoval's replacement is spelled differently in the two files, so it is left out); where a group
-# lost members and its verdicts were mixed, the verdict that left is reported as "ambiguous".
+# replacement (BlockRemoval's replacement is spelled differently in the two files, so it is left out); where only
+# part of a match group with mixed verdicts left, the verdict that left is reported as "ambiguous".
 import json,collections,os,sys
 A,B=(os.path.join(os.path.abspath(os.path.expanduser(p)),'') for p in (sys.argv[2],sys.argv[4]))
 def key(f,sl,sc,el,ec,cat,rep): return (f,sl,sc,el,ec,cat,None if cat=='BlockRemoval' else rep)
@@ -22,14 +22,17 @@ gone=collections.Counter(); where=collections.Counter(); notdebug=[]
 for k,v in a.items():
     n=len(v)-b.get(k,0)
     if n<=0: continue
-    statuses={m['status'] for m in v}
-    s=v[0]['status'] if len(statuses)==1 else 'ambiguous'
-    gone[s]+=n
     lines=open(B+k[0]).read().split('\n'); ctx=' '.join(lines[max(0,k[1]-3):k[1]])
     where['DebugCheck' in ctx]+=n
-    if s!='Survived':
-        for m in v[:n]:
-            print(f'  {s.upper()} gone:',k[0],k[1],k[5],'|',lines[k[1]-1].strip()[:90],'|',m.get('statusReason','')[:90] if n==len(v) else 'reason unverified: part of its match group remains')
+    # The whole group left: each mutant's own verdict and reason are known. Part of it left: only a
+    # verdict the whole group shares is known, and no reason can be tied to the mutants that left.
+    whole=n==len(v)
+    shared=v[0]['status'] if len({m['status'] for m in v})==1 else None
+    for m in (v if whole else v[:n]):
+        s=m['status'] if whole else shared or 'ambiguous'
+        gone[s]+=1
+        if s!='Survived':
+            print(f'  {s.upper()} gone:',k[0],k[1],k[5],'|',lines[k[1]-1].strip()[:90],'|',m.get('statusReason','')[:90] if whole else 'reason unverified: part of its match group remains')
     if 'DebugCheck' not in ctx: notdebug.append((k,lines[k[1]-1].strip()))
 print('gone by sweep verdict:',dict(gone)); print('on a DebugCheck* line:',dict(where))
 for k,l in notdebug[:30]: print('  other:',k[:6],l[:100])
