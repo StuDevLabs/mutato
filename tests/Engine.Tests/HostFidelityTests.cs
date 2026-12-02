@@ -254,7 +254,8 @@ public class DiscoveryDataTests
                 Path.Combine(root, $"{fixture}.Tests", "xunit.runner.json"),
                 """{ "preEnumerateTheories": true }""");
             var csproj = Path.Combine(root, $"{fixture}.Tests", $"{fixture}.Tests.csproj");
-            File.WriteAllText(csproj, File.ReadAllText(csproj).Replace("</Project>", """
+            File.WriteAllText(csproj, File.ReadAllText(
+                csproj).Replace("</Project>", """
                   <ItemGroup>
                     <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
                   </ItemGroup>
