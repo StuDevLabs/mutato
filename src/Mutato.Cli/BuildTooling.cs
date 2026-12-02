@@ -55,7 +55,8 @@ public sealed class BuildTooling
     }
 
     /// <summary>A build that failed under <see cref="FailSoft"/>: the project, MSBuild's first error, and where the full
-    /// output was parked ("" when it couldn't be written).</summary>
+    /// output was parked ("" when it couldn't be written). <see cref="OutputDir"/>: where the build would have put the
+    /// tests, which it may have written to before it broke; null when the caller didn't know it.</summary>
     public sealed class BuildFailedException(string project, string firstError, string log) : Exception(
         $"build of {Path.GetFileName(project)} failed: {firstError}")
     {
@@ -71,6 +72,10 @@ public sealed class BuildTooling
         {
             get;
         } = log;
+        public string? OutputDir
+        {
+            get; set;
+        }
     }
 
     public const string DefaultConfiguration = "Debug";
@@ -908,13 +913,21 @@ public sealed class BuildTooling
     // itself flagged, and a pointer to the full captured output parked on disk. A target that
     // simply won't build (its own compile error, a shallow-clone versioning task that throws,
     // …) then reads as such, instead of a wall of MSBuild output ending in a terse line.
+    /// <summary>Where a failed build of <paramref name="proj"/> parks its full output: one file per project path and
+    /// process, since a run that leaves out failed builds (#765) can see two suites with the same file name fail.</summary>
+    internal static string FullLogPath(string proj)
+    {
+        var path = Convert.ToHexStringLower(
+            SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(PathCanon.Full(proj))))[..8];
+        return Path.Combine(Path.GetTempPath(),
+            $"mutato-build-{Path.GetFileNameWithoutExtension(proj)}-{path}-{Environment.ProcessId}.log");
+    }
+
     void FailBuild(string proj, int exitCode, string stdout, string stderr, string errorsFile)
     {
         var full = (stdout + Environment.NewLine + stderr).TrimEnd();
 
-        var logPath = Path.Combine(
-            Path.GetTempPath(),
-            $"mutato-build-{Path.GetFileNameWithoutExtension(proj)}-{Environment.ProcessId}.log");
+        var logPath = FullLogPath(proj);
         try
         {
             File.WriteAllText(logPath, full);

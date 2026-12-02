@@ -231,6 +231,19 @@ public class SeveralSuitesTests : IDisposable
             "Foo.cs(3,5): error CS0029: no");
     }
 
+    /// <summary>A run that leaves out several failed builds keeps each one's full log: two suites with the same file
+    /// name in different directories don't share one, so each left-out line points at its own build's output.</summary>
+    [Test]
+    public async Task Failed_builds_of_same_named_suites_keep_their_own_logs()
+    {
+        var a = BuildTooling.FullLogPath("/r/a/Lib.Tests.csproj");
+        var b = BuildTooling.FullLogPath("/r/b/Lib.Tests.csproj");
+
+        await Assert.That(a).IsNotEqualTo(b);
+        await Assert.That(Path.GetFileName(a)).StartsWith("mutato-build-Lib.Tests-");
+        await Assert.That(BuildTooling.FullLogPath("/r/a/Lib.Tests.csproj")).IsEqualTo(a);
+    }
+
     /// <summary>Given targets and no suites, a run takes every suite that reaches one of them and is named for one or
     /// references one directly (ADR 0002): not one that only reaches a target through another project and is named for
     /// none, nor a benchmark. One named for a target the others depend on sweeps first.</summary>

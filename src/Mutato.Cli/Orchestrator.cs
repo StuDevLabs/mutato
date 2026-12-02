@@ -114,7 +114,7 @@ public static partial class Orchestrator
         var builds = new List<BuildOutput>();
         var hosts = new List<string?>();
         var left = new SortedDictionary<int, string>();
-        // Where each suite that built put its tests, those left out by their host gate too: their builds ran.
+        // Where each suite's build put its tests, or may have before it failed: those left out too, as their builds ran.
         var builtDirs = new Dictionary<int, string>();
         plan.Bt.FailSoft = droppable;
         try
@@ -137,6 +137,10 @@ public static partial class Orchestrator
                 {
                     left[k] = $"its build failed — {failed.FirstError}"
                         + (failed.Log.Length > 0 ? $" (full log: {failed.Log})" : "");
+                    if (failed.OutputDir is { } dir)
+                    {
+                        builtDirs[k] = PathCanon.Full(dir);
+                    }
                     continue;
                 }
                 // A refusal before or after the build (a framework-only suite, a target it can't name) stops the run, found
@@ -1858,9 +1862,10 @@ public static partial class Orchestrator
     }
 
     /// <summary>Why a run can't go on without the suites at <paramref name="left"/> (#765); null when it can. A suite left
-    /// out by its host gate was built: if it built into a kept suite's output directory, its build may have replaced what
-    /// that suite's tests load, as <see cref="SuitesBuildProblem"/> refuses for two kept suites. <paramref name="builtDirs"/>:
-    /// each built suite's output directory, by its index in <paramref name="suites"/>.</summary>
+    /// out ran its build, whether the build failed or its host gate refused it: if it builds into a kept suite's output
+    /// directory, its build may have replaced what that suite's tests load, as <see cref="SuitesBuildProblem"/> refuses
+    /// for two kept suites. <paramref name="builtDirs"/>: each suite's output directory, by its index in
+    /// <paramref name="suites"/>.</summary>
     internal static string? LeftOutOverlap(IReadOnlyList<string> suites, IReadOnlyDictionary<int, string> builtDirs,
         IReadOnlySet<int> left)
     {
@@ -2045,6 +2050,21 @@ public static partial class Orchestrator
     // TimeProviders) from your own test adapters — inert under a normal test run.
     /// <param name="suite">Which of the run's suites <paramref name="plan"/> builds (ADR 0002): the first draws the
     /// run's identity card, a later one says its build in a line.</param>
+    /// <summary>Runs <paramref name="build"/>; a build that fails soft carries the directory it builds the tests into,
+    /// which it may have written to before it broke (#765).</summary>
+    private static void BuildInto(string testDir, Action build)
+    {
+        try
+        {
+            build();
+        }
+        catch (BuildTooling.BuildFailedException failed)
+        {
+            failed.OutputDir ??= testDir;
+            throw;
+        }
+    }
+
     private static BuildOutput? BuildAndInstrument(RunPlan plan, int suite = 0) =>
         plan.TestsProject is not null
             ? BuildSinglePass(plan, suite)
@@ -2116,7 +2136,8 @@ public static partial class Orchestrator
             t.CatalogBefore = File.Exists(t.CatalogPath) ? File.GetLastWriteTimeUtc(t.CatalogPath) : default;
             TargetCompiles.Reset(t.CatalogPath);
         }
-        bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false);
+        BuildInto(Path.GetDirectoryName(tests)!,
+            () => bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false));
         // The assembly the tests load is each target's copy in their output directory; its framework decides which
         // compile the catalog has to come from.
         var testDir = Path.GetDirectoryName(tests)!;
@@ -2139,7 +2160,12 @@ public static partial class Orchestrator
         }
         if (rebuild.Count > 0)
         {
-            bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false);
+            BuildInto(Path.GetDirectoryName(tests)!,
+                () => bt.BuildViaWrapper(
+                    testsProject,
+                    testsTf,
+                    TargetList(targets).ToEnvironment(),
+                    noIncremental: false));
             foreach (var t in rebuild)
             {
                 compiles[t] = BuildTooling.TakeCompiles(t.CatalogPath);

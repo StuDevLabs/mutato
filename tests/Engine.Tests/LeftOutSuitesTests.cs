@@ -41,6 +41,34 @@ public class LeftOutSuitesTests
         await Assert.That(mutants.All(m => m.Status == "Killed")).IsTrue().Because(Harness.RenderRows(mutants));
     }
 
+    /// <summary>A found suite whose build failed may still have written into a kept suite's output directory before it
+    /// broke: with every project building into one directory, the run stops rather than score what Lib.Tests loads.
+    /// Revert check: without the failed build's directory the refusal names Lib.NoRunner.Tests, or never comes.</summary>
+    [Test]
+    public async Task A_failed_build_into_a_kept_suites_directory_stops_the_run()
+    {
+        Harness.CleanFixture("LeftOutSuites");
+        var scratch = Harness.ScratchDir("left-out-shared");
+        var report = Path.Combine(scratch, "report.json");
+        var shared = Path.Combine(scratch, "bin") + Path.DirectorySeparatorChar;
+
+        try
+        {
+            var r = Harness.Mutate("LeftOutSuites", new Dictionary<string, string> { ["OutDir"] = shared },
+                "--project", Lib, "--json", report, "--workers", "2");
+
+            await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
+            await Assert.That(r.ExitCode).IsEqualTo(1).Because(r.Merged);
+            await Assert.That(r.Merged).Contains("Lib.Broken.Tests.csproj and Lib.Tests.csproj both build into")
+                .Because(r.Merged);
+            await Assert.That(File.Exists(report)).IsFalse().Because(r.Merged);
+        }
+        finally
+        {
+            Harness.CleanFixture("LeftOutSuites");
+        }
+    }
+
     [Test]
     public async Task A_named_suite_that_does_not_build_still_stops_the_run()
     {
