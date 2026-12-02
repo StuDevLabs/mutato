@@ -19,10 +19,10 @@ namespace Mutato.Cli;
 /// </summary>
 internal static class VerdictEpoch
 {
-    public const int Value = 14;
+    public const int Value = 15;
 
     /// <summary>The guarded source's hash when <see cref="Value"/> was last weighed against it.</summary>
-    public const string SourcePin = "9f6f357be69766fd";
+    public const string SourcePin = "2a32b7bbc4fe1711";
 
     /// <summary>What the history stores as <see cref="HistorySource.Engine"/> and every gate compares.</summary>
     public static string Engine => $"epoch-{Value}";

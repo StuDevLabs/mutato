@@ -51,6 +51,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/RunSink.cs",
         "src/Mutato.Cli/TestHostEnv.cs",
         "src/Mutato.Cli/SuiteNativeLibraries.cs",
+        "src/Mutato.Cli/SuiteTrustedAssemblies.cs",
         "src/Mutato.Cli/SuiteQuirks.cs",
         "src/Mutato.Cli/SnapshotFiles.cs",
         // How the instrumented build is made and loaded: a stale cache, a wrong id base or another code generator all
