@@ -38,8 +38,14 @@ namespace Mutato.Cli;
 /// the runs in flight at the drain have finished: they started under contention.
 /// </para>
 /// <para>
-/// Not counted: what runs after the sweep (isolation audit, snapshot and survivor rechecks, the report), and
-/// warm-first survivors that have yet to join the cold queue. So the estimate is of the sweep, and can grow.
+/// A <b>pass</b> after the sweep counts from when it starts (<see cref="PassStarted(string, int, double, int)"/>) to
+/// when it ends: its runs left at its own rate once a round of its slots has finished, and at its estimate before.
+/// NodaTime's snapshot pass reran 283 survivors in fresh workers for 16 minutes after the last cold run, under
+/// "&lt;1m left" (#772).
+/// </para>
+/// <para>
+/// Not counted: what runs after the sweep without a pass (isolation audit, other rechecks, the report), passes that
+/// have yet to start, and warm-first survivors that have yet to join the cold queue. So the estimate can grow.
 /// </para>
 /// Thread-safe: the plain UI reports from the lane threads.
 /// </summary>
@@ -65,6 +71,9 @@ public sealed class SweepEta
     /// <paramref name="Left"/> is only what the prediction says and <paramref name="Queued"/> (warm and cold mutants not yet decided)
     /// is the honest measure.</summary>
     public readonly record struct Reading(TimeSpan Left, bool Firm, int Queued);
+
+    /// <summary>How far the pass after the sweep has got, for the progress line.</summary>
+    public readonly record struct PassProgress(string What, int Done, int Count);
 
     private readonly object gate = new();
     private readonly IReadOnlyDictionary<int, double> weights;
@@ -93,6 +102,10 @@ public sealed class SweepEta
     private HashSet<int>? drainBatch;
     private double postDrainFromMs;
     private double? firstColdStartMs;
+    // The pass after the sweep, while it runs: its runs, the estimate of one and how many go at once, when it started
+    // and when its latest run finished. Timed on this object's own clock unless a caller gives the time.
+    private (string What, int Count, int Done, double RunMs, int Slots, double StartMs, double LastMs)? pass;
+    private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
 
     /// <param name="warmPredictedMs">Each warm mutant this sweep runs, by id, and its predicted cost. When nothing
     /// was measured (every prediction zero), mutants are counted instead.</param>
@@ -202,6 +215,53 @@ public sealed class SweepEta
         }
     }
 
+    /// <summary>A pass after the sweep starts: <paramref name="count"/> runs of about <paramref name="runMs"/> each,
+    /// <paramref name="slots"/> at a time. What the time left counts until <see cref="PassEnded"/>.</summary>
+    public void PassStarted(string what, int count, double runMs, int slots) =>
+        PassStarted(what, count, runMs, slots, clock.Elapsed.TotalMilliseconds);
+
+    internal void PassStarted(string what, int count, double runMs, int slots, double nowMs)
+    {
+        lock (gate)
+        {
+            pass = (what, count, 0, runMs, Math.Max(1, slots), nowMs, nowMs);
+        }
+    }
+
+    /// <summary>One of the pass's runs is done, whatever it decided.</summary>
+    public void PassFinishedOne() => PassFinishedOne(clock.Elapsed.TotalMilliseconds);
+
+    internal void PassFinishedOne(double nowMs)
+    {
+        lock (gate)
+        {
+            if (pass is { } p)
+            {
+                pass = p with { Done = p.Done + 1, LastMs = Math.Max(p.LastMs, nowMs) };
+            }
+        }
+    }
+
+    public void PassEnded()
+    {
+        lock (gate)
+        {
+            pass = null;
+        }
+    }
+
+    /// <summary>The pass after the sweep, while one runs.</summary>
+    public PassProgress? Pass
+    {
+        get
+        {
+            lock (gate)
+            {
+                return pass is { } p ? new PassProgress(p.What, p.Done, p.Count) : null;
+            }
+        }
+    }
+
     /// <summary>The sweep's time left at <paramref name="nowMs"/> (time since the sweep started), or null while
     /// there's no rate to read yet. Only what the prediction says unless <see cref="Read"/> says it is firm.</summary>
     public TimeSpan? Remaining(double nowMs) => Read(nowMs)?.Left;
@@ -219,8 +279,9 @@ public sealed class SweepEta
             }
 
             var (warmMs, firm) = warm.Value;
-            var left = Math.Max(warmMs, ColdLeftMs(nowMs, warmMs));
-            var queued = weights.Count - warmFinished.Count + Math.Max(0, coldTotal - coldDone);
+            var left = Math.Max(warmMs, ColdLeftMs(nowMs, warmMs)) + PassLeftMs();
+            var queued = weights.Count - warmFinished.Count + Math.Max(0, coldTotal - coldDone)
+                + (pass is { } p ? Math.Max(0, p.Count - p.Done) : 0);
             return new Reading(TimeSpan.FromMilliseconds(left), firm, queued);
         }
     }
@@ -341,6 +402,22 @@ public sealed class SweepEta
         var msPerRun = (nowMs - start) / coldDone;
         var duringWarm = warmLeftMs / msPerRun;
         return duringWarm >= left ? left * msPerRun : warmLeftMs + Uncontended(left - duringWarm);
+    }
+
+    /// <summary>The pass's runs left: at its own rate once a round of its slots has finished (read from its finishes,
+    /// so the clock that times them needn't be the reader's), at its estimate before.</summary>
+    private double PassLeftMs()
+    {
+        if (pass is not { } p || p.Count <= p.Done)
+        {
+            return 0;
+        }
+
+        var left = p.Count - p.Done;
+
+        return p.Done >= p.Slots && p.LastMs > p.StartMs
+            ? left * (p.LastMs - p.StartMs) / p.Done
+            : Math.Ceiling((double)left / p.Slots) * p.RunMs;
     }
 
     /// <summary>Cold runs with the CPU to themselves: the estimate, a round of slots at a time.</summary>

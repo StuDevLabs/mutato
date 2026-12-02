@@ -1198,7 +1198,7 @@ public static partial class Orchestrator
         RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, int baselinePassed, string effHost, string tests, string testDir,
         ColdAdmission admission, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, TimeSpan runSoFar,
         IReadOnlySet<int> warmFirstIds, IReadOnlySet<int> offFlowIds, IReadOnlyList<Mutant> warmCovered,
-        IReadOnlyList<Mutant> coldMutants, CancellationToken abort, Activity? run)
+        IReadOnlyList<Mutant> coldMutants, SweepEta eta, int freshSlots, CancellationToken abort, Activity? run)
     {
         var warm = sweep.SnapshotKills.Values.OrderBy(k => k.M.Id).ToList();
         var cold = coldOutcome.SnapshotKills.OrderBy(k => k.M.Id).ToList();
@@ -1212,7 +1212,8 @@ public static partial class Orchestrator
         if (warm.Count + cold.Count == 0)
         {
             await RecheckSnapshotSurvivorsAsync(sweep, withdrawn, new HashSet<int>(), warmCovered, coldMutants, coverage,
-                plan, budget, ledger, route, TimeSpan.FromSeconds(Math.Max(60, runSoFar.TotalSeconds)), ui, abort);
+                plan, budget, ledger, route, TimeSpan.FromSeconds(Math.Max(60, runSoFar.TotalSeconds)), ui, eta, freshSlots,
+                abort);
             return;
         }
 
@@ -1315,7 +1316,7 @@ public static partial class Orchestrator
         // suites run side by side.
         var settledAlone = warm.Select(k => k.M.Id).Concat(unclear.Select(m => m.Id)).ToHashSet();
         await RecheckSnapshotSurvivorsAsync(sweep, [.. warm, .. cold, .. withdrawn], settledAlone, warmCovered, coldMutants, coverage,
-            plan, budget, ledger, route, coldLimit, ui, abort);
+            plan, budget, ledger, route, coldLimit, ui, eta, freshSlots, abort);
     }
 
     /// <summary>
@@ -1328,14 +1329,16 @@ public static partial class Orchestrator
     /// <para>
     /// Only tests that pass alone with no mutant decide anything. A cold mutant's coverage can't say which tests
     /// reach static initialization, nor can a warm-first one's say which reach what runs outside a test, so each such
-    /// survivor runs every snapshot test in a fresh worker, one mutant at a time, and stops at
-    /// <paramref name="limit"/> like the cold kills above.
+    /// survivor runs every snapshot test in a fresh worker started with it active, and stops at
+    /// <paramref name="limit"/> like the cold kills above. Up to <paramref name="freshSlots"/> of those workers start
+    /// at once, and their tests run one worker at a time: on NodaTime, starting each in turn was nearly all of a
+    /// 16-minute pass (#772). <paramref name="eta"/> counts the pass.
     /// </para>
     /// </summary>
     private static async Task RecheckSnapshotSurvivorsAsync(WarmSweep sweep, IReadOnlyList<SnapshotKill> kills,
         IReadOnlySet<int> settledAlone, IReadOnlyList<Mutant> warmCovered, IReadOnlyList<Mutant> coldMutants,
         CoverageData coverage, RunPlan plan, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route,
-        TimeSpan limit, RunUi ui, CancellationToken abort)
+        TimeSpan limit, RunUi ui, SweepEta eta, int freshSlots, CancellationToken abort)
     {
         // One file per test, standing for every file it or any test sharing one with it was seen to write: a mutant
         // can change the name a test writes to, and tests that overlap anywhere mustn't run at once.
@@ -1417,22 +1420,45 @@ public static partial class Orchestrator
         }
 
         var left = 0;
-        foreach (var m in cold)
+        if (cold.Count > 0)
         {
-            if (abort.IsCancellationRequested || t.Elapsed > limit)
+            // Every one of them runs every snapshot test, so no two runs may overlap; their workers' start-up may.
+            using var oneRun = new SemaphoreSlim(1);
+            using var starting = new SemaphoreSlim(Math.Max(1, freshSlots));
+            eta.PassStarted("snapshot rechecks", cold.Count, sweep.FreshStartMs, freshSlots);
+            try
             {
-                left++;
-                continue;
-            }
+                await Task.WhenAll(cold.Select(async m =>
+                {
+                    await starting.WaitAsync(CancellationToken.None);
+                    try
+                    {
+                        if (abort.IsCancellationRequested || t.Elapsed > limit)
+                        {
+                            Interlocked.Increment(ref left);
+                            return;
+                        }
 
-            if (await sweep.FailsFreshAsync(m, everyTest, budget) is { } hit)
+                        if (await sweep.FailsFreshAsync(m, everyTest, budget, oneRun) is { } hit)
+                        {
+                            ledger.Record(
+                                m.Id,
+                                MutantStatus.Killed,
+                                killedBy: hit.Uid,
+                                reason: $"{why(m)}: {hit.Uid} failed alone");
+                            Interlocked.Increment(ref killed);
+                        }
+                    }
+                    finally
+                    {
+                        starting.Release();
+                        eta.PassFinishedOne();
+                    }
+                }));
+            }
+            finally
             {
-                ledger.Record(
-                    m.Id,
-                    MutantStatus.Killed,
-                    killedBy: hit.Uid,
-                    reason: $"{why(m)}: {hit.Uid} failed alone");
-                killed++;
+                eta.PassEnded();
             }
         }
 
@@ -2351,19 +2377,23 @@ public static partial class Orchestrator
 
             Cache.Invalidate();
             var forced = ForceTargetCompile(ObjDll, Tf, Tfms);
-            if (forced == 0 && UpToDateSkipPlausible(ObjDll, Tf))
-            {
-                SetupLog.Line(
-                    $"  ! target obj assembly not found ({ObjDll}) — an up-to-date target may skip instrumentation");
-            }
+            skipSuspected = forced == 0 && UpToDateSkipPlausible(ObjDll, Tf);
         }
+
+        // Nothing to delete, beside an earlier build's outputs: MSBuild might skip the target's compile. Only the build
+        // can say whether it did, so Finish warns, if it didn't compile the target (#772).
+        bool skipSuspected;
 
         /// <summary>The target's catalog once the build is done, or null after saying why it can't be trusted.</summary>
         public IReadOnlyList<Mutant>? Finish(IReadOnlyList<TargetCompile> compiles, string testDir, string? explicitTf)
         {
             var catFile = CatalogPath;
-            if (compiles.Count == 0 && !RewrittenSince(catFile, CatalogBefore)
-                && ObjAssembliesOfEveryTfm(ObjDll, Tf, Tfms).Any(Cache.CompiledSinceStamp))
+            var compiled = compiles.Count > 0 || RewrittenSince(catFile, CatalogBefore);
+            if (ObjMissingWarning(ObjDll, skipSuspected, compiled) is { } warning)
+            {
+                SetupLog.Line(warning);
+            }
+            if (!compiled && ObjAssembliesOfEveryTfm(ObjDll, Tf, Tfms).Any(Cache.CompiledSinceStamp))
             {
                 // The target compiled, the wrapper recorded nothing and the catalog wasn't rewritten: it passed the
                 // compile through (an unreadable target list), so the assembly is plain and the catalog the stamp vouches
@@ -2575,6 +2605,15 @@ public static partial class Orchestrator
         }
         return null;
     }
+
+    /// <summary>The "target obj assembly not found" warning, once the build is done: only when a skip was
+    /// <paramref name="suspected"/> before it (<see cref="UpToDateSkipPlausible"/>) and the build then didn't compile
+    /// the target. A build that compiled it instrumented it, so the warning would only be noise: the first build after
+    /// a TFM change gave it, then instrumented fine (#772).</summary>
+    internal static string? ObjMissingWarning(string objDll, bool suspected, bool compiled) =>
+        suspected && !compiled
+            ? $"  ! target obj assembly not found ({objDll}) — an up-to-date target may have skipped instrumentation"
+            : null;
 
     // Whether MSBuild could plausibly skip the target's Csc as up to date even though the
     // obj assembly mutato derived is absent — the condition the "target obj assembly not
@@ -3581,8 +3620,10 @@ public static partial class Orchestrator
         /// <param name="coldTry">A try ahead of a cold run, which follows if the worker doesn't start: it gets <see
         /// cref="ColdProbePlan.ReadyTimeoutMs"/> to start, not the cold run's hard kill, and memory counts it as one of
         /// the tries cold admission let through (#626).</param>
+        /// <param name="oneRun">Held from the started worker's run to its end, so runs sharing it never overlap though
+        /// their workers start side by side.</param>
         private async Task<(bool Started, RunResult? Result)> RunFreshAsync(int mutantId, string[] uids, string why,
-            Activity? span, ColdBudget? cold = null, bool coldTry = false)
+            Activity? span, ColdBudget? cold = null, bool coldTry = false, SemaphoreSlim? oneRun = null)
         {
             var worker = cold is { } c
                 ? await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why,
@@ -3598,13 +3639,30 @@ public static partial class Orchestrator
 
             try
             {
-                return (true, await RunOnAsync(worker, mutantId, uids, span, alone: why));
+                if (oneRun is null)
+                {
+                    return (true, await RunOnAsync(worker, mutantId, uids, span, alone: why));
+                }
+
+                await oneRun.WaitAsync(CancellationToken.None);
+                try
+                {
+                    return (true, await RunOnAsync(worker, mutantId, uids, span, alone: why));
+                }
+                finally
+                {
+                    oneRun.Release();
+                }
             }
             finally
             {
                 worker.Kill(why);
             }
         }
+
+        /// <summary>How long the run's first worker took to start: about what a fresh worker's run costs when its
+        /// tests are few.</summary>
+        public double FreshStartMs => pool.FirstReadyMs;
 
         /// <summary>The tests among <paramref name="uids"/> that pass with no mutant active, each in a worker of its
         /// own (<c>Alone</c>), and the same tests run together in one (<c>Together</c>, empty unless that run is clean).
@@ -3683,9 +3741,10 @@ public static partial class Orchestrator
         /// static initialization runs mutated as it does in a cold run. The test that failed cleanly and what it
         /// said, or null. Startup is held to <paramref name="cold"/>'s hard kill, not a fresh-worker try's shorter
         /// bound: this re-checks a survivor after its cold run, so nothing follows if it gives up.</summary>
-        public async Task<(string Uid, string? Detail)?> FailsFreshAsync(Mutant m, string[] uids, ColdBudget cold)
+        public async Task<(string Uid, string? Detail)?> FailsFreshAsync(Mutant m, string[] uids, ColdBudget cold,
+            SemaphoreSlim oneRun)
         {
-            var (_, r) = await RunFreshAsync(m.Id, uids, "snapshot-survivor", TracePhase, cold);
+            var (_, r) = await RunFreshAsync(m.Id, uids, "snapshot-survivor", TracePhase, cold, oneRun: oneRun);
             return r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, GuardKill: false } k
                 && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true
                 ? (k.KilledBy ?? uids[0], k.Detail)

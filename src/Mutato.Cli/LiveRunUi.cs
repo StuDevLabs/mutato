@@ -554,6 +554,11 @@ public sealed class LiveRunUi : RunUi
         var done = $"{_coldDone}/{_coldTotal} done";
         if (_coldInFlight.Count == 0)
         {
+            if (_eta?.Pass is { } pass)
+            {
+                return tag + Dim($"{done} · {pass.What} {pass.Done}/{pass.Count}");
+            }
+
             return tag + Dim(_coldDone == 0 ? $"{done} · starts as the warm lanes leave room" : done);
         }
 

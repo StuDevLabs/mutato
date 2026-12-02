@@ -232,6 +232,12 @@ public sealed class PlainRunUi : RunUi
     /// 379/381 for two minutes got reported.</summary>
     private string ColdBeat()
     {
+        if (_eta?.Pass is { } pass)
+        {
+            // The cold runs are over, and a pass after them is what the run waits on (#772).
+            return $"  … {pass.What} {pass.Done}/{pass.Count} done  ({_sweepSw.Elapsed.TotalSeconds:F0}s{Left()})";
+        }
+
         var running = _coldInFlight.Values.OrderBy(v => v.StartTick).ToList();
         var line = $"  … cold {Volatile.Read(ref _coldDone)}/{_coldTotal} done";
         if (running.Count > 0)

@@ -146,4 +146,24 @@ public class UpToDateSkipWarningTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Test]
+    [Arguments(true, false, true)] // the build left the target alone: its compile may have been skipped
+    [Arguments(true, true, false)] // #772: the first build after a TFM change compiled it, so nothing was skipped
+    [Arguments(false, false, false)]
+    [Arguments(false, true, false)]
+    public async Task The_warning_waits_for_the_build_to_leave_the_target_uncompiled(
+        bool suspected,
+        bool compiled,
+        bool warns)
+    {
+        // Before the build, a missing assembly beside an earlier one only says the compile COULD be skipped; the
+        // build then says whether it was.
+        var warning = Orchestrator.ObjMissingWarning("/r/obj/mutato/Debug/net10.0/SampleLib.dll", suspected, compiled);
+        await Assert.That(warning is not null).IsEqualTo(warns);
+        if (warns)
+        {
+            await Assert.That(warning!).Contains("/r/obj/mutato/Debug/net10.0/SampleLib.dll");
+        }
+    }
 }

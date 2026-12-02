@@ -218,6 +218,45 @@ public class SweepEtaTests
     }
 
     [Test]
+    public async Task A_pass_after_the_sweep_counts_until_it_ends()
+    {
+        // #772: NodaTime's snapshot pass reran 283 survivors in fresh workers for 16 minutes after the last cold run,
+        // and the line read "<1m left" throughout.
+        var eta = new SweepEta(Predicted((1, 100)), coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        eta.WarmPhaseDone(nowMs: 20_000);
+        await Assert.That(eta.Remaining(nowMs: 20_000)).IsEqualTo(TimeSpan.Zero);
+
+        // Before a round of slots has finished, the estimate: 10 runs, 2 at a time, 3 s each.
+        eta.PassStarted("snapshots", count: 10, runMs: 3_000, slots: 2, nowMs: 20_000);
+        await Assert.That(eta.Remaining(nowMs: 20_000)!.Value.TotalSeconds).IsEqualTo(15);
+        await Assert.That(eta.Read(nowMs: 20_000)!.Value.Queued).IsEqualTo(10);
+        await Assert.That(eta.Pass).IsEqualTo(new SweepEta.PassProgress("snapshots", 0, 10));
+
+        // Once a round has, the pass's own rate: 2 runs in 1 s leaves 8 at 0.5 s.
+        eta.PassFinishedOne(nowMs: 20_800);
+        eta.PassFinishedOne(nowMs: 21_000);
+        await Assert.That(eta.Remaining(nowMs: 21_000)!.Value.TotalSeconds).IsEqualTo(4);
+        await Assert.That(eta.Pass).IsEqualTo(new SweepEta.PassProgress("snapshots", 2, 10));
+
+        eta.PassEnded();
+        await Assert.That(eta.Remaining(nowMs: 21_000)).IsEqualTo(TimeSpan.Zero);
+        await Assert.That(eta.Pass).IsNull();
+    }
+
+    [Test]
+    public async Task A_pass_adds_to_what_the_sweep_has_left()
+    {
+        // A suite can still have cold runs when a pass starts: each adds to the other.
+        var eta = new SweepEta(Predicted((1, 100)), coldCount: 2, coldRunMs: 10_000, coldSlots: 1);
+        eta.WarmFinished(1, lane: 0, nowMs: 0);
+        eta.WarmPhaseDone(nowMs: 20_000);
+        eta.PassStarted("snapshots", count: 4, runMs: 1_000, slots: 4, nowMs: 20_000);
+
+        await Assert.That(eta.Remaining(nowMs: 20_000)!.Value.TotalSeconds).IsEqualTo(21);
+    }
+
+    [Test]
     public async Task Nothing_left_reads_zero()
     {
         var eta = new SweepEta(Predicted((1, 100)), coldCount: 1, coldRunMs: 1_000, coldSlots: 1);

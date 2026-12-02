@@ -1081,10 +1081,10 @@ public static partial class Orchestrator
                     RunTrace.Field("off_flow_mutants", offFlow.Count));
             }
 
-            ui.SweepStarted(warmCovered.Count, NoCoverage, cold.Count, coldBudget.HardKillMs,
-                new SweepEta(sweep.PredictedCosts(), cold.Count, coldBudget.EstimatedRunMs,
-                    // The cold tail runs as many at once as memory lets it once the lanes drain, not as the CPU would.
-                    Memory.ColdRunsAlone(plan.ColdSlots)));
+            // The cold tail runs as many at once as memory lets it once the lanes drain, not as the CPU would.
+            var coldAlone = Memory.ColdRunsAlone(plan.ColdSlots);
+            var eta = new SweepEta(sweep.PredictedCosts(), cold.Count, coldBudget.EstimatedRunMs, coldAlone);
+            ui.SweepStarted(warmCovered.Count, NoCoverage, cold.Count, coldBudget.HardKillMs, eta);
             // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
             // each) overlap the warm phase instead of trailing it serially. They share nothing
             // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
@@ -1334,7 +1334,7 @@ public static partial class Orchestrator
             // have collided has finished, so decide them again (see SnapshotFiles).
             await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
                 effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds,
-                offFlow.Select(m => m.Id).ToHashSet(), warmCovered, cold, abort.Token, run);
+                offFlow.Select(m => m.Id).ToHashSet(), warmCovered, cold, eta, coldAlone, abort.Token, run);
             if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
                     SnapshotRoot,
                     SnapshotsBefore) is > 0 and var removed)
