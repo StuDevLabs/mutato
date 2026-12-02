@@ -1428,18 +1428,25 @@ public static partial class Orchestrator
             eta.PassStarted("snapshot rechecks", cold.Count, sweep.FreshStartMs, freshSlots);
             try
             {
+                bool Stop() => abort.IsCancellationRequested || t.Elapsed > limit;
+
                 await Task.WhenAll(cold.Select(async m =>
                 {
                     await starting.WaitAsync(CancellationToken.None);
                     try
                     {
-                        if (abort.IsCancellationRequested || t.Elapsed > limit)
+                        if (Stop())
                         {
                             Interlocked.Increment(ref left);
                             return;
                         }
 
-                        if (await sweep.FailsFreshAsync(m, everyTest, budget, oneRun) is { } hit)
+                        var (skipped, kill) = await sweep.FailsFreshAsync(m, everyTest, budget, oneRun, Stop);
+                        if (skipped)
+                        {
+                            Interlocked.Increment(ref left);
+                        }
+                        else if (kill is { } hit)
                         {
                             ledger.Record(
                                 m.Id,
@@ -3620,10 +3627,8 @@ public static partial class Orchestrator
         /// <param name="coldTry">A try ahead of a cold run, which follows if the worker doesn't start: it gets <see
         /// cref="ColdProbePlan.ReadyTimeoutMs"/> to start, not the cold run's hard kill, and memory counts it as one of
         /// the tries cold admission let through (#626).</param>
-        /// <param name="oneRun">Held from the started worker's run to its end, so runs sharing it never overlap though
-        /// their workers start side by side.</param>
         private async Task<(bool Started, RunResult? Result)> RunFreshAsync(int mutantId, string[] uids, string why,
-            Activity? span, ColdBudget? cold = null, bool coldTry = false, SemaphoreSlim? oneRun = null)
+            Activity? span, ColdBudget? cold = null, bool coldTry = false)
         {
             var worker = cold is { } c
                 ? await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why,
@@ -3639,20 +3644,7 @@ public static partial class Orchestrator
 
             try
             {
-                if (oneRun is null)
-                {
-                    return (true, await RunOnAsync(worker, mutantId, uids, span, alone: why));
-                }
-
-                await oneRun.WaitAsync(CancellationToken.None);
-                try
-                {
-                    return (true, await RunOnAsync(worker, mutantId, uids, span, alone: why));
-                }
-                finally
-                {
-                    oneRun.Release();
-                }
+                return (true, await RunOnAsync(worker, mutantId, uids, span, alone: why));
             }
             finally
             {
@@ -3740,15 +3732,45 @@ public static partial class Orchestrator
         /// <summary>Runs <paramref name="uids"/> in a worker of its own, started with <paramref name="m"/> active so
         /// static initialization runs mutated as it does in a cold run. The test that failed cleanly and what it
         /// said, or null. Startup is held to <paramref name="cold"/>'s hard kill, not a fresh-worker try's shorter
-        /// bound: this re-checks a survivor after its cold run, so nothing follows if it gives up.</summary>
-        public async Task<(string Uid, string? Detail)?> FailsFreshAsync(Mutant m, string[] uids, ColdBudget cold,
-            SemaphoreSlim oneRun)
+        /// bound: this re-checks a survivor after its cold run, so nothing follows if it gives up.
+        /// <para>
+        /// Workers for several mutants may start side by side, but only the holder of <paramref name="oneRun"/> runs
+        /// tests, and it holds it until its worker has exited: a worker that timed out or never answered may still be
+        /// writing the snapshot files the next one reads. <paramref name="stop"/> is asked again once the turn comes,
+        /// and a mutant stopped then runs nothing (<c>Skipped</c>), as one stopped before its worker started.
+        /// </para>
+        /// </summary>
+        public async Task<(bool Skipped, (string Uid, string? Detail)? Kill)> FailsFreshAsync(Mutant m, string[] uids,
+            ColdBudget cold, SemaphoreSlim oneRun, Func<bool> stop)
         {
-            var (_, r) = await RunFreshAsync(m.Id, uids, "snapshot-survivor", TracePhase, cold, oneRun: oneRun);
-            return r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, GuardKill: false } k
-                && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true
-                ? (k.KilledBy ?? uids[0], k.Detail)
-                : null;
+            const string why = "snapshot-survivor";
+            var worker = await pool.SpawnAsync(m.Id, why, readyTimeoutMs: cold.HardKillMs, deadlineMs: cold.DeadlineMs);
+            if (worker is null)
+            {
+                return (false, null);
+            }
+
+            await oneRun.WaitAsync(CancellationToken.None);
+            try
+            {
+                if (stop())
+                {
+                    return (true, null);
+                }
+
+                var r = await RunOnAsync(worker, m.Id, uids, TracePhase, alone: why);
+                return (false, r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, GuardKill: false } k
+                    && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true
+                    ? (k.KilledBy ?? uids[0], k.Detail)
+                    : null);
+            }
+            finally
+            {
+                worker.Kill(why);
+                // The kill is a signal: wait for the exit, so the next holder's tests start alone.
+                worker.ExitCodeWithin(10_000);
+                oneRun.Release();
+            }
         }
 
         /// <summary>One RUN of <paramref name="uids"/> on their own budgets, as the overload below.</summary>
