@@ -2134,6 +2134,11 @@ public static partial class Orchestrator
             SayNewerThanHost(plan, testsTfms, targetTfms);
             var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
             var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned, testsTf);
+            if (TfmPolicy.UnsupportedTarget(tf, Path.GetFileName(project)) is { } unsupported)
+            {
+                SetupLog.Refuse(unsupported);
+                return null;
+            }
             var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory",
                 "TargetFrameworkMoniker");
             var targetFileName = props[0];
@@ -2471,6 +2476,11 @@ public static partial class Orchestrator
             return null;
         }
         var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, null);
+        if (TfmPolicy.UnsupportedTarget(tf, Path.GetFileName(plan.Project)) is { } unsupported)
+        {
+            Console.Error.WriteLine(unsupported);
+            return null;
+        }
         var targetFileName = bt.GetProp(plan.Project, tf, "TargetFileName");
         if (targetFileName.Length == 0)
         {

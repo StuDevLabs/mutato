@@ -30,6 +30,26 @@ internal static class TfmPolicy
         return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
     }
 
+    // A .NET Standard 1.x TFM: it has no AppDomain, which the runtime mutato compiles into the target
+    // (__MutantContext.g.cs) keeps its shared state in, so the target can't be instrumented for it (#767).
+    static bool IsStandard1(string tfm) => StandardVer(tfm) is (1, _);
+
+    // The first TFM that isn't .NET Framework, passing over a .NET Standard 1.x one while another is
+    // listed; the fallback when no .NET (Core) TFM decides.
+    static string? FirstNonFramework(IEnumerable<string> tfms) =>
+        tfms.FirstOrDefault(t => !IsFramework(t) && !IsStandard1(t)) ?? tfms.FirstOrDefault(t => !IsFramework(t));
+
+    // The refusal for a target TFM that the injected runtime can't compile for: .NET Standard 1.x lacks
+    // AppDomain, so the instrumented build fails with CS0103 and mutato builds the target unmutated, with
+    // nothing to score (#767). Checked once the TFM is chosen, which passes over 1.x whenever the target
+    // builds for anything the tests could load instead. Null when tf is fine.
+    public static string? UnsupportedTarget(string tf, string project) =>
+        !IsStandard1(tf)
+            ? null
+            : $"{project} builds for {tf}, and mutato can't instrument a .NET Standard 1.x target: the mutant runtime "
+              + "it compiles into the target needs AppDomain (netstandard2.0 and later). Retarget the project to "
+              + "netstandard2.0 for the run.";
+
     // The newest .NET Standard a .NET (Core) runtime of this version implements.
     static (int, int) MaxStandard((int Major, int Minor) runtime) => runtime.Major switch
     {
@@ -96,10 +116,10 @@ internal static class TfmPolicy
 
         // Map the requested runtime onto the target TFM a consumer on it references (Nearest: never
         // a newer version than requested); else the newest modern TFM; else the first that isn't
-        // .NET Framework; else the first entry.
+        // .NET Framework (nor .NET Standard 1.x, while another is listed); else the first entry.
         var actual = (Ver(requested) is { } req ? Nearest(targetTfms, req) : null)
                      ?? targetTfms.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault()
-                     ?? targetTfms.FirstOrDefault(t => !IsFramework(t))
+                     ?? FirstNonFramework(targetTfms)
                      ?? targetTfms[0];
         Say($"  ! target has no {requested} build; instrumenting its nearest TFM {actual} " +
             $"(target TFMs: {string.Join(";", targetTfms)})");
@@ -155,7 +175,7 @@ internal static class TfmPolicy
         }
 
         return pool.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault()
-               ?? pool.FirstOrDefault(t => !IsFramework(t))
+               ?? FirstNonFramework(pool)
                ?? pool[0];
     }
 

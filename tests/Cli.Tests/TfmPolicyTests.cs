@@ -240,6 +240,48 @@ public class TfmPolicyTests
         await Assert.That(TfmPolicy.FrameworkOnlyTests(Tfms(tfms), "Tests.csproj", Host)).IsNull();
     }
 
+    // ---- netstandard1.x targets: no AppDomain for the injected runtime (#767) ---------
+
+    [Test]
+    [Arguments("netstandard1.3")] // KaosCombinatorics at a80bd11
+    [Arguments("netstandard1.0")]
+    [Arguments("NETSTANDARD1.6")]
+    public async Task A_netstandard1_target_is_refused_before_the_build(string tf)
+    {
+        var message = TfmPolicy.UnsupportedTarget(tf, "Combinatorics.csproj");
+        await Assert.That(message).IsNotNull();
+        await Assert.That(message!).StartsWith($"Combinatorics.csproj builds for {tf}");
+        await Assert.That(message!).Contains("netstandard2.0");
+        await Assert.That(message!).DoesNotContain("mutato bug");
+    }
+
+    [Test]
+    [Arguments("netstandard2.0")]
+    [Arguments("netstandard2.1")]
+    [Arguments("net8.0")]
+    [Arguments("netcoreapp3.1")]
+    [Arguments("net8.0-windows")]
+    public async Task Targets_with_an_AppDomain_go_on(string tf)
+    {
+        await Assert.That(TfmPolicy.UnsupportedTarget(tf, "Lib.csproj")).IsNull();
+    }
+
+    [Test]
+    [Arguments("netstandard1.3;netstandard2.0", null, "netstandard2.0")] // the first entry was netstandard1.3
+    [Arguments("netstandard1.6;net461", null, "netstandard1.6")] // nothing else a .NET test loads: refused by the caller
+    [Arguments("netstandard1.3", null, "netstandard1.3")] // a lone TFM is returned as-is, then refused
+    [Arguments("netstandard1.3;netstandard2.0", "net461", "netstandard2.0")] // a --tf with no .NET Core version
+    [Arguments("netstandard1.3;netstandard2.0", "net10.0", "netstandard2.0")] // nearest already skips it
+    [Arguments("netstandard1.3;net8.0", "net10.0", "net8.0")]
+    public async Task A_multi_target_netstandard1_library_builds_another_tfm(
+        string targets,
+        string? requested,
+        string expected)
+    {
+        await Assert.That(TfmPolicy.Resolve(Tfms(targets), requested, testsDll: null, hostMajor: Host)).IsEqualTo(
+            expected);
+    }
+
     /// <summary>A fake tests dll path whose sibling runtimeconfig.json has the given
     /// content — Pick never opens the dll itself, only the runtimeconfig.</summary>
     string TestsDllWithRuntimeConfig(string json)
