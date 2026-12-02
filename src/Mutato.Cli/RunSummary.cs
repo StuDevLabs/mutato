@@ -209,7 +209,7 @@ public static class SummaryRenderer
     private static string Label(bool color, string text) => C(color, "dim", text);
 
     /// <summary>The NoCoverage share of all mutants at which the summary names the untested files and, on the
-    /// covered basis, qualifies a good verdict with "where tested" (#575). Any cut-off from 4% to 18% splits the
+    /// covered basis, qualifies an at/above-high verdict with "where tested" (#575). Any cut-off from 4% to 18% splits the
     /// Nov 2026 sweep the same way: Stateless 25%, Pidgin 23%, Scriban 19% against FluentValidation 3%.</summary>
     public const double UntestedShare = 10;
 
@@ -223,7 +223,8 @@ public static class SummaryRenderer
     internal static (double Score, bool Measured) Gated(RunSummary s) =>
         ScoreBases.Of(s.Basis, s.Killed, s.Survived, s.NoCoverage);
 
-    /// <summary>The score's colour (a markup colour name) and the verdict words beside it.</summary>
+    /// <summary>The score's colour (a markup colour name) and the verdict words beside it, empty when no
+    /// threshold or condition has anything to say.</summary>
     internal static (string color, string verdict) ScoreStyle(RunSummary s)
     {
         var (score, measured) = Gated(s);
@@ -248,7 +249,7 @@ public static class SummaryRenderer
             return (Red, $"below break ({s.ThresholdBreak}%) · {exit}");
         }
 
-        // A covered score says nothing about the code no test reaches, so a good verdict on it is qualified once
+        // A covered score says nothing about the code no test reaches, so a high verdict on it is qualified once
         // that code is a real share of the run. The all-mutants score already counts it.
         string where = s.Basis == ScoreBasis.Covered && UntestedPercent(s) >= UntestedShare ? " where tested" : "";
         if (s.ThresholdHigh is { } h && score >= h)
@@ -261,9 +262,8 @@ public static class SummaryRenderer
             return (Gold, "between thresholds");
         }
 
-        return score >= 80 ? (Green, $"nice and tight{where}")
-            : score >= 60 ? (Gold, "room to grow")
-                : (Red, "below the bar");
+        // No thresholds set: the colour alone grades the score, with no words beside it.
+        return (score >= 80 ? Green : score >= 60 ? Gold : Red, "");
     }
 
     private static string ScoreText(RunSummary s, bool color)
@@ -279,10 +279,11 @@ public static class SummaryRenderer
         double covered = s.Score;
         double all = ScoreBases.Of(ScoreBasis.All, s.Killed, s.Survived, s.NoCoverage).Score;
         bool both = s.NoCoverage > 0 && s.Killed + s.Survived > 0;
+        string words = verdict.Length == 0 ? "" : $" · {C(color, scol, verdict)}";
         return s.Basis == ScoreBasis.All
-            ? $"{C(color, $"bold {scol}", $"{all:F1}%")} of all mutants · {C(color, scol, verdict)}"
+            ? $"{C(color, $"bold {scol}", $"{all:F1}%")} of all mutants{words}"
               + (both ? C(color, "dim", $" · {covered:F1}% covered ({s.NoCoverage:N0} no-cover)") : "")
-            : $"{C(color, $"bold {scol}", $"{covered:F1}%")} covered · {C(color, scol, verdict)}"
+            : $"{C(color, $"bold {scol}", $"{covered:F1}%")} covered{words}"
               + (both ? C(color, "dim", $" · {all:F1}% of all mutants ({s.NoCoverage:N0} no-cover)") : "");
     }
 

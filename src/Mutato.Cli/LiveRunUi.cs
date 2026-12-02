@@ -728,7 +728,10 @@ public sealed class LiveRunUi : RunUi
             }
         }
 
-        scoreColumn.Children.Add(new Markup($"[{color}]{Esc(verdict)}[/]") { Wrap = true });
+        if (verdict.Length > 0)
+        {
+            scoreColumn.Children.Add(new Markup($"[{color}]{Esc(verdict)}[/]") { Wrap = true });
+        }
         if (measured)
         {
             scoreColumn.Children.Add(new Markup(Dim(basis)) { Wrap = true });
