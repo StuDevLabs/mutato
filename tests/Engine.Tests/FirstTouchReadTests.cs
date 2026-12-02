@@ -22,7 +22,8 @@ public class FirstTouchReadTests
                 .. history is null ? (string[])[] : ["--history", history],
             ]);
 
-    /// <summary>Widths' Measure mutants, from the report, in a stable order.</summary>
+    /// <summary>Widths' Measure mutants, from the report, in a stable order. An unverified survivor is Ignored in the
+    /// JSON (#769); it reads Survived here, the verdict the warm lane gave it, as there are no data mutants in Measure.</summary>
     private static List<ReportMutant> Measure(string root, string report)
     {
         var source = File.ReadAllLines(Path.Combine(root, "CachedEffect", "Widths.cs"));
@@ -30,6 +31,7 @@ public class FirstTouchReadTests
         var to = Array.FindIndex(source, from, l => l.StartsWith("    }", StringComparison.Ordinal)) + 1;
         return Harness.ParseReport(report)
             .Where(m => m.File.EndsWith("Widths.cs", StringComparison.Ordinal) && m.Line > from && m.Line < to)
+            .Select(m => m.Status == "Ignored" ? m with { Status = "Survived" } : m)
             .OrderBy(m => m.Key, StringComparer.Ordinal)
             .ToList();
     }
@@ -67,6 +69,16 @@ public class FirstTouchReadTests
             "the warm lane must hide Measure's later mutants behind the memo:\n" + string.Join("\n", offMutants) + "\n"
             + off.Merged);
         await Assert.That(off.StdOut).DoesNotContain("left warm read again").Because(off.Merged);
+        // Left warm and unread, they are unverified: Ignored in the JSON, so a Stryker-schema reader leaves them out of
+        // its score as the console does (#769), with the verdict they had leading the statusReason.
+        var unverified = Harness.ReportMutantNodes(offReport)
+            .Where(m => m["statusReason"]?.GetValue<string>().StartsWith(
+                "unverified: Survived",
+                StringComparison.Ordinal)
+                == true)
+            .ToList();
+        await Assert.That(unverified.Count).IsGreaterThanOrEqualTo(hidden).Because(off.Merged);
+        await Assert.That(unverified.All(m => m["status"]!.GetValue<string>() == "Ignored")).IsTrue();
 
         var history = Path.Combine(scratch, "history.bin");
         var onReport = Path.Combine(scratch, "on.json");
