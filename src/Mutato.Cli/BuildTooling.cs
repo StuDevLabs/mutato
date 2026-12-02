@@ -963,11 +963,15 @@ public sealed class BuildTooling
         Environment.Exit(1);
     }
 
-    /// <summary>The first line of a failed build's errors, without the project MSBuild appends to it
-    /// (<c>" [/src/Foo.csproj::TargetFramework=net10.0]"</c>) or the duplicate the next framework's build repeats.</summary>
+    /// <summary>The first line of a failed build's errors, without the node MSBuild prefixes it with (<c>"1>"</c>) or
+    /// the project it appends to it (<c>" [/src/Foo.csproj::TargetFramework=net10.0]"</c>).</summary>
     internal static string FirstError(string errors)
     {
         var line = errors.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+        if (line.IndexOf('>') is var node and > 0 && line[..node].All(char.IsAsciiDigit))
+        {
+            line = line[(node + 1)..].TrimStart();
+        }
         return line.EndsWith(']') && line.LastIndexOf(" [", StringComparison.Ordinal) is var open and > 0
             ? line[..open]
             : line;

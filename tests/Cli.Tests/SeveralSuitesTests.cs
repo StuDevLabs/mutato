@@ -199,6 +199,22 @@ public class SeveralSuitesTests : IDisposable
         await Assert.That(p4).Contains("no test project is left to run");
     }
 
+    /// <summary>A found suite left out for its build says why in one line: MSBuild's first error, as Mapster's read
+    /// (#765), without the node and project MSBuild wraps it in.</summary>
+    [Test]
+    public async Task A_left_out_build_is_said_by_its_first_error()
+    {
+        const string errors = """
+            1>CSC : error CS7027: Error signing output with public key from file '/Mapster/Mapster.snk' -- Could not find a part of the path '/Mapster/Mapster.snk'. [/src/Mapster.Async.Tests/Mapster.Async.Tests.csproj::TargetFramework=net10.0]
+                 1>CSC : error CS8102: Public signing was specified and requires a public key. [/src/Mapster.Async.Tests/Mapster.Async.Tests.csproj::TargetFramework=net10.0]
+            """;
+
+        await Assert.That(BuildTooling.FirstError(errors)).IsEqualTo(
+            "CSC : error CS7027: Error signing output with public key from file '/Mapster/Mapster.snk' -- Could not find a "
+            + "part of the path '/Mapster/Mapster.snk'.");
+        await Assert.That(BuildTooling.FirstError("Foo.cs(3,5): error CS0029: no [x]")).IsEqualTo("Foo.cs(3,5): error CS0029: no");
+    }
+
     /// <summary>Given targets and no suites, a run takes every suite that reaches one of them and is named for one or
     /// references one directly (ADR 0002): not one that only reaches a target through another project and is named for
     /// none, nor a benchmark. One named for a target the others depend on sweeps first.</summary>
