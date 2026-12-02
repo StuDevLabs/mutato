@@ -1420,10 +1420,11 @@ public static partial class Orchestrator
         }
 
         var left = 0;
+        var unsafeLeft = 0;
         if (cold.Count > 0)
         {
             // Every one of them runs every snapshot test, so no two runs may overlap; their workers' start-up may.
-            using var oneRun = new SemaphoreSlim(1);
+            using var oneRun = new SnapshotRunGate();
             using var starting = new SemaphoreSlim(Math.Max(1, freshSlots));
             eta.PassStarted("snapshot rechecks", cold.Count, sweep.FreshStartMs, freshSlots);
             try
@@ -1467,11 +1468,20 @@ public static partial class Orchestrator
             {
                 eta.PassEnded();
             }
+
+            unsafeLeft = oneRun.Unsafe;
         }
 
+        var pastLimit = left - unsafeLeft;
         ui.Note($"  snapshots : {warmRuns.Count + cold.Count - left} survivor(s) ran their snapshot tests again alone; "
             + $"{killed} failed there, so a collision had passed them ({t.Elapsed.TotalSeconds:F1}s)"
-            + (left > 0 ? $"; {left} cold survivor(s) kept their reading, past the {limit.TotalSeconds:F0}s limit" : "")
+            + (pastLimit > 0
+                ? $"; {pastLimit} cold survivor(s) kept their reading, past the {limit.TotalSeconds:F0}s limit"
+                : "")
+            + (unsafeLeft > 0
+                ? $"; {unsafeLeft} cold survivor(s) kept their reading, as a worker outlived its kill and could still "
+                + "write the snapshot files"
+                : "")
             + (untried > 0
                 ? $"; {untried} cold survivor(s) kept their reading, as the snapshot tests fail together with no mutant"
                 : ""));
@@ -2940,6 +2950,23 @@ public static partial class Orchestrator
     /// <summary>A kill that named a snapshot file, and so isn't settled yet. <see cref="Failures"/> are the
     /// tests that failed that way; empty when the run couldn't name them (a bare exec).
     /// <see cref="SuiteFinished"/> says every other test in the run passed.</summary>
+    /// <summary>The snapshot survivor recheck's one run at a time (#772): <see cref="Turn"/> is held from a worker's
+    /// run until it has exited. Once a worker outlives its kill, nothing is known to have stopped writing the snapshot
+    /// files, so the gate is <see cref="Broken"/> and every later turn runs nothing (<see cref="Unsafe"/> of them).
+    /// </summary>
+    private sealed class SnapshotRunGate : IDisposable
+    {
+        public readonly SemaphoreSlim Turn = new(1);
+        public int Unsafe;
+        private volatile bool broken;
+
+        public bool Broken => broken;
+
+        public void Break() => broken = true;
+
+        public void Dispose() => Turn.Dispose();
+    }
+
     private sealed record SnapshotKill(Mutant M, IReadOnlyList<(string Uid, string File)> Failures, bool SuiteFinished);
 
     /// <summary>What running failed tests alone showed, by mutant id. A mutant in neither set had every
@@ -3736,12 +3763,14 @@ public static partial class Orchestrator
         /// <para>
         /// Workers for several mutants may start side by side, but only the holder of <paramref name="oneRun"/> runs
         /// tests, and it holds it until its worker has exited: a worker that timed out or never answered may still be
-        /// writing the snapshot files the next one reads. <paramref name="stop"/> is asked again once the turn comes,
-        /// and a mutant stopped then runs nothing (<c>Skipped</c>), as one stopped before its worker started.
+        /// writing the snapshot files the next one reads. A worker still alive after its kill and the wait may still be
+        /// writing them, so it breaks the gate (<see cref="SnapshotRunGate.Broken"/>), and no later turn runs anything.
+        /// <paramref name="stop"/> is asked again once the turn comes, and a mutant stopped then, or after a broken
+        /// gate, runs nothing (<c>Skipped</c>), as one stopped before its worker started.
         /// </para>
         /// </summary>
         public async Task<(bool Skipped, (string Uid, string? Detail)? Kill)> FailsFreshAsync(Mutant m, string[] uids,
-            ColdBudget cold, SemaphoreSlim oneRun, Func<bool> stop)
+            ColdBudget cold, SnapshotRunGate oneRun, Func<bool> stop)
         {
             const string why = "snapshot-survivor";
             var worker = await pool.SpawnAsync(m.Id, why, readyTimeoutMs: cold.HardKillMs, deadlineMs: cold.DeadlineMs);
@@ -3750,9 +3779,15 @@ public static partial class Orchestrator
                 return (false, null);
             }
 
-            await oneRun.WaitAsync(CancellationToken.None);
+            await oneRun.Turn.WaitAsync(CancellationToken.None);
             try
             {
+                if (oneRun.Broken)
+                {
+                    Interlocked.Increment(ref oneRun.Unsafe);
+                    return (true, null);
+                }
+
                 if (stop())
                 {
                     return (true, null);
@@ -3767,9 +3802,14 @@ public static partial class Orchestrator
             finally
             {
                 worker.Kill(why);
-                // The kill is a signal: wait for the exit, so the next holder's tests start alone.
-                worker.ExitCodeWithin(10_000);
-                oneRun.Release();
+                // The kill is a signal: wait for the exit, so the next holder's tests start alone. A worker that
+                // outlives it (stuck in the kernel, or the kill failed) could still write, so nothing runs after it.
+                if (worker.ExitCodeWithin(10_000) is null)
+                {
+                    oneRun.Break();
+                }
+
+                oneRun.Turn.Release();
             }
         }
 
