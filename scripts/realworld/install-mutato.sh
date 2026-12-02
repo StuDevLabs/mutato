@@ -9,7 +9,7 @@
 #   $M --version
 #
 # An existing install for the same source state is reused, so call it as often as you like. Each
-# pack gets its own package version (0.1.0-alpha.<sha>...), never the csproj's fixed 0.1.0-alpha:
+# pack gets its own package version (<Version>-dev.g<sha>...), never src/Directory.Build.props' plain <Version>:
 # NuGet caches a package by id+version, so repacking under the same version silently reinstalls the
 # stale build from ~/.nuget/packages. A dirty tree is keyed by a hash of its diff and untracked
 # files, so an edit gets a fresh install too.
@@ -46,7 +46,8 @@ if [ $force = 0 ] && [ -x "$dest/mutato" ]; then
   exit 0
 fi
 
-version=0.1.0-alpha.g$key
+release=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Directory.Build.props)
+version=$release-dev.g$key
 rid=$(dotnet --info | awk '/^ *RID:/ {print $2; exit}')
 pkgs=$tools/.pack-$key
 rm -rf "$pkgs" "$dest"

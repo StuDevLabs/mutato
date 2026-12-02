@@ -5,33 +5,50 @@ description: Install Mutato, point it at your target and test projects, and get 
 
 ## Install
 
-Mutato ships as a .NET global tool. Because .NET 10 packaging is
-platform-specific, the tool is installed per RID behind the `dotnet-mutato`
-manifest package:
+Mutato needs the [.NET 10 SDK](https://dotnet.microsoft.com/download) and ships
+as a .NET global tool:
 
 ```bash
-dotnet tool install -g dotnet-mutato --prerelease
+dotnet tool install -g dotnet-mutato
+```
+
+Or run it once without installing anything:
+
+```bash
+dnx dotnet-mutato
+```
+
+To pin the version for CI, install it into a tool manifest instead:
+
+```bash
+dotnet new tool-manifest      # if the repo has no .config/dotnet-tools.json yet
+dotnet tool install dotnet-mutato
+dotnet tool run mutato
 ```
 
 The optional test-side hooks live in a separate package (see
-[Cooperative hooks](/docs/hooks)):
+[Cooperative hooks](/docs/hooks)). `mutato init --hooks` adds it for you, or
+reference it yourself:
 
 ```bash
-# added for you by `mutato init`, or reference it manually
-dotnet add test/YourProject.Tests package Mutato.Testing --prerelease
+dotnet add test/YourProject.Tests package Mutato.Testing
 ```
 
 ### Build from source
 
-To run against the current source tree instead of a published package:
+To run the current source tree instead of a published release:
 
 ```bash
 git clone https://github.com/StuDevLabs/mutato
 cd mutato
 
-dotnet pack src/Mutato.Cli -c Release        # -> artifacts/dotnet-mutato.<rid>.*.nupkg
-dotnet pack src/Mutato.Testing -c Release    # -> artifacts/Mutato.Testing.*.nupkg (+ Runtime)
-dotnet tool install -g --add-source artifacts dotnet-mutato --prerelease
+# A version of your own, so NuGet never mixes this build up with the published one.
+v=0.0.0-local.$(git rev-parse --short HEAD)
+
+dotnet pack src/Mutato.Runtime -c Release -p:Version=$v
+dotnet pack src/Mutato.Testing -c Release -p:Version=$v
+dotnet pack src/Mutato.Cli -c Release -p:Version=$v
+dotnet tool install -g --add-source artifacts dotnet-mutato --version $v
 ```
 
 ## Run it
@@ -39,8 +56,8 @@ dotnet tool install -g --add-source artifacts dotnet-mutato --prerelease
 From the root of the repository you want to test:
 
 ```bash
-mutato init      # discover the target/test pair, add the Mutato.Testing hooks,
-                 # and write .mutato/config.json
+mutato init      # pick the target and test projects, write .mutato/config.json
+                 # (--hooks also adds the Mutato.Testing package)
 mutato           # your first mutation score
 ```
 
@@ -48,7 +65,7 @@ mutato           # your first mutation score
 there is nothing to deploy alongside your tests: the runtime is compiled *into*
 the instrumented target as injected source.
 
-With no `--project`/`--test-assembly`, Mutato reads `.mutato/config.json` if present,
+With no `--project`/`--test-project`, Mutato reads `.mutato/config.json` if present,
 otherwise auto-discovers the target and test project pair under the current
 directory (preferring test projects that reference `Mutato.Testing`).
 

@@ -25,7 +25,6 @@
          package); rarely referenced directly. -->
     <IsPackable>true</IsPackable>
     <PackageId>Mutato.Runtime</PackageId>
-    <Version>0.1.0-alpha</Version>
     <Description>Dependency-free runtime surface (MutantContext) that mutation-instrumented assemblies call into. Referenced transitively via Mutato.Testing.</Description>
     <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts</PackageOutputPath>
   </PropertyGroup>

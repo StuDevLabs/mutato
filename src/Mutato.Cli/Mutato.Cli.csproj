@@ -37,8 +37,7 @@
     <IsPackable>true</IsPackable>
     <ToolCommandName>mutato</ToolCommandName>
     <PackageId>dotnet-mutato</PackageId>
-    <Version>0.1.0-alpha</Version>
-    <Description>Prototype .NET mutation tester (type-aware source rewrite via csc-mutato, warm in-process runners).</Description>
+    <Description>Mutation testing for .NET: seeds small deliberate bugs (mutants) into your C# and F# code, reruns your tests against each one in warm in-process runners, and reports the ones your tests miss. Installs the `mutato` command.</Description>
     <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts</PackageOutputPath>
   </PropertyGroup>
 

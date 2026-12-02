@@ -28,24 +28,22 @@ green checkmark. Line coverage tells you a line *ran*. Mutato tells you whether 
 actually *notice* if that line were wrong.
 
 > [!NOTE]
-> Mutato is an active prototype. It runs end-to-end on real repositories (Polly, Humanizer,
-> Shouldly, Brighter, SuperLinq and [many more](docs/)), but the packages are **not on nuget.org
-> yet** — install from source below. Interfaces and packaging may still change.
+> Mutato 0.9 is a preview. It runs end-to-end on real repositories (Polly, Humanizer, Shouldly,
+> Brighter, SuperLinq and [many more](docs/)), but the command line, config file and report may
+> still change before 1.0.
 
 ## Quick start
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download) (`10.0.404` or newer to build from source, per `global.json`).
+Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
-**1. Build and install from source:**
+**1. Install the tool** from [nuget.org](https://www.nuget.org/packages/dotnet-mutato):
 
 ```bash
-git clone https://github.com/StuDevLabs/mutato
-cd mutato
-
-dotnet pack src/Mutato.Cli -c Release          # -> artifacts/dotnet-mutato.<rid>.*.nupkg
-dotnet pack src/Mutato.Testing -c Release      # -> artifacts/Mutato.Testing.*.nupkg (+ Runtime)
-dotnet tool install -g --add-source artifacts dotnet-mutato --prerelease
+dotnet tool install -g dotnet-mutato
 ```
+
+Or run it once without installing: `dnx dotnet-mutato`. To build it yourself, see
+[Building from source](#building-from-source).
 
 **2. Initialize and run** from the root of the repository you want to test:
 
@@ -466,6 +464,26 @@ time per clone. See [mutato.dev/docs/agents](https://mutato.dev/docs/agents).
 | [`docs/ENGINE-REGRESSION-HARNESS.md`](docs/ENGINE-REGRESSION-HARNESS.md) | The test suites and what each fixture pins |
 | [`docs/FINDINGS-AND-PLAN.md`](docs/FINDINGS-AND-PLAN.md) | The original writeup and Stryker comparison |
 | `docs/REALWORLD-*.md` | One writeup per real repository Mutato has been run against |
+
+## Building from source
+
+Needs the SDK version in `global.json` (`10.0.404` or newer):
+
+```bash
+git clone https://github.com/StuDevLabs/mutato
+cd mutato
+
+# A version of your own, so NuGet never mixes this build up with the published one.
+v=0.0.0-local.$(git rev-parse --short HEAD)
+
+dotnet pack src/Mutato.Runtime -c Release -p:Version=$v   # -> artifacts/Mutato.Runtime.*.nupkg
+dotnet pack src/Mutato.Testing -c Release -p:Version=$v   # -> artifacts/Mutato.Testing.*.nupkg
+dotnet pack src/Mutato.Cli -c Release -p:Version=$v       # -> artifacts/dotnet-mutato.*.nupkg (one per RID)
+dotnet tool install -g --add-source artifacts dotnet-mutato --version $v
+```
+
+Releases are cut by tagging `v<Version>`; see [`.github/workflows/release.yml`](.github/workflows/release.yml)
+and [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 
