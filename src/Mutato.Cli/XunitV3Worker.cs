@@ -65,20 +65,30 @@ internal sealed class XunitV3Host : ITestHost
         var findOpts = TestFrameworkOptions.ForDiscovery(asmConfig);
         var opts = TestFrameworkOptions.ForExecution(asmConfig);
 
-        // discover ONCE
+        // discover ONCE. The coverage pass discovers again (FindAndRun), but a theory row built in a static field is
+        // built only here, before any mutant is active (#763). Record what this reaches under the "*" of a hit outside
+        // any test, so its mutants owe a cold run, which discovers with the mutant active.
         var cases = new List<ITestCase>();
-        await FindAsync(controller, findOpts, filter, types, (tc, _) =>
-            {
-                // Find hands every case to this callback whatever the filter says (only FindAndRun applies it).
-                if (filter(tc))
+        MutantContext.Recording = true;
+        try
+        {
+            await FindAsync(controller, findOpts, filter, types, (tc, _) =>
                 {
-                    lock (cases)
+                    // Find hands every case to this callback whatever the filter says (only FindAndRun applies it).
+                    if (filter(tc))
                     {
-                        cases.Add(tc);
+                        lock (cases)
+                        {
+                            cases.Add(tc);
+                        }
                     }
-                }
-                return new ValueTask<bool>(true);
-            });
+                    return new ValueTask<bool>(true);
+                });
+        }
+        finally
+        {
+            MutantContext.Recording = false;
+        }
 
         // attribute coverage to the current test case (xUnit v3 ambient context)
         MutantContext.CurrentTestResolver = () => Xunit.TestContext.Current?.TestCase?.UniqueID;
