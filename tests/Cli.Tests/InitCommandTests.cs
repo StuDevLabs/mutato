@@ -193,7 +193,10 @@ public class InitCommandTests : IDisposable
             Directory.CreateDirectory(Path.GetDirectoryName(p)!);
             File.WriteAllText(p, """
                 <Project Sdk="Microsoft.NET.Sdk">
-                  <ItemGroup><ProjectReference Include="../../src/Foo/Foo.csproj" /></ItemGroup>
+                  <ItemGroup>
+                    <PackageReference Include="xunit" />
+                    <ProjectReference Include="../../src/Foo/Foo.csproj" />
+                  </ItemGroup>
                 </Project>
                 """);
         }

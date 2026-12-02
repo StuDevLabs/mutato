@@ -106,25 +106,93 @@ public static partial class Orchestrator
         // One plan per suite, in the run's order (ADR 0002); a run's only suite runs the run's own. Each builds in turn
         // through the wrapper, instrumenting the targets it reaches: a target compiles once, in the first suite that
         // reaches it, and a later one finds it up to date.
-        List<RunPlan> suitePlans = plan.TestsProjects is { Count: > 1 } several
-            ? several.Select((t, k) => plan with { TestsProject = t, SuiteTargets = plan.Reaches![k] }).ToList()
-            : [plan];
+        var suitePlans = SuitePlans(plan);
+        // A run of several suites discovery found leaves out one that doesn't build or that no host can run, and scores
+        // the rest (#765): each suite's host is settled right after its build, so one left out never reaches the join.
+        // A suite the user named stops the run, as it always did.
+        var droppable = plan.SuitesFound && suitePlans.Count > 1;
         var builds = new List<BuildOutput>();
-        for (var k = 0; k < suitePlans.Count; k++)
+        var hosts = new List<string?>();
+        var left = new SortedDictionary<int, string>();
+        // Where each suite that built put its tests, those left out by their host gate too: their builds ran.
+        var builtDirs = new Dictionary<int, string>();
+        plan.Bt.FailSoft = droppable;
+        try
         {
-            // A Ctrl-C a finished build survived starts no further one.
-            if (k > 0 && abort.Aborted)
+            for (var k = 0; k < suitePlans.Count; k++)
             {
-                buildPhase?.Stop();
-                Console.Error.WriteLine("aborted (Ctrl-C) — nothing was mutated or scored.");
-                return 130;
+                // A Ctrl-C a finished build survived starts no further one.
+                if (k > 0 && abort.Aborted)
+                {
+                    buildPhase?.Stop();
+                    Console.Error.WriteLine("aborted (Ctrl-C) — nothing was mutated or scored.");
+                    return 130;
+                }
+                BuildOutput? built;
+                try
+                {
+                    built = BuildAndInstrument(suitePlans[k], k);
+                }
+                catch (BuildTooling.BuildFailedException failed)
+                {
+                    left[k] = $"its build failed — {failed.FirstError}"
+                        + (failed.Log.Length > 0 ? $" (full log: {failed.Log})" : "");
+                    continue;
+                }
+                // A refusal before or after the build (a framework-only suite, a target it can't name) stops the run, found
+                // suite or not: only a failed build and a host gate leave one out.
+                if (built is null)
+                {
+                    buildPhase?.Stop();
+                    return 1;
+                }
+                builtDirs[k] = PathCanon.Full(Path.GetDirectoryName(built.Tests)!);
+                string? host = null;
+                if (droppable)
+                {
+                    (host, var why) = SettleFoundHost(suitePlans[k], built.Tests, suitePlans.Count);
+                    if (why is not null)
+                    {
+                        left[k] = why;
+                        continue;
+                    }
+                }
+                builds.Add(built);
+                hosts.Add(host);
             }
-            if (BuildAndInstrument(suitePlans[k], k) is not { } built)
+        }
+        finally
+        {
+            plan.Bt.FailSoft = false;
+        }
+        if (left.Count > 0)
+        {
+            foreach (var (k, why) in left)
+            {
+                SetupLog.Line($"  ! {Path.GetFileName(plan.TestsProjects![k])} left out: {why}. Discovery found it; a "
+                    + "suite named with --test-project stops the run instead");
+            }
+            if (LeftOutOverlap(plan.TestsProjects!, builtDirs, left.Keys.ToHashSet()) is { } overlap)
             {
                 buildPhase?.Stop();
+                SetupLog.Refuse(overlap);
                 return 1;
             }
-            builds.Add(built);
+            if (Remaining(plan.Projects, plan.TestsProjects!, plan.Reaches!, left.Keys.ToHashSet(), plan.TargetsFound,
+                    out var problem) is not { } kept)
+            {
+                buildPhase?.Stop();
+                SetupLog.Refuse(problem!);
+                return 1;
+            }
+            if (kept.Targets.Count < plan.Projects.Count)
+            {
+                var gone = plan.Projects.Where((_, i) => !kept.Targets.Contains(i)).Select(Path.GetFileName).ToList();
+                SetupLog.Line($"  ! {string.Join(", ", gone)} left out with {(left.Count == 1 ? "it" : "them")}: no other "
+                    + $"suite reaches {(gone.Count == 1 ? "it" : "them")}");
+            }
+            plan = Keeping(plan, kept);
+            suitePlans = SuitePlans(plan);
         }
         if (SuitesBuildProblem(suitePlans, builds) is { } mismatch)
         {
@@ -209,7 +277,7 @@ public static partial class Orchestrator
                 {
                     continue;
                 }
-                if (!await s.SettleHostAsync(s.Mine(catalog), abort.Token))
+                if (!await s.SettleHostAsync(s.Mine(catalog), abort.Token, droppable ? hosts[s.Index] : null))
                 {
                     return 1;
                 }
@@ -1447,7 +1515,12 @@ public static partial class Orchestrator
         bool Precompile,
         /// <summary>Compile the instrumented C# projects with /optimize+ (<see cref="InstrumentationRequest.Optimize"/>):
         /// on unless --no-optimize or config optimize: false. It is part of each C# target's history setup.</summary>
-        bool Optimize)
+        bool Optimize,
+        /// <summary>Discovery found the suites; the user named none (#765). A run of several leaves out one that doesn't
+        /// build or that no host can run, where a named one stops the run.</summary>
+        bool SuitesFound = false,
+        /// <summary>Discovery found the targets too, so one left with no suite is left out with it.</summary>
+        bool TargetsFound = false)
     {
         /// <summary>The instrumentation payload for the target — the ONE place it is
         /// assembled (arch #2). BuildTooling.CreateCache and ToEnvironment consume the same
@@ -1511,6 +1584,7 @@ public static partial class Orchestrator
         // The suites, in the order given: they are scored in it (ADR 0002). A flag replaces the config's list.
         IReadOnlyList<string>? testsProjects = opts.TestProject ?? config.TestProjects;
         var testsProject = testsProjects?.FirstOrDefault();
+        bool suitesFound = false, targetsFound = false;
 
         // Zero-config first run: nothing specified anywhere → discover a target/test pair, or, where none stands out,
         // take what `mutato init --yes` would set up and say how to pin it (#647).
@@ -1522,6 +1596,7 @@ public static partial class Orchestrator
                 project = projects[0];
                 testsProjects = picked.Suites;
                 testsProject = testsProjects[0];
+                suitesFound = targetsFound = true;
 
                 string Rel(IEnumerable<string> paths) => string.Join(
                     ", ",
@@ -1566,6 +1641,7 @@ public static partial class Orchestrator
             }
             testsProjects = found;
             testsProject = found[0];
+            suitesFound = true;
             var names = string.Join(", ", found.Select(Path.GetFileName));
             SetupLog.Fact(SetupFact.Discovered,
                 $"  tests: {string.Join(", ", found.Select(t => Path.GetRelativePath(cwd, t)))} (found for "
@@ -1723,7 +1799,9 @@ public static partial class Orchestrator
             Reuse: !opts.NoReuse && (config.Reuse ?? true),
             AwaitGuard: !opts.NoAwaitGuard && (config.AwaitGuard ?? true),
             Precompile: !opts.NoPrecompile && (config.Precompile ?? true) && tests is null && !sharedOutput,
-            Optimize: !opts.NoOptimize && (config.Optimize ?? true));
+            Optimize: !opts.NoOptimize && (config.Optimize ?? true),
+            SuitesFound: suitesFound,
+            TargetsFound: targetsFound);
 
         // A set flag the target's front-end cannot act on must say so BEFORE anything
         // builds — the alternative is a run that reports success while the flag silently
@@ -1741,6 +1819,103 @@ public static partial class Orchestrator
         }
 
         return plan;
+    }
+
+    /// <summary>One plan per suite, in the run's order (ADR 0002), each building the targets it reaches; a run's only
+    /// suite runs the run's own.</summary>
+    private static List<RunPlan> SuitePlans(RunPlan plan) => plan.TestsProjects is { Count: > 1 } several
+        ? several.Select((t, k) => plan with { TestsProject = t, SuiteTargets = plan.Reaches![k] }).ToList()
+        : [plan];
+
+    /// <summary>
+    /// What a run of several suites keeps when those at <paramref name="left"/> are left out (#765): the other suites,
+    /// and the targets they reach, each by its index. Null, with <paramref name="problem"/>, when no suite is left, or
+    /// when a target the user named has none left: a target discovery found goes with its suites, a named one doesn't.
+    /// <paramref name="reaches"/> is <see cref="Reach"/>'s.
+    /// </summary>
+    internal static (IReadOnlyList<int> Suites, IReadOnlyList<int> Targets)? Remaining(IReadOnlyList<string> targets,
+        IReadOnlyList<string> suites, IReadOnlyList<IReadOnlyList<string>> reaches, IReadOnlySet<int> left,
+        bool targetsFound, out string? problem)
+    {
+        static string Names(IEnumerable<string> paths) => string.Join(", ", paths.Select(Path.GetFileName));
+
+        var kept = Enumerable.Range(0, suites.Count).Where(k => !left.Contains(k)).ToList();
+        if (kept.Count == 0)
+        {
+            problem = $"no test project is left to run: {Names(suites)} {(suites.Count == 1 ? "was" : "were")} left out";
+            return null;
+        }
+        var reached = kept.SelectMany(k => reaches[k]).ToHashSet(PathCanon.Comparer);
+        var orphaned = targets.Where(t => !reached.Contains(t)).ToList();
+        if (orphaned.Count > 0 && !targetsFound)
+        {
+            problem = $"{Names(orphaned)} {(orphaned.Count == 1 ? "has" : "have")} no test project left to run: pass "
+                + "--test-project for the suites that test it";
+            return null;
+        }
+        problem = null;
+        return (kept, Enumerable.Range(0, targets.Count).Where(i => reached.Contains(targets[i])).ToList());
+    }
+
+    /// <summary>Why a run can't go on without the suites at <paramref name="left"/> (#765); null when it can. A suite left
+    /// out by its host gate was built: if it built into a kept suite's output directory, its build may have replaced what
+    /// that suite's tests load, as <see cref="SuitesBuildProblem"/> refuses for two kept suites. <paramref name="builtDirs"/>:
+    /// each built suite's output directory, by its index in <paramref name="suites"/>.</summary>
+    internal static string? LeftOutOverlap(IReadOnlyList<string> suites, IReadOnlyDictionary<int, string> builtDirs,
+        IReadOnlySet<int> left)
+    {
+        foreach (var (k, dir) in builtDirs.Where(d => left.Contains(d.Key)).OrderBy(d => d.Key))
+        {
+            if (builtDirs.Where(d => !left.Contains(d.Key) && PathCanon.Comparer.Equals(d.Value, dir))
+                    .Select(d => d.Key).Order().FirstOrDefault(-1) is var kept and >= 0)
+            {
+                return $"{Path.GetFileName(suites[k])} and {Path.GetFileName(suites[kept])} both build into {dir}: "
+                    + $"the build of {Path.GetFileName(suites[k])}, left out, may have replaced what "
+                    + $"{Path.GetFileName(suites[kept])}'s tests load. Give them their own output paths, or name the "
+                    + "suites to run with --test-project";
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The run as <see cref="Remaining"/> leaves it: its suites, targets, their history files and reach.</summary>
+    private static RunPlan Keeping(RunPlan plan, (IReadOnlyList<int> Suites, IReadOnlyList<int> Targets) kept)
+    {
+        var suites = kept.Suites.Select(k => plan.TestsProjects![k]).ToList();
+        var targets = kept.Targets.Select(i => plan.Projects[i]).ToList();
+        var history = plan.HistoryPaths is { } paths ? kept.Targets.Select(i => paths[i]).ToList() : null;
+        return plan with
+        {
+            Project = targets[0],
+            Projects = targets,
+            HistoryPaths = history,
+            HistoryPath = history?[0],
+            TestsProject = suites[0],
+            TestsProjects = suites,
+            Reaches = suites.Count > 1 ? kept.Suites.Select(k => plan.Reaches![k]).ToList() : null,
+        };
+    }
+
+    /// <summary>The host a found suite of a run of several runs on, settled right after its build (#765), or why none
+    /// can, in a few words, which leaves the suite out. Neither for a suite the selection leaves nothing in: that takes
+    /// it out of the run later, as for any suite.</summary>
+    private static (string? Host, string? Why) SettleFoundHost(RunPlan plan, string tests, int suites)
+    {
+        if (SuiteRun.UnselectedIn(plan.Selection, suites > 1, tests) is not null)
+        {
+            return (null, null);
+        }
+        var said = new StringWriter();
+        if (HostGate.EvaluateDetailed(Path.GetDirectoryName(tests)!, plan.Host, said).Host is { } host)
+        {
+            // A warning the gate gave about a suite it settled is still said.
+            Console.Error.Write(said.ToString());
+            return (host, null);
+        }
+        var first = said.ToString().Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+        first = first.StartsWith("unsupported: ", StringComparison.Ordinal) ? first["unsupported: ".Length..] : first;
+        var dash = first.IndexOf(" — ", StringComparison.Ordinal);
+        return (null, dash > 0 ? first[..dash] : first.Length > 0 ? first : "no host mutato has can run it");
     }
 
     /// <summary>

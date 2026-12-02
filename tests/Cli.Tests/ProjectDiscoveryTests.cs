@@ -38,6 +38,157 @@ public class ProjectDiscoveryTests : IDisposable
         return p;
     }
 
+    private string Write(string relPath, string content)
+    {
+        var p = Path.Combine(_root, relPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+        File.WriteAllText(p, content);
+        return p;
+    }
+
+    /// <summary>Tomlyn a7bb7a0's shape (#765): the suite takes the source generator as an analyzer that it also
+    /// references, and Tomlyn.AotTests is a console app that AOT-publishes the library, named like a suite.</summary>
+    private (string Lib, string Gen, string Suite, string Aot) TomlynRepo()
+    {
+        var lib = Project("src/Tomlyn", "Tomlyn");
+        var gen = Project("src/Tomlyn.SourceGeneration", "Tomlyn.SourceGeneration");
+        var suite = Write("src/Tomlyn.Tests/Tomlyn.Tests.csproj",
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <PackageReference Include="nunit" />
+                <PackageReference Include="NUnit3TestAdapter" />
+                <PackageReference Include="Microsoft.NET.Test.Sdk" />
+                <ProjectReference Include="..\Tomlyn\Tomlyn.csproj" />
+                <ProjectReference Include="..\Tomlyn.SourceGeneration\Tomlyn.SourceGeneration.csproj"
+                                  OutputItemType="Analyzer" ReferenceOutputAssembly="true" PrivateAssets="all" />
+              </ItemGroup>
+            </Project>
+            """);
+        var aot = Write("src/Tomlyn.AotTests/Tomlyn.AotTests.csproj",
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><OutputType>Exe</OutputType><PublishAot>true</PublishAot></PropertyGroup>
+              <ItemGroup>
+                <ProjectReference Include="..\Tomlyn\Tomlyn.csproj" />
+                <ProjectReference Include="..\Tomlyn.SourceGeneration\Tomlyn.SourceGeneration.csproj"
+                                  OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+              </ItemGroup>
+            </Project>
+            """);
+        // The central package versions name nunit for every project: no project references it by being in this file.
+        Write("src/Directory.Packages.props",
+            """<Project><ItemGroup><PackageVersion Include="nunit" Version="4.6.1" /></ItemGroup></Project>""");
+        Project("src/Tomlyn.Benchmarks", "Tomlyn.Benchmarks", ["BenchmarkDotNet"], [lib]);
+        return (lib, gen, suite, aot);
+    }
+
+    [Test]
+    public async Task A_project_only_named_like_a_suite_is_offered_as_neither_suite_nor_target()
+    {
+        var (lib, _, suite, aot) = TomlynRepo();
+
+        var a = ProjectDiscovery.Analyze(_root);
+        var picked = ProjectPicker.ForRun(_root, TextWriter.Null);
+
+        await Assert.That(a.Tests).IsEquivalentTo(new[] { suite });
+        await Assert.That(a.Targets).DoesNotContain(aot);
+        await Assert.That(picked).IsNotNull();
+        await Assert.That(picked!.Suites).IsEquivalentTo(new[] { suite });
+        await Assert.That(picked.Targets).IsEquivalentTo(new[] { lib });
+        await Assert.That(ProjectDiscovery.SuitesFor([lib], _root)).IsEquivalentTo(new[] { suite });
+        await Assert.That(ProjectDiscovery.InitLists(_root).Suites.Select(s => s.Path)).IsEquivalentTo(new[] { suite });
+    }
+
+    [Test]
+    public async Task A_suite_whose_framework_comes_from_elsewhere_in_its_build_is_still_a_suite()
+    {
+        // Cronos' shape: the test framework comes in through a Directory.Build.props above the suite.
+        var lib = Project("src/Cronos", "Cronos");
+        Write("tests/Directory.Build.props",
+            """<Project><ItemGroup><PackageReference Include="xunit" /></ItemGroup></Project>""");
+        var props = Project("tests/Cronos.Tests", "Cronos.Tests", refs: [lib]);
+        // ... through a file its project imports.
+        Write("build/Testing.props",
+            """<Project><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>""");
+        var import = Write("other/Cronos.ImportTests/Cronos.ImportTests.csproj",
+            $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <Import Project="$(MSBuildThisFileDirectory)../../build/Testing.props" />
+              <ItemGroup><ProjectReference Include="../../src/Cronos/Cronos.csproj" /></ItemGroup>
+            </Project>
+            """);
+        // ... from the MSTest SDK.
+        var sdk = Write("other/Cronos.SdkTests/Cronos.SdkTests.csproj",
+            """
+            <Project Sdk="MSTest.Sdk/3.6.1">
+              <ItemGroup><ProjectReference Include="../../src/Cronos/Cronos.csproj" /></ItemGroup>
+            </Project>
+            """);
+        // ... and through a test helper project it references.
+        var helper = Project("other/Cronos.Testing", "Cronos.Testing", ["xunit.v3"], [lib]);
+        var shared = Project("other/Cronos.SharedTests", "Cronos.SharedTests", refs: [lib, helper]);
+        // ... through a helper whose framework comes from the build files above the helper, not above the suite.
+        Write("helpers/Directory.Build.props",
+            """<Project><ItemGroup><PackageReference Include="NUnit" /></ItemGroup></Project>""");
+        var plainHelper = Project("helpers/Cronos.Fixtures", "Cronos.Fixtures");
+        var viaHelper = Project("other/Cronos.HelperTests", "Cronos.HelperTests", refs: [lib, plainHelper]);
+        // ... and through a file an import names by the importing project's directory, as MSBuild binds it.
+        Write("build/Nested.props",
+            """<Project><Import Project="$(MSBuildProjectDirectory)/Framework.props" /></Project>""");
+        Write("other/Cronos.NestedTests/Framework.props",
+            """<Project><ItemGroup><PackageReference Include="xunit" /></ItemGroup></Project>""");
+        var nested = Write("other/Cronos.NestedTests/Cronos.NestedTests.csproj",
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <Import Project="../../build/Nested.props" />
+              <ItemGroup><ProjectReference Include="../../src/Cronos/Cronos.csproj" /></ItemGroup>
+            </Project>
+            """);
+
+        await Assert.That(ProjectDiscovery.SuitesFor([lib], _root)).IsEquivalentTo(
+            new[] { props, import, sdk, helper, shared, viaHelper, nested }.Select(PathCanon.Full));
+    }
+
+    [Test]
+    public async Task A_shared_import_is_read_again_for_each_project_that_imports_it()
+    {
+        // A Directory.Build.props both projects share imports a file beside the project being built: only the helper
+        // has one, and that is where the suite's framework comes from. Reading the shared file once for the suite must
+        // not leave the helper's own reading of it unread.
+        var lib = Project("src/Foo", "Foo");
+        Write("shared/Directory.Build.props",
+            """<Project><Import Project="$(MSBuildProjectDirectory)/Framework.props" Condition="Exists('$(MSBuildProjectDirectory)/Framework.props')" /></Project>""");
+        Write("shared/Foo.Support/Framework.props",
+            """<Project><ItemGroup><PackageReference Include="xunit" /></ItemGroup></Project>""");
+        var support = Project("shared/Foo.Support", "Foo.Support", refs: [lib]);
+        var suite = Project("shared/Foo.Tests", "Foo.Tests", refs: [lib, support]);
+
+        await Assert.That(ProjectDiscovery.SuitesFor([lib], _root)).Contains(PathCanon.Full(suite));
+    }
+
+    [Test]
+    public async Task A_suite_alone_derives_its_target_past_a_generator_it_takes_as_an_analyzer()
+    {
+        // --test-project src/Tomlyn.Tests with no --project (#765): the generator is no candidate target.
+        var (lib, gen, suite, _) = TomlynRepo();
+
+        await Assert.That(ProjectDiscovery.TargetForTests(suite)).IsEqualTo(lib);
+
+        // A suite whose only reference is the generator, taken as an analyzer, still tests the generator.
+        var genSuite = Write("src/Tomlyn.SourceGeneration.Tests/Tomlyn.SourceGeneration.Tests.csproj",
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <PackageReference Include="nunit" />
+                <ProjectReference Include="..\Tomlyn.SourceGeneration\Tomlyn.SourceGeneration.csproj"
+                                  OutputItemType="Analyzer" ReferenceOutputAssembly="true" />
+              </ItemGroup>
+            </Project>
+            """);
+        await Assert.That(ProjectDiscovery.TargetForTests(genSuite)).IsEqualTo(gen);
+    }
+
     [Test]
     public async Task A_sole_reference_harness_does_not_beat_a_suite_named_for_the_target()
     {
@@ -157,7 +308,8 @@ public class ProjectDiscoveryTests : IDisposable
         // sole reference and a name prefix, which together must not outrank the exact name.
         var lib = Project("src/Foo", "Foo");
         var suite = Project("tests/Foo.Tests", "Foo.Tests", ["xunit.v3", "Foo"]);
-        Project("bench/Foo.StressTests", "Foo.StressTests", ["Polly"], [lib]);
+        // A harness with a test framework in it: one without is no suite at all (#765).
+        Project("bench/Foo.StressTests", "Foo.StressTests", ["Polly", "xunit"], [lib]);
 
         var a = ProjectDiscovery.Analyze(_root);
 
