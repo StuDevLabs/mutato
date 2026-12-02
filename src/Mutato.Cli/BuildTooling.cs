@@ -47,6 +47,32 @@ public sealed class BuildTooling
         get;
     }
 
+    /// <summary>A failed build throws <see cref="BuildFailedException"/> instead of printing its errors and ending the
+    /// process: set while a run builds suites discovery found, which it can leave out (#765).</summary>
+    public bool FailSoft
+    {
+        get; set;
+    }
+
+    /// <summary>A build that failed under <see cref="FailSoft"/>: the project, MSBuild's first error, and where the full
+    /// output was parked ("" when it couldn't be written).</summary>
+    public sealed class BuildFailedException(string project, string firstError, string log) : Exception(
+        $"build of {Path.GetFileName(project)} failed: {firstError}")
+    {
+        public string Project
+        {
+            get;
+        } = project;
+        public string FirstError
+        {
+            get;
+        } = firstError;
+        public string Log
+        {
+            get;
+        } = log;
+    }
+
     public const string DefaultConfiguration = "Debug";
 
     /// <summary>--configuration over the config file's key, else Debug. Blank counts as unset,
@@ -905,12 +931,18 @@ public sealed class BuildTooling
         }
         catch { /* fall back below */ }
 
-        Console.Error.WriteLine();
-        Console.Error.WriteLine($"── BUILD FAILED ──  {Path.GetFileName(proj)}  (exit {exitCode})");
-        Console.Error.WriteLine();
         // The distilled errors when MSBuild produced any; otherwise the raw output, so a
         // failure that emits no error-level diagnostic is never silently swallowed.
         var shown = errors.Length > 0 ? errors : full;
+        if (FailSoft)
+        {
+            TryDelete(errorsFile);
+            throw new BuildFailedException(proj, FirstError(shown), logPath);
+        }
+
+        Console.Error.WriteLine();
+        Console.Error.WriteLine($"── BUILD FAILED ──  {Path.GetFileName(proj)}  (exit {exitCode})");
+        Console.Error.WriteLine();
         Console.Error.WriteLine(shown);
         // The hint reads MSBuild's error diagnostics only: raw output can name a bin/<config>/
         // path in an informational line, and a build that failed without an error diagnostic
@@ -929,6 +961,16 @@ public sealed class BuildTooling
         }
 
         Environment.Exit(1);
+    }
+
+    /// <summary>The first line of a failed build's errors, without the project MSBuild appends to it
+    /// (<c>" [/src/Foo.csproj::TargetFramework=net10.0]"</c>) or the duplicate the next framework's build repeats.</summary>
+    internal static string FirstError(string errors)
+    {
+        var line = errors.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+        return line.EndsWith(']') && line.LastIndexOf(" [", StringComparison.Ordinal) is var open and > 0
+            ? line[..open]
+            : line;
     }
 
     // A project's TFMs: TargetFramework (single) or TargetFrameworks (multi). Which of

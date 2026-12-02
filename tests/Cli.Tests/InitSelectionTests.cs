@@ -22,13 +22,17 @@ public class InitSelectionTests : IDisposable
         catch (DirectoryNotFoundException) { }
     }
 
-    /// <summary>A project at <c>relDir/name.csproj</c>; a name ending in Tests makes it a test project.</summary>
+    /// <summary>A project at <c>relDir/name.csproj</c>; a name ending in Tests makes it a test project, with a test
+    /// framework in it, as discovery offers no suite without one (#765).</summary>
     private string Project(string relDir, string name, params string[] refs)
     {
         var p = Path.Combine(_root, relDir, $"{name}.csproj");
         Directory.CreateDirectory(Path.GetDirectoryName(p)!);
         var items = string.Concat(refs.Select(r =>
-            $"<ProjectReference Include=\"{Path.GetRelativePath(Path.GetDirectoryName(p)!, r)}\" />"));
+            $"<ProjectReference Include=\"{Path.GetRelativePath(Path.GetDirectoryName(p)!, r)}\" />"))
+            + (name.EndsWith("Tests", StringComparison.OrdinalIgnoreCase)
+                ? "<PackageReference Include=\"xunit\" />"
+                : "");
         File.WriteAllText(p,
             $"""
             <Project Sdk="Microsoft.NET.Sdk">

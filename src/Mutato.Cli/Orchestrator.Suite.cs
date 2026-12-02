@@ -352,7 +352,10 @@ public static partial class Orchestrator
 
         /// <summary>Before the UI exists: the target files the tests compile in (#572), and the host the suite runs on.
         /// False, after saying why, when no host can run it.</summary>
-        public async Task<bool> SettleHostAsync(IReadOnlyList<Mutant> catalog, CancellationToken abort)
+        /// <param name="gated">The host a found suite's gate settled right after its build (#765), which isn't asked
+        /// twice.</param>
+        public async Task<bool> SettleHostAsync(IReadOnlyList<Mutant> catalog, CancellationToken abort,
+            string? gated = null)
         {
             // A target file the test project compiles into itself (#572): a survivor there may be tested after all, and
             // only the run can say why. Said now, beside the build, and again in the report's trust banner.
@@ -364,7 +367,8 @@ public static partial class Orchestrator
                 SetupLog.Line($"  ! {Linked}");
             }
 
-            var hostDecision = HostGate.EvaluateDetailed(TestDir, Plan.Host);
+            var hostDecision = gated is not null ? new HostGate.HostDecision(gated)
+                : HostGate.EvaluateDetailed(TestDir, Plan.Host);
             if (hostDecision.Host is { } settled)
             {
                 SetupLog.Default(SetupFact.Host, RunCards.Esc(settled));
@@ -584,16 +588,19 @@ public static partial class Orchestrator
         /// <summary>Why this suite takes no part in the run, read from its assembly before anything about it is checked
         /// (its host, its cold runner's filter): a run with several suites whose selection matches no class in it. Null
         /// when it takes part.</summary>
-        public string? Unselected()
+        public string? Unselected() => UnselectedIn(Plan.Selection, Several, Tests);
+
+        /// <inheritdoc cref="Unselected"/>
+        public static string? UnselectedIn(TestSelection? selection, bool several, string tests)
         {
-            if (!Several || Plan.Selection is not { } selection)
+            if (!several || selection is null)
             {
                 return null;
             }
 
             try
             {
-                return TestSelection.CandidateClasses(Tests).Any(selection.Matches)
+                return TestSelection.CandidateClasses(tests).Any(selection.Matches)
                     ? null
                     : $"{selection.Describe()} matches no class in it";
             }

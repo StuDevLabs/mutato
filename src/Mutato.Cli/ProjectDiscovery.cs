@@ -7,7 +7,8 @@ namespace Mutato.Cli;
 //
 // Heuristics, cheapest-signal-first:
 //   * a project is a TEST project if it sets <IsTestProject>true</IsTestProject>, or
-//     references a known test framework package, or its name ends in Test/Tests.
+//     references a known test framework package, or its name ends in Test/Tests. One only named
+//     so, whose build brings in no test framework, is offered as neither suite nor target (#765).
 //   * the target is the test project's single non-test ProjectReference (unless a test
 //     project is named exactly for a target and that one isn't); failing that,
 //     the single non-test project in the tree. A suite named exactly for a target it reaches
@@ -111,7 +112,9 @@ public static class ProjectDiscovery
 
         bool IsTest(string p) => isTestCache.TryGetValue(p, out var v) ? v : isTestCache[p] = IsTestProject(p);
 
-        var tests = projects.Where(IsTest).ToList();
+        // A project only named like a suite is neither (#765): it deploys no test runner, and its name says it isn't the
+        // library.
+        var tests = projects.Where(p => IsTest(p) && HasTestFramework(p)).ToList();
         var targets = projects.Where(p => !IsTest(p)).ToList();
         if (tests.Count == 0)
         {
@@ -312,13 +315,109 @@ public static class ProjectDiscovery
             || name.EndsWith("Test", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Whether <paramref name="project"/>'s build brings in a test framework (#765): <c>IsTestProject</c>, a test
+    /// framework package or an SDK that is one, in its own file, a <c>Directory.Build.props</c>/<c>.targets</c> above
+    /// it, a file one of those imports by a path that can be read without evaluating MSBuild, or a project it
+    /// references. Lenient on purpose: it only has to tell a project that is merely named like a suite (Tomlyn.AotTests,
+    /// a console app that AOT-publishes the library) from the suites, as such a project deploys no test runner and a run
+    /// of it can only be refused.
+    /// </summary>
+    internal static bool HasTestFramework(string project)
+    {
+        var read = new HashSet<string>(PathCanon.Comparer);
+        return BuildFilesAbove(project).Any(f => DeclaresFramework(f, read))
+            || ReferenceClosure([project]).Any(p => DeclaresFramework(p, read));
+    }
+
+    // Every Directory.Build.props/.targets from the project's directory up to the filesystem root: MSBuild imports the
+    // nearest, which may import the next one up, and reading them all only adds evidence.
+    static IEnumerable<string> BuildFilesAbove(string project)
+    {
+        for (var dir = Path.GetDirectoryName(Path.GetFullPath(project)); dir is not null; dir = Path.GetDirectoryName(
+            dir))
+        {
+            foreach (var name in new[] { "Directory.Build.props", "Directory.Build.targets" })
+            {
+                if (Path.Combine(dir, name) is var file && File.Exists(file))
+                {
+                    yield return file;
+                }
+            }
+        }
+    }
+
+    // One MSBuild file, and those it imports, declare a test framework; each file is read once per question.
+    static bool DeclaresFramework(string file, HashSet<string> read)
+    {
+        if (!read.Add(Path.GetFullPath(file)))
+        {
+            return false;
+        }
+        XDocument doc;
+        try
+        {
+            doc = XDocument.Load(file);
+        }
+        catch
+        {
+            return false;
+        }
+
+        static bool Framework(string? name) =>
+            name is not null && TestPackagePrefixes.Any(
+                p => name.Trim().StartsWith(p, StringComparison.OrdinalIgnoreCase));
+
+        var elements = doc.Descendants().ToList();
+        if (elements.Any(e => e.Name.LocalName == "IsTestProject"
+                && e.Value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
+            || elements.Any(e => e.Name.LocalName is "PackageReference" or "Reference"
+                && Framework((string?)e.Attribute("Include")))
+            // <Project Sdk="MSTest.Sdk/3.6.1">, <Sdk Name="MSTest.Sdk" />, <Import Sdk="MSTest.Sdk" Project="..." />.
+            || elements.Any(e => (e.Name.LocalName is "Project" or "Import"
+                    ? (string?)e.Attribute("Sdk")
+                    : e.Name.LocalName == "Sdk" ? (string?)e.Attribute("Name") : null)?.Split(';').Any(
+                    Framework) == true))
+        {
+            return true;
+        }
+
+        var dir = Path.GetDirectoryName(Path.GetFullPath(file))!;
+        foreach (var import in elements.Where(e => e.Name.LocalName == "Import"))
+        {
+            var path = ((string?)import.Attribute("Project"))?.Replace(
+                "$(MSBuildThisFileDirectory)",
+                dir + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase)
+                .Replace("$(MSBuildProjectDirectory)", dir, StringComparison.OrdinalIgnoreCase)
+                .Replace('\\', Path.DirectorySeparatorChar);
+            if (path is not null && !path.Contains("$(", StringComparison.Ordinal)
+                && Path.GetFullPath(path, dir) is var full && File.Exists(full) && DeclaresFramework(full, read))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // The target for a known test project: its single non-test ProjectReference, or the project
     // named for the suite behind it (#570). (Used when only --test-project is given, e.g. by the
-    // hooks package's /t:Mutate target, which runs from the test project's own directory.)
+    // hooks package's /t:Mutate target, which runs from the test project's own directory.) A
+    // generator the suite takes as an analyzer is no candidate beside another reference (#765:
+    // Tomlyn.Tests references Tomlyn.SourceGeneration that way, and tests Tomlyn).
     public static string? TargetForTests(string testsProject)
     {
-        if (ProjectRefs(testsProject).Where(r => !IsTestProject(r)).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
-            is not [var only])
+        var refs = ProjectRefs(testsProject).Where(r => !IsTestProject(r)).Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (refs.Count > 1)
+        {
+            var analyzers = AnalyzerRefs(testsProject).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (refs.Where(r => !analyzers.Contains(r)).ToList() is { Count: > 0 } libraries)
+            {
+                refs = libraries;
+            }
+        }
+        if (refs is not [var only])
         {
             return null;
         }
@@ -339,7 +438,7 @@ public static class ProjectDiscovery
         var found = new List<string>();
         foreach (var project in FindProjects(root))
         {
-            if (!IsTestProject(project) || IsHarnessNamed(project))
+            if (!IsTestProject(project) || IsHarnessNamed(project) || !HasTestFramework(project))
             {
                 continue;
             }
@@ -443,8 +542,9 @@ public static class ProjectDiscovery
         var projects = suites is null
             ? FindProjects(root).Select(p => Path.GetFullPath(p)).ToList()
             : [];
+        // The user's own suites are taken as named; found ones need a test framework (#765).
         var pool = suites?.Select(s => Path.GetFullPath(s)).Distinct(PathCanon.Comparer).ToList()
-            ?? projects.Where(IsTest).ToList();
+            ?? projects.Where(p => IsTest(p) && HasTestFramework(p)).ToList();
 
         var found = new List<Suite>();
         foreach (var suite in pool)
@@ -649,6 +749,32 @@ public static class ProjectDiscovery
             .Where(kv => kv.Length == 2 && kv[0].Trim().Equals("TargetFramework", StringComparison.OrdinalIgnoreCase))
             .Select(kv => kv[1].Trim())
             .FirstOrDefault(t => t.Length > 0);
+
+    // The projects <paramref name="csproj"/> references as analyzers (OutputItemType="Analyzer"): a source generator,
+    // whatever else the reference takes.
+    static IEnumerable<string> AnalyzerRefs(string csproj)
+    {
+        XDocument doc;
+        try
+        {
+            doc = XDocument.Load(csproj);
+        }
+        catch
+        {
+            yield break;
+        }
+        var dir = Path.GetDirectoryName(csproj)!;
+        foreach (var e in doc.Descendants().Where(e => e.Name.LocalName == "ProjectReference"))
+        {
+            var kind = (string?)e.Attribute("OutputItemType")
+                ?? (string?)e.Elements().FirstOrDefault(c => c.Name.LocalName == "OutputItemType");
+            if ((string?)e.Attribute("Include") is { } inc
+                && kind?.Trim().Equals("Analyzer", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                yield return Path.GetFullPath(Path.Combine(dir, inc.Replace('\\', Path.DirectorySeparatorChar)));
+            }
+        }
+    }
 
     // The projects <paramref name="csproj"/> references, less those whose output it doesn't take
     // (ReferenceOutputAssembly="false", as an attribute or a metadata element) unless <paramref name="all"/>.

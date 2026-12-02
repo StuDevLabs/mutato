@@ -38,14 +38,16 @@ internal static class HostGate
     };
 
     /// <inheritdoc cref="Evaluate"/>
-    internal static HostDecision EvaluateDetailed(string testDir, string? host)
+    /// <param name="err">Where the refusals and warnings go: stderr unless the caller words them itself (#765).</param>
+    internal static HostDecision EvaluateDetailed(string testDir, string? host, TextWriter? err = null)
     {
+        err ??= Console.Error;
         // An unrecognised --host used to fall through to the child's silent xUnit catch-all —
         // a stale string then ran the WRONG host without a word. Fail here, where the message
         // is readable, before anything is built or spawned.
         if (host is not null && !TestHostRegistry.IsKnown(host))
         {
-            Console.Error.WriteLine(UnknownHostMessage(host));
+            err.WriteLine(UnknownHostMessage(host));
             return default;
         }
 
@@ -56,12 +58,12 @@ internal static class HostGate
         if (!hasXunitV3 && !hasMtp && !hasVsTestAdapter && !nunitServes)
         {
             var (fw, fix) = DescribeRunnerless(testDir);
-            Console.Error.WriteLine(
+            err.WriteLine(
                 $"unsupported: {fw} deploys no test runner mutato can bind — mutato runs tests through "
               + "Microsoft.Testing.Platform (MTP), xUnit v3's native runner, NUnit 3.14 or later, or a VSTest "
               + "adapter, and this suite deploys none (no Microsoft.Testing.Platform.dll, no xunit.v3.core.dll, no "
               + "nunit.framework.dll it can drive, no *.TestAdapter.dll beside the tests).");
-            Console.Error.WriteLine($"  Fix: {fix}");
+            err.WriteLine($"  Fix: {fix}");
             return default;
         }
 
@@ -73,8 +75,8 @@ internal static class HostGate
         // xUnit factory and fail there instead.
         if (effHost == "xunit" && !hasXunitV3)
         {
-            Console.Error.WriteLine("--host xunit: no xunit.v3.core.dll found beside the tests");
-            Console.Error.WriteLine("  Fix: drop --host to let auto-selection pick the host that runs this suite.");
+            err.WriteLine("--host xunit: no xunit.v3.core.dll found beside the tests");
+            err.WriteLine("  Fix: drop --host to let auto-selection pick the host that runs this suite.");
             return default;
         }
 
@@ -95,11 +97,11 @@ internal static class HostGate
             {
                 if (effHost == "xunit")
                 {
-                    Console.Error.WriteLine(
+                    err.WriteLine(
                         $"--host xunit: the in-process xUnit v3 hosts cover xunit.v3 {hostCore.Major}.x and {TestHostRegistry.XunitDriverMajor}.x and this suite "
                       + $"deploys xunit.v3 {deployed.ToString(3)} — across a major a host loads a second xunit.v3.core beside its own and "
                       + "discovers none of the suite's tests.");
-                    Console.Error.WriteLine(
+                    err.WriteLine(
                         "  Fix: drop --host (auto-selection routes this suite to the MTP host), or --host mtp explicitly; "
                       + "the suite needs xunit.v3.core.mtp-v2 (xunit.v3.mtp-v2.dll beside the tests) for that.");
                     return default;
@@ -135,9 +137,9 @@ internal static class HostGate
             }
             else if (effHost == "xunit")
             {
-                Console.Error.WriteLine($"  ! {clash}: tests that touch it may fail with MissingMethodException.");
+                err.WriteLine($"  ! {clash}: tests that touch it may fail with MissingMethodException.");
                 // With no MTP 2 adapter, neither dropping --host nor --host mtp gets the suite there.
-                Console.Error.WriteLine(!TestHostRegistry.MtpCanServeXunit(testDir)
+                err.WriteLine(!TestHostRegistry.MtpCanServeXunit(testDir)
                     ? "    Fix: reference xunit.v3.mtp-v2 (MTP 2.x) in the test project, so mutato can run it on its isolated MTP host."
                     : "    Fix: drop --host xunit (or pass --host mtp) to run the suite on the isolated MTP host, which binds its own copy.");
             }
@@ -147,14 +149,14 @@ internal static class HostGate
             var nunit = TestHostRegistry.DeployedNUnit(testDir);
             if (!nunitServes) // explicit --host nunit against a suite it can't take
             {
-                Console.Error.WriteLine(nunit is null
+                err.WriteLine(nunit is null
                     ? "--host nunit: no nunit.framework.dll found beside the tests"
                     : nunit < NUnitHost.Floor
                         ? $"--host nunit: the in-process NUnit host drives NUnit {NUnitHost.Floor.ToString(2)} and later, and this suite deploys {nunit.ToString(3)}"
                         : "--host nunit: a VSTest adapter for another framework is beside the tests, and the NUnit host runs only NUnit's tests");
                 // Auto-selection may well pick xUnit or MTP ahead of VSTest, so it isn't named; --host vstest is,
                 // only when an adapter is there for it to run.
-                Console.Error.WriteLine(hasVsTestAdapter
+                err.WriteLine(hasVsTestAdapter
                     ? "  Fix: drop --host to let auto-selection pick the host that runs this suite, or --host vstest for the VSTest adapter."
                     : "  Fix: drop --host to let auto-selection pick the host that runs this suite.");
                 return default;
@@ -168,7 +170,7 @@ internal static class HostGate
             var adapters = TestHostRegistry.AdapterFiles(testDir);
             if (adapters.Length == 0) // explicit --host vstest against a non-VSTest test dir
             {
-                Console.Error.WriteLine("--host vstest: no VSTest adapter (*.TestAdapter.dll) found beside the tests");
+                err.WriteLine("--host vstest: no VSTest adapter (*.TestAdapter.dll) found beside the tests");
                 return default;
             }
             SetupLog.Host(
@@ -192,11 +194,11 @@ internal static class HostGate
             catch { }
             if (mtpVer is not null && mtpVer.Major < 2)
             {
-                Console.Error.WriteLine(
+                err.WriteLine(
                     $"unsupported: the test suite is built against Microsoft.Testing.Platform {mtpVer} but mutato's "
                   + "warm host requires MTP 2.x — the 1.x→2.x major break relocated platform types (IDataConsumer), "
                   + "so the framework adapter throws TypeLoadException at registration under 2.x.");
-                Console.Error.WriteLine(
+                err.WriteLine(
                     "  Fix: upgrade the test framework to a version built on MTP 2.x (e.g. a newer TUnit), or pin the "
                   + "adapter to MTP 2.x. (xUnit v3 suites use the separate --host xunit path and are unaffected.)");
                 // The one refusal worth a probe: this is a statement about what MUTATO can bind,

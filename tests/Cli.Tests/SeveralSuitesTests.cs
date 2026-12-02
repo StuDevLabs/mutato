@@ -31,9 +31,11 @@ public class SeveralSuitesTests : IDisposable
         return p;
     }
 
+    // A project named like a suite gets a test framework, as discovery finds no suite without one (#765).
     private string Project(string relPath, params string[] references) => Write(relPath,
         "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup>"
         + string.Concat(references.Select(r => $"<ProjectReference Include=\"{r}\" />"))
+        + (relPath.EndsWith("Tests.csproj", StringComparison.Ordinal) ? "<PackageReference Include=\"xunit\" />" : "")
         + "</ItemGroup></Project>");
 
     // ---- config ------------------------------------------------------------------------------------------------------
@@ -147,6 +149,54 @@ public class SeveralSuitesTests : IDisposable
             .Contains("none of Core.Tests.csproj, Extras.Tests.csproj references Stray.csproj");
         await Assert.That(ReachProblem([core, extras], coreTests, extrasTests, idle))
             .Contains("Idle.Tests.csproj doesn't reference any of Core.csproj, Extras.csproj");
+    }
+
+    /// <summary>A found suite that doesn't build, or that no host can run, is left out of a run of several (#765): the
+    /// others are kept, and a target only it reaches goes with it when discovery found the targets too. A target the
+    /// user named and no suite left reaches stops the run, as does a run with no suite left.</summary>
+    [Test]
+    public async Task Leaving_out_a_found_suite_keeps_the_rest_and_the_targets_they_reach()
+    {
+        var core = Project("src/Core/Core.csproj");
+        var extras = Project("src/Extras/Extras.csproj", "../Core/Core.csproj");
+        var coreTests = Project("test/Core.Tests/Core.Tests.csproj", "../../src/Core/Core.csproj");
+        var allTests = Project("test/All.Tests/All.Tests.csproj", "../../src/Extras/Extras.csproj");
+        var aot = Project("test/Core.AotTests/Core.AotTests.csproj", "../../src/Core/Core.csproj");
+        IReadOnlyList<string> targets = [core, extras];
+        IReadOnlyList<string> suites = [coreTests, allTests, aot];
+        var reach = Orchestrator.Reach(targets, suites);
+
+        var one = Orchestrator.Remaining(
+            targets,
+            suites,
+            reach,
+            new HashSet<int> { 2 },
+            targetsFound: false,
+            out var p1);
+        await Assert.That(p1).IsNull();
+        await Assert.That(one!.Value.Suites.SequenceEqual([0, 1])).IsTrue();
+        await Assert.That(one.Value.Targets.SequenceEqual([0, 1])).IsTrue();
+
+        // Extras goes with All.Tests when discovery found it...
+        var found = Orchestrator.Remaining(
+            targets,
+            suites,
+            reach,
+            new HashSet<int> { 1 },
+            targetsFound: true,
+            out var p2);
+        await Assert.That(p2).IsNull();
+        await Assert.That(found!.Value.Suites.SequenceEqual([0, 2])).IsTrue();
+        await Assert.That(found.Value.Targets.SequenceEqual([0])).IsTrue();
+
+        // ...and stops the run when the user named it.
+        await Assert.That(Orchestrator.Remaining(targets, suites, reach, new HashSet<int> { 1 }, targetsFound: false,
+            out var p3)).IsNull();
+        await Assert.That(p3).Contains("Extras.csproj has no test project left to run");
+
+        await Assert.That(Orchestrator.Remaining(targets, suites, reach, new HashSet<int> { 0, 1, 2 }, targetsFound: true,
+            out var p4)).IsNull();
+        await Assert.That(p4).Contains("no test project is left to run");
     }
 
     /// <summary>Given targets and no suites, a run takes every suite that reaches one of them and is named for one or
