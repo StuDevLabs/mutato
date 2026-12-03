@@ -114,6 +114,9 @@ public sealed class BuildProgress : IDisposable
     private readonly State<string?> _row = new("");
     private readonly State<string?> _elapsed = new("");
 
+    /// <summary>The run's window, told the build's progress as it goes; null without one.</summary>
+    private GuiSession? _gui;
+
     private volatile Process? _child;
     private volatile bool _stop;
     private volatile bool _aborted;
@@ -155,7 +158,9 @@ public sealed class BuildProgress : IDisposable
         // on the pipe risk the type doc describes.
         var timeline = RunTrace.Build;
         var headless = plain || EnvKnobs.NoBuildProgress.Value is { Length: > 0 };
-        if (headless && timeline is null)
+        // So does the window (--gui), which shows the build's progress whatever the terminal is.
+        var gui = GuiSession.Current;
+        if (headless && timeline is null && gui is null)
         {
             return null;
         }
@@ -169,7 +174,7 @@ public sealed class BuildProgress : IDisposable
             var spec = PipeLoggerServer.GetLoggerSpecification($"name={pipeName}");
             var server = new NamedPipeLoggerServer(pipeName);
             timeline?.Attach(server);
-            return new BuildProgress($"/logger:{spec}", server, headless);
+            return new BuildProgress($"/logger:{spec}", server, headless) { _gui = gui };
         }
         catch (Exception ex)
         {
@@ -218,11 +223,16 @@ public sealed class BuildProgress : IDisposable
                 return;
             }
 
+            int done, total;
+            string current;
             lock (_gate)
             {
                 _inFlight++;
                 _current = Path.GetFileNameWithoutExtension(file);
+                (done, total, current) = (_compiledFiles.Count, Math.Max(_restoreFiles.Count, _compiledFiles.Count),
+                    _current);
             }
+            _gui?.Build(done, total, current);
         };
 
         // FINISHED, not started, is what fills the bar. A CoreCompile that has merely started is
@@ -235,11 +245,16 @@ public sealed class BuildProgress : IDisposable
                 return;
             }
 
+            int done, total;
+            string current;
             lock (_gate)
             {
                 _inFlight--;
                 _compiledFiles.Add(file);
+                (done, total, current) = (_compiledFiles.Count, Math.Max(_restoreFiles.Count, _compiledFiles.Count),
+                    _current);
             }
+            _gui?.Build(done, total, current);
         };
     }
 

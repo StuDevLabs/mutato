@@ -93,6 +93,16 @@ public static class CliApp
         {
             Description = "line-oriented output (no live dashboard); automatic when output is redirected or NO_COLOR is set"
         };
+        var gui = new Option<bool>("--gui")
+        {
+            Description = "open a window beside the terminal that shows the run as it goes: its phases, a map of every mutant by source file coloured as the warm workers take and score them, and each file's source with its mutants marked. The window stays open after the run. Needs the mutato-gui binary the tool package carries (or MUTATO_GUI pointing at one) and a display; without either the run goes on without it"
+        };
+        var guiFeed = new Option<string?>("--gui-feed")
+        {
+            // Hidden: the window's own wire format, for recording a run to replay into it (mutato-gui --replay).
+            Hidden = true,
+            Description = "also write the window's event feed (docs/run-gui/FEED.md) to this file, with or without --gui"
+        };
         var baselineOnly = new Option<bool>("--baseline-only")
         { Description = "instrument + baseline, then stop" };
         var json = new Option<string?>("--json")
@@ -185,6 +195,8 @@ public static class CliApp
             .. gated.Select(g => g.Flag),
             includeGenerated,
             plain,
+            gui,
+            guiFeed,
             baselineOnly,
             json,
             html,
@@ -214,6 +226,13 @@ public static class CliApp
 
         async Task<int> Mutate(ParseResult pr)
         {
+            if (pr.GetValue(detach) && (pr.GetValue(gui) || pr.GetValue(guiFeed) is not null))
+            {
+                // A detached run outlives this shell, and the window would follow a process that isn't this one.
+                Console.Error.WriteLine(
+                    "--gui and --gui-feed don't apply with --detach: the run goes on in the background, with no window to follow it");
+                return ExitCodes.NoResult;
+            }
             if (pr.GetValue(detach))
             {
                 return RunCommands.StartDetached(
@@ -264,7 +283,9 @@ public static class CliApp
                 NoReuse: pr.GetValue(noReuse),
                 NoAwaitGuard: pr.GetValue(noAwaitGuard),
                 NoPrecompile: pr.GetValue(noPrecompile),
-                NoOptimize: pr.GetValue(noOptimize));
+                NoOptimize: pr.GetValue(noOptimize),
+                Gui: pr.GetValue(gui),
+                GuiFeed: pr.GetValue(guiFeed));
             if (pr.GetValue(runDir) is { } reportTo)
             {
                 using var reporter = RunReporter.Start(reportTo);

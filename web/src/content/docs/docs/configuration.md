@@ -214,6 +214,7 @@ what to do about it:
 | `--no-reuse` | Re-run every mutant instead of reusing its verdict from the run history. |
 | `--no-precompile` | Don't [precompile](#precompiling-the-suite) the suite before the run. |
 | `--no-optimize` | Compile the code under test [without optimizations](#optimized-code-under-test), as its configuration builds it. |
+| `--gui` | Open a window beside the terminal that follows the run: its phases, a map of every mutant by source file that changes colour as workers take and score them, and each file's source with its mutants marked. It stays open after the run. Without a display, or without the `mutato-gui` binary the tool package carries (`MUTATO_GUI` can point at another), the run goes on without it. |
 | `--mascot auto\|always\|never` | Draw the mascot: `auto` (default) only on a terminal that reports image support, not under tmux or ssh. `MUTATO_MASCOT` sets the default. |
 
 Start with a narrow `--filter` on a single type; widen it once the baseline is

@@ -42,4 +42,8 @@ internal sealed record MutateOptions(
     bool NoReuse = false,
     bool NoAwaitGuard = false,
     bool NoPrecompile = false,
-    bool NoOptimize = false);
+    bool NoOptimize = false,
+    /// <summary>Open the run's window (--gui, docs/run-gui).</summary>
+    bool Gui = false,
+    /// <summary>Also write the window's feed to this file (--gui-feed, hidden), with or without the window.</summary>
+    string? GuiFeed = null);

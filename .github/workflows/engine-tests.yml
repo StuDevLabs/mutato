@@ -1,7 +1,8 @@
 name: engine-tests
 
 # Skip doc-only changes: markdown, the docs/ tree, and the standalone web/ site
-# (deployed by deploy.yml) never affect the engine, so don't spend CI on them.
+# (deployed by deploy.yml) never affect the engine, so don't spend CI on them. Nor
+# does gui/, the --gui window: a Rust binary with its own workflow (gui.yml).
 on:
   push:
     branches: [main]
@@ -9,12 +10,14 @@ on:
       - '**/*.md'
       - 'docs/**'
       - 'web/**'
+      - 'gui/**'
       - 'LICENSE'
   pull_request:
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
       - 'web/**'
+      - 'gui/**'
       - 'LICENSE'
   # Nightly macOS lane (03:00 UTC), skipped when main has nothing new since the
   # last green nightly; see macos-gate below.
@@ -79,7 +82,7 @@ jobs:
             reason="previous nightly commit $base is no longer in history"
           else
             changed=$(git diff --name-only "$base" HEAD -- \
-              ':(glob,exclude)**/*.md' ':(glob,exclude)docs/**' ':(glob,exclude)web/**' ':(glob,exclude)LICENSE')
+              ':(glob,exclude)**/*.md' ':(glob,exclude)docs/**' ':(glob,exclude)web/**' ':(glob,exclude)gui/**' ':(glob,exclude)LICENSE')
             if [ -z "$changed" ]; then
               run=false
               reason="no engine-relevant changes since $base"

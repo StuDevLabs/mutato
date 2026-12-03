@@ -313,7 +313,7 @@ public sealed class LiveRunUi : RunUi
             }
 
             var note = AddNote(_runNotes, line);
-            if (line.Contains("aborting (Ctrl-C)", StringComparison.Ordinal))
+            if (line.Contains("aborting (", StringComparison.Ordinal))
             {
                 _aborting = true;
                 note = _runNotes[^1] = note with { Topic = "abort", Warn = true };
