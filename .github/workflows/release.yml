@@ -26,9 +26,10 @@ on:
 permissions:
   contents: read
 
-# Never run two releases at once, and never cancel one mid-push.
+# Never run two releases of one tag at once, and never cancel one mid-push. Keyed by ref, so a dry
+# run (a branch) can't displace a pending tag run.
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
