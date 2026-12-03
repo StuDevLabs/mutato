@@ -473,13 +473,14 @@ Needs the SDK version in `global.json`: `10.0.404` or a later 10.0 feature band 
 git clone https://github.com/StuDevLabs/mutato
 cd mutato
 
-# A version of your own, so NuGet never mixes this build up with the published one.
-v=0.0.0-local.$(git rev-parse --short HEAD)
+# A new version for every build: NuGet caches a package by id and version, so reusing one
+# would install the previous build. 0.0.0-local also never mixes it up with a published release.
+v=0.0.0-local.$(date +%Y%m%d%H%M%S)
 
 dotnet pack src/Mutato.Runtime -c Release -p:Version=$v   # -> artifacts/Mutato.Runtime.*.nupkg
 dotnet pack src/Mutato.Testing -c Release -p:Version=$v   # -> artifacts/Mutato.Testing.*.nupkg
 dotnet pack src/Mutato.Cli -c Release -p:Version=$v       # -> artifacts/dotnet-mutato.*.nupkg (one per RID)
-dotnet tool install -g --add-source artifacts dotnet-mutato --version $v
+dotnet tool install -g --add-source artifacts dotnet-mutato --version $v --allow-downgrade
 ```
 
 Releases are cut by tagging `v<Version>`; see [`.github/workflows/release.yml`](.github/workflows/release.yml)

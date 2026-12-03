@@ -42,13 +42,14 @@ To run the current source tree instead of a published release:
 git clone https://github.com/StuDevLabs/mutato
 cd mutato
 
-# A version of your own, so NuGet never mixes this build up with the published one.
-v=0.0.0-local.$(git rev-parse --short HEAD)
+# A new version for every build: NuGet caches a package by id and version, so reusing one
+# would install the previous build. 0.0.0-local also never mixes it up with a published release.
+v=0.0.0-local.$(date +%Y%m%d%H%M%S)
 
 dotnet pack src/Mutato.Runtime -c Release -p:Version=$v
 dotnet pack src/Mutato.Testing -c Release -p:Version=$v
 dotnet pack src/Mutato.Cli -c Release -p:Version=$v
-dotnet tool install -g --add-source artifacts dotnet-mutato --version $v
+dotnet tool install -g --add-source artifacts dotnet-mutato --version $v --allow-downgrade
 ```
 
 `mutato init --hooks` then adds `Mutato.Testing` at that same local version, which
