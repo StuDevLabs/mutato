@@ -63,6 +63,8 @@ pub struct Gui {
     clock: String,
     /// A `--show` that named no file yet: a paced replay's catalog comes after the window opens.
     show: Option<String>,
+    /// Light, dark, or whatever the system is (the default); the titlebar's switch steps through them.
+    pub scheme: rune::ColorScheme,
 }
 
 impl Gui {
@@ -126,6 +128,17 @@ impl Gui {
     fn reveal_selected(&self, tx: &mut Tx) {
         let line = self.selected.map_or(1, |m| self.model.mutants[m].first_line().max(1));
         tx.scroll_to_y(code::SCROLL_KEY, ((line as f32 - 8.0) * code::LINE_H).max(0.0));
+    }
+
+    /// Steps the appearance on (system, light, dark, system…), the window's own title bar with it.
+    pub fn next_scheme(&mut self, tx: &mut Tx) {
+        use rune::ColorScheme::{Dark, Light, System};
+        self.scheme = match self.scheme {
+            System => Light,
+            Light => Dark,
+            Dark => System,
+        };
+        tx.set_color_scheme(self.scheme);
     }
 
     pub fn abort(&mut self) {
@@ -230,6 +243,7 @@ impl Gui {
             log: None,
             clock: String::new(),
             show: None,
+            scheme: rune::ColorScheme::System,
         }
     }
 }
@@ -362,6 +376,7 @@ fn on_key(s: &mut Gui, key: &KeyEvent, _: &mut Tx) -> bool {
 }
 
 fn view(s: &Gui, cx: &mut Cx<Gui>) -> El {
+    theme::use_scheme(s.scheme, cx.system_dark());
     let t = theme::p();
     cx.caption_color(t.fg);
     let main = match s.screen {

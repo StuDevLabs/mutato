@@ -120,6 +120,27 @@ fn clicking_a_snippet_opens_its_mutations_then_steps_out_then_closes() {
 }
 
 #[test]
+fn the_appearance_follows_the_system_until_the_switch_picks_one() {
+    use rune::ColorScheme::{Dark, Light, System};
+    let mut rt = runtime(demo_until(300, 15_000.0));
+    assert_eq!(rt.state.scheme, System);
+    assert!(crate::theme::is_dark(), "the system is dark");
+    rt.set_system_dark(false);
+    rt.frame(1.0 / 60.0);
+    assert!(!crate::theme::is_dark(), "and now light");
+
+    let press = |rt: &mut Runtime<Gui>| {
+        let (x, y) = rt.find("scheme").expect("the appearance switch");
+        click(rt, x, y);
+        rt.frame(1.0 / 60.0);
+        (rt.state.scheme, crate::theme::is_dark())
+    };
+    assert_eq!(press(&mut rt), (Light, false));
+    assert_eq!(press(&mut rt), (Dark, true), "dark though the system is light");
+    assert_eq!(press(&mut rt), (System, false), "back to the system's");
+}
+
+#[test]
 fn the_status_bar_peeks_on_hover_and_opens_the_log_on_a_click() {
     use crate::log::Filter;
     use gui_model::notes::Stage;
