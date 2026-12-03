@@ -30,6 +30,10 @@ What's in it:
   each mutant's last killer first, and verdicts that flip without a code change are flagged.
 - **Trust checks**: a second unmutated pass (recheck), `--audit-percent` sampling, and isolation
   checks report when a suite's shared state makes warm verdicts unreliable.
+- **`mutato --gui`** (early): a native window beside the terminal that shows the run as it goes,
+  with its phases, a map of every mutant by source file, and each file's source with its mutants
+  marked. Each RID's tool package carries its own window; so far it has been checked on macOS
+  arm64 only.
 - **Agents**: a built-in MCP server (`mutato mcp`) and detached runs
   (`mutato run --detach`, `status`, `survivors`, `mutant`, `recheck`, `cancel`).
 - **`Mutato.Testing`**: optional hooks (`MutationTesting.CancellationToken`,

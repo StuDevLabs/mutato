@@ -1,7 +1,7 @@
 name: release
 
 # Ships the three packages to nuget.org: dotnet-mutato (a manifest package plus one package per
-# RID), Mutato.Testing and Mutato.Runtime. The version is <Version> in src/Directory.Build.props.
+# RID, each carrying that RID's `--gui` window, built by gui.yml), Mutato.Testing and Mutato.Runtime. The version is <Version> in src/Directory.Build.props.
 #
 #   1. Bump <Version> and add the CHANGELOG.md entry; merge to main.
 #   2. git tag v<Version> && git push origin v<Version>
@@ -32,7 +32,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The `--gui` window, a native binary per RID, built on each platform's own runner.
+  gui:
+    uses: ./.github/workflows/gui.yml
+    with:
+      binaries-only: true
+
   pack:
+    needs: gui
     runs-on: depot-ubuntu-latest-4
     timeout-minutes: 30
     outputs:
@@ -62,6 +69,17 @@ jobs:
             exit 1
           fi
 
+      # Into gui/dist/<rid>/, where `dotnet pack src/Mutato.Cli` bundles each RID's window from.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mutato-gui-*
+          path: gui/dist
+
+      - name: Unpack the windows
+        run: |
+          for d in gui/dist/mutato-gui-*; do mv "$d" "gui/dist/${d#gui/dist/mutato-gui-}"; done
+          ls -lR gui/dist
+
       # ContinuousIntegrationBuild makes the build deterministic and maps source paths in the pdbs to
       # the repository, so SourceLink resolves. Only here: the test jobs keep local paths.
       - name: Pack
@@ -70,9 +88,14 @@ jobs:
             dotnet pack "$project" -c Release -o artifacts -p:ContinuousIntegrationBuild=true -nologo
           done
           ls -l artifacts
-          # The smoke test below runs one RID; at least check that the other five were packed.
+          # The smoke test below runs one RID; at least check that the other five were packed, each
+          # with its own window where `mutato --gui` looks for it (tools/<tfm>/<rid>/gui/).
           for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
-            test -f "artifacts/dotnet-mutato.$rid.$VERSION.nupkg" || { echo "::error::no $rid package"; exit 1; }
+            pkg="artifacts/dotnet-mutato.$rid.$VERSION.nupkg"
+            test -f "$pkg" || { echo "::error::no $rid package"; exit 1; }
+            exe=mutato-gui
+            case "$rid" in win-*) exe=mutato-gui.exe ;; esac
+            unzip -l "$pkg" | grep -Eq "tools/[^/]+/$rid/gui/$exe\$" || { echo "::error::the $rid package has no gui/$exe"; exit 1; }
           done
         env:
           VERSION: ${{ steps.version.outputs.version }}

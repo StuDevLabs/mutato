@@ -19,6 +19,12 @@ on:
       - 'src/Mutato.Cli/Mutato.Cli.csproj'
       - '.github/workflows/gui.yml'
   workflow_dispatch:
+  # release.yml calls this for the six binaries alone, and bundles them into the packages it ships.
+  workflow_call:
+    inputs:
+      binaries-only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,6 +38,7 @@ env:
 
 jobs:
   test:
+    if: ${{ !inputs.binaries-only }}
     runs-on: depot-ubuntu-latest-4
     timeout-minutes: 30
     defaults:
@@ -40,7 +47,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: system libraries
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev
+        # Retried: a mirror mid-sync fails the index fetch ("File has unexpected size") for a minute or two.
+        run: |
+          for _ in 1 2 3; do sudo apt-get update -o Acquire::Retries=3 && break; sleep 20; done
+          sudo apt-get install -y -o Acquire::Retries=3 libxkbcommon-dev libwayland-dev
       - name: toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: actions/cache@v4
@@ -71,7 +81,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: system libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev
+        run: |
+          for _ in 1 2 3; do sudo apt-get update -o Acquire::Retries=3 && break; sleep 20; done
+          sudo apt-get install -y -o Acquire::Retries=3 libxkbcommon-dev libwayland-dev
       - uses: actions/cache@v4
         with:
           path: |
@@ -92,6 +104,7 @@ jobs:
   # `mutato --gui` looks for it (tools/<tfm>/<rid>/gui/), and keeps the six packages for a week to try out.
   pack:
     needs: build
+    if: ${{ !inputs.binaries-only }}
     runs-on: depot-ubuntu-latest-4
     timeout-minutes: 20
     steps:
