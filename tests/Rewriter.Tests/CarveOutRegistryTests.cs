@@ -97,6 +97,123 @@ public class CarveOutRegistryTests
             }
         }
 
+        // A library's own invariant helpers (#764): a method whose [Conditional] symbols are all
+        // DEBUG or TRACE is a declared invariant, like Debug.Assert. Any other symbol is not.
+        namespace Conditionals
+        {
+            public static class Checks
+            {
+                [Conditional("DEBUG")]
+                public static void IsNotNull(object? o, string name)
+                {
+                    if (o is null) throw new ArgumentNullException(name);
+                }
+
+                [Conditional("TRACE")]
+                public static void Traced(string message, int n) { }
+
+                [Conditional("DEBUG"), Conditional("TRACE")]
+                public static void DebugOrTrace(string message, int n) { }
+
+                // Named like an ILogger method: the [Conditional] rule decides first.
+                [Conditional("DEBUG")]
+                public static void LogDebug(string message, int n) { }
+
+                [Conditional("TRACE")]
+                public static void Log(string message, int n) { }
+            }
+
+            public abstract class Checked
+            {
+                [Conditional("DEBUG")]
+                public virtual void Validate(int n) { }
+
+                [Conditional("LOGGING")]
+                public virtual void Report(int n) { }
+            }
+
+            public sealed class Derived : Checked
+            {
+                public override void Validate(int n) { }
+                public override void Report(int n) { }
+            }
+
+            public static class Hooks
+            {
+                [Conditional("LOGGING")]
+                public static void Note(string message, int n) { }
+
+                // Compiled in when ANY of its symbols is defined.
+                [Conditional("DEBUG"), Conditional("LOGGING")]
+                public static void Mixed(string message, int n) { }
+
+                // Symbols are case-sensitive.
+                [Conditional("debug")]
+                public static void LowerCase(string message, int n) { }
+
+                [Conditional("LOGGING")]
+                public static void Log(string message, int n) { }
+            }
+
+            public static class Guards
+            {
+                public static void NotNull(object? o, string name)
+                {
+                    if (o is null) throw new ArgumentNullException(name);
+                }
+            }
+
+            public sealed class Users
+            {
+                // Only the `_n++` line is left to mutate.
+                public void DebugAndTraceConditionals(string? s, int n, Derived d)
+                {
+                    Checks.IsNotNull(s, "user debug check");
+                    Checks.Traced("user trace " + s, n + 1);
+                    Checks.DebugOrTrace("user either " + s, n + 1);
+                    Checks.LogDebug("user log debug " + s, n + 1);
+                    Checks.Log("user log " + s, n + 1);
+                    d.Validate(n - 1);
+                    Debug.Print("printed " + s);
+                    Debug.Indent();
+                    _n++;
+                }
+
+                public void LoggingConditional(string? s, int n)
+                {
+                    Hooks.Note("note " + s, n + 1);
+                }
+
+                public void MixedConditional(string? s, int n)
+                {
+                    Hooks.Mixed("mixed " + s, n + 1);
+                }
+
+                public void LowerCaseConditional(string? s, int n)
+                {
+                    Hooks.LowerCase("lower " + s, n + 1);
+                }
+
+                public void LoggingConditionalLog(string? s, int n)
+                {
+                    Hooks.Log("hook log", n + 1);
+                }
+
+                public void LoggingConditionalOverride(int n, Derived d)
+                {
+                    d.Report(n + 1);
+                }
+
+                // The same shape without [Conditional]: still mutated and removed.
+                public void UserGuard(string? s)
+                {
+                    Guards.NotNull(s, "user guard");
+                }
+
+                private int _n;
+            }
+        }
+
         // Look-alikes: user types sharing the BCL names. A type in the enclosing namespace
         // beats a using directive, so `Trace` and `GC` below bind to these, not System's.
         namespace LookAlike
@@ -205,6 +322,53 @@ public class CarveOutRegistryTests
         var rows = R.Value.Catalog.Where(m => m.MethodName == "Asserts").ToList();
         await Assert.That(rows).IsNotEmpty().Because(R.Value.Dump());
         await Assert.That(rows.All(m => m.LineText.Contains("if (s.Length == 0)"))).IsTrue().Because(R.Value.Dump());
+    }
+
+    [Test]
+    public async Task A_DEBUG_or_TRACE_Conditional_method_is_carved_like_an_assert()
+    {
+        var rows = R.Value.Catalog.Where(m => m.MethodName == "DebugAndTraceConditionals").ToList();
+        await Assert.That(rows).IsNotEmpty().Because(R.Value.Dump());
+        await Assert.That(rows.All(m => m.LineText.Contains("_n++"))).IsTrue().Because(R.Value.Dump());
+    }
+
+    [Test]
+    [Arguments("LoggingConditional")]
+    [Arguments("MixedConditional")]
+    [Arguments("LowerCaseConditional")]
+    public async Task A_method_conditional_on_any_other_symbol_keeps_its_mutants(string method)
+    {
+        var rows = R.Value.Catalog.Where(m => m.MethodName == method).ToList();
+        await Assert.That(rows.Select(m => m.Category).Distinct())
+            .IsEquivalentTo(["String", "Arithmetic", "BlockRemoval"])
+            .Because(R.Value.Dump());
+    }
+
+    [Test]
+    public async Task A_LOGGING_conditional_Log_helper_loses_only_its_message_mutant()
+    {
+        // The Log* name rule, as for any user `Log`: the message is never asserted, the call is.
+        var rows = R.Value.Catalog.Where(m => m.MethodName == "LoggingConditionalLog").ToList();
+        await Assert.That(rows.Select(m => m.Category).Distinct())
+            .IsEquivalentTo(["Arithmetic", "BlockRemoval"])
+            .Because(R.Value.Dump());
+    }
+
+    [Test]
+    public async Task An_override_of_a_LOGGING_conditional_method_keeps_its_mutants()
+    {
+        var rows = R.Value.Catalog.Where(m => m.MethodName == "LoggingConditionalOverride").ToList();
+        await Assert.That(rows.Select(m => m.Category).Distinct())
+            .IsEquivalentTo(["Arithmetic", "BlockRemoval"])
+            .Because(R.Value.Dump());
+    }
+
+    [Test]
+    public async Task A_user_guard_without_Conditional_keeps_its_mutants()
+    {
+        var rows = R.Value.Catalog.Where(m => m.MethodName == "UserGuard").ToList();
+        await Assert.That(rows).Contains(m => m.Category == "String").Because(R.Value.Dump());
+        await Assert.That(rows).Contains(m => m.Category == "BlockRemoval").Because(R.Value.Dump());
     }
 
     [Test]

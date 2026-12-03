@@ -25,7 +25,8 @@ enum Carve
     /// removing it is an equivalent mutant, so BlockRemoval skips it too.</summary>
     Call,
     /// <summary>A declared invariant: <c>Debug.Assert</c>, <c>Trace.Assert</c>, the
-    /// <c>Fail</c>s, the BCL <c>ThrowIf*</c> argument guards and
+    /// <c>Fail</c>s, the BCL <c>ThrowIf*</c> argument guards, any method whose
+    /// <c>[Conditional]</c> symbols are all DEBUG or TRACE (#764), and
     /// <c>CancellationToken.ThrowIfCancellationRequested</c>, a checkpoint a well-behaved
     /// loop or async method declares rather than behaviour a suite pins. Nothing inside the call is
     /// mutated, and its removal is skipped like a <c>Call</c>'s. An invariant states what the
@@ -88,25 +89,65 @@ static class CarveOuts
             case InvocationExpressionSyntax inv:
                 var info = model.GetSymbolInfo(inv);
                 var m = (info.Symbol ?? info.CandidateSymbols.FirstOrDefault()) as IMethodSymbol;
+                var verdict = m is { ContainingType: { } type } && DiagnosticTypes.TryGetValue(
+                    type.ToDisplayString(),
+                    out var members)
+                    ? members(m.Name)
+                    : Carve.None;
+                if (verdict != Carve.None)
+                {
+                    return verdict;
+                }
+
+                // Before the Log* name rule, so a `[Conditional("DEBUG")]` helper named `Log` is
+                // still an invariant rather than a Message whose removal stays a mutant.
+                if (IsDebugOrTraceOnly(m))
+                {
+                    return Carve.Invariant;
+                }
+
                 var name = inv.Expression switch
                 {
                     MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText,
                     MemberBindingExpressionSyntax mb => mb.Name.Identifier.ValueText,
                     _ => null,
                 };
-                if (name is not null && LogMethods.Contains(name))
-                {
-                    return IsLogger(LoggerOperandType(inv, m, model)) ? Carve.Call : Carve.Message;
-                }
-
-                return m is { ContainingType: { } type } && DiagnosticTypes.TryGetValue(
-                    type.ToDisplayString(),
-                    out var members)
-                    ? members(m.Name)
+                return name is not null && LogMethods.Contains(name)
+                    ? IsLogger(LoggerOperandType(inv, m, model)) ? Carve.Call : Carve.Message
                     : Carve.None;
             default:
                 return Carve.None;
         }
+    }
+
+    // A method conditional on DEBUG or TRACE alone (#764): a library's own debug checks, which
+    // are to it what `Debug.Assert` and `Trace.Assert` are to the BCL. Any other symbol
+    // (`[Conditional("LOGGING")]`) is the library's own switch, and its calls are mutated like
+    // any others. Several attributes compile the call in when ANY symbol is defined, so one
+    // other symbol among them is enough to keep the mutants. An override is conditional when
+    // the method it overrides is: C# forbids the attribute on the override itself.
+    private static bool IsDebugOrTraceOnly(IMethodSymbol? m)
+    {
+        var conditional = false;
+        for (var cur = (m?.ReducedFrom ?? m)?.OriginalDefinition; cur is not null; cur = cur.OverriddenMethod)
+        {
+            foreach (var a in cur.GetAttributes())
+            {
+                if (a.AttributeClass?.ToDisplayString() != "System.Diagnostics.ConditionalAttribute")
+                {
+                    continue;
+                }
+
+                if (a.ConstructorArguments is not [{ Value: "DEBUG" or "TRACE" }])
+                {
+                    return false;
+                }
+
+                conditional = true;
+            }
+        }
+
+        return conditional;
     }
 
     /// <summary>Is removing this call statement an equivalent mutant (or, for an invariant, one

@@ -1,0 +1,17 @@
+before: total 1310 {'Killed': 1154, 'NoCoverage': 30, 'Survived': 126} score(K+T)/(K+T+S) 90.2%
+after: total 1253 {'Killed': 1143, 'NoCoverage': 30, 'Survived': 80} score(K+T)/(K+T+S) 93.5%
+gone: {'Survived': 45, 'Killed': 12}
+  Semver/Comparers/SortOrderComparer.cs Survived 2
+  Semver/MetadataIdentifier.cs Survived 2
+  Semver/Parsing/GeneralRangeParser.cs Survived 3
+  Semver/Parsing/NpmRangeParser.cs Survived 12
+  Semver/Parsing/SemVersionParser.cs Killed 1
+  Semver/Parsing/SemVersionParser.cs Survived 4
+  Semver/Parsing/StandardRangeParser.cs Survived 5
+  Semver/PrereleaseIdentifier.cs Survived 1
+  Semver/Ranges/LeftBoundedRange.cs Survived 2
+  Semver/Ranges/RightBoundedRange.cs Survived 2
+  Semver/SemVersion.cs Killed 11
+  Semver/SemVersion.cs Survived 7
+  Semver/SemVersionRange.cs Survived 5
+new: 0
