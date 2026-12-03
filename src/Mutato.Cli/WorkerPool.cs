@@ -412,7 +412,9 @@ public sealed class Worker
     }
 
     /// <summary>CPU this worker has used so far, the most memory it has held, and what it holds now. Null once it has
-    /// exited.</summary>
+    /// exited. macOS keeps no peak for a running process (<see cref="Process.PeakWorkingSet64"/> is 0 there), so the
+    /// most it has held is what it holds now: a floor on the peak, as the cold readings take it (<see
+    /// cref="ProcessCpuMeter"/>). At 0 the warm lanes never grew and the memory plan had no sizes.</summary>
     internal (TimeSpan Cpu, long PeakBytes, long Bytes)? Usage()
     {
         try
@@ -426,7 +428,8 @@ public sealed class Worker
                 }
 
                 process.Refresh();
-                return (process.TotalProcessorTime, process.PeakWorkingSet64, process.WorkingSet64);
+                var now = process.WorkingSet64;
+                return (process.TotalProcessorTime, Math.Max(now, process.PeakWorkingSet64), now);
             });
         }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
