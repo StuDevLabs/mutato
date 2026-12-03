@@ -937,6 +937,18 @@ public class MemoryAdmissionTests
         }
     }
 
+    /// <summary>macOS reports a peak of 0 for a running process, which read as nothing measured: lanes never grew and
+    /// the memory plan had no sizes.</summary>
+    [Test]
+    public async Task A_worker_s_peak_is_never_below_what_it_holds()
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        var usage = new Worker(self, Task.FromResult(""), prg: false, testCount: 0).Usage()!.Value;
+
+        await Assert.That(usage.Bytes).IsGreaterThan(0);
+        await Assert.That(usage.PeakBytes).IsGreaterThanOrEqualTo(usage.Bytes);
+    }
+
     [Test]
     public async Task Too_few_readings_keep_the_last_run_s_size()
     {
