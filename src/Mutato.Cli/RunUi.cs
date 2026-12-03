@@ -20,6 +20,11 @@ public abstract class RunUi : IAsyncDisposable
     public static RunUi Create(bool plainFlag)
     {
         RunUi ui = IsPlain(plainFlag) ? new PlainRunUi() : new LiveRunUi();
+        // The window (--gui) and its recorded feed (--gui-feed) hear every event, and change none of the output.
+        if (GuiSession.Current is { } gui)
+        {
+            ui = new GuiRunUi(ui, gui);
+        }
         // A detached run (#641) keeps its status file current from the same events.
         return RunReporter.Current is { } reporter ? new ReportingRunUi(ui, reporter) : ui;
     }
@@ -59,6 +64,29 @@ public abstract class RunUi : IAsyncDisposable
         int warm,
         int cold,
         int workers);
+    /// <summary>The catalog <see cref="CatalogReady"/> counted, mutant by mutant, for a UI that draws each one (the
+    /// window, docs/run-gui). Right after <see cref="CatalogReady"/>.</summary>
+    public virtual void Catalog(IReadOnlyList<Mutant> catalog)
+    {
+    }
+
+    /// <summary>A suite's coverage pass has routed its mutants: <paramref name="uncovered"/> no test reached, and
+    /// <paramref name="covering"/> counts each reached mutant's covering tests. Once per suite, before its sweep.
+    /// </summary>
+    public virtual void CoverageKnown(IReadOnlyCollection<int> uncovered, IReadOnlyDictionary<int, int> covering)
+    {
+    }
+
+    /// <summary>Whether anything reads <see cref="CoverageKnown"/>: only the window's feed does, so a run without one
+    /// doesn't build its lists.</summary>
+    public virtual bool WantsCoverage => false;
+
+    /// <summary>The run's final verdicts, settled: what the report is made of. Just before <see cref="Summary"/>.
+    /// </summary>
+    public virtual void Verdicts(RunOutcome outcome)
+    {
+    }
+
     public abstract void BaselineStarted();
     /// <summary>Coverage-pass heartbeat: <paramref name="done"/> tests completed so far
     /// (<paramref name="total"/> is 0 when the host can't know it up front, e.g. MTP).</summary>

@@ -210,6 +210,15 @@ internal sealed class ReportingRunUi(RunUi inner, RunReporter reporter) : RunUi
         inner.CatalogReady(target, total, sourceMapped, scope, warm, cold, workers);
     }
 
+    public override void Catalog(IReadOnlyList<Mutant> catalog) => inner.Catalog(catalog);
+
+    public override void CoverageKnown(IReadOnlyCollection<int> uncovered, IReadOnlyDictionary<int, int> covering) =>
+        inner.CoverageKnown(uncovered, covering);
+
+    public override bool WantsCoverage => inner.WantsCoverage;
+
+    public override void Verdicts(RunOutcome outcome) => inner.Verdicts(outcome);
+
     public override void BaselineStarted()
     {
         reporter.Enter(RunPhase.Baseline);

@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mutato --gui mockup</title>
+<style>
+  .win {
+    --bg: #0f1116; --panel: #151821; --panel2: #1a1e29; --line: #262b38; --fg: #d7dbe6; --dim: #8089a0; --faint: #545c70;
+    --pending: #262b37; --nocov: #12141a; --killed: #2fa35f; --survived: #e5484d; --timeout: #e0a030; --cerr: #6b5a86;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, "Segoe UI", Inter, system-ui, sans-serif;
+    font-family: var(--sans); font-size: 12px; color: var(--fg); background: var(--bg);
+    border: 1px solid #2c3242; border-radius: 10px; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,.35);
+    max-width: 1400px; margin: 0 auto;
+  }
+  .win * { box-sizing: border-box; }
+  .titlebar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: #12151c; border-bottom: 1px solid var(--line); }
+  .dots { display: flex; gap: 6px; } .dots i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  .title { flex: 1; text-align: center; color: var(--dim); font-size: 11.5px; }
+  .title b { color: var(--fg); font-weight: 600; }
+  .btn { font: inherit; font-size: 11px; color: var(--fg); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+  .btn:hover { border-color: #3a4255; }
+
+  /* phase strip: the same rows as the terminal's prepare card */
+  .phases { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 6px; }
+  .chip { display: flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--dim); white-space: nowrap; font-size: 11px; }
+  .chip .g { width: 12px; text-align: center; font-family: var(--mono); }
+  .chip.done { color: var(--fg); } .chip.done .g { color: var(--killed); }
+  .chip.run { color: var(--fg); border-color: #3b4a6b; background: #182033; } .chip.run .g { color: #7fa8ff; animation: spin 1s steps(8) infinite; display: inline-block; }
+  .chip .v { color: var(--dim); font-family: var(--mono); font-size: 10.5px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .bar { margin: 4px 12px 10px; height: 8px; border-radius: 4px; background: var(--pending); display: flex; overflow: hidden; }
+  .bar span { display: block; height: 100%; transition: width .2s; }
+  .barlabel { display: flex; justify-content: space-between; margin: 0 12px; color: var(--dim); font-size: 11px; font-family: var(--mono); }
+
+  .body { display: grid; grid-template-columns: minmax(0, 1fr) 250px; border-top: 1px solid var(--line); min-height: 460px; }
+  .main { padding: 10px 12px 12px; min-width: 0; }
+  .side { border-left: 1px solid var(--line); background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 14px; }
+  .h { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; color: var(--dim); }
+  .toolbar b { color: var(--fg); }
+
+  /* the map */
+  .tiles { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-start; }
+  .sect .sh { font-family: var(--mono); font-size: 10px; color: var(--faint); margin: 0 0 4px 1px; }
+  .sect .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+  .placeholder { border: 1px dashed var(--line); border-radius: 6px; padding: 40px 16px; text-align: center; color: var(--faint); }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px 6px; cursor: pointer; transition: border-color .15s, transform .15s; }
+  .tile:hover { border-color: #4a5470; transform: translateY(-1px); }
+  .tname { font-family: var(--mono); font-size: 10px; color: var(--dim); margin-bottom: 4px; white-space: nowrap; display: flex; justify-content: space-between; gap: 6px; }
+  .tname b { color: var(--fg); font-weight: 500; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .tname .fs { flex: none; }
+  .cells { display: grid; gap: 2px; }
+  .c { width: 9px; height: 9px; border-radius: 1.5px; background: var(--pending); transition: background-color .25s; }
+  .c.hide { opacity: 0; } .c { opacity: 1; transition: background-color .25s, opacity .4s; }
+  .c.n { background: var(--nocov); outline: 1px solid #2a2f3c; outline-offset: -1px; }
+  .c.k { background: var(--killed); } .c.s { background: var(--survived); } .c.t { background: var(--timeout); } .c.e { background: var(--cerr); }
+  .c.x { background: var(--lane); box-shadow: 0 0 6px var(--lane); animation: pulse .6s ease-in-out infinite alternate; }
+  .c.cold { background: repeating-linear-gradient(135deg, #dfe7ff 0 2px, #6d7da8 2px 4px); box-shadow: 0 0 6px #9fb3ff; }
+  .c.q { background: #3a4155; }
+  @keyframes pulse { from { filter: brightness(1); } to { filter: brightness(1.45); } }
+
+  /* sidebar */
+  .tallies { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .tally { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  .tally .n { font-family: var(--mono); font-size: 16px; font-weight: 600; }
+  .tally .l { color: var(--dim); font-size: 10.5px; display: flex; align-items: center; gap: 5px; }
+  .sw { width: 8px; height: 8px; border-radius: 2px; display: inline-block; flex: none; }
+  .score { display: flex; align-items: baseline; gap: 8px; }
+  .score .big { font-family: var(--mono); font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
+  .score .sub { color: var(--dim); font-size: 11px; }
+  .lanes { display: flex; flex-direction: column; gap: 5px; }
+  .lane { display: grid; grid-template-columns: 22px minmax(0,1fr) 44px; gap: 6px; align-items: center; font-family: var(--mono); font-size: 10.5px; }
+  .lane .id { display: flex; align-items: center; gap: 4px; color: var(--dim); }
+  .lane .what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
+  .lane .what.idle { color: var(--faint); }
+  .lane .clk { text-align: right; color: var(--dim); }
+  .budget { grid-column: 2 / 4; height: 2px; background: var(--line); border-radius: 1px; overflow: hidden; margin-top: -3px; }
+  .budget i { display: block; height: 100%; background: var(--lane); }
+  .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; color: var(--dim); font-size: 10.5px; }
+  .legend div { display: flex; align-items: center; gap: 5px; }
+  .notes { border-top: 1px solid var(--line); background: #11141b; font-family: var(--mono); font-size: 10.5px; color: var(--dim); padding: 6px 12px; height: 74px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+  .notes div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .notes .warn { color: var(--timeout); }
+
+  /* file view */
+  .crumbs { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--dim); font-family: var(--mono); font-size: 11px; min-width: 0; }
+  .crumbs b { color: var(--fg); font-weight: 500; }
+  .crumbs .strip { margin-left: auto; display: flex; flex-wrap: wrap; gap: 2px; max-width: 45%; justify-content: flex-end; }
+  .code { position: relative; background: #0c0e13; border: 1px solid var(--line); border-radius: 6px; font-family: var(--mono); font-size: 11px; line-height: 17px; padding: 6px 0; overflow: auto; max-height: 520px; }
+  .ln { display: grid; grid-template-columns: 30px 46px minmax(0,1fr); align-items: start; white-space: pre; }
+  .ln:hover { background: #141823; }
+  .ln .no { color: #3f4659; text-align: right; padding-right: 6px; user-select: none; }
+  .ln .marks { display: flex; gap: 2px; padding-top: 4px; }
+  .ln .marks .c { width: 9px; height: 9px; cursor: pointer; }
+  .ln .marks .c.sel { outline: 2px solid #fff; outline-offset: 1px; }
+  .ln .src { padding-right: 10px; overflow: hidden; text-overflow: ellipsis; }
+  .kw { color: #c792ea; } .ty { color: #82aaff; } .st { color: #c3e88d; } .cm { color: #5c6680; font-style: italic; } .nu { color: #f78c6c; }
+  .span { border-bottom: 2px solid var(--u, #555); border-radius: 1px; }
+  .span.sel { background: rgba(255,255,255,.07); }
+  .diff { margin: 2px 8px 6px 76px; border-radius: 5px; border: 1px solid var(--line); background: #12151d; padding: 6px 8px; white-space: pre; font-size: 11px; line-height: 16px; overflow: hidden; }
+  .diff .m { color: #ff8e8e; } .diff .p { color: #7fe0a3; }
+  .diff .m del { background: rgba(229,72,77,.25); text-decoration: none; border-radius: 2px; }
+  .diff .p ins { background: rgba(47,163,95,.28); text-decoration: none; border-radius: 2px; }
+  .detail { display: flex; flex-direction: column; gap: 8px; }
+  .detail .row { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; }
+  .detail .row span:first-child { color: var(--dim); }
+  .detail .row span:last-child { font-family: var(--mono); text-align: right; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .muted { color: var(--dim); font-size: 11px; line-height: 1.45; }
+  .tests { font-family: var(--mono); font-size: 10.5px; color: var(--dim); display: flex; flex-direction: column; gap: 2px; }
+  .tests .kill { color: var(--fg); }
+  .hidden { display: none !important; }
+
+  @media (max-width: 760px) {
+    .body { grid-template-columns: minmax(0, 1fr) 200px; }
+    .c { width: 8px; height: 8px; }
+  }
+  @media (max-width: 560px) {
+    .body { grid-template-columns: 1fr; }
+    .side { border-left: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<div class="win" id="win">
+  <div class="titlebar">
+    <div class="dots"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+    <div class="title"><b>mutato</b> — Polly.Core ← Polly.Core.Tests · <span id="clock">0.0s</span></div>
+    <button class="btn" id="replay">↻ replay</button>
+  </div>
+
+  <div class="phases" id="phases"></div>
+  <div class="barlabel"><span id="barL">building…</span><span id="barR"></span></div>
+  <div class="bar" id="bar"></div>
+
+  <div class="body">
+    <!-- MAP VIEW -->
+    <div class="main" id="mapView">
+      <div class="toolbar"><span><b>Mutant map</b> · <span id="mapCount">—</span></span><span style="font-size:10.5px">click a file to open it</span></div>
+      <div class="placeholder" id="ph">The map fills in once the build has produced the mutant catalog.</div>
+      <div class="tiles hidden" id="tiles"></div>
+    </div>
+
+    <!-- FILE VIEW -->
+    <div class="main hidden" id="fileView">
+      <div class="crumbs"><button class="btn" id="back">← map</button><span id="fpath"></span><div class="strip" id="fstrip"></div></div>
+      <div class="code" id="code"></div>
+    </div>
+
+    <aside class="side">
+      <div id="sideRun">
+        <div class="h"><span>Score</span><span id="eta"></span></div>
+        <div class="score"><span class="big" id="score">—</span><span class="sub" id="scoreSub">waiting for the sweep</span></div>
+        <div class="tallies" style="margin-top:8px" id="tallies"></div>
+      </div>
+      <div id="sideDetail" class="hidden">
+        <div class="h"><span>Mutant</span><span id="dId"></span></div>
+        <div class="detail" id="detail"></div>
+      </div>
+      <div>
+        <div class="h"><span>Warm workers</span><span id="laneHdr"></span></div>
+        <div class="lanes" id="lanes"></div>
+      </div>
+      <div>
+        <div class="h"><span>Cold one-shots</span><span id="coldHdr"></span></div>
+        <div class="lanes" id="coldLanes"></div>
+      </div>
+      <div>
+        <div class="h"><span>Legend</span></div>
+        <div class="legend" id="legend"></div>
+      </div>
+    </aside>
+  </div>
+  <div class="notes" id="notes"></div>
+</div>
+
+<script>
+(() => {
+  // ---------- data ------------------------------------------------------------------------------------------------
+  const LANES = ["#4b8bff", "#9a6bff", "#2cc6e8", "#ff5fcf", "#b2b8ff", "#7fdcff", "#d58bff", "#5ad1c9"];
+  const ST = { p: "pending", n: "no coverage", k: "killed", s: "survived", t: "timeout", e: "compile error" };
+  const COLOR = { k: "var(--killed)", s: "var(--survived)", t: "var(--timeout)", n: "#3a3f4a", e: "var(--cerr)", p: "#3a4155" };
+
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const pick = a => a[Math.floor(rnd() * a.length)];
+
+  const FILES = [
+    ["Retry/", "RetryResilienceStrategy.cs", 0], ["Retry/", "RetryHelper.cs", 22], ["Retry/", "RetryStrategyOptions.cs", 7],
+    ["CircuitBreaker/Controller/", "CircuitStateController.cs", 74], ["CircuitBreaker/", "CircuitBreakerResilienceStrategy.cs", 16],
+    ["CircuitBreaker/Health/", "RollingHealthMetrics.cs", 31], ["CircuitBreaker/Health/", "SingleHealthMetrics.cs", 14],
+    ["CircuitBreaker/", "BreakDurationGeneratorArguments.cs", 5], ["Timeout/", "TimeoutResilienceStrategy.cs", 23],
+    ["Hedging/Controller/", "HedgingExecutionContext.cs", 58], ["Hedging/Controller/", "TaskExecution.cs", 49],
+    ["Hedging/", "HedgingResilienceStrategy.cs", 18], ["Hedging/Controller/", "HedgingController.cs", 12],
+    ["Fallback/", "FallbackResilienceStrategy.cs", 11], ["", "ResiliencePipelineBuilderBase.cs", 27], ["", "ResilienceContext.cs", 21],
+    ["", "ResilienceContextPool.cs", 9], ["", "Outcome.cs", 13], ["Utils/", "ValidationHelper.cs", 10],
+    ["Utils/Pipeline/", "CompositeComponent.cs", 29], ["Utils/Pipeline/", "ExecutionTrackingComponent.cs", 17],
+    ["Telemetry/", "ResilienceStrategyTelemetry.cs", 25], ["Registry/", "ResiliencePipelineRegistry.cs", 41],
+    ["Simmy/Latency/", "ChaosLatencyStrategy.cs", 15], ["Simmy/Outcomes/", "ChaosOutcomeStrategy.cs", 12],
+    ["", "PredicateBuilder.cs", 10], ["Utils/", "TimeProviderExtensions.cs", 8], ["", "ResilienceProperties.cs", 11],
+  ];
+
+  // The hand-written file: real-looking source with its mutants pinned to spans.
+  const RETRY_SRC = `using Polly.Telemetry;
+
+namespace Polly.Retry;
+
+internal sealed class RetryResilienceStrategy<T> : ResilienceStrategy<T>
+{
+    private readonly TimeProvider _timeProvider;
+    private readonly ResilienceStrategyTelemetry _telemetry;
+    private readonly Func<double> _randomizer;
+
+    protected internal override async ValueTask<Outcome<T>> ExecuteCore<TState>(
+        Func<ResilienceContext, TState, ValueTask<Outcome<T>>> callback,
+        ResilienceContext context,
+        TState state)
+    {
+        double retryState = 0;
+        int attempt = 0;
+
+        while (true)
+        {
+            var startTimestamp = _timeProvider.GetTimestamp();
+            var outcome = await ExecuteCallbackSafeAsync(callback, context, state).ConfigureAwait(false);
+            var shouldRetryArgs = new RetryPredicateArguments<T>(context, outcome, attempt);
+            var handle = await ShouldHandle(shouldRetryArgs).ConfigureAwait(false);
+            var executionTime = _timeProvider.GetElapsedTime(startTimestamp);
+            var isLastAttempt = IsLastAttempt(attempt, out bool incrementAttempts);
+
+            if (isLastAttempt)
+            {
+                TelemetryUtil.ReportFinalExecutionAttempt(_telemetry, context, outcome, attempt, executionTime, handle);
+            }
+            else
+            {
+                TelemetryUtil.ReportExecutionAttempt(_telemetry, context, outcome, attempt, executionTime, handle);
+            }
+
+            if (context.CancellationToken.IsCancellationRequested || isLastAttempt || !handle)
+            {
+                return outcome;
+            }
+
+            var delay = RetryHelper.GetRetryDelay(BackoffType, UseJitter, attempt, BaseDelay, MaxDelay, ref retryState, _randomizer);
+            if (DelayGenerator is not null)
+            {
+                var delayArgs = new RetryDelayGeneratorArguments<T>(context, outcome, attempt);
+                if (await DelayGenerator(delayArgs).ConfigureAwait(false) is TimeSpan newDelay && RetryHelper.IsValidDelay(newDelay))
+                {
+                    delay = newDelay;
+                }
+            }
+
+            if (incrementAttempts)
+            {
+                attempt++;
+            }
+
+            await _timeProvider.DelayAsync(delay, context).ConfigureAwait(context.ContinueOnCapturedContext);
+        }
+    }
+
+    private bool IsLastAttempt(int attempt, out bool incrementAttempts)
+    {
+        if (attempt == int.MaxValue)
+        {
+            incrementAttempts = false;
+            return false;
+        }
+
+        incrementAttempts = true;
+        return attempt >= RetryCount;
+    }
+}`;
+  // [line, find-text, occurrence, operator, replacement, outcome, killing test]
+  const RETRY_MUTANTS = [
+    [16, "0", 0, "Number", "1", "s", null],
+    [17, "0", 0, "Number", "1", "k", "RetryResilienceStrategyTests.Retry_EnsureAttemptsIsZeroBased"],
+    [29, "ReportFinalExecutionAttempt(_telemetry, context, outcome, attempt, executionTime, handle);", 0, "Statement", "", "s", null],
+    [33, "ReportExecutionAttempt(_telemetry, context, outcome, attempt, executionTime, handle);", 0, "Statement", "", "k", "RetryResilienceStrategyTests.OnRetry_EnsureTelemetry"],
+    [36, "context.CancellationToken.IsCancellationRequested", 0, "Boolean", "false", "s", null],
+    [36, "||", 0, "Logical", "&&", "k", "RetryResilienceStrategyTests.ExecuteAsync_EnsureCorrectBehavior"],
+    [36, "isLastAttempt", 0, "Boolean", "false", "t", null],
+    [36, "!handle", 0, "Negation", "handle", "k", "RetryResilienceStrategyTests.ExecuteAsync_EnsureResultNotDisposed"],
+    [42, "is not null", 0, "Null check", "is null", "k", "RetryResilienceStrategyTests.DelayGenerator_Used"],
+    [45, "&&", 0, "Logical", "||", "s", null],
+    [47, "delay = newDelay;", 0, "Statement", "", "k", "RetryResilienceStrategyTests.DelayGenerator_Used"],
+    [53, "attempt++", 0, "Increment", "attempt--", "k", "RetryResilienceStrategyTests.Retry_RetryCount3_Respected"],
+    [53, "attempt++;", 0, "Statement", "", "t", null],
+    [62, "==", 0, "Equality", "!=", "k", "RetryResilienceStrategyTests.Retry_RetryCount3_Respected"],
+    [65, "false", 0, "Boolean", "true", "s", null],
+    [69, ">=", 0, "Relational", ">", "s", null],
+    [69, ">=", 0, "Relational", "<", "k", "RetryResilienceStrategyTests.Retry_RetryCount3_Respected"],
+  ];
+
+  // Synthesised source for every other file: one line per mutant, a little scaffolding around them.
+  const TEMPLATES = [
+    ["if (count > 0)", ">", "Relational", ">="], ["return value && other;", "&&", "Logical", "||"],
+    ["_total += delta;", "+=", "Assignment", "-="], ["Guard.NotNull(options);", "Guard.NotNull(options);", "Statement", ""],
+    ["var ok = !_disposed;", "!_disposed", "Negation", "_disposed"], ["return true;", "true", "Boolean", "false"],
+    ["_index++;", "++", "Increment", "--"], ["var name = string.Empty;", "string.Empty", "String", "\"Stryker was here!\""],
+    ["if (state == CircuitState.Open)", "==", "Equality", "!="], ["var ratio = failures / (double)total;", "/", "Arithmetic", "*"],
+    ["return attempts >= MaxAttempts;", ">=", "Relational", ">"], ["return x ?? DefaultValue;", "??", "Null coalescing", "(left)"],
+  ];
+  const TESTS = ["ShouldRespectCancellation", "Execute_EnsureOutcome", "Ctor_Ok", "Dispose_Twice_Ok", "OnHalfOpen_Called", "Validate_Throws", "Registry_GetOrAdd_Ok", "Hedging_MaxAttempts_Respected"];
+
+  const mutants = []; // {id, file, line, find, occ, op, repl, out, test, cold, st, lane}
+  const files = [];
+  let nextId = 2100;
+  FILES.forEach(([dir, name, n], fi) => {
+    const f = { dir, name, path: dir + name, muts: [], src: null };
+    if (fi === 0) {
+      f.src = RETRY_SRC;
+      // pin each mutant to the nearest line (from its rough line number) that holds its text
+      const src = RETRY_SRC.split("\n");
+      for (const [near, find, occ, op, repl, out, test] of RETRY_MUTANTS) {
+        let line = near;
+        for (let d = 0; d < 6; d++) {
+          if (src[near - 1 + d]?.includes(find)) { line = near + d; break; }
+          if (src[near - 1 - d]?.includes(find)) { line = near - d; break; }
+        }
+        f.muts.push({ line, find, occ, op, repl, out, test });
+      }
+    } else {
+      const lines = [`namespace Polly${dir ? "." + dir.replace(/\/$/, "").replace(/\//g, ".") : ""};`, "", `internal sealed class ${name.replace(".cs", "")}`, "{"];
+      let open = false;
+      for (let i = 0; i < n; i++) {
+        if (i % 4 === 0) {
+          if (open) lines.push("    }", "");
+          lines.push(`    public bool Member${i / 4 + 1}(int count, bool value, bool other)`, "    {");
+          open = true;
+        }
+        const t = pick(TEMPLATES);
+        lines.push("        " + t[0]);
+        const r = rnd();
+        const out = r < .70 ? "k" : r < .86 ? "s" : r < .91 ? "t" : r < .975 ? "n" : "e";
+        f.muts.push({ line: lines.length, find: t[1], occ: 0, op: t[2], repl: t[3], out, test: out === "k" ? name.replace(".cs", "Tests.") + pick(TESTS) : null });
+      }
+      if (open) lines.push("    }");
+      lines.push("}");
+      f.src = lines.join("\n");
+    }
+    for (const m of f.muts) {
+      m.id = nextId++; m.file = f; m.st = "p"; m.cold = rnd() < .03 && m.out !== "n"; m.lane = -1;
+      m.covering = m.out === "n" ? 0 : 1 + Math.floor(rnd() * 22);
+      mutants.push(m);
+    }
+    files.push(f);
+  });
+
+  // ---------- dom -------------------------------------------------------------------------------------------------
+  const $ = id => document.getElementById(id);
+  const tilesEl = $("tiles");
+  const sects = {};
+  files.forEach((f, fi) => {
+    const cols = Math.max(6, Math.ceil(Math.sqrt(f.muts.length * 3.2)));
+    const t = document.createElement("div");
+    t.className = "tile"; t.title = "src/Polly.Core/" + f.path;
+    t.style.width = Math.max(cols * 11 + 12, 104) + "px";
+    t.innerHTML = `<div class="tname"><b>${f.name.replace(".cs", "")}</b><span class="fs"></span></div>`;
+    const g = document.createElement("div");
+    g.className = "cells";
+    g.style.gridTemplateColumns = `repeat(${cols}, auto)`;
+    f.muts.forEach(m => { const c = document.createElement("span"); c.className = "c hide"; c.title = `#${m.id} ${m.op} · line ${m.line}`; m.el = c; g.appendChild(c); });
+    t.appendChild(g);
+    t.onclick = () => openFile(fi);
+    f.tile = t; f.fsEl = t.querySelector(".fs");
+    const key = f.dir || "./";
+    if (!sects[key]) { const s = document.createElement("div"); s.className = "sect"; s.innerHTML = `<div class="sh">${key}</div><div class="row"></div>`; tilesEl.appendChild(s); sects[key] = s.lastChild; }
+    sects[key].appendChild(t);
+  });
+  $("legend").innerHTML = [
+    ["var(--pending)", "pending"], ["linear-gradient(90deg,#4b8bff,#9a6bff,#ff5fcf)", "running (lane colour)"],
+    ["var(--killed)", "killed"], ["var(--survived)", "survived"], ["var(--timeout)", "timeout"],
+    ["var(--nocov)", "no coverage"], ["repeating-linear-gradient(135deg,#dfe7ff 0 2px,#6d7da8 2px 4px)", "cold one-shot"], ["var(--cerr)", "compile error"],
+  ].map(([c, l]) => `<div><span class="sw" style="background:${c};outline:1px solid #2a2f3c"></span>${l}</div>`).join("");
+
+  function paint(m) {
+    const cls = m.st === "x" ? (m.cold ? "c cold" : "c x") : "c " + m.st;
+    for (const el of [m.el, m.codeEl]) {
+      if (!el) continue;
+      el.className = cls + (el === m.codeEl && sel === m ? " sel" : "");
+      if (m.st === "x" && !m.cold) el.style.setProperty("--lane", LANES[m.lane]);
+    }
+    if (m.spanEl) m.spanEl.style.setProperty("--u", m.st === "x" ? (m.cold ? "#c9d4ff" : LANES[m.lane]) : COLOR[m.st]);
+  }
+
+  // ---------- simulation: build → catalog → coverage → sweep -----------------------------------------------------
+  const WARM = 8, COLD = 2;
+  let vnow = 0, recheckUntil = 0;
+  let t0, phase, lanes, cold, queue, coldQueue, notes, timer, buildDone, covDone, sweepStart, rate;
+  const notesEl = $("notes");
+  function note(s, warn) { notes.push([s, warn]); notesEl.innerHTML = notes.slice(-4).map(([s, w]) => `<div class="${w ? "warn" : ""}">${s}</div>`).join(""); }
+
+  function reset() {
+    clearInterval(timer);
+    seed = 99;
+    vnow = 0; t0 = 0; phase = "build"; $("ph").classList.remove("hidden"); $("tiles").classList.add("hidden"); buildDone = 0; covDone = 0; notes = []; rate = [];
+    lanes = Array.from({ length: WARM }, () => ({ m: null, until: 0, start: 0, respawn: 0 }));
+    cold = Array.from({ length: COLD }, () => ({ m: null, until: 0, start: 0 }));
+    for (const m of mutants) { m.st = "p"; m.lane = -1; m.el.className = "c hide"; paint(m); m.el.classList.add("hide"); }
+    // lanes pull from a queue ordered by covering-test cost, so the sweep jumps around files like a defrag pass
+    const warm = mutants.filter(m => !m.cold && m.out !== "n");
+    for (let i = warm.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [warm[i], warm[j]] = [warm[j], warm[i]]; }
+    queue = warm.sort((a, b) => (a.file.path < b.file.path ? -1 : 1) * 0 + (rnd() - .5));
+    coldQueue = mutants.filter(m => m.cold);
+    notesEl.innerHTML = "";
+    note("mutato: building Polly.Core.Tests (Release) …");
+    timer = setInterval(tick, 50);
+  }
+
+  const fmt = s => s >= 60 ? `${Math.floor(s / 60)}m${String(Math.floor(s % 60)).padStart(2, "0")}s` : `${s.toFixed(1)}s`;
+  const total = mutants.length, nocov = mutants.filter(m => m.out === "n").length;
+
+  function chips(now) {
+    const el = (now - t0) / 1000;
+    const c = (state, label, v) => `<div class="chip ${state}"><span class="g">${state === "done" ? "✓" : state === "run" ? "◐" : "·"}</span>${label}${v ? ` <span class="v">${v}</span>` : ""}</div>`;
+    const order = ["build", "catalog", "coverage", "recheck", "sweep", "report"];
+    const at = order.indexOf(phase);
+    const s = i => i < at ? "done" : i === at ? "run" : "";
+    $("phases").innerHTML = [
+      c(s(0), "build", at > 0 ? "7 projects · 12.4s" : `${Math.min(7, Math.floor(buildDone))}/7 · Polly.Core`),
+      c(s(1), "host", at > 0 ? "MTP · xunit v3 · net9.0" : ""),
+      c(s(1), "mutants", at > 0 ? `${total.toLocaleString()} in ${files.length} files` : ""),
+      c(s(2), "coverage", at > 2 ? "1,204 tests · 38s" : at === 2 ? `${Math.floor(covDone)}/1,204` : ""),
+      c(s(3), "recheck", at > 3 ? "clean" : ""),
+      c(s(4), "sweep", at >= 4 ? `${WARM} warm · ${COLD} cold` : ""),
+    ].join("");
+    $("clock").textContent = fmt(el);
+  }
+
+  function tally() {
+    const n = { p: 0, x: 0, k: 0, s: 0, t: 0, n: 0, e: 0 };
+    for (const m of mutants) n[m.st]++;
+    const done = n.k + n.s + n.t + n.n + n.e;
+    const bar = [["k", "var(--killed)"], ["t", "var(--timeout)"], ["s", "var(--survived)"], ["n", "#3a3f4a"], ["e", "var(--cerr)"]];
+    $("bar").innerHTML = bar.map(([k, c]) => `<span style="width:${(n[k] / total) * 100}%;background:${c}"></span>`).join("")
+      + `<span style="width:${(n.x / total) * 100}%;background:linear-gradient(90deg,#4b8bff,#9a6bff,#ff5fcf)"></span>`;
+    const scored = n.k + n.t + n.s + n.n;
+    if (phase === "sweep" || phase === "report") {
+      $("barL").textContent = `${done.toLocaleString()} / ${total.toLocaleString()} mutants scored`;
+      $("score").textContent = scored ? `${(((n.k + n.t) / scored) * 100).toFixed(1)}%` : "—";
+      $("scoreSub").textContent = phase === "report" ? "final · report written" : "so far";
+    }
+    const T = (k, l, c) => `<div class="tally"><div class="n">${n[k].toLocaleString()}</div><div class="l"><span class="sw" style="background:${c}"></span>${l}</div></div>`;
+    $("tallies").innerHTML = T("k", "killed", "var(--killed)") + T("s", "survived", "var(--survived)") + T("t", "timeout", "var(--timeout)") + T("n", "no coverage", "#3a3f4a");
+    for (const f of files) {
+      const d = f.muts.filter(m => "kstne".includes(m.st)).length, sv = f.muts.filter(m => m.st === "s").length;
+      f.fsEl.innerHTML = d === f.muts.length && phase !== "build" ? (sv ? `<span style="color:var(--survived)">${sv} survived</span>` : `<span style="color:var(--killed)">✓</span>`) : `${d}/${f.muts.length}`;
+    }
+    return n;
+  }
+
+  function laneRows(now) {
+    const row = (i, l, color, label) => {
+      const m = l.m;
+      const what = l.respawn > now ? `<span class="what idle">respawning…</span>` : m ? `<span class="what">${m.file.name.replace(".cs", "")}:${m.line} <span style="color:var(--dim)">${m.op}</span></span>` : `<span class="what idle">idle</span>`;
+      const el = m ? (now - l.start) / 1000 : 0, budget = m ? (l.until - l.start) / 1000 : 1;
+      return `<div class="lane" style="--lane:${color}"><span class="id"><span class="sw" style="background:${color}"></span>${label}</span>${what}<span class="clk">${m ? el.toFixed(1) + "s" : ""}</span>${m ? `<div class="budget"><i style="width:${Math.min(100, (el / (m.out === "t" ? budget : budget * 1.8)) * 100)}%"></i></div>` : ""}</div>`;
+    };
+    $("lanes").innerHTML = lanes.map((l, i) => row(i, l, LANES[i], i + 1)).join("");
+    $("coldLanes").innerHTML = cold.map((l, i) => row(i, l, "repeating-linear-gradient(135deg,#dfe7ff 0 2px,#6d7da8 2px 4px)", "c" + (i + 1))).join("");
+    $("laneHdr").textContent = `${lanes.filter(l => l.m).length}/${WARM} busy`;
+    $("coldHdr").textContent = `${coldQueue.length} queued`;
+  }
+
+  function finish(m, slot) {
+    m.st = m.out; m.lane = -1; paint(m); slot.m = null;
+    rate.push(vnow);
+    if (m.out === "t" && rnd() < .5) { slot.respawn = vnow + 900; note(`  lane ${lanes.indexOf(slot) + 1}: hard kill on #${m.id} (${m.file.name}:${m.line}) — respawning worker`, true); }
+    if (sel === m) showDetail(m);
+  }
+
+  function tick() {
+    vnow += 50;
+    const now = vnow;
+    if (phase === "build") {
+      buildDone += 0.09;
+      $("barL").textContent = "building…"; $("barR").textContent = `${Math.min(7, Math.floor(buildDone))}/7 projects`;
+      if (buildDone >= 7.2) { phase = "catalog"; $("ph").classList.add("hidden"); $("tiles").classList.remove("hidden"); note("  built in 12.4s · instrumenting Polly.Core"); }
+    } else if (phase === "catalog") {
+      let shown = 0;
+      for (const m of mutants) if (m.el.classList.contains("hide") && shown++ < 40) m.el.classList.remove("hide");
+      if (!mutants.some(m => m.el.classList.contains("hide"))) { phase = "coverage"; note(`mutato: ${total} mutants (${total} source-mapped) in Polly.Core — ${total - coldQueue.length} warm, ${coldQueue.length} cold(.cctor), ${WARM} workers`); }
+    } else if (phase === "coverage") {
+      covDone += 34;
+      $("barL").textContent = "coverage pass"; $("barR").textContent = `${Math.min(1204, Math.floor(covDone))}/1,204 tests`;
+      const frac = covDone / 1204;
+      for (const m of mutants) if (m.out === "n" && m.st === "p" && rnd() < frac * .25) { m.st = "n"; paint(m); }
+      if (covDone >= 1204) {
+        for (const m of mutants) if (m.out === "n" && m.st === "p") { m.st = "n"; paint(m); }
+        phase = "recheck"; note("  baseline green (1,204 tests) · budget guard armed: 180ms floor, 4.2s ceiling");
+        recheckUntil = now + 700;
+      }
+    } else if (phase === "recheck") {
+      if (now >= recheckUntil) { phase = "sweep"; note(`  sweep: ${queue.length} warm-covered, ${nocov} no coverage, ${coldQueue.length} cold`); }
+    } else if (phase === "sweep") {
+      lanes.forEach((l, i) => {
+        if (l.m && now >= l.until) finish(l.m, l);
+        if (!l.m && l.respawn <= now && queue.length) {
+          const m = queue.shift(); m.st = "x"; m.lane = i; l.m = m; l.start = now;
+          l.until = now + (m.out === "t" ? 1500 + rnd() * 500 : 120 + rnd() * (m.out === "s" ? 900 : 500));
+          paint(m);
+        }
+      });
+      cold.forEach(l => {
+        if (l.m && now >= l.until) finish(l.m, l);
+        if (!l.m && coldQueue.length && (queue.length < 400)) {
+          const m = coldQueue.shift(); m.st = "x"; m.lane = -1; l.m = m; l.start = now; l.until = now + 1800 + rnd() * 1600; paint(m);
+        }
+      });
+      if (rnd() < .004) note(`  first-touch scan: ${pick(files).name} — 3 mutants re-read in a fresh worker`);
+      rate = rate.filter(t => now - t < 4000);
+      const left = queue.length + coldQueue.length + lanes.filter(l => l.m).length + cold.filter(l => l.m).length;
+      $("barR").textContent = left ? `~${fmt(left / Math.max(1, rate.length / 4) * 1)} left` : "";
+      $("eta").textContent = left ? `ETA ${fmt(left / Math.max(1, rate.length / 4))}` : "";
+      if (!left) { phase = "report"; note("  sweep done · html report: .mutato/reports/Polly.Core.html"); note("mutato: score 81.4% — survivors listed in the report"); clearInterval(timer); }
+    }
+    chips(now); tally(); laneRows(now);
+    if (openIdx >= 0) refreshStrip();
+  }
+
+  // ---------- file view -------------------------------------------------------------------------------------------
+  let openIdx = -1, sel = null;
+  const KW = /\b(using|namespace|internal|sealed|class|private|readonly|protected|override|async|public|var|while|true|false|if|else|return|await|is|not|null|out|bool|int|double|string|new|ref)\b/g;
+  const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  function hl(s) {
+    return esc(s).replace(KW, '<span class="kw">$1</span>')
+      .replace(/\b([A-Z][A-Za-z]+)(?=[&<(.\s]|$)/g, '<span class="ty">$1</span>')
+      .replace(/\b(\d+)\b/g, '<span class="nu">$1</span>');
+  }
+  function spanOf(text, m) {
+    let at = -1;
+    for (let i = 0; i <= m.occ; i++) at = text.indexOf(m.find, at + 1);
+    return at;
+  }
+
+  function openFile(fi) {
+    openIdx = fi; sel = null;
+    const f = files[fi];
+    $("mapView").classList.add("hidden"); $("fileView").classList.remove("hidden");
+    $("sideRun").classList.add("hidden"); $("sideDetail").classList.remove("hidden");
+    $("fpath").innerHTML = `<span style="color:var(--faint)">src/Polly.Core/${f.dir}</span><b>${f.name}</b>`;
+    const lines = f.src.split("\n");
+    const code = $("code"); code.innerHTML = "";
+    for (const m of mutants) { m.codeEl = null; m.spanEl = null; }
+    lines.forEach((text, i) => {
+      const no = i + 1, here = f.muts.filter(m => m.line === no);
+      const row = document.createElement("div"); row.className = "ln";
+      const marks = here.map(m => `<span class="c" data-id="${m.id}" title="#${m.id} ${m.op}"></span>`).join("");
+      // underline every mutated span on the line (first mutant per distinct span wins)
+      let html = "", pos = 0;
+      const spans = here.map(m => ({ m, at: spanOf(text, m) })).filter(s => s.at >= 0).sort((a, b) => a.at - b.at);
+      for (const s of spans) {
+        if (s.at < pos) continue;
+        html += hl(text.slice(pos, s.at)) + `<span class="span" data-span="${s.m.id}">${hl(s.m.find)}</span>`;
+        pos = s.at + s.m.find.length;
+      }
+      html += hl(text.slice(pos));
+      row.innerHTML = `<span class="no">${no}</span><span class="marks">${marks}</span><span class="src">${html || " "}</span>`;
+      code.appendChild(row);
+      const dl = document.createElement("div"); dl.className = "diff hidden"; dl.dataset.line = no; code.appendChild(dl);
+    });
+    for (const m of f.muts) {
+      m.codeEl = code.querySelector(`.marks .c[data-id="${m.id}"]`);
+      m.spanEl = code.querySelector(`.span[data-span="${m.id}"]`) || [...code.querySelectorAll(".span")].find(e => f.muts.find(x => x.id == e.dataset.span && x.line === m.line && x.find === m.find));
+      m.codeEl.onclick = () => select(m);
+      paint(m);
+    }
+    code.querySelectorAll(".span").forEach(e => e.onclick = () => select(f.muts.find(m => m.id == e.dataset.span)));
+    refreshStrip();
+    select(f.muts.find(m => m.st === "s") || f.muts[0]);
+  }
+  function refreshStrip() {
+    const f = files[openIdx];
+    $("fstrip").innerHTML = f.muts.map(m => `<span class="${m.st === "x" ? (m.cold ? "c cold" : "c x") : "c " + m.st}" style="--lane:${LANES[m.lane] || ""}"></span>`).join("");
+  }
+  function select(m) {
+    const prev = sel; sel = m;
+    if (prev) paint(prev);
+    paint(m);
+    document.querySelectorAll(".span.sel").forEach(e => e.classList.remove("sel"));
+    m.spanEl?.classList.add("sel");
+    document.querySelectorAll(".diff").forEach(d => d.classList.add("hidden"));
+    const text = m.file.src.split("\n")[m.line - 1], at = spanOf(text, m);
+    const d = document.querySelector(`.diff[data-line="${m.line}"]`);
+    if (d && at >= 0) {
+      const pre = esc(text.slice(0, at).trimStart()), post = esc(text.slice(at + m.find.length));
+      d.innerHTML = `<div class="m">- ${pre}<del>${esc(m.find)}</del>${post}</div><div class="p">+ ${pre}<ins>${esc(m.repl) || "<span style='opacity:.6'>/* removed */</span>"}</ins>${m.repl ? post : ""}</div>`;
+      d.classList.remove("hidden");
+      const code = $("code");
+      code.scrollTop = Math.max(0, d.offsetTop - code.clientHeight / 2);
+    }
+    showDetail(m);
+  }
+  function showDetail(m) {
+    const label = m.st === "x" ? (m.cold ? "running cold" : `running · lane ${m.lane + 1}`) : ST[m.st];
+    const bg = m.st === "x" ? (m.cold ? "#6d7da8" : LANES[m.lane]) : COLOR[m.st];
+    $("dId").textContent = `#${m.id}`;
+    const why = {
+      k: `<div class="muted">Killed by</div><div class="tests"><span class="kill">✗ ${m.test || "—"}</span></div>`,
+      s: `<div class="muted">All ${m.covering} covering tests passed with this mutant active. Nothing asserts on it.</div>`,
+      t: `<div class="muted">Overran its budget; the await guard stopped it. Scored as a kill (coop-timeout).</div>`,
+      n: `<div class="muted">No test reached this line in the coverage pass.</div>`,
+      p: `<div class="muted">Queued. ${m.covering} covering tests will run.</div>`,
+      x: `<div class="muted">Running its ${m.covering} covering tests now.</div>`,
+      e: `<div class="muted">This mutant doesn't compile; it is left out of the score.</div>`,
+    }[m.st];
+    $("detail").innerHTML = `
+      <div><span class="pill" style="background:${bg};color:#0b0d12">${label}</span></div>
+      <div class="row"><span>operator</span><span>${m.op}</span></div>
+      <div class="row"><span>change</span><span>${esc(m.find.length > 14 ? m.find.slice(0, 13) + "…" : m.find)} → ${esc(m.repl || "∅")}</span></div>
+      <div class="row"><span>where</span><span>${m.file.name}:${m.line}</span></div>
+      <div class="row"><span>route</span><span>${m.cold ? "cold one-shot" : "warm"}</span></div>
+      <div class="row"><span>covering tests</span><span>${m.covering}</span></div>
+      ${why}`;
+  }
+  $("back").onclick = () => {
+    openIdx = -1; sel = null;
+    $("mapView").classList.remove("hidden"); $("fileView").classList.add("hidden");
+    $("sideRun").classList.remove("hidden"); $("sideDetail").classList.add("hidden");
+    for (const m of mutants) { m.codeEl = null; m.spanEl = null; }
+  };
+  $("replay").onclick = () => { $("back").onclick(); reset(); };
+  reset();
+  // #at=<seconds> fast-forwards the simulation (for screenshots); #file opens the hand-written file too.
+  const at = /at=(\d+)/.exec(location.hash);
+  if (at) { for (let i = 0; i < +at[1] * 20 && phase !== "report"; i++) tick(); }
+  if (/file/.test(location.hash)) openFile(0);
+})();
+</script>
+</body>
+</html>

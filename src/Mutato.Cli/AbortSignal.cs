@@ -39,11 +39,22 @@ public sealed class AbortSignal : IDisposable
     public CancellationToken Token => _cts.Token;
     public bool Aborted => _cts.IsCancellationRequested;
 
+    /// <summary>What asked for the abort, for the messages that say so: Ctrl-C unless the window's button did.</summary>
+    public string Why
+    {
+        get; private set;
+    } = "Ctrl-C";
+
     /// <summary>Abort delivered as a key event (live dashboard) instead of a signal.</summary>
-    public void RequestAbort()
+    public void RequestAbort() => RequestAbort("Ctrl-C");
+
+    /// <summary>Abort asked for by something other than a terminal Ctrl-C (<paramref name="why"/>, e.g. the
+    /// window's Abort button); a second request kills, as a second Ctrl-C does.</summary>
+    public void RequestAbort(string why)
     {
         if (Interlocked.Increment(ref _presses) == 1)
         {
+            Why = why;
             _cts.Cancel();
         }
         else

@@ -60,6 +60,7 @@ internal static class SetupLog
     /// <summary>A line the prepare card shows as its own row: <paramref name="live"/> is the row's value.</summary>
     public static void Fact(SetupFact fact, string plainLine, string live)
     {
+        GuiSession.Current?.Note(plainLine);
         if (!_live)
         {
             Console.WriteLine(plainLine);
@@ -93,6 +94,7 @@ internal static class SetupLog
     /// prepare card, parsed the way <see cref="CardNote"/> reads the engine's notes.</summary>
     public static void Line(string plainLine)
     {
+        GuiSession.Current?.Note(plainLine);
         if (!_live)
         {
             Console.WriteLine(plainLine);
@@ -106,6 +108,7 @@ internal static class SetupLog
     /// it can't wait for a card: printed now in both modes, gold when interactive.</summary>
     public static void Urgent(string plainLine)
     {
+        GuiSession.Current?.Note(plainLine, warn: true);
         if (!_live)
         {
             Console.WriteLine(plainLine);
@@ -207,6 +210,7 @@ internal static class SetupLog
     /// under the setup it refers to (the config that set a bad threshold, say) rather than above it.</summary>
     public static void Refuse(string message)
     {
+        GuiSession.Current?.Note(message, warn: true);
         FlushUnclaimed();
         Console.Error.WriteLine(message);
     }

@@ -372,6 +372,7 @@ public static partial class Orchestrator
             if (hostDecision.Host is { } settled)
             {
                 SetupLog.Default(SetupFact.Host, RunCards.Esc(settled));
+                GuiSession.Current?.Phase("host", "done", settled);
             }
             if (hostDecision.Host is not { } effHost)
             {
@@ -502,7 +503,7 @@ public static partial class Orchestrator
             if (abort.Aborted)
             {
                 await ui.StopAsync();
-                Console.Error.WriteLine("aborted (Ctrl-C) after the baseline — no mutants were scored.");
+                Console.Error.WriteLine($"aborted ({abort.Why}) after the baseline — no mutants were scored.");
                 return 130;
             }
             // "Green" means the suite ran and nothing failed — a baseline that ran NO tests is not
@@ -856,6 +857,16 @@ public static partial class Orchestrator
             WarmCovered = CoverageMap.MarkCoverage(warm, coverage.Map, Ledger);
             TCoverage = sw.Elapsed;
             NoCoverage = warm.Count - WarmCovered.Count;
+            if (ui.WantsCoverage)
+            {
+                // Named tests only: the sentinel is code run outside any test, which routes a mutant but is no test.
+                var reached = WarmCovered.Select(m => m.Id).ToHashSet();
+                ui.CoverageKnown(
+                    warm.Where(m => !reached.Contains(m.Id)).Select(m => m.Id).ToList(),
+                    catalog.Where(m => coverage.Map.ContainsKey(m.Id)).ToDictionary(
+                        m => m.Id,
+                        m => coverage.Map[m.Id].Count(t => t != CoverageMap.Sentinel)));
+            }
 
             WarmFirstRouted = WarmFirst.Select(m => m.Id).ToHashSet();
             foreach (var m in WarmCovered)

@@ -129,6 +129,28 @@
     <EmbeddedResource Include="Assets\mascot-frames.bin" />
   </ItemGroup>
 
+  <!-- The run's window (mutato-gui, docs/run-gui): a native Rust binary, built per RID outside MSBuild (gui/) into
+       $(MutatoGuiDir)/<rid>/mutato-gui[.exe]. It lands in gui/ beside mutato, in the build output (dev runs find it
+       without MUTATO_GUI) and in each RID's tool package, which carries only its own RID's binary. A RID with no binary
+       built packs without it: the gui flag then says the window isn't there and the run goes on, so a missing GUI build never
+       blocks a pack. The RID is the pack's inner build's, else this machine's for a plain build. -->
+  <PropertyGroup>
+    <MutatoGuiDir Condition="'$(MutatoGuiDir)' == ''">$(MSBuildThisFileDirectory)..\..\gui\dist</MutatoGuiDir>
+    <MutatoGuiRid>$(RuntimeIdentifier)</MutatoGuiRid>
+    <MutatoGuiRid Condition="'$(MutatoGuiRid)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</MutatoGuiRid>
+    <MutatoGuiRid Condition="'$(MutatoGuiRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</MutatoGuiRid>
+    <MutatoGuiExe>mutato-gui</MutatoGuiExe>
+    <MutatoGuiExe Condition="$(MutatoGuiRid.StartsWith('win'))">mutato-gui.exe</MutatoGuiExe>
+    <MutatoGuiBinary>$([System.IO.Path]::Combine('$(MutatoGuiDir)', '$(MutatoGuiRid)', '$(MutatoGuiExe)'))</MutatoGuiBinary>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(MutatoGuiBinary)')">
+    <None Include="$(MutatoGuiBinary)" Link="gui\$(MutatoGuiExe)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="NoteMutatoGuiAbsent" BeforeTargets="Build" Condition="!Exists('$(MutatoGuiBinary)')">
+    <Message Importance="low" Text="mutato-gui: no binary at $(MutatoGuiBinary); building without the window" />
+  </Target>
+
   <!-- Inline live run dashboard (E31): reactive State<T>-bound visuals rendered
        as a Terminal.Live region on interactive terminals; plain output otherwise. -->
   <ItemGroup>

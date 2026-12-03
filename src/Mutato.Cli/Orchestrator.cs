@@ -33,14 +33,32 @@ public static partial class Orchestrator
             }
 
             using var run = RunTrace.Run(plan.Host, plan.Workers, plan.ColdSlots, plan.TimeoutSec, plan.Filter);
+            // The window (docs/run-gui) follows the run from here: it observes, and decides nothing.
+            await using var gui = GuiSession.Start(
+                opts.Gui,
+                opts.GuiFeed,
+                GuiTitle(plan),
+                plan.Workers,
+                plan.ColdSlots);
             var exitCode = await RunPlanAsync(plan, run);
             run?.SetTag("exit_code", exitCode);
+            gui?.End(exitCode);
             return exitCode;
         }
         finally
         {
             SetupLog.FlushUnclaimed();
         }
+    }
+
+    /// <summary>The window's title: the targets, and the suites run against them.</summary>
+    private static string GuiTitle(RunPlan plan)
+    {
+        var targets = DisplayName(plan.Projects.Select(Path.GetFileNameWithoutExtension).ToList()!);
+        var suites = plan.TestsProjects is { Count: > 0 } several
+            ? several.Select(Path.GetFileNameWithoutExtension).ToList()
+            : [Path.GetFileNameWithoutExtension(plan.TestsProject ?? plan.Tests ?? "")];
+        return suites is [""] ? targets : $"{targets} ← {DisplayName(suites!)}";
     }
 
     /// <summary>What the run mutates, in words: the --filter / --files / --since scope, or "all types".</summary>
@@ -88,6 +106,9 @@ public static partial class Orchestrator
             return 130;
         }
         RunReporter.Current?.Enter(RunPhase.Build);
+        var gui = GuiSession.Current;
+        using var abortButton = gui?.OnAbort(() => abort.RequestAbort("Abort button"));
+        gui?.Phase("build", "start");
 
         var sw = Stopwatch.StartNew();
 
@@ -125,7 +146,7 @@ public static partial class Orchestrator
                 if (k > 0 && abort.Aborted)
                 {
                     buildPhase?.Stop();
-                    Console.Error.WriteLine("aborted (Ctrl-C) — nothing was mutated or scored.");
+                    Console.Error.WriteLine($"aborted ({abort.Why}) — nothing was mutated or scored.");
                     return 130;
                 }
                 BuildOutput? built;
@@ -144,6 +165,7 @@ public static partial class Orchestrator
                 if (built is null)
                 {
                     buildPhase?.Stop();
+                    gui?.Phase("build", "failed");
                     return 1;
                 }
                 builtDirs[k] = PathCanon.Full(Path.GetDirectoryName(built.Tests)!);
@@ -176,6 +198,7 @@ public static partial class Orchestrator
             {
                 buildPhase?.Stop();
                 SetupLog.Refuse(overlap);
+                gui?.Phase("build", "failed");
                 return 1;
             }
             if (Remaining(plan.Projects, plan.TestsProjects!, plan.Reaches!, left.Keys.ToHashSet(), plan.TargetsFound,
@@ -183,6 +206,7 @@ public static partial class Orchestrator
             {
                 buildPhase?.Stop();
                 SetupLog.Refuse(problem!);
+                gui?.Phase("build", "failed");
                 return 1;
             }
             if (kept.Targets.Count < plan.Projects.Count)
@@ -197,12 +221,14 @@ public static partial class Orchestrator
         if (SuitesBuildProblem(suitePlans, builds) is { } mismatch)
         {
             buildPhase?.Stop();
+            gui?.Phase("build", "failed");
             SetupLog.Refuse(mismatch);
             return 1;
         }
         if (JoinBuilds(plan.Projects, builds) is not { } build)
         {
             buildPhase?.Stop();
+            gui?.Phase("build", "failed");
             return 1;
         }
 
@@ -211,7 +237,7 @@ public static partial class Orchestrator
         buildPhase?.Stop();
         if (abort.Aborted)
         {
-            Console.Error.WriteLine("aborted (Ctrl-C) — nothing was mutated or scored.");
+            Console.Error.WriteLine($"aborted ({abort.Why}) — nothing was mutated or scored.");
             return 130;
         }
         var (catalog, targets, suiteBases, recovery) = build;
@@ -257,6 +283,7 @@ public static partial class Orchestrator
             }
         }
         var tBuild = sw.Elapsed;
+        gui?.Phase("build", "done", RunCards.Seconds(tBuild.TotalSeconds));
 
         var names = suitePlans.Count == 1
             ? [Path.GetFileNameWithoutExtension(builds[0].Tests)]
@@ -306,12 +333,14 @@ public static partial class Orchestrator
         // plain on purpose — it scrolls; the live region spans baseline → sweep.
         await using var ui = RunUi.Create(plan.Plain);
         ui.AbortRequested = abort.RequestAbort;
-        abort.Token.Register(() => ui.Note("  aborting (Ctrl-C) — finishing in-flight mutants; press again to kill"));
+        abort.Token.Register(
+            () => ui.Note($"  aborting ({abort.Why}) — finishing in-flight mutants; press again to kill"));
         var scopeLabel = ScopeLabel(plan);
         // Type-initialization code runs once per process, so it is scored cold (SuiteRun.Route).
         var coldCount = catalog.Count(m => m.RunsOncePerProcess);
         ui.CatalogReady(displayName, catalog.Count, catalog.Count(m => m.Source is not null),
             scopeLabel, catalog.Count - coldCount, coldCount, plan.Workers);
+        ui.Catalog(catalog);
 
         foreach (var s in suites)
         {
@@ -5774,7 +5803,7 @@ public static partial class Orchestrator
         if (ctx.Aborted)
         {
             ui.Report(
-                $"  ! run aborted (Ctrl-C) — partial results below; {outcome.Pending} of {outcome.Scored} mutants were never scored");
+                $"  ! run aborted — partial results below; {outcome.Pending} of {outcome.Scored} mutants were never scored");
         }
         // The HTML report is the default artifact (.mutato/reports/mutation-report.html
         // unless --html points elsewhere; --no-html opts out). With it on, per-mutant
@@ -5795,6 +5824,7 @@ public static partial class Orchestrator
             ?? failing.FirstOrDefault()
             ?? scans.FirstOrDefault(f => f.Remembered is not null)
             ?? scans[0];
+        ui.Verdicts(outcome);
         ui.Summary(new RunSummary(
             Scored: outcome.Scored, Killed: outcome.Killed, TimeoutCoop: sweep.TimeoutKilled, TimeoutHard: sweep.CrashKilled,
             Survived: outcome.Survived, NoCoverage: outcome.NoCoverage,

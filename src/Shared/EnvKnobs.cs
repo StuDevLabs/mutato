@@ -264,6 +264,10 @@ internal static class EnvKnobs
         "MUTATO_CACHE_DIR",
         KnobKind.UserOption,
         "Moves mutato's cache, the run history's default home");
+    public static readonly Knob Gui = new(
+        "MUTATO_GUI",
+        KnobKind.UserOption,
+        "The mutato-gui binary --gui runs, in place of the one beside mutato");
     public static readonly Knob Mascot = new(
         "MUTATO_MASCOT",
         KnobKind.UserOption,

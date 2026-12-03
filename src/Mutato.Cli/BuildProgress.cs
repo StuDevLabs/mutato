@@ -114,6 +114,9 @@ public sealed class BuildProgress : IDisposable
     private readonly State<string?> _row = new("");
     private readonly State<string?> _elapsed = new("");
 
+    /// <summary>The run's window, told the build's progress as it goes; null without one.</summary>
+    private GuiSession? _gui;
+
     private volatile Process? _child;
     private volatile bool _stop;
     private volatile bool _aborted;
@@ -124,7 +127,7 @@ public sealed class BuildProgress : IDisposable
         get;
     }
 
-    /// <summary>The user pressed Ctrl-C while the build was running; the child was killed.</summary>
+    /// <summary>The user pressed Ctrl-C (or the window's Abort) while the build was running; the child was killed.</summary>
     public bool Aborted => _aborted;
 
     private BuildProgress(string loggerArgument, NamedPipeLoggerServer server, bool headless)
@@ -155,7 +158,9 @@ public sealed class BuildProgress : IDisposable
         // on the pipe risk the type doc describes.
         var timeline = RunTrace.Build;
         var headless = plain || EnvKnobs.NoBuildProgress.Value is { Length: > 0 };
-        if (headless && timeline is null)
+        // So does the window (--gui), which shows the build's progress whatever the terminal is.
+        var gui = GuiSession.Current;
+        if (headless && timeline is null && gui is null)
         {
             return null;
         }
@@ -169,7 +174,7 @@ public sealed class BuildProgress : IDisposable
             var spec = PipeLoggerServer.GetLoggerSpecification($"name={pipeName}");
             var server = new NamedPipeLoggerServer(pipeName);
             timeline?.Attach(server);
-            return new BuildProgress($"/logger:{spec}", server, headless);
+            return new BuildProgress($"/logger:{spec}", server, headless) { _gui = gui };
         }
         catch (Exception ex)
         {
@@ -184,7 +189,12 @@ public sealed class BuildProgress : IDisposable
     /// Hand over the build process, so Ctrl-C can stop it. Required, not optional: the live region
     /// runs the terminal raw, so the SIGINT that would otherwise reach the child never happens.
     /// </summary>
-    public void Attach(Process child) => _child = child;
+    public void Attach(Process child)
+    {
+        _child = child;
+        // The window's Abort button stops it too: the build never looks at the run's abort.
+        _gui?.WhileBuilding(Abort);
+    }
 
     private void Wire()
     {
@@ -218,11 +228,16 @@ public sealed class BuildProgress : IDisposable
                 return;
             }
 
+            int done, total;
+            string current;
             lock (_gate)
             {
                 _inFlight++;
                 _current = Path.GetFileNameWithoutExtension(file);
+                (done, total, current) = (_compiledFiles.Count, Math.Max(_restoreFiles.Count, _compiledFiles.Count),
+                    _current);
             }
+            _gui?.Build(done, total, current);
         };
 
         // FINISHED, not started, is what fills the bar. A CoreCompile that has merely started is
@@ -235,11 +250,16 @@ public sealed class BuildProgress : IDisposable
                 return;
             }
 
+            int done, total;
+            string current;
             lock (_gate)
             {
                 _inFlight--;
                 _compiledFiles.Add(file);
+                (done, total, current) = (_compiledFiles.Count, Math.Max(_restoreFiles.Count, _compiledFiles.Count),
+                    _current);
             }
+            _gui?.Build(done, total, current);
         };
     }
 
@@ -341,7 +361,8 @@ public sealed class BuildProgress : IDisposable
             + (current.Length > 0 ? RunCards.Dim(AnsiMarkup.Escape(current)) : ""));
     }
 
-    /// <summary>Ctrl-C: kill the build and mark the run aborted. Runs on the live loop.</summary>
+    /// <summary>Ctrl-C, or the window's Abort button: kill the build and mark the run aborted. Runs on the live
+    /// loop, or on the window's reader for the button.</summary>
     private void Abort()
     {
         _aborted = true;
@@ -380,6 +401,7 @@ public sealed class BuildProgress : IDisposable
 
         _disposed = true;
         _stop = true;
+        _gui?.WhileBuilding(null);
         try
         {
             _liveTask.Wait(TimeSpan.FromSeconds(2));
