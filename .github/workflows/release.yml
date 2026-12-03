@@ -1,0 +1,197 @@
+name: release
+
+# Ships the three packages to nuget.org: dotnet-mutato (a manifest package plus one package per
+# RID, each carrying that RID's `--gui` window, built by gui.yml), Mutato.Testing and Mutato.Runtime. The version is <Version> in src/Directory.Build.props.
+#
+#   1. Bump <Version> and add the CHANGELOG.md entry; merge to main.
+#   2. git tag v<Version> && git push origin v<Version>
+#
+# The tag must match <Version>, or the run stops before packing. Every package is packed, the tool
+# is installed from the packed feed and run against sample/ (with the hooks package added by
+# `mutato init`), and only then does the publish job push.
+#
+# Run it by hand (workflow_dispatch) for a dry run: it packs and smoke-tests, uploads the packages
+# as an artifact, and never publishes.
+#
+# Publishing uses nuget.org trusted publishing, so no API key is stored here. One-time setup:
+#   - nuget.org > your profile > Trusted Publishing: add a policy for owner StuDevLabs,
+#     repository mutato, workflow file release.yml, environment nuget.
+#   - Repo secret NUGET_USER: the nuget.org profile name (not the email) that owns the policy.
+#   - The `nuget` environment (Settings > Environments) is where to add required reviewers.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two releases of one tag at once, and never cancel one mid-push. Keyed by ref, so a dry
+# run (a branch) can't displace a pending tag run.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The `--gui` window, a native binary per RID, built on each platform's own runner.
+  gui:
+    uses: ./.github/workflows/gui.yml
+    with:
+      binaries-only: true
+
+  pack:
+    needs: gui
+    runs-on: depot-ubuntu-latest-4
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(dotnet msbuild src/Mutato.Runtime/Mutato.Runtime.csproj -getProperty:Version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Packing $version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match <Version>$version</Version> in src/Directory.Build.props"
+            exit 1
+          fi
+          # Only what has been merged ships: a tag on a commit main doesn't contain is refused.
+          if [ "$GITHUB_REF_TYPE" = tag ] && ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::tag $GITHUB_REF_NAME points at $(git rev-parse --short HEAD), which is not on main"
+            exit 1
+          fi
+
+      # Into gui/dist/<rid>/, where `dotnet pack src/Mutato.Cli` bundles each RID's window from.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mutato-gui-*
+          path: gui/dist
+
+      - name: Unpack the windows
+        run: |
+          for d in gui/dist/mutato-gui-*; do mv "$d" "gui/dist/${d#gui/dist/mutato-gui-}"; done
+          ls -lR gui/dist
+
+      # ContinuousIntegrationBuild makes the build deterministic and maps source paths in the pdbs to
+      # the repository, so SourceLink resolves. Only here: the test jobs keep local paths.
+      - name: Pack
+        run: |
+          for project in src/Mutato.Runtime src/Mutato.Testing src/Mutato.Cli; do
+            dotnet pack "$project" -c Release -o artifacts -p:ContinuousIntegrationBuild=true -nologo
+          done
+          ls -l artifacts
+          # The smoke test below runs one RID; at least check that the other five were packed, each
+          # with its own window where `mutato --gui` looks for it (tools/<tfm>/<rid>/gui/).
+          for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+            pkg="artifacts/dotnet-mutato.$rid.$VERSION.nupkg"
+            test -f "$pkg" || { echo "::error::no $rid package"; exit 1; }
+            exe=mutato-gui
+            case "$rid" in win-*) exe=mutato-gui.exe ;; esac
+            unzip -l "$pkg" | grep -Eq "tools/[^/]+/$rid/gui/$exe\$" || { echo "::error::the $rid package has no gui/$exe"; exit 1; }
+          done
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+
+      # What a user does on day one, from the packed feed only: install, init with the hooks
+      # package, run. A broken package (a missing csc-mutato, a dependency that isn't packed,
+      # a version mismatch between the tool and Mutato.Testing) fails here instead of on nuget.org.
+      - name: Smoke-test the packed tool
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # The packed feed sits beside nuget.org, not instead of it: the sample's own packages
+          # (TUnit) come from nuget.org. Source mapping pins mutato's own ids to the packed feed, so
+          # a copy already on nuget.org (a rerun, a dry run after a release) can't stand in for the
+          # build under test; an empty package cache keeps a cached copy from doing the same.
+          # Not `init --source`, which replaces the sources (#774).
+          export NUGET_PACKAGES="$RUNNER_TEMP/nuget-packages"
+          config="$RUNNER_TEMP/smoke-nuget.config"
+          cat > "$config" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="packed" value="$GITHUB_WORKSPACE/artifacts" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+            <packageSourceMapping>
+              <packageSource key="packed">
+                <package pattern="dotnet-mutato" />
+                <package pattern="dotnet-mutato.*" />
+                <package pattern="Mutato.*" />
+              </packageSource>
+              <packageSource key="nuget.org">
+                <package pattern="*" />
+              </packageSource>
+            </packageSourceMapping>
+          </configuration>
+          EOF
+          tools="$RUNNER_TEMP/mutato-tool"
+          dotnet tool install dotnet-mutato --tool-path "$tools" --configfile "$config" --version "$VERSION"
+          "$tools/mutato" --version | grep -q "^$VERSION+$GITHUB_SHA"
+          work="$RUNNER_TEMP/smoke"
+          cp -r sample "$work"
+          cp "$config" "$work/nuget.config"
+          cd "$work"
+          "$tools/mutato" init --yes --hooks
+          grep -q "Include=\"Mutato.Testing\" Version=\"$VERSION\"" SampleLib.Tests/SampleLib.Tests.csproj
+          "$tools/mutato" --plain --no-html
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nupkgs-${{ steps.version.outputs.version }}
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+  publish:
+    needs: pack
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 15
+    environment: nuget
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: nupkgs-${{ needs.pack.outputs.version }}
+          path: nupkgs
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      # Exchanges this job's OIDC token for a nuget.org API key that lives one hour.
+      - name: NuGet login
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      # Dependencies before dependents, so nothing is listed before what it needs: the runtime, the
+      # hooks package, the tool's RID packages, and the tool's manifest last.
+      # --skip-duplicate makes a rerun after a partial push safe.
+      - name: Push to nuget.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          VERSION: ${{ needs.pack.outputs.version }}
+        run: |
+          push() {
+            dotnet nuget push "$1" --api-key "$NUGET_API_KEY" \
+              --source https://api.nuget.org/v3/index.json --skip-duplicate
+          }
+          push "nupkgs/Mutato.Runtime.$VERSION.nupkg"
+          push "nupkgs/Mutato.Testing.$VERSION.nupkg"
+          for rid in nupkgs/dotnet-mutato.*-*."$VERSION".nupkg; do
+            push "$rid"
+          done
+          push "nupkgs/dotnet-mutato.$VERSION.nupkg"

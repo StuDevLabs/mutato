@@ -1,0 +1,32 @@
+<Project>
+
+  <!-- What every package under src/ shares: one version and one set of nuget.org metadata. The three
+       packages ship together (dotnet-mutato, Mutato.Testing, Mutato.Runtime), and `mutato init` adds
+       Mutato.Testing at the tool's own version, so the version lives here and nowhere else.
+       A release bumps <Version>; the release workflow refuses a tag that doesn't match it. -->
+  <PropertyGroup>
+    <Version>0.9.0</Version>
+    <Authors>Stuart Lang</Authors>
+    <Copyright>Copyright (c) 2026 Stuart Lang</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://mutato.dev</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/StuDevLabs/mutato</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>mutation-testing;mutation;testing;test-quality;unit-testing;stryker</PackageTags>
+    <PackageReleaseNotes>https://github.com/StuDevLabs/mutato/blob/main/CHANGELOG.md</PackageReleaseNotes>
+
+    <!-- English only. Roslyn, FSharp.Compiler.Service, System.CommandLine and the test platforms bring
+         resource satellites in a dozen languages: ~140 extra dlls in every RID package of the tool. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <!-- Each packable project keeps a PACKAGE.md beside it, shipped as the package's README.md. -->
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)..\assets\nuget-icon.png" Pack="true" PackagePath="icon.png" Visible="false" />
+    <None Include="$(MSBuildProjectDirectory)\PACKAGE.md" Condition="Exists('$(MSBuildProjectDirectory)\PACKAGE.md')"
+          Pack="true" PackagePath="README.md" />
+  </ItemGroup>
+
+</Project>

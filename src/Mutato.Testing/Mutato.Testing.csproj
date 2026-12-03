@@ -22,7 +22,6 @@
 
     <IsPackable>true</IsPackable>
     <PackageId>Mutato.Testing</PackageId>
-    <Version>0.1.0-alpha</Version>
     <Description>Opt-in cooperative hooks for .NET mutation testing (MutationTesting.CancellationToken, DeclareOperationSize, MutationTimeGuard.Wrap). Add to a test project; inert under a normal test run. Pairs with the dotnet-mutato tool.</Description>
     <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts</PackageOutputPath>
   </PropertyGroup>
