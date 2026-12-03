@@ -39,6 +39,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -54,6 +56,11 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match <Version>$version</Version> in src/Directory.Build.props"
             exit 1
           fi
+          # Only what has been merged ships: a tag on a commit main doesn't contain is refused.
+          if [ "$GITHUB_REF_TYPE" = tag ] && ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::tag $GITHUB_REF_NAME points at $(git rev-parse --short HEAD), which is not on main"
+            exit 1
+          fi
 
       # ContinuousIntegrationBuild makes the build deterministic and maps source paths in the pdbs to
       # the repository, so SourceLink resolves. Only here: the test jobs keep local paths.
@@ -63,6 +70,12 @@ jobs:
             dotnet pack "$project" -c Release -o artifacts -p:ContinuousIntegrationBuild=true -nologo
           done
           ls -l artifacts
+          # The smoke test below runs one RID; at least check that the other five were packed.
+          for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+            test -f "artifacts/dotnet-mutato.$rid.$VERSION.nupkg" || { echo "::error::no $rid package"; exit 1; }
+          done
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
 
       # What a user does on day one, from the packed feed only: install, init with the hooks
       # package, run. A broken package (a missing csc-mutato, a dependency that isn't packed,
@@ -71,22 +84,40 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          tools="$RUNNER_TEMP/mutato-tool"
-          dotnet tool install dotnet-mutato --tool-path "$tools" --add-source artifacts --version "$VERSION"
-          "$tools/mutato" --version
-          work="$RUNNER_TEMP/smoke"
-          cp -r sample "$work"
-          cd "$work"
           # The packed feed sits beside nuget.org, not instead of it: the sample's own packages
-          # (TUnit) come from nuget.org. Not `init --source`, which replaces the sources (#774).
-          cat > nuget.config <<EOF
+          # (TUnit) come from nuget.org. Source mapping pins mutato's own ids to the packed feed, so
+          # a copy already on nuget.org (a rerun, a dry run after a release) can't stand in for the
+          # build under test; an empty package cache keeps a cached copy from doing the same.
+          # Not `init --source`, which replaces the sources (#774).
+          export NUGET_PACKAGES="$RUNNER_TEMP/nuget-packages"
+          config="$RUNNER_TEMP/smoke-nuget.config"
+          cat > "$config" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
           <configuration>
             <packageSources>
+              <clear />
               <add key="packed" value="$GITHUB_WORKSPACE/artifacts" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
             </packageSources>
+            <packageSourceMapping>
+              <packageSource key="packed">
+                <package pattern="dotnet-mutato" />
+                <package pattern="dotnet-mutato.*" />
+                <package pattern="Mutato.*" />
+              </packageSource>
+              <packageSource key="nuget.org">
+                <package pattern="*" />
+              </packageSource>
+            </packageSourceMapping>
           </configuration>
           EOF
+          tools="$RUNNER_TEMP/mutato-tool"
+          dotnet tool install dotnet-mutato --tool-path "$tools" --configfile "$config" --version "$VERSION"
+          "$tools/mutato" --version | grep -q "^$VERSION+$GITHUB_SHA"
+          work="$RUNNER_TEMP/smoke"
+          cp -r sample "$work"
+          cp "$config" "$work/nuget.config"
+          cd "$work"
           "$tools/mutato" init --yes --hooks
           grep -q "Include=\"Mutato.Testing\" Version=\"$VERSION\"" SampleLib.Tests/SampleLib.Tests.csproj
           "$tools/mutato" --plain --no-html

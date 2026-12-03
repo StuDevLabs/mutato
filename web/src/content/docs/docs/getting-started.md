@@ -51,6 +51,13 @@ dotnet pack src/Mutato.Cli -c Release -p:Version=$v
 dotnet tool install -g --add-source artifacts dotnet-mutato --version $v
 ```
 
+`mutato init --hooks` then adds `Mutato.Testing` at that same local version, which
+only the `artifacts` folder has. Before running it, add the folder as a package
+source next to your existing ones, for example with
+`dotnet nuget add source /path/to/mutato/artifacts --name mutato-local`.
+Don't use `init --source` for this: it replaces the other sources for that
+restore ([#774](https://github.com/StuDevLabs/mutato/issues/774)).
+
 ## Run it
 
 From the root of the repository you want to test:

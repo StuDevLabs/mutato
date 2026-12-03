@@ -467,7 +467,7 @@ time per clone. See [mutato.dev/docs/agents](https://mutato.dev/docs/agents).
 
 ## Building from source
 
-Needs the SDK version in `global.json` (`10.0.404` or newer):
+Needs the SDK version in `global.json`: `10.0.404` or a later 10.0 feature band (an SDK 11 alone won't do).
 
 ```bash
 git clone https://github.com/StuDevLabs/mutato
