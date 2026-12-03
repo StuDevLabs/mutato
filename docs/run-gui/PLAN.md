@@ -36,10 +36,10 @@ framework.
 ```
  mutato (.NET, unchanged main thread)                      mutato-gui (Rust + Rune, its own process)
  ┌──────────────────────────────────────┐                  ┌───────────────────────────────────────────┐
- │ Orchestrator                         │                  │ main thread: rune::run(view)              │
+ │ Orchestrator                         │                  │ main thread: rune::run(view); poll drains │
  │   └─ RunUi  (presentation boundary)  │                  │                                           │
  │        ├─ LiveRunUi / PlainRunUi     │   NDJSON feed    │ reader thread: stdin lines                │
- │        ├─ ReportingRunUi (detached)  │ ───────────────▶ │   └─ decode → AppHandle::update(reduce)   │
+ │        ├─ ReportingRunUi (detached)  │ ───────────────▶ │   └─ decode → Inbox, then wake the UI     │
  │        └─ GuiRunUi  (new decorator)  │      stdin       │                                           │
  │ BuildProgress ── build events ───────┤                  │ gui-model (pure crate): Feed → RunModel   │
  │                                      │ ◀─────────────── │   map · lanes · tallies · files · notes   │
@@ -117,8 +117,9 @@ without a lockstep release. `hello.schema` changes only for breaking changes.
 
 - `GuiRunUi : RunUi`, a decorator that serialises the events above onto a `Channel<string>`. One writer
   task drains it into the child's stdin, so the orchestrator never blocks on a slow window. When the
-  queue is over a limit, it collapses progress-only events (`coverage`, `eta`) and never drops verdicts.
-- `GuiLauncher` finds the binary: `MUTATO_GUI` env, then `<tool dir>/gui/<rid>/mutato-gui`. It starts the
+  sink falls behind, it collapses progress-only events (`build`, `coverage`, `eta`) and never drops verdicts;
+  a sink with more than 128 MB unwritten (a window that stopped reading) is dropped instead.
+- `GuiLauncher` finds the binary: `MUTATO_GUI` env, then `gui/mutato-gui` beside mutato. It starts the
   binary with redirected stdin and stdout, reads `abort` lines, and treats a broken pipe as "the window
   went away" (a note, then carry on).
 - Two new `RunUi` hooks with no-op defaults, so nothing else changes:
@@ -190,7 +191,8 @@ second lightness.
 ## Shipping it
 
 - `Mutato.Cli` already packs as a .NET 10 platform-specific tool over six RIDs. Each RID package carries
-  only its own `mutato-gui` binary, under `gui/<rid>/`.
+  only its own `mutato-gui` binary, at `tools/net10.0/<rid>/gui/` in the package. It's staged from
+  `gui/dist/<rid>/`, where `scripts/build-gui.sh` (or CI's pack job) puts it.
 - CI gets a matrix job on native runners: macOS arm64/x64, windows-latest x64 and arm64 (cross from x64),
   and ubuntu x64/arm64. Each job runs `cargo build --release` and uploads the artifact into the pack step.
 - **Cost:** Rune's hello world was about 23 MB in release without the tooling feature. That would add
@@ -235,4 +237,6 @@ Each one ends in something runnable.
 - **Package size.** See "Shipping it". If it's too much, the binary can be fetched on first `--gui` and
   cached instead.
 - **Event volume.** Thousands of verdicts a second on a fast suite. The writer task batches lines, and
-  the reducer applies a batch per `AppHandle::update`, so the GUI re-commits at most once a frame.
+  the reader thread queues lines in the `Inbox` and wakes the UI through `spawn_waker` (at most every 16 ms);
+  `poll` drains the whole inbox into the model in one go, so the GUI re-commits at most once a frame. End of
+  input closes the inbox, and the next `poll` marks the run cut off unless `end` came first.

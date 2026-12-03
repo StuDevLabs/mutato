@@ -77,6 +77,10 @@ public abstract class RunUi : IAsyncDisposable
     {
     }
 
+    /// <summary>Whether anything reads <see cref="CoverageKnown"/>: only the window's feed does, so a run without one
+    /// doesn't build its lists.</summary>
+    public virtual bool WantsCoverage => false;
+
     /// <summary>The run's final verdicts, settled: what the report is made of. Just before <see cref="Summary"/>.
     /// </summary>
     public virtual void Verdicts(RunOutcome outcome)

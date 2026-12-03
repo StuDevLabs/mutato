@@ -857,12 +857,16 @@ public static partial class Orchestrator
             WarmCovered = CoverageMap.MarkCoverage(warm, coverage.Map, Ledger);
             TCoverage = sw.Elapsed;
             NoCoverage = warm.Count - WarmCovered.Count;
-            var reached = WarmCovered.Select(m => m.Id).ToHashSet();
-            ui.CoverageKnown(
-                warm.Where(m => !reached.Contains(m.Id)).Select(m => m.Id).ToList(),
-                catalog.Where(m => coverage.Map.ContainsKey(m.Id)).ToDictionary(
-                    m => m.Id,
-                    m => coverage.Map[m.Id].Length));
+            if (ui.WantsCoverage)
+            {
+                // Named tests only: the sentinel is code run outside any test, which routes a mutant but is no test.
+                var reached = WarmCovered.Select(m => m.Id).ToHashSet();
+                ui.CoverageKnown(
+                    warm.Where(m => !reached.Contains(m.Id)).Select(m => m.Id).ToList(),
+                    catalog.Where(m => coverage.Map.ContainsKey(m.Id)).ToDictionary(
+                        m => m.Id,
+                        m => coverage.Map[m.Id].Count(t => t != CoverageMap.Sentinel)));
+            }
 
             WarmFirstRouted = WarmFirst.Select(m => m.Id).ToHashSet();
             foreach (var m in WarmCovered)

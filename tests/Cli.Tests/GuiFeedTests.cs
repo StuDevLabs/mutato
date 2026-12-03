@@ -18,6 +18,21 @@ public class GuiFeedTests
             ValueTask.FromException(new IOException("broken pipe"));
     }
 
+    /// <summary>A reader that stopped with its pipe still open: a write waits until the stream is closed under it.</summary>
+    private sealed class StalledStream : MemoryStream
+    {
+        private readonly TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default) =>
+            new(closed.Task);
+
+        protected override void Dispose(bool disposing)
+        {
+            closed.TrySetException(new ObjectDisposedException(nameof(StalledStream)));
+            base.Dispose(disposing);
+        }
+    }
+
     /// <summary>Records what reaches the terminal's UI, so the window can be seen to change none of it.</summary>
     private sealed class RecordingUi : RunUi
     {
@@ -150,6 +165,25 @@ public class GuiFeedTests
     }
 
     [Test]
+    public async Task A_sink_that_stops_reading_is_dropped_once_its_backlog_passes_the_cap()
+    {
+        var good = new MemoryStream();
+        var feed = new GuiFeed(("window", new StalledStream()), ("file", good)) { MaxBacklog = 4_000 };
+        var lost = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        feed.SinkLost += name => lost.TrySetResult(name);
+
+        for (var i = 0; i < 200; i++)
+        {
+            feed.Emit("warm", w => w.WriteNumber("id", i));
+            await Task.Yield();
+        }
+
+        await Assert.That(await lost.Task.WaitAsync(TimeSpan.FromSeconds(5))).IsEqualTo("window");
+        await feed.CloseAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(Lines(good.ToArray()).Count).IsEqualTo(200);
+    }
+
+    [Test]
     public async Task The_catalog_names_files_from_their_common_directory_with_their_spans()
     {
         var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "guicat", "src"));
@@ -224,7 +258,7 @@ public class GuiFeedTests
                 "class X\r\n{\r\n    int F(int a, int b) { if (a > b) return 1; return 0; }\r\n}\r\n");
             var catalog = new[] { M(1, source), M(2, source), M(3, source, method: ".cctor") };
 
-            var session = GuiSession.Start(window: false, feedPath, "X ← X.Tests", lanes: 2, coldSlots: 1)!;
+            await using var session = GuiSession.Start(window: false, feedPath, "X ← X.Tests", lanes: 2, coldSlots: 1)!;
             var inner = new RecordingUi();
             var ui = new GuiRunUi(inner, session);
 

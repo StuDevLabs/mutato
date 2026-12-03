@@ -59,6 +59,10 @@ pub struct Gui {
     pub peek: Option<log::Filter>,
     /// What the run log drawer lists, while it's open.
     pub log: Option<log::Filter>,
+    /// The run clock as last drawn, so the window redraws when it changes and not otherwise.
+    clock: String,
+    /// A `--show` that named no file yet: a paced replay's catalog comes after the window opens.
+    show: Option<String>,
 }
 
 impl Gui {
@@ -106,6 +110,19 @@ impl Gui {
         }
     }
 
+    /// Opens the first file whose path has `part` in it, on its first survivor; false while there's no such file.
+    fn open_show(&mut self, part: &str) -> bool {
+        let Some(f) = self.model.files.iter().position(|f| f.path.contains(part)) else { return false };
+        self.screen = Screen::File(f);
+        self.selected = self.model.files[f]
+            .mutants
+            .iter()
+            .copied()
+            .find(|&m| self.model.mutants[m].status == gui_model::Status::Survived)
+            .or(self.model.files[f].mutants.first().copied());
+        true
+    }
+
     fn reveal_selected(&self, tx: &mut Tx) {
         let line = self.selected.map_or(1, |m| self.model.mutants[m].first_line().max(1));
         tx.scroll_to_y(code::SCROLL_KEY, ((line as f32 - 8.0) * code::LINE_H).max(0.0));
@@ -120,9 +137,11 @@ impl Gui {
 
     fn take_lines(&mut self) -> bool {
         let Some(inbox) = &self.inbox else { return false };
-        let (mut lines, bad, eof) = inbox.drain();
+        let (mut lines, mut bad, eof) = inbox.drain();
         if eof {
-            lines.extend(inbox.drain().0);
+            let (last, more_bad, _) = inbox.drain();
+            lines.extend(last);
+            bad += more_bad;
         }
         let any = !lines.is_empty() || bad > 0 || eof;
         for line in lines {
@@ -137,6 +156,11 @@ impl Gui {
                 self.model.eof();
             }
             self.inbox = None;
+        }
+        if let Some(part) = self.show.take()
+            && !self.open_show(&part)
+        {
+            self.show = Some(part);
         }
         any
     }
@@ -204,6 +228,8 @@ impl Gui {
             live: false,
             peek: None,
             log: None,
+            clock: String::new(),
+            show: None,
         }
     }
 }
@@ -229,12 +255,37 @@ fn init() -> Gui {
         match std::fs::File::open(&path) {
             Ok(file) if instant => {
                 use std::io::BufRead;
+                // As the inbox does: a line that isn't one (bad JSON, bad UTF-8) is counted and passed over, and a
+                // read that fails stops the replay with what it had.
+                let bad = std::cell::Cell::new(0u32);
+                let failed = std::cell::Cell::new(None);
                 let lines = std::io::BufReader::new(file)
                     .lines()
-                    .map_while(Result::ok)
-                    .filter_map(|l| gui_model::parse_line(&l).ok().flatten());
+                    .map_while(|l| match l {
+                        Ok(l) => Some(Some(l)),
+                        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                            bad.set(bad.get() + 1);
+                            Some(None)
+                        }
+                        Err(e) => {
+                            failed.set(Some(e));
+                            None
+                        }
+                    })
+                    .flatten()
+                    .filter_map(|l| match gui_model::parse_line(&l) {
+                        Ok(line) => line,
+                        Err(_) => {
+                            bad.set(bad.get() + 1);
+                            None
+                        }
+                    });
                 if load(&mut gui.model, lines, until) {
                     gui.model.eof();
+                }
+                gui.model.unread(bad.get());
+                if let Some(e) = failed.take() {
+                    gui.model.note(gui.model.now_ms, &format!("reading {path} stopped: {e}"), true);
                 }
                 gui.speed = 0.0;
             }
@@ -257,15 +308,10 @@ fn init() -> Gui {
         gui.speed = 1.0;
     }
     if let Some(part) = a.open
-        && let Some(f) = gui.model.files.iter().position(|f| f.path.contains(&part))
+        && !gui.open_show(&part)
+        && gui.inbox.is_some()
     {
-        gui.screen = Screen::File(f);
-        gui.selected = gui.model.files[f]
-            .mutants
-            .iter()
-            .copied()
-            .find(|&m| gui.model.mutants[m].status == gui_model::Status::Survived)
-            .or(gui.model.files[f].mutants.first().copied());
+        gui.show = Some(part);
     }
     gui
 }
@@ -294,7 +340,14 @@ fn poll(s: &mut Gui, t: f64, _: &mut Tx) -> bool {
     let pulse = running && (t * 2.5) as i64 % 2 == 0;
     let ticked = pulse != s.pulse;
     s.pulse = pulse;
-    fed || ticked
+    // The clock moves between lines too (a long build says nothing for a while), to the tenth it shows; once the
+    // run is over `now_ms` stands still, and so does this.
+    let clock = theme::duration(s.now_ms());
+    let moved = clock != s.clock;
+    if moved {
+        s.clock = clock;
+    }
+    fed || ticked || moved
 }
 
 fn on_key(s: &mut Gui, key: &KeyEvent, _: &mut Tx) -> bool {

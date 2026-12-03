@@ -127,7 +127,7 @@ public sealed class BuildProgress : IDisposable
         get;
     }
 
-    /// <summary>The user pressed Ctrl-C while the build was running; the child was killed.</summary>
+    /// <summary>The user pressed Ctrl-C (or the window's Abort) while the build was running; the child was killed.</summary>
     public bool Aborted => _aborted;
 
     private BuildProgress(string loggerArgument, NamedPipeLoggerServer server, bool headless)
@@ -189,7 +189,12 @@ public sealed class BuildProgress : IDisposable
     /// Hand over the build process, so Ctrl-C can stop it. Required, not optional: the live region
     /// runs the terminal raw, so the SIGINT that would otherwise reach the child never happens.
     /// </summary>
-    public void Attach(Process child) => _child = child;
+    public void Attach(Process child)
+    {
+        _child = child;
+        // The window's Abort button stops it too: the build never looks at the run's abort.
+        _gui?.WhileBuilding(Abort);
+    }
 
     private void Wire()
     {
@@ -356,7 +361,8 @@ public sealed class BuildProgress : IDisposable
             + (current.Length > 0 ? RunCards.Dim(AnsiMarkup.Escape(current)) : ""));
     }
 
-    /// <summary>Ctrl-C: kill the build and mark the run aborted. Runs on the live loop.</summary>
+    /// <summary>Ctrl-C, or the window's Abort button: kill the build and mark the run aborted. Runs on the live
+    /// loop, or on the window's reader for the button.</summary>
     private void Abort()
     {
         _aborted = true;
@@ -395,6 +401,7 @@ public sealed class BuildProgress : IDisposable
 
         _disposed = true;
         _stop = true;
+        _gui?.WhileBuilding(null);
         try
         {
             _liveTask.Wait(TimeSpan.FromSeconds(2));

@@ -78,8 +78,13 @@ pub fn spawn_reader(reader: impl BufRead + Send + 'static, inbox: Arc<Inbox>, sp
                 let Ok(line) = line else { break };
                 match parse_line(&line) {
                     Ok(Some(line)) => {
-                        if let Some(speed) = speed.filter(|s| *s > 0.0) {
-                            let due = start + Duration::from_secs_f64(line.ms / 1000.0 / speed);
+                        // A time that isn't one (negative, NaN, past what an Instant holds) is released at once
+                        // rather than panicking the reader, which would leave the inbox never closed.
+                        if let Some(due) = speed
+                            .filter(|s| *s > 0.0)
+                            .and_then(|speed| Duration::try_from_secs_f64(line.ms / 1000.0 / speed).ok())
+                            .and_then(|d| start.checked_add(d))
+                        {
                             let now = Instant::now();
                             if due > now {
                                 std::thread::sleep(due - now);
@@ -122,9 +127,25 @@ mod tests {
 
     #[test]
     fn a_reader_parses_lines_counts_garbage_and_closes() {
+        for speed in [None, Some(1000.0)] {
+            reads_two_lines_and_one_bad(
+                "{\"ev\":\"note\",\"ms\":1,\"text\":\"a\"}\n\nnope\n{\"ev\":\"end\",\"ms\":2,\"exit_code\":0}\n",
+                speed,
+            );
+        }
+    }
+
+    #[test]
+    fn a_paced_replay_survives_a_time_that_isnt_one() {
+        reads_two_lines_and_one_bad(
+            "{\"ev\":\"note\",\"ms\":-5,\"text\":\"a\"}\nnope\n{\"ev\":\"end\",\"ms\":1e300,\"exit_code\":0}\n",
+            Some(1.0),
+        );
+    }
+
+    fn reads_two_lines_and_one_bad(text: &str, speed: Option<f64>) {
         let inbox = Inbox::new();
-        let text = "{\"ev\":\"note\",\"ms\":1,\"text\":\"a\"}\n\nnope\n{\"ev\":\"end\",\"ms\":2,\"exit_code\":0}\n";
-        spawn_reader(std::io::Cursor::new(text.as_bytes().to_vec()), inbox.clone(), None);
+        spawn_reader(std::io::Cursor::new(text.as_bytes().to_vec()), inbox.clone(), speed);
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut got = Vec::new();
         let mut bad = 0;

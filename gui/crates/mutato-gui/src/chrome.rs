@@ -80,7 +80,9 @@ pub fn header(s: &Gui, insets: rune::ChromeInsets) -> El {
         );
     }
 
-    let (left, right) = progress_label(s);
+    // One scan of the mutants for both the label and the bar.
+    let tally = s.model.tally();
+    let (left, right) = progress_label(s, &tally);
     col()
         .key("header")
         .w_full()
@@ -96,7 +98,7 @@ pub fn header(s: &Gui, insets: rune::ChromeInsets) -> El {
                 .child(el().grow(1.0))
                 .child(text(right).font(MONO_SMALL).color(t.dim)),
         )
-        .child(el().key("barpad").w_full().px(14.0).pt(4.0).pb(10.0).child(bar(s)))
+        .child(el().key("barpad").w_full().px(14.0).pt(4.0).pb(10.0).child(bar(&tally)))
 }
 
 /// The live part of a running phase's chip: build and coverage-pass counts.
@@ -117,7 +119,7 @@ fn live_detail(s: &Gui, name: &str, state: PhaseState) -> Option<String> {
     }
 }
 
-fn progress_label(s: &Gui) -> (String, String) {
+fn progress_label(s: &Gui, tally: &gui_model::model::Tally) -> (String, String) {
     let m = &s.model;
     if !m.catalog_known() {
         return match &m.build {
@@ -125,7 +127,6 @@ fn progress_label(s: &Gui) -> (String, String) {
             _ => ("starting…".into(), String::new()),
         };
     }
-    let tally = m.tally();
     let left = format!("{} / {} mutants scored", thousands(tally.decided() as u64), thousands(tally.total() as u64));
     let right = match m.eta {
         Some((left_ms, at)) if !m.finished() => {
@@ -137,9 +138,8 @@ fn progress_label(s: &Gui) -> (String, String) {
     (left, right)
 }
 
-fn bar(s: &Gui) -> El {
+fn bar(tally: &gui_model::model::Tally) -> El {
     let t = p();
-    let tally = s.model.tally();
     let mut bar = row().key("bar").w_full().h(8.0).radius(4.0).fill(t.pending).clip_rounded(4.0);
     if tally.total() == 0 {
         return bar;

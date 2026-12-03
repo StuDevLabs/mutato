@@ -29,6 +29,7 @@ internal sealed class GuiSession : IAsyncDisposable
     private readonly Lock gate = new();
     private Action<string>? noteSink;
     private Action? abort;
+    private Action? stopBuild;
     private long lastBuildTick;
     private bool ended;
     /// <summary>The phases started and not yet done or failed, in the order they started.</summary>
@@ -43,7 +44,16 @@ internal sealed class GuiSession : IAsyncDisposable
             : $"  gui: feed file {name} could not be written; the run carries on");
         if (window is not null)
         {
-            window.AbortRequested += () => Volatile.Read(ref abort)?.Invoke();
+            window.AbortRequested += () =>
+            {
+                // A build in progress doesn't watch the run's abort, so it's stopped as a Ctrl-C there stops it.
+                if (Interlocked.Exchange(ref stopBuild, null) is { } stop)
+                {
+                    Say("  aborting (Abort button) — stopping the build");
+                    stop();
+                }
+                Volatile.Read(ref abort)?.Invoke();
+            };
         }
     }
 
@@ -111,8 +121,23 @@ internal sealed class GuiSession : IAsyncDisposable
     /// <summary>Where a line about the feed goes: the run's UI once there is one, the setup log before.</summary>
     public void RouteNotes(Action<string>? sink) => Volatile.Write(ref noteSink, sink);
 
-    /// <summary>What the window's Abort button does: the run's <see cref="AbortSignal.RequestAbort"/>.</summary>
-    public void OnAbort(Action? requestAbort) => Volatile.Write(ref abort, requestAbort);
+    /// <summary>What the window's Abort button does: the run's <see cref="AbortSignal.RequestAbort"/>, until the
+    /// returned handle is disposed. That comes before the signal's own disposal, so a press after the run is over
+    /// (which as a second one would exit 130) can't cut short its report.</summary>
+    public IDisposable OnAbort(Action requestAbort)
+    {
+        Volatile.Write(ref abort, requestAbort);
+        return new Unhook(() => Interlocked.CompareExchange(ref abort, null, requestAbort));
+    }
+
+    private sealed class Unhook(Action undo) : IDisposable
+    {
+        public void Dispose() => undo();
+    }
+
+    /// <summary>While a build runs, what stops it (<see cref="BuildProgress"/>'s kill, as its Ctrl-C does); null
+    /// once it's over. The Abort button runs it before the run's own abort, which the build never looks at.</summary>
+    public void WhileBuilding(Action? stop) => Volatile.Write(ref stopBuild, stop);
 
     private void Say(string line)
     {
@@ -275,7 +300,16 @@ internal sealed class GuiLauncher
             return null;
         }
 
-        var path = BinaryPath(EnvKnobs.Gui.Value, AppContext.BaseDirectory);
+        string path;
+        try
+        {
+            path = BinaryPath(EnvKnobs.Gui.Value, AppContext.BaseDirectory);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            say($"  gui: {EnvKnobs.Gui.Name} isn't a usable path ({e.Message}); running without the window");
+            return null;
+        }
         if (!File.Exists(path))
         {
             say(

@@ -107,7 +107,7 @@ public static partial class Orchestrator
         }
         RunReporter.Current?.Enter(RunPhase.Build);
         var gui = GuiSession.Current;
-        gui?.OnAbort(() => abort.RequestAbort("Abort button"));
+        using var abortButton = gui?.OnAbort(() => abort.RequestAbort("Abort button"));
         gui?.Phase("build", "start");
 
         var sw = Stopwatch.StartNew();

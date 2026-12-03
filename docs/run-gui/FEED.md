@@ -2,7 +2,9 @@
 
 The contract between `mutato` (writer) and `mutato-gui` (reader). It is one JSON object per line, UTF-8,
 `\n`-terminated. It arrives on the GUI's stdin, or is read from a file by `mutato-gui --replay <file>`. The
-same bytes are written to the file `--gui-feed <file>` names.
+file `--gui-feed <file>` names gets the same lines, except progress-only events (`build`, `coverage`, `eta`):
+each output skips those a later one of the same name supersedes when it has fallen behind, so the window and
+the file can each miss different ones.
 
 Every object has:
 - `ev`: the event name;
@@ -60,7 +62,8 @@ never needs to.
 ```
 
 - `root` is the longest common directory of the files. Each `path` is relative to it, with `/`
-  separators.
+  separators. When the files share no directory (two Windows drives), `root` is `""` and each `path` is
+  absolute.
 - `lang` is `csharp` or `fsharp`.
 - `text` is the file as the spans index it, with CRLF normalised to LF.
 - In a mutant, `file` is an index into `files`, or `-1` when the mutant has no source mapping. A reader

@@ -6,12 +6,14 @@
 //! built-in lexers (`csharp`, `fsharp`).
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use gui_model::model::File;
 use rune::shape::Shape;
 use rune::text::Span;
 use rune::{Color, El, canvas_with, col, el, row, text};
-use rune_kit::syntax::{self, Paint, Syntax};
+use rune_kit::syntax::{self, Highlight, Paint, Syntax};
 
 use crate::theme::{MONO, MONO_SMALL, SMALL, UI_BOLD, p};
 use crate::{Gui, Screen};
@@ -180,8 +182,21 @@ fn line_row(s: &Gui, f: usize, n: u32) -> El {
                 .justify_end()
                 .child(text(n.to_string()).font(MONO).color(t.faint)),
         )
-        .child(el().key(format!("mk{n}")).w(56.0).child(gutter))
+        .child(el().key(format!("mk{n}")).w(gutter_w(file)).child(gutter))
         .child(src)
+}
+
+/// The gutter's width, the same on every line of the file so the source columns line up: room for the busiest
+/// line's markers, and never less than the 56pt that five take.
+fn gutter_w(file: &File) -> f32 {
+    (file.widest_line as f32 * MARK_PITCH + 1.0).max(56.0)
+}
+
+/// How far inside other spans on line `n` a span sits, smallest first: the fewest lines, then the shortest on
+/// this line, then, between spans with the same lines that both cover this one whole, the one that starts later
+/// and ends sooner.
+fn inner_key(sp: [u32; 4], a: usize, b: usize) -> (u32, usize, std::cmp::Reverse<u32>, u32) {
+    (sp[2] - sp[0], b - a, std::cmp::Reverse(sp[1]), sp[3])
 }
 
 /// A stretch of one line that the same mutants cover, innermost span first.
@@ -200,10 +215,9 @@ fn segments(s: &Gui, file: &File, n: u32, line: &str) -> Vec<Segment> {
             here.push((a, b.min(line.len()), i));
         }
     }
-    // Innermost first: the fewest lines, then the shortest on this line.
     here.sort_by_key(|&(a, b, i)| {
         let sp = s.model.mutants[i].span.unwrap_or_default();
-        (sp[2] - sp[0], b - a, sp, i)
+        (inner_key(sp, a, b), sp, i)
     });
     let mut cuts: Vec<usize> = here.iter().flat_map(|&(a, b, _)| [a, b]).collect();
     cuts.sort_unstable();
@@ -233,7 +247,7 @@ fn line_spans(s: &Gui, file: &File, n: u32, line: &str) -> Vec<Span> {
         "fsharp" => "fsharp",
         _ => "csharp",
     };
-    let highlights = syntax::highlight(Some(lang), &file.text);
+    let highlights = highlights(lang, &file.text);
     let from = highlights.partition_point(|(r, _)| r.end <= start);
     for (r, paint) in highlights[from..].iter() {
         if r.start >= start + len {
@@ -256,7 +270,7 @@ fn line_spans(s: &Gui, file: &File, n: u32, line: &str) -> Vec<Span> {
         })
         .collect();
     here.sort_by_key(|&(i, sp, a, b)| {
-        (std::cmp::Reverse((sp[2] - sp[0], b - a)), s.model.mutants[i].status == gui_model::Status::Survived)
+        (std::cmp::Reverse(inner_key(sp, a, b)), s.model.mutants[i].status == gui_model::Status::Survived)
     });
     for (i, _, a, b) in here {
         let m = &s.model.mutants[i];
@@ -299,6 +313,27 @@ fn line_spans(s: &Gui, file: &File, n: u32, line: &str) -> Vec<Span> {
         k = e;
     }
     spans
+}
+
+/// A file's text by its address and length, and its language.
+type HighlightKey = (usize, usize, &'static str);
+
+thread_local! {
+    /// The last file's highlights, by its text's address and length. rune-kit caches them too, but finds them by
+    /// hashing the whole text, which every visible line's row would otherwise do again.
+    static HIGHLIGHTS: RefCell<Option<(HighlightKey, Rc<[Highlight]>)>> = const { RefCell::new(None) };
+}
+
+fn highlights(lang: &'static str, text: &str) -> Rc<[Highlight]> {
+    let key = (text.as_ptr() as usize, text.len(), lang);
+    HIGHLIGHTS.with_borrow_mut(|cache| match cache {
+        Some((k, h)) if *k == key => h.clone(),
+        _ => {
+            let h = syntax::highlight(Some(lang), text);
+            *cache = Some((key, h.clone()));
+            h
+        }
+    })
 }
 
 fn paint_color(paint: Paint) -> Color {
@@ -352,7 +387,8 @@ fn diff_row(s: &Gui) -> El {
         let m = &s.model.mutants[i];
         let repl =
             m.replacement.clone().unwrap_or_else(|| m.symbol.split("->").nth(1).unwrap_or("?").trim().to_string());
-        let (shown, rest) = if repl.is_empty() { ("/* removed */", "") } else { (repl.as_str(), after) };
+        let shown = if repl.is_empty() { "/* removed */" } else { repl.as_str() };
+        let rest = after;
         let mut ins = Span::new(pre, pre + shown.len());
         ins.bg = Some(t.killed.alpha(0.32));
         list = list.child(

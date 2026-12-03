@@ -16,7 +16,9 @@ namespace Mutato.Cli;
 /// would mislead the window, and blocking would slow the run, so neither is allowed. A sink that falls behind
 /// collapses instead: of the progress-only events in what it drains at once (<c>build</c>, <c>coverage</c>,
 /// <c>eta</c>), only the last of each is written, since each says the whole of where things stand. Everything
-/// else is bounded by the catalog, a line or two per mutant.
+/// else is bounded by the catalog, a line or two per mutant. A reader that stops altogether while its pipe stays
+/// open (a hung window) would still let the queue grow for as long as the run lasts, so a sink with more than
+/// <see cref="MaxBacklog"/> characters queued and unwritten is dropped as a failed one is, and its queue let go.
 /// </para>
 /// <para>
 /// A sink whose write fails (the window was closed, the disk filled) is dropped, and <see cref="SinkLost"/> says
@@ -31,6 +33,13 @@ internal sealed class GuiFeed : IAsyncDisposable
     private readonly Stopwatch clock = new();
     private readonly List<Sink> sinks;
     private int closed;
+
+    /// <summary>The most a sink may have queued and unwritten, in characters, before it's dropped. A reader that keeps
+    /// up never gets near it: the largest line is the catalog, the run's source once over.</summary>
+    internal long MaxBacklog
+    {
+        get; init;
+    } = 128L << 20;
 
     /// <summary>Said once per sink that stops taking lines, with its name.</summary>
     public event Action<string>? SinkLost;
@@ -140,6 +149,8 @@ internal sealed class GuiFeed : IAsyncDisposable
         private readonly GuiFeed owner;
         private readonly Task drain;
         private volatile bool lost;
+        private int lostOnce;
+        private long backlog;
 
         public Sink(string name, Stream stream, GuiFeed owner)
         {
@@ -158,9 +169,48 @@ internal sealed class GuiFeed : IAsyncDisposable
 
         public void Post(Entry e)
         {
-            if (!lost)
+            if (lost)
             {
-                queue.Writer.TryWrite(e);
+                return;
+            }
+            if (Interlocked.Add(ref backlog, e.Line.Length) > owner.MaxBacklog)
+            {
+                // Stuck in a write to a reader that stopped: closing the stream under it fails that write, which
+                // ends the drain and lets the queue go. Off this thread, which holds the feed's order lock.
+                Fail(offThread: true);
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await stream.DisposeAsync();
+                    }
+                    catch (Exception x) when (x is IOException or ObjectDisposedException
+                                                  or InvalidOperationException)
+                    {
+                        // Closed under the pending write: closed either way.
+                    }
+                });
+                return;
+            }
+            queue.Writer.TryWrite(e);
+        }
+
+        /// <summary>Stops taking lines and says so, once: <paramref name="offThread"/> from under the feed's order
+        /// lock, where <see cref="SinkLost"/>'s handler, which may emit, mustn't run.</summary>
+        private void Fail(bool offThread = false)
+        {
+            lost = true;
+            queue.Writer.TryComplete();
+            if (Interlocked.Exchange(ref lostOnce, 1) == 0)
+            {
+                if (offThread)
+                {
+                    ThreadPool.QueueUserWorkItem(_ => owner.Lose(this));
+                }
+                else
+                {
+                    owner.Lose(this);
+                }
             }
         }
 
@@ -173,10 +223,13 @@ internal sealed class GuiFeed : IAsyncDisposable
                 while (await queue.Reader.WaitToReadAsync())
                 {
                     batch.Clear();
+                    var taken = 0L;
                     while (queue.Reader.TryRead(out var e))
                     {
                         batch.Add(e);
+                        taken += e.Line.Length;
                     }
+                    Interlocked.Add(ref backlog, -taken);
 
                     text.Clear();
                     foreach (var e in Collapse(batch))
@@ -191,9 +244,11 @@ internal sealed class GuiFeed : IAsyncDisposable
             catch (Exception e) when (e is IOException or ObjectDisposedException or NotSupportedException
                                           or InvalidOperationException or UnauthorizedAccessException)
             {
-                lost = true;
-                queue.Writer.TryComplete();
-                owner.Lose(this);
+                Fail();
+                while (queue.Reader.TryRead(out _))
+                {
+                    // Let go of what will never be written.
+                }
             }
         }
 
@@ -225,8 +280,8 @@ internal sealed class GuiFeed : IAsyncDisposable
             if (!drain.IsCompleted)
             {
                 // Still blocked writing to a reader that stopped: closing under it fails that write, which ends the
-                // drain. The stream is not ours to wait on any longer.
-                lost = true;
+                // drain. The stream is not ours to wait on any longer, and what it never took is said like a failure.
+                Fail();
             }
             try
             {

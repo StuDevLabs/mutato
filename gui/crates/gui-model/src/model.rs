@@ -7,6 +7,10 @@ use std::collections::{BTreeMap, HashMap};
 use crate::feed::{ColdState, Event, Line, PhaseState, Route, Status, WarmState};
 use crate::notes::{self, Note, Stage};
 
+/// The most warm lanes the model holds. A lane is a worker process, and a run has one per core or so; a feed naming
+/// a lane past this is broken (or hand-made), and growing a table to fit it would cost more than the feed itself.
+pub const MAX_LANES: usize = 4096;
+
 /// What is running a mutant right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Runner {
@@ -62,6 +66,8 @@ pub struct File {
     pub mutants: Vec<usize>,
     /// Line → its mutants (a mutant appears on its first line).
     pub by_line: BTreeMap<u32, Vec<usize>>,
+    /// The most mutants any one line has: how wide the source view's gutter must be for every line's markers.
+    pub widest_line: usize,
     /// Bumped whenever one of its mutants changes: the view's memo key.
     pub version: u64,
     /// The bucket for mutants with no source mapping.
@@ -273,6 +279,9 @@ impl RunModel {
             lane.mutant = None;
         }
         self.cold_running.clear();
+        // Nothing is sweeping or queued once the feed is over, whatever it last said.
+        self.sweeping = false;
+        self.cold_queued = 0;
         self.generation += 1;
     }
 
@@ -287,7 +296,9 @@ impl RunModel {
                 if let Some(t) = title {
                     self.title = t;
                 }
-                self.ensure_lane(lanes.saturating_sub(1));
+                if lanes > 0 {
+                    self.ensure_lane(lanes - 1);
+                }
                 self.cold_slots = cold_slots;
             }
             Event::Phase { name, state, detail } => {
@@ -319,7 +330,13 @@ impl RunModel {
             Event::Covered { uncovered, covering } => {
                 for (id, n) in covering {
                     if let Some(i) = id.parse().ok().and_then(|id| self.mutant_by_id(id)) {
-                        self.mutants[i].covering = Some(n);
+                        let m = &mut self.mutants[i];
+                        m.covering = Some(n);
+                        // Another suite reached what an earlier one didn't: it's no longer uncovered.
+                        if n > 0 && m.status == Status::NoCoverage && !m.settled && m.running.is_none() {
+                            m.status = Status::Pending;
+                            self.touch(i);
+                        }
                     }
                 }
                 for id in uncovered {
@@ -340,7 +357,9 @@ impl RunModel {
             }
             Event::Warm { lane, id, state, status, coop, hard } => self.warm(ms, lane, id, state, status, coop, hard),
             Event::Respawn { lane } => {
-                self.ensure_lane(lane);
+                if !self.ensure_lane(lane) {
+                    return;
+                }
                 let l = &mut self.lanes[lane as usize];
                 l.respawns += 1;
                 l.respawned_ms = Some(ms);
@@ -381,7 +400,10 @@ impl RunModel {
     /// Takes one of the run's lines. A continuation line joins the note above it.
     pub fn note(&mut self, ms: f64, text: &str, warn: bool) {
         match self.notes.last_mut() {
-            Some(last) if notes::is_continuation(text) => last.more.push(text.trim().to_string()),
+            Some(last) if notes::is_continuation(text) => {
+                last.more.push(text.trim().to_string());
+                last.warn |= warn;
+            }
             _ => self.notes.push(Note::parse(ms, self.stage, text, warn)),
         }
     }
@@ -409,11 +431,16 @@ impl RunModel {
         }
     }
 
-    fn ensure_lane(&mut self, lane: u32) {
+    /// Grows the lane table to hold `lane`, or says no for an index past [`MAX_LANES`].
+    fn ensure_lane(&mut self, lane: u32) -> bool {
         let need = lane as usize + 1;
+        if need > MAX_LANES {
+            return false;
+        }
         if self.lanes.len() < need {
             self.lanes.resize_with(need, Lane::default);
         }
+        true
     }
 
     fn touch(&mut self, i: usize) {
@@ -440,7 +467,9 @@ impl RunModel {
     #[allow(clippy::too_many_arguments)]
     fn warm(&mut self, ms: f64, lane: u32, id: i64, state: WarmState, status: Option<Status>, coop: bool, hard: bool) {
         let Some(i) = self.mutant_by_id(id) else { return };
-        self.ensure_lane(lane);
+        if !self.ensure_lane(lane) {
+            return;
+        }
         match state {
             WarmState::Start => {
                 if let Some(prev) = self.lanes[lane as usize].mutant.take() {
@@ -575,6 +604,7 @@ impl RunModel {
         }
         let mutants = &self.mutants;
         for f in &mut self.files {
+            f.widest_line = f.by_line.values().map(Vec::len).max().unwrap_or(0);
             f.mutants.sort_by_key(|&i| (mutants[i].span.map(|s| (s[0], s[1])), mutants[i].id));
         }
     }
@@ -727,6 +757,23 @@ mod tests {
         assert_eq!(m.mutants[m.mutant_by_id(10).unwrap()].status, Status::NoCoverage);
         assert_eq!(m.mutants[m.mutant_by_id(11).unwrap()].covering, Some(4));
         assert_eq!(m.tally().no_coverage, 1);
+        // A later suite reaches it: no longer uncovered.
+        feed(&mut m, r#"{"ev":"covered","ms":4,"uncovered":[],"covering":{"10":2}}"#);
+        assert_eq!(m.mutants[m.mutant_by_id(10).unwrap()].status, Status::Pending);
+        assert_eq!(m.tally().no_coverage, 0);
+    }
+
+    #[test]
+    fn lanes_grow_as_named_but_never_past_the_cap() {
+        let mut m = RunModel::new();
+        feed(&mut m, r#"{"ev":"hello","ms":0,"schema":1,"version":"x","lanes":0,"cold_slots":1}"#);
+        assert!(m.lanes.is_empty());
+        feed(&mut m, CATALOG);
+        feed(&mut m, r#"{"ev":"warm","ms":5,"lane":2,"id":10,"state":"start"}"#);
+        assert_eq!(m.lanes.len(), 3);
+        feed(&mut m, r#"{"ev":"warm","ms":6,"lane":4000000000,"id":12,"state":"start"}"#);
+        feed(&mut m, r#"{"ev":"respawn","ms":7,"lane":4000000000}"#);
+        assert_eq!(m.lanes.len(), 3);
     }
 
     #[test]
@@ -734,9 +781,12 @@ mod tests {
         let mut m = RunModel::new();
         feed(&mut m, CATALOG);
         feed(&mut m, r#"{"ev":"warm","ms":5,"lane":0,"id":10,"state":"start"}"#);
+        feed(&mut m, r#"{"ev":"sweep","ms":6,"warm":1,"no_coverage":0,"cold":2}"#);
         m.eof();
         assert!(m.cut_off);
         assert_eq!(m.tally().running, 0);
+        assert!(!m.sweeping);
+        assert_eq!(m.cold_queued, 0);
         let mut done = RunModel::new();
         feed(&mut done, CATALOG);
         feed(&mut done, r#"{"ev":"end","ms":9,"exit_code":3}"#);
@@ -768,6 +818,8 @@ mod tests {
 {"ev":"phase","ms":2,"name":"coverage","state":"start"}
 {"ev":"note","ms":3,"text":"  ! --recheck: the suite is not idempotent","warn":true}
 {"ev":"note","ms":3,"text":"    Fix the shared state"}
+{"ev":"note","ms":3,"text":"  build up-to-date in 2s"}
+{"ev":"note","ms":3,"text":"    but a warning under it","warn":true}
 {"ev":"phase","ms":4,"name":"sweep","state":"start"}
 {"ev":"note","ms":5,"text":"  replay    : 2 kill(s)"}"#,
         );
@@ -779,11 +831,12 @@ mod tests {
             [
                 (Stage::Setup, "build", false, 0),
                 (Stage::Coverage, "recheck", true, 1),
+                (Stage::Coverage, "build", true, 1),
                 (Stage::Sweep, "replay", false, 0),
                 (Stage::Sweep, "gui", true, 0),
             ]
         );
-        assert_eq!(m.notes[3].head, "3 feed lines couldn't be read");
+        assert_eq!(m.notes[4].head, "3 feed lines couldn't be read");
     }
 
     #[test]

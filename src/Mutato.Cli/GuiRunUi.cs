@@ -50,6 +50,8 @@ internal sealed class GuiRunUi : RunUi
         session.Phase("mutants", "done", $"{catalog.Count:N0} in {files} file{(files == 1 ? "" : "s")}");
     }
 
+    public override bool WantsCoverage => true;
+
     public override void CoverageKnown(IReadOnlyCollection<int> uncovered, IReadOnlyDictionary<int, int> covering)
     {
         inner.CoverageKnown(uncovered, covering);
@@ -355,7 +357,8 @@ internal sealed class GuiRunUi : RunUi
         foreach (var p in paths)
         {
             w.WriteStartObject();
-            w.WriteString("path", Path.GetRelativePath(root, p).Replace('\\', '/'));
+            // No common root (two Windows drives): each path whole, as FEED.md says, since a relative path needs one.
+            w.WriteString("path", (root.Length > 0 ? Path.GetRelativePath(root, p) : p).Replace('\\', '/'));
             w.WriteString("lang", Lang(p));
             w.WriteString("text", read(p));
             w.WriteEndObject();

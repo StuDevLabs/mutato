@@ -215,6 +215,8 @@ internal sealed class ReportingRunUi(RunUi inner, RunReporter reporter) : RunUi
     public override void CoverageKnown(IReadOnlyCollection<int> uncovered, IReadOnlyDictionary<int, int> covering) =>
         inner.CoverageKnown(uncovered, covering);
 
+    public override bool WantsCoverage => inner.WantsCoverage;
+
     public override void Verdicts(RunOutcome outcome) => inner.Verdicts(outcome);
 
     public override void BaselineStarted()

@@ -22,7 +22,9 @@ pub fn map(s: &Gui) -> El {
     let m = &s.model;
     let body = if !m.catalog_known() || m.files.is_empty() {
         col().key("placeholder").w_full().padding(40.0).center().radius(6.0).border(1.0, t.line).child(
-            text(if m.finished() {
+            text(if m.catalog_known() {
+                "The run found nothing to mutate."
+            } else if m.finished() {
                 "The run ended before it had a mutant catalog."
             } else {
                 "The map fills in once the build has produced the mutant catalog."
@@ -152,6 +154,11 @@ fn tile(s: &Gui, f: usize) -> El {
             } else if tally.no_coverage > 0 {
                 // Nothing survived, but nothing tested these either: not a pass.
                 text(format!("{} ○", tally.no_coverage)).font(MONO_SMALL).color(t.dim)
+            } else if tally.killed + tally.timeout == 0 {
+                // Every mutant failed to compile, so no test ever ran against one: not a pass either.
+                text(format!("{} !", tally.compile_error))
+                    .font(MONO_SMALL)
+                    .color(t.status(gui_model::Status::CompileError))
             } else {
                 text("✓").font(MONO_SMALL).color(t.killed)
             }
