@@ -164,7 +164,7 @@ pub fn card(s: &Gui) -> Option<El> {
             .radius(8.0)
             .fill(t.panel2)
             .border(1.0, t.line)
-            .shadow(6.0, 24.0, Color::BLACK.alpha(0.5))
+            .shadow(6.0, 24.0, t.shadow)
             .child(text(f.label().to_uppercase()).font(CAPS).color(t.faint))
             .child(list)
             .child(text(hint).font(CAPS).color(t.faint))

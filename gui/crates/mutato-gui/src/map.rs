@@ -12,7 +12,7 @@ use rune::shape::Shape;
 use rune::{El, canvas_with, col, el, memo, row, text};
 
 use crate::Gui;
-use crate::theme::{CAPS, MONO_SMALL, SMALL, UI_BOLD, p, thousands};
+use crate::theme::{CAPS, MONO_SMALL, SMALL, UI_BOLD, is_dark, p, thousands};
 
 pub const CELL: f32 = 9.0;
 pub const PITCH: f32 = 11.0;
@@ -100,7 +100,7 @@ fn tile(s: &Gui, f: usize) -> El {
     let file = &m.files[f];
     let tally = m.file_tally(f);
     let running = tally.running > 0;
-    let version = (file.version, running && s.pulse, s.selected.filter(|&i| m.mutants[i].file == f));
+    let version = (is_dark(), file.version, running && s.pulse, s.selected.filter(|&i| m.mutants[i].file == f));
     memo(format!("tile:{f}"), version, || {
         let t = p();
         let n = file.mutants.len();

@@ -1,12 +1,15 @@
-//! The window's colours and type. Dark only for now: a run is watched in a terminal's company.
+//! The window's colours and type, light and dark, after the docs site (mutato.dev/docs): Starlight's greys with
+//! the brand green in dark, the cream paper in light, and the Night Owl code colours its code blocks use.
 //!
 //! Lane colours come from a blue–violet–cyan–pink family chosen to stay clear of the verdict colours (green,
 //! red, amber), so a running cell never reads as a result.
 
+use std::cell::Cell;
+
 use gui_model::Status;
 use gui_model::model::{Mutant, Runner};
-use rune::Color;
 use rune::tok::TextStyle;
+use rune::{Color, ColorScheme};
 
 fn hex(s: &str) -> Color {
     rune::color::hex(s).expect("a valid colour")
@@ -21,7 +24,10 @@ pub struct Palette {
     pub fg: Color,
     pub dim: Color,
     pub faint: Color,
+    /// The wordmark: the docs' text accent.
+    pub brand: Color,
     pub code_bg: Color,
+    pub code_fg: Color,
     pub pending: Color,
     pub nocov: Color,
     pub nocov_edge: Color,
@@ -31,6 +37,8 @@ pub struct Palette {
     pub cerr: Color,
     pub cold: Color,
     pub cold_stripe: Color,
+    /// What runs (the progress bar's running part, a running phase): a lane blue, never the brand green, which
+    /// would read as killed.
     pub accent: Color,
     pub lanes: [Color; 8],
     pub keyword: Color,
@@ -41,29 +49,39 @@ pub struct Palette {
     pub function: Color,
     pub removed: Color,
     pub added: Color,
+    pub removed_bg: Color,
+    pub added_bg: Color,
+    /// Washed over a fill to mark hover and selection: white on dark, ink on light.
+    pub tint: Color,
+    pub shadow: Color,
+    /// Text on a light fill, and on a dark one.
+    ink: Color,
+    paper: Color,
 }
 
-thread_local! {
-    static PALETTE: &'static Palette = Box::leak(Box::new(Palette {
-        bg: hex("#0f1116"),
-        chrome: hex("#12151c"),
-        panel: hex("#151821"),
-        panel2: hex("#1a1e29"),
-        line: hex("#262b38"),
-        fg: hex("#d7dbe6"),
-        dim: hex("#8089a0"),
-        faint: hex("#545c70"),
-        code_bg: hex("#0c0e13"),
-        pending: hex("#2a2f3c"),
-        nocov: hex("#12141a"),
-        nocov_edge: hex("#353b4a"),
-        killed: hex("#2fa35f"),
-        survived: hex("#e5484d"),
-        timeout: hex("#e0a030"),
-        cerr: hex("#6b5a86"),
+fn dark() -> Palette {
+    Palette {
+        bg: hex("#17181c"),
+        chrome: hex("#23262f"),
+        panel: hex("#1d1f25"),
+        panel2: hex("#23262f"),
+        line: hex("#353841"),
+        fg: hex("#edeef3"),
+        dim: hex("#888c96"),
+        faint: hex("#5f636d"),
+        brand: hex("#6fd07d"),
+        code_bg: hex("#1b1c21"),
+        code_fg: hex("#d6deeb"),
+        pending: hex("#353841"),
+        nocov: hex("#17181c"),
+        nocov_edge: hex("#4a4e58"),
+        killed: hex("#3fa34d"),
+        survived: hex("#ff5a3c"),
+        timeout: hex("#e7a94e"),
+        cerr: hex("#7c6a9a"),
         cold: hex("#6d7da8"),
         cold_stripe: hex("#dfe7ff"),
-        accent: hex("#7fa8ff"),
+        accent: hex("#82aaff"),
         lanes: [
             hex("#4b8bff"),
             hex("#9a6bff"),
@@ -75,18 +93,96 @@ thread_local! {
             hex("#5ad1c9"),
         ],
         keyword: hex("#c792ea"),
-        string: hex("#c3e88d"),
+        string: hex("#ecc48d"),
         number: hex("#f78c6c"),
-        comment: hex("#5c6680"),
-        ty: hex("#82aaff"),
+        comment: hex("#919f9f"),
+        ty: hex("#ffcb8b"),
         function: hex("#82aaff"),
-        removed: hex("#ff8e8e"),
-        added: hex("#7fe0a3"),
-    }));
+        removed: hex("#ff8e7a"),
+        added: hex("#7fe08e"),
+        removed_bg: hex("#862d27"),
+        added_bg: hex("#1e5715"),
+        tint: Color::WHITE,
+        shadow: Color::BLACK.alpha(0.5),
+        ink: hex("#17181c"),
+        paper: hex("#edeef3"),
+    }
+}
+
+fn light() -> Palette {
+    Palette {
+        bg: hex("#fef9ec"),
+        chrome: hex("#fef4dc"),
+        panel: hex("#fbf3de"),
+        panel2: hex("#f0e7cf"),
+        line: hex("#e2d9c4"),
+        fg: hex("#23201c"),
+        dim: hex("#6a6154"),
+        faint: hex("#9d937f"),
+        brand: hex("#2f8c3c"),
+        code_bg: hex("#fffdf6"),
+        code_fg: hex("#403f53"),
+        pending: hex("#e3d8bd"),
+        nocov: hex("#fffdf6"),
+        nocov_edge: hex("#c4b99f"),
+        killed: hex("#2f8c3c"),
+        survived: hex("#e04a2f"),
+        timeout: hex("#d08a1e"),
+        cerr: hex("#8a75b0"),
+        cold: hex("#6d7da8"),
+        cold_stripe: hex("#b8c5ea"),
+        accent: hex("#3d63d9"),
+        lanes: [
+            hex("#3374f0"),
+            hex("#8455ec"),
+            hex("#119ec2"),
+            hex("#e046b8"),
+            hex("#7a82f0"),
+            hex("#38b0e0"),
+            hex("#b45fe6"),
+            hex("#22a39a"),
+        ],
+        keyword: hex("#8844ae"),
+        string: hex("#984e4d"),
+        number: hex("#aa0982"),
+        comment: hex("#5f636f"),
+        ty: hex("#3b61b0"),
+        function: hex("#4876d6"),
+        removed: hex("#b3261e"),
+        added: hex("#1f7a2e"),
+        removed_bg: hex("#ff9c8e"),
+        added_bg: hex("#8ec77d"),
+        tint: hex("#23201c"),
+        shadow: hex("#23201c").alpha(0.18),
+        ink: hex("#23201c"),
+        paper: hex("#fffdf6"),
+    }
+}
+
+thread_local! {
+    static DARK: &'static Palette = Box::leak(Box::new(dark()));
+    static LIGHT: &'static Palette = Box::leak(Box::new(light()));
+    static IS_DARK: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Picks the palette the view draws with: `scheme`, or the system's when it's `System`. The view calls it first
+/// on every run, so a change of either redraws the whole window in the other palette.
+pub fn use_scheme(scheme: ColorScheme, system_dark: bool) {
+    let dark = match scheme {
+        ColorScheme::System => system_dark,
+        ColorScheme::Light => false,
+        ColorScheme::Dark => true,
+    };
+    IS_DARK.with(|d| d.set(dark));
+}
+
+/// Whether the dark palette is in use; a `memo` that draws colours keys on it.
+pub fn is_dark() -> bool {
+    IS_DARK.with(Cell::get)
 }
 
 pub fn p() -> &'static Palette {
-    PALETTE.with(|p| *p)
+    if is_dark() { DARK.with(|p| *p) } else { LIGHT.with(|p| *p) }
 }
 
 impl Palette {
@@ -130,7 +226,7 @@ impl Palette {
 
     /// The text colour that reads on a filled pill of `fill`.
     pub fn on(&self, fill: Color) -> Color {
-        if fill.luminance() > 0.35 { hex("#0b0d12") } else { self.fg }
+        if fill.luminance() > 0.35 { self.ink } else { self.paper }
     }
 }
 

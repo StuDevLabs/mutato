@@ -28,6 +28,10 @@ a PNG headless, 16 seconds into a demo run, with a file open:
 cargo run -p mutato-gui -- --demo 600 --until 16 --show Hedging --snap out.png --size 1280x820 --settle
 ```
 
+The window follows the system's light or dark appearance, and the switch at the right of the title bar steps
+through system, light and dark. Both palettes follow the docs site (`theme.rs`). Add Rune's `--theme light` or
+`--theme dark` to a snap to render one regardless of the system.
+
 Record a real feed with `mutato … --gui-feed run.feed.jsonl` (with or without `--gui`).
 
 ## Tests

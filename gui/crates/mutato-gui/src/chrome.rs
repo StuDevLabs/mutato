@@ -2,10 +2,10 @@
 //! progress bar split by outcome.
 
 use gui_model::feed::PhaseState;
-use rune::{Color, El, col, el, row, text};
+use rune::{Color, ColorScheme, El, col, el, row, text};
 
 use crate::Gui;
-use crate::theme::{self, MONO_SMALL, SMALL, UI, UI_BOLD, duration, p, thousands};
+use crate::theme::{MONO_SMALL, SMALL, UI, UI_BOLD, duration, p, thousands};
 
 /// The title bar's height. The window draws its own bar (`App::titlebar`), so on macOS the traffic lights, and
 /// on Windows the caption buttons, sit centred over this band.
@@ -34,11 +34,12 @@ pub fn header(s: &Gui, insets: rune::ChromeInsets) -> El {
         .window_drag()
         .fill(t.chrome)
         .border(1.0, t.line)
-        .child(text("mutato").font(UI_BOLD).color(t.fg))
+        .child(text("mutato").font(UI_BOLD).color(t.brand))
         .child(text(title).font(UI).color(t.dim).truncate())
         .child(el().grow(1.0))
         .child(text(status).font(SMALL).color(if m.cut_off { t.timeout } else { t.dim }))
-        .child(text(duration(s.now_ms())).font(MONO_SMALL).color(t.dim));
+        .child(text(duration(s.now_ms())).font(MONO_SMALL).color(t.dim))
+        .child(scheme_switch(s));
     if s.live && !m.finished() {
         let label = if s.aborts == 0 { "Abort run" } else { "Kill now" };
         top = top.child(
@@ -61,7 +62,7 @@ pub fn header(s: &Gui, insets: rune::ChromeInsets) -> El {
         let (glyph, gc, fg, fill, edge) = match phase.state {
             PhaseState::Done => ("✓", t.killed, t.fg, t.panel, t.line),
             PhaseState::Failed => ("✗", t.survived, t.fg, t.panel, t.survived.alpha(0.6)),
-            _ => ("◐", t.accent, t.fg, theme::p().panel2, t.accent.alpha(0.5)),
+            _ => ("◐", t.accent, t.fg, t.panel2, t.accent.alpha(0.5)),
         };
         let detail = live_detail(s, &phase.name, phase.state).or_else(|| phase.detail.clone()).unwrap_or_default();
         chips = chips.child(
@@ -99,6 +100,29 @@ pub fn header(s: &Gui, insets: rune::ChromeInsets) -> El {
                 .child(text(right).font(MONO_SMALL).color(t.dim)),
         )
         .child(el().key("barpad").w_full().px(14.0).pt(4.0).pb(10.0).child(bar(&tally)))
+}
+
+/// The appearance switch: shows what's in force and steps to the next on a click.
+fn scheme_switch(s: &Gui) -> El {
+    let t = p();
+    let (glyph, now) = match s.scheme {
+        ColorScheme::System => ("◐", "Appearance: system"),
+        ColorScheme::Light => ("☀", "Appearance: light"),
+        ColorScheme::Dark => ("☾", "Appearance: dark"),
+    };
+    row()
+        .key("scheme")
+        .role("button")
+        .label(now)
+        .help(format!("{now} (click to change)"))
+        .w(26.0)
+        .h(22.0)
+        .center()
+        .radius(6.0)
+        .fill(t.panel2)
+        .border(1.0, t.line)
+        .on_press_tx(|s: &mut Gui, tx| s.next_scheme(tx))
+        .child(text(glyph).font(SMALL).color(t.dim))
 }
 
 /// The live part of a running phase's chip: build and coverage-pass counts.

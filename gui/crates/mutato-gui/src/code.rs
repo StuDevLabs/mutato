@@ -151,7 +151,7 @@ fn line_row(s: &Gui, f: usize, n: u32) -> El {
     let mut src = text(line.to_string())
         .key(format!("src{n}"))
         .font(MONO)
-        .color(t.fg)
+        .color(t.code_fg)
         .spans(line_spans(s, file, n, line))
         .single_line()
         .truncate();
@@ -161,7 +161,7 @@ fn line_row(s: &Gui, f: usize, n: u32) -> El {
             rune::Link::new(seg.start..seg.end, format!("s{n}:{k}"))
                 .role("button")
                 .label(format!("{}, {count} mutant{}", &line[seg.start..seg.end], if count == 1 { "" } else { "s" }))
-                .hover(rune::LinkPaint::new().bg(Color::WHITE.alpha(0.12))),
+                .hover(rune::LinkPaint::new().bg(t.tint.alpha(0.12))),
         );
     }
     let src = src.on_link(move |s: &mut Gui, id, tx| {
@@ -291,7 +291,7 @@ fn line_spans(s: &Gui, file: &File, n: u32, line: &str) -> Vec<Span> {
         let c = if m.running.is_some() { t.cell(m, false) } else { t.status(m.status) };
         for k in a..b.min(len) {
             under[k] = Some(c);
-            bg[k] = Some(Color::WHITE.alpha(0.08));
+            bg[k] = Some(t.tint.alpha(0.08));
         }
     }
 
@@ -349,7 +349,7 @@ fn paint_color(paint: Paint) -> Color {
             Syntax::Function => t.function,
             Syntax::Inserted => t.added,
             Syntax::Deleted => t.removed,
-            _ => t.fg,
+            _ => t.code_fg,
         },
     }
 }
@@ -371,7 +371,7 @@ fn diff_row(s: &Gui) -> El {
     let after = if span[2] > span[0] { "" } else { &line[b.max(a)..] };
     let pre = 2 + before.len();
     let mut del = Span::new(pre, pre + removed.len());
-    del.bg = Some(t.survived.alpha(0.3));
+    del.bg = Some(t.removed_bg.alpha(0.6));
     let mut list =
         col().key("diff-box").w_full().px(8.0).py(6.0).gap(2.0).radius(5.0).fill(t.panel).border(1.0, t.line).child(
             text(format!("- {before}{removed}{after}"))
@@ -390,7 +390,7 @@ fn diff_row(s: &Gui) -> El {
         let shown = if repl.is_empty() { "/* removed */" } else { repl.as_str() };
         let rest = after;
         let mut ins = Span::new(pre, pre + shown.len());
-        ins.bg = Some(t.killed.alpha(0.32));
+        ins.bg = Some(t.added_bg.alpha(0.6));
         list = list.child(
             row()
                 .key(format!("diff-m{i}"))
@@ -401,7 +401,7 @@ fn diff_row(s: &Gui) -> El {
                 .gap(6.0)
                 .center_y()
                 .radius(3.0)
-                .fill(if i == selected { Color::WHITE.alpha(0.07) } else { Color::TRANSPARENT })
+                .fill(if i == selected { t.tint.alpha(0.07) } else { Color::TRANSPARENT })
                 .on_press(move |s: &mut Gui| s.selected = Some(i))
                 .child(el().size(MARK, MARK).radius(1.5).fill(t.cell(m, s.pulse)))
                 .child(
