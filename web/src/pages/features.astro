@@ -1,0 +1,739 @@
+---
+import '@fontsource/fredoka/400.css';
+import '@fontsource/fredoka/500.css';
+import '@fontsource/fredoka/600.css';
+import '@fontsource/fredoka/700.css';
+import '@fontsource-variable/nunito';
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/500.css';
+import '../styles/landing.css';
+import '../styles/features.css';
+import SiteNav from '../components/SiteNav.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+
+const install = 'dotnet tool install -g dotnet-mutato';
+const title = 'Features — Mutato';
+const description =
+  'Everything Mutato brings to .NET mutation testing: single-compile Roslyn schemata, low-noise operators, fast in-process test hosts, isolation checks, run history, HTML reports, live GUI, and built-in MCP agent support.';
+
+const sections = [
+  { id: 'engine', label: 'Engine' },
+  { id: 'operators', label: 'Operators' },
+  { id: 'execution', label: 'Execution & hosts' },
+  { id: 'trust', label: 'Score trust' },
+  { id: 'incremental', label: 'History & scoping' },
+  { id: 'reports', label: 'Reports & UI' },
+  { id: 'onboarding', label: 'CI & migration' },
+  { id: 'agents', label: 'Agents & MCP' },
+];
+
+const defaultOperators = [
+  'Arithmetic (+ - * / %)',
+  'Comparison boundaries',
+  'Equality (== !=)',
+  'Logical (&& ||)',
+  'Bitwise & shifts',
+  'Compound assignments',
+  'Unary (!x)',
+  'Prefix & postfix ++/--',
+  'Boolean literals',
+  'String literals & string.Empty',
+  'Return values',
+  'Local initializer values',
+  'Pattern matching (is / and / or)',
+  'Bare-bool ternaries',
+  'Void statement removal',
+  'LINQ sibling swaps',
+  'String method swaps',
+];
+
+const optInFlags = [
+  '--guard-removal',
+  '--assignment-removal',
+  '--call-removal',
+  '--linq-unwrap',
+  '--force-conditionals',
+  '--pattern-constants',
+  '--math-methods',
+  '--date-time-units',
+  '--numeric-unary',
+  '--for-increments',
+  '--numeric-literals',
+  '--data-detail',
+  '--collection-literals (F#)',
+  '--option-defaults (F#)',
+  '--blank-predicates (F#)',
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#fef4dc" />
+  </head>
+  <body>
+    <SiteNav current="features" />
+
+    <main>
+      <!-- ============ HERO ============ -->
+      <section class="hero features-hero wrap">
+        <span class="pill">🥔 What Mutato does</span>
+        <h1><span class="paper">Every feature, <em>built for real suites</em>.</span></h1>
+        <div class="hero__copy">
+          <p class="hero__lede">
+            <span class="paper">Fast enough for pull requests. Honest enough to trust.</span>
+          </p>
+          <p class="hero__sub">
+            <span class="paper">
+              Mutato combines a single-compile source rewriter, curated low-noise operators,
+              warm in-process test hosts, runtime isolation checks, and first-class CI and
+              coding-agent workflows — in one .NET global tool.
+            </span>
+          </p>
+        </div>
+
+        <nav class="jump-nav" aria-label="Feature categories">
+          {
+            sections.map((section) => (
+              <a class="jump-pill" href={`#${section.id}`}>
+                {section.label}
+              </a>
+            ))
+          }
+        </nav>
+      </section>
+
+      <!-- ============ 1. ENGINE ============ -->
+      <section class="feature-section wrap" id="engine">
+        <div class="section__head">
+          <div class="section__eyebrow"><span class="paper">01 · Compilation &amp; Engine</span></div>
+          <h2><span class="paper">One compile, type-valid mutants</span></h2>
+          <p>
+            <span class="paper">
+              Mutato hooks straight into MSBuild’s compiler invocation — no project-graph
+              reconstruction and no per-mutant recompiles.
+            </span>
+          </p>
+        </div>
+
+        <div class="cards">
+          <article class="card">
+            <div class="card__icon">⚡</div>
+            <h3>Single-compile mutant schemata</h3>
+            <p>
+              Transparent <code>csc-mutato</code> and <code>fsc-mutato</code> wrappers weave every
+              mutant into one instrumented assembly. Flipping the active mutant is a single static
+              field write (~0&nbsp;µs).
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">🧬</div>
+            <h3>Type-aware C# rewriting</h3>
+            <p>
+              Operators run against Roslyn’s full semantic model so mutants are plausible,
+              compilable bugs. An in-process compile-error backstop (keeping your assembly name,
+              strong-name key, and <code>InternalsVisibleTo</code>) drops invalid mutants before
+              <code>csc</code> runs.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">📐</div>
+            <div class="card__head">
+              <h3>F# support</h3>
+              <span class="badge badge--early">Early</span>
+            </div>
+            <p>
+              A dedicated <code>fsc-mutato</code> front-end with layout-preserving splicing,
+              F#-native operators (<code>Option</code>/<code>ValueOption</code> flips,
+              <code>when</code> match guards, <code>List</code>/<code>Array</code>/<code>Seq</code>
+              swaps, pipeline and composition mutations), and printf format-string carve-outs.
+            </p>
+          </article>
+
+          <article class="card card--tint">
+            <div class="card__icon">🧼</div>
+            <h3>Zero-pollution build output</h3>
+            <p>
+              Instrumented builds redirect into private <code>obj/mutato</code> and
+              <code>bin/mutato-&lt;config&gt;</code> trees, keeping your incremental build intact
+              and ensuring mutated assemblies can never leak into <code>pack</code> or
+              <code>publish</code>.
+            </p>
+          </article>
+
+          <article class="card card--tint">
+            <div class="card__icon">📦</div>
+            <h3>Self-contained injected runtime</h3>
+            <p>
+              <code>MutantContext</code> is compiled into your target assembly as injected source —
+              nothing extra to deploy alongside your tests and no <code>deps.json</code> patching.
+            </p>
+          </article>
+
+          <article class="card card--tint">
+            <div class="card__icon">🚀</div>
+            <h3>Optimized &amp; precompiled runs</h3>
+            <p>
+              C# targets compile with <code>/optimize+</code> by default (preserving
+              <code>#if DEBUG</code> defines and matching stack frames), and <code>crossgen2</code>
+              ReadyToRun precompilation is cached across runs so fresh workers skip repeated JIT
+              work.
+            </p>
+          </article>
+        </div>
+
+        <div class="section__foot">
+          <a class="doc-link" href="/docs/how-it-works">Read how the engine works →</a>
+        </div>
+      </section>
+
+      <!-- ============ 2. OPERATORS ============ -->
+      <section class="feature-section wrap" id="operators">
+        <div class="section__head">
+          <div class="section__eyebrow"><span class="paper">02 · Mutation Operators</span></div>
+          <h2><span class="paper">Curated for signal, not survivor noise</span></h2>
+          <p>
+            <span class="paper">
+              Every operator is measured against real open-source .NET suites. High-signal
+              operators ship default-on; noisier ones stay opt-in.
+            </span>
+          </p>
+        </div>
+
+        <div class="cards cards--2">
+          <article class="card card--wide">
+            <div class="card__head">
+              <h3>Default-on C# operator catalog</h3>
+              <span class="badge badge--default">Default on</span>
+            </div>
+            <p>
+              Designed to catch real assertion gaps across control flow, arithmetic, LINQ chains,
+              string manipulation, return paths, and modern C# pattern matching — with overload
+              verification so sibling swaps never break compilation.
+            </p>
+            <ul class="chips" aria-label="Default-on C# operators">
+              {defaultOperators.map((op) => <li class="chip">{op}</li>)}
+            </ul>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">🔇</div>
+            <h3>Built-in noise suppression</h3>
+            <p>
+              A shared carve-out registry automatically skips never-asserted contexts so you don’t
+              spend time triaging equivalent noise:
+            </p>
+            <ul class="feature-list">
+              <li>
+                <strong>Diagnostic text &amp; logging:</strong> exception constructor messages,
+                <code>ILogger</code> calls, <code>Trace</code>/<code>Debug.Write*</code>, and
+                <code>GC.SuppressFinalize</code>.
+              </li>
+              <li>
+                <strong>Declared invariants:</strong> <code>Debug.Assert</code>,
+                <code>Trace.Assert</code>, BCL <code>ThrowIf*</code> guards,
+                <code>ThrowIfCancellationRequested</code>, and <code>ConfigureAwait(bool)</code>.
+              </li>
+              <li>
+                <strong>Standard exclusions:</strong> <code>[ExcludeFromCodeCoverage]</code>,
+                generated files (<code>.g.cs</code>, <code>.designer.cs</code>,
+                <code>&lt;auto-generated&gt;</code>), and Stryker-style <code>ignore-methods</code>
+                globs.
+              </li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">🗂️</div>
+            <h3>Automatic data &amp; range table collapse</h3>
+            <p>
+              Large static lookup tables and long character-range chains (like RFC/Unicode tables)
+              automatically collapse into two high-signal mutants instead of generating hundreds of
+              untested per-entry survivors.
+            </p>
+            <p>
+              Need entry-by-entry visibility? Pass <code>--data-detail</code> to expand them into a
+              separate data-coverage bucket that stays out of your main mutation score.
+            </p>
+          </article>
+
+          <article class="card card--wide card--tint">
+            <div class="card__head">
+              <h3>Opt-in operators for deeper sweeps</h3>
+              <span class="badge badge--optin">Opt-in flags &amp; config</span>
+            </div>
+            <p>
+              Turn on specialized or noisier operators per run via CLI flags or the
+              <code>operators</code> array in <code>.mutato/config.json</code>.
+            </p>
+            <ul class="chips" aria-label="Opt-in operator flags">
+              {optInFlags.map((flag) => <li class="chip chip--mono">{flag}</li>)}
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- ============ 3. EXECUTION & HOSTS ============ -->
+      <section class="feature-section wrap" id="execution">
+        <div class="section__head">
+          <div class="section__eyebrow"><span class="paper">03 · Execution &amp; Test Frameworks</span></div>
+          <h2><span class="paper">Warm in-process hosts, zero wasted test runs</span></h2>
+          <p>
+            <span class="paper">
+              Mutato is MTP-first and automatically selects the fastest in-process host your suite
+              supports.
+            </span>
+          </p>
+        </div>
+
+        <div class="host-card">
+          <div class="host-card__title">
+            <h3>Auto-selected test hosts</h3>
+            <span>Override any time with <code>--host</code></span>
+          </div>
+          <table class="host-table">
+            <thead>
+              <tr>
+                <th>Test framework</th>
+                <th>Host</th>
+                <th>How Mutato runs it</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>xUnit v3</td>
+                <td><code>xunit</code></td>
+                <td>Native in-process runner (auto-selected first).</td>
+              </tr>
+              <tr>
+                <td>TUnit</td>
+                <td><code>tunit</code></td>
+                <td>
+                  In-process TUnit engine — skips per-run MTP pipeline overhead while keeping hooks,
+                  injection, data sources, and conditional skips.
+                </td>
+              </tr>
+              <tr>
+                <td>NUnit 3.14+</td>
+                <td><code>nunit</code></td>
+                <td>
+                  Drives the suite’s own NUnit framework directly in-process — no VSTest adapter
+                  required, stopping on the first failing test.
+                </td>
+              </tr>
+              <tr>
+                <td>Microsoft Testing Platform</td>
+                <td><code>mtp</code></td>
+                <td>
+                  ALC-isolated, framework-agnostic host — lets the suite bind its own MTP and
+                  dependency versions cleanly.
+                </td>
+              </tr>
+              <tr>
+                <td>MSTest, xUnit v2, older NUnit</td>
+                <td><code>vstest</code></td>
+                <td>
+                  In-process VSTest adapter fallback — no <code>vstest.console</code> or
+                  <code>testhost</code> spawning overhead.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="cards">
+          <article class="card">
+            <div class="card__icon">🎯</div>
+            <h3>Coverage-filtered warm pool</h3>
+            <p>
+              One unmutated coverage pass maps which tests reach each mutant. Parallel warm workers
+              then rerun only the covering tests for every mutant, stopping at the first failure.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">🧩</div>
+            <h3>Multi-project &amp; multi-suite runs</h3>
+            <p>
+              Pass multiple <code>projects</code> and <code>test-projects</code> in one run. Mutato
+              resolves <code>ProjectReference</code> reach automatically, compiles each project
+              once, and skips mutants an earlier suite already killed.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">⏱️</div>
+            <h3>Hang guards &amp; cooperative hooks</h3>
+            <p>
+              Built-in <strong>loop</strong>, <strong>recursion</strong>, and <strong>await</strong>
+              guards unwind infinite loops and hung tasks in-process. Add the optional
+              <code>Mutato.Testing</code> package (<code>MutationTimeGuard.Wrap</code>,
+              <code>DeclareOperationSize</code>, <code>CancellationToken</code>) to turn fake-clock
+              and delay hangs into instant kills while staying inert under normal
+              <code>dotnet test</code>.
+            </p>
+          </article>
+
+          <article class="card card--wide card--tint">
+            <div class="card__icon">🔧</div>
+            <h3>Framework quirks &amp; discovery diagnostics</h3>
+            <p>
+              Mutato automatically configures <a href="https://github.com/VerifyTests/Verify">Verify</a>
+              for repeated in-process runs (<code>DisableRequireUniquePrefix</code>) without editing
+              your tests, and ships <code>mutato probe &lt;tests.dll&gt;</code> to diagnose test
+              discovery directly over Microsoft Testing Platform server mode.
+            </p>
+          </article>
+        </div>
+
+        <div class="section__foot">
+          <a class="doc-link" href="/docs/hooks">Learn about cooperative hooks →</a>
+        </div>
+      </section>
+
+      <!-- ============ 4. TRUSTWORTHINESS ============ -->
+      <section class="feature-section wrap" id="trust">
+        <div class="ink-band">
+          <div class="ink-band__head">
+            <div class="ink-band__eyebrow">04 · Score Trustworthiness</div>
+            <h2>Honest about its own verdicts</h2>
+            <p>
+              Long-lived warm workers are fast, but shared static state and caches can fabricate
+              both kills and survivors. Mutato polices worker isolation automatically instead of
+              hoping your suite is stateless.
+            </p>
+          </div>
+
+          <div class="ink-cards">
+            <article class="ink-card">
+              <h3>Static cold routing</h3>
+              <p>
+                Static constructors (<code>.cctor</code>), static field/property initializers, lazy
+                static initialization, and hits outside any test context are automatically routed
+                to fresh cold subprocesses — accelerated with known-killer checks and cold probes so
+                you pay for full-suite cold runs only when needed.
+              </p>
+            </article>
+
+            <article class="ink-card">
+              <h3>Built-in isolation checks</h3>
+              <ul>
+                <li>
+                  <strong>Second baseline pass</strong> (<code>--recheck</code>, default on) checks
+                  in-process idempotence and detects first-touch-only mutants.
+                </li>
+                <li>
+                  <strong>Clean replay</strong> re-runs a kill’s failing test unmutated to catch
+                  poisoned workers.
+                </li>
+                <li>
+                  <strong>Unreached &amp; first-touch reads</strong> re-verify cached-away survivors
+                  in fresh workers.
+                </li>
+                <li>
+                  <strong>Shared-failure check</strong> catches leaked MTP teardown errors.
+                </li>
+                <li>
+                  <strong>Order audit</strong> (<code>--audit-percent</code>) re-scores a slice in
+                  shuffled lanes to surface order-dependent state leaks.
+                </li>
+              </ul>
+            </article>
+
+            <article class="ink-card">
+              <h3>Self-healing &amp; transparent</h3>
+              <p>
+                Time budgets are derived strictly from baseline timings so a hanging mutant can
+                never inflate its own clock. Workers automatically recycle on sustained drift,
+                respawn on crashes, and requeue once under machine contention.
+              </p>
+              <p style="margin-top: 10px;">
+                Every health event surfaces in explicit <strong>trust notes</strong>, and verdicts
+                Mutato can’t stand behind are separated as <strong>untrusted</strong> rather than
+                quietly folded into your score.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 5. INCREMENTAL & HISTORY ============ -->
+      <section class="feature-section wrap" id="incremental">
+        <div class="section__head">
+          <div class="section__eyebrow"><span class="paper">05 · Incremental Runs &amp; History</span></div>
+          <h2><span class="paper">Fast PR gates and smarter reruns</span></h2>
+          <p>
+            <span class="paper">
+              Scope runs down to a single diff or namespace, and let Mutato remember what previous
+              runs already proved.
+            </span>
+          </p>
+        </div>
+
+        <div class="cards">
+          <article class="card">
+            <div class="card__icon">🌿</div>
+            <h3>Git-diff scoping (<code>--since</code>)</h3>
+            <p>
+              <code>mutato --since origin/main</code> uses merge-base semantics — including your
+              uncommitted edits — to mutate and score only changed lines, making mutation testing
+              practical as a pull-request check.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">🔍</div>
+            <h3>Flexible mutant &amp; test scoping</h3>
+            <p>
+              Narrow mutants by type/namespace prefix (<code>--filter</code>) or file glob
+              (<code>--files</code>), and include or exclude test classes uniformly across every
+              framework with <code>--test-class</code> and <code>--exclude-test-class</code>.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">🧠</div>
+            <h3>Persistent run history</h3>
+            <p>
+              Stored in your user cache and shared across git worktrees (or cached in CI with
+              <code>MUTATO_CACHE_DIR</code>):
+            </p>
+            <ul class="feature-list">
+              <li><strong>Known killers first</strong> — tries last run’s killer before slower tests.</li>
+              <li>
+                <strong>Steady verdict reuse</strong> — skips unchanged mutants via IL-level test
+                fingerprinting, with rotating 1-in-20 re-verification.
+              </li>
+              <li>
+                <strong>Flakiness detection</strong> — flags mutants whose verdict flipped without a
+                code or test change.
+              </li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- ============ 6. REPORTS & UX ============ -->
+      <section class="feature-section wrap" id="reports">
+        <div class="section__head">
+          <div class="section__eyebrow"><span class="paper">06 · Reports, Visualization &amp; Live UX</span></div>
+          <h2><span class="paper">Actionable diffs everywhere you work</span></h2>
+          <p>
+            <span class="paper">
+              Inspect survivors in a single-file HTML report, a Stryker dashboard, your terminal, or
+              a native live window.
+            </span>
+          </p>
+        </div>
+
+        <div class="cards cards--2">
+          <article class="card">
+            <div class="card__icon">📄</div>
+            <h3>Self-contained HTML report</h3>
+            <p>
+              Written by default to <code>.mutato/reports/mutation-report.html</code> with zero
+              external CSS, JS, or CDN dependencies — ready to upload and open directly as a single
+              GitHub Actions artifact.
+            </p>
+            <ul class="feature-list">
+              <li>Prehighlighted source code with ligatures disabled so diffs stay exact.</li>
+              <li>Click any underlined mutation to preview it inline in place.</li>
+              <li>
+                Survivor-first file summary, covering-test lists, <code>n</code>/<code>p</code>
+                keyboard navigation, and grouped fluent-return survivors.
+              </li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">📊</div>
+            <h3>Stryker-schema JSON output</h3>
+            <p>
+              Pass <code>--json &lt;path&gt;</code> to emit standard Stryker mutation-testing schema
+              JSON that drops straight into existing Stryker viewers, dashboards, and reporting
+              pipelines.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">🖥️</div>
+            <h3>Live terminal dashboard &amp; CI plain mode</h3>
+            <p>
+              Interactive runs render live progress cards, per-lane worker status, ETA, and an
+              optional terminal-graphics mascot — while keeping full scrollback intact.
+            </p>
+            <p>
+              Pipes, CI, and <code>--plain</code> switch automatically to byte-stable line output,
+              <code>--no-html</code> prints inline survivor diffs to stdout, and
+              <code>Ctrl-C</code> finishes in-flight mutants and writes a partial report before
+              exiting <code>130</code>.
+            </p>
+          </article>
+
+          <article class="card card--tint">
+            <div class="card__icon">🪟</div>
+            <div class="card__head">
+              <h3>Native live GUI (<code>mutato --gui</code>)</h3>
+              <span class="badge badge--early">Early</span>
+            </div>
+            <p>
+              Opens a GPU-rendered Rust/Rune window beside your terminal that stays open after the
+              run finishes. Watch a live defrag-style mutant map grouped by file light up as workers
+              score each mutant, click any file to inspect inline diffs and verdicts, toggle
+              light/dark themes, or record and replay run feeds.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- ============ 7. ONBOARDING & CI ============ -->
+      <section class="feature-section wrap" id="onboarding">
+        <div class="section__head">
+          <div class="section__eyebrow"><span class="paper">07 · Onboarding, CI &amp; Migration</span></div>
+          <h2><span class="paper">Drop into any repo in minutes</span></h2>
+          <p>
+            <span class="paper">
+              Zero-config discovery for quick trials, clean JSON config for teams, and a built-in
+              on-ramp from Stryker.NET.
+            </span>
+          </p>
+        </div>
+
+        <div class="cards">
+          <article class="card">
+            <div class="card__icon">✨</div>
+            <h3>Zero-config &amp; <code>mutato init</code></h3>
+            <p>
+              Run <code>mutato</code> directly to auto-discover your project and test pair, or run
+              <code>mutato init</code> for an interactive project checklist that writes
+              <code>.mutato/config.json</code> (with <code>$schema</code> editor autocomplete,
+              comments, and trailing commas) plus an automatic <code>.gitignore</code>.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">🔄</div>
+            <h3>Stryker.NET migration assistant</h3>
+            <p>
+              When <code>mutato init</code> detects a <code>stryker-config.json</code>, it offers to
+              import compatible settings (<code>--from-stryker</code>) — thresholds,
+              <code>since</code>, concurrency, globs, and <code>ignore-methods</code> — and scans
+              <code>// Stryker disable</code> comments with suggested
+              <code>[ExcludeFromCodeCoverage]</code> replacements.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">🚦</div>
+            <h3>CI gates &amp; clear exit codes</h3>
+            <p>
+              Set <code>thresholds.high</code> and <code>thresholds.break</code> on either the
+              <code>covered</code> (default) or <code>all</code> score basis. Clean exit codes keep
+              pipelines unambiguous: <code>0</code> pass, <code>1</code> build/baseline error,
+              <code>2</code> below break threshold, <code>130</code> aborted.
+            </p>
+          </article>
+        </div>
+
+        <div class="section__foot">
+          <a class="doc-link" href="/docs/configuration">Explore configuration &amp; CI recipes →</a>
+        </div>
+      </section>
+
+      <!-- ============ 8. AGENTS & MCP ============ -->
+      <section class="feature-section wrap" id="agents">
+        <div class="section__head">
+          <div class="section__eyebrow"><span class="paper">08 · AI Coding Agents &amp; Automation</span></div>
+          <h2><span class="paper">Built for agents and background runs</span></h2>
+          <p>
+            <span class="paper">
+              Long mutation sweeps shouldn’t tie up a shell or an agent session. Start detached,
+              inspect survivors by stable handle, and recheck only the mutants you targeted.
+            </span>
+          </p>
+        </div>
+
+        <div class="cards">
+          <article class="card">
+            <div class="card__icon">🤖</div>
+            <h3>Built-in MCP server</h3>
+            <p>
+              <code>mutato mcp</code> serves 7 read/run tools over stdio —
+              <code>describe_setup</code>, <code>start_run</code>, <code>run_status</code>,
+              <code>list_survivors</code>, <code>get_mutant</code>, <code>recheck</code>, and
+              <code>cancel_run</code>. The server never edits code; your agent writes the tests and
+              verifies them.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">🛰️</div>
+            <h3>Detached background runs</h3>
+            <p>
+              <code>mutato run --detach</code> outlives the shell or agent that started it, defaults
+              to diff-only scope against the default branch (so nobody triggers a two-hour run by
+              accident), and enforces one run at a time per clone across worktrees.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card__icon">🏷️</div>
+            <h3>Stable handles &amp; targeted rechecks</h3>
+            <p>
+              Every mutant gets a line-number-independent 12-hex handle. After writing tests, run
+              <code>mutato recheck &lt;handle&gt;…</code> to re-verify just those mutants’ files
+              with run history doing the heavy lifting.
+            </p>
+          </article>
+        </div>
+
+        <div class="snippet-grid">
+          <div class="snippet">
+            <div class="snippet__label">Connect via MCP (e.g. Claude Code)</div>
+            <pre><span class="p">$</span> claude mcp add mutato -- dnx --yes dotnet-mutato mcp</pre>
+          </div>
+          <div class="snippet">
+            <div class="snippet__label">Or drive detached runs from the CLI</div>
+            <pre><span class="p">$</span> mutato run --detach        <span class="c"># start diff-scoped run in background</span>
+<span class="p">$</span> mutato status --wait 60    <span class="c"># follow phase, progress, and ETA</span>
+<span class="p">$</span> mutato survivors           <span class="c"># page through survived handles</span>
+<span class="p">$</span> mutato recheck f43b3da04765 <span class="c"># verify after adding a test</span></pre>
+          </div>
+        </div>
+
+        <div class="section__foot">
+          <a class="doc-link" href="/docs/agents">Read the agents &amp; background runs guide →</a>
+        </div>
+      </section>
+
+      <!-- ============ CTA ============ -->
+      <section class="cta-band wrap">
+        <div class="cta-card">
+          <h2>Ready to test your tests? 🥔</h2>
+          <p>
+            Free &amp; open source (MIT) · C# &amp; F# (early) · xUnit, TUnit, NUnit, MSTest &amp;
+            MTP
+          </p>
+          <span class="cmd"><span class="prompt">$</span>{install}</span>
+          <div class="cta-actions">
+            <a class="btn btn--primary" href="/docs/getting-started">Get started</a>
+            <a class="btn btn--ghost" href="/docs">Read the docs</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <SiteFooter />
+  </body>
+</html>
