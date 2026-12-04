@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'parse5';
 
 const PLACEHOLDER = "'inline-script-hashes'";
 
@@ -39,21 +40,10 @@ export default function cspHashes() {
         const problems = [];
 
         for (const file of await htmlFiles(root)) {
-          const html = await readFile(file, 'utf8');
           const page = relative(root, file);
-          for (const [, attrs, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
-            if (/\ssrc\s*=/i.test(` ${attrs}`)) continue;
-            const type = /\stype\s*=\s*["']?([^"'\s>]*)/i.exec(` ${attrs}`)?.[1] ?? '';
-            if (!EXECUTABLE.test(type.trim())) continue;
-            // Browsers hash the text after the parser turns CRLF into LF.
-            const digest = createHash('sha256').update(body.replace(/\r\n?/g, '\n'), 'utf8');
-            hashes.add(`'sha256-${digest.digest('base64')}'`);
-          }
-          // A hash can't allow these; only 'unsafe-inline' (or 'unsafe-hashes') could.
-          for (const [tag] of html.matchAll(/<[a-z][^>]*?\son[a-z]+\s*=[^>]*>/gi))
-            problems.push(`${page}: inline event handler in ${tag.slice(0, 80)}`);
-          for (const [attr] of html.matchAll(/\s(?:href|src|action|formaction)\s*=\s*["']?\s*javascript:/gi))
-            problems.push(`${page}: javascript: URL in ${attr.trim()}`);
+          const found = scanHtml(await readFile(file, 'utf8'));
+          for (const hash of found.hashes) hashes.add(hash);
+          for (const problem of found.problems) problems.push(`${page}: ${problem}`);
         }
 
         const headersPath = join(root, '_headers');
@@ -72,6 +62,56 @@ export default function cspHashes() {
       },
     },
   };
+}
+
+// Attributes that take a URL a browser could navigate to or load as script.
+const URL_ATTRIBUTES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href']);
+
+/**
+ * Parses one page the way a browser does (parse5 follows the HTML spec, so attribute values
+ * arrive with character references decoded) and returns the CSP hash of each inline script,
+ * plus what a hash can't allow: inline event handlers and javascript: URLs.
+ * @param {string} html
+ * @returns {{ hashes: string[], problems: string[] }}
+ */
+export function scanHtml(html) {
+  /** @type {string[]} */
+  const hashes = [];
+  /** @type {string[]} */
+  const problems = [];
+  /** @param {any} node */
+  const visit = (node) => {
+    if (node.attrs) {
+      const attrs = new Map(node.attrs.map((/** @type {any} */ a) => [qualified(a), a.value]));
+      for (const [name, value] of attrs) {
+        if (/^on/i.test(name)) problems.push(`inline event handler ${name}= on <${node.tagName}>`);
+        else if (URL_ATTRIBUTES.has(name) && isJavaScriptUrl(value))
+          problems.push(`javascript: URL in <${node.tagName} ${name}>`);
+      }
+      if (node.tagName === 'script' && !attrs.has('src') && EXECUTABLE.test((attrs.get('type') ?? '').trim())) {
+        // parse5 has already turned CRLF into LF, as the browser does before hashing.
+        const body = node.childNodes.map((/** @type {any} */ c) => c.value ?? '').join('');
+        hashes.push(`'sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}'`);
+      }
+    }
+    for (const child of node.childNodes ?? []) visit(child);
+    if (node.content) visit(node.content); // <template>
+  };
+  visit(parse(html));
+  return { hashes, problems };
+}
+
+/** @param {{ name: string, prefix?: string }} attr */
+const qualified = (attr) => (attr.prefix ? `${attr.prefix}:${attr.name}` : attr.name);
+
+/**
+ * Whether a (decoded) attribute value resolves to a javascript: URL. The URL parser strips
+ * leading and trailing C0 controls and spaces, and drops tabs and newlines anywhere.
+ * @param {string} value
+ */
+export function isJavaScriptUrl(value) {
+  const url = value.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '');
+  return /^javascript:/i.test(url);
 }
 
 /** @param {string} dir @returns {Promise<string[]>} */
