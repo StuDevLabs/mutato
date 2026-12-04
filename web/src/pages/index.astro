@@ -122,27 +122,24 @@ const structuredData = {
             !matchMedia('(prefers-reduced-motion: reduce)').matches
           ) {
             const quarter = 0.25;
-            let viewerPaused = false;
-            // Our own pause() calls whose (queued) pause events haven't arrived yet. A count, not
-            // a flag: scrolling out, in and out again can queue two before either is delivered.
-            let ourPauses = 0;
-            video.addEventListener('pause', () => {
-              if (ourPauses > 0) ourPauses--;
-              else viewerPaused = true;
-            });
-            video.addEventListener('play', () => (viewerPaused = false));
+            // Whether to play it the next time it's in view: at first, and after we paused it on
+            // the way out. Decided from video.paused when visibility changes, never from the
+            // queued pause/play events, so no delivery order can mistake the viewer's pause for
+            // ours or ours for theirs. A viewer who pauses it in view keeps it paused.
+            let resume = true;
             new IntersectionObserver(
               (entries) => {
                 // A batch can hold an enter and an exit; the last record is the current state.
                 const entry = entries[entries.length - 1];
                 const inView = entry.isIntersecting && entry.intersectionRatio >= quarter;
-                if (inView && video.paused && !viewerPaused) {
+                if (inView) {
                   // Rejected when the browser blocks autoplay (iOS Low Power Mode): the
                   // poster and controls stay.
-                  video.play().catch(() => {});
-                } else if (!inView && !video.paused) {
-                  ourPauses++;
+                  if (resume && video.paused) video.play().catch(() => {});
+                  resume = false;
+                } else if (!video.paused) {
                   video.pause();
+                  resume = true;
                 }
               },
               { threshold: quarter },
