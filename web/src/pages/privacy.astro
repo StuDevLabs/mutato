@@ -23,7 +23,7 @@ const description =
   <body>
     <SiteNav />
 
-    <main id="main">
+    <main id="main" tabindex="-1">
       <section class="section wrap privacy">
         <div class="section__head">
           <div class="section__eyebrow"><span class="paper">Privacy</span></div>
@@ -48,6 +48,10 @@ const description =
             <a href="https://www.cloudflare.com/privacypolicy/">privacy policy</a> covers that
             data.
           </p>
+          <p>
+            To make clicks feel instant, the site fetches a page when you hover over or focus a
+            link to it, so a page can show up in those logs without being opened.
+          </p>
 
           <h2>Storage in your browser</h2>
           <p>
@@ -58,8 +62,8 @@ const description =
 
           <h2>Questions</h2>
           <p>
-            <!-- TODO(privacy-contact): Stu to choose the public contact; replace this placeholder. -->
-            <mark class="privacy__todo">[Contact to be decided]</mark>
+            Ask in a
+            <a href="https://github.com/StuDevLabs/mutato/issues">GitHub issue</a>.
           </p>
 
           <p class="privacy__updated">Last updated 4 December 2026.</p>
@@ -112,10 +116,5 @@ const description =
   .privacy__updated {
     font-size: 14px;
     color: var(--muted);
-  }
-  .privacy__todo {
-    background: #ffe08a;
-    padding: 2px 6px;
-    border-radius: 6px;
   }
 </style>
