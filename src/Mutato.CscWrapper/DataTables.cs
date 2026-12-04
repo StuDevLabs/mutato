@@ -157,8 +157,8 @@ sealed partial class SchemataRewriter
     }
 
     // A single static-data-table entry counts as immutable DATA when it is a literal, a
-    // unary-signed literal, a constant expression, an object creation whose arguments and initializer values are
-    // themselves data (new("string", format: "date"), new()), or a dictionary/indexer entry
+    // unary-signed literal, a constant expression, an object creation or tuple whose arguments and initializer
+    // values are themselves data (new("string", format: "date"), new(), ("AElig", 0xC6, null)), or a dictionary/indexer entry
     // `[key] = value` whose VALUE is data (the key is table structure, not mutated content).
     // This lets A3 collapse lookup tables of small record/struct values, not just tables of
     // bare literals — a static `Dictionary<K, V>` of `new(...)` entries is data, not logic.
@@ -169,12 +169,14 @@ sealed partial class SchemataRewriter
         MemberAccessExpressionSyntax ma when IsStringEmpty(ma) => true,
         PrefixUnaryExpressionSyntax { Operand: LiteralExpressionSyntax } u when u.IsKind(
             SyntaxKind.UnaryMinusExpression) || u.IsKind(SyntaxKind.UnaryPlusExpression) => true,
+        // A tuple of data (`("AElig", 0xC6, null)`, #804) is the same record as `new Entry("AElig", 0xC6, null)`.
+        TupleExpressionSyntax t => t.Arguments.All(a => IsDataEntry(a.Expression)),
         // `[key] = value` dictionary/indexer initializer (ImplicitElementAccess LHS). Property
         // initializers (`Prop = x`, an IdentifierName LHS) are deliberately NOT matched.
-        // A reference value (#684) also needs data keys: a computed key (`[prefix + "a"] = Rule`) is
-        // logic the collapse would hide. Literal values keep accepting any key, as before.
+        // A reference or constant-collection value (#684, #804) also needs data keys: a computed key
+        // (`[prefix + "a"] = Rule`) is logic the collapse would hide. Data values keep accepting any key.
         AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax lhs } a => IsDataEntry(a.Right)
-            || (IsStaticReference(a.Right) && lhs.ArgumentList.Arguments.All(k => IsDataEntry(k.Expression))),
+            || (IsDataValue(a.Right) && lhs.ArgumentList.Arguments.All(k => IsDataEntry(k.Expression))),
         // `{ key, value }` Add-style entry (new Dictionary<K, V> { { "a", "b" }, … }, or any
         // collection type with a multi-argument Add): data when the key is and every value is.
         InitializerExpressionSyntax c when c.IsKind(SyntaxKind.ComplexElementInitializerExpression) =>
@@ -195,8 +197,24 @@ sealed partial class SchemataRewriter
     // PluralRules, `{ "az", Singular }` ×149). Such an entry holds no logic of its own; the member
     // it names keeps its own mutants. A reference is a bare name or a dotted chain of names, with
     // no call, index or `?.` in it. Locals, parameters and instance state are runtime values, not
-    // data, so a table naming them keeps its per-key mutants.
-    private bool IsDataValue(ExpressionSyntax e) => IsDataEntry(e) || IsStaticReference(e);
+    // data, so a table naming them keeps its per-key mutants. A constant collection of such values
+    // (#804: Starling's `["flex"] = [PropertyId.FlexGrow, PropertyId.FlexShrink, PropertyId.FlexBasis]`)
+    // is data too: a collection expression or an unsized array creation whose every element is a
+    // datum or a static reference (an enum member, a const). It is not itself a table entry: a
+    // collection of collections stays per-element.
+    private bool IsDataValue(ExpressionSyntax e) => IsDataEntry(e) || IsStaticReference(e) || IsConstantCollection(e);
+
+    private bool IsConstantCollection(ExpressionSyntax e) => e switch
+    {
+        CollectionExpressionSyntax c => c.Elements.All(
+            x => x is ExpressionElementSyntax ee && IsElementValue(ee.Expression)),
+        ImplicitArrayCreationExpressionSyntax a => a.Initializer.Expressions.All(IsElementValue),
+        // A size beside an initializer must be a constant (CS0150), so it holds no logic either.
+        ArrayCreationExpressionSyntax { Initializer: { } init } => init.Expressions.All(IsElementValue),
+        _ => false,
+    };
+
+    private bool IsElementValue(ExpressionSyntax e) => IsDataEntry(e) || IsStaticReference(e);
 
     private bool IsStaticReference(ExpressionSyntax e)
     {

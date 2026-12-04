@@ -341,3 +341,191 @@ public class MemberReferenceTableTests
         await Assert.That(r.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(0).Because(r.Dump());
     }
 }
+
+/// <summary>
+/// #804: two table shapes from Starling. A tuple of data (<c>("AElig", 0xC6, null)</c>, the WHATWG
+/// entity table's 2,231 entries) is the same record as <c>new Entry("AElig", 0xC6, null)</c>, and a keyed
+/// entry whose value is a constant collection (<c>["flex"] = [PropertyId.FlexGrow, …]</c>) holds no
+/// logic. Both collapse; the guards for computed keys, runtime values, directives and keys that declare or
+/// assign a variable still keep the per-entry mutants, and a switch expression's arms are not a table.
+/// </summary>
+public class TupleAndConstantCollectionTableTests
+{
+    private const string Tables = """
+        using System;
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public enum Prop { A, B, C, D, E, F, G, H, I, J }
+
+        public static class Entities
+        {
+            private static readonly (string Name, int Cp1, int? Cp2)[] Table =
+            [
+                ("AElig", 0xC6, null), ("AMP", 0x26, null), ("Aacute", 0xC1, null), ("Abreve", 0x102, null),
+                ("Acirc", 0xC2, null), ("Acy", 0x410, null), ("Afr", 0x1D504, null), ("NotEqualTilde", 0x2242, 0x338),
+                ("minus", -1, null), (string.Empty, +0, null),
+            ];
+
+            public static int Count => Table.Length;
+        }
+
+        public static class Pairs
+        {
+            private static readonly (string, (int, string))[] Nested = new[]
+            {
+                ("a", (1, "x")), ("b", (2, "y")), ("c", (3, "z")), ("d", (4, "w")), ("e", (5, "v")),
+                ("f", (6, "u")), ("g", (7, "t")), ("h", (8, "s")), ("i", (9, "r")),
+            };
+
+            private static readonly Dictionary<string, (int Lo, int Hi)> Ranges = new()
+            {
+                ["a"] = (1, 2), ["b"] = (3, 4), ["c"] = (5, 6), ["d"] = (7, 8), ["e"] = (9, 10),
+                ["f"] = (11, 12), ["g"] = (13, 14), ["h"] = (15, 16), ["i"] = (17, 18),
+            };
+
+            public static int Count => Nested.Length + Ranges.Count;
+        }
+
+        public static class Shorthands
+        {
+            private const Prop Last = Prop.J;
+
+            private static readonly Dictionary<string, Prop[]> Longhands = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["a"] = [Prop.A, Prop.B], ["b"] = [Prop.C], ["c"] = new[] { Prop.D, Prop.E },
+                ["d"] = new Prop[] { Prop.F }, ["e"] = [], ["f"] = [Last], ["g"] = [Prop.G, Prop.H],
+                ["h"] = [Prop.I], ["i"] = [Shorthands.Last],
+            };
+
+            private static readonly Dictionary<string, int[]> Codes = new()
+            {
+                { "a", [1, 2] }, { "b", new[] { 3 } }, { "c", new int[1] { 4 } }, { "d", [-5] }, { "e", [] },
+                { "f", [int.MaxValue] }, { "g", [7, 8] }, { "h", [9] }, { "i", [10] },
+            };
+
+            public static int Count(string key) => Longhands.TryGetValue(key, out var v) ? v.Length : Codes[key].Length;
+        }
+        """;
+
+    [Test]
+    public async Task Tuple_and_constant_collection_tables_collapse_into_one_data_table_mutant_each()
+    {
+        var r = Snippets.Rewrite(Tables);
+        await Snippets.AssertMutatedCompiles(r);
+        foreach (var (type, tables) in new[] { ("Entities", 1), ("Pairs", 2), ("Shorthands", 2) })
+        {
+            await Assert.That(r.Catalog.Count(m => m.DeclaringType.EndsWith(type) && m.Category == "DataTable"))
+                .IsEqualTo(tables).Because(r.Dump());
+        }
+        await Assert.That(r.Catalog.Where(m => m.MethodName == ".cctor" && m.Category != "DataTable")).IsEmpty()
+            .Because(r.Dump());
+    }
+
+    [Test]
+    public async Task Data_detail_restores_a_tuple_tables_entries_as_data()
+    {
+        var r = Snippets.Rewrite(Tables, dataDetail: true);
+        await Snippets.AssertMutatedCompiles(r);
+        var entities = r.Catalog.Where(m => m.DeclaringType.EndsWith("Entities") && m.Category == "String").ToList();
+        await Assert.That(entities.Count).IsGreaterThanOrEqualTo(9).Because(r.Dump());
+        await Assert.That(entities.Where(m => !m.Data)).IsEmpty().Because(r.Dump());
+        await Assert.That(r.Catalog.Where(m => m.MethodName == ".cctor" && m.Category == "String" && !m.Data))
+            .IsEmpty().Because(r.Dump());
+    }
+
+    // Each of these is in a data context (a table factory) but holds something the collapse would hide.
+    private const string Guarded = """
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public enum Prop { A, B, C, D, E, F, G, H, I, J }
+
+        public record Keyword(string Text);
+
+        public static class Tables
+        {
+            // A computed key: logic, even when the value is a constant collection.
+            public static Dictionary<string, Prop[]> Computed(string prefix) => new()
+            {
+                [prefix + "a"] = [Prop.A], [prefix + "b"] = [Prop.B], [prefix + "c"] = [Prop.C],
+                [prefix + "d"] = [Prop.D], [prefix + "e"] = [Prop.E], [prefix + "f"] = [Prop.F],
+                [prefix + "g"] = [Prop.G], [prefix + "h"] = [Prop.H], [prefix + "i"] = [Prop.I],
+            };
+
+            // A collection naming a parameter holds a runtime value.
+            public static Dictionary<string, Prop[]> Runtime(Prop p) => new()
+            {
+                ["a"] = [p, Prop.A], ["b"] = [p], ["c"] = [p], ["d"] = [p], ["e"] = [p],
+                ["f"] = [p], ["g"] = [p], ["h"] = [p], ["i"] = [p],
+            };
+
+            // A tuple holding a call runs logic.
+            public static (string, int)[] Calls() =>
+            [
+                ("a", Code()), ("b", Code()), ("c", Code()), ("d", Code()), ("e", Code()),
+                ("f", Code()), ("g", Code()), ("h", Code()), ("i", Code()),
+            ];
+
+            private static int Code() => 1;
+
+            // A directive inside: the schema can't repeat it.
+            public static (string, int)[] Conditional() =>
+            [
+                ("a", 1), ("b", 2), ("c", 3), ("d", 4), ("e", 5), ("f", 6), ("g", 7), ("h", 8), ("i", 9),
+        #if NEVER
+                ("z", 0),
+        #endif
+            ];
+
+            // A key that declares a variable would be declared again in the one-entry arm.
+            public static Dictionary<int, Prop[]> Declared() => new()
+            {
+                [Key(out var k)] = [Prop.A], [1] = [Prop.B], [2] = [Prop.C], [3] = [Prop.D], [4] = [Prop.E],
+                [5] = [Prop.F], [6] = [Prop.G], [7] = [Prop.H], [8] = [Prop.I],
+            };
+
+            // A key that first-assigns an out parameter would leave it unassigned in the one-entry arm.
+            public static Dictionary<int, (string, int)> Keyed(out int last) => new()
+            {
+                [0] = ("a", 0), [last = 1] = ("b", 1), [2] = ("c", 2), [3] = ("d", 3), [4] = ("e", 4),
+                [5] = ("f", 5), [6] = ("g", 6), [7] = ("h", 7), [8] = ("i", 8),
+            };
+
+            private static int Key(out int k) => k = 0;
+
+            // Not a table (#804 "Not this"): each arm is an initial value a test can pin.
+            public static Keyword Initial(Prop p) => p switch
+            {
+                Prop.A => new Keyword("inline"), Prop.B => new Keyword("auto"), Prop.C => new Keyword("none"),
+                Prop.D => new Keyword("normal"), Prop.E => new Keyword("static"), Prop.F => new Keyword("visible"),
+                Prop.G => new Keyword("ltr"), Prop.H => new Keyword("start"), Prop.I => new Keyword("baseline"),
+                _ => new Keyword("initial"),
+            };
+        }
+        """;
+
+    [Test]
+    public async Task Guarded_shapes_keep_their_per_entry_mutants()
+    {
+        var r = Snippets.Rewrite(Guarded);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Recovery.Files.SelectMany(f => f.Losses)).IsEmpty().Because(r.Dump());
+        await Assert.That(r.Catalog.Where(m => m.Category == "DataTable")).IsEmpty().Because(r.Dump());
+        foreach (var (member, strings) in new[]
+        {
+            ("Computed", 9),
+            ("Runtime", 9),
+            ("Calls", 9),
+            ("Conditional", 9),
+            ("Keyed", 9),
+            ("Initial", 10),
+        })
+        {
+            await Assert.That(r.In(member).Count(m => m.Category == "String")).IsEqualTo(strings)
+                .Because($"{member}\n{r.Dump()}");
+        }
+    }
+}
