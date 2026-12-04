@@ -119,8 +119,9 @@ public sealed record RunOutcome(
             }
         }
 
-        // Zero denominator (nothing covered, or nothing scored at all) is a 0% score, not a NaN.
-        int denom = killed + survived;
+        // Zero denominator (no mutants scored at all) is a 0% score, not a NaN.
+        // NoCoverage counts in the denominator (as in Stryker / mutation-testing-elements).
+        int denom = killed + survived + nocov;
         return new RunOutcome(catalog, verdicts, scored, killed, survived, nocov, pending,
             denom == 0 ? 0 : 100.0 * killed / denom, dataKilled, dataDenom)
         {
@@ -152,12 +153,6 @@ public sealed record RunOutcome(
     {
         get; private init;
     }
-
-    /// <summary>The score with NoCoverage counted as survived, the one Stryker headlines (#575). 0 when nothing
-    /// was scored.</summary>
-    public double ScoreAll => Killed + Survived + NoCoverage == 0
-        ? 0
-        : 100.0 * Killed / (Killed + Survived + NoCoverage);
 
     /// <summary>The files holding the most NoCoverage mutants, most first: where a test would reach the most
     /// untested mutants (#575). Keyed by source path, or by declaring type for a mutant without one.</summary>

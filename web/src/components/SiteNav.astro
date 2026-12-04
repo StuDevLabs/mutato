@@ -2,7 +2,7 @@
 import MutatoMark from '../assets/mutato-mark.svg';
 
 interface Props {
-  current?: 'home' | 'features';
+  current?: 'home' | 'features' | 'vs-stryker';
 }
 
 const { current } = Astro.props;
@@ -23,6 +23,13 @@ const repo = 'https://github.com/StuDevLabs/mutato';
         aria-current={current === 'features' ? 'page' : undefined}
       >
         Features
+      </a>
+      <a
+        class:list={['nav__link', current === 'vs-stryker' && 'nav__link--active']}
+        href="/vs-stryker/"
+        aria-current={current === 'vs-stryker' ? 'page' : undefined}
+      >
+        vs Stryker
       </a>
       <a class="nav__link nav__docs" href="/docs/">Docs</a>
       <a class="nav__link nav__docs nav__docs--secondary" href="/docs/how-it-works/">How it works</a>

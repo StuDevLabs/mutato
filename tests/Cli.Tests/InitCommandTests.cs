@@ -154,7 +154,6 @@ public class InitCommandTests : IDisposable
         var cfg = MutationConfig.Load(null, _root, out _, diag);
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(95);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(80);
-        await Assert.That(cfg.Thresholds?.Basis).IsEqualTo("all");
         await Assert.That(cfg.Since).IsEqualTo("develop");
         await Assert
             .That(diag.ToString())

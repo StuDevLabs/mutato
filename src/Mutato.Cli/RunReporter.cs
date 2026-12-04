@@ -108,8 +108,7 @@ internal sealed class RunReporter : IDisposable
                 Unverified = s.Unverified,
                 Timeouts = s.TimeoutCoop + s.TimeoutHard,
                 Pending = s.Scored - s.Killed - s.Survived - s.NoCoverage - s.Unverified,
-                Score = Math.Round(ScoreBases.Of(s.Basis, s.Killed, s.Survived, s.NoCoverage).Score, 1),
-                Basis = s.Basis == ScoreBasis.All ? "all" : "covered",
+                Score = Math.Round(SummaryRenderer.MeasuredScore(s).Score, 1),
             },
             Eta = null,
         }, force: true);

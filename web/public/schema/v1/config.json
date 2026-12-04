@@ -215,15 +215,6 @@
           "minimum": 0,
           "maximum": 100,
           "description": "Minimum score percentage required to pass; scores below this display as failing and exit with code 2 (useful as a CI gate). Overridden by --threshold-break."
-        },
-        "basis": {
-          "type": "string",
-          "enum": [
-            "covered",
-            "all"
-          ],
-          "default": "covered",
-          "description": "Which score high and break compare against (default: \"covered\"). \"covered\" excludes mutants no test reaches; \"all\" counts uncovered mutants as survived, matching Stryker's score (set automatically by mutato init --from-stryker). Overridden by --threshold-basis."
         }
       }
     }

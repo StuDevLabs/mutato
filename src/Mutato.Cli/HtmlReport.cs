@@ -23,7 +23,6 @@ public static class HtmlReport
         string title,
         IReadOnlyDictionary<int, string[]>? coveredBy = null,
         IReadOnlyList<string>? trustNotes = null,
-        ScoreBasis basis = ScoreBasis.Covered,
         Func<Mutant, string>? targetOf = null,
         ReportTests? tests = null)
     {
@@ -59,13 +58,8 @@ public static class HtmlReport
             w.WriteString("title", title);
             w.WriteString("generated", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
             w.WriteString("tool", ToolVersion());
-            // Which score leads the header (#575): the one the verdict and the break gate read. The header scores
-            // come from the run's own counts, not from the mutants below: a mutant with no source location is
-            // scored but not listed, and the header must show the number the gate reads (CodeRabbit).
-            if (basis == ScoreBasis.All)
-            {
-                w.WriteString("basis", "all");
-            }
+            // The header score comes from the run's own counts, not from the mutants below: a mutant with no source
+            // location is scored but not listed, and the header must show the number the gate reads (CodeRabbit).
             w.WriteStartObject("totals");
             w.WriteNumber("killed", outcome.Killed);
             w.WriteNumber("survived", outcome.Survived);

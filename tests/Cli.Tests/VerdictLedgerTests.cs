@@ -44,8 +44,8 @@ public class VerdictLedgerTests
         await Assert.That(o.Survived).IsEqualTo(1);
         await Assert.That(o.NoCoverage).IsEqualTo(1);
         await Assert.That(o.Pending).IsEqualTo(1);
-        // Score is killed over COVERED (killed + survived) — no-coverage and pending stay out.
-        await Assert.That(o.Score).IsEqualTo(100.0 * 2 / 3);
+        // Score is killed over (killed + survived + no-coverage) — pending stays out.
+        await Assert.That(o.Score).IsEqualTo(100.0 * 2 / 4);
         await Assert.That(o.Of(catalog[0]).Millis).IsEqualTo(12);
     }
 
@@ -206,13 +206,11 @@ public class VerdictLedgerTests
                 .Select(m => m!["status"]!.GetValue<string>())
                 .ToList();
 
-            // mutation-testing-elements calculateMetrics: detected = Killed + Timeout; covered = detected + Survived;
-            // valid = covered + NoCoverage; Ignored, Pending, CompileError and RuntimeError are in neither.
+            // mutation-testing-elements calculateMetrics: detected = Killed + Timeout;
+            // valid = detected + Survived + NoCoverage; Ignored, Pending, CompileError and RuntimeError stay out.
             int detected = statuses.Count(s => s is "Killed" or "Timeout");
-            int covered = detected + statuses.Count(s => s == "Survived");
-            int valid = covered + statuses.Count(s => s == "NoCoverage");
-            await Assert.That(100.0 * detected / covered).IsEqualTo(outcome.Score);
-            await Assert.That(100.0 * detected / valid).IsEqualTo(outcome.ScoreAll);
+            int valid = detected + statuses.Count(s => s is "Survived" or "NoCoverage");
+            await Assert.That(100.0 * detected / valid).IsEqualTo(outcome.Score);
             await Assert.That(statuses.Count(s => s == "Ignored")).IsEqualTo(outcome.Unverified + 1);
         }
         finally

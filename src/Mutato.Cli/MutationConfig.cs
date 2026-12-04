@@ -179,12 +179,6 @@ public sealed class MutationConfig
         {
             get; set;
         }
-        /// <summary>The score <c>high</c> and <c>break</c> compare against: <c>covered</c> (the default) or
-        /// <c>all</c>, which counts NoCoverage as survived as Stryker does (#575). See <see cref="ScoreBasis"/>.</summary>
-        public string? Basis
-        {
-            get; set;
-        }
         [JsonExtensionData]
         public Dictionary<string, JsonElement>? UnknownKeys
         {

@@ -5,6 +5,7 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
 
 - **Landing page** — `src/pages/index.astro` (custom "toy sticker" design, owns `/`).
 - **Features page** — `src/pages/features.astro` (dedicated marketing overview at `/features`).
+- **vs Stryker page** — `src/pages/vs-stryker.astro` (side-by-side comparison with Stryker.NET at `/vs-stryker`).
 - **Docs** — `src/content/docs/docs/*` (Starlight, served under `/docs`).
 - **Brand skin for docs** — `src/styles/theme.css`.
 - **Docs for agents** — `/llms.txt`, `/llms-full.txt` and a Markdown twin of every docs

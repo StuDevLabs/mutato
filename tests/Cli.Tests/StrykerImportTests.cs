@@ -45,9 +45,6 @@ public class StrykerImportTests
 
         await Assert.That(m.Config.Thresholds?.High).IsEqualTo(95);
         await Assert.That(m.Config.Thresholds?.Break).IsEqualTo(80);
-        // Stryker's thresholds read a score that counts NoCoverage as survived (#575).
-        await Assert.That(m.Config.Thresholds?.Basis).IsEqualTo("all");
-        await Assert.That(m.Imported).Contains(i => i.StartsWith("thresholds.basis all", StringComparison.Ordinal));
         await Assert.That(m.Config.Since).IsEqualTo("develop");
         await Assert.That(m.ProjectName).IsEqualTo("Html2Markdown.csproj");
         await Assert.That(DroppedKeys(m)).IsEquivalentTo(["solution", "thresholds.low", "since.ignore-changes-in"]);
