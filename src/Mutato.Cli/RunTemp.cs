@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Mutato.Cli;
 
 /// <summary>
@@ -120,7 +122,7 @@ internal sealed class RunTemp : IDisposable
                 try
                 {
                     // A name already taken isn't ours to adopt, even if someone made it first in a shared temp root.
-                    if (Directory.Exists(dir) || !TryCreatePrivate(dir))
+                    if (!TryCreatePrivate(dir))
                     {
                         held?.Dispose();
                         continue;
@@ -205,18 +207,29 @@ internal sealed class RunTemp : IDisposable
 
     private const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
-    /// <summary>Makes <paramref name="dir"/> readable by its owner only on Unix (0700): what GetTempFileName gave the
-    /// files the run directory now holds, so build diagnostics and the catalog stay private under a 022 umask.</summary>
+    /// <summary>Makes <paramref name="dir"/> exclusively: false if the name exists already, whoever made it. On Unix
+    /// the directory is owner-only (0700), the privacy GetTempFileName gave the files it now holds, so build
+    /// diagnostics and the catalog stay private under a 022 umask.</summary>
     private static bool TryCreatePrivate(string dir)
     {
         if (OperatingSystem.IsWindows())
         {
+            // %TEMP% is per user on Windows, so no other account can make the name first.
+            if (Directory.Exists(dir))
+            {
+                return false;
+            }
             Directory.CreateDirectory(dir);
             return true;
         }
-        Directory.CreateDirectory(dir, OwnerOnly);
-        // CreateDirectory applies the mode through the umask; a stricter umask is fine, a different owner mode isn't.
-        return (File.GetUnixFileMode(dir) & ~OwnerOnly) == 0;
+        // mkdir(2), not Directory.CreateDirectory: that succeeds on an existing directory, leaving a window between
+        // an existence check and the create in which another user's directory (or symlink) could be adopted.
+        if (Posix.mkdir(dir, (uint)OwnerOnly) == 0)
+        {
+            return true;
+        }
+        var errno = Marshal.GetLastPInvokeError();
+        return errno == Posix.EEXIST ? false : throw new IOException($"mkdir {dir} failed (errno {errno})");
     }
 
     private static bool IsRunDirectory(string dir)
