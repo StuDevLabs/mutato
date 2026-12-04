@@ -638,15 +638,16 @@ const optInFlags = [
             <div class="card__icon">🚦</div>
             <h3>CI gates &amp; clear exit codes</h3>
             <p>
-              Set <code>thresholds.high</code> and <code>thresholds.break</code> on either the
-              <code>covered</code> (default) or <code>all</code> score basis. Clean exit codes keep
+              Set <code>thresholds.high</code> and <code>thresholds.break</code> to gate your
+              mutation score. Clean exit codes keep
               pipelines unambiguous: <code>0</code> pass, <code>1</code> build/baseline error,
               <code>2</code> below break threshold, <code>130</code> aborted.
             </p>
           </article>
         </div>
 
-        <div class="section__foot">
+        <div class="section__foot" style="display: flex; flex-wrap: wrap; justify-content: center; gap: 12px;">
+          <a class="doc-link" href="/vs-stryker">Compare Mutato vs Stryker.NET →</a>
           <a class="doc-link" href="/docs/configuration">Explore configuration &amp; CI recipes →</a>
         </div>
       </section>

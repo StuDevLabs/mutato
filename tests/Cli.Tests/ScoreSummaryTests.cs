@@ -7,11 +7,9 @@ using static Cli.Tests.ExitCodeTests;
 namespace Cli.Tests;
 
 /// <summary>
-/// #575: the covered score alone read "nice and tight" on Stateless (89.6%) while a quarter of its mutants had no
-/// covering test (67.4% counting them, Stryker's headline). The summary prints both scores; past a 10%
-/// NoCoverage share it qualifies an at/above-high verdict with "where tested" and names the untested files.
-/// <c>thresholds.basis: "all"</c> moves the verdict and the break gate onto the all-mutants score, as Stryker's
-/// thresholds read it. Fluent <c>return this → null</c> survivors fold into one row per file.
+/// #575: past a 10% NoCoverage share the summary names the files holding the untested mutants.
+/// The single mutation score counts NoCoverage as survived (matching Stryker / mutation-testing-elements).
+/// Fluent <c>return this → null</c> survivors fold into one row per file.
 /// The numbers are the Nov 2026 sweep's (docs/REALWORLD-OSS-SWEEP-2026-11.md).
 /// </summary>
 public class ScoreSummaryTests
@@ -43,8 +41,8 @@ public class ScoreSummaryTests
         }
     }
 
-    private static RunSummary Stateless(int? brk = null, ScoreBasis basis = ScoreBasis.Covered) =>
-        Summary(Outcome(655, 76, noCoverage: 241), brk) with { Basis = basis, Untested = StatelessUntested };
+    private static RunSummary Stateless(int? brk = null) =>
+        Summary(Outcome(655, 76, noCoverage: 241), brk) with { Untested = StatelessUntested };
 
     private static string? Row(string[] lines, string label) =>
         lines.SingleOrDefault(l => l.StartsWith($"  {label} ", StringComparison.Ordinal));
@@ -69,27 +67,27 @@ public class ScoreSummaryTests
     }
 
     [Test]
-    public async Task A_large_untested_share_names_the_files()
+    public async Task A_large_untested_share_names_the_files_and_counts_in_the_score()
     {
         var lines = Lines(Stateless());
 
-        await Assert.That(lines[0]).IsEqualTo(
-            "  score     89.6% covered · 67.4% of all mutants (241 no-cover)");
+        await Assert.That(lines[0]).IsEqualTo("  score     67.4%");
         await Assert.That(lines[1]).IsEqualTo(
             "  untested  241 of 972 mutants (25%) have no covering test — StateConfiguration.Async.cs 100, "
             + "StateConfiguration.cs 94, StateMachine.cs 10, +5 more files");
-        // The gate stays on the covered score: 67.4% is under 80 but this run clears it.
-        await Assert.That(lines[0]).DoesNotContain("below break");
+        // NoCoverage counts as survived: 67.4% is below an 80% break gate.
+        await Assert.That(Lines(Stateless(brk: 80))[0]).IsEqualTo(
+            "  score     67.4% · below break (80%) · exit 2");
         await Assert.That(ExitCodes.ForReport(Outcome(655, 76, noCoverage: 241), aborted: false, thresholdBreak: 80))
-            .IsEqualTo(0);
+            .IsEqualTo(2);
     }
 
     [Test]
-    public async Task At_or_above_high_is_qualified_the_same_way()
+    public async Task At_or_above_high_shows_the_high_verdict()
     {
-        var s = Stateless() with { ThresholdHigh = 80 };
+        var s = Summary(Outcome(90, 10), null) with { ThresholdHigh = 80 };
 
-        await Assert.That(Lines(s)[0]).Contains("at/above high (80%) where tested");
+        await Assert.That(Lines(s)[0]).IsEqualTo("  score     90.0% · at/above high (80%)");
     }
 
     [Test]
@@ -98,69 +96,21 @@ public class ScoreSummaryTests
         // FluentValidation: 98 of 3,037 (3%).
         var lines = Lines(Summary(Outcome(2775, 164, noCoverage: 98), null));
 
-        await Assert.That(lines[0]).IsEqualTo(
-            "  score     94.4% covered · 91.4% of all mutants (98 no-cover)");
+        await Assert.That(lines[0]).IsEqualTo("  score     91.4%");
         await Assert.That(Row(lines, "untested")).IsNull();
     }
 
     [Test]
-    public async Task One_score_prints_when_the_two_are_the_same_or_one_is_empty()
+    public async Task Only_an_empty_run_passes_the_gate_unmeasured()
     {
-        await Assert.That(Lines(Summary(Outcome(94, 6), null))[0]).IsEqualTo(
-            "  score     94.0% covered");
-        // Nothing covered: "no covered mutants" already says it, and 0% of all adds nothing.
-        var none = Lines(Summary(Outcome(0, 0, noCoverage: 3), null));
-        await Assert.That(none[0]).IsEqualTo("  score     0.0% covered · no covered mutants");
-    }
-
-    [Test]
-    public async Task Basis_all_leads_with_the_all_mutants_score_and_gates_on_it()
-    {
-        var lines = Lines(Stateless(brk: 80, basis: ScoreBasis.All));
-
-        await Assert.That(lines[0]).IsEqualTo(
-            "  score     67.4% of all mutants · below break (80%) · exit 2 · 89.6% covered (241 no-cover)");
-        await Assert.That(Row(lines, "untested")).IsNotNull();
-        await Assert.That(ExitCodes.ForReport(
-                Outcome(655, 76, noCoverage: 241), aborted: false, thresholdBreak: 80, ScoreBasis.All))
-            .IsEqualTo(2);
-        await Assert.That(Lines(Stateless(basis: ScoreBasis.All))[0])
-            .IsEqualTo("  score     67.4% of all mutants · 89.6% covered (241 no-cover)");
-    }
-
-    [Test]
-    public async Task On_basis_all_only_an_empty_run_passes_the_gate_unmeasured()
-    {
-        // A --since diff touching only uncovered lines: no measurement on the covered basis, 0% on all.
+        await Assert.That(Lines(Summary(Outcome(94, 6), null))[0]).IsEqualTo("  score     94.0%");
+        // A --since diff touching only uncovered lines scores 0% and fails a positive break gate.
         var uncovered = Outcome(0, 0, noCoverage: 5);
-        await Assert.That(ExitCodes.ForReport(uncovered, aborted: false, thresholdBreak: 80)).IsEqualTo(0);
-        await Assert.That(ExitCodes.ForReport(uncovered, aborted: false, thresholdBreak: 80, ScoreBasis.All))
-            .IsEqualTo(2);
-        await Assert.That(ExitCodes.ForReport(RunOutcome.Empty, aborted: false, thresholdBreak: 80, ScoreBasis.All))
-            .IsEqualTo(0);
-        await Assert.That(Lines(Summary(RunOutcome.Empty, 80) with { Basis = ScoreBasis.All })[0])
-            .IsEqualTo("  score     0.0% of all mutants · no mutants");
-    }
-
-    [Test]
-    public async Task The_basis_parses_covered_and_all_in_any_case_and_nothing_else()
-    {
-        await Assert.That(ScoreBases.TryParse(null, out var none) && none == ScoreBasis.Covered).IsTrue();
-        await Assert.That(ScoreBases.TryParse("Covered", out var c) && c == ScoreBasis.Covered).IsTrue();
-        await Assert.That(ScoreBases.TryParse("ALL", out var a) && a == ScoreBasis.All).IsTrue();
-        await Assert.That(ScoreBases.TryParse("most", out _)).IsFalse();
-    }
-
-    [Test]
-    public async Task An_unknown_basis_from_the_flag_or_the_config_is_refused_with_exit_1()
-    {
-        var empty = Path.Combine(dir, "empty.json");
-        File.WriteAllText(empty, "{}");
-        var bad = Path.Combine(dir, "bad.json");
-        File.WriteAllText(bad, """{ "thresholds": { "basis": "most" } }""");
-
-        await Assert.That(await CliApp.RunAsync(["--threshold-basis", "most", "--config", empty])).IsEqualTo(1);
-        await Assert.That(await CliApp.RunAsync(["--config", bad])).IsEqualTo(1);
+        await Assert.That(Lines(Summary(uncovered, null))[0]).IsEqualTo("  score     0.0%");
+        await Assert.That(ExitCodes.ForReport(uncovered, aborted: false, thresholdBreak: 80)).IsEqualTo(2);
+        // Only an empty scope has nothing to measure.
+        await Assert.That(ExitCodes.ForReport(RunOutcome.Empty, aborted: false, thresholdBreak: 80)).IsEqualTo(0);
+        await Assert.That(Lines(Summary(RunOutcome.Empty, 80))[0]).IsEqualTo("  score     0.0% · no mutants");
     }
 
     [Test]
@@ -184,7 +134,7 @@ public class ScoreSummaryTests
         var o = ledger.Snapshot(catalog);
 
         await Assert.That(o.UntestedByFile()).IsEquivalentTo(new[] { ("b.cs", 2), ("a.cs", 1) });
-        await Assert.That(o.ScoreAll).IsEqualTo(20.0);
+        await Assert.That(o.Score).IsEqualTo(20.0);
     }
 
     [Test]
@@ -239,20 +189,18 @@ public class ScoreSummaryTests
     }
 
     [Test]
-    public async Task The_html_payload_carries_the_idiom_and_the_basis()
+    public async Task The_html_payload_carries_the_idiom()
     {
         var src = Path.Combine(dir, "Builder.cs");
         File.WriteAllLines(src, [.. Enumerable.Range(1, 12).Select(_ => "        return this;")]);
         var o = Survivors(Sourced(1, src, 3, MutantIdioms.FluentReturn), Sourced(2, src, 7, MutantIdioms.FluentReturn));
 
-        using var covered = Payload(HtmlReport.Render(o, "Probe.dll"));
-        using var all = Payload(HtmlReport.Render(o, "Probe.dll", basis: ScoreBasis.All));
+        using var doc = Payload(HtmlReport.Render(o, "Probe.dll"));
 
-        var mutants = covered.RootElement.GetProperty("files")[0].GetProperty("mutants");
+        var mutants = doc.RootElement.GetProperty("files")[0].GetProperty("mutants");
         await Assert.That(mutants.EnumerateArray().All(m => m.GetProperty("idiom").GetString() == "fluent-return"))
             .IsTrue();
-        await Assert.That(covered.RootElement.TryGetProperty("basis", out _)).IsFalse();
-        await Assert.That(all.RootElement.GetProperty("basis").GetString()).IsEqualTo("all");
+        await Assert.That(doc.RootElement.TryGetProperty("basis", out _)).IsFalse();
     }
 
     [Test]
@@ -358,8 +306,6 @@ public class ScoreSummaryTests
             .IsEqualTo(ExitCodes.BelowBreak);
         await Assert.That(ExitCodes.ForReport(onlyUnverified, aborted: false, thresholdBreak: 0))
             .IsEqualTo(ExitCodes.Completed);
-        await Assert.That(ExitCodes.ForReport(onlyUnverified, aborted: false, thresholdBreak: 60, ScoreBasis.All))
-            .IsEqualTo(ExitCodes.BelowBreak);
         var gated = Summary(onlyUnverified, 60) with { Unverified = onlyUnverified.Unverified };
         await Assert.That(SummaryRenderer.ScoreStyle(gated))
             .IsEqualTo(("red", "below break (60%) · no verified score: all 4 survivors are unverified · exit 2"));

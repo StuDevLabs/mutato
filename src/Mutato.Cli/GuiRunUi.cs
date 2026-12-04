@@ -465,7 +465,7 @@ internal sealed class GuiRunUi : RunUi
 
     internal static void WriteSummary(Utf8JsonWriter w, RunSummary s)
     {
-        var (score, measured) = ScoreBases.Of(s.Basis, s.Killed, s.Survived, s.NoCoverage);
+        var (score, measured) = SummaryRenderer.MeasuredScore(s);
         if (measured)
         {
             w.WriteNumber("score", Math.Round(score, 1));

@@ -203,9 +203,13 @@ h2 > .paper,
   text-decoration: none;
   padding: 8px 14px;
   border-radius: 10px;
+  white-space: nowrap;
 }
 .nav__links a:hover {
   background: rgba(35, 32, 28, 0.07);
+}
+.nav__link--active {
+  background: rgba(35, 32, 28, 0.09);
 }
 .nav__gh {
   display: inline-flex;
@@ -553,11 +557,17 @@ h2 > .paper,
   .cta-card {
     padding: 32px 26px;
   }
+  .nav__links {
+    gap: 2px;
+  }
   .nav__links .nav__docs--secondary {
     display: none;
   }
   .nav__links a {
-    padding: 7px 10px;
-    font-size: 14px;
+    padding: 7px 9px;
+    font-size: 13.5px;
+  }
+  .nav__gh {
+    padding: 7px 12px !important;
   }
 }

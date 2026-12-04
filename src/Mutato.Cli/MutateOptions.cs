@@ -37,7 +37,6 @@ internal sealed record MutateOptions(
     bool SharedOutput,
     int? ThresholdBreak,
     string? History = null,
-    string? ThresholdBasis = null,
     bool NoHistory = false,
     bool NoReuse = false,
     bool NoAwaitGuard = false,

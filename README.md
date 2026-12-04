@@ -85,7 +85,7 @@ mutato: 67 mutants (67 source-mapped) in all types — 67 warm, 0 cold(.cctor), 
   budget    : + 1.71 ms/test of dispatch in the prediction (coverage pass: 66 ms wall over 22 measured cases)
   replay    : 30 kill(s) replayed their failing test with no mutant active in the same worker (0.1s of lane time)
 
-  score     90.9% covered · 44.8% of all mutants (34 no-cover)
+  score     44.8%
   untested  34 of 67 mutants (51%) have no covering test — Operators.cs 34
 
   mutants   ✓ killed       30  █████████████████████▏
@@ -114,11 +114,11 @@ mutato: 67 mutants (67 source-mapped) in all types — 67 warm, 0 cold(.cctor), 
   history   33 mutant(s) → ~/.cache/mutato/history/mutato-cf07973b21b0/SampleLib-5b117bebbef9.bin
 ```
 
-The **covered** score measures only the code your tests reach. `Operators.cs` has no tests at all,
-so the `untested` line calls it out and the **all-mutants** score counts its 34 mutants as
-survived. The three survivors all live in `Maths.Discount`, which the suite executes without truly
-asserting on: every line runs under test, yet `if (qty > 10)` can become `if (qty <= 10)` without
-a single test noticing. That is the whole point of mutation testing in one method.
+`Operators.cs` has no tests at all, so the `untested` line calls it out and its 34 uncovered
+mutants count as survived in the score (matching Stryker). The three surviving covered mutants all
+live in `Maths.Discount`, which the suite executes without truly asserting on: every line runs under
+test, yet `if (qty > 10)` can become `if (qty <= 10)` without a single test noticing. That is the
+whole point of mutation testing in one method.
 
 By default, every run also writes a self-contained **`.mutato/reports/mutation-report.html`**
 (gitignored automatically) showing each survivor as an exact source diff. Reports follow the
@@ -244,10 +244,9 @@ Full option reference: [mutato.dev/docs/configuration](https://mutato.dev/docs/c
 When `mutato init` finds a `stryker-config.json` (in the current directory or the test project's
 folder), it offers to import compatible settings:
 
-- **Imported:** `thresholds.high`/`break` (setting `thresholds.basis: "all"` to match Stryker's
-  scoring), `since` target, `concurrency` → `workers`, `configuration`, `target-framework`,
-  `ignore-methods`, compatible `mutate` globs → `files`, and `test-projects` (pre-checked in the
-  checklist). Anything else is listed as not imported.
+- **Imported:** `thresholds.high`/`break`, `since` target, `concurrency` → `workers`,
+  `configuration`, `target-framework`, `ignore-methods`, compatible `mutate` globs → `files`, and
+  `test-projects` (pre-checked in the checklist). Anything else is listed as not imported.
 - **`// Stryker disable` comments:** Mutato doesn't read them and `init` never edits your source.
   Instead, `init` lists each comment: regions covering whole declarations get a suggested
   `[ExcludeFromCodeCoverage(Justification = "<reason>")]`, and other regions note why there is no
@@ -271,7 +270,6 @@ See the full mapping table at
 | `--json` / `--html` / `--no-html` | Control report outputs. |
 | `--plain` | Byte-stable, non-interactive output for CI and pipes. |
 | `--threshold-break <n>` | Exit `2` when the score falls below `n`% (overrides `thresholds.break`). |
-| `--threshold-basis covered\|all` | Score used by the verdict and break threshold (`covered` default excludes uncovered mutants; `all` counts them as survived, like Stryker). Both scores always print. |
 
 > [!TIP]
 > **When to override `--host`:** TUnit suites default to `tunit` (TUnit's in-process engine; `tunit-runner` still works as an older spelling).
@@ -329,7 +327,7 @@ of score unless a break threshold is set.
 | --- | --- |
 | `0` | Completed (and cleared `thresholds.break`, if set). |
 | `1` | No trustworthy result: red or empty baseline, build/instrumentation failure, or invalid flag/config. |
-| `2` | Score fell below `thresholds.break` / `--threshold-break`. On `covered` basis, a run with no covered mutants never breaks; on `all` basis, only an empty run doesn't. |
+| `2` | Score fell below `thresholds.break` / `--threshold-break` (only an empty run with no mutants passes unmeasured). |
 | `130` | Aborted with `Ctrl-C`; partial results are still reported. |
 
 ## Trusting the score

@@ -1,0 +1,288 @@
+/* Mutato vs Stryker.NET comparison page — extends landing.css & features.css
+   with the same cream paper, chunky ink outlines, hard offset shadows, and
+   Fredoka + Nunito + JetBrains Mono typography. */
+
+/* ---------- hero overrides ---------- */
+.compare-hero {
+  padding-block: 48px 20px;
+}
+.compare-hero h1 {
+  max-width: 18ch;
+  font-size: clamp(36px, 6.8vw, 56px);
+}
+.compare-hero .hero__copy {
+  margin-bottom: 26px;
+}
+
+/* ---------- comparison category tables ---------- */
+.compare-group {
+  background: #fff;
+  border: 3px solid var(--ink);
+  border-radius: 18px;
+  box-shadow: var(--shadow-lg);
+  margin-bottom: 26px;
+  overflow: hidden;
+  scroll-margin-top: 76px;
+}
+.compare-group__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 18px 24px;
+  background: var(--cream-panel);
+  border-bottom: 2.5px solid var(--ink);
+}
+.compare-group__title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.compare-group__num {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--green-dark);
+}
+.compare-group__head h3 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 21px;
+  margin: 0;
+  color: var(--ink);
+}
+.compare-group__sub {
+  font-size: 14px;
+  color: var(--muted);
+  margin: 0;
+}
+
+.compare-scroll {
+  overflow-x: auto;
+}
+
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+  min-width: 680px;
+  table-layout: fixed;
+}
+.compare-table col.col-feature {
+  width: 24%;
+}
+.compare-table col.col-mutato {
+  width: 38%;
+}
+.compare-table col.col-stryker {
+  width: 38%;
+}
+
+.compare-table thead th {
+  text-align: left;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 13.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted-strong);
+  padding: 11px 18px;
+  background: #fff;
+  border-bottom: 2px solid var(--ink);
+}
+.compare-table thead th.col-mutato-head {
+  color: var(--green-dark);
+  background: color-mix(in srgb, var(--green) 9%, #fff);
+}
+
+.compare-table tbody td {
+  padding: 14px 18px;
+  border-bottom: 1.5px solid rgba(35, 32, 28, 0.12);
+  color: var(--muted);
+  vertical-align: top;
+  line-height: 1.5;
+}
+.compare-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.compare-table tbody td.cell-feature {
+  font-weight: 800;
+  color: var(--ink);
+}
+.compare-table tbody td.cell-mutato {
+  background: color-mix(in srgb, var(--green) 4.5%, #fff);
+  color: var(--ink);
+}
+.compare-table tbody td.cell-stryker {
+  color: var(--muted-strong);
+}
+
+.compare-table code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  font-weight: 500;
+  background: rgba(35, 32, 28, 0.07);
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: var(--ink);
+}
+
+/* ---------- status tags inside cells ---------- */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 11.5px;
+  line-height: 1.2;
+  padding: 2px 8px;
+  border: 1.75px solid var(--ink);
+  border-radius: 99px;
+  margin-bottom: 6px;
+  vertical-align: middle;
+}
+.tag--yes {
+  background: color-mix(in srgb, var(--green) 18%, #fff);
+  color: #1f6428;
+}
+.tag--partial {
+  background: color-mix(in srgb, var(--orange) 28%, #fff);
+  color: #5c3a04;
+}
+.tag--no {
+  background: rgba(35, 32, 28, 0.07);
+  color: var(--muted-strong);
+}
+.tag--diff {
+  background: var(--cream);
+  color: var(--ink);
+}
+
+.cell-text {
+  display: block;
+}
+
+/* ---------- legend bar ---------- */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px 16px;
+  margin: 0 auto 28px;
+  font-size: 13.5px;
+  color: var(--muted-strong);
+}
+.legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--cream);
+  padding: 3px 10px;
+  border-radius: 99px;
+}
+.legend__item .tag {
+  margin-bottom: 0;
+}
+
+/* ---------- "when to choose" cards ---------- */
+.pick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 22px;
+}
+.pick-card {
+  background: #fff;
+  border: 3px solid var(--ink);
+  border-radius: 18px;
+  padding: 26px;
+  box-shadow: var(--shadow-lg);
+}
+.pick-card--mutato {
+  background: color-mix(in srgb, var(--green) 6%, #fff);
+}
+.pick-card--stryker {
+  background: var(--cream-panel);
+}
+.pick-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.pick-card h3 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 22px;
+  margin: 0;
+}
+.pick-card .feature-list {
+  margin-top: 8px;
+  font-size: 15px;
+}
+.pick-card .feature-list li + li {
+  margin-top: 8px;
+}
+
+/* ---------- migration spotlight ---------- */
+.migrate-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 22px;
+  align-items: start;
+}
+.migrate-steps {
+  display: grid;
+  gap: 14px;
+}
+.ink-band .snippet {
+  background: #171512;
+  border: 2.5px solid rgba(254, 244, 220, 0.22);
+  box-shadow: none;
+}
+.ink-band .doc-link {
+  color: var(--ink);
+  border-color: #000;
+  box-shadow: 3px 3px 0 #000;
+}
+.ink-band .doc-link:hover {
+  box-shadow: 4px 4px 0 #000;
+}
+.ink-band__foot {
+  margin-top: 22px;
+}
+
+/* ---------- footnote ---------- */
+.compare-note {
+  max-width: 46rem;
+  margin: 10px auto 0;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+/* ---------- responsive ---------- */
+@media (max-width: 860px) {
+  .pick-grid,
+  .migrate-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 620px) {
+  .compare-group__head {
+    padding: 16px 18px;
+  }
+  .compare-table thead th,
+  .compare-table tbody td {
+    padding: 12px 14px;
+  }
+  .pick-card {
+    padding: 22px 20px;
+  }
+}

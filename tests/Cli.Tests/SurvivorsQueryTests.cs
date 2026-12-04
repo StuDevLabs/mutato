@@ -139,7 +139,7 @@ public class SurvivorsQueryTests
         ledger.Record(catalog[0].Id, MutantStatus.Survived);
 
         var results = RunResults.From(ledger.Snapshot(catalog), catalog, dir, new Dictionary<int, string[]>(),
-            new Dictionary<string, double>(), ReportTests.None, [], null, "Calc.dll", 0, ScoreBasis.Covered, aborted: false);
+            new Dictionary<string, double>(), ReportTests.None, [], null, "Calc.dll", 0, aborted: false);
 
         await Assert.That(results.Mutants.Single(m => m.Member == "Calc.Add").Original).IsEqualTo("a + b");
     }
@@ -176,7 +176,7 @@ public class SurvivorsQueryTests
         var ledger = new VerdictLedger();
         ledger.Record(m.Id, MutantStatus.Survived);
         return RunResults.From(ledger.Snapshot([m]), [m], dir, new Dictionary<int, string[]>(),
-            new Dictionary<string, double>(), ReportTests.None, [], null, "Calc.dll", 0, ScoreBasis.Covered, aborted: false,
+            new Dictionary<string, double>(), ReportTests.None, [], null, "Calc.dll", 0, aborted: false,
             sourcesFrom: DateTime.UtcNow.AddMinutes(-1));
     }
 
@@ -219,7 +219,7 @@ public class SurvivorsQueryTests
         return RunResults.From(ledger.Snapshot(catalog), catalog, dir, cov,
             new Dictionary<string, double> { ["Tests.CalcTests.Shared"] = 12.34 }, ReportTests.None,
             ["a trust note"], null,
-            "Calc.dll", 0, ScoreBasis.Covered, aborted: false);
+            "Calc.dll", 0, aborted: false);
     }
 
     [Test]
@@ -269,7 +269,7 @@ public class SurvivorsQueryTests
         ledger.Record(3, MutantStatus.Killed);
         var results = RunResults.From(ledger.Snapshot(catalog, new HashSet<int> { 2 }), catalog, dir,
             new Dictionary<int, string[]>(), new Dictionary<string, double>(), ReportTests.None, [], null, "Calc.dll", 0,
-            ScoreBasis.Covered, aborted: false);
+            aborted: false);
 
         await Assert.That(results.Totals.Survived).IsEqualTo(1);
         await Assert.That(results.Totals.Unverified).IsEqualTo(1);
@@ -296,13 +296,13 @@ public class SurvivorsQueryTests
         }
         var results = RunResults.From(ledger.Snapshot(catalog, new HashSet<int> { 1, 2, 3 }), catalog, dir,
             new Dictionary<int, string[]>(), new Dictionary<string, double>(), ReportTests.None, [], null, "Calc.dll", 0,
-            ScoreBasis.Covered, aborted: false);
+            aborted: false);
         FinishedRun(results);
         var (page, _) = RunQueries.Survivors(dir, null);
 
         await Assert.That(RunQueries.Describe(page!).First())
-            .Contains("no verified score: all 3 survivors are unverified (covered)").And.DoesNotContain("score 0%");
-        var counts = new ResultTotals { Killed = 0, Survived = 0, NoCoverage = 2, Unverified = 3, Score = 0 };
+            .Contains("no verified score: all 3 survivors are unverified —").And.DoesNotContain("score 0%");
+        var counts = new ResultTotals { Killed = 0, Survived = 0, NoCoverage = 0, Unverified = 3, Score = 0 };
         await Assert.That(
                 DetachedRun.Outcome(
                     new RunStatus

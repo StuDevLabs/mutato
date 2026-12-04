@@ -341,7 +341,7 @@ public class GuiFeedTests
             await Assert.That(verdicts[1]!["status"]!.GetValue<string>()).IsEqualTo("no_coverage");
 
             var summary = lines.Single(l => l["ev"]!.GetValue<string>() == "summary");
-            await Assert.That(summary["score"]!.GetValue<double>()).IsEqualTo(50);
+            await Assert.That(summary["score"]!.GetValue<double>()).IsEqualTo(33.3);
             await Assert.That(lines[^1]["exit_code"]!.GetValue<int>()).IsEqualTo(0);
 
             // Every phase that started ended: the report's by the run's end.

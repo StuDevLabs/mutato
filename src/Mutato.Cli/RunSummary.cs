@@ -18,7 +18,6 @@ public sealed record RunSummary(
     int CandidatesCollected, int CandidatesKept, int CandidateFilesReverted,
     string? HtmlPath,
     bool Aborted = false,
-    ScoreBasis Basis = ScoreBasis.Covered,
     // The files holding the most NoCoverage mutants, most first (RunOutcome.UntestedByFile).
     IReadOnlyList<(string File, int Count)>? Untested = null,
     // Survivors the HTML report folds into per-file fluent-return groups (#575).
@@ -208,9 +207,9 @@ public static class SummaryRenderer
 
     private static string Label(bool color, string text) => C(color, "dim", text);
 
-    /// <summary>The NoCoverage share of all mutants at which the summary names the untested files and, on the
-    /// covered basis, qualifies an at/above-high verdict with "where tested" (#575). Any cut-off from 4% to 18% splits the
-    /// Nov 2026 sweep the same way: Stateless 25%, Pidgin 23%, Scriban 19% against FluentValidation 3%.</summary>
+    /// <summary>The NoCoverage share of all mutants at which the summary names the untested files (#575).
+    /// Any cut-off from 4% to 18% splits the Nov 2026 sweep the same way: Stateless 25%, Pidgin 23%, Scriban 19%
+    /// against FluentValidation 3%.</summary>
     public const double UntestedShare = 10;
 
     internal static double UntestedPercent(RunSummary s)
@@ -220,28 +219,30 @@ public static class SummaryRenderer
         return all == 0 ? 0 : 100.0 * s.NoCoverage / all;
     }
 
-    internal static (double Score, bool Measured) Gated(RunSummary s) =>
-        ScoreBases.Of(s.Basis, s.Killed, s.Survived, s.NoCoverage);
+    internal static (double Score, bool Measured) MeasuredScore(RunSummary s)
+    {
+        int denom = s.Killed + s.Survived + s.NoCoverage;
+        return denom == 0 ? (0, false) : (100.0 * s.Killed / denom, true);
+    }
 
     /// <summary>The score's colour (a markup colour name) and the verdict words beside it, empty when no
     /// threshold or condition has anything to say.</summary>
     internal static (string color, string verdict) ScoreStyle(RunSummary s)
     {
-        var (score, measured) = Gated(s);
+        var (score, measured) = MeasuredScore(s);
         // The same test the exit code applies (exit 2), so the colour and the code agree. An
         // abort exits 130 whatever the partial score, so its line names that code instead.
-        bool below = ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.NoCoverage, s.ThresholdBreak, s.Basis,
-            s.Unverified);
+        bool below = ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.NoCoverage, s.ThresholdBreak, s.Unverified);
         string exit = s.Aborted ? "partial, exit 130" : "exit 2";
         if (!measured)
         {
             // #682: nothing left to score but unverified survivors is no pass, and the line says why.
-            if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified, s.Basis))
+            if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified))
             {
                 string why = RunOutcome.NoVerifiedScore(s.Unverified);
                 return below ? (Red, $"below break ({s.ThresholdBreak}%) · {why} · {exit}") : ("dim", why);
             }
-            return ("dim", s.Basis == ScoreBasis.All ? "no mutants" : "no covered mutants");
+            return ("dim", "no mutants");
         }
 
         if (below)
@@ -249,12 +250,9 @@ public static class SummaryRenderer
             return (Red, $"below break ({s.ThresholdBreak}%) · {exit}");
         }
 
-        // A covered score says nothing about the code no test reaches, so a high verdict on it is qualified once
-        // that code is a real share of the run. The all-mutants score already counts it.
-        string where = s.Basis == ScoreBasis.Covered && UntestedPercent(s) >= UntestedShare ? " where tested" : "";
         if (s.ThresholdHigh is { } h && score >= h)
         {
-            return (Green, $"at/above high ({h}%){where}");
+            return (Green, $"at/above high ({h}%)");
         }
 
         if (s.ThresholdBreak is not null || s.ThresholdHigh is not null)
@@ -268,23 +266,15 @@ public static class SummaryRenderer
 
     private static string ScoreText(RunSummary s, bool color)
     {
-        // The gated score leads; the other one follows, dimmed, when the two differ: when some mutants are
-        // uncovered and some covered (#575). Neither basis hides the other number.
         var (scol, verdict) = ScoreStyle(s);
         // #682: no verified score is no number at all; a 0.0% would read as measured (the results card shows none).
-        if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified, s.Basis))
+        if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified))
         {
             return C(color, scol, verdict);
         }
-        double covered = s.Score;
-        double all = ScoreBases.Of(ScoreBasis.All, s.Killed, s.Survived, s.NoCoverage).Score;
-        bool both = s.NoCoverage > 0 && s.Killed + s.Survived > 0;
+        var (score, _) = MeasuredScore(s);
         string words = verdict.Length == 0 ? "" : $" · {C(color, scol, verdict)}";
-        return s.Basis == ScoreBasis.All
-            ? $"{C(color, $"bold {scol}", $"{all:F1}%")} of all mutants{words}"
-              + (both ? C(color, "dim", $" · {covered:F1}% covered ({s.NoCoverage:N0} no-cover)") : "")
-            : $"{C(color, $"bold {scol}", $"{covered:F1}%")} covered{words}"
-              + (both ? C(color, "dim", $" · {all:F1}% of all mutants ({s.NoCoverage:N0} no-cover)") : "");
+        return $"{C(color, $"bold {scol}", $"{score:F1}%")}{words}";
     }
 
     private static string TimeoutNote(RunSummary s) =>

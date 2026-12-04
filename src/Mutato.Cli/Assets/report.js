@@ -51,7 +51,8 @@
       else if (m.status === "NoCoverage") n++;
       else p++;
     }
-    return { k, s, n, p, d, f, u, score: k + s ? 100 * k / (k + s) : 100 };
+    const denom = k + s + n;
+    return { k, s, n, p, d, f, u, score: denom ? 100 * k / denom : 0 };
   }
   const fc = R.files.map(f => counts(f.mutants));
   const total = counts(R.files.flatMap(f => f.mutants));
@@ -79,7 +80,7 @@
   const active = new Map();    // `${fi}|${line}` -> mutant id
 
   const scoreCls = v => v >= 80 ? "good" : v >= 60 ? "warn" : "bad";
-  const scoreTxt = (c, dp = 1) => c.k + c.s ? c.score.toFixed(dp) + "%" : "–";  // no covered mutants → no score
+  const scoreTxt = (c, dp = 1) => c.k + c.s + c.n ? c.score.toFixed(dp) + "%" : "–";  // no scored mutants → no score
   const meter = (c, h, anim) => {
     const t = Math.max(c.k + c.s + c.u + c.n + c.p, 1);
     const seg = (w, k) => {
@@ -89,24 +90,14 @@
     return `<div class="meter"${h ? ` style="height:${h}px"` : ""}>${seg(c.k, "mk")}${seg(c.s, "ms")}${seg(c.u, "mu")}${seg(c.n, "mn")}${seg(c.p, "mp")}</div>`;
   };
 
-  // The header leads with the score the verdict and the break gate read (R.basis, #575) and shows the other one
-  // under it whenever some mutants are covered and some aren't.
   function headerScore() {
     // The run's counts (R.totals), the ones the gate reads: they include scored mutants with no source to list,
     // which the per-file counts don't.
     const t = { k: R.totals.killed, s: R.totals.survived, n: R.totals.noCoverage, u: R.totals.unverified || 0 };
-    t.score = t.k + t.s ? 100 * t.k / (t.k + t.s) : 100;
     const all = t.k + t.s + t.n;
     const allPct = all ? 100 * t.k / all : 0;
-    const both = t.n && t.k + t.s;
-    const allTitle = "the score Stryker headlines: mutants no test covers count as survived";
     const uv = t.u ? `<div class="allscore uv" title="${esc(UV_TITLE)}"><b>${t.u}</b> unverified survivor${t.u > 1 ? "s" : ""} left out</div>` : "";
-    if (R.basis === "all") {
-      return `<div class="score${all ? " " + scoreCls(allPct) : ""}" title="${allTitle}">${all ? allPct.toFixed(1) + "%" : "–"}<small>score, no cover as survived</small></div>`
-        + (both ? `<div class="allscore"><b>${scoreTxt(t)}</b> covered score, leaving out ${t.n} no cover</div>` : "") + uv;
-    }
-    return `<div class="score${t.k + t.s ? " " + scoreCls(t.score) : ""}">${scoreTxt(t)}<small>covered score</small></div>`
-      + (both ? `<div class="allscore" title="${allTitle}"><b>${allPct.toFixed(1)}%</b> with ${t.n} no cover as survived</div>` : "") + uv;
+    return `<div class="score${all ? " " + scoreCls(allPct) : ""}">${all ? allPct.toFixed(1) + "%" : "–"}<small>mutation score</small></div>` + uv;
   }
 
   // ── skeleton ──

@@ -1,0 +1,900 @@
+---
+import '@fontsource/fredoka/400.css';
+import '@fontsource/fredoka/500.css';
+import '@fontsource/fredoka/600.css';
+import '@fontsource/fredoka/700.css';
+import '@fontsource-variable/nunito';
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/500.css';
+import '../styles/landing.css';
+import '../styles/features.css';
+import '../styles/vs-stryker.css';
+import SiteNav from '../components/SiteNav.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+
+const install = 'dotnet tool install -g dotnet-mutato';
+const title = 'Mutato vs Stryker.NET — Mutato';
+const description =
+  'A side-by-side feature comparison of Mutato and Stryker.NET: compilation architecture, test hosts, mutation operators, noise control, score trustworthiness, incremental runs, reports, and AI agent workflows.';
+
+const sections = [
+  { id: 'architecture', label: 'Architecture' },
+  { id: 'execution', label: 'Test hosts' },
+  { id: 'operators', label: 'Operators & noise' },
+  { id: 'trust', label: 'Score trust' },
+  { id: 'workflow', label: 'Incremental & CI' },
+  { id: 'reports', label: 'Reports & agents' },
+  { id: 'choose', label: 'When to pick which' },
+  { id: 'migrate', label: 'Migrating' },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#fef4dc" />
+  </head>
+  <body>
+    <SiteNav current="vs-stryker" />
+
+    <main>
+      <!-- ============ HERO ============ -->
+      <section class="hero compare-hero wrap">
+        <span class="pill">🥔 Compared to Stryker.NET</span>
+        <h1><span class="paper">Mutato vs <em>Stryker.NET</em></span></h1>
+        <div class="hero__copy">
+          <p class="hero__lede">
+            <span class="paper">Two .NET mutation testers, built around different trade-offs.</span>
+          </p>
+          <p class="hero__sub">
+            <span class="paper">
+              <a href="https://stryker-mutator.io/docs/stryker-net/introduction/">Stryker.NET</a> is
+              the established standard for .NET mutation testing. Mutato takes a different path —
+              compiler-wrapper schemata, warm in-process hosts, curated low-noise operators, and
+              built-in isolation checks. Here is how they compare side by side.
+            </span>
+          </p>
+        </div>
+
+        <nav class="jump-nav" aria-label="Comparison categories">
+          {
+            sections.map((section) => (
+              <a class="jump-pill" href={`#${section.id}`}>
+                {section.label}
+              </a>
+            ))
+          }
+        </nav>
+      </section>
+
+      <!-- ============ FEATURE COMPARISON TABLE ============ -->
+      <section class="feature-section wrap" id="comparison">
+        <div class="section__head">
+          <div class="section__eyebrow"><span class="paper">Feature Comparison</span></div>
+          <h2><span class="paper">Side by side, without the spin</span></h2>
+          <p>
+            <span class="paper">
+              Both tools use single-compile mutant schemata and coverage filtering to avoid
+              recompiling per mutant. The biggest differences are in how they build, host tests,
+              suppress noise, verify verdicts, and integrate into modern workflows.
+            </span>
+          </p>
+        </div>
+
+        <div class="legend" aria-label="Badge legend">
+          <span class="legend__item"><span class="tag tag--yes">Built in</span> Full support</span>
+          <span class="legend__item"><span class="tag tag--partial">Partial / Early</span> Preview or opt-in</span>
+          <span class="legend__item"><span class="tag tag--diff">Different model</span> Distinct trade-off</span>
+          <span class="legend__item"><span class="tag tag--no">Not supported</span> Absent today</span>
+        </div>
+
+        <!-- 01. Architecture & Compilation -->
+        <div class="compare-group" id="architecture">
+          <div class="compare-group__head">
+            <div class="compare-group__title">
+              <span class="compare-group__num">01</span>
+              <h3>Architecture &amp; Compilation</h3>
+            </div>
+            <p class="compare-group__sub">How mutants are built and what targets are supported</p>
+          </div>
+          <div class="compare-scroll">
+            <table class="compare-table">
+              <colgroup>
+                <col class="col-feature" />
+                <col class="col-mutato" />
+                <col class="col-stryker" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Feature</th>
+                  <th scope="col" class="col-mutato-head">Mutato</th>
+                  <th scope="col">Stryker.NET</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="cell-feature">Compiler integration</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--diff">MSBuild wrapper</span>
+                    <span class="cell-text">
+                      Hooks MSBuild directly via <code>csc-mutato</code> / <code>fsc-mutato</code>
+                      using the exact compiler response file — no project-graph reconstruction.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--diff">Buildalyzer + Roslyn</span>
+                    <span class="cell-text">
+                      Analyzes projects with Buildalyzer and recompiles mutated syntax trees into
+                      one schemata assembly via Roslyn.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Type checking &amp; compile errors</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Semantic gating</span>
+                    <span class="cell-text">
+                      Uses Roslyn’s semantic model so invalid swaps aren’t emitted; an in-process
+                      backstop (preserving assembly name, strong name, and
+                      <code>InternalsVisibleTo</code>) drops bad mutants before <code>csc</code> runs.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--diff">Rollback loop</span>
+                    <span class="cell-text">
+                      Generates syntax-level mutants and iteratively rolls back mutants that trigger
+                      compiler errors, reporting them as <code>CompileError</code>.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Build output isolation</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Private build tree</span>
+                    <span class="cell-text">
+                      Redirects instrumented builds into <code>obj/mutato</code> and
+                      <code>bin/mutato-&lt;config&gt;</code> so mutated binaries never pollute
+                      incremental builds, <code>pack</code>, or <code>publish</code>.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--diff">Test output injection</span>
+                    <span class="cell-text">
+                      Injects mutated assemblies into the test project’s output folder and writes
+                      artifacts under <code>StrykerOutput/</code>.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Optimized &amp; precompiled runs</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">/optimize+ &amp; ReadyToRun</span>
+                    <span class="cell-text">
+                      Compiles mutated C# targets with <code>/optimize+</code> by default (keeping
+                      <code>#if DEBUG</code> defines) and caches <code>crossgen2</code> ReadyToRun
+                      images across runs.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--no">Standard JIT</span>
+                    <span class="cell-text">
+                      Compiles with the selected build configuration (<code>Debug</code> by
+                      default); no ReadyToRun precompilation cache.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Languages</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">C#</span>
+                    <span class="tag tag--partial">F# (Early)</span>
+                    <span class="cell-text">
+                      Full C# support plus a dedicated <code>fsc-mutato</code> front-end with
+                      layout-preserving splicing and F#-native operators.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--yes">C#</span>
+                    <span class="tag tag--no">No F#</span>
+                    <span class="cell-text">
+                      Full C# support. Experimental F# support was officially discontinued.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Target frameworks</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--diff">Modern .NET</span>
+                    <span class="cell-text">
+                      Requires .NET 10 SDK; runs modern .NET test assemblies (and libraries
+                      targeting <code>netstandard</code> tested under .NET). No .NET Framework
+                      test execution.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--yes">.NET &amp; .NET Framework</span>
+                    <span class="cell-text">
+                      Requires .NET 10 runtime (v5+); supports both modern .NET and legacy
+                      <strong>.NET Framework 4.6–4.8</strong> projects (via solution mode).
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 02. Test Execution & Frameworks -->
+        <div class="compare-group" id="execution">
+          <div class="compare-group__head">
+            <div class="compare-group__title">
+              <span class="compare-group__num">02</span>
+              <h3>Test Execution &amp; Frameworks</h3>
+            </div>
+            <p class="compare-group__sub">How test suites are discovered, hosted, and kept fast</p>
+          </div>
+          <div class="compare-scroll">
+            <table class="compare-table">
+              <colgroup>
+                <col class="col-feature" />
+                <col class="col-mutato" />
+                <col class="col-stryker" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Feature</th>
+                  <th scope="col" class="col-mutato-head">Mutato</th>
+                  <th scope="col">Stryker.NET</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="cell-feature">Test host architecture</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Warm in-process hosts</span>
+                    <span class="cell-text">
+                      <strong>MTP-first</strong> and auto-selects the fastest in-process host
+                      (<code>xunit</code>, <code>tunit</code>, <code>nunit</code>,
+                      <code>mtp</code>, or in-process <code>vstest</code>) — no
+                      <code>vstest.console</code> or <code>testhost</code> spawning overhead.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--diff">VSTest + preview MTP</span>
+                    <span class="cell-text">
+                      Uses <strong>VSTest</strong> (<code>vstest.console</code> /
+                      <code>testhost</code>) by default, with an opt-in preview
+                      <strong>MTP</strong> runner (<code>--test-runner mtp</code>).
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Test frameworks</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">All major frameworks</span>
+                    <span class="cell-text">
+                      Native/in-process engines for xUnit v3, TUnit, and NUnit 3.14+; ALC-isolated
+                      MTP host; in-process VSTest adapter for MSTest, xUnit v2, and older NUnit.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--yes">All major frameworks</span>
+                    <span class="cell-text">
+                      MSTest, NUnit, and xUnit (v2 &amp; v3) via VSTest, plus TUnit and MTP-native
+                      suites via the preview MTP runner.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Coverage filtering</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Per-test coverage</span>
+                    <span class="cell-text">
+                      Single coverage pass maps which tests reach each mutant; warm workers rerun
+                      only covering tests and stop on the first failure.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--yes">Configurable modes</span>
+                    <span class="cell-text">
+                      Supports <code>perTest</code> (default), <code>perTestInIsolation</code>,
+                      <code>all</code>, and <code>off</code> coverage modes with bail-on-failure.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Infinite loops &amp; hangs</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">In-process guards + hooks</span>
+                    <span class="cell-text">
+                      Woven <strong>loop</strong>, <strong>recursion</strong>, and
+                      <strong>await</strong> guards unwind hangs in-process without killing the
+                      worker. Optional <code>Mutato.Testing</code> hooks turn fake-clock/delay hangs
+                      into instant kills.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--diff">Process timeouts</span>
+                    <span class="cell-text">
+                      Detects hangs via <code>timeout-ratio</code> + <code>additional-timeout</code>
+                      and restarts the test-runner process when a timeout fires.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Multi-project &amp; multi-suite</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Multi-target &amp; multi-suite</span>
+                    <span class="cell-text">
+                      Accepts multiple <code>projects</code> and <code>test-projects</code> in one
+                      run, resolves <code>ProjectReference</code> reach automatically, compiles each
+                      once, and skips mutants already killed by an earlier suite.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--yes">Solution &amp; multi-test</span>
+                    <span class="cell-text">
+                      Solution mode mutates every project in a <code>.sln</code> automatically, or
+                      runs multiple <code>--test-project</code> suites against a target.
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 03. Mutation Operators & Noise Control -->
+        <div class="compare-group" id="operators">
+          <div class="compare-group__head">
+            <div class="compare-group__title">
+              <span class="compare-group__num">03</span>
+              <h3>Mutation Operators &amp; Noise Control</h3>
+            </div>
+            <p class="compare-group__sub">What gets mutated by default, and how equivalent noise is handled</p>
+          </div>
+          <div class="compare-scroll">
+            <table class="compare-table">
+              <colgroup>
+                <col class="col-feature" />
+                <col class="col-mutato" />
+                <col class="col-stryker" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Feature</th>
+                  <th scope="col" class="col-mutato-head">Mutato</th>
+                  <th scope="col">Stryker.NET</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="cell-feature">Operator curation</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--diff">Signal-first defaults</span>
+                    <span class="cell-text">
+                      Ships high-signal operators default-on (measured across real OSS suites) and
+                      keeps noisier or specialized operators opt-in via individual CLI flags or the
+                      <code>operators</code> array.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--diff">Preset tiers</span>
+                    <span class="cell-text">
+                      Broad catalog across 18 mutator groups controlled by four
+                      <code>mutation-level</code> presets (<code>Basic</code>,
+                      <code>Standard</code>, <code>Advanced</code>, <code>Complete</code>) and
+                      <code>ignore-mutations</code>.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Distinctive operators</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--diff">Curated + unique</span>
+                    <span class="cell-text">
+                      Default-on return-value mutations, local initializer values, pattern
+                      combinators (<code>is</code>/<code>and</code>/<code>or</code>),
+                      <code>x++</code>↔<code>++x</code> fix swaps, overload-verified LINQ &amp;
+                      string-method swaps, and automatic data-table collapse; opt-in numeric
+                      literals and <code>DateTime</code> units.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--diff">Broader default set</span>
+                    <span class="cell-text">
+                      Covers null-coalescing (<code>??</code>, <code>??=</code>),
+                      <code>checked</code> removal, interpolated strings,
+                      <code>string.IsNull*</code>, jump/<code>throw</code>/<code>yield</code>
+                      removal, extra LINQ (<code>*By</code>/<code>*Last</code>/<code>Order</code>)
+                      and <code>Math</code> trig/log swaps, and general collection emptying.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Built-in noise suppression</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Automatic carve-outs</span>
+                    <span class="cell-text">
+                      Skips <code>ConfigureAwait(bool)</code>, exception messages,
+                      <code>ILogger</code>, <code>Debug.Assert</code>/<code>ThrowIf*</code>,
+                      <code>GC.SuppressFinalize</code>, and generated files; collapses large static
+                      lookup/range tables into two high-signal mutants (with
+                      <code>--data-detail</code> opt-in).
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--partial">Manual config</span>
+                    <span class="cell-text">
+                      Skips generated files automatically; suppressing loggers, exception text,
+                      <code>ConfigureAwait</code>, or lookup tables is configured manually via
+                      <code>ignore-methods</code> or inline comments.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Code exclusions</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--partial">Attribute + globs</span>
+                    <span class="cell-text">
+                      Honours standard <code>[ExcludeFromCodeCoverage]</code> and Stryker-syntax
+                      <code>ignore-methods</code> globs. Does not parse inline
+                      <code>// Stryker disable</code> comments.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--yes">Attribute + globs + comments</span>
+                    <span class="cell-text">
+                      Honours <code>[ExcludeFromCodeCoverage]</code>, <code>ignore-methods</code>,
+                      <code>ignore-mutations</code>, and fine-grained inline
+                      <code>// Stryker disable</code> comments (per-line or per-mutator).
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 04. Score Trustworthiness & Isolation -->
+        <div class="compare-group" id="trust">
+          <div class="compare-group__head">
+            <div class="compare-group__title">
+              <span class="compare-group__num">04</span>
+              <h3>Score Trustworthiness &amp; Isolation</h3>
+            </div>
+            <p class="compare-group__sub">How shared state, static initializers, and flaky kills are handled</p>
+          </div>
+          <div class="compare-scroll">
+            <table class="compare-table">
+              <colgroup>
+                <col class="col-feature" />
+                <col class="col-mutato" />
+                <col class="col-stryker" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Feature</th>
+                  <th scope="col" class="col-mutato-head">Mutato</th>
+                  <th scope="col">Stryker.NET</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="cell-feature">Static &amp; lazy initialization</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Smart cold routing</span>
+                    <span class="cell-text">
+                      Automatically routes <code>.cctor</code>, static/lazy initializers, and
+                      out-of-test hits to fresh cold subprocesses — accelerated with known-killer
+                      probes so full-suite cold runs happen only when needed.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--partial">Static full-suite runs</span>
+                    <span class="cell-text">
+                      Marks static-constructor mutants as <code>Static</code> and runs all tests
+                      against them; full per-test isolation is available via
+                      <code>perTestInIsolation</code> at higher runtime cost.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Isolation verification</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Self-policing checks</span>
+                    <span class="cell-text">
+                      Runs a second baseline pass (<code>--recheck</code>, default on), clean
+                      replays kills unmutated to catch poisoned workers, re-verifies first-touch
+                      survivors, recycles drifting lanes, and supports shuffled
+                      <code>--audit-percent</code> order audits.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--no">Runner-level only</span>
+                    <span class="cell-text">
+                      Relies on test-runner process recycling and <code>perTestInIsolation</code>;
+                      no built-in clean-replay check or randomized order audit.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Score &amp; trust reporting</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Single score + trust notes</span>
+                    <span class="cell-text">
+                      Reports one mutation score counting uncovered mutants as survived (matching
+                      Stryker), calls out untested files past 10% no-cover, surfaces health events
+                      as explicit trust notes, and isolates untrustworthy verdicts out of the score.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--yes">Single score</span>
+                    <span class="cell-text">
+                      Reports one mutation score counting uncovered mutants as survived; does not
+                      separate untrusted worker verdicts or emit runtime trust notes.
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 05. Incremental Runs, History & Workflow -->
+        <div class="compare-group" id="workflow">
+          <div class="compare-group__head">
+            <div class="compare-group__title">
+              <span class="compare-group__num">05</span>
+              <h3>Incremental Runs, History &amp; CI</h3>
+            </div>
+            <p class="compare-group__sub">Keeping PR checks and repeat local runs fast</p>
+          </div>
+          <div class="compare-scroll">
+            <table class="compare-table">
+              <colgroup>
+                <col class="col-feature" />
+                <col class="col-mutato" />
+                <col class="col-stryker" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Feature</th>
+                  <th scope="col" class="col-mutato-head">Mutato</th>
+                  <th scope="col">Stryker.NET</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="cell-feature">Git-diff scoping (<code>--since</code>)</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Line-level diff</span>
+                    <span class="cell-text">
+                      <code>--since origin/main</code> uses merge-base semantics (including
+                      uncommitted edits) and scopes down to <strong>changed lines</strong>.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--yes">File-level diff</span>
+                    <span class="cell-text">
+                      <code>--since</code> diffs against a target ref and mutates
+                      <strong>changed files</strong>, optionally paired with
+                      <code>--with-baseline</code>.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">History &amp; verdict reuse</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Local / CI cache + IL hashing</span>
+                    <span class="cell-text">
+                      Automatic cache (shared across git worktrees, or CI via
+                      <code>MUTATO_CACHE_DIR</code>) tries <strong>known killers first</strong>,
+                      reuses steady verdicts via IL-level test fingerprinting (with 1-in-20 rotating
+                      rechecks), and flags flaky flips.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--yes">Remote baseline storage</span>
+                    <span class="cell-text">
+                      <code>--with-baseline</code> reuses prior verdicts from the Stryker Dashboard,
+                      Azure File Share, or S3 storage; no IL-level test fingerprinting or
+                      known-killer ordering.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Configuration &amp; setup</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">JSONC + $schema + init</span>
+                    <span class="cell-text">
+                      Zero-config discovery, interactive <code>mutato init</code> checklist,
+                      JSONC <code>.mutato/config.json</code> with <code>$schema</code> editor
+                      autocomplete, plus <code>--from-stryker</code> config import.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--yes">JSON / YAML + CLI</span>
+                    <span class="cell-text">
+                      Auto-discovers projects from test or solution folders; supports
+                      <code>stryker-config.json</code>, <code>stryker-config.yaml</code>, and CLI
+                      arguments.
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 06. Reports, UI & AI Agents -->
+        <div class="compare-group" id="reports">
+          <div class="compare-group__head">
+            <div class="compare-group__title">
+              <span class="compare-group__num">06</span>
+              <h3>Reports, UI &amp; AI Coding Agents</h3>
+            </div>
+            <p class="compare-group__sub">Inspecting survivors as a human — or through an automated agent</p>
+          </div>
+          <div class="compare-scroll">
+            <table class="compare-table">
+              <colgroup>
+                <col class="col-feature" />
+                <col class="col-mutato" />
+                <col class="col-stryker" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Feature</th>
+                  <th scope="col" class="col-mutato-head">Mutato</th>
+                  <th scope="col">Stryker.NET</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="cell-feature">Reports &amp; hosted dashboard</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Offline HTML + Stryker JSON</span>
+                    <span class="cell-text">
+                      Self-contained single-file HTML report (zero external deps), live terminal
+                      dashboard, CI <code>--plain</code> mode, and Stryker-schema
+                      <code>--json</code> compatible with Stryker viewers. No hosted dashboard.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--yes">Multi-reporter + Dashboard</span>
+                    <span class="cell-text">
+                      HTML, JSON, ClearText, Progress, Dot, Markdown, plus built-in upload to the
+                      hosted <strong>Stryker Dashboard</strong> with SourceLink &amp; README badges.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Live desktop GUI</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--partial">Native GPU GUI (Early)</span>
+                    <span class="cell-text">
+                      <code>mutato --gui</code> opens a live Rust/Rune window with a file-grouped
+                      mutant map, clickable inline source diffs, light/dark themes, and feed replay.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--no">CLI + HTML report</span>
+                    <span class="cell-text">
+                      Terminal progress bar during runs and an interactive HTML report afterward;
+                      no live desktop GUI.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">AI agents &amp; background runs</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--yes">Built-in MCP &amp; detached runs</span>
+                    <span class="cell-text">
+                      Built-in <code>mutato mcp</code> stdio server (7 read/run tools),
+                      <code>mutato run --detach</code> background execution, stable 12-hex mutant
+                      handles, and targeted <code>mutato recheck &lt;handle&gt;</code> verification.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--no">Standard CLI</span>
+                    <span class="cell-text">
+                      Synchronous CLI execution; no built-in MCP server, detached run manager, or
+                      handle-based targeted rechecks.
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="cell-feature">Maturity &amp; license</td>
+                  <td class="cell-mutato">
+                    <span class="tag tag--partial">Preview (0.9.x)</span>
+                    <span class="cell-text">
+                      Active pre-1.0 preview tested across dozens of real OSS repos; CLI and config
+                      may still evolve. <strong>MIT</strong> licensed.
+                    </span>
+                  </td>
+                  <td class="cell-stryker">
+                    <span class="tag tag--yes">Mature (v5.x)</span>
+                    <span class="cell-text">
+                      Battle-tested across the .NET ecosystem since 2018 with wide community
+                      adoption. <strong>Apache-2.0</strong> licensed.
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <p class="compare-note">
+          <span class="paper">
+            Spotted something outdated about Stryker.NET or Mutato?
+            <a href="https://github.com/StuDevLabs/mutato/issues">Open an issue on GitHub</a> — we
+            want this comparison to stay accurate and fair to both projects.
+          </span>
+        </p>
+      </section>
+
+      <!-- ============ WHEN TO PICK WHICH ============ -->
+      <section class="feature-section wrap" id="choose">
+        <div class="section__head">
+          <div class="section__eyebrow"><span class="paper">Choosing a Tool</span></div>
+          <h2><span class="paper">Which one fits your repo?</span></h2>
+          <p>
+            <span class="paper">
+              Both tools catch real gaps in your tests. Picking the right one comes down to your
+              target frameworks, speed needs, and how your team runs mutation testing.
+            </span>
+          </p>
+        </div>
+
+        <div class="pick-grid">
+          <article class="pick-card pick-card--mutato">
+            <div class="pick-card__head">
+              <h3>Pick Mutato if you want…</h3>
+              <span class="badge badge--default">Mutato</span>
+            </div>
+            <ul class="feature-list">
+              <li>
+                <strong>Fast local &amp; PR feedback loops</strong> — warm in-process hosts,
+                line-level <code>--since</code> diffs, ReadyToRun caching, and IL-hashed verdict
+                reuse.
+              </li>
+              <li>
+                <strong>First-class modern test stacks</strong> — native/in-process runners for
+                xUnit v3, TUnit, NUnit 3.14+, and MTP without spawning <code>vstest.console</code>.
+              </li>
+              <li>
+                <strong>Less survivor triage noise</strong> — semantic gating, built-in carve-outs
+                for logging/<code>ConfigureAwait</code>/guards, and automatic data-table collapse.
+              </li>
+              <li>
+                <strong>Verdicts you can audit</strong> — automatic static cold routing, clean-replay
+                checks, trust notes, and shuffled order audits.
+              </li>
+              <li>
+                <strong>F# or AI-agent workflows</strong> — early <code>fsc-mutato</code> support,
+                <code>mutato --gui</code>, detached runs, and a built-in MCP server.
+              </li>
+            </ul>
+          </article>
+
+          <article class="pick-card pick-card--stryker">
+            <div class="pick-card__head">
+              <h3>Pick Stryker.NET if you need…</h3>
+              <span class="badge badge--optin">Stryker.NET</span>
+            </div>
+            <ul class="feature-list">
+              <li>
+                <strong>.NET Framework 4.6–4.8 support</strong> — Mutato targets modern .NET test
+                runtimes only.
+              </li>
+              <li>
+                <strong>Inline comment exclusions</strong> — <code>// Stryker disable</code>
+                directives for statement-level or single-mutator suppression inside methods.
+              </li>
+              <li>
+                <strong>Hosted Stryker Dashboard &amp; remote baselines</strong> — built-in dashboard
+                uploads, README mutation-score badges, and S3 / Azure File Share baseline storage.
+              </li>
+              <li>
+                <strong>Maximum default mutator breadth</strong> — built-in <code>??</code>,
+                <code>checked</code>, interpolated-string, and jump/throw/yield removal mutators out
+                of the box.
+              </li>
+              <li>
+                <strong>A stable v5 release</strong> — mature interfaces and YAML config support
+                with years of community recipes behind it.
+              </li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- ============ MIGRATING FROM STRYKER ============ -->
+      <section class="feature-section wrap" id="migrate">
+        <div class="ink-band">
+          <div class="ink-band__head">
+            <div class="ink-band__eyebrow">Try Mutato Alongside Stryker.NET</div>
+            <h2>Already using Stryker.NET? Import your config in one command</h2>
+            <p>
+              You don’t have to rewrite your configuration or throw away your reporting pipeline to
+              try Mutato. <code>mutato init</code> reads <code>stryker-config.json</code> directly
+              and leaves your source files untouched.
+            </p>
+          </div>
+
+          <div class="migrate-grid">
+            <div class="migrate-steps">
+              <article class="ink-card">
+                <h3>Automatic config import</h3>
+                <p>
+                  <code>mutato init --from-stryker</code> carries over
+                  <code>thresholds.high</code>/<code>break</code>,
+                  <code>since</code>, <code>concurrency</code> → <code>workers</code>,
+                  <code>configuration</code>, <code>target-framework</code>,
+                  <code>ignore-methods</code>, compatible <code>mutate</code> globs, and
+                  <code>test-projects</code> — and lists anything it couldn’t map.
+                </p>
+              </article>
+
+              <article class="ink-card">
+                <h3>Non-destructive comment audit &amp; schema compatibility</h3>
+                <p>
+                  Mutato never edits your code: <code>init</code> reports every
+                  <code>// Stryker disable</code> comment with suggested
+                  <code>[ExcludeFromCodeCoverage]</code> replacements where applicable. Pass
+                  <code>--json</code> to keep feeding existing Stryker-schema viewers and pipelines.
+                </p>
+              </article>
+            </div>
+
+            <div class="snippet">
+              <div class="snippet__label">Migrate an existing Stryker repo</div>
+              <pre><span class="p">$</span> dotnet tool install -g dotnet-mutato
+<span class="p">$</span> mutato init --from-stryker
+<span class="c"># imports compatible settings into .mutato/config.json</span>
+<span class="c"># audits // Stryker disable comments without editing files</span>
+
+<span class="p">$</span> mutato --json .mutato/reports/report.json
+<span class="c"># writes offline HTML + Stryker-schema JSON report</span></pre>
+            </div>
+          </div>
+
+          <div class="ink-band__foot">
+            <a class="doc-link" href="/docs/configuration#coming-from-strykernet">
+              Read the full Stryker.NET migration guide →
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ CTA ============ -->
+      <section class="cta-band wrap">
+        <div class="cta-card">
+          <h2>Give Mutato a spin on your suite 🥔</h2>
+          <p>
+            Free &amp; open source (MIT) · C# &amp; F# (early) · xUnit, TUnit, NUnit, MSTest &amp;
+            MTP
+          </p>
+          <span class="cmd"><span class="prompt">$</span>{install}</span>
+          <div class="cta-actions">
+            <a class="btn btn--primary" href="/docs/getting-started">Get started</a>
+            <a class="btn btn--ghost" href="/features">Explore all features</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <SiteFooter />
+  </body>
+</html>

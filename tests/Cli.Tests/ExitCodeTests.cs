@@ -69,12 +69,11 @@ public class ExitCodeTests
     }
 
     [Test]
-    public async Task No_covered_mutants_is_never_below_break()
+    public async Task An_empty_run_is_never_below_break_but_uncovered_mutants_score_zero()
     {
-        // Nothing a test reaches (all NoCoverage, or an empty scope): the 0% is an empty
-        // denominator, not a measurement, and the summary says "no covered mutants".
+        // An empty scope has nothing to measure; uncovered mutants count as survived (0%) and fail the break gate.
         await Assert.That(
-            ExitCodes.ForReport(Outcome(0, 0, noCoverage: 5), aborted: false, thresholdBreak: 80)).IsEqualTo(0);
+            ExitCodes.ForReport(Outcome(0, 0, noCoverage: 5), aborted: false, thresholdBreak: 80)).IsEqualTo(2);
         await Assert.That(ExitCodes.ForReport(RunOutcome.Empty, aborted: false, thresholdBreak: 80)).IsEqualTo(0);
     }
 
@@ -95,8 +94,8 @@ public class ExitCodeTests
         await Assert.That(ScoreLine(below, 80)).Contains("below break (80%) · exit 2");
         await Assert.That(ExitCodes.ForReport(below, aborted: false, thresholdBreak: 80)).IsEqualTo(2);
 
-        var empty = Outcome(0, 0, noCoverage: 3);
-        await Assert.That(ScoreLine(empty, 80)).Contains("no covered mutants");
+        var empty = RunOutcome.Empty;
+        await Assert.That(ScoreLine(empty, 80)).Contains("no mutants");
         await Assert.That(ScoreLine(empty, 80)).DoesNotContain("below break");
 
         await Assert.That(ScoreLine(Outcome(94, 6), 80)).DoesNotContain("below break");

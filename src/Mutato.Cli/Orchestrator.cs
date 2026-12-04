@@ -692,7 +692,7 @@ public static partial class Orchestrator
                 + $"{o.Survived} survived · {o.NoCoverage} no-cover"
                 + (o.Unverified > 0 ? $" · {o.Unverified} unverified" : "")
                 + (o.Pending > 0 ? $" · {o.Pending} pending" : "")
-                + (o.Killed + o.Survived > 0 ? $" · {o.Score:F1}% covered" : ""));
+                + (o.Killed + o.Survived + o.NoCoverage > 0 ? $" · {o.Score:F1}%" : ""));
         }
     }
 
@@ -1574,8 +1574,6 @@ public static partial class Orchestrator
         bool NoHtml,
         /// <summary>The CI gate (#394): --threshold-break, else thresholds.break. Null = no gate.</summary>
         int? ThresholdBreak,
-        /// <summary>The score the verdict and the gate read (#575): --threshold-basis, else thresholds.basis.</summary>
-        ScoreBasis ThresholdBasis,
         /// <summary>The first target's run history file (#501), or null under --no-history.</summary>
         string? HistoryPath,
         /// <summary>Take survivors from the history when their code and covering tests are unchanged (#502).</summary>
@@ -1640,12 +1638,6 @@ public static partial class Orchestrator
         if (thresholdBreak is < 0 or > 100)
         {
             SetupLog.Refuse($"threshold break must be a percentage between 0 and 100, got {thresholdBreak}");
-            return null;
-        }
-        if (!ScoreBases.TryParse(opts.ThresholdBasis ?? config.Thresholds?.Basis, out var thresholdBasis))
-        {
-            SetupLog.Refuse(
-                $"threshold basis must be 'covered' or 'all', got '{opts.ThresholdBasis ?? config.Thresholds?.Basis}'");
             return null;
         }
 
@@ -1864,7 +1856,6 @@ public static partial class Orchestrator
             Html: opts.Html ?? config.HtmlReport,
             NoHtml: opts.NoHtml,
             ThresholdBreak: thresholdBreak,
-            ThresholdBasis: thresholdBasis,
             // In the user's cache by default, shared by every worktree of the clone (HistoryStore).
             HistoryPath: opts.NoHistory ? null
                 : HistoryPathFor(project, targets.Count, opts.History is { } h ? Path.GetFullPath(h) : config.History),
@@ -5852,7 +5843,6 @@ public static partial class Orchestrator
                     StringComparison.Ordinal) ? rel : h
                 : null,
             Aborted: ctx.Aborted,
-            Basis: plan.ThresholdBasis,
             Untested: outcome.UntestedByFile(),
             FluentGrouped: MutantIdioms.FluentGroups(outcome.Survivors).Sum(g => g.Count()),
             RecheckSkippedS: ctx.RecheckSkippedS,
@@ -6060,7 +6050,6 @@ public static partial class Orchestrator
             // The summary's report row is the on-screen pointer; just write the file.
             WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, reportedCoverage ??= ctx.ReportedCoverage(),
                 TrustNotesOf(),
-                plan.ThresholdBasis,
                 ctx.TargetOf,
                 ctx.Tests));
             RunReporter.Current?.ReportWritten(hf);
@@ -6072,10 +6061,9 @@ public static partial class Orchestrator
                 Directory.GetCurrentDirectory(), reportedCoverage ??= ctx.ReportedCoverage(),
                 ctx.Baselines ?? new Dictionary<string, double>(), ctx.Tests ?? ReportTests.None,
                 TrustNotesOf(), ctx.TargetOf, ctx.TargetFileName, sweep.TimeoutKilled + sweep.CrashKilled,
-                plan.ThresholdBasis,
                 ctx.Aborted, divergent: ctx.Audit?.Divergences.Select(d => d.Mutant.Id).ToList()));
         }
-        return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak, plan.ThresholdBasis);
+        return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak);
 
         IReadOnlyList<string> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
             ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked,

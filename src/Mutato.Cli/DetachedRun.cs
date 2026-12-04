@@ -528,8 +528,7 @@ internal static class DetachedRun
     internal static string Outcome(RunStatus last, int exitCode, bool cancelRequested)
     {
         var counts = last.Totals is { } c
-            ? (ExitCodes.UnverifiedOnly(c.Killed, c.Survived, c.NoCoverage, c.Unverified,
-                    c.Basis == "all" ? ScoreBasis.All : ScoreBasis.Covered)
+            ? (ExitCodes.UnverifiedOnly(c.Killed, c.Survived, c.NoCoverage, c.Unverified)
                 ? RunOutcome.NoVerifiedScore(c.Unverified)
                 : $"score {c.Score:0.#}%")
               + $" ({c.Killed} killed, {c.Survived} survived, {c.NoCoverage} with no coverage"

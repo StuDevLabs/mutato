@@ -717,12 +717,7 @@ public sealed class LiveRunUi : RunUi
             "red" => Surv,
             _ => Label,
         };
-        var (score, measured) = SummaryRenderer.Gated(s);
-        var all = ScoreBases.Of(ScoreBasis.All, s.Killed, s.Survived, s.NoCoverage).Score;
-        var both = s.NoCoverage > 0 && s.Killed + s.Survived > 0;
-        var basis = s.Basis == ScoreBasis.All
-            ? "of all mutants" + (both ? $" · {s.Score:F1}% covered" : "")
-            : "covered" + (both ? $" · {all:F1}% of all" : "");
+        var (score, measured) = SummaryRenderer.MeasuredScore(s);
 
         var scoreColumn = new VStack();
         if (measured)
@@ -739,7 +734,7 @@ public sealed class LiveRunUi : RunUi
         }
         if (measured)
         {
-            scoreColumn.Children.Add(new Markup(Dim(basis)) { Wrap = true });
+            scoreColumn.Children.Add(new Markup(Dim("mutation score")) { Wrap = true });
         }
 
         const int scoreWidth = 28;

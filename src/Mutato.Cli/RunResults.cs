@@ -159,10 +159,6 @@ internal sealed record ResultTotals
     {
         get; init;
     }
-    public string Basis
-    {
-        get; init;
-    } = "covered";
 }
 
 /// <summary>
@@ -224,7 +220,7 @@ internal sealed record RunResults
         IReadOnlyDictionary<int, string[]> coveredBy,
         IReadOnlyDictionary<string, double> baselines, ReportTests reportTests, IReadOnlyList<string> trust,
         Func<Mutant, string>? targetOf,
-        string targetName, int timeouts, ScoreBasis basis, bool aborted, DateTime? sourcesFrom = null,
+        string targetName, int timeouts, bool aborted, DateTime? sourcesFrom = null,
         IReadOnlyCollection<int>? divergent = null)
     {
         var auditDivergent = divergent?.ToHashSet() ?? [];
@@ -301,8 +297,7 @@ internal sealed record RunResults
                 Unverified = outcome.Unverified,
                 Timeouts = timeouts,
                 Pending = outcome.Pending,
-                Score = Math.Round(basis == ScoreBasis.All ? outcome.ScoreAll : outcome.Score, 1),
-                Basis = basis == ScoreBasis.All ? "all" : "covered",
+                Score = Math.Round(outcome.Score, 1),
             },
             Trust = trust,
             Aborted = aborted,
