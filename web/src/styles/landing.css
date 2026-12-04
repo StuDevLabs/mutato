@@ -5,10 +5,18 @@
   --cream: #fef4dc;
   --cream-panel: #fffdf6;
   --ink: #23201c;
+  /* White labels need darker fills than the brand --green and --red (white on those is
+     3.2:1 and 3.1:1): --green-fill is 5.1:1 and --red-fill 4.6:1 under white text.
+     --green-dark is the green for text (4.9:1 on cream, 5.4:1 on white). --red-text is
+     the red for display type only (3.7:1 on cream, the 3:1 bar for large text);
+     body-size red would need darker still. */
   --green: #3fa34d;
-  --green-dark: #2f8c3c;
+  --green-fill: #2a7d36;
+  --green-dark: #267a33;
   --orange: #e7a94e;
   --red: #ff5a3c;
+  --red-fill: #d9381e;
+  --red-text: #e5432a;
   --peach: #ff9a7a;
   --dot: #e7ba5f;
   --muted: #6a6154;
@@ -101,6 +109,18 @@ main[tabindex='-1']:focus {
   outline: none;
 }
 
+/* Keyboard focus: a chunky ink ring set off from the element, in the same hand as
+   the sticker outlines, instead of the browser's thin default. Cream on the ink panels. */
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+.explainer :focus-visible,
+.ink-band :focus-visible,
+.cta-card :focus-visible {
+  outline-color: var(--cream);
+}
+
 /* ---------- buttons / pills ---------- */
 .btn {
   display: inline-flex;
@@ -126,7 +146,7 @@ main[tabindex='-1']:focus {
   box-shadow: 2px 2px 0 var(--ink);
 }
 .btn--primary {
-  background: var(--green);
+  background: var(--green-fill);
   color: #fff;
 }
 .btn--ghost {
@@ -138,7 +158,7 @@ main[tabindex='-1']:focus {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: var(--green);
+  background: var(--green-fill);
   color: #fff;
   border: 2.5px solid var(--ink);
   border-radius: 99px;
@@ -167,7 +187,7 @@ main[tabindex='-1']:focus {
   overflow-wrap: anywhere;
 }
 .cmd .prompt {
-  color: var(--green);
+  color: var(--green-dark);
   margin-right: 8px;
 }
 
@@ -247,14 +267,14 @@ h2 > .paper,
   align-items: center;
   gap: 7px;
   padding: 9px 16px !important;
-  background: var(--red);
+  background: var(--red-fill);
   color: #fff;
   border: 2.5px solid var(--ink);
   border-radius: 99px;
   box-shadow: var(--shadow-sm);
 }
 .nav__gh:hover {
-  background: var(--red) !important;
+  background: var(--red-fill) !important;
   transform: translate(-1px, -1px);
 }
 
@@ -279,7 +299,7 @@ h2 > .paper,
   max-width: 15ch;
 }
 .hero h1 em {
-  color: var(--red);
+  color: var(--red-text);
   font-style: normal;
 }
 /* Just a measure + spacing wrapper now — the cream backing belongs to .paper
@@ -436,7 +456,7 @@ h2 > .paper,
   justify-content: center;
   width: 34px;
   height: 34px;
-  background: var(--green);
+  background: var(--green-fill);
   color: #fff;
   border: 2.5px solid var(--ink);
   border-radius: 10px;
@@ -538,6 +558,9 @@ h2 > .paper,
   background: #2a2621;
   color: #e7e2d6;
   border-color: #000;
+}
+.cta-card .cmd .prompt {
+  color: var(--green);
 }
 
 /* ---------- footer ---------- */
