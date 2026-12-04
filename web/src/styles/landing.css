@@ -629,17 +629,20 @@ h2 > .paper,
     padding: 7px 12px !important;
   }
 }
-/* Phones: the GitHub pill shrinks to its icon so the nav row fits (it keeps its name for
-   screen readers). */
+/* Phones: the GitHub pill shrinks to its icon and the nav wraps cleanly so every link stays
+   visible and reachable down to 320px viewports. */
 @media (max-width: 480px) {
   .nav__inner {
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding-block: 10px;
   }
   .nav__links {
-    gap: 2px;
+    flex-wrap: wrap;
+    gap: 2px 4px;
   }
   .nav__gh {
-    padding: 9px 11px !important;
+    padding: 8px 10px !important;
   }
   .nav__gh-label {
     position: absolute;
@@ -655,6 +658,6 @@ h2 > .paper,
     font-size: 20px;
   }
   .nav__links a {
-    padding: 7px 8px;
+    padding: 6px 8px;
   }
 }

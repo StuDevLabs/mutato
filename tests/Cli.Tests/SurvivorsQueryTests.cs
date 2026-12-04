@@ -320,6 +320,37 @@ public class SurvivorsQueryTests
             .StartsWith("completed, below the break threshold: no verified score: all 3 survivors are unverified (");
     }
 
+    [Test]
+    public async Task Legacy_covered_basis_results_recompute_the_unified_score_on_read()
+    {
+        var runDir = RunStore.Create(dir, "legacy-run");
+        File.WriteAllText(
+            RunResults.PathIn(runDir),
+            """
+            {
+              "totals": { "killed": 8, "survived": 2, "noCoverage": 10, "score": 80, "basis": "covered" },
+              "mutants": []
+            }
+            """);
+        RunStore.Write(runDir, new RunStatus
+        {
+            Id = "legacy-run",
+            Phase = RunPhase.Done,
+            Directory = dir,
+            Scope = "all types",
+            Args = [],
+            StartedAt = DateTimeOffset.Now,
+            Totals = new ResultTotals { Killed = 8, Survived = 2, NoCoverage = 10, Score = 80 },
+        });
+
+        var loaded = RunResults.Read(runDir);
+        await Assert.That(loaded?.Totals.Score).IsEqualTo(40);
+        await Assert.That(RunStore.Read(runDir)?.Totals?.Score).IsEqualTo(40);
+        var (page, error) = RunQueries.Survivors(dir, "legacy-run");
+        await Assert.That(error).IsNull();
+        await Assert.That(RunQueries.Describe(page!).First()).Contains("score 40%");
+    }
+
     string FinishedRun(RunResults results, string id = "20261101-000000-0000")
     {
         var runDir = RunStore.Create(dir, id);

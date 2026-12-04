@@ -360,7 +360,9 @@ internal static class RunStore
             try
             {
                 return File.Exists(path)
-                    ? JsonSerializer.Deserialize(File.ReadAllText(path), RunStateJsonContext.Default.RunStatus)
+                    && JsonSerializer.Deserialize(File.ReadAllText(path), RunStateJsonContext.Default.RunStatus)
+                        is { } status
+                    ? (status.Totals is { } totals ? status with { Totals = totals.WithUnifiedScore() } : status)
                     : null;
             }
             catch (IOException) when (attempt < 5)

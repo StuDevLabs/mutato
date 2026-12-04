@@ -159,6 +159,14 @@ internal sealed record ResultTotals
     {
         get; init;
     }
+
+    /// <summary>Recomputes <see cref="Score"/> from the stored counts using the unified formula (NoCoverage as
+    /// survived), so runs written before the single-score change cannot surface a covered-basis score.</summary>
+    internal ResultTotals WithUnifiedScore()
+    {
+        int denom = Killed + Survived + NoCoverage;
+        return this with { Score = denom == 0 ? 0 : Math.Round(100.0 * Killed / denom, 1) };
+    }
 }
 
 /// <summary>
@@ -383,7 +391,9 @@ internal sealed record RunResults
         {
             var path = PathIn(runDir);
             return File.Exists(path)
-                ? JsonSerializer.Deserialize(File.ReadAllText(path), RunResultsJsonContext.Default.RunResults)
+                && JsonSerializer.Deserialize(File.ReadAllText(path), RunResultsJsonContext.Default.RunResults)
+                    is { } results
+                ? results with { Totals = results.Totals.WithUnifiedScore() }
                 : null;
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
