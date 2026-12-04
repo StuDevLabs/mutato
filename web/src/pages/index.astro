@@ -64,7 +64,7 @@ const description =
       <section class="section section--watch wrap" id="watch">
         <div class="section__head">
           <div class="section__eyebrow"><span class="paper">Watch it run</span></div>
-          <h2><span class="paper">737 mutants in under 8 seconds</span></h2>
+          <h2><span class="paper">From first build to every survivor</span></h2>
         </div>
         <figure class="run-video">
           <!-- Recorded from a real `mutato --gui` run (gui/README.md). AV1 first; Safari on
@@ -75,6 +75,7 @@ const description =
             muted
             loop
             playsinline
+            controls
             preload="auto"
             width="1872"
             height="1200"
@@ -93,13 +94,12 @@ const description =
           </figcaption>
         </figure>
         <script>
-          // Autoplay is a loop of motion; honour reduced motion by holding the poster and
-          // handing over the controls instead.
+          // Autoplay is a loop of motion; honour reduced motion by holding the poster until
+          // the viewer presses play.
           const video = document.querySelector<HTMLVideoElement>('.run-video__media');
           if (video && matchMedia('(prefers-reduced-motion: reduce)').matches) {
             video.removeAttribute('autoplay');
             video.pause();
-            video.controls = true;
           }
         </script>
       </section>
