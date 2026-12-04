@@ -10,6 +10,10 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
 - **Terminal demo** — `public/demo.svg`, a copy of the README's `assets/demo.svg`
   written by `assets/record-demo.sh`. Re-record with that script rather than
   editing either copy.
+- **Live-run video** — `public/media/mutato-gui.{av1,h264}.mp4` plus `mutato-gui-poster.webp`,
+  the landing page's "Watch it run" section. A real `mutato --gui` run on lunr-core, recorded
+  by the window itself (`--video`, see `gui/README.md`) and encoded at 1872×1200: AV1 first,
+  H.264 for browsers without an AV1 decoder.
 - **Mascot / logo** — `src/components/Mascot.astro`, `src/assets/mutato-mark.svg`,
   `public/favicon.svg`. The CLI's HTML report carries a copy of `public/favicon.svg`
   at `src/Mutato.Cli/Assets/logo.svg` (its header mark and tab icon) — change one,

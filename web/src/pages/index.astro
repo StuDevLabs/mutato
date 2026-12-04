@@ -60,6 +60,50 @@ const description =
         </div>
       </section>
 
+      <!-- ============ LIVE RUN ============ -->
+      <section class="section section--watch wrap" id="watch">
+        <div class="section__head">
+          <div class="section__eyebrow"><span class="paper">Watch it run</span></div>
+          <h2><span class="paper">737 mutants in under 8 seconds</span></h2>
+        </div>
+        <figure class="run-video">
+          <!-- Recorded from a real `mutato --gui` run (gui/README.md). AV1 first; Safari on
+               hardware without an AV1 decoder takes the H.264 copy. -->
+          <video
+            class="run-video__media"
+            autoplay
+            muted
+            loop
+            playsinline
+            preload="auto"
+            width="1872"
+            height="1200"
+            poster="/media/mutato-gui-poster.webp"
+            aria-label="The mutato --gui window during a run on lunr-core: the mutant map fills square by square as eleven warm workers sweep 737 mutants, the score settles at 88.9%, then clicks open survivors in Trimmer.cs, QueryParser.cs and Vector.cs to show each mutation in its source."
+          >
+            <source src="/media/mutato-gui.av1.mp4" type='video/mp4; codecs="av01.0.08M.10"' />
+            <source src="/media/mutato-gui.h264.mp4" type='video/mp4; codecs="avc1.640032"' />
+          </video>
+          <figcaption class="demo__caption">
+            <span class="paper">
+              <code>mutato --gui</code> on lunr-core, a real run with no history file: build,
+              coverage and the full sweep in 7.4&nbsp;s, then straight to the survivors in the
+              source.
+            </span>
+          </figcaption>
+        </figure>
+        <script>
+          // Autoplay is a loop of motion; honour reduced motion by holding the poster and
+          // handing over the controls instead.
+          const video = document.querySelector<HTMLVideoElement>('.run-video__media');
+          if (video && matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            video.removeAttribute('autoplay');
+            video.pause();
+            video.controls = true;
+          }
+        </script>
+      </section>
+
       <!-- ============ EXPLAINER ============ -->
       <section class="section wrap">
         <div class="explainer">
