@@ -4,6 +4,7 @@ import starlight from '@astrojs/starlight';
 import { satteri } from '@astrojs/markdown-satteri';
 import { brandHead, site } from './src/brand-head.mjs';
 import { docsSidebar } from './src/docs-sidebar.mjs';
+import cspHashes from './integrations/csp-hashes.mjs';
 
 // Starlight styles every markdown <table> as its own scroll box (display: block;
 // overflow: auto), so a wide one scrolls sideways on a phone, but nothing lets a
@@ -59,5 +60,7 @@ export default defineConfig({
       // Adds the Markdown twin of each docs page as <link rel="alternate">.
       routeMiddleware: './src/routeData.ts',
     }),
+    // Last, so it sees the final HTML (after Starlight's Pagefind pass).
+    cspHashes(),
   ],
 });

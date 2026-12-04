@@ -60,5 +60,13 @@ Two repo secrets are required:
 | `CLOUDFLARE_API_TOKEN` | Token with *Workers Scripts:Edit* permission. |
 | `CLOUDFLARE_ACCOUNT_ID` | Target Cloudflare account id. |
 
+Response headers, including the Content-Security-Policy, live in `public/_headers`. The policy
+allows inline scripts by hash, not `'unsafe-inline'`: the build (`integrations/csp-hashes.mjs`)
+hashes every inline `<script>` it emits and writes the list into `dist/_headers`, so a new inline
+script needs nothing extra. It fails the build on inline event handlers (`onclick=`) and
+`javascript:` URLs, which a hash can't allow; wire those up from a `<script>` instead.
+`astro dev` and `astro preview` don't apply `_headers`; `npm run build && npx wrangler dev`
+does, so check anything scripted there before it ships.
+
 Update the `name` in `wrangler.jsonc` and `site` in `astro.config.mjs` to match
 the final Worker name / production domain.
