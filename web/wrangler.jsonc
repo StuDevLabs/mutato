@@ -1,12 +1,19 @@
 {
-  // Static-assets-only Worker: `astro build` emits ./dist, and `wrangler deploy`
-  // uploads it to Cloudflare's edge. No server code — Starlight builds to a
-  // fully static site. See https://developers.cloudflare.com/workers/static-assets/
+  // Workers Static Assets: `astro build` emits ./dist, and `wrangler deploy` uploads it to
+  // Cloudflare's edge. Starlight builds a fully static site; the only script is
+  // worker/index.js, which runs for the videos (/media/*.mp4) alone to answer Range requests
+  // (the asset server ignores Range, and iOS Safari won't play a video without 206 responses).
+  // See https://developers.cloudflare.com/workers/static-assets/
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "mutato",
   "compatibility_date": "2026-07-01",
+  "main": "./worker/index.js",
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
+    // Everything else, the poster included, is served by the asset server without invoking
+    // the script.
+    "run_worker_first": ["/media/*.mp4"],
     // Serve pretty URLs (/docs → /docs/index.html) and a branded 404.
     "not_found_handling": "404-page",
     "html_handling": "auto-trailing-slash"

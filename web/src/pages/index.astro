@@ -89,12 +89,11 @@ const structuredData = {
                hardware without an AV1 decoder takes the H.264 copy. -->
           <video
             class="run-video__media"
-            autoplay
             muted
             loop
             playsinline
             controls
-            preload="auto"
+            preload="none"
             width="1872"
             height="1200"
             poster="/media/mutato-gui-poster.webp"
@@ -112,12 +111,46 @@ const structuredData = {
           </figcaption>
         </figure>
         <script>
-          // Autoplay is a loop of motion; honour reduced motion by holding the poster until
-          // the viewer presses play.
+          // The video is 3-5 MB, so nothing downloads until it scrolls into view (preload="none"
+          // shows the poster); then it plays, and it pauses again once scrolled away. A viewer
+          // who pauses it keeps it paused. Autoplay is a loop of motion, so under reduced motion
+          // the poster holds until the viewer presses play.
           const video = document.querySelector<HTMLVideoElement>('.run-video__media');
-          if (video && matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            video.removeAttribute('autoplay');
-            video.pause();
+          if (
+            video &&
+            'IntersectionObserver' in window &&
+            !matchMedia('(prefers-reduced-motion: reduce)').matches
+          ) {
+            const quarter = 0.25;
+            // Whether to play it the next time it's in view: at first, and after we paused it on
+            // the way out. Decided from video.paused when visibility changes, not from the queued
+            // pause event, so a viewer who pauses it in view keeps it paused.
+            let resume = true;
+            let inView = false;
+            // A viewer who plays it while it's mostly scrolled away has taken over: don't resume
+            // it for them later. Our own play() runs only in view, but its queued play event can
+            // land after a fast scroll out; then this clears resume too, and the video waits on
+            // its poster and controls instead of resuming. That's harmless, so it isn't guarded.
+            video.addEventListener('play', () => {
+              if (!inView) resume = false;
+            });
+            new IntersectionObserver(
+              (entries) => {
+                // A batch can hold an enter and an exit; the last record is the current state.
+                const entry = entries[entries.length - 1];
+                inView = entry.isIntersecting && entry.intersectionRatio >= quarter;
+                if (inView) {
+                  // Rejected when the browser blocks autoplay (iOS Low Power Mode): the
+                  // poster and controls stay.
+                  if (resume && video.paused) video.play().catch(() => {});
+                  resume = false;
+                } else if (!video.paused) {
+                  video.pause();
+                  resume = true;
+                }
+              },
+              { threshold: quarter },
+            ).observe(video);
           }
         </script>
       </section>

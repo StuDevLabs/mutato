@@ -19,7 +19,8 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
 - **Live-run video** — `public/media/mutato-gui.{av1,h264}.mp4` plus `mutato-gui-poster.webp`,
   the landing page's "Watch it run" section. A real `mutato --gui` run on lunr-core, recorded
   by the window itself (`--video`, see `gui/README.md`) and encoded at 1872×1200: AV1 first,
-  H.264 for browsers without an AV1 decoder.
+  H.264 for browsers without an AV1 decoder. The page loads it only once it scrolls into view
+  (`preload="none"`), and `worker/index.js` serves it in byte ranges (see Deployment).
 - **Mascot / logo** — `src/components/Mascot.astro`, `src/assets/mutato-mark.svg`,
   `public/favicon.svg`. The CLI's HTML report carries a copy of `public/favicon.svg`
   at `src/Mutato.Cli/Assets/logo.svg` (its header mark and tab icon) — change one,
@@ -45,13 +46,23 @@ Other scripts:
 npm run build      # static build -> ./dist
 npm run preview    # serve the built ./dist locally
 npm run deploy     # build + wrangler deploy (needs Cloudflare creds)
+npm test           # unit tests for worker/index.js
+npx wrangler dev   # serve ./dist the way Cloudflare does, Worker included (build first)
 ```
 
 ## Deployment
 
 Pushes to `main` that touch `web/**` trigger `.github/workflows/deploy.yml`,
 which builds the site and runs `wrangler deploy`. The site is a **Workers Static
-Assets** deployment (no server code) — `wrangler.jsonc` points at `./dist`.
+Assets** deployment — `wrangler.jsonc` points at `./dist`.
+
+The one piece of server code is `worker/index.js`, and it runs for the videos (`/media/*.mp4`) only
+(`run_worker_first` in `wrangler.jsonc`); every other path is served by the asset server without
+invoking it. The asset server ignores `Range` and always answers 200 with the whole file, and
+iOS Safari won't play a `<video>` without 206 responses, so the Worker fetches the asset and
+returns the requested bytes. Those requests count as Worker invocations; plain asset requests
+don't. `public/_headers` sends `no-transform` on `/media/*` so Cloudflare never compresses the
+video under the byte ranges.
 
 Two repo secrets are required:
 
