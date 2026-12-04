@@ -95,6 +95,11 @@ p {
 .skip-link:focus {
   transform: none;
 }
+/* The skip link's target takes focus (tabindex="-1") so the next Tab starts inside it; the
+   whole page doesn't need a ring for that. */
+main[tabindex='-1']:focus {
+  outline: none;
+}
 
 /* ---------- buttons / pills ---------- */
 .btn {
