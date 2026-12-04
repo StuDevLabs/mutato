@@ -63,6 +63,10 @@ internal static class TestHostEnv
             psi.Environment[TieredPgoVariable] = "0";
         }
 
+        // Where a test host puts what it makes per test run (MSTest's deployment directories, #806): the run's own
+        // directory, which the run deletes when it ends, not the shared temp dir.
+        psi.Environment[EnvKnobs.RunTemp.Name] = RunTemp.Current.Dir;
+
         // The run trace belongs to the orchestrator, and a suite has no business seeing where it goes.
         psi.Environment.Remove(EnvKnobs.Trace.Name);
         psi.Environment.Remove(EnvKnobs.VerdictLog.Name);

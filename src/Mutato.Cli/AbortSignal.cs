@@ -29,8 +29,9 @@ public sealed class AbortSignal : IDisposable
             else
             {
                 // e.Cancel stays false -> default termination, which is a signal death: no
-                // ProcessExit, no unwinding — nothing else can give the cursor back.
+                // ProcessExit, no unwinding — nothing else can give the cursor back, or delete the run's temp files.
                 CursorGuard.RestoreNow();
+                RunTemp.End();
             }
         };
         Console.CancelKeyPress += _handler;

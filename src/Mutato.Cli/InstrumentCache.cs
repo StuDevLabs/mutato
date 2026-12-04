@@ -47,7 +47,7 @@ public sealed class InstrumentCache
     /// per-run temp file that nothing reuses.</summary>
     public bool Persisted => stampPath is not null;
 
-    InstrumentCache() => CatalogPath = Path.GetTempFileName();
+    InstrumentCache() => CatalogPath = RunTemp.Current.NewFile("catalog");
 
     /// <param name="compiled">The assembly the stamp vouches for (the target's obj assembly), when known. Compiled
     /// after the stamp was written means something built it without the wrapper's say: a run for another target of the

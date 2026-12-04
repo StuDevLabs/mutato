@@ -48,6 +48,8 @@ public static partial class Orchestrator
         finally
         {
             SetupLog.FlushUnclaimed();
+            // Every temp file the run made, on every way out (#806); its workers have all been disposed by now.
+            RunTemp.End();
         }
     }
 
@@ -2851,7 +2853,7 @@ public static partial class Orchestrator
                 Environment.CurrentDirectory));
             return null;
         }
-        var covFile = Path.GetTempFileName();
+        var covFile = RunTemp.Current.NewFile("coverage");
         // Time the COVER round-trip only: this is the one honest measurement of "how long does this
         // suite take to run once", and the cold phase's budgets are sized from it. Started after the
         // spawn (the worker's own startup is not suite time) and stopped before the optional --recheck
@@ -2910,7 +2912,7 @@ public static partial class Orchestrator
             ui.RecheckStarted(recheck
                 ? "  second unmutated pass (recheck; --no-recheck skips it): re-running the suite in the same process …"
                 : $"  second unmutated pass (as --recheck): {unappliedQuirk!.Detail} — checking the suite can run twice in one process …");
-            recheckFile = Path.GetTempFileName();
+            recheckFile = RunTemp.Current.NewFile("recheck");
             var secondPhase = RunTrace.Phase(run, "coverage.second", attempt: attempt);
             try
             {
