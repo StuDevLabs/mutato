@@ -117,8 +117,8 @@
   color: var(--ink);
 }
 .badge--default {
-  background: var(--green);
-  color: var(--ink);
+  background: var(--green-fill);
+  color: #fff;
 }
 .badge--optin {
   background: var(--cream);

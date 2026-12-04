@@ -5,15 +5,17 @@
   --cream: #fef4dc;
   --cream-panel: #fffdf6;
   --ink: #23201c;
-  /* --green and --red are fills: label them in ink, which clears 4.5:1 on both
-     (5.1:1 and 5.2:1), where white only reaches 3.2:1 and 3.1:1. --green-dark is the
-     green for text (4.9:1 on cream, 5.4:1 on white). --red-text is the red for display
-     type only (3.7:1 on cream, the 3:1 bar for large text); body-size red would need
-     darker still. */
+  /* White labels need darker fills than the brand --green and --red (white on those is
+     3.2:1 and 3.1:1): --green-fill is 5.1:1 and --red-fill 4.6:1 under white text.
+     --green-dark is the green for text (4.9:1 on cream, 5.4:1 on white). --red-text is
+     the red for display type only (3.7:1 on cream, the 3:1 bar for large text);
+     body-size red would need darker still. */
   --green: #3fa34d;
+  --green-fill: #2a7d36;
   --green-dark: #267a33;
   --orange: #e7a94e;
   --red: #ff5a3c;
+  --red-fill: #d9381e;
   --red-text: #e5432a;
   --peach: #ff9a7a;
   --dot: #e7ba5f;
@@ -144,8 +146,8 @@ main[tabindex='-1']:focus {
   box-shadow: 2px 2px 0 var(--ink);
 }
 .btn--primary {
-  background: var(--green);
-  color: var(--ink);
+  background: var(--green-fill);
+  color: #fff;
 }
 .btn--ghost {
   background: #fff;
@@ -156,8 +158,8 @@ main[tabindex='-1']:focus {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: var(--green);
-  color: var(--ink);
+  background: var(--green-fill);
+  color: #fff;
   border: 2.5px solid var(--ink);
   border-radius: 99px;
   padding: 6px 16px;
@@ -265,14 +267,14 @@ h2 > .paper,
   align-items: center;
   gap: 7px;
   padding: 9px 16px !important;
-  background: var(--red);
-  color: var(--ink);
+  background: var(--red-fill);
+  color: #fff;
   border: 2.5px solid var(--ink);
   border-radius: 99px;
   box-shadow: var(--shadow-sm);
 }
 .nav__gh:hover {
-  background: var(--red) !important;
+  background: var(--red-fill) !important;
   transform: translate(-1px, -1px);
 }
 
@@ -454,8 +456,8 @@ h2 > .paper,
   justify-content: center;
   width: 34px;
   height: 34px;
-  background: var(--green);
-  color: var(--ink);
+  background: var(--green-fill);
+  color: #fff;
   border: 2.5px solid var(--ink);
   border-radius: 10px;
   font-family: var(--font-display);
