@@ -36,6 +36,7 @@ public class RunTempTests
     {
         // What a killed run leaves: its directory, and a lock file nobody holds.
         var dead = Path.Combine(root, RunTemp.Prefix + "4242-deadbeef");
+        MakeOwnerOnly(dead);
         Directory.CreateDirectory(Path.Combine(dead, "Deploy_user 20261204T120000_4242"));
         File.WriteAllText(Path.Combine(dead, "coverage-1.tmp"), "270 MB, say");
         File.WriteAllText(dead + ".lock", "");
@@ -57,6 +58,73 @@ public class RunTempTests
 
         await Assert.That(File.Exists(file)).IsTrue();
         await Assert.That(other.Dir).IsNotEqualTo(live.Dir);
+    }
+
+    [Test]
+    public async Task A_run_directory_is_owner_only_on_unix()
+    {
+        using var run = RunTemp.Create(root);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            await Assert.That(File.GetUnixFileMode(run.Dir) & ~OwnerOnly).IsEqualTo((UnixFileMode)0);
+        }
+    }
+
+    [Test]
+    public async Task A_matching_directory_a_run_would_not_have_made_is_not_swept()
+    {
+        // Something else in a shared temp root that wears the name and an unheld lock: group-readable, so not ours.
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var foreign = Path.Combine(root, RunTemp.Prefix + "4244-0ddba11");
+        Directory.CreateDirectory(foreign, OwnerOnly | UnixFileMode.GroupRead | UnixFileMode.GroupExecute);
+        File.SetUnixFileMode(foreign, OwnerOnly | UnixFileMode.GroupRead | UnixFileMode.GroupExecute);
+        File.WriteAllText(Path.Combine(foreign, "keep"), "");
+        File.WriteAllText(foreign + ".lock", "");
+
+        RunTemp.Sweep(root);
+
+        await Assert.That(File.Exists(Path.Combine(foreign, "keep"))).IsTrue();
+    }
+
+    [Test]
+    public async Task A_symlink_wearing_a_run_name_is_not_followed_or_swept()
+    {
+        var target = Path.Combine(root, "elsewhere");
+        MakeOwnerOnly(target);
+        File.WriteAllText(Path.Combine(target, "keep"), "");
+        var link = Path.Combine(root, RunTemp.Prefix + "4245-5ca1ab1e");
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return; // no symlink privilege (Windows without developer mode)
+        }
+        File.WriteAllText(link + ".lock", "");
+
+        RunTemp.Sweep(root);
+
+        await Assert.That(File.Exists(Path.Combine(target, "keep"))).IsTrue();
+        await Assert.That(new DirectoryInfo(link).LinkTarget).IsNotNull();
+    }
+
+    const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
+    static void MakeOwnerOnly(string dir)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(dir);
+        }
+        else
+        {
+            Directory.CreateDirectory(dir, OwnerOnly);
+        }
     }
 
     [Test]

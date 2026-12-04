@@ -117,7 +117,21 @@ internal sealed class RunTemp : IDisposable
                         // Without file locks no sweep can tell a live run from a dead one, and none deletes anything.
                     }
                 }
-                Directory.CreateDirectory(dir);
+                try
+                {
+                    // A name already taken isn't ours to adopt, even if someone made it first in a shared temp root.
+                    if (Directory.Exists(dir) || !TryCreatePrivate(dir))
+                    {
+                        held?.Dispose();
+                        continue;
+                    }
+                }
+                catch
+                {
+                    // Not handed to a RunTemp, so release it here; the sweep removes the unheld lock file.
+                    held?.Dispose();
+                    throw;
+                }
                 return new RunTemp(dir, held, held is null ? null : lockPath, owned: true);
             }
         }
@@ -161,7 +175,10 @@ internal sealed class RunTemp : IDisposable
             bool gone;
             using (probe)
             {
-                gone = TryDelete(lockFile[..^LockSuffix.Length]);
+                var dir = lockFile[..^LockSuffix.Length];
+                // Only a directory shaped like one a run makes: never a symlink, and on Unix owner-only (0700). A
+                // matching name alone is no proof the directory is ours in a temp root other users can write to.
+                gone = IsRunDirectory(dir) ? TryDelete(dir) : !Directory.Exists(dir) && !File.Exists(dir);
             }
             if (gone)
             {
@@ -183,6 +200,39 @@ internal sealed class RunTemp : IDisposable
         if (gone && lockPath is not null)
         {
             TryDeleteFile(lockPath);
+        }
+    }
+
+    private const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
+    /// <summary>Makes <paramref name="dir"/> readable by its owner only on Unix (0700): what GetTempFileName gave the
+    /// files the run directory now holds, so build diagnostics and the catalog stay private under a 022 umask.</summary>
+    private static bool TryCreatePrivate(string dir)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(dir);
+            return true;
+        }
+        Directory.CreateDirectory(dir, OwnerOnly);
+        // CreateDirectory applies the mode through the umask; a stricter umask is fine, a different owner mode isn't.
+        return (File.GetUnixFileMode(dir) & ~OwnerOnly) == 0;
+    }
+
+    private static bool IsRunDirectory(string dir)
+    {
+        try
+        {
+            var info = new DirectoryInfo(dir);
+            if (!info.Exists || info.LinkTarget is not null)
+            {
+                return false;
+            }
+            return OperatingSystem.IsWindows() || (info.UnixFileMode & ~OwnerOnly) == 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
