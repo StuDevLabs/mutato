@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- The fixture hinges on these: both land in the tests' runtimeconfig.json configProperties, which the worker
+         must start under (#803). InvariantGlobalization also writes PredefinedCulturesOnly. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="TestRuntimeConfig.Knob" Value="from-runtimeconfig" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <!-- xunit.v3.core.mtp-v2, NOT the xunit.v3 meta: the meta pulls the mtp-v1
+         adapter and the engine's MTP warm host throws MissingMethodException. -->
+    <PackageReference Include="xunit.v3.core.mtp-v2" Version="3.2.2" />
+    <PackageReference Include="xunit.v3.assert" Version="3.2.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TestRuntimeConfig\TestRuntimeConfig.csproj" />
+  </ItemGroup>
+
+</Project>

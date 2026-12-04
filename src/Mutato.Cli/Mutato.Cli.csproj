@@ -4,8 +4,8 @@
     <OutputType>Exe</OutputType>
     <!-- net10.0: Assembly.SetEntryAssembly (which the MTP host needs to point the
          framework adapters at the test assembly) is a .NET 10 API, and a net10
-         runtime warm-hosts net8/net9 test assemblies in-process. True per-TFM
-         workers (run the tests on their own runtime) are a separate step. -->
+         runtime warm-hosts net8/net9 test assemblies in-process. Tests built for a
+         newer runtime get workers on that runtime instead (WorkerPool.WorkerRuntimeConfig). -->
     <TargetFramework>net10.0</TargetFramework>
     <!-- AssemblyName defaults to Mutato.Cli (not lowercase "mutato"): on case-insensitive
          filesystems that would collide with the engine's Mutato.dll. The installed command
