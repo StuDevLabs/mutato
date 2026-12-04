@@ -53,6 +53,8 @@ export default defineConfig({
       // under /docs so the custom home page owns the root route.
       customCss: ['./src/styles/theme.css'],
       head: brandHead,
+      // src/pages/404.astro is the branded not-found page, in the landing page's style.
+      disable404Route: true,
       sidebar: docsSidebar,
       // Adds the Markdown twin of each docs page as <link rel="alternate">.
       routeMiddleware: './src/routeData.ts',

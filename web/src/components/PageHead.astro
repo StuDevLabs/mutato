@@ -1,15 +1,17 @@
 ---
-// The <head> shared by the hand-built marketing pages (/ and /features/). Docs pages get
-// theirs from Starlight; both add the icon and share-card tags in ../brand-head.mjs.
+// The <head> shared by the hand-built pages (/, /features/, /privacy/ and the 404). Docs pages
+// get theirs from Starlight; both add the icon and share-card tags in ../brand-head.mjs.
 import { brandHead } from '../brand-head.mjs';
 
 interface Props {
   title: string;
   description: string;
+  /** Emit the canonical link and og:url. Off for pages that have no URL of their own (the 404). */
+  canonical?: boolean;
 }
 
-const { title, description } = Astro.props;
-const canonical = new URL(Astro.url.pathname, Astro.site).href;
+const { title, description, canonical: withCanonical = true } = Astro.props;
+const canonical = withCanonical ? new URL(Astro.url.pathname, Astro.site).href : undefined;
 ---
 
 <meta charset="utf-8" />
@@ -17,11 +19,11 @@ const canonical = new URL(Astro.url.pathname, Astro.site).href;
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <title>{title}</title>
 <meta name="description" content={description} />
-<link rel="canonical" href={canonical} />
+{canonical && <link rel="canonical" href={canonical} />}
 <link rel="sitemap" href="/sitemap-index.xml" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Mutato" />
-<meta property="og:url" content={canonical} />
+{canonical && <meta property="og:url" content={canonical} />}
 <meta property="og:title" content={title} />
 <meta property="og:description" content={description} />
 <meta name="twitter:card" content="summary_large_image" />
