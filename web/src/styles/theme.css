@@ -23,9 +23,12 @@
 /* Light mode: warm cream paper to match the marketing page. */
 :root[data-theme='light'] {
   --sl-color-accent-low: #cdeccf;
-  --sl-color-accent: #2f8c3c;
+  /* #267a33 matches the landing page's --green-dark: links clear 4.5:1 on every
+     light background (5.1:1 on the page, 4.9:1 on the sidebar), and so does the
+     current sidebar item's white text on it (5.4:1). */
+  --sl-color-accent: #267a33;
   --sl-color-accent-high: #1b3a1f;
-  --sl-color-text-accent: #2f8c3c;
+  --sl-color-text-accent: #267a33;
 
   --sl-color-bg: #fef9ec;
   --sl-color-bg-nav: #fef4dc;
@@ -49,4 +52,10 @@ h1#_top,
 .site-title span {
   font-weight: 700;
   font-size: 1.35rem;
+}
+
+/* Markdown tables are focusable scroll boxes (astro.config.mjs). Starlight drops the
+   first column's start padding, so set the focus ring off the text. */
+.sl-markdown-content table:focus-visible {
+  outline-offset: 4px;
 }

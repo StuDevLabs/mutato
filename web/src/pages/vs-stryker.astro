@@ -11,6 +11,7 @@ import '../styles/features.css';
 import '../styles/vs-stryker.css';
 import SiteNav from '../components/SiteNav.astro';
 import SiteFooter from '../components/SiteFooter.astro';
+import PageHead from '../components/PageHead.astro';
 
 const install = 'dotnet tool install -g dotnet-mutato';
 const title = 'Mutato vs Stryker.NET — Mutato';
@@ -32,21 +33,12 @@ const sections = [
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>{title}</title>
-    <meta name="description" content={description} />
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#fef4dc" />
+    <PageHead title={title} description={description} />
   </head>
   <body>
     <SiteNav current="vs-stryker" />
 
-    <main>
+    <main id="main" tabindex="-1">
       <!-- ============ HERO ============ -->
       <section class="hero compare-hero wrap">
         <span class="pill">🥔 Compared to Stryker.NET</span>
@@ -106,7 +98,7 @@ const sections = [
             </div>
             <p class="compare-group__sub">How mutants are built and what targets are supported</p>
           </div>
-          <div class="compare-scroll">
+          <div class="compare-scroll" tabindex="0">
             <table class="compare-table">
               <colgroup>
                 <col class="col-feature" />
@@ -242,7 +234,7 @@ const sections = [
             </div>
             <p class="compare-group__sub">How test suites are discovered, hosted, and kept fast</p>
           </div>
-          <div class="compare-scroll">
+          <div class="compare-scroll" tabindex="0">
             <table class="compare-table">
               <colgroup>
                 <col class="col-feature" />
@@ -362,7 +354,7 @@ const sections = [
             </div>
             <p class="compare-group__sub">What gets mutated by default, and how equivalent noise is handled</p>
           </div>
-          <div class="compare-scroll">
+          <div class="compare-scroll" tabindex="0">
             <table class="compare-table">
               <colgroup>
                 <col class="col-feature" />
@@ -474,7 +466,7 @@ const sections = [
             </div>
             <p class="compare-group__sub">How shared state, static initializers, and flaky kills are handled</p>
           </div>
-          <div class="compare-scroll">
+          <div class="compare-scroll" tabindex="0">
             <table class="compare-table">
               <colgroup>
                 <col class="col-feature" />
@@ -559,7 +551,7 @@ const sections = [
             </div>
             <p class="compare-group__sub">Keeping PR checks and repeat local runs fast</p>
           </div>
-          <div class="compare-scroll">
+          <div class="compare-scroll" tabindex="0">
             <table class="compare-table">
               <colgroup>
                 <col class="col-feature" />
@@ -645,7 +637,7 @@ const sections = [
             </div>
             <p class="compare-group__sub">Inspecting survivors as a human — or through an automated agent</p>
           </div>
-          <div class="compare-scroll">
+          <div class="compare-scroll" tabindex="0">
             <table class="compare-table">
               <colgroup>
                 <col class="col-feature" />
@@ -871,7 +863,7 @@ const sections = [
           </div>
 
           <div class="ink-band__foot">
-            <a class="doc-link" href="/docs/configuration#coming-from-strykernet">
+            <a class="doc-link" href="/docs/configuration/#coming-from-strykernet">
               Read the full Stryker.NET migration guide →
             </a>
           </div>
@@ -888,8 +880,8 @@ const sections = [
           </p>
           <span class="cmd"><span class="prompt">$</span>{install}</span>
           <div class="cta-actions">
-            <a class="btn btn--primary" href="/docs/getting-started">Get started</a>
-            <a class="btn btn--ghost" href="/features">Explore all features</a>
+            <a class="btn btn--primary" href="/docs/getting-started/">Get started</a>
+            <a class="btn btn--ghost" href="/features/">Explore all features</a>
           </div>
         </div>
       </section>

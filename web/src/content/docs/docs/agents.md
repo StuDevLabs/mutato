@@ -54,7 +54,7 @@ against the default branch** (`origin/HEAD`, else `origin/main`, `origin/master`
 whole-repo run by accident. `--all` widens it to the whole repo.
 
 **One run at a time per clone.** Every worktree of a clone shares the lock, as
-they share the [run history](/docs/configuration#run-history). A second start is
+they share the [run history](/docs/configuration/#run-history). A second start is
 refused and names the run already going.
 
 ## Follow it
@@ -67,7 +67,7 @@ mutato status --json           # the run state, for a script
 
 `status` prints the phase (`setup`, `build`, `baseline`, `scoring`, then `done`,
 `failed` or `cancelled`), the progress and the time left. Once the run has ended
-it gives the outcome in words: what the [exit code](/docs/configuration#exit-codes)
+it gives the outcome in words: what the [exit code](/docs/configuration/#exit-codes)
 means and what to do about it, such as *baseline red: the tests fail with no
 mutation at all … fix the failing tests first*. A failed run also shows the end
 of its log. A run whose process died without saying how it ended (killed, out of

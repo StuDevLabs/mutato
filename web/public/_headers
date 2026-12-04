@@ -1,0 +1,58 @@
+# Response headers for Workers Static Assets (https://developers.cloudflare.com/workers/static-assets/headers/).
+#
+# Content-Security-Policy: the build swaps the inline-script-hashes placeholder for the sha256 of
+# every inline script it emitted (integrations/csp-hashes.mjs), so check a change against
+# `npm run build` output, not this file. 'wasm-unsafe-eval' is for Pagefind's search wasm; its
+# worker loads from 'self'. style-src keeps 'unsafe-inline' because Starlight and Expressive Code
+# put style="" attributes on every page, which a hash can't allow. data: covers the icons and
+# small fonts Vite inlines into the CSS. `astro dev` and `astro preview` ignore this file; to try the policy,
+# `npm run build && npx wrangler dev` serves dist/ with these headers.
+
+/*
+  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'inline-script-hashes'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Link: </llms.txt>; rel="describedby"; type="text/markdown", </sitemap-index.xml>; rel="sitemap"; type="application/xml"
+
+# Astro fingerprints everything it emits here, so a file's URL changes whenever its bytes do.
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/media/*
+  Cache-Control: public, max-age=86400
+
+# The config JSON Schema is meant to be fetched by editors and tools on other origins.
+/schema/*
+  ! Cross-Origin-Resource-Policy
+  Access-Control-Allow-Origin: *
+
+# Link previews embed the share card from other origins.
+/og-card.png
+  ! Cross-Origin-Resource-Policy
+
+# Docs for agents: /llms.txt, /llms-full.txt and each docs page's Markdown twin
+# (src/pages/[...slug].md.ts). Other origins may fetch them, like the schema.
+/llms.txt
+  ! Cross-Origin-Resource-Policy
+  Access-Control-Allow-Origin: *
+
+/llms-full.txt
+  ! Cross-Origin-Resource-Policy
+  Access-Control-Allow-Origin: *
+
+/*.md
+  Content-Type: text/markdown; charset=utf-8
+  ! Cross-Origin-Resource-Policy
+  Access-Control-Allow-Origin: *
+
+# Each docs page names its Markdown twin here as well as in its <head>.
+/docs/
+  Link: </docs.md>; rel="alternate"; type="text/markdown"
+
+/docs/:page/
+  Link: </docs/:page.md>; rel="alternate"; type="text/markdown"

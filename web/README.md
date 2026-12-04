@@ -8,9 +8,15 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
 - **vs Stryker page** — `src/pages/vs-stryker.astro` (side-by-side comparison with Stryker.NET at `/vs-stryker`).
 - **Docs** — `src/content/docs/docs/*` (Starlight, served under `/docs`).
 - **Brand skin for docs** — `src/styles/theme.css`.
+- **Docs for agents** — `/llms.txt`, `/llms-full.txt` and a Markdown twin of every docs
+  page (`/docs/getting-started/` → `/docs/getting-started.md`), built from the pages' source
+  by `src/lib/agent-markdown.ts` and the endpoints in `src/pages/`. `/llms.txt` lists pages
+  in sidebar order from `src/docs-sidebar.mjs`, which `astro.config.mjs` also reads; a page
+  missing from it fails the build. `public/_headers` and `src/routeData.ts` advertise them.
 - **Terminal demo** — `public/demo.svg`, a copy of the README's `assets/demo.svg`
   written by `assets/record-demo.sh`. Re-record with that script rather than
-  editing either copy.
+  editing either copy; `--post-only` reapplies just its fixes (viewBox, margin mat,
+  reduced-motion stop) to the committed recording and copies it across.
 - **Live-run video** — `public/media/mutato-gui.{av1,h264}.mp4` plus `mutato-gui-poster.webp`,
   the landing page's "Watch it run" section. A real `mutato --gui` run on lunr-core, recorded
   by the window itself (`--video`, see `gui/README.md`) and encoded at 1872×1200: AV1 first,
@@ -19,6 +25,12 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
   `public/favicon.svg`. The CLI's HTML report carries a copy of `public/favicon.svg`
   at `src/Mutato.Cli/Assets/logo.svg` (its header mark and tab icon) — change one,
   copy it across.
+- **Share card and raster icons** — `public/og-card.png` (1200×630, `og:image`),
+  `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` and `favicon.ico`, all rendered by
+  `npm run brand-images` (`scripts/render-brand-images.mjs`): the card is an HTML template
+  shot by headless Chrome with the `Mascot.astro` artwork and Fredoka, the icons are
+  `favicon.svg` through sharp. Rerun it after changing the mascot or favicon and commit
+  the PNGs. The tags that link them live in `src/brand-head.mjs`.
 
 ## Local development
 
@@ -48,6 +60,14 @@ Two repo secrets are required:
 | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | Token with *Workers Scripts:Edit* permission. |
 | `CLOUDFLARE_ACCOUNT_ID` | Target Cloudflare account id. |
+
+Response headers, including the Content-Security-Policy, live in `public/_headers`. The policy
+allows inline scripts by hash, not `'unsafe-inline'`: the build (`integrations/csp-hashes.mjs`)
+hashes every inline `<script>` it emits and writes the list into `dist/_headers`, so a new inline
+script needs nothing extra. It fails the build on inline event handlers (`onclick=`) and
+`javascript:` URLs, which a hash can't allow; wire those up from a `<script>` instead.
+`astro dev` and `astro preview` don't apply `_headers`; `npm run build && npx wrangler dev`
+does, so check anything scripted there before it ships.
 
 Update the `name` in `wrangler.jsonc` and `site` in `astro.config.mjs` to match
 the final Worker name / production domain.

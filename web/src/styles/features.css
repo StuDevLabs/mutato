@@ -60,6 +60,12 @@
   margin-top: 22px;
   text-align: center;
 }
+.feature-section .section__foot--links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
 
 /* ---------- card grids & inline elements ---------- */
 .cards--2 {
@@ -117,7 +123,7 @@
   color: var(--ink);
 }
 .badge--default {
-  background: var(--green);
+  background: var(--green-fill);
   color: #fff;
 }
 .badge--optin {

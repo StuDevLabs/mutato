@@ -64,6 +64,10 @@
 .compare-scroll {
   overflow-x: auto;
 }
+.compare-scroll:focus-visible {
+  outline: 3px solid var(--green-dark);
+  outline-offset: -3px;
+}
 
 .compare-table {
   width: 100%;

@@ -5,10 +5,18 @@
   --cream: #fef4dc;
   --cream-panel: #fffdf6;
   --ink: #23201c;
+  /* White labels need darker fills than the brand --green and --red (white on those is
+     3.2:1 and 3.1:1): --green-fill is 5.1:1 and --red-fill 4.6:1 under white text.
+     --green-dark is the green for text (4.9:1 on cream, 5.4:1 on white). --red-text is
+     the red for display type only (3.7:1 on cream, the 3:1 bar for large text);
+     body-size red would need darker still. */
   --green: #3fa34d;
-  --green-dark: #2f8c3c;
+  --green-fill: #2a7d36;
+  --green-dark: #267a33;
   --orange: #e7a94e;
   --red: #ff5a3c;
+  --red-fill: #d9381e;
+  --red-text: #e5432a;
   --peach: #ff9a7a;
   --dot: #e7ba5f;
   --muted: #6a6154;
@@ -30,6 +38,8 @@
 
 html {
   scroll-behavior: smooth;
+  /* Keep anchor targets and Tab-focused elements clear of the sticky nav. */
+  scroll-padding-top: 84px;
 }
 
 body {
@@ -66,6 +76,51 @@ a {
   color: inherit;
 }
 
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+p {
+  text-wrap: pretty;
+}
+
+.skip-link {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 100;
+  padding: 10px 18px;
+  background: var(--cream-panel);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 600;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: none;
+}
+/* The skip link's target takes focus (tabindex="-1") so the next Tab starts inside it; the
+   whole page doesn't need a ring for that. */
+main[tabindex='-1']:focus {
+  outline: none;
+}
+
+/* Keyboard focus: a chunky ink ring set off from the element, in the same hand as
+   the sticker outlines, instead of the browser's thin default. Cream on the ink panels. */
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+.explainer :focus-visible,
+.ink-band :focus-visible,
+.cta-card :focus-visible {
+  outline-color: var(--cream);
+}
+
 /* ---------- buttons / pills ---------- */
 .btn {
   display: inline-flex;
@@ -91,7 +146,7 @@ a {
   box-shadow: 2px 2px 0 var(--ink);
 }
 .btn--primary {
-  background: var(--green);
+  background: var(--green-fill);
   color: #fff;
 }
 .btn--ghost {
@@ -103,7 +158,7 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: var(--green);
+  background: var(--green-fill);
   color: #fff;
   border: 2.5px solid var(--ink);
   border-radius: 99px;
@@ -132,7 +187,7 @@ a {
   overflow-wrap: anywhere;
 }
 .cmd .prompt {
-  color: var(--green);
+  color: var(--green-dark);
   margin-right: 8px;
 }
 
@@ -216,14 +271,14 @@ h2 > .paper,
   align-items: center;
   gap: 7px;
   padding: 9px 16px !important;
-  background: var(--red);
+  background: var(--red-fill);
   color: #fff;
   border: 2.5px solid var(--ink);
   border-radius: 99px;
   box-shadow: var(--shadow-sm);
 }
 .nav__gh:hover {
-  background: var(--red) !important;
+  background: var(--red-fill) !important;
   transform: translate(-1px, -1px);
 }
 
@@ -248,7 +303,7 @@ h2 > .paper,
   max-width: 15ch;
 }
 .hero h1 em {
-  color: var(--red);
+  color: var(--red-text);
   font-style: normal;
 }
 /* Just a measure + spacing wrapper now — the cream backing belongs to .paper
@@ -405,7 +460,7 @@ h2 > .paper,
   justify-content: center;
   width: 34px;
   height: 34px;
-  background: var(--green);
+  background: var(--green-fill);
   color: #fff;
   border: 2.5px solid var(--ink);
   border-radius: 10px;
@@ -508,6 +563,9 @@ h2 > .paper,
   color: #e7e2d6;
   border-color: #000;
 }
+.cta-card .cmd .prompt {
+  color: var(--green);
+}
 
 /* ---------- footer ---------- */
 .footer {
@@ -569,5 +627,34 @@ h2 > .paper,
   }
   .nav__gh {
     padding: 7px 12px !important;
+  }
+}
+/* Phones: the GitHub pill shrinks to its icon so the nav row fits (it keeps its name for
+   screen readers). */
+@media (max-width: 480px) {
+  .nav__inner {
+    gap: 8px;
+  }
+  .nav__links {
+    gap: 2px;
+  }
+  .nav__gh {
+    padding: 9px 11px !important;
+  }
+  .nav__gh-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@media (max-width: 360px) {
+  .brand__name {
+    font-size: 20px;
+  }
+  .nav__links a {
+    padding: 7px 8px;
   }
 }
