@@ -22,9 +22,9 @@
   --muted: #6a6154;
   --muted-strong: #5a5245;
 
-  --font-display: 'Fredoka', system-ui, sans-serif;
-  --font-body: 'Nunito Variable', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  --font-display: var(--font-fredoka);
+  --font-body: var(--font-nunito);
+  --font-mono: var(--font-jetbrains-mono);
 
   --shadow-sm: 3px 3px 0 var(--ink);
   --shadow: 4px 4px 0 var(--ink);

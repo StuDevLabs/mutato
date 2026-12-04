@@ -1,0 +1,16 @@
+---
+// The site's three font families, configured under `fonts` in astro.config.mjs. Each <Font>
+// writes its @font-face rules (and a metric-matched fallback face) into an inline <style>.
+// PageHead.astro renders this on the hand-built pages, DocsHead.astro on the docs.
+//
+// Only the faces every page paints in its first screen are preloaded: the latin subsets of
+// Fredoka (headings) and Nunito (body text), one variable file each. JetBrains Mono loads when
+// code first appears.
+import { Font } from 'astro:assets';
+
+const latin = [{ subset: 'latin' }];
+---
+
+<Font cssVariable="--font-fredoka" preload={latin} />
+<Font cssVariable="--font-nunito" preload={latin} />
+<Font cssVariable="--font-jetbrains-mono" />

@@ -11,19 +11,20 @@
     "astro": "astro",
     "deploy": "astro build && wrangler deploy",
     "brand-images": "node scripts/render-brand-images.mjs",
-    "test": "node --test \"integrations/*.test.mjs\" \"worker/*.test.js\""
+    "test": "node --test \"integrations/*.test.mjs\" \"src/*.test.mjs\" \"worker/*.test.js\""
   },
   "dependencies": {
     "@astrojs/markdown-satteri": "^0.4.10",
     "@astrojs/starlight": "^0.43.0",
+    "@fontsource-variable/fredoka": "^5.3.0",
     "@fontsource-variable/nunito": "^5.2.5",
-    "@fontsource/fredoka": "^5.2.5",
     "@fontsource/jetbrains-mono": "^5.2.5",
     "astro": "^7.0.0",
     "parse5": "^8.1.1",
     "sharp": "^0.35.0"
   },
   "devDependencies": {
+    "@fontsource/fredoka": "^5.3.0",
     "wrangler": "^4.42.0"
   }
 }
