@@ -3,6 +3,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { satteri } from '@astrojs/markdown-satteri';
 import { brandHead, site } from './src/brand-head.mjs';
+import { docsSidebar } from './src/docs-sidebar.mjs';
 
 // Starlight styles every markdown <table> as its own scroll box (display: block;
 // overflow: auto), so a wide one scrolls sideways on a phone, but nothing lets a
@@ -52,24 +53,9 @@ export default defineConfig({
       // under /docs so the custom home page owns the root route.
       customCss: ['./src/styles/theme.css'],
       head: brandHead,
-      sidebar: [
-        {
-          label: 'Start here',
-          items: [
-            { label: 'Overview', slug: 'docs' },
-            { label: 'Getting started', slug: 'docs/getting-started' },
-          ],
-        },
-        {
-          label: 'Guides',
-          items: [
-            { label: 'How it works', slug: 'docs/how-it-works' },
-            { label: 'Configuration', slug: 'docs/configuration' },
-            { label: 'Cooperative hooks', slug: 'docs/hooks' },
-            { label: 'Agents and background runs', slug: 'docs/agents' },
-          ],
-        },
-      ],
+      sidebar: docsSidebar,
+      // Adds the Markdown twin of each docs page as <link rel="alternate">.
+      routeMiddleware: './src/routeData.ts',
     }),
   ],
 });
