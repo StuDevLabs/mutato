@@ -2,6 +2,7 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { satteri } from '@astrojs/markdown-satteri';
+import { brandHead, site } from './src/brand-head.mjs';
 
 // Starlight styles every markdown <table> as its own scroll box (display: block;
 // overflow: auto), so a wide one scrolls sideways on a phone, but nothing lets a
@@ -17,10 +18,10 @@ const focusableTables = {
   },
 };
 
-// The public production URL. Update `site` once the Cloudflare domain is final;
-// it only affects absolute URLs (sitemap, canonical, og:url).
+// `site` is the public production URL, kept in src/brand-head.mjs beside the share-card URL built
+// from it. It only affects absolute URLs (sitemap, canonical, og:url, og:image).
 export default defineConfig({
-  site: 'https://mutato.dev',
+  site,
   // Astro's HTML compressor deletes — rather than collapses — whitespace that
   // sits between text and an adjacent inline tag, so a paragraph wrapped as
   // "…a test would\n<em>notice</em>…" ships as "wouldnotice". Left on, this
@@ -50,6 +51,7 @@ export default defineConfig({
       // The landing page lives at src/pages/index.astro; docs are namespaced
       // under /docs so the custom home page owns the root route.
       customCss: ['./src/styles/theme.css'],
+      head: brandHead,
       sidebar: [
         {
           label: 'Start here',
