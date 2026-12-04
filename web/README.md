@@ -9,7 +9,8 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
 - **Brand skin for docs** — `src/styles/theme.css`.
 - **Terminal demo** — `public/demo.svg`, a copy of the README's `assets/demo.svg`
   written by `assets/record-demo.sh`. Re-record with that script rather than
-  editing either copy.
+  editing either copy; `--post-only` reapplies just its fixes (viewBox, margin mat,
+  reduced-motion stop) to the committed recording and copies it across.
 - **Live-run video** — `public/media/mutato-gui.{av1,h264}.mp4` plus `mutato-gui-poster.webp`,
   the landing page's "Watch it run" section. A real `mutato --gui` run on lunr-core, recorded
   by the window itself (`--video`, see `gui/README.md`) and encoded at 1872×1200: AV1 first,

@@ -12,6 +12,7 @@
     "deploy": "astro build && wrangler deploy"
   },
   "dependencies": {
+    "@astrojs/markdown-satteri": "^0.4.10",
     "@astrojs/starlight": "^0.43.0",
     "@fontsource-variable/nunito": "^5.2.5",
     "@fontsource/fredoka": "^5.2.5",

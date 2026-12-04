@@ -1,6 +1,21 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { satteri } from '@astrojs/markdown-satteri';
+
+// Starlight styles every markdown <table> as its own scroll box (display: block;
+// overflow: auto), so a wide one scrolls sideways on a phone, but nothing lets a
+// keyboard user focus it to scroll it (axe scrollable-region-focusable). Put each
+// table in the tab order; focus lands on the table itself, which announces as one.
+const focusableTables = {
+  name: 'focusable-tables',
+  element: {
+    filter: ['table'],
+    visit(node, ctx) {
+      ctx.setProperty(node, 'tabindex', '0');
+    },
+  },
+};
 
 // The public production URL. Update `site` once the Cloudflare domain is final;
 // it only affects absolute URLs (sitemap, canonical, og:url).
@@ -14,6 +29,7 @@ export default defineConfig({
   compressHTML: false,
   // Fetch same-site pages on hover/focus so nav and docs hops feel instant.
   prefetch: { prefetchAll: true },
+  markdown: { processor: satteri({ hastPlugins: [focusableTables] }) },
   integrations: [
     starlight({
       title: 'Mutato',
