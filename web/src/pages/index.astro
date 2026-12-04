@@ -11,31 +11,49 @@ import Mascot from '../components/Mascot.astro';
 import MutatoMark from '../assets/mutato-mark.svg';
 import SiteNav from '../components/SiteNav.astro';
 import SiteFooter from '../components/SiteFooter.astro';
+import PageHead from '../components/PageHead.astro';
 
-const install = 'dotnet tool install -g dotnet-mutato --prerelease';
+const install = 'dotnet tool install -g dotnet-mutato';
 const title = 'Mutato — mutation testing for .NET';
 const description =
   'Your tests think they’re good. Mutato breeds thousands of tiny mutants into your code and checks which ones your suite lets slip past.';
+
+const structuredData = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'WebSite',
+      '@id': `${Astro.site}#website`,
+      name: 'Mutato',
+      url: `${Astro.site}`,
+    },
+    {
+      '@type': 'SoftwareApplication',
+      name: 'Mutato',
+      description,
+      url: `${Astro.site}`,
+      applicationCategory: 'DeveloperApplication',
+      operatingSystem: 'Windows, macOS, Linux',
+      softwareRequirements: '.NET 10 SDK',
+      license: 'https://opensource.org/licenses/MIT',
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      installUrl: 'https://www.nuget.org/packages/dotnet-mutato',
+    },
+  ],
+};
 ---
 
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>{title}</title>
-    <meta name="description" content={description} />
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#fef4dc" />
+    <PageHead title={title} description={description}>
+      <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
+    </PageHead>
   </head>
   <body>
     <SiteNav current="home" />
 
-    <main>
+    <main id="main">
       <!-- ============ HERO ============ -->
       <section class="hero wrap">
         <span class="pill">🥔 mutation testing for .NET</span>
@@ -55,8 +73,8 @@ const description =
           </p>
         </div>
         <div class="hero__cta">
-          <a class="btn btn--primary" href="/docs/getting-started">Get started</a>
-          <span class="cmd"><span class="prompt">$</span>{install}</span>
+          <a class="btn btn--primary" href="/docs/getting-started/">Get started</a>
+          <span class="cmd" translate="no"><span class="prompt">$</span>{install}</span>
         </div>
       </section>
 
@@ -162,7 +180,7 @@ const description =
           </div>
         </div>
         <div class="features-more">
-          <a class="btn btn--ghost" href="/features">Explore all features →</a>
+          <a class="btn btn--ghost" href="/features/">Explore all features →</a>
         </div>
       </section>
 
@@ -248,7 +266,7 @@ const description =
         <div class="cta-card">
           <h2>Go catch the survivors 🥔</h2>
           <p>Free &amp; open source (MIT) · works with xUnit v3, TUnit &amp; the Microsoft Testing Platform</p>
-          <span class="cmd"><span class="prompt">$</span>{install}</span>
+          <span class="cmd" translate="no"><span class="prompt">$</span>{install}</span>
         </div>
       </section>
     </main>

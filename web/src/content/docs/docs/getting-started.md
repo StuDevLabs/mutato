@@ -27,7 +27,7 @@ dotnet tool run mutato
 ```
 
 The optional test-side hooks live in a separate package (see
-[Cooperative hooks](/docs/hooks)). `mutato init --hooks` adds it for you, or
+[Cooperative hooks](/docs/hooks/)). `mutato init --hooks` adds it for you, or
 reference it yourself:
 
 ```bash
@@ -107,7 +107,7 @@ offers to import it — thresholds, the `since` target, concurrency and more car
 over into `.mutato/config.json`, and whatever has no mutato equivalent is listed.
 Pass `--from-stryker` to import without asking (the default without a terminal is
 not to), or `--no-stryker` to skip it. The mapping is in
-[Configuration](/docs/configuration#coming-from-strykernet).
+[Configuration](/docs/configuration/#coming-from-strykernet).
 
 ## Explicit invocation
 
@@ -129,7 +129,7 @@ mutato \
 - `--json` / `--html` emit a Stryker-schema report you can open in the standard
   viewer.
 
-See [Configuration](/docs/configuration) for the full set of options and the
+See [Configuration](/docs/configuration/) for the full set of options and the
 `.mutato/config.json` file format.
 
 ## When Mutato won't run your suite

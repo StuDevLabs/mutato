@@ -1,0 +1,29 @@
+---
+// The <head> shared by the hand-built marketing pages (/ and /features/). Docs pages get
+// theirs from Starlight.
+interface Props {
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site).href;
+---
+
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<title>{title}</title>
+<meta name="description" content={description} />
+<link rel="canonical" href={canonical} />
+<link rel="sitemap" href="/sitemap-index.xml" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Mutato" />
+<meta property="og:url" content={canonical} />
+<meta property="og:title" content={title} />
+<meta property="og:description" content={description} />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="theme-color" content="#fef4dc" />
+<!-- These pages have no dark theme; stop auto-dark user agents from tinting them. -->
+<meta name="color-scheme" content="light" />
+<slot />

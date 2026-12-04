@@ -10,6 +10,7 @@ import '../styles/landing.css';
 import '../styles/features.css';
 import SiteNav from '../components/SiteNav.astro';
 import SiteFooter from '../components/SiteFooter.astro';
+import PageHead from '../components/PageHead.astro';
 
 const install = 'dotnet tool install -g dotnet-mutato';
 const title = 'Features — Mutato';
@@ -69,21 +70,12 @@ const optInFlags = [
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>{title}</title>
-    <meta name="description" content={description} />
-    <meta property="og:type" content="website" />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#fef4dc" />
+    <PageHead title={title} description={description} />
   </head>
   <body>
     <SiteNav current="features" />
 
-    <main>
+    <main id="main">
       <!-- ============ HERO ============ -->
       <section class="hero features-hero wrap">
         <span class="pill">🥔 What Mutato does</span>
@@ -194,7 +186,7 @@ const optInFlags = [
         </div>
 
         <div class="section__foot">
-          <a class="doc-link" href="/docs/how-it-works">Read how the engine works →</a>
+          <a class="doc-link" href="/docs/how-it-works/">Read how the engine works →</a>
         </div>
       </section>
 
@@ -297,7 +289,7 @@ const optInFlags = [
           </p>
         </div>
 
-        <div class="host-card">
+        <div class="host-card" tabindex="0" role="region" aria-label="Auto-selected test hosts">
           <div class="host-card__title">
             <h3>Auto-selected test hosts</h3>
             <span>Override any time with <code>--host</code></span>
@@ -398,7 +390,7 @@ const optInFlags = [
         </div>
 
         <div class="section__foot">
-          <a class="doc-link" href="/docs/hooks">Learn about cooperative hooks →</a>
+          <a class="doc-link" href="/docs/hooks/">Learn about cooperative hooks →</a>
         </div>
       </section>
 
@@ -647,7 +639,7 @@ const optInFlags = [
         </div>
 
         <div class="section__foot">
-          <a class="doc-link" href="/docs/configuration">Explore configuration &amp; CI recipes →</a>
+          <a class="doc-link" href="/docs/configuration/">Explore configuration &amp; CI recipes →</a>
         </div>
       </section>
 
@@ -699,11 +691,11 @@ const optInFlags = [
         </div>
 
         <div class="snippet-grid">
-          <div class="snippet">
+          <div class="snippet" tabindex="0" role="region" aria-label="Connect via MCP">
             <div class="snippet__label">Connect via MCP (e.g. Claude Code)</div>
             <pre><span class="p">$</span> claude mcp add mutato -- dnx --yes dotnet-mutato mcp</pre>
           </div>
-          <div class="snippet">
+          <div class="snippet" tabindex="0" role="region" aria-label="Detached runs from the CLI">
             <div class="snippet__label">Or drive detached runs from the CLI</div>
             <pre><span class="p">$</span> mutato run --detach        <span class="c"># start diff-scoped run in background</span>
 <span class="p">$</span> mutato status --wait 60    <span class="c"># follow phase, progress, and ETA</span>
@@ -713,7 +705,7 @@ const optInFlags = [
         </div>
 
         <div class="section__foot">
-          <a class="doc-link" href="/docs/agents">Read the agents &amp; background runs guide →</a>
+          <a class="doc-link" href="/docs/agents/">Read the agents &amp; background runs guide →</a>
         </div>
       </section>
 
@@ -725,10 +717,10 @@ const optInFlags = [
             Free &amp; open source (MIT) · C# &amp; F# (early) · xUnit, TUnit, NUnit, MSTest &amp;
             MTP
           </p>
-          <span class="cmd"><span class="prompt">$</span>{install}</span>
+          <span class="cmd" translate="no"><span class="prompt">$</span>{install}</span>
           <div class="cta-actions">
-            <a class="btn btn--primary" href="/docs/getting-started">Get started</a>
-            <a class="btn btn--ghost" href="/docs">Read the docs</a>
+            <a class="btn btn--primary" href="/docs/getting-started/">Get started</a>
+            <a class="btn btn--ghost" href="/docs/">Read the docs</a>
           </div>
         </div>
       </section>
