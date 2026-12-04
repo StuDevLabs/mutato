@@ -4,6 +4,12 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
 [Starlight](https://starlight.astro.build), deployed to Cloudflare via Wrangler.
 
 - **Landing page** — `src/pages/index.astro` (custom "toy sticker" design, owns `/`).
+- **Fonts** — Fredoka (display), Nunito (body) and JetBrains Mono (code), self-hosted from their
+  Fontsource packages by Astro's `fonts` config in `astro.config.mjs` (latin and latin-ext
+  only), with the npm provider patched in `src/font-provider.mjs`. `src/components/Fonts.astro`
+  puts them in every `<head>`, with a fallback face sized to each font's metrics and a preload
+  for the Fredoka and Nunito files the first screen needs. Use the `--font-fredoka`,
+  `--font-nunito` and `--font-jetbrains-mono` variables, not the family names.
 - **Features page** — `src/pages/features.astro` (dedicated marketing overview at `/features`).
 - **vs Stryker page** — `src/pages/vs-stryker.astro` (side-by-side comparison with Stryker.NET at `/vs-stryker`).
 - **Docs** — `src/content/docs/docs/*` (Starlight, served under `/docs`).
@@ -17,11 +23,14 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
   written by `assets/record-demo.sh`. Re-record with that script rather than
   editing either copy; `--post-only` reapplies just its fixes (viewBox, margin mat,
   reduced-motion stop) to the committed recording and copies it across.
-- **Live-run video** — `public/media/mutato-gui.{av1,h264}.mp4` plus `mutato-gui-poster.webp`,
+- **Live-run video** — `public/media/mutato-gui.{av1,h264}.mp4` plus `mutato-gui-poster.avif`,
   the landing page's "Watch it run" section. A real `mutato --gui` run on lunr-core, recorded
   by the window itself (`--video`, see `gui/README.md`) and encoded at 1872×1200: AV1 first,
   H.264 for browsers without an AV1 decoder. The page loads it only once it scrolls into view
-  (`preload="none"`), and `worker/index.js` serves it in byte ranges (see Deployment).
+  (`preload="none"`), and `worker/index.js` serves it in byte ranges (see Deployment). The
+  poster is downloaded up front on every visit, so it is a smaller still: 1248 px wide, AVIF at
+  quality 55 (sharp), ~40 kB. A `poster` can't carry `srcset`, so that one size serves phones
+  at 3x and desktops alike.
 - **Mascot / logo** — `src/components/Mascot.astro`, `src/assets/mutato-mark.svg`,
   `public/favicon.svg`. The CLI's HTML report carries a copy of `public/favicon.svg`
   at `src/Mutato.Cli/Assets/logo.svg` (its header mark and tab icon) — change one,

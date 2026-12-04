@@ -2,6 +2,7 @@
 // The <head> shared by the hand-built pages (/, /features/, /privacy/ and the 404). Docs pages
 // get theirs from Starlight; both add the icon and share-card tags in ../brand-head.mjs.
 import { brandHead } from '../brand-head.mjs';
+import Fonts from './Fonts.astro';
 
 interface Props {
   title: string;
@@ -33,4 +34,5 @@ const canonical = withCanonical ? new URL(Astro.url.pathname, Astro.site).href :
 <meta name="theme-color" content="#fef4dc" />
 <!-- These pages have no dark theme; stop auto-dark user agents from tinting them. -->
 <meta name="color-scheme" content="light" />
+<Fonts />
 <slot />

@@ -4,15 +4,16 @@
 # every inline script it emitted (integrations/csp-hashes.mjs), so check a change against
 # `npm run build` output, not this file. 'wasm-unsafe-eval' is for Pagefind's search wasm; its
 # worker loads from 'self'. style-src keeps 'unsafe-inline' because Starlight and Expressive Code
-# put style="" attributes on every page, which a hash can't allow. data: covers the icons and
-# small fonts Vite inlines into the CSS. `astro dev` and `astro preview` ignore this file; to try the policy,
-# `npm run build && npx wrangler dev` serves dist/ with these headers.
+# put style="" attributes on every page, which a hash can't allow. img-src data: covers the icons
+# Vite inlines into the CSS; fonts are always files (astro.config.mjs `fonts`). `astro dev` and
+# `astro preview` ignore this file; to try the policy, `npm run build && npx wrangler dev` serves
+# dist/ with these headers.
 
 /*
   Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'inline-script-hashes'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'inline-script-hashes'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()
   Cross-Origin-Opener-Policy: same-origin
