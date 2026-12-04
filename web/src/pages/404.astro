@@ -1,0 +1,65 @@
+---
+import '@fontsource/fredoka/400.css';
+import '@fontsource/fredoka/500.css';
+import '@fontsource/fredoka/600.css';
+import '@fontsource/fredoka/700.css';
+import '@fontsource-variable/nunito';
+import '../styles/landing.css';
+import Mascot from '../components/Mascot.astro';
+import SiteNav from '../components/SiteNav.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import PageHead from '../components/PageHead.astro';
+
+// Cloudflare serves dist/404.html with a 404 status for any unknown path
+// (`not_found_handling: "404-page"` in wrangler.jsonc), so this page has no URL of its own:
+// no canonical, no og:url, and @astrojs/sitemap leaves 404 routes out of the sitemap.
+const title = 'Page not found — Mutato';
+const description = 'There is no page at this address. Try the Mutato home page, docs or features.';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <PageHead title={title} description={description} canonical={false}>
+      <meta name="robots" content="noindex" />
+    </PageHead>
+  </head>
+  <body>
+    <SiteNav />
+
+    <main id="main">
+      <section class="hero not-found wrap">
+        <span class="pill">404 · page not found</span>
+        <div class="hero__mascot not-found__mascot">
+          <Mascot />
+        </div>
+        <h1><span class="paper">This page has <em>mutated</em> away.</span></h1>
+        <div class="hero__copy">
+          <p class="hero__sub">
+            <span class="paper">
+              Nothing lives at this address — it may have moved, or the link has a typo. Even
+              our extra eye couldn’t spot it. One of these should get you back on track.
+            </span>
+          </p>
+        </div>
+        <nav class="hero__cta" aria-label="Where to next">
+          <a class="btn btn--primary" href="/">Home</a>
+          <a class="btn btn--ghost" href="/docs/getting-started/">Get started</a>
+          <a class="btn btn--ghost" href="/docs/">Docs</a>
+          <a class="btn btn--ghost" href="/features/">Features</a>
+        </nav>
+      </section>
+    </main>
+
+    <SiteFooter />
+  </body>
+</html>
+
+<style>
+  .not-found {
+    padding-block: 40px 72px;
+  }
+  .not-found__mascot {
+    width: min(200px, 50vw);
+  }
+</style>

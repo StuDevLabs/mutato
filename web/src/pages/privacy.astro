@@ -1,0 +1,121 @@
+---
+import '@fontsource/fredoka/400.css';
+import '@fontsource/fredoka/500.css';
+import '@fontsource/fredoka/600.css';
+import '@fontsource/fredoka/700.css';
+import '@fontsource-variable/nunito';
+import '@fontsource/jetbrains-mono/400.css';
+import '../styles/landing.css';
+import SiteNav from '../components/SiteNav.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import PageHead from '../components/PageHead.astro';
+
+const title = 'Privacy — Mutato';
+const description =
+  'What the mutato.dev website collects: no cookies, no analytics, no third-party requests. Cloudflare hosts it and keeps request logs.';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <PageHead title={title} description={description} />
+  </head>
+  <body>
+    <SiteNav />
+
+    <main id="main">
+      <section class="section wrap privacy">
+        <div class="section__head">
+          <div class="section__eyebrow"><span class="paper">Privacy</span></div>
+          <h1><span class="paper">This site doesn’t track you</span></h1>
+        </div>
+
+        <article class="privacy__card">
+          <p>
+            mutato.dev sets no cookies, runs no analytics and shows no ads. Every script, style,
+            font, image and video it loads comes from mutato.dev itself, so no third party is
+            told you visited.
+          </p>
+
+          <h2>Hosting</h2>
+          <p>
+            Cloudflare hosts the site. Like any web host, it sees your IP address and the
+            details of each request — the page, your browser’s user agent, the page that linked
+            here — and keeps them in its logs to run and protect the service. Cloudflare also
+            sends Network Error Logging headers (<code>NEL</code> and <code>Report-To</code>),
+            which ask browsers that support them to tell Cloudflare when a request to this site
+            fails to connect. They report failures only, never successful visits. Cloudflare’s
+            <a href="https://www.cloudflare.com/privacypolicy/">privacy policy</a> covers that
+            data.
+          </p>
+
+          <h2>Storage in your browser</h2>
+          <p>
+            The docs pages remember your light or dark theme choice in <code>localStorage</code>,
+            and which sidebar sections you opened in <code>sessionStorage</code>. Both stay in
+            your browser and are never sent anywhere; clearing this site’s data removes them.
+          </p>
+
+          <h2>Questions</h2>
+          <p>
+            <!-- TODO(privacy-contact): Stu to choose the public contact; replace this placeholder. -->
+            <mark class="privacy__todo">[Contact to be decided]</mark>
+          </p>
+
+          <p class="privacy__updated">Last updated 4 December 2026.</p>
+        </article>
+      </section>
+    </main>
+
+    <SiteFooter />
+  </body>
+</html>
+
+<style>
+  .privacy h1 {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: clamp(30px, 6vw, 44px);
+    line-height: 1.18;
+    letter-spacing: -0.02em;
+    margin: 8px 0 0;
+  }
+  .privacy__card {
+    max-width: 42rem;
+    margin: 0 auto;
+    background: var(--cream-panel);
+    border: 3px solid var(--ink);
+    border-radius: 22px;
+    box-shadow: var(--shadow-lg);
+    padding: clamp(22px, 5vw, 36px);
+    font-size: 17px;
+    color: var(--muted-strong);
+  }
+  .privacy__card h2 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 22px;
+    color: var(--ink);
+    margin: 28px 0 8px;
+  }
+  .privacy__card p {
+    margin: 0 0 14px;
+  }
+  .privacy__card code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    background: rgba(35, 32, 28, 0.07);
+    padding: 1px 6px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+  .privacy__updated {
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .privacy__todo {
+    background: #ffe08a;
+    padding: 2px 6px;
+    border-radius: 6px;
+  }
+</style>
