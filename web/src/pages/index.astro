@@ -123,13 +123,14 @@ const structuredData = {
           ) {
             const quarter = 0.25;
             // Whether to play it the next time it's in view: at first, and after we paused it on
-            // the way out. Decided from video.paused when visibility changes, never from the
-            // queued pause/play events, so no delivery order can mistake the viewer's pause for
-            // ours or ours for theirs. A viewer who pauses it in view keeps it paused.
+            // the way out. Decided from video.paused when visibility changes, not from the queued
+            // pause event, so a viewer who pauses it in view keeps it paused.
             let resume = true;
             let inView = false;
-            // A viewer who plays it while it's mostly scrolled away has taken over: don't
-            // resume it for them later. (Our own play() runs only in view.)
+            // A viewer who plays it while it's mostly scrolled away has taken over: don't resume
+            // it for them later. Our own play() runs only in view, but its queued play event can
+            // land after a fast scroll out; then this clears resume too, and the video waits on
+            // its poster and controls instead of resuming. That's harmless, so it isn't guarded.
             video.addEventListener('play', () => {
               if (!inView) resume = false;
             });
