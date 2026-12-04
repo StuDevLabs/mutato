@@ -7,6 +7,11 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
 - **Features page** — `src/pages/features.astro` (dedicated marketing overview at `/features`).
 - **Docs** — `src/content/docs/docs/*` (Starlight, served under `/docs`).
 - **Brand skin for docs** — `src/styles/theme.css`.
+- **Docs for agents** — `/llms.txt`, `/llms-full.txt` and a Markdown twin of every docs
+  page (`/docs/getting-started/` → `/docs/getting-started.md`), built from the pages' source
+  by `src/lib/agent-markdown.ts` and the endpoints in `src/pages/`. `/llms.txt` lists pages
+  in sidebar order from `src/docs-sidebar.mjs`, which `astro.config.mjs` also reads; a page
+  missing from it fails the build. `public/_headers` and `src/routeData.ts` advertise them.
 - **Terminal demo** — `public/demo.svg`, a copy of the README's `assets/demo.svg`
   written by `assets/record-demo.sh`. Re-record with that script rather than
   editing either copy; `--post-only` reapplies just its fixes (viewBox, margin mat,

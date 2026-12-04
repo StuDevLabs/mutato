@@ -9,6 +9,7 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
+  Link: </llms.txt>; rel="describedby"; type="text/markdown", </sitemap-index.xml>; rel="sitemap"; type="application/xml"
 
 # Astro fingerprints everything it emits here, so a file's URL changes whenever its bytes do.
 /_astro/*
@@ -25,3 +26,25 @@
 # Link previews embed the share card from other origins.
 /og-card.png
   ! Cross-Origin-Resource-Policy
+
+# Docs for agents: /llms.txt, /llms-full.txt and each docs page's Markdown twin
+# (src/pages/[...slug].md.ts). Other origins may fetch them, like the schema.
+/llms.txt
+  ! Cross-Origin-Resource-Policy
+  Access-Control-Allow-Origin: *
+
+/llms-full.txt
+  ! Cross-Origin-Resource-Policy
+  Access-Control-Allow-Origin: *
+
+/*.md
+  Content-Type: text/markdown; charset=utf-8
+  ! Cross-Origin-Resource-Policy
+  Access-Control-Allow-Origin: *
+
+# Each docs page names its Markdown twin here as well as in its <head>.
+/docs/
+  Link: </docs.md>; rel="alternate"; type="text/markdown"
+
+/docs/:page/
+  Link: </docs/:page.md>; rel="alternate"; type="text/markdown"
