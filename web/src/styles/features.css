@@ -1,0 +1,400 @@
+/* Features page extensions over landing.css — same cream paper, chunky ink
+   outlines, hard offset shadows, Fredoka + Nunito + JetBrains Mono. */
+
+/* ---------- hero overrides ---------- */
+.features-hero {
+  padding-block: 48px 20px;
+}
+.features-hero h1 {
+  max-width: 18ch;
+  font-size: clamp(36px, 6.8vw, 56px);
+}
+.features-hero .hero__copy {
+  margin-bottom: 26px;
+}
+
+/* ---------- jump-to-section pill bar ---------- */
+.jump-nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  max-width: 56rem;
+  margin: 0 auto;
+}
+.jump-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  background: #fff;
+  color: var(--ink);
+  border: 2.5px solid var(--ink);
+  border-radius: 99px;
+  box-shadow: var(--shadow-sm);
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.08s ease;
+}
+.jump-pill:hover {
+  background: var(--cream-panel);
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+.jump-pill:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+/* ---------- section rhythm & anchor offset ---------- */
+.feature-section {
+  padding-block: 44px;
+  scroll-margin-top: 76px;
+}
+.feature-section .section__head {
+  margin-bottom: 30px;
+}
+.feature-section .section__foot {
+  margin-top: 22px;
+  text-align: center;
+}
+
+/* ---------- card grids & inline elements ---------- */
+.cards--2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+.card--wide {
+  grid-column: 1 / -1;
+}
+.card--tint {
+  background: var(--cream-panel);
+}
+.card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.card__head h3 {
+  margin: 0;
+}
+.card p + p {
+  margin-top: 10px;
+}
+.card code,
+.ink-card code,
+.host-table code,
+.feature-list code {
+  font-family: var(--font-mono);
+  font-size: 0.87em;
+  font-weight: 500;
+  background: rgba(35, 32, 28, 0.07);
+  padding: 1px 6px;
+  border-radius: 6px;
+  color: var(--ink);
+}
+
+/* ---------- badges ---------- */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 3px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 99px;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.badge--early {
+  background: var(--orange);
+  color: var(--ink);
+}
+.badge--default {
+  background: var(--green);
+  color: #fff;
+}
+.badge--optin {
+  background: var(--cream);
+  color: var(--ink);
+}
+
+/* ---------- tag / operator chips ---------- */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 0;
+  list-style: none;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  background: var(--cream);
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.chip--mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* ---------- compact bullet lists inside cards ---------- */
+.feature-list {
+  margin: 12px 0 0;
+  padding: 0 0 0 18px;
+  color: var(--muted);
+  font-size: 14.5px;
+}
+.feature-list li + li {
+  margin-top: 6px;
+}
+.feature-list strong {
+  color: var(--ink);
+}
+
+/* ---------- host matrix table ---------- */
+.host-card {
+  background: #fff;
+  border: 3px solid var(--ink);
+  border-radius: 18px;
+  padding: 24px 26px;
+  box-shadow: var(--shadow-lg);
+  margin-bottom: 22px;
+  overflow-x: auto;
+}
+.host-card__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.host-card__title h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 21px;
+  margin: 0;
+}
+.host-card__title span {
+  font-size: 14px;
+  color: var(--muted);
+}
+.host-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+  min-width: 560px;
+}
+.host-table th {
+  text-align: left;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 13.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted-strong);
+  padding: 8px 12px 10px;
+  border-bottom: 2.5px solid var(--ink);
+}
+.host-table td {
+  padding: 11px 12px;
+  border-bottom: 1.5px solid rgba(35, 32, 28, 0.12);
+  color: var(--muted);
+  vertical-align: top;
+}
+.host-table tr:last-child td {
+  border-bottom: 0;
+}
+.host-table td:first-child {
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* ---------- dark ink trust spotlight ---------- */
+.ink-band {
+  background: var(--ink);
+  color: var(--cream);
+  border: 3px solid var(--ink);
+  border-radius: 22px;
+  padding: 34px;
+  box-shadow: var(--shadow-lg);
+}
+.ink-band__head {
+  max-width: 44rem;
+  margin-bottom: 26px;
+}
+.ink-band__eyebrow {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--orange);
+}
+.ink-band h2 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(26px, 4.4vw, 36px);
+  line-height: 1.15;
+  margin: 8px 0 10px;
+  color: var(--cream);
+}
+.ink-band__head p {
+  margin: 0;
+  font-size: 16px;
+  color: rgba(254, 244, 220, 0.82);
+}
+.ink-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+}
+.ink-card {
+  background: #2c2823;
+  border: 2.5px solid rgba(254, 244, 220, 0.2);
+  border-radius: 16px;
+  padding: 22px;
+}
+.ink-card h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 19px;
+  margin: 0 0 8px;
+  color: var(--cream);
+}
+.ink-card p {
+  margin: 0;
+  font-size: 14.5px;
+  color: rgba(254, 244, 220, 0.78);
+}
+.ink-card ul {
+  margin: 10px 0 0;
+  padding: 0 0 0 18px;
+  font-size: 14px;
+  color: rgba(254, 244, 220, 0.8);
+}
+.ink-card li + li {
+  margin-top: 6px;
+}
+.ink-card strong {
+  color: var(--cream);
+}
+.ink-card code {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--cream);
+}
+
+/* ---------- code / terminal strip ---------- */
+.snippet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 20px;
+  margin-top: 22px;
+}
+.snippet {
+  background: var(--ink);
+  color: var(--cream);
+  border: 3px solid var(--ink);
+  border-radius: 16px;
+  padding: 20px 22px;
+  box-shadow: var(--shadow);
+  overflow-x: auto;
+}
+.snippet__label {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--orange);
+  margin-bottom: 10px;
+}
+.snippet pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.65;
+  color: #f3ecdc;
+}
+.snippet .c {
+  color: #a79e8e;
+}
+.snippet .p {
+  color: #7ee08a;
+}
+
+/* ---------- doc deep-link chip ---------- */
+.doc-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 15px;
+  text-decoration: none;
+  padding: 9px 18px;
+  background: var(--cream-panel);
+  border: 2.5px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+.doc-link:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+/* ---------- nav active state & mobile polish ---------- */
+.nav__link--active {
+  background: rgba(35, 32, 28, 0.09);
+}
+
+/* ---------- CTA actions ---------- */
+.cta-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+  align-items: center;
+  margin-top: 20px;
+}
+.cta-card .btn--ghost {
+  background: var(--cream);
+  color: var(--ink);
+  border-color: #000;
+}
+
+/* ---------- responsive ---------- */
+@media (max-width: 860px) {
+  .cards--2,
+  .ink-cards,
+  .snippet-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 620px) {
+  .ink-band {
+    padding: 24px 20px;
+  }
+  .host-card {
+    padding: 20px 18px;
+  }
+  .nav__links .nav__docs--secondary {
+    display: none;
+  }
+}

@@ -4,6 +4,7 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
 [Starlight](https://starlight.astro.build), deployed to Cloudflare via Wrangler.
 
 - **Landing page** — `src/pages/index.astro` (custom "toy sticker" design, owns `/`).
+- **Features page** — `src/pages/features.astro` (dedicated marketing overview at `/features`).
 - **Docs** — `src/content/docs/docs/*` (Starlight, served under `/docs`).
 - **Brand skin for docs** — `src/styles/theme.css`.
 - **Terminal demo** — `public/demo.svg`, a copy of the README's `assets/demo.svg`

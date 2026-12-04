@@ -375,6 +375,10 @@ h2 > .paper,
   font-size: 15px;
   color: var(--muted);
 }
+.features-more {
+  margin-top: 28px;
+  text-align: center;
+}
 
 /* ---------- how it works ---------- */
 .steps {
@@ -526,7 +530,11 @@ h2 > .paper,
   .cta-card {
     padding: 32px 26px;
   }
-  .nav__links .nav__docs {
+  .nav__links .nav__docs--secondary {
     display: none;
+  }
+  .nav__links a {
+    padding: 7px 10px;
+    font-size: 14px;
   }
 }
