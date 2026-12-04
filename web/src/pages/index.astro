@@ -123,10 +123,11 @@ const structuredData = {
           ) {
             const quarter = 0.25;
             let viewerPaused = false;
-            // Set just before our own pause(), so its (queued) pause event isn't the viewer's.
-            let ourPause = false;
+            // Our own pause() calls whose (queued) pause events haven't arrived yet. A count, not
+            // a flag: scrolling out, in and out again can queue two before either is delivered.
+            let ourPauses = 0;
             video.addEventListener('pause', () => {
-              if (ourPause) ourPause = false;
+              if (ourPauses > 0) ourPauses--;
               else viewerPaused = true;
             });
             video.addEventListener('play', () => (viewerPaused = false));
@@ -140,7 +141,7 @@ const structuredData = {
                   // poster and controls stay.
                   video.play().catch(() => {});
                 } else if (!inView && !video.paused) {
-                  ourPause = true;
+                  ourPauses++;
                   video.pause();
                 }
               },
