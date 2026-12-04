@@ -127,11 +127,17 @@ const structuredData = {
             // queued pause/play events, so no delivery order can mistake the viewer's pause for
             // ours or ours for theirs. A viewer who pauses it in view keeps it paused.
             let resume = true;
+            let inView = false;
+            // A viewer who plays it while it's mostly scrolled away has taken over: don't
+            // resume it for them later. (Our own play() runs only in view.)
+            video.addEventListener('play', () => {
+              if (!inView) resume = false;
+            });
             new IntersectionObserver(
               (entries) => {
                 // A batch can hold an enter and an exit; the last record is the current state.
                 const entry = entries[entries.length - 1];
-                const inView = entry.isIntersecting && entry.intersectionRatio >= quarter;
+                inView = entry.isIntersecting && entry.intersectionRatio >= quarter;
                 if (inView) {
                   // Rejected when the browser blocks autoplay (iOS Low Power Mode): the
                   // poster and controls stay.
