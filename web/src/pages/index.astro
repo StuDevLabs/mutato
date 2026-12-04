@@ -89,12 +89,11 @@ const structuredData = {
                hardware without an AV1 decoder takes the H.264 copy. -->
           <video
             class="run-video__media"
-            autoplay
             muted
             loop
             playsinline
             controls
-            preload="auto"
+            preload="none"
             width="1872"
             height="1200"
             poster="/media/mutato-gui-poster.webp"
@@ -112,12 +111,34 @@ const structuredData = {
           </figcaption>
         </figure>
         <script>
-          // Autoplay is a loop of motion; honour reduced motion by holding the poster until
-          // the viewer presses play.
+          // The video is 3-5 MB, so nothing downloads until it scrolls into view (preload="none"
+          // shows the poster); then it plays, and it pauses again once scrolled away. A viewer
+          // who pauses it keeps it paused. Autoplay is a loop of motion, so under reduced motion
+          // the poster holds until the viewer presses play.
           const video = document.querySelector<HTMLVideoElement>('.run-video__media');
-          if (video && matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            video.removeAttribute('autoplay');
-            video.pause();
+          if (
+            video &&
+            'IntersectionObserver' in window &&
+            !matchMedia('(prefers-reduced-motion: reduce)').matches
+          ) {
+            let inView = false;
+            let viewerPaused = false;
+            // Our own pause comes after inView turns false, so a pause in view is the viewer's.
+            video.addEventListener('pause', () => (viewerPaused ||= inView));
+            video.addEventListener('play', () => (viewerPaused = false));
+            new IntersectionObserver(
+              ([entry]) => {
+                inView = entry.isIntersecting;
+                if (inView && !viewerPaused) {
+                  // Rejected when the browser blocks autoplay (iOS Low Power Mode): the
+                  // poster and controls stay.
+                  video.play().catch(() => {});
+                } else if (!inView && !video.paused) {
+                  video.pause();
+                }
+              },
+              { threshold: 0.25 },
+            ).observe(video);
           }
         </script>
       </section>

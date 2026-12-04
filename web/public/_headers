@@ -23,8 +23,10 @@
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable
 
+# no-transform: Cloudflare must never compress the video, or byte ranges stop lining up with
+# the file (worker/index.js serves the 206s that iOS Safari needs).
 /media/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=86400, no-transform
 
 # The config JSON Schema is meant to be fetched by editors and tools on other origins.
 /schema/*

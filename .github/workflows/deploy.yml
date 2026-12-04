@@ -2,7 +2,8 @@ name: Deploy site
 
 # Build the Astro + Starlight site and deploy it to Cloudflare when web/ changes
 # land on main. wrangler reads web/wrangler.jsonc and uploads the static ./dist
-# output as a Workers Static Assets deployment (no server code).
+# output as a Workers Static Assets deployment, plus the small Worker that serves
+# byte ranges for /media/* (web/worker/index.js).
 #
 # Required repo secrets:
 #   CLOUDFLARE_API_TOKEN   - token with Workers Scripts:Edit (and Workers R2 if
