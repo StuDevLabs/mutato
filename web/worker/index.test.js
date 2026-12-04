@@ -103,10 +103,13 @@ test('If-Range: the current ETag slices, anything else sends the whole file', as
   assert.deepEqual(await bytes(stale), FILE);
 });
 
-test('HEAD with a Range: 206 headers, no body', async () => {
-  const response = await serveRange(get({ Range: 'bytes=0-1' }, 'HEAD'), asset());
-  assert.equal(response.status, 206);
-  assert.equal(response.headers.get('Content-Length'), '2');
+test("HEAD ignores Range: the whole file's metadata, no body", async () => {
+  // The asset server answers HEAD with no body and no Content-Length.
+  const head = new Response(null, { status: 200, headers: { ETag: ETAG } });
+  const response = await serveRange(get({ Range: 'bytes=0-1' }, 'HEAD'), head);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Accept-Ranges'), 'bytes');
+  assert.equal(response.headers.get('Content-Range'), null);
   assert.equal(response.body, null);
 });
 

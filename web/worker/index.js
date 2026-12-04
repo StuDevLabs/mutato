@@ -2,9 +2,9 @@
 //
 // The Workers Static Assets server ignores `Range` and always answers 200 with the whole file
 // (its code is cloudflare/workers-sdk packages/workers-shared/asset-worker, which has no range
-// handling). iOS Safari won't play a <video> without 206 responses, so the media under /media/
-// goes through here: fetch the asset as usual, then cut the requested bytes out of its body.
-// Every other path skips this script and is served by the asset server directly.
+// handling). iOS Safari won't play a <video> without 206 responses, so the videos
+// (/media/*.mp4) go through here: fetch the asset as usual, then cut the requested bytes out of
+// its body. Every other path, the poster included, is served by the asset server directly.
 
 /** @type {{ fetch(request: Request, env: { ASSETS: { fetch(request: Request): Promise<Response> } }): Promise<Response> }} */
 export default {
@@ -15,8 +15,9 @@ export default {
 
 /**
  * Turns a full 200 response for `request` into the 206 (or 416) its `Range` header asks for.
- * Anything it can't or shouldn't slice (not GET/HEAD, not a 200, several ranges, a stale
- * `If-Range`) passes through whole, which RFC 9110 allows.
+ * Anything it can't or shouldn't slice (not a GET, not a 200, several ranges, a stale
+ * `If-Range`) passes through whole, which RFC 9110 allows. HEAD gets the full metadata:
+ * range handling is defined for GET only (RFC 9110 §14.2).
  * @param {Request} request
  * @param {Response} response
  * @returns {Promise<Response>}
@@ -29,6 +30,7 @@ export async function serveRange(request, response) {
   headers.set('Accept-Ranges', 'bytes');
   const whole = () => new Response(response.body, { status: 200, headers });
 
+  if (request.method === 'HEAD') return whole();
   const range = parseRange(request.headers.get('Range'));
   if (range === null || !ifRangeMatches(request, response)) return whole();
 
@@ -53,10 +55,7 @@ export async function serveRange(request, response) {
   const length = end - start + 1;
   headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
   headers.set('Content-Length', String(length));
-  if (request.method === 'HEAD' || body === null) {
-    await body?.cancel();
-    return new Response(null, { status: 206, headers });
-  }
+  if (body === null) return new Response(null, { status: 206, headers });
   // Chrome asks for `bytes=0-`: the whole body, so it needs no slicing.
   const sliced = length === size ? body : sliceStream(body, start, end);
   return new Response(sliced, { status: 206, headers });

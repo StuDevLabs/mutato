@@ -121,23 +121,30 @@ const structuredData = {
             'IntersectionObserver' in window &&
             !matchMedia('(prefers-reduced-motion: reduce)').matches
           ) {
-            let inView = false;
+            const quarter = 0.25;
             let viewerPaused = false;
-            // Our own pause comes after inView turns false, so a pause in view is the viewer's.
-            video.addEventListener('pause', () => (viewerPaused ||= inView));
+            // Set just before our own pause(), so its (queued) pause event isn't the viewer's.
+            let ourPause = false;
+            video.addEventListener('pause', () => {
+              if (ourPause) ourPause = false;
+              else viewerPaused = true;
+            });
             video.addEventListener('play', () => (viewerPaused = false));
             new IntersectionObserver(
-              ([entry]) => {
-                inView = entry.isIntersecting;
-                if (inView && !viewerPaused) {
+              (entries) => {
+                // A batch can hold an enter and an exit; the last record is the current state.
+                const entry = entries[entries.length - 1];
+                const inView = entry.isIntersecting && entry.intersectionRatio >= quarter;
+                if (inView && video.paused && !viewerPaused) {
                   // Rejected when the browser blocks autoplay (iOS Low Power Mode): the
                   // poster and controls stay.
                   video.play().catch(() => {});
                 } else if (!inView && !video.paused) {
+                  ourPause = true;
                   video.pause();
                 }
               },
-              { threshold: 0.25 },
+              { threshold: quarter },
             ).observe(video);
           }
         </script>

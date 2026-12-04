@@ -56,7 +56,7 @@ Pushes to `main` that touch `web/**` trigger `.github/workflows/deploy.yml`,
 which builds the site and runs `wrangler deploy`. The site is a **Workers Static
 Assets** deployment — `wrangler.jsonc` points at `./dist`.
 
-The one piece of server code is `worker/index.js`, and it runs for `/media/*` only
+The one piece of server code is `worker/index.js`, and it runs for the videos (`/media/*.mp4`) only
 (`run_worker_first` in `wrangler.jsonc`); every other path is served by the asset server without
 invoking it. The asset server ignores `Range` and always answers 200 with the whole file, and
 iOS Safari won't play a `<video>` without 206 responses, so the Worker fetches the asset and
