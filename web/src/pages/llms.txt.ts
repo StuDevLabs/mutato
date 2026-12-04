@@ -5,7 +5,8 @@ import type { APIRoute } from 'astro';
 import { docsSidebar } from '../docs-sidebar.mjs';
 import { docsInSidebarOrder, markdownPath } from '../lib/agent-markdown';
 
-/** What each sidebar group is for, shown under its heading. */
+/** What each sidebar group is for, shown under its heading. Keyed by the group's label; a
+ * group without a note (a renamed or new one) still gets its heading and page links. */
 const groupNotes: Record<string, string> = {
   'Start here': 'What Mutato is, then installing it and getting a first score.',
   Guides:
@@ -18,12 +19,11 @@ export const GET: APIRoute = async ({ site }) => {
 
   const groups = docsSidebar.map((group) => {
     const notes = groupNotes[group.label];
-    if (!notes) throw new Error(`/llms.txt has no note for sidebar group "${group.label}".`);
     const links = group.items.map((item) => {
       const page = pages.get(item.slug)!;
       return `- [${page.data.title}](${url(markdownPath(page.id))}): ${page.data.description}`;
     });
-    return `## ${group.label}\n\n${notes}\n\n${links.join('\n')}`;
+    return [`## ${group.label}`, notes, links.join('\n')].filter(Boolean).join('\n\n');
   });
 
   const text = `# Mutato

@@ -1,4 +1,7 @@
+# Content signals (https://contentsignals.org/): Mutato's docs may be indexed, used to answer
+# questions, and used to train models.
 User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
 Allow: /
 
 Sitemap: https://mutato.dev/sitemap-index.xml
