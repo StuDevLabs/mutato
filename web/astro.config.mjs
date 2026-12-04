@@ -12,6 +12,8 @@ export default defineConfig({
   // silently re-breaks every time a paragraph is rewrapped. It buys ~200 bytes
   // gzipped per page, which is not worth the words running together.
   compressHTML: false,
+  // Fetch same-site pages on hover/focus so nav and docs hops feel instant.
+  prefetch: { prefetchAll: true },
   integrations: [
     starlight({
       title: 'Mutato',
@@ -19,7 +21,8 @@ export default defineConfig({
         'Mutation testing for .NET. Mutato breeds tiny mutants into your code and finds out which ones your tests let slip past.',
       logo: {
         src: './src/assets/mutato-mark.svg',
-        alt: 'Mutato',
+        // The site title "Mutato" sits right beside the mark, so the image needs no name.
+        alt: '',
       },
       social: [
         {

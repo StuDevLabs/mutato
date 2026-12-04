@@ -30,6 +30,8 @@
 
 html {
   scroll-behavior: smooth;
+  /* Keep anchor targets and Tab-focused elements clear of the sticky nav. */
+  scroll-padding-top: 84px;
 }
 
 body {
@@ -64,6 +66,39 @@ body {
 
 a {
   color: inherit;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+p {
+  text-wrap: pretty;
+}
+
+.skip-link {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 100;
+  padding: 10px 18px;
+  background: var(--cream-panel);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 600;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: none;
+}
+/* The skip link's target takes focus (tabindex="-1") so the next Tab starts inside it; the
+   whole page doesn't need a ring for that. */
+main[tabindex='-1']:focus {
+  outline: none;
 }
 
 /* ---------- buttons / pills ---------- */
@@ -559,5 +594,34 @@ h2 > .paper,
   .nav__links a {
     padding: 7px 10px;
     font-size: 14px;
+  }
+}
+/* Phones: the GitHub pill shrinks to its icon so the nav row fits (it keeps its name for
+   screen readers). */
+@media (max-width: 480px) {
+  .nav__inner {
+    gap: 8px;
+  }
+  .nav__links {
+    gap: 2px;
+  }
+  .nav__gh {
+    padding: 9px 11px !important;
+  }
+  .nav__gh-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@media (max-width: 360px) {
+  .brand__name {
+    font-size: 20px;
+  }
+  .nav__links a {
+    padding: 7px 8px;
   }
 }
