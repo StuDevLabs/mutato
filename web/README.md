@@ -19,6 +19,12 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
   `public/favicon.svg`. The CLI's HTML report carries a copy of `public/favicon.svg`
   at `src/Mutato.Cli/Assets/logo.svg` (its header mark and tab icon) — change one,
   copy it across.
+- **Share card and raster icons** — `public/og-card.png` (1200×630, `og:image`),
+  `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` and `favicon.ico`, all rendered by
+  `npm run brand-images` (`scripts/render-brand-images.mjs`): the card is an HTML template
+  shot by headless Chrome with the `Mascot.astro` artwork and Fredoka, the icons are
+  `favicon.svg` through sharp. Rerun it after changing the mascot or favicon and commit
+  the PNGs. The tags that link them live in `src/brand-head.mjs`.
 
 ## Local development
 

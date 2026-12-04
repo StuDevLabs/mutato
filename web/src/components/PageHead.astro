@@ -1,6 +1,8 @@
 ---
 // The <head> shared by the hand-built marketing pages (/ and /features/). Docs pages get
-// theirs from Starlight.
+// theirs from Starlight; both add the icon and share-card tags in ../brand-head.mjs.
+import { brandHead } from '../brand-head.mjs';
+
 interface Props {
   title: string;
   description: string;
@@ -23,6 +25,9 @@ const canonical = new URL(Astro.url.pathname, Astro.site).href;
 <meta property="og:title" content={title} />
 <meta property="og:description" content={description} />
 <meta name="twitter:card" content="summary_large_image" />
+{
+  brandHead.map(({ tag: Tag, attrs }) => <Tag {...attrs} />)
+}
 <meta name="theme-color" content="#fef4dc" />
 <!-- These pages have no dark theme; stop auto-dark user agents from tinting them. -->
 <meta name="color-scheme" content="light" />

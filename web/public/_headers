@@ -21,3 +21,7 @@
 /schema/*
   ! Cross-Origin-Resource-Policy
   Access-Control-Allow-Origin: *
+
+# Link previews embed the share card from other origins.
+/og-card.png
+  ! Cross-Origin-Resource-Policy
