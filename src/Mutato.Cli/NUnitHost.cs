@@ -17,8 +17,8 @@ namespace Mutato.Cli;
 /// Version independence: <c>FrameworkController</c> is the XML API NUnit's own engine drives, and its
 /// shape is the same from NUnit 3.14 to 5.x (5.0 only drops <c>StopRun</c>'s force flag). Every call
 /// goes through corlib types (<see cref="Action{T}"/>, strings, an <see cref="System.Collections.IDictionary"/>
-/// of settings), so mutato compiles against no NUnit at all and the suite's own copy loads in a
-/// test-rooted context (<see cref="TestScopedLoadContext"/>). 3.14 is the floor because it is where an
+/// of settings), so mutato compiles against no NUnit at all and binds the suite's own copy (see
+/// <see cref="SuiteBoundLoadContext"/>). 3.14 is the floor because it is where an
 /// <c>&lt;or&gt;</c> of ids became a hash lookup (NUnit's <c>InFilter</c>); before it, each id in the
 /// filter walks the test tree, which makes a mutant covered by thousands of tests pay for it twice.
 /// </para>
@@ -185,12 +185,10 @@ internal sealed class NUnitSuite
     {
         var testPath = Path.GetFullPath(testDll);
         var testDir = Path.GetDirectoryName(testPath)!;
-        var mutatoBin = Path.GetDirectoryName(typeof(NUnitSuite).Assembly.Location)!;
         try
         {
-            // The suite's own NUnit, in a context rooted at the tests: mutato ships none, and whatever the suite
-            // depends on binds its own copy rather than one mutato happens to deploy.
-            var alc = IsolatedMtpHost.TestContext(testPath, mutatoBin);
+            // The suite's own NUnit: mutato ships none.
+            var alc = IsolatedMtpHost.TestContext;
             var testAsm = Mutato.HostContract.TestEntry.Load(testPath, alc.LoadFromAssemblyPath, repoint: false);
             var framework = alc.LoadFromAssemblyName(new AssemblyName("nunit.framework"));
             var controllerType = framework.GetType("NUnit.Framework.Api.FrameworkController", throwOnError: true)!;

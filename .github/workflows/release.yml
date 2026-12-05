@@ -90,13 +90,15 @@ jobs:
           done
           ls -l artifacts
           # The smoke test below runs one RID; at least check that the other five were packed, each
-          # with its own window where `mutato --gui` looks for it (tools/<tfm>/<rid>/gui/).
+          # with its own window where `mutato --gui` looks for it (tools/<tfm>/<rid>/gui/) and the
+          # worker's startup hook in agent/, which no test run reaches through a package.
           for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
             pkg="artifacts/dotnet-mutato.$rid.$VERSION.nupkg"
             test -f "$pkg" || { echo "::error::no $rid package"; exit 1; }
             exe=mutato-gui
             case "$rid" in win-*) exe=mutato-gui.exe ;; esac
             unzip -l "$pkg" | grep -Eq "tools/[^/]+/$rid/gui/$exe\$" || { echo "::error::the $rid package has no gui/$exe"; exit 1; }
+            unzip -l "$pkg" | grep -Eq "tools/[^/]+/$rid/agent/mutato-agent.dll\$" || { echo "::error::the $rid package has no agent/mutato-agent.dll"; exit 1; }
           done
         env:
           VERSION: ${{ steps.version.outputs.version }}

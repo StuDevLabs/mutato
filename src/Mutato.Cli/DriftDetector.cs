@@ -297,7 +297,7 @@ internal readonly record struct WarmRecycles(int Drift, int Burst, int Requeued)
 /// against treating a symptom with the wrong instrument, and the reason this stays a sentence.
 /// </para>
 /// <paramref name="Workers"/> is how many warm workers crossed
-/// <see cref="LastChanceResolver.RecurringMissThreshold"/> at all; <paramref name="WorstName"/> and
+/// <see cref="BindMissOdometer.RecurringMissThreshold"/> at all; <paramref name="WorstName"/> and
 /// <paramref name="WorstCount"/> are the loudest single name and how many times it missed —
 /// a version skew is the actionable part, so the name is carried in full.
 /// <para>

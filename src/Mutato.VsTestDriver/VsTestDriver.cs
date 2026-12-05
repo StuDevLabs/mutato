@@ -1,0 +1,616 @@
+using System.Reflection;
+using System.Runtime.Loader;
+using Microsoft.VisualStudio.TestPlatform.ObjectModel;
+using Microsoft.VisualStudio.TestPlatform.ObjectModel.Adapter;
+using Microsoft.VisualStudio.TestPlatform.ObjectModel.Logging;
+using Mutato;
+using Mutato.HostContract;
+
+namespace Mutato.VsTestDriver;
+
+/// <summary>
+/// The in-process VSTest host's test side (see <see cref="IMutatoVsTestDriver"/>): the last-resort host for suites only
+/// a VSTest adapter can run (xUnit v2, classic MSTest, NUnit before 3.14, Expecto). It skips vstest.console and
+/// testhost: the adapter beside the tests (*TestAdapter.dll) implements ITestDiscoverer / ITestExecutor from the stable
+/// ObjectModel ABI, so it is loaded in the suite's own process and driven directly against stub run contexts. Tests
+/// then run in this process, which mutant activation and coverage recording require.
+/// <para>
+/// Discovery happens once; each run passes the cached TestCase subset (adapters carry their own state in TestCase
+/// properties, so nothing re-discovers: E33 measured 0.5–2 ms per scoped re-run). The runsettings force serial
+/// execution, and the sink's CaseStarting/CaseFinished bracket each case, which is how the host knows the current test.
+/// The adapter ABI is synchronous, so a run happens on the calling thread.
+/// </para>
+/// <para>
+/// The adapters, the suite and its whole closure are the suite's own copies in the default context: the process is
+/// the suite's, and what its deps.json leaves out is probed beside the tests, as testhost does. Under the old worker,
+/// whose default context was mutato's, the adapters needed a private context and a shared-context retry, and the retry
+/// is where #340 came from.
+/// </para>
+/// </summary>
+public sealed class VsTestDriver : IMutatoVsTestDriver
+{
+    private readonly string testDll;
+    private AdapterSet? adapters;
+    private List<TestCase> cases = [];
+    private Dictionary<string, TestCase> byUid = new(StringComparer.Ordinal);
+    private Func<string, string?> classOfName = _ => null;
+
+    public VsTestDriver(string testDll) => this.testDll = Path.GetFullPath(testDll);
+
+    public string AdapterNames => adapters?.Names ?? "";
+
+    public int TestCount => cases.Count;
+
+    /// <summary>Uid = the adapter-assigned TestCase.Id: deterministic (hash of executor uri + source + FQN), so it
+    /// matches across the coverage worker and every warm worker.</summary>
+    internal static string Uid(TestCase tc) => tc.Id.ToString("N");
+
+    // Parallelism off in both dialects the adapters understand: RunConfiguration's generic
+    // switch (the xUnit v2 and MSTest adapters honour it) and NUnit's own worker knob
+    // (0 = run inline on the engine thread). DisableAppDomain is a no-op on modern .NET but
+    // keeps a net-framework-shaped adapter from trying.
+    // Serial is not enough for NUnit: it runs test bodies on its own thread and reports
+    // start/end through an asynchronous event pump, so RecordStart lags the code actually
+    // running and coverage is credited to whichever test last STARTED — a mutant reached by one
+    // test then reruns another and scores a false Survived. CollectDataForEachTestSeparately is
+    // the standard VSTest switch for per-test data collection (Live Unit Testing sets it); the
+    // NUnit adapter (3.15+) answers it with synchronous events, which is exactly that contract.
+    // AssemblySelectLimit: NUnit3TestAdapter runs the WHOLE assembly when it is handed more than
+    // 2,000 cases (its default), dropping the selection. A warm rerun of a mutant covered by
+    // 2,001 of NodaTime's 25,000 tests then ran all 25,000, and --exclude-test-class stopped
+    // excluding anything from a cold full-suite run (Markdig's MiscTests stress cases kept running).
+    internal const string SettingsXml = """
+        <RunSettings>
+          <RunConfiguration>
+            <DisableAppDomain>true</DisableAppDomain>
+            <DisableParallelization>true</DisableParallelization>
+            <CollectDataForEachTestSeparately>true</CollectDataForEachTestSeparately>
+          </RunConfiguration>
+          <NUnit>
+            <NumberOfTestWorkers>0</NumberOfTestWorkers>
+            <AssemblySelectLimit>2147483647</AssemblySelectLimit>
+          </NUnit>
+        </RunSettings>
+        """;
+
+    /// <summary>How long a run waits, after RunTests returns, for its own Cancel() to finish.</summary>
+    internal const int CancelSettleMs = 5000;
+
+    public void Discover(IReadOnlyList<string> adapterFiles, Func<string?, bool>? classFilter,
+        Func<string, string?> classOfQualifiedName)
+    {
+        classOfName = classOfQualifiedName;
+        ProbeTestDir(Path.GetDirectoryName(testDll)!);
+        NUnit3TraceLatch.Track();
+        adapters = AdapterSet.Load(adapterFiles);
+        var sink = new CaseSink();
+        var ctx = new StubDiscoveryContext(SettingsXml);
+        var logger = new StderrLogger();
+        NUnit3TraceLatch.Reset();
+        foreach (var d in adapters.Discoverers)
+        {
+            d.DiscoverTests(new[] { testDll }, ctx, logger, sink);
+        }
+
+        IEnumerable<TestCase> found = sink.Cases.DistinctBy(c => c.Id);
+        if (classFilter is not null)
+        {
+            found = found.Where(c => classFilter(ClassOf(c)));
+        }
+
+        cases = found.ToList();
+        byUid = cases.ToDictionary(Uid, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// What testhost does for a VSTest run: answer a name nothing else bound with the file of that name beside the tests.
+    /// Adapter packages copy their own dependencies there without a deps.json entry (NUnit3TestAdapter's
+    /// nunit.engine.api, xunit.runner.visualstudio's runner utilities), so the suite's trusted assemblies don't name
+    /// them. Only names the default context failed to bind reach this, so it never replaces a suite's own copy.
+    /// </summary>
+    private static void ProbeTestDir(string testDir)
+    {
+        AssemblyLoadContext.Default.Resolving += (context, name) =>
+        {
+            var path = name.Name is null ? null : Path.Combine(testDir, name.Name + ".dll");
+            if (path is null || !File.Exists(path))
+            {
+                return null;
+            }
+
+            // A native or corrupt file, or one whose identity clashes with a loaded one, stays unresolved: throwing out
+            // of a Resolving handler would fail the original load with this exception instead.
+            try
+            {
+                return context.LoadFromAssemblyPath(path);
+            }
+            catch
+            {
+                return null;
+            }
+        };
+    }
+
+    /// <summary>The class a case belongs to: the <c>ManagedType</c> its adapter sets (NUnit and MSTest do), or else
+    /// whatever its fully qualified name says, which a custom test name with a dot in it can mislead.</summary>
+    internal string? ClassOf(TestCase c) => ClassOf(c, classOfName);
+
+    /// <inheritdoc cref="ClassOf(TestCase)"/>
+    public static string? ClassOf(TestCase c, Func<string, string?> classOfQualifiedName) =>
+        c.Properties.FirstOrDefault(p => p.Id == "TestCase.ManagedType") is { } managed
+        && c.GetPropertyValue(managed) is string { Length: > 0 } type
+            ? type
+            : classOfQualifiedName(c.FullyQualifiedName);
+
+    public string? DisplayName(string uid) => byUid.TryGetValue(uid, out var c) ? c.DisplayName : null;
+
+    public void Run(IReadOnlyList<string>? uids, IMutatoRunSink sink, bool quiet, CancellationToken ct)
+    {
+        IReadOnlyList<TestCase> run = cases;
+        if (uids is not null)
+        {
+            var selected = new List<TestCase>(uids.Count);
+            foreach (var u in uids)
+            {
+                if (byUid.TryGetValue(u, out var c))
+                {
+                    selected.Add(c);
+                }
+            }
+            run = selected;
+        }
+
+        // ITestExecutor has no fail-fast option, but it HAS Cancel(): the host's token (total budget, first-failure
+        // bail, overstay watchdog) is wired to it. The handle records the failure before the bail cancels, so (unlike
+        // TUnit --fail-fast) the teardown can't drop the verdict.
+        ExecutorRun? currentExec = null;
+        Task? cancelling = null;
+
+        void CancelRun()
+        {
+            // Cancel() runs OFF the thread that fired the token, as vstest.console calls it. The first-failure bail
+            // fires inside RecordResult, on the adapter's own test thread, and NUnit's Cancel() blocks until the run
+            // it stops has wound down: StopRun waits, up to 5 s, for the engine's WorkItemTracker to see every started
+            // test finish. Inline, that wait held the one thread that would finish them, so each kill stalled 5 s and
+            // RunTests sometimes never returned (#83). NUnit then skipped Cancel() and ran every covering test
+            // instead, each failing on the poisoned deadline: a Markdig kill that failed at its third test still ran
+            // 7,200 more. MSTest's stop flag is the exception: it is flipped here, before RecordResult returns,
+            // because a queued Cancel() races the adapter's next test (on a loaded 4-core CI runner, five more ran
+            // first).
+            var exec = Volatile.Read(ref currentExec);
+            if (exec is not null)
+            {
+                var stopping = exec.RequestStop();
+                Volatile.Write(
+                    ref cancelling,
+                    Task.WhenAll(
+                        stopping,
+                        Task.Run(() =>
+                        {
+                            try
+                            {
+                                exec.Cancel();
+                            }
+                            catch { }
+                        })));
+            }
+        }
+
+        // Disposed before the wait below: a callback already running finishes, and none starts.
+        using (ct.Register(CancelRun))
+        {
+            try
+            {
+                RunCases(run, new RunHandle(sink, this, quiet), ex => Volatile.Write(ref currentExec, ex), ct);
+            }
+            catch (OperationCanceledException) { }
+        }
+        // The next run must not meet this one's cancel. NUnit's returns as the run it stopped ends; the bound only
+        // keeps an adapter whose Cancel() hangs from stalling the lane.
+        Volatile.Read(ref cancelling)?.Wait(CancelSettleMs);
+    }
+
+    /// <summary>Run <paramref name="run"/> through the owning executor(s): a FRESH instance per call, because Cancel()
+    /// latches on some adapters. RunTests blocks until the group completes; unexpected executor exceptions propagate
+    /// (the worker dies, the orchestrator respawns and scores the mutant Killed). Once <paramref name="ct"/> is
+    /// cancelled no further group starts: the token's own callback cancels the executor already running (MSTest 4's
+    /// then throws OperationCanceledException out of RunTests, which the caller expects).</summary>
+    private void RunCases(IReadOnlyList<TestCase> run, RunHandle handle, Action<ExecutorRun> onExecutor,
+        CancellationToken ct)
+    {
+        var ctx = new StubRunContext(SettingsXml);
+        NUnit3TraceLatch.Reset();
+        foreach (var group in run.GroupBy(adapters!.ExecutorTypeFor))
+        {
+            using var exec = ExecutorRun.Create(group.Key);
+            onExecutor(exec);
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            exec.Executor.RunTests(group.ToList(), ctx, handle);
+        }
+    }
+}
+
+/// <summary>
+/// One executor for one RunTests call, and how to stop it. <see cref="Cancel"/> is
+/// <see cref="ITestExecutor.Cancel"/>, except for MSTest 4.x, which ignores it on the VSTest path: Cancel() sets
+/// the run's own token, but the check before each test reads the token the executor was CONSTRUCTED with, and the
+/// public constructor passes <see cref="CancellationToken.None"/>. A cancelled MSTest 4 run therefore went on through
+/// every remaining test (a kill of a mutant covered by 33 tests failed all 33, each on the poisoned deadline), and
+/// only async tests that watch <c>TestContext.CancellationToken</c> noticed. MSTest's own MTP bridge builds the
+/// executor through its internal <c>MSTestExecutor(CancellationToken, ...)</c> constructor; this does the same with
+/// a token it cancels alongside Cancel(). MSTest 3.x has the constructor too and honours either.
+/// </summary>
+internal sealed class ExecutorRun : IDisposable
+{
+    private const string MSTestExecutorType = "Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.MSTestExecutor";
+
+    private readonly CancellationTokenSource? stop;
+
+    private ExecutorRun(ITestExecutor executor, CancellationTokenSource? stop)
+    {
+        Executor = executor;
+        this.stop = stop;
+    }
+
+    public ITestExecutor Executor
+    {
+        get;
+    }
+
+    public static ExecutorRun Create(Type executorType)
+    {
+        if (executorType.FullName == MSTestExecutorType && TokenConstructor(executorType) is { } ctor)
+        {
+            var stop = new CancellationTokenSource();
+            try
+            {
+                var args = ctor
+                    .GetParameters()
+                    .Select((p, i) => i == 0 ? (object)stop.Token : p.DefaultValue)
+                    .ToArray();
+                return new ExecutorRun((ITestExecutor)ctor.Invoke(args), stop);
+            }
+            catch (Exception e) when (e is TargetInvocationException or ArgumentException or MemberAccessException)
+            {
+                // A constructor of this shape that won't take our token: the public one still runs the tests, and
+                // only the bail is lost.
+                stop.Dispose();
+            }
+        }
+
+        return new ExecutorRun((ITestExecutor)Activator.CreateInstance(executorType)!, null);
+    }
+
+    /// <summary>The non-public constructor whose first parameter is a <see cref="CancellationToken"/> and whose
+    /// others (4.x's telemetry sender) are optional, or null.</summary>
+    internal static ConstructorInfo? TokenConstructor(Type executorType) =>
+        executorType.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).FirstOrDefault(c =>
+            c.GetParameters() is [{ ParameterType: var first }, .. var rest]
+            && first == typeof(CancellationToken)
+            && rest.All(p => p.HasDefaultValue));
+
+    /// <summary>
+    /// Flip the token MSTest checks before each test, on the caller's thread, so the test after a failing one
+    /// doesn't start. CancelAsync sets the flag now and runs the token's one callback (MSTest's own cancel, which
+    /// fires the tests' <c>TestContext</c> tokens) on the thread pool, not on the adapter's test thread that
+    /// called the bail. A no-op for other adapters, and once the run is over. The returned task, which never
+    /// faults, completes when that callback has run, so the caller's settle wait covers it as it covers Cancel().
+    /// </summary>
+    public Task RequestStop()
+    {
+        try
+        {
+            return stop?.CancelAsync().ContinueWith(
+                static _ =>
+                {
+                },
+                TaskScheduler.Default) ?? Task.CompletedTask;
+        }
+        catch (ObjectDisposedException)
+        {
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Stop the run. May throw once the run is over and disposed; callers swallow it.</summary>
+    public void Cancel()
+    {
+        try
+        {
+            Executor.Cancel();
+        }
+        finally
+        {
+            stop?.Cancel();
+        }
+    }
+
+    public void Dispose() => stop?.Dispose();
+}
+
+/// <summary>
+/// NUnit 3.x can load its framework only once per process (#642). <c>InternalTrace.Initialize</c>
+/// sets a static <c>Initialized</c> flag, and with tracing off (the adapter's default) it creates
+/// no writer; every later call takes the "already initialised" branch and writes to that null
+/// writer. Each FrameworkController calls it, and the adapter builds one per discovery and per
+/// RunTests, so the first run after discovery threw a NullReferenceException. testhost never
+/// noticed: it loads the framework once per process. This host loads it for discovery and again
+/// for the baseline, every mutant and every cold one-shot, so it clears the flag before each
+/// load, which leaves the framework exactly as a fresh process would. Only <c>Initialize</c> reads
+/// the flag. NUnit 4 made <c>Initialized</c> mean "has a writer" (a getter with no setter), so it
+/// is never touched.
+/// </summary>
+internal static class NUnit3TraceLatch
+{
+    private static readonly List<Action<bool>> setters = new();
+    private static int tracking;
+
+    /// <summary>Watch for NUnit framework loads in any load context, from now on and already done.</summary>
+    internal static void Track()
+    {
+        if (Interlocked.Exchange(ref tracking, 1) == 1)
+        {
+            return;
+        }
+
+        AppDomain.CurrentDomain.AssemblyLoad += (_, e) => Consider(e.LoadedAssembly);
+        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            Consider(asm);
+        }
+    }
+
+    /// <summary>Clear the latch on every NUnit 3 framework loaded so far; a no-op for any other framework.
+    /// Best-effort per copy: a reset that throws must not stop the others or fail the discovery or run
+    /// it precedes (it can only leave that copy as it was, which is the old NRE at worst).</summary>
+    internal static void Reset()
+    {
+        lock (setters)
+        {
+            foreach (var set in setters)
+            {
+                try
+                {
+                    set(false);
+                }
+                catch (Exception) { }
+            }
+        }
+    }
+
+    private static void Consider(Assembly asm)
+    {
+        if (!string.Equals(asm.GetName().Name, "nunit.framework", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            // NUnit 3: `public static bool Initialized { get; private set; }`. NUnit 4: getter only.
+            if (asm.GetType("NUnit.Framework.Internal.InternalTrace")?.GetProperty(
+                    "Initialized",
+                    BindingFlags.Public | BindingFlags.Static)?.GetSetMethod(nonPublic: true) is { } setter)
+            {
+                var set = setter.CreateDelegate<Action<bool>>();
+                lock (setters)
+                {
+                    setters.Add(set);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // A framework shape we don't recognise: leave it alone rather than fail the load.
+        }
+    }
+}
+
+/// <summary>The loaded VSTest adapter surface of a test dir: every *TestAdapter.dll's discoverers plus executors keyed
+/// by ExtensionUri (a multi-adapter dir routes each TestCase back to its owner).</summary>
+internal sealed class AdapterSet
+{
+    private readonly Dictionary<string, Type> executorsByUri = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> names = new();
+
+    public List<ITestDiscoverer> Discoverers
+    {
+        get;
+    } = new();
+
+    public string Names => string.Join(", ", names);
+
+    /// <summary>Load each adapter file into the default context, which in the suite's own process holds the suite's
+    /// own copies of everything an adapter references.</summary>
+    public static AdapterSet Load(IReadOnlyList<string> adapterFiles)
+    {
+        var set = new AdapterSet();
+        foreach (var file in adapterFiles)
+        {
+            Type[] types;
+            try
+            {
+                var asm = AssemblyLoadContext.Default.LoadFromAssemblyPath(file);
+                try
+                {
+                    types = asm.GetTypes();
+                }
+                catch (ReflectionTypeLoadException ex)
+                {
+                    types = ex.Types.Where(t => t is not null).Cast<Type>().ToArray();
+                }
+            }
+            catch
+            {
+                continue; // native or unloadable: a *TestAdapter.dll that isn't a managed adapter
+            }
+            bool any = false;
+            foreach (var t in types.Where(t => t is { IsClass: true, IsAbstract: false }))
+            {
+                if (typeof(ITestDiscoverer).IsAssignableFrom(t))
+                {
+                    set.Discoverers.Add((ITestDiscoverer)Activator.CreateInstance(t)!);
+                    any = true;
+                }
+
+                if (typeof(ITestExecutor).IsAssignableFrom(t)
+                    && t.GetCustomAttribute<ExtensionUriAttribute>()?.ExtensionUri is { } uri)
+                {
+                    set.executorsByUri.TryAdd(uri, t);
+                    any = true;
+                }
+            }
+            if (any)
+            {
+                set.names.Add(Path.GetFileName(file));
+            }
+        }
+
+        if (set.Discoverers.Count == 0 || set.executorsByUri.Count == 0)
+        {
+            throw new InvalidOperationException(
+                "no VSTest adapter (ITestDiscoverer + ITestExecutor in a *TestAdapter.dll) found beside the tests");
+        }
+
+        return set;
+    }
+
+    public Type ExecutorTypeFor(TestCase tc) =>
+        tc.ExecutorUri is { } u && executorsByUri.TryGetValue(u.ToString(), out var t)
+            ? t
+            : executorsByUri.Values.First(); // single-adapter dirs (the norm) always land here safely
+}
+
+/// <summary>Translates the VSTest adapter callbacks into the host's sink. CaseStarting and CaseFinished bracket each
+/// case, which is how the host attributes coverage: execution is serial.</summary>
+internal sealed class RunHandle : IFrameworkHandle
+{
+    private readonly IMutatoRunSink sink;
+    private readonly VsTestDriver driver;
+    /// <summary>Suppress adapter log passthrough (mutant RUNs fail tests by design).</summary>
+    private readonly bool quiet;
+
+    public RunHandle(IMutatoRunSink sink, VsTestDriver driver, bool quiet)
+    {
+        this.sink = sink;
+        this.driver = driver;
+        this.quiet = quiet;
+    }
+
+    public bool EnableShutdownAfterTestRun
+    {
+        get; set;
+    }
+
+    public void RecordStart(TestCase testCase) =>
+        sink.CaseStarting(VsTestDriver.Uid(testCase), testCase.DisplayName, driver.ClassOf(testCase));
+
+    public void RecordEnd(TestCase testCase, TestOutcome outcome) => sink.CaseFinished(VsTestDriver.Uid(testCase));
+
+    public void RecordResult(TestResult testResult)
+    {
+        var uid = VsTestDriver.Uid(testResult.TestCase);
+        if (testResult.Outcome == TestOutcome.Passed)
+        {
+            sink.Result(uid, passed: true, testResult.Duration.TotalMilliseconds, null);
+        }
+        else if (testResult.Outcome == TestOutcome.Failed)
+        {
+            sink.Result(uid, passed: false, testResult.Duration.TotalMilliseconds,
+                testResult.TestCase.DisplayName + " — "
+                + (testResult.ErrorMessage ?? "(failure, details unavailable)").ReplaceLineEndings(" ¶ "));
+        }
+        else
+        {
+            // Skipped/None/NotFound: neither passed nor failed, as on the other hosts.
+            sink.NonVerdict(uid, testResult.Duration.TotalMilliseconds);
+        }
+    }
+
+    public void RecordAttachments(IList<AttachmentSet> attachmentSets)
+    {
+    }
+
+    public int LaunchProcessWithDebuggerAttached(string filePath, string? workingDirectory, string? arguments,
+        IDictionary<string, string?>? environmentVariables) => -1; // never debugging
+
+    public void SendMessage(TestMessageLevel testMessageLevel, string message)
+    {
+        if (!quiet && testMessageLevel != TestMessageLevel.Informational)
+        {
+            Console.Error.WriteLine($"[vstest {testMessageLevel}] {message}");
+        }
+    }
+}
+
+// ---- stub VSTest plumbing (the host IS the platform, so these are all trivial) -------------
+
+internal sealed class StubRunSettings : IRunSettings
+{
+    public StubRunSettings(string xml) => SettingsXml = xml;
+    public string SettingsXml
+    {
+        get;
+    }
+    public ISettingsProvider? GetSettings(string? settingsName) => null;
+}
+
+internal sealed class StubDiscoveryContext : IDiscoveryContext
+{
+    public StubDiscoveryContext(string xml) => RunSettings = new StubRunSettings(xml);
+    public IRunSettings? RunSettings
+    {
+        get;
+    }
+}
+
+internal sealed class StubRunContext : IRunContext
+{
+    public StubRunContext(string xml) => RunSettings = new StubRunSettings(xml);
+    public IRunSettings? RunSettings
+    {
+        get;
+    }
+    public bool KeepAlive => true;
+    public bool InIsolation => false;
+    public bool IsDataCollectionEnabled => false;
+    public bool IsBeingDebugged => false;
+    // MSTest roots a Deploy_<user> <timestamp> directory here on every run, and deletes it only when every test
+    // passed (#806): one per killed mutant. The run's own directory takes them, and goes when the run ends.
+    public string? TestRunDirectory => EnvKnobs.RunTemp.Value is { Length: > 0 } dir && Directory.Exists(dir)
+        ? dir
+        : Path.GetTempPath();
+    public string? SolutionDirectory => null;
+    public ITestCaseFilterExpression? GetTestCaseFilter(IEnumerable<string>? supportedProperties,
+        Func<string, TestProperty?> propertyProvider) => null; // scoping is explicit TestCase lists
+}
+
+internal sealed class StderrLogger : IMessageLogger
+{
+    public void SendMessage(TestMessageLevel testMessageLevel, string message)
+    {
+        if (testMessageLevel != TestMessageLevel.Informational)
+        {
+            Console.Error.WriteLine($"[vstest {testMessageLevel}] {message}");
+        }
+    }
+}
+
+internal sealed class CaseSink : ITestCaseDiscoverySink
+{
+    public List<TestCase> Cases
+    {
+        get;
+    } = new();
+
+    public void SendTestCase(TestCase discoveredTest)
+    {
+        lock (Cases)
+        {
+            Cases.Add(discoveredTest);
+        }
+    }
+}

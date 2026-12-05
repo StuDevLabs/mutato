@@ -1,16 +1,12 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// The dotnet host records MUTATO's own deps.json in APP_CONTEXT_DEPS_FILES, and
-/// Microsoft.Extensions.DependencyModel resolves DependencyContext.Load(GetEntryAssembly())
-/// from that list — so a suite that scans the application's dependency graph for its own
-/// assemblies sees mutato's graph instead and finds nothing, failing with NO mutant active
-/// (baseline red). A real testhost launch gets the TEST project's deps.json as the
-/// application deps (`dotnet exec --depsfile tests.deps.json ... testhost.dll`);
-/// WorkerEntry hands the in-process host the same view. Real-world trigger:
-/// CarterCommunity/Carter's DependencyContextAssemblyCatalog (assembly-scanned
-/// module/validator/negotiator registration), streak run 3 (wayfinder #92). Revert the
-/// WorkerEntry APP_CONTEXT_DEPS_FILES fix and the baseline goes red.
+/// Microsoft.Extensions.DependencyModel resolves DependencyContext.Load(GetEntryAssembly()) from APP_CONTEXT_DEPS_FILES,
+/// so the warm worker must present the TEST project's deps.json as the application deps, as `dotnet test` does: a suite
+/// that scans the application's dependency graph for its own assemblies otherwise finds nothing, failing with NO mutant
+/// active (baseline red). Real-world trigger: CarterCommunity/Carter's DependencyContextAssemblyCatalog, streak run 3
+/// (wayfinder #92), back when the worker was `dotnet exec Mutato.Cli.dll` and the dotnet host recorded mutato's deps.json
+/// there. The worker is now the suite's own app, so its deps.json is the application deps by construction.
 /// </summary>
 [NotInParallel("fixture:DepsContextScan")]
 public class WorkerDepsContextTests

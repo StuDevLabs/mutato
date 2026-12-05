@@ -6,8 +6,8 @@ namespace Mutato.Cli;
 /// What a test framework must answer for the warm worker; everything else — the stdio
 /// protocol, coverage/sidecar writes, budget arming, the overstay watchdog, heartbeats,
 /// first-failure bail and the RES verdict — lives once in <see cref="WarmHostLoop"/>.
-/// Implementations: <see cref="XunitV3Host"/>, <see cref="MtpHost"/>,
-/// <see cref="TUnitRunnerHost"/>, <see cref="VsTestHost"/>.
+/// Implementations: <see cref="XunitDriverHost"/>, <see cref="MtpHost"/>, <see cref="TUnitRunnerHost"/>,
+/// <see cref="NUnitHost"/>, <see cref="VsTestHost"/>.
 /// </summary>
 internal interface ITestHost
 {
@@ -94,10 +94,10 @@ internal static class WarmHostLoop
         // guards the throttle's read-modify-write, not just the write.
         var ipc = TextWriter.Synchronized(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
         Console.SetOut(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
-        // The resolver installed in WorkerEntry pushes a BIND notice when one assembly name keeps
-        // coming back unresolved (#334). It is installed before this point — it has to be, the
-        // worker's own types need it — so this is where it gets somewhere to write.
-        LastChanceResolver.AttachIpc(ipc);
+        // The odometer installed in AgentEntry pushes a BIND notice when one assembly name keeps
+        // coming back unresolved (#334). It is installed before this point, so this is where it
+        // gets somewhere to write.
+        BindMissOdometer.AttachIpc(ipc);
         System.Diagnostics.Trace.Listeners.Clear();
         System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
         return ipc;
@@ -178,13 +178,13 @@ internal static class WarmHostLoop
               // The #298 leak reads here directly rather than through its symptoms: a recurring
               // failed bind is what pinned an exception per attempt, so this column grows per
               // rerun exactly when the pathology is live, and is pinned when it is not.
-              + $" binds={LastChanceResolver.UnresolvedBinds}"
+              + $" binds={BindMissOdometer.UnresolvedBinds}"
               // ... and beside the total, the number that actually discriminates: the worst
               // RECURRENCE on a single name. The total's healthy floor is a property of the
               // target (discovery misses before the host ALC has the closure); a name that keeps
               // missing is the pathology, and it is what both the CI guard and the field signal
               // read (#323/#334).
-              + $" missrepeat={LastChanceResolver.WorstRepeatedMiss}";
+              + $" missrepeat={BindMissOdometer.WorstRepeatedMiss}";
         try
         {
             using var p = System.Diagnostics.Process.GetCurrentProcess();

@@ -13,12 +13,21 @@
     <PackageReference Include="TUnit" Version="1.68.4" />
     <!-- Compiles the small test assemblies TestCodeFingerprintTests reads. -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0" />
+    <!-- The types the xUnit and VSTest drivers' tests build their inputs from. -->
+    <PackageReference Include="xunit.v3.runner.common" Version="3.2.2" />
+    <PackageReference Include="Microsoft.TestPlatform.ObjectModel" Version="18.8.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The xUnit drivers' settings reader, compiled here against the 3.x types as the 3.x driver compiles it. -->
+    <Compile Include="..\..\src\Shared\XunitTestConfig.cs" Link="Shared\XunitTestConfig.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- REAL reference (unlike Engine.Tests): these are in-process unit tests of the
          CLI's pure pieces — LineDiff and GitScope — not subprocess orchestration. -->
     <ProjectReference Include="..\..\src\Mutato.Cli\Mutato.Cli.csproj" />
+    <ProjectReference Include="..\..\src\Mutato.VsTestDriver\Mutato.VsTestDriver.csproj" />
     <!-- The mascot's bake-time artwork (SkiaSharp): MascotArtTests hold the drawing code, and
          MascotFramesTests hold the CLI's playback and its checked-in frames to it. Test-only, so
          Skia stays out of the shipped tool. -->

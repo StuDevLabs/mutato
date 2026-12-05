@@ -9,8 +9,7 @@ namespace Mutato.Cli;
 /// injection, data sources, skips, parallel constraints) without building an MTP application per run.
 /// Discovery happens once per worker.
 ///
-/// The driver loads in a test-rooted load context (see <see cref="IsolatedMtpHost"/>), so the suite's own
-/// TUnit and MTP win the bind. It binds a few TUnit and MTP internals, checked when it is built; a suite
+/// The driver binds the suite's own TUnit and MTP (see <see cref="IsolatedMtpHost"/>). It binds a few TUnit and MTP internals, checked when it is built; a suite
 /// whose TUnit or MTP has moved them falls back to the MTP host.
 ///
 /// Tests run one at a time, in mutato's fastest-first order kept across sessions whose measured

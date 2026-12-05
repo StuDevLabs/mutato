@@ -5,11 +5,11 @@ using Mutato.HostContract;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The in-process host for xUnit v3 4.x. Same shape as <see cref="XunitV3Host"/>, which serves 3.x in
-/// the default load context: discover once, then run each mutant's cases without building an
-/// application or discovering again. Everything xUnit-typed sits in Mutato.XunitDriver, in a
-/// test-rooted load context (see <see cref="IsolatedMtpHost"/>), because mutato's own xunit.v3 pin can't read a
-/// suite on another major (#363).
+/// The in-process host for xUnit v3: discover once, then run each mutant's cases without building an application or
+/// discovering again. Everything xUnit-typed sits in a driver built per major (Mutato.Xunit3Driver against 3.x,
+/// Mutato.XunitDriver against 4.x; see <see cref="TestHostRegistry.XunitDriverFor"/>), because a driver built for one
+/// major can't read a suite on another (#363). The driver binds the suite's own xUnit (see
+/// <see cref="IsolatedMtpHost"/>).
 /// </summary>
 internal sealed class XunitDriverHost : ITestHost
 {
@@ -41,14 +41,17 @@ internal sealed class XunitDriverHost : ITestHost
     {
         try
         {
-            var driver = IsolatedMtpHost.CreateXunitDriver(testDll);
+            var deployed = TestHostRegistry.DeployedXunitV3Core(Path.GetDirectoryName(Path.GetFullPath(testDll))!);
+            var driver = TestHostRegistry.XunitDriverFor(deployed) == "Mutato.XunitDriver"
+                ? IsolatedMtpHost.CreateXunitDriver(testDll)
+                : IsolatedMtpHost.CreateXunit3Driver(testDll);
             await driver.DiscoverAsync(selection is null ? null : selection.Matches);
             return driver;
         }
         catch (Exception ex) when (ex is TypeLoadException or MissingMemberException or FileLoadException or FileNotFoundException)
         {
-            // A later 4.x could move an API the driver binds. Name the way out: without this the
-            // run dies on a bare TypeLoadException.
+            // A later minor could move an API the driver binds. Name the way out: without this the run dies on a bare
+            // TypeLoadException.
             throw new InvalidOperationException(
                 "the in-process xUnit v3 host could not bind this suite's xUnit; --host mtp runs it through "
                 + $"the MTP host instead ({ex.GetType().Name}: {ex.Message})", ex);
@@ -77,10 +80,11 @@ internal sealed class XunitDriverHost : ITestHost
 }
 
 /// <summary>
-/// The cold one-shot's logic for the hosts that run it in their own worker (both xUnit v3 hosts, NUnit and
-/// VSTest), with no framework type in it so the xUnit 4.x route never touches mutato's own 3.x copy. Replays the whole suite once in a fresh process with the mutant
-/// already active (MutantContext's cctor reads MUTANT_ACTIVE_ID) and exits with the verdict in the
-/// exit code. See <see cref="XunitV3Worker.RunCold"/> for why this beats a bare exec.
+/// The cold one-shot's logic for the hosts that run it in their own worker (xUnit v3, NUnit and VSTest), with no
+/// framework type in it. Replays the whole suite once in a fresh process with the mutant already active
+/// (MutantContext's cctor reads MUTANT_ACTIVE_ID) and exits with the verdict in the exit code. It beats a bare exec of
+/// the suite: it bails at the first failure, honours MUTANT_STALL_MS, and runs a VSTest app, whose own Main is
+/// empty.
 /// </summary>
 internal static class ColdOneShot
 {

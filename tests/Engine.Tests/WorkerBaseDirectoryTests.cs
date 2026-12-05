@@ -1,15 +1,12 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// The warm worker runs in-process as `dotnet exec Mutato.Cli.dll --worker`, so
-/// AppContext.BaseDirectory and the cwd default to MUTATO's bin dir, not the test output
-/// dir. WorkerEntry repoints both at the test dir so in-process tests behave like a normal
-/// `dotnet test` — without it, any test that resolves files relative to its base directory
-/// fails with NO mutant active (baseline red). The real-world trigger was ASP.NET
-/// MvcTesting (WebApplicationFactory) on JasperFx/alba, which loads a referenced app's
-/// &lt;App&gt;.deps.json from AppContext.BaseDirectory and hard-fails when it's the wrong
-/// folder. This fixture reproduces the invariant with a marker file copied only into the
-/// test output dir; revert the WorkerEntry fix and the baseline goes red.
+/// AppContext.BaseDirectory and the cwd must be the test output dir in the warm worker, as under `dotnet test`: any test
+/// that resolves files relative to its base directory otherwise fails with NO mutant active (baseline red). The
+/// real-world trigger was ASP.NET MvcTesting (WebApplicationFactory) on JasperFx/alba, which loads a referenced app's
+/// &lt;App&gt;.deps.json from AppContext.BaseDirectory, back when the worker was `dotnet exec Mutato.Cli.dll` and had
+/// to repoint it. The worker is now the suite's own app, so both are the test dir by construction. This fixture pins
+/// the invariant with a marker file copied only into the test output dir.
 /// </summary>
 [NotInParallel("fixture:BaseDirectory")]
 public class WorkerBaseDirectoryTests

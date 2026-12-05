@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 
 /// <summary>
-/// The test-owned worker's way in: the orchestrator starts the suite's own test app (<c>dotnet exec tests.dll</c>)
+/// The worker's way in: the orchestrator starts the suite's own test app (<c>dotnet exec tests.dll</c>)
 /// with <c>DOTNET_STARTUP_HOOKS</c> naming this assembly, and the runtime calls <see cref="Initialize"/> before the
 /// suite's <c>Main</c>. The process is the suite's: its runtimeconfig chose the runtime and startup switches, its
 /// deps.json filled the trusted assemblies and the native search path, its folder is the base directory and its

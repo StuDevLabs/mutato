@@ -39,7 +39,10 @@ internal static class HostGate
 
     /// <inheritdoc cref="Evaluate"/>
     /// <param name="err">Where the refusals and warnings go: stderr unless the caller words them itself (#765).</param>
-    internal static HostDecision EvaluateDetailed(string testDir, string? host, TextWriter? err = null)
+    /// <param name="tests">The test assembly, when known: the workers run inside its app, which has to allow
+    /// that (<see cref="WorkerPool.CannotHost"/>).</param>
+    internal static HostDecision EvaluateDetailed(string testDir, string? host, TextWriter? err = null,
+        string? tests = null)
     {
         err ??= Console.Error;
         // An unrecognised --host used to fall through to the child's silent xUnit catch-all —
@@ -80,70 +83,42 @@ internal static class HostGate
             return default;
         }
 
-        // xunit.v3 major skew (#363): an in-process xUnit host over a major it wasn't built for
-        // loads a second xunit.v3.core beside its own and discovers NOTHING from that copy — not an
-        // error, an empty run, which used to score 100% (#362). Auto-selection has already stepped
-        // around it (Resolve routes the suite to the MTP host); say so, because "host: mtp" on an
-        // xUnit suite is a surprise worth one line — but only when it WAS auto-selection: an explicit
-        // --host mtp/vstest asked for that host and gets no reroute story. An EXPLICIT --host xunit
-        // across the skew is refused outright: we know it discovers nothing, so running it can only
-        // end in the zero-test abort.
+        // xunit.v3 major skew (#363): the in-process xUnit host has a driver per major, and one built for another
+        // major discovers NOTHING from the suite's copy: not an error, an empty run, which used to score 100% (#362).
+        // Auto-selection has already stepped around it (Resolve routes the suite to the MTP host); say so, because
+        // "host: mtp" on an xUnit suite is a surprise worth one line, but only when it WAS auto-selection: an explicit
+        // --host mtp/vstest asked for that host and gets no reroute story. An EXPLICIT --host xunit across the skew is
+        // refused outright: we know it discovers nothing, so running it can only end in the zero-test abort.
         // Not for a TUnit suite: an xunit.v3.core beside TUnit tests is some library's dependency, not the runner.
         if (hasXunitV3 && effHost != "tunit"
             && TestHostRegistry.DeployedXunitV3Core(testDir) is { } deployed
-            && TestHostRegistry.HostXunitV3Core is { } hostCore)
+            && !TestHostRegistry.XunitHostCanServe(testDir))
         {
-            if (!TestHostRegistry.XunitV3HostCanServe(testDir))
+            var why = TestHostRegistry.XunitDriverFor(deployed) is null
+                ? $"the in-process xUnit v3 host covers xunit.v3 {TestHostRegistry.XunitDriverMajors} and this suite "
+                    + $"deploys xunit.v3 {deployed.ToString(3)}; across a major it discovers none of the suite's tests"
+                : $"this suite deploys xunit.v3 {deployed.ToString(3)} without xunit.v3.runner.common.dll, which the "
+                    + "in-process xUnit v3 host drives it through";
+            if (effHost == "xunit")
             {
-                if (effHost == "xunit")
-                {
-                    err.WriteLine(
-                        $"--host xunit: the in-process xUnit v3 hosts cover xunit.v3 {hostCore.Major}.x and {TestHostRegistry.XunitDriverMajor}.x and this suite "
-                      + $"deploys xunit.v3 {deployed.ToString(3)} — across a major a host loads a second xunit.v3.core beside its own and "
-                      + "discovers none of the suite's tests.");
-                    err.WriteLine(
-                        "  Fix: drop --host (auto-selection routes this suite to the MTP host), or --host mtp explicitly; "
-                      + "the suite needs xunit.v3.core.mtp-v2 (xunit.v3.mtp-v2.dll beside the tests) for that.");
-                    return default;
-                }
-                if (host is null)
-                {
-                    SetupLog.Host(
-                        $"  host: {effHost} — xunit.v3 {deployed.ToString(3)} beside the tests, and the in-process xUnit hosts cover "
-                      + $"{hostCore.Major}.x and {TestHostRegistry.XunitDriverMajor}.x (across a major they discover nothing), so this suite runs on the {effHost} host");
-                }
+                err.WriteLine($"--host xunit: {why}.");
+                err.WriteLine(
+                    "  Fix: drop --host (auto-selection routes this suite to the MTP host), or --host mtp explicitly; "
+                  + "the suite needs xunit.v3.core.mtp-v2 (xunit.v3.mtp-v2.dll beside the tests) for that.");
+                return default;
             }
-            else if (host is null && effHost == "xunit" && TestHostRegistry.UsesXunitDriver(deployed))
+            if (host is null)
             {
-                SetupLog.Host(
-                    $"  host: xunit — xunit.v3 {deployed.ToString(3)} beside the tests, in process on the suite's own xUnit (--host mtp runs it through MTP instead)");
+                SetupLog.Host($"  host: {effHost} — {why}, so this suite runs on the {effHost} host");
             }
+        }
+        else if (hasXunitV3 && host is null && effHost == "xunit"
+            && TestHostRegistry.DeployedXunitV3Core(testDir) is { } served)
+        {
+            SetupLog.Host(
+                $"  host: xunit — xunit.v3 {served.ToString(3)} beside the tests, in process on the suite's own xUnit (--host mtp runs it through MTP instead)");
         }
 
-        // #565: a suite assembly built into the internals of another version of one mutato deploys. Under the
-        // 3.x xUnit host mutato's copy wins the bind, so auto-selection moved the suite to the isolated MTP host
-        // when it could; say so, or say what will break when it could not.
-        if (hasXunitV3 && (effHost == "mtp" || effHost == "xunit")
-            && !TestHostRegistry.UsesXunitDriver(TestHostRegistry.DeployedXunitV3Core(testDir))
-            && TestHostRegistry.XunitV3HostCanServe(testDir)
-            && TestHostRegistry.ShadowedInternals(testDir) is { } split)
-        {
-            var clash = $"{split.Consumer} reaches into the internals of {split.Shadowed} {split.Wants}, and the in-process "
-                + $"xUnit host binds mutato's own {split.Shadowed} {split.Gets} in its place";
-            if (effHost == "mtp" && host is null)
-            {
-                SetupLog.Host(
-                    $"  host: mtp — {clash}, so this suite runs on the isolated MTP host, which binds the suite's own copy");
-            }
-            else if (effHost == "xunit")
-            {
-                err.WriteLine($"  ! {clash}: tests that touch it may fail with MissingMethodException.");
-                // With no MTP 2 adapter, neither dropping --host nor --host mtp gets the suite there.
-                err.WriteLine(!TestHostRegistry.MtpCanServeXunit(testDir)
-                    ? "    Fix: reference xunit.v3.mtp-v2 (MTP 2.x) in the test project, so mutato can run it on its isolated MTP host."
-                    : "    Fix: drop --host xunit (or pass --host mtp) to run the suite on the isolated MTP host, which binds its own copy.");
-            }
-        }
         if (effHost == "nunit")
         {
             var nunit = TestHostRegistry.DeployedNUnit(testDir);
@@ -206,6 +181,12 @@ internal static class HostGate
                 // find out whether the suite itself is healthy (and say so) before it exits.
                 return new HostDecision(null, ServerProbeWorthwhile: true);
             }
+        }
+        // Last, so a suite with a deeper problem (no runner at all) is told that one.
+        if (tests is not null && WorkerPool.CannotHost(tests) is { } cannot)
+        {
+            err.WriteLine($"unsupported: {cannot}");
+            return default;
         }
         return new HostDecision(effHost);
     }

@@ -2,7 +2,7 @@ namespace Mutato.HostContract;
 
 /// <summary>
 /// The boundary between the MTP warm host's protocol loop (default load context) and
-/// the framework driver (which may live in an isolated, test-rooted
+/// the framework driver (which lives in its own
 /// AssemblyLoadContext — see IsolatedMtpHost). Both interfaces are deliberately
 /// corlib-only: because this assembly resolves to the SAME copy in both contexts,
 /// host↔driver calls are ordinary virtual calls — no serialization, no reflection,
@@ -38,7 +38,7 @@ public interface IMutatoRunSink
 /// <summary>The test-side half of the MTP warm host: detects and drives the framework
 /// adapter (xunit.v3.mtp-v*, TUnit) through Microsoft.Testing.Platform, reporting
 /// results to the host's <see cref="IMutatoRunSink"/>. Implemented by
-/// Mutato.MtpDriver; constructed in an isolated test-rooted AssemblyLoadContext (--host mtp).</summary>
+/// Mutato.MtpDriver; constructed in the agent's suite-bound AssemblyLoadContext (--host mtp).</summary>
 public interface IMutatoDriver
 {
     /// <summary>Bring the framework's static registration into a known-good state
@@ -65,9 +65,9 @@ public static class HostFailures
     public const string CleanupPrefix = "cleanup failure — ";
 }
 
-/// <summary>The test-side half of the in-process xUnit v3 4.x host: discovers once, then runs selected
-/// cases. Implemented by Mutato.XunitDriver, which always loads in a test-rooted
-/// AssemblyLoadContext so the suite's own xUnit wins the bind.</summary>
+/// <summary>The test-side half of the in-process xUnit v3 host: discovers once, then runs selected
+/// cases. Implemented by Mutato.Xunit3Driver (3.x) and Mutato.XunitDriver (4.x), the same source built against each
+/// major's floor, which bind the suite's own xUnit.</summary>
 public interface IMutatoXunitDriver
 {
     /// <summary>The number of cases <see cref="DiscoverAsync"/> found.</summary>
@@ -98,8 +98,7 @@ public interface IMutatoXunitDriver
 
 /// <summary>The test-side half of the in-process TUnit host: discovers once through TUnit's own
 /// in-process runner (TUnit.Engine.InProcess), then runs selected tests through TUnit's engine.
-/// Implemented by Mutato.MtpDriver's TUnitSessionDriver, which loads in a test-rooted AssemblyLoadContext so the suite's
-/// own TUnit wins the bind.</summary>
+/// Implemented by Mutato.MtpDriver's TUnitSessionDriver, which binds the suite's own TUnit.</summary>
 public interface IMutatoTUnitDriver
 {
     /// <summary>The number of tests <see cref="DiscoverAsync"/> found.</summary>
@@ -129,4 +128,37 @@ public interface IMutatoTUnitDriver
     /// cancelled, and whether TUnit reported a failing test.</summary>
     Task<(bool Cancelled, bool SawFailure)> RunTestsAsync(IReadOnlyList<string> uids, bool failFast,
         IMutatoRunSink sink, CancellationToken ct);
+}
+
+/// <summary>The test-side half of the in-process VSTest host: loads the suite's VSTest adapters (xUnit v2, classic
+/// MSTest, older NUnit, Expecto) and drives them through the suite's own ObjectModel. Implemented by
+/// Mutato.VsTestDriver. Execution is serial, and each case is bracketed by the sink's CaseStarting and CaseFinished,
+/// which is what coverage attribution rests on: the VSTest ABI has no ambient "current test".</summary>
+public interface IMutatoVsTestDriver
+{
+    /// <summary>The adapter files that contributed a discoverer or executor, for messages.</summary>
+    string AdapterNames
+    {
+        get;
+    }
+
+    /// <summary>The number of cases <see cref="Discover"/> found.</summary>
+    int TestCount
+    {
+        get;
+    }
+
+    /// <summary>Load <paramref name="adapterFiles"/> and discover once: the cases whose class
+    /// <paramref name="classFilter"/> accepts, or all of them when it is null. A case's class is the type its adapter
+    /// names, else <paramref name="classOfQualifiedName"/> of its fully qualified name.</summary>
+    void Discover(IReadOnlyList<string> adapterFiles, Func<string?, bool>? classFilter,
+        Func<string, string?> classOfQualifiedName);
+
+    /// <summary>A discovered case's display name; null for a uid discovery did not see.</summary>
+    string? DisplayName(string uid);
+
+    /// <summary>Run the discovered cases with these uids (uids discovery did not see are skipped), or all of them for
+    /// null. The token cancels the run through the adapter's own Cancel(); a run returns once its cancel has settled.
+    /// <paramref name="quiet"/> drops the adapters' log messages (mutant runs fail tests by design).</summary>
+    void Run(IReadOnlyList<string>? uids, IMutatoRunSink sink, bool quiet, CancellationToken ct);
 }

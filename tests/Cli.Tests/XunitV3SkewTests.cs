@@ -4,32 +4,22 @@ using Mutato.Cli;
 
 namespace Cli.Tests;
 
-/// <summary>#363 and #482 — an in-process xUnit v3 host binds only the majors it was built for: mutato's
-/// own pin, and the isolated driver's.</summary>
+/// <summary>#363 and #482: the in-process xUnit v3 host has a driver per major (3.x and 4.x), and a suite on any other
+/// major goes to MTP.</summary>
 public class XunitV3SkewTests
 {
-    private const int Unserved = TestHostRegistry.XunitDriverMajor + 1;
+    private const int Unserved = 5;
 
     [Test]
-    public async Task Host_pin_is_readable_from_mutatos_own_deployment()
+    public async Task Each_served_major_has_its_driver_other_majors_none_and_unreadable_is_not_evidence()
     {
-        // The whole gate keys off this; if the copy ever stops being beside Mutato.Cli.dll the
-        // gate degrades to "can bind" silently, and this is the test that says so.
-        await Assert.That(TestHostRegistry.HostXunitV3Core).IsNotNull();
-    }
-
-    [Test]
-    public async Task The_pin_and_the_driver_bind_other_majors_do_not_and_unreadable_is_not_evidence()
-    {
-        var host = TestHostRegistry.HostXunitV3Core!;
-        await Assert.That(TestHostRegistry.XunitV3HostCanBind(new Version(host.Major, 0, 0))).IsTrue();
-        await Assert.That(TestHostRegistry.XunitV3HostCanBind(new Version(host.Major, 9, 9))).IsTrue();
-        await Assert.That(
-            TestHostRegistry.XunitV3HostCanBind(new Version(TestHostRegistry.XunitDriverMajor, 0, 0))).IsTrue();
-        await Assert.That(TestHostRegistry.XunitV3HostCanBind(new Version(Unserved, 0, 0))).IsFalse();
-        await Assert.That(TestHostRegistry.XunitV3HostCanBind(new Version(host.Major - 1, 0, 0))).IsFalse();
-        // An empty marker file (what the registry tests fake) reads as null: keep the old route.
-        await Assert.That(TestHostRegistry.XunitV3HostCanBind(null)).IsTrue();
+        await Assert.That(TestHostRegistry.XunitDriverFor(new Version(3, 0, 0))).IsEqualTo("Mutato.Xunit3Driver");
+        await Assert.That(TestHostRegistry.XunitDriverFor(new Version(3, 9, 9))).IsEqualTo("Mutato.Xunit3Driver");
+        await Assert.That(TestHostRegistry.XunitDriverFor(new Version(4, 0, 2))).IsEqualTo("Mutato.XunitDriver");
+        await Assert.That(TestHostRegistry.XunitDriverFor(new Version(Unserved, 0, 0))).IsNull();
+        await Assert.That(TestHostRegistry.XunitDriverFor(new Version(2, 0, 0))).IsNull();
+        // An empty marker file (what the registry tests fake) reads as null: keep the in-process route.
+        await Assert.That(TestHostRegistry.XunitDriverFor(null)).IsEqualTo("Mutato.Xunit3Driver");
     }
 
     [Test]
@@ -40,11 +30,10 @@ public class XunitV3SkewTests
     }
 
     [Test]
-    public async Task A_3x_suite_stays_off_the_driver()
+    public async Task A_3x_suite_selects_the_in_process_host_over_its_mtp_adapter()
     {
-        var pin = TestHostRegistry.HostXunitV3Core!;
-        await Assert.That(TestHostRegistry.UsesXunitDriver(pin)).IsFalse();
-        await Assert.That(TestHostRegistry.Resolve(Suite(pin, "xunit.v3.mtp-v2.dll"), null)).IsEqualTo("xunit");
+        var dir = Suite(new Version(3, 2, 2), "xunit.v3.runner.common.dll", "xunit.v3.mtp-v2.dll");
+        await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo("xunit");
     }
 
     [Test]
@@ -55,9 +44,11 @@ public class XunitV3SkewTests
     }
 
     [Test]
-    public async Task A_4x_suite_without_the_runner_the_driver_binds_falls_back_to_mtp()
+    [Arguments(3)]
+    [Arguments(4)]
+    public async Task A_suite_without_the_runner_the_driver_binds_falls_back_to_mtp(int major)
     {
-        var dir = Suite(new Version(4, 0, 2), "xunit.v3.mtp-v2.dll");
+        var dir = Suite(new Version(major, 0, 2), "xunit.v3.mtp-v2.dll");
         await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo("mtp");
     }
 

@@ -4,14 +4,13 @@ using System.CommandLine.StaticCompletions;
 namespace Mutato.Cli;
 
 // The mutato command line. `mutato` runs the mutate pipeline; `mutato init` sets a repo
-// up; `--worker` is the hidden self-relaunch the orchestrator spawns per warm host.
+// up. The warm workers are not mutato processes: see WorkerPool and the agent (src/Mutato.Agent).
 // Parsing lives here (System.CommandLine); the work lives in Orchestrator / InitCommand.
 public static class CliApp
 {
     public static async Task<int> RunAsync(string[] args)
     {
-        // Shared options (the mutate run, and — for --test-assembly/--host/--test-class — the
-        // hidden worker relaunch too). Nullable value options stay null when unset so the
+        // Shared options (the mutate run and its `run` verb). Nullable value options stay null when unset so the
         // orchestrator can tell "unset" from "default" when merging the config file.
         var config = new Option<string?>("--config")
         {
@@ -150,12 +149,6 @@ public static class CliApp
             Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato-<config> tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them"
         };
 
-        // Internal self-relaunch: the orchestrator spawns `--worker` warm/coverage hosts,
-        // reusing --test-assembly/--host/--test-class above. Hidden from help. --cold-run is the
-        // VSTest cold one-shot (run the suite once, exit with the verdict).
-        var worker = new Option<bool>("--worker") { Hidden = true };
-        var coldRun = new Option<bool>("--cold-run") { Hidden = true };
-
         // Detached runs (#641): start the run in the background and return its id at once.
         var detach = new Option<bool>("--detach")
         {
@@ -211,7 +204,7 @@ public static class CliApp
             all,
             runDir,
         ];
-        var root = new RootCommand(RootDescription) { worker, coldRun };
+        var root = new RootCommand(RootDescription);
         // `mutato run` is `mutato`: the same flags and the same run, named for scripts and for --detach.
         var runCommand = new Command("run", "Run mutation testing (the same as mutato with no command).");
         foreach (var o in mutateOptions)
@@ -291,19 +284,6 @@ public static class CliApp
 
         root.SetAction(async (pr, _) =>
         {
-            if (pr.GetValue(worker))
-            {
-                if (pr.GetValue(tests) is not { } workerTests)
-                {
-                    Console.Error.WriteLine("--worker requires --test-assembly <dll>");
-                    return 1;
-                }
-                return await WorkerEntry.RunAsync(
-                    workerTests,
-                    pr.GetValue(host),
-                    TestSelection.From(pr.GetValue(testClass), pr.GetValue(excludeTestClass)),
-                    pr.GetValue(coldRun));
-            }
             return await Mutate(pr);
         });
         runCommand.SetAction((pr, _) => Mutate(pr));

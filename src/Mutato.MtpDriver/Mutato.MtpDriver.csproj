@@ -14,9 +14,8 @@
     <ProjectReference Include="..\Mutato.HostContract\Mutato.HostContract.csproj" />
   </ItemGroup>
 
-  <!-- The MTP compile-time API. Since the isolated-host promotion, "host mtp" loads
-       the driver in a test-rooted ALC where the suite's own MTP is the only MTP, so
-       this version is just a compile-time FLOOR: our reference rolls forward onto
+  <!-- The MTP compile-time API. The agent loads the driver where every reference binds the
+       suite's own MTP (SuiteBoundLoadContext), so this version is just a compile-time FLOOR: our reference rolls forward onto
        the suite's copy, and a suite NEWER than this pin works fine
        (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md). Do NOT bump these (renovate.json
        excludes them): the pin must stay BEHIND the newest ecosystem MTP so the

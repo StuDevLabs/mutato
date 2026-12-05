@@ -72,12 +72,12 @@ internal static class TfmPolicy
     // The refusal for a test project that targets only .NET Framework: the run would build it, load
     // nothing on the .NET host and report "the suite discovers no tests", which points at the
     // suite's setup rather than at the framework (#681). Null when any TFM is something else.
-    public static string? FrameworkOnlyTests(string[] testsTfms, string testsProject, int? hostMajor = null) =>
+    public static string? FrameworkOnlyTests(string[] testsTfms, string testsProject) =>
         testsTfms.Length == 0 || !testsTfms.All(IsFramework)
             ? null
             : $"{testsProject} targets only .NET Framework ({string.Join(";", testsTfms)}): mutato runs the tests "
-              + $"in-process on .NET {hostMajor ?? Environment.Version.Major}, which can't load a .NET Framework test "
-              + "assembly. Add a .NET TargetFramework (net8.0, say) to the test project to mutation-test it.";
+              + "on .NET, as their own app, and a .NET Framework test assembly isn't one it can start. Add a .NET "
+              + "TargetFramework (net8.0, say) to the test project to mutation-test it.";
 
     // Resolve which TFM of the TARGET to actually build/instrument. An explicit --tf (or
     // config tf) commonly names the *test* runtime (e.g. net10.0) — but the library under
@@ -89,7 +89,7 @@ internal static class TfmPolicy
     // Without this, a warm-obj re-run derives a phantom obj/<requested-tf>/ path, can't delete
     // the real assembly, and the target's Csc is skipped as up-to-date -> "no mutant catalog".
     public static string Resolve(string[] targetTfms, string? requested, string? testsDll, string? pinned = null,
-        string? testsTf = null, int? hostMajor = null)
+        string? testsTf = null)
     {
         if (requested is null)
         {
@@ -104,7 +104,7 @@ internal static class TfmPolicy
                     $"(target TFMs: {string.Join(";", targetTfms)})");
                 return pinned;
             }
-            return Pick(targetTfms, testsDll, testsTf, hostMajor);
+            return Pick(targetTfms, testsDll, testsTf);
         }
 
         // TFMs are case-insensitive (Stryker configs write "NET10.0"); answer in the target's own
@@ -126,57 +126,29 @@ internal static class TfmPolicy
         return actual;
     }
 
-    // The TFMs Pick passes over because the host runtime cannot load them, named once for every
-    // project a run picks for: the tests and the target often multi-target alike, and one line per
-    // Pick said the same thing twice (#574, Stateless). A list Pick takes as-is (one TFM) or where
-    // nothing is loadable (the cap yields) skips nothing, so says nothing.
-    public static string? NewerThanHostNote(int host, params string[][] tfmLists)
-    {
-        var dropped = tfmLists
-            .Where(tfms => tfms.Length > 1 && tfms.Any(t => Ver(t) is { } v && v.Item1 <= host))
-            .SelectMany(tfms => tfms.Where(t => Ver(t) is { } v && v.Item1 > host))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(Ver)
-            .ToList();
-        return dropped.Count == 0
-            ? null
-            : $"  ! skipping TFM(s) newer than the net{host} host runtime: {string.Join(", ", dropped)}";
-    }
-
     // Pick which TFM to build: the one the tests consume — NuGet's nearest-TFM rule for
     // ProjectReference (Nearest) against the tests' runtime — when that runtime is known, else the newest modern (netN.M) entry, else the first that isn't .NET Framework
     // (a netstandard build is what a .NET test project references), else the first. The runtime comes from
     // the built tests' runtimeconfig.json, else from the tests project's own TFM (testsTf):
     // single-pass resolves before anything is built, so on a clean checkout the runtimeconfig
-    // does not exist yet. hostMajor is a test seam; real callers leave it null and get the
-    // running host's major.
-    public static string Pick(string[] tfms, string? testsDll, string? testsTf = null, int? hostMajor = null)
+    // does not exist yet. No TFM is passed over for being newer than mutato's own runtime: the tests run in their
+    // own app on their own runtime (#809), so a net10 mutato measures net11 tests on net11.
+    public static string Pick(string[] tfms, string? testsDll, string? testsTf = null)
     {
         if (tfms.Length == 1)
         {
             return tfms[0];
         }
 
-        // The warm host loads the test assembly AND the instrumented target IN-PROCESS on
-        // THIS runtime (mutato is spawned as `dotnet exec Mutato.Cli.dll --worker`). A runtime
-        // cannot load an assembly built for a newer major (net10 can't resolve net11's
-        // System.Runtime). So never pick a TFM whose major exceeds the host runtime major —
-        // e.g. a net11-preview SDK is installed but the picked TFM must stay <= net10.
-        // The caller names what this skips, once for every project it picks for (NewerThanHostNote).
-        var host = hostMajor ?? Environment.Version.Major;
-        var loadable = tfms.Where(t => Ver(t) is { } v && v.Item1 <= host).ToArray();
-        var pool = loadable.Length > 0 ? loadable : tfms;
-
-        // A .NET Standard TFM loads on any host, so it stays a candidate when the cap drops it from the pool.
         if ((RuntimeVersion(testsDll) ?? (testsTf is null ? null : Ver(testsTf))) is { } runtime
-            && Nearest(pool.Union(tfms.Where(t => StandardVer(t) is not null)), runtime) is { } match)
+            && Nearest(tfms, runtime) is { } match)
         {
             return match;
         }
 
-        return pool.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault()
-               ?? FirstNonFramework(pool)
-               ?? pool[0];
+        return tfms.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault()
+               ?? FirstNonFramework(tfms)
+               ?? tfms[0];
     }
 
     // The runtime version (major, minor) a built test assembly targets, read from its runtimeconfig.json

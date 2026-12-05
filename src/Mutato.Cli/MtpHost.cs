@@ -14,8 +14,7 @@ namespace Mutato.Cli;
 /// filter naming the exact classes it resolved to (see <see cref="TestSelection"/>); the covering
 /// tests a RUN names come from those passes, so they are already inside it. Everything MTP-typed lives in Mutato.MtpDriver behind the
 /// corlib-only Mutato.HostContract boundary; this adapter is corlib + MutantContext.
-/// The driver is constructed in a test-rooted AssemblyLoadContext where the SUITE's MTP
-/// wins the bind — see <see cref="IsolatedMtpHost"/>.
+/// The driver binds the SUITE's own MTP: see <see cref="IsolatedMtpHost"/>.
 /// </summary>
 internal sealed class MtpHost : ITestHost
 {

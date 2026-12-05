@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The test-owned worker (spike): a startup hook that runs mutato's warm loop INSIDE the suite's own
+  <!-- The worker: a startup hook that runs mutato's warm loop INSIDE the suite's own
        `dotnet exec tests.dll` process, so the suite's runtimeconfig, deps.json, trusted assemblies, native
        search path and entry assembly are the process's, and mutato is the guest. net8.0 so it loads on every
        runtime a suite can ask for. It references nothing beyond the framework and mutato's own corlib-only
@@ -14,7 +14,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <DefineConstants>$(DefineConstants);MUTATO_AGENT</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -26,14 +25,19 @@
                       OutputItemType="AgentDriverOutput" />
     <ProjectReference Include="..\Mutato.XunitDriver\Mutato.XunitDriver.csproj" ReferenceOutputAssembly="false"
                       OutputItemType="AgentDriverOutput" />
+    <ProjectReference Include="..\Mutato.Xunit3Driver\Mutato.Xunit3Driver.csproj" ReferenceOutputAssembly="false"
+                      OutputItemType="AgentDriverOutput" />
+    <ProjectReference Include="..\Mutato.VsTestDriver\Mutato.VsTestDriver.csproj" ReferenceOutputAssembly="false"
+                      OutputItemType="AgentDriverOutput" />
   </ItemGroup>
-  <Target Name="ShipDrivers" DependsOnTargets="ResolveProjectReferences" BeforeTargets="AssignTargetPaths">
-    <ItemGroup>
-      <None Include="@(AgentDriverOutput)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    </ItemGroup>
+  <!-- A plain copy, not CopyToOutputDirectory items: those flow on to every project that references this one, which
+       put the drivers beside mutato as well as in agent/. -->
+  <Target Name="ShipDrivers" AfterTargets="CopyFilesToOutputDirectory">
+    <Copy SourceFiles="@(AgentDriverOutput)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
 
-  <!-- The worker side of mutato, compiled from the CLI's own sources so the two worker kinds cannot drift. -->
+  <!-- The worker side of mutato, compiled from the CLI's sources: the orchestrator shares the protocol, the host
+       registry and the selection rules, and Cli.Tests unit-tests the hosts through Mutato.Cli. -->
   <ItemGroup>
     <Compile Include="..\Shared\EnvKnobs.cs" Link="Shared\EnvKnobs.cs" />
     <Compile Include="..\Mutato.Cli\WarmHostLoop.cs" Link="Worker\WarmHostLoop.cs" />
@@ -47,8 +51,8 @@
     <Compile Include="..\Mutato.Cli\XunitDriverHost.cs" Link="Worker\XunitDriverHost.cs" />
     <Compile Include="..\Mutato.Cli\NUnitHost.cs" Link="Worker\NUnitHost.cs" />
     <Compile Include="..\Mutato.Cli\IsolatedMtpHost.cs" Link="Worker\IsolatedMtpHost.cs" />
-    <Compile Include="..\Mutato.Cli\SuiteNativeLibraries.cs" Link="Worker\SuiteNativeLibraries.cs" />
-    <Compile Include="..\Mutato.Cli\LastChanceResolver.cs" Link="Worker\LastChanceResolver.cs" />
+    <Compile Include="..\Mutato.Cli\BindMissOdometer.cs" Link="Worker\BindMissOdometer.cs" />
+    <Compile Include="..\Mutato.Cli\VsTestHost.cs" Link="Worker\VsTestHost.cs" />
     <Compile Include="..\Mutato.Cli\TestHosts.cs" Link="Worker\TestHosts.cs" />
     <Compile Include="..\Mutato.Cli\SnapshotFiles.cs" Link="Worker\SnapshotFiles.cs" />
     <Compile Include="..\Mutato.Cli\ColdBudget.cs" Link="Worker\ColdBudget.cs" />

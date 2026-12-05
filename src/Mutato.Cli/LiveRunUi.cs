@@ -208,7 +208,7 @@ public sealed class LiveRunUi : RunUi
 
     public override void BaselineProgress(int done, int total) =>
         // Min() because PRG counts completed CASES against READY's case total and a theory can report more
-        // results than cases (see XunitV3Worker): the line must not overshoot.
+        // results than cases (xUnit theories): the line must not overshoot.
         Post(() => (_baselineDone, _baselineTotal) = (total > 0 ? Math.Min(done, total) : done, total));
 
     public override void RecheckStarted(string line)

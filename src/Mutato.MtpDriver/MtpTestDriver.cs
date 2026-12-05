@@ -13,8 +13,7 @@ namespace Mutato.MtpDriver;
 /// The test-side half of the MTP warm host (see IMutatoDriver): loads the test
 /// assembly, detects the framework shim, and runs MTP applications over it,
 /// reporting to the host's corlib-only IMutatoRunSink. Everything MTP-typed lives
-/// in THIS assembly, so under --host mtp the whole thing loads into a
-/// test-rooted AssemblyLoadContext where the suite's own MTP is the only MTP.
+/// in THIS assembly, which binds the suite's own MTP (the agent's SuiteBoundLoadContext).
 /// </summary>
 public sealed class MtpTestDriver : IMutatoDriver
 {
@@ -40,22 +39,15 @@ public sealed class MtpTestDriver : IMutatoDriver
         return _shim.RunAsync(args, new MtpCollector(sink));
     }
 
-    /// <summary>Load an assembly by path into THIS assembly's load context. In the
-    /// default context that is Assembly.LoadFrom (keeps its directory-probing
-    /// semantics — today's --host mtp behaviour, byte for byte); in the isolated
-    /// context it is the child ALC, whose resolver routes the transitive closure
-    /// through the test's own deps.json.</summary>
+    /// <summary>Load an assembly by path where THIS assembly binds its references. In the agent's suite-bound
+    /// context that is by name, so a suite file already in the default context is never loaded twice; in the default
+    /// context (a test of the driver) it is Assembly.LoadFrom.</summary>
     internal static Assembly LoadInOwnContext(string path)
     {
         var alc = AssemblyLoadContext.GetLoadContext(typeof(MtpTestDriver).Assembly);
-        if (alc is null || alc == AssemblyLoadContext.Default)
-        {
-            return Assembly.LoadFrom(path);
-        }
-
-        return alc.Name == TestEntry.SuiteBoundContext
+        return alc is not null && alc.Name == TestEntry.SuiteBoundContext
             ? alc.LoadFromAssemblyName(AssemblyName.GetAssemblyName(path))
-            : alc.LoadFromAssemblyPath(path);
+            : Assembly.LoadFrom(path);
     }
 }
 
