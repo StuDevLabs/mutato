@@ -286,7 +286,9 @@ or field it sits in (an edit to a comment or to spacing doesn't count; in F#
 indentation and line breaks do), the tests that cover it, how it
 was run (warm or cold), mutato's version, the test host, the test project, the
 target framework the tests ran against, the configuration, the
-[test selection](#choosing-the-tests), and for a hang the
+[test selection](#choosing-the-tests), the .NET runtime the tests ran on and
+the settings in their `runtimeconfig.json` (`InvariantGlobalization`, GC
+settings, your own `RuntimeHostConfigurationOption`s), and for a hang the
 `--timeout`. A covering test
 counts as unchanged when its name and its code are: the compiled code of the
 test method and of everything it reaches in the test projects (helpers, fakes,

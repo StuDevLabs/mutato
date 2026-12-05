@@ -452,6 +452,8 @@ public static partial class Orchestrator
                 : Path.GetFileName(Tests);
 
             var runnerSettings = RunHistory.RunnerSettingsOf(Tests);
+            // A suite the selection leaves nothing in opens no pool, and takes no part in the history.
+            var runtime = Pool?.RuntimeSetup ?? "";
 
             string Setup(BuiltTarget t, bool optimized) => RunHistory.SetupOf(
                 suiteId,
@@ -459,7 +461,8 @@ public static partial class Orchestrator
                 Plan.Bt.Configuration,
                 Plan.Selection,
                 optimized,
-                runnerSettings);
+                runnerSettings,
+                runtime);
 
             Setups = Targets.Select(t => Setup(t, Optimized(t))).ToArray();
             // The suite-wide records describe every target it reaches, so they are optimized when any of those is: a

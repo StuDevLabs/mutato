@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -32,8 +34,24 @@ public sealed class WorkerPool : IDisposable
         this.host = host;
         spawnHost = effectiveHost ?? host;
         this.selection = selection;
-        workerRuntimeConfig = BuildWorkerRuntimeConfig();
+        (workerRuntimeConfig, RuntimeSetup) = BuildWorkerRuntimeConfig();
     }
+
+    /// <summary>The runtime every process that runs the suite starts on, as the run history's setup names it
+    /// (<see cref="RunHistory.SetupOf"/>): <see cref="RuntimeKey"/> of the synthesized runtimeconfig, so a verdict is
+    /// reused only on the same runtime under the same startup properties, and an edit to the tests' runtimeconfig alone
+    /// (InvariantGlobalization turned on) stops reuse. Empty when the tests have no runtimeconfig and mutato's own config
+    /// stands, as it always has. When the tests have one that couldn't be carried over (unreadable, or the synthesized
+    /// copy couldn't be written), the workers fall back to mutato's own config, and this is a key no other run has, so
+    /// those verdicts are never reused and none is reused into this run.</summary>
+    public string RuntimeSetup
+    {
+        get;
+    }
+
+    /// <summary>The synthesized runtimeconfig every worker starts under, or null when mutato's own config stands.
+    /// </summary>
+    internal string? RuntimeConfigPath => workerRuntimeConfig;
 
     /// <summary>The id base of each instrumented assembly the tests load (ADR 0002), handed to every process that runs
     /// the suite, the pool's and the cold phase's bare execs alike. Null: none, every base 0.</summary>
@@ -103,8 +121,8 @@ public sealed class WorkerPool : IDisposable
         get;
     } = new();
 
-    // The synthesized worker runtimeconfig lives in the system temp dir; delete it when the
-    // pool is done so runs don't leave orphaned mutato-worker-*.runtimeconfig.json behind.
+    // The synthesized worker runtimeconfig lives in the run's own directory (RunTemp), which the run deletes when it
+    // ends; delete it as soon as the pool is done, too.
     public void Dispose()
     {
         if (workerRuntimeConfig is not null)
@@ -320,37 +338,87 @@ public sealed class WorkerPool : IDisposable
     // The warm worker is `dotnet exec Mutato.Cli.dll`, so left alone it runs under mutato's OWN runtimeconfig, and
     // every process that runs the suite starts from this recipe: coverage, warm lanes, fresh tries, rechecks and the
     // cold one-shots (ColdRunPsi). Synthesized once per pool from both runtimeconfigs (WorkerRuntimeConfig), reused
-    // per spawn. Null: the tests have no runtimeconfig (or it can't be read), and mutato's own config stands.
-    string? BuildWorkerRuntimeConfig()
+    // per spawn. Path null: mutato's own config stands; see RuntimeSetup for what the history keys each case by.
+    (string? Path, string Setup) BuildWorkerRuntimeConfig()
     {
+        var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
+        var selfRc = Path.ChangeExtension(self, ".runtimeconfig.json");
+        if (!File.Exists(testRc))
+        {
+            return (null, "");
+        }
         try
         {
-            var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
-            var selfRc = Path.ChangeExtension(self, ".runtimeconfig.json");
-            if (!File.Exists(testRc) || !File.Exists(selfRc))
-            {
-                return null;
-            }
             var options = new JsonDocumentOptions
             {
                 CommentHandling = JsonCommentHandling.Skip,
                 AllowTrailingCommas = true
             };
-            if (JsonNode.Parse(File.ReadAllText(selfRc), documentOptions: options) is not JsonObject selfNode
-                || JsonNode.Parse(File.ReadAllText(testRc), documentOptions: options) is not JsonObject testNode
-                || WorkerRuntimeConfig(selfNode, testNode) is not { } config)
+            if (JsonNode.Parse(File.ReadAllText(selfRc), documentOptions: options) is JsonObject selfNode
+                && JsonNode.Parse(File.ReadAllText(testRc), documentOptions: options) is JsonObject testNode
+                && WorkerRuntimeConfig(selfNode, testNode) is { } config)
             {
-                return null;
+                // It carries the suite's property values: in the run's own directory, owner-only (#806), and readable
+                // by the user alone where the run had to fall back to the shared temp dir.
+                var outPath = Path.Combine(
+                    RunTemp.Current.Dir,
+                    "mutato-worker-" + Guid.NewGuid().ToString("N") + ".runtimeconfig.json");
+                var create = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+                if (!OperatingSystem.IsWindows())
+                {
+                    create.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                }
+                using (var writer = new StreamWriter(outPath, create))
+                {
+                    writer.Write(config.ToJsonString());
+                }
+                return (outPath, RuntimeKey(config));
             }
-            var outPath = Path.Combine(
-                Path.GetTempPath(),
-                "mutato-worker-" + Guid.NewGuid().ToString("N") + ".runtimeconfig.json");
-            File.WriteAllText(outPath, config.ToJsonString());
-            return outPath;
         }
-        catch
+        catch { }
+        return (null, "unkeyed-" + Guid.NewGuid().ToString("N")[..16]);
+    }
+
+    /// <summary>How the run history keys a synthesized runtimeconfig: the Microsoft.NETCore.App version the worker asks
+    /// for, then a hash of its runtimeOptions with every object's keys in ordinal order, which covers the tests'
+    /// configProperties, their extra shared frameworks and the rollForward that came with a newer runtime. The same
+    /// options give the same key whatever order a file lists them in.</summary>
+    internal static string RuntimeKey(JsonObject config)
+    {
+        var ro = config["runtimeOptions"] as JsonObject;
+        var core = ro is null ? null : CoreVersion(Frameworks(ro));
+        var canonical = new StringBuilder();
+        Canonical(ro, canonical);
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())))[..16];
+        return $"{core ?? "?"}:{hash}";
+
+        static void Canonical(JsonNode? node, StringBuilder into)
         {
-            return null;
+            switch (node)
+            {
+                case JsonObject o:
+                    into.Append('{');
+                    foreach (var (key, value) in o.OrderBy(p => p.Key, StringComparer.Ordinal))
+                    {
+                        into.Append(JsonSerializer.Serialize(key)).Append(':');
+                        Canonical(value, into);
+                        into.Append(',');
+                    }
+                    into.Append('}');
+                    break;
+                case JsonArray a:
+                    into.Append('[');
+                    foreach (var item in a)
+                    {
+                        Canonical(item, into);
+                        into.Append(',');
+                    }
+                    into.Append(']');
+                    break;
+                default:
+                    into.Append(node?.ToJsonString() ?? "null");
+                    break;
+            }
         }
     }
 
@@ -361,7 +429,8 @@ public sealed class WorkerPool : IDisposable
     /// <list type="bullet">
     /// <item>Microsoft.NETCore.App is the newer of the two, so tests built for a newer .NET than mutato's (net11 tests,
     /// net10 mutato) run on their own runtime (#803): a net10 runtime can't load net11's System.Runtime. When the
-    /// tests' version wins, so does their rollForward. Older tests stay on mutato's runtime, which hosts them by
+    /// tests' version wins, so does their rollForward: the one on their Microsoft.NETCore.App entry, which the host
+    /// prefers, and the config-wide one beside it. Older tests stay on mutato's runtime, which hosts them by
     /// roll-forward, as it always has.</item>
     /// <item>Every other shared framework the tests reference (e.g. <c>&lt;FrameworkReference
     /// Include="Microsoft.AspNetCore.App"/&gt;</c>) is added, pinned to that same version: its assemblies
@@ -390,7 +459,8 @@ public sealed class WorkerPool : IDisposable
         var testsNewer = testsCore is not null && IsNewer(testsCore, selfCore);
         var core = testsNewer ? testsCore! : selfCore;
 
-        var frameworks = new JsonArray { new JsonObject { ["name"] = CoreFramework, ["version"] = core } };
+        var coreEntry = new JsonObject { ["name"] = CoreFramework, ["version"] = core };
+        var frameworks = new JsonArray { coreEntry };
         foreach (var name in testsFx.Select(f => (string?)f["name"])
             .Where(n => n is not null && !n.Equals(CoreFramework, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase))
@@ -407,6 +477,10 @@ public sealed class WorkerPool : IDisposable
             {
                 ro["rollForward"] = rollForward.DeepClone();
             }
+            if (CoreEntry(testsFx)?["rollForward"] is { } entryRollForward)
+            {
+                coreEntry["rollForward"] = entryRollForward.DeepClone();
+            }
         }
 
         ro.Remove("configProperties");
@@ -417,19 +491,29 @@ public sealed class WorkerPool : IDisposable
         return config;
     }
 
-    // The shared frameworks a runtimeOptions names, in either form ("framework" or the "frameworks" array).
-    static List<JsonObject> Frameworks(JsonObject runtimeOptions) =>
-        runtimeOptions["frameworks"] is JsonArray many ? many.OfType<JsonObject>().ToList()
-            : runtimeOptions["framework"] is JsonObject one ? [one]
-                : [];
+    // The shared frameworks a runtimeOptions names, in both forms: the host reads a "framework" as the first entry
+    // of the list, before the "frameworks" array, when a file has both.
+    static List<JsonObject> Frameworks(JsonObject runtimeOptions)
+    {
+        var all = new List<JsonObject>();
+        if (runtimeOptions["framework"] is JsonObject one)
+        {
+            all.Add(one);
+        }
+        if (runtimeOptions["frameworks"] is JsonArray many)
+        {
+            all.AddRange(many.OfType<JsonObject>());
+        }
+        return all;
+    }
 
-    static string? CoreVersion(List<JsonObject> frameworks) =>
-        frameworks.Where(f => string.Equals((string?)f["name"], CoreFramework, StringComparison.OrdinalIgnoreCase))
-            .Select(
-                f => f["version"]?.GetValueKind() == System.Text.Json.JsonValueKind.String
-                    ? (string?)f["version"]
-                    : null)
-            .FirstOrDefault(v => v is not null);
+    // The Microsoft.NETCore.App entry the version comes from: the first one that names a version.
+    static JsonObject? CoreEntry(List<JsonObject> frameworks) =>
+        frameworks.FirstOrDefault(
+            f => string.Equals((string?)f["name"], CoreFramework, StringComparison.OrdinalIgnoreCase)
+                && f["version"]?.GetValueKind() == JsonValueKind.String);
+
+    static string? CoreVersion(List<JsonObject> frameworks) => (string?)CoreEntry(frameworks)?["version"];
 
     // Whether framework version a is newer than b, by the numbers before any prerelease suffix: 11.0.0-rc.3 is newer
     // than 10.0.0, and a tie leaves b (mutato's) in place. An unreadable version is never newer.

@@ -703,13 +703,17 @@ internal sealed class RunHistory
     /// machine that allocates only unoptimized), so a verdict from one build is not reused by the other. A run without a
     /// selection or optimization spells it as it did before them, so its history carries over to --no-optimize.
     /// <paramref name="runnerSettings"/> is <see cref="RunnerSettingsOf"/>: a suite's runner settings decide how its
-    /// tests run (parallel collections or not, #679); a suite without such files spells its setup as before.</summary>
+    /// tests run (parallel collections or not, #679); a suite without such files spells its setup as before.
+    /// <paramref name="runtime"/> is <see cref="WorkerPool.RuntimeSetup"/>: the runtime the workers start on and the
+    /// tests' runtimeconfig properties they carry (#803), so an edit to those alone stops reuse, and a run whose workers
+    /// fell back to mutato's own config shares a setup with no other run.</summary>
     public static string SetupOf(string testsProject, string targetFramework, string configuration,
-        TestSelection? selection = null, bool optimized = false, string runnerSettings = "") =>
+        TestSelection? selection = null, bool optimized = false, string runnerSettings = "", string runtime = "") =>
         $"tests={testsProject.Replace('\\', '/')};tf={targetFramework};configuration={configuration}"
         + (selection is null ? "" : $";selection={selection.Key()}")
         + (optimized ? ";optimize" : "")
-        + (runnerSettings.Length == 0 ? "" : $";runner={runnerSettings}");
+        + (runnerSettings.Length == 0 ? "" : $";runner={runnerSettings}")
+        + (runtime.Length == 0 ? "" : $";runtime={runtime}");
 
     /// <summary>A hash of the runner settings files beside <paramref name="testDll"/> that the in-process hosts load
     /// (xUnit's xunit.runner.json and &lt;assembly&gt;.xunit.runner.json, and Microsoft.Testing.Platform's

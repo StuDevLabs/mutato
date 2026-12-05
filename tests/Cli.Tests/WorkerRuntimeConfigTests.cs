@@ -80,6 +80,46 @@ public class WorkerRuntimeConfigTests
     }
 
     [Test]
+    public async Task Newer_tests_bring_the_roll_forward_on_their_runtime_entry()
+    {
+        // The host prefers a framework entry's own rollForward to the config-wide one: with 11 asked for under
+        // LatestMajor and only 10 and 12 installed, the tests start on 12, and so must the worker.
+        var config = Synthesize("""
+            { "runtimeOptions": { "rollForward": "Minor",
+              "framework": { "name": "Microsoft.NETCore.App", "version": "11.0.0", "rollForward": "LatestMajor" } } }
+            """);
+
+        var core = Options(config)["frameworks"]![0]!;
+        await Assert.That((string?)core["rollForward"]).IsEqualTo("LatestMajor");
+        await Assert.That((string?)Options(config)["rollForward"]).IsEqualTo("Minor");
+    }
+
+    [Test]
+    public async Task Older_tests_leave_their_runtime_entrys_roll_forward()
+    {
+        var config = Synthesize("""
+            { "runtimeOptions": {
+              "framework": { "name": "Microsoft.NETCore.App", "version": "8.0.0", "rollForward": "Disable" } } }
+            """);
+
+        await Assert.That(Options(config)["frameworks"]![0]!["rollForward"]).IsNull();
+    }
+
+    [Test]
+    public async Task Both_framework_forms_are_read_with_the_single_one_first()
+    {
+        // The SDK writes one form per file, but the host reads both: "framework" first, then the array.
+        var config = Synthesize("""
+            { "runtimeOptions": {
+              "framework": { "name": "Microsoft.NETCore.App", "version": "11.0.0" },
+              "frameworks": [ { "name": "Microsoft.AspNetCore.App", "version": "11.0.0" }, "junk" ] } }
+            """);
+
+        await Assert.That(Frameworks(config))
+            .IsEquivalentTo(["Microsoft.NETCore.App 11.0.0", "Microsoft.AspNetCore.App 11.0.0"]);
+    }
+
+    [Test]
     public async Task Extra_shared_frameworks_are_added_on_the_workers_runtime_version()
     {
         var older = Synthesize("""
@@ -155,6 +195,121 @@ public class WorkerRuntimeConfigTests
         var none = WorkerPool.WorkerRuntimeConfig(JsonNode.Parse(Self)!.AsObject(), new JsonObject());
 
         await Assert.That(none).IsNull();
+    }
+
+    private const string InvariantTests = """
+        { "runtimeOptions": {
+          "framework": { "name": "Microsoft.NETCore.App", "version": "10.0.0" },
+          "configProperties": { "System.Globalization.Invariant": true, "System.GC.Server": false } } }
+        """;
+
+    [Test]
+    public async Task The_history_key_names_the_runtime_and_moves_with_a_config_property()
+    {
+        var invariant = WorkerPool.RuntimeKey(Synthesize(InvariantTests));
+        var icu = WorkerPool.RuntimeKey(Synthesize(InvariantTests.Replace(
+            "\"System.Globalization.Invariant\": true", "\"System.Globalization.Invariant\": false")));
+        var reordered = WorkerPool.RuntimeKey(Synthesize("""
+            { "runtimeOptions": {
+              "configProperties": { "System.GC.Server": false, "System.Globalization.Invariant": true },
+              "framework": { "version": "10.0.0", "name": "Microsoft.NETCore.App" } } }
+            """));
+        var newer = WorkerPool.RuntimeKey(Synthesize(InvariantTests.Replace("10.0.0", "11.0.0")));
+
+        await Assert.That(invariant).StartsWith("10.0.0:");
+        await Assert.That(icu).IsNotEqualTo(invariant);
+        await Assert.That(reordered).IsEqualTo(invariant);
+        await Assert.That(newer).StartsWith("11.0.0:");
+    }
+
+    private static string TempDir()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "worker-runtime-config", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    /// <summary>A pool over a suite whose runtimeconfig is <paramref name="tests"/> (none when null), started by a
+    /// mutato whose own is <see cref="Self"/>: its history key, and the worker runtimeconfig it wrote.</summary>
+    private static (string Setup, string? Written) Pool(string dir, string? tests)
+    {
+        File.WriteAllText(Path.Combine(dir, "Mutato.Cli.runtimeconfig.json"), Self);
+        var testsRc = Path.Combine(dir, "Suite.Tests.runtimeconfig.json");
+        File.Delete(testsRc);
+        if (tests is not null)
+        {
+            File.WriteAllText(testsRc, tests);
+        }
+        using var pool = new WorkerPool(Path.Combine(dir, "Suite.Tests.dll"), Path.Combine(dir, "Mutato.Cli.dll"),
+            null, null);
+        return (pool.RuntimeSetup, pool.RuntimeConfigPath);
+    }
+
+    [Test]
+    public async Task Editing_only_the_tests_runtimeconfig_changes_the_history_setup()
+    {
+        var dir = TempDir();
+        var invariant = Pool(dir, InvariantTests);
+        var icu = Pool(dir, InvariantTests.Replace("\"System.Globalization.Invariant\": true",
+            "\"System.Globalization.Invariant\": false"));
+        var again = Pool(dir, InvariantTests);
+
+        await Assert.That(invariant.Setup).IsNotEqualTo(icu.Setup);
+        await Assert.That(again.Setup).IsEqualTo(invariant.Setup);
+        await Assert.That(RunHistory.SetupOf("Suite.Tests.csproj", ".NETCoreApp,Version=v10.0", "Debug",
+                runtime: invariant.Setup))
+            .IsNotEqualTo(RunHistory.SetupOf("Suite.Tests.csproj", ".NETCoreApp,Version=v10.0", "Debug",
+                runtime: icu.Setup));
+    }
+
+    [Test]
+    public async Task The_worker_runtimeconfig_is_written_to_the_run_directory_for_the_user_alone()
+    {
+        var dir = TempDir();
+        File.WriteAllText(Path.Combine(dir, "Mutato.Cli.runtimeconfig.json"), Self);
+        File.WriteAllText(Path.Combine(dir, "Suite.Tests.runtimeconfig.json"), InvariantTests);
+        using var pool = new WorkerPool(Path.Combine(dir, "Suite.Tests.dll"), Path.Combine(dir, "Mutato.Cli.dll"),
+            null, null);
+        var written = pool.RuntimeConfigPath!;
+
+        await Assert.That(Path.GetDirectoryName(written)).IsEqualTo(RunTemp.Current.Dir);
+        await Assert.That(File.ReadAllText(written)).Contains("System.Globalization.Invariant");
+        if (!OperatingSystem.IsWindows())
+        {
+            await Assert.That(File.GetUnixFileMode(written)).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    [Test]
+    public async Task A_pool_deletes_its_worker_runtimeconfig_when_disposed()
+    {
+        var (_, written) = Pool(TempDir(), InvariantTests);
+
+        await Assert.That(written).IsNotNull();
+        await Assert.That(File.Exists(written)).IsFalse();
+    }
+
+    [Test]
+    public async Task Tests_without_a_runtimeconfig_keep_the_setup_as_it_was()
+    {
+        var (setup, written) = Pool(TempDir(), null);
+
+        await Assert.That(setup).IsEqualTo("");
+        await Assert.That(written).IsNull();
+    }
+
+    [Test]
+    public async Task A_runtimeconfig_that_cant_be_carried_over_is_never_reused()
+    {
+        // The workers fall back to mutato's own config: its verdicts must not pass for the suite's, nor take theirs.
+        var dir = TempDir();
+        var first = Pool(dir, "{ not json");
+        var second = Pool(dir, "{ not json");
+        var good = Pool(dir, InvariantTests);
+
+        await Assert.That(first.Setup).IsNotEqualTo("");
+        await Assert.That(first.Setup).IsNotEqualTo(second.Setup);
+        await Assert.That(first.Setup).IsNotEqualTo(good.Setup);
     }
 
     // The .NET host's own message when the worker's runtime isn't installed, as a net10 muxer prints it.
