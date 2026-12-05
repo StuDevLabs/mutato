@@ -24,10 +24,9 @@ public sealed class MtpTestDriver : IMutatoDriver
     public MtpTestDriver(string testDll)
     {
         var path = Path.GetFullPath(testDll);
-        _testAssembly = LoadInOwnContext(path);
         // The MTP adapters locate the test assembly via Assembly.GetEntryAssembly()
-        // (E28: proven by IL for xunit.v3.mtp-v2). Repoint it at the target (.NET 10 API).
-        Assembly.SetEntryAssembly(_testAssembly);
+        // (E28: proven by IL for xunit.v3.mtp-v2), so it must be (or become) the entry assembly.
+        _testAssembly = TestEntry.Load(path, LoadInOwnContext);
         _shim = FrameworkShim.Detect(Path.GetDirectoryName(path)!, _testAssembly);
     }
 
@@ -49,8 +48,13 @@ public sealed class MtpTestDriver : IMutatoDriver
     internal static Assembly LoadInOwnContext(string path)
     {
         var alc = AssemblyLoadContext.GetLoadContext(typeof(MtpTestDriver).Assembly);
-        return alc is null || alc == AssemblyLoadContext.Default
-            ? Assembly.LoadFrom(path)
+        if (alc is null || alc == AssemblyLoadContext.Default)
+        {
+            return Assembly.LoadFrom(path);
+        }
+
+        return alc.Name == TestEntry.SuiteBoundContext
+            ? alc.LoadFromAssemblyName(AssemblyName.GetAssemblyName(path))
             : alc.LoadFromAssemblyPath(path);
     }
 }

@@ -190,8 +190,8 @@ internal sealed class NUnitSuite
         {
             // The suite's own NUnit, in a context rooted at the tests: mutato ships none, and whatever the suite
             // depends on binds its own copy rather than one mutato happens to deploy.
-            var alc = new TestScopedLoadContext(testPath, mutatoBin);
-            var testAsm = alc.LoadFromAssemblyPath(testPath);
+            var alc = IsolatedMtpHost.TestContext(testPath, mutatoBin);
+            var testAsm = Mutato.HostContract.TestEntry.Load(testPath, alc.LoadFromAssemblyPath, repoint: false);
             var framework = alc.LoadFromAssemblyName(new AssemblyName("nunit.framework"));
             var controllerType = framework.GetType("NUnit.Framework.Api.FrameworkController", throwOnError: true)!;
             var settings = new Dictionary<string, object>
@@ -396,7 +396,8 @@ internal sealed class NUnitSuite
     internal static string UidOf(string fullName, int occurrence)
     {
         var key = occurrence == 1 ? fullName : fullName + "\0" + occurrence.ToString(CultureInfo.InvariantCulture);
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)), 0, 16);
+        // ToHexString + lower rather than .NET 9's ToHexStringLower: this file also builds into the net8.0 agent.
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)), 0, 16).ToLowerInvariant();
     }
 }
 

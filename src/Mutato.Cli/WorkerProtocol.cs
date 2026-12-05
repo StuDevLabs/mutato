@@ -353,6 +353,11 @@ internal readonly record struct RecheckResult(int MutantsCovered, int Passed, in
 /// caches are already warm.</summary>
 internal static class WorkerProtocol
 {
+    /// <summary>A test name as one field of a tab-separated line (the coverage pass's <c>.names</c> file):
+    /// backslash, tab and line breaks escaped. <see cref="TestNames.Unescape"/> reads it back.</summary>
+    public static string EscapeName(string s) =>
+        s.Replace("\\", "\\\\").Replace("\t", "\\t").Replace("\n", "\\n").Replace("\r", "\\r");
+
     // Reply formatters — the one producer for each shape the Parse methods above read.
     public static string FormatReady(int cases, string? host = null, string? fallbackReason = null) =>
         $"READY {cases} PRG"

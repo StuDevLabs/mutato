@@ -36,6 +36,10 @@ internal sealed record Knob(string Name, KnobKind Kind, string Purpose, DateOnly
 internal static class EnvKnobs
 {
     // Protocol: the CLI sets these for the compiler wrappers (the instrumentation request and the real compilers).
+    public static readonly Knob AgentArgs = new(
+        "MUTATO_AGENT_ARGS",
+        KnobKind.Protocol,
+        "the test-owned agent's worker arguments, one per line");
     public static readonly Knob Catalog = new(
         "MUTATO_CATALOG",
         KnobKind.Protocol,
@@ -155,6 +159,11 @@ internal static class EnvKnobs
         "The F# front-run check's bound (#285); 0 unbounded");
 
     // Kill switches.
+    public static readonly Knob Agent = new(
+        "MUTATO_AGENT",
+        KnobKind.KillSwitch,
+        "=1 runs each worker inside the suite's own test app, as a startup hook (the test-owned agent spike)",
+        new(2027, 1, 31));
     public static readonly Knob CleanReplay = new(
         "MUTATO_CLEAN_REPLAY",
         KnobKind.KillSwitch,

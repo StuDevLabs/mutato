@@ -420,12 +420,19 @@ internal static class TestHostRegistry
     {
         switch (hostKind)
         {
+#if MUTATO_AGENT
+            // The test-owned agent carries no copy of a framework: the 3.x xUnit and VSTest hosts bind mutato's
+            // own packages, so they stay on the classic worker until they have drivers of their own.
+            case "xunit":
+                return (await XunitDriverHost.CreateAsync(testDll, selection), hostKind, null);
+#else
             case "xunit":
                 return (UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
                     ? await XunitDriverHost.CreateAsync(testDll, selection)
                     : await XunitV3Host.CreateAsync(testDll, selection), hostKind, null);
             case "vstest":
                 return (VsTestHost.Create(testDll, selection), hostKind, null);
+#endif
             case "nunit":
                 return (NUnitHost.Create(testDll, selection), hostKind, null);
             case "tunit":
@@ -463,11 +470,16 @@ internal static class TestHostRegistry
         string testDll,
         TestSelection? selection) => hostKind switch
         {
+#if MUTATO_AGENT
+            "nunit" => await NUnitHost.RunCold(testDll, selection),
+            "xunit" => await XunitDriverHost.RunCold(testDll, selection),
+#else
             "vstest" => await VsTestHost.RunCold(testDll, selection),
             "nunit" => await NUnitHost.RunCold(testDll, selection),
             "xunit" => UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
                 ? await XunitDriverHost.RunCold(testDll, selection)
                 : await XunitV3Worker.RunCold(testDll, selection),
+#endif
             _ => throw new InvalidOperationException($"no cold runner for host '{hostKind}'"),
         };
 }

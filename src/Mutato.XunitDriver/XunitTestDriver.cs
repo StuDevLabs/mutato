@@ -33,11 +33,10 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     public XunitTestDriver(string testDll)
     {
         this.testDll = Path.GetFullPath(testDll);
-        testAsm = AssemblyLoadContext.GetLoadContext(typeof(XunitTestDriver).Assembly)!.LoadFromAssemblyPath(
-            this.testDll);
-        // MTP's adapter finds the test assembly this way, so a suite reading the entry assembly
-        // sees the same one on either host.
-        Assembly.SetEntryAssembly(testAsm);
+        // MTP's adapter finds the test assembly as the entry assembly, so a suite reading it sees the same one on
+        // either host.
+        testAsm = TestEntry.Load(this.testDll,
+            AssemblyLoadContext.GetLoadContext(typeof(XunitTestDriver).Assembly)!.LoadFromAssemblyPath);
     }
 
     public int TestCount => cases.Count;

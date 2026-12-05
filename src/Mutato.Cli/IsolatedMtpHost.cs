@@ -28,11 +28,21 @@ internal static class IsolatedMtpHost
     public static IMutatoTUnitDriver CreateTUnitDriver(string testDll) =>
         Create<IMutatoTUnitDriver>(testDll, "Mutato.MtpDriver", "Mutato.MtpDriver.TUnitSessionDriver");
 
+    /// <summary>The context a driver and the suite's framework load in. In the test-owned agent that is the process's
+    /// default context: the process is the suite's own, so its trusted assemblies are the suite's and nothing of
+    /// mutato's can shadow them. In the classic worker, a test-rooted child context (below).</summary>
+    internal static AssemblyLoadContext TestContext(string testPath, string mutatoBin) =>
+#if MUTATO_AGENT
+        SuiteBoundLoadContext.Instance;
+#else
+        new TestScopedLoadContext(testPath, mutatoBin);
+#endif
+
     private static T Create<T>(string testDll, string driverAssembly, string implementation)
     {
         var mutatoBin = Path.GetDirectoryName(typeof(IsolatedMtpHost).Assembly.Location)!;
         var testPath = Path.GetFullPath(testDll);
-        var alc = new TestScopedLoadContext(testPath, mutatoBin);
+        var alc = TestContext(testPath, mutatoBin);
         var driverAsm = alc.LoadFromAssemblyPath(Path.Combine(mutatoBin, driverAssembly + ".dll"));
         var implType = driverAsm.GetType(implementation, throwOnError: true)!;
         // The cast works because the interface lives in Mutato.HostContract, which the
@@ -108,3 +118,29 @@ internal sealed class TestScopedLoadContext : AssemblyLoadContext
         return path is null ? null : LoadFromAssemblyPath(path);
     }
 }
+
+#if MUTATO_AGENT
+/// <summary>
+/// The test-owned agent's context for a framework driver. The process is the suite's, so the suite's assemblies are
+/// already the default context's; this context holds the driver alone and answers each of its references with the
+/// default context's copy BY SIMPLE NAME, so a driver compiled against a newer framework than the suite ships (the MTP
+/// driver's 2.3.1 on Pidgin's 2.1.0) binds the suite's copy, as the classic worker's test-rooted context does, and every
+/// type stays one identity with the suite's. The default context itself would refuse the older copy.
+/// </summary>
+internal sealed class SuiteBoundLoadContext() : AssemblyLoadContext(Mutato.HostContract.TestEntry.SuiteBoundContext)
+{
+    public static readonly SuiteBoundLoadContext Instance = new();
+
+    protected override Assembly? Load(AssemblyName name)
+    {
+        try
+        {
+            return Default.LoadFromAssemblyName(new AssemblyName(name.Name!));
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+    }
+}
+#endif

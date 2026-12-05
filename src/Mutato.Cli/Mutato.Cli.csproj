@@ -103,6 +103,23 @@
                       UndefineProperties="RuntimeIdentifier;SelfContained" />
   </ItemGroup>
 
+  <!-- The test-owned agent (MUTATO_AGENT=1): a startup hook loaded into the suite's own process. It ships in agent/,
+       apart from mutato's own assemblies, so nothing of mutato's but the agent's few files is ever beside it. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Mutato.Agent\Mutato.Agent.csproj" ReferenceOutputAssembly="false"
+                      UndefineProperties="RuntimeIdentifier;SelfContained" />
+  </ItemGroup>
+  <Target Name="ShipAgent" DependsOnTargets="ResolveProjectReferences" BeforeTargets="AssignTargetPaths">
+    <MSBuild Projects="..\Mutato.Agent\Mutato.Agent.csproj" Targets="GetTargetPath"
+             RemoveProperties="RuntimeIdentifier;SelfContained">
+      <Output TaskParameter="TargetOutputs" ItemName="AgentTargetPath" />
+    </MSBuild>
+    <ItemGroup>
+      <AgentFiles Include="%(AgentTargetPath.RootDir)%(AgentTargetPath.Directory)*.dll" />
+      <None Include="@(AgentFiles)" Link="agent\%(Filename)%(Extension)"
+            CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
   <Target Name="ShipXunitDriver" DependsOnTargets="ResolveProjectReferences" BeforeTargets="AssignTargetPaths">
     <ItemGroup>
       <None Include="@(XunitDriverOutput)" Link="%(Filename)%(Extension)"

@@ -20,6 +20,11 @@ public sealed class WorkerPool : IDisposable
     readonly string? spawnHost;
     readonly TestSelection? selection;
     readonly string? workerRuntimeConfig;
+    /// <summary>The host the test-owned agent serves for this pool (MUTATO_AGENT=1), or null: the classic
+    /// `dotnet exec Mutato.Cli.dll --worker`.</summary>
+    readonly string? agentHost;
+
+    string AgentDll => Path.Combine(Path.GetDirectoryName(self)!, "agent", "mutato-agent.dll");
 
     /// <param name="host">The host the run asked for (null: auto), as traces report it.</param>
     /// <param name="effectiveHost">The host the parent's gate settled on, passed to every worker so none
@@ -34,7 +39,31 @@ public sealed class WorkerPool : IDisposable
         this.host = host;
         spawnHost = effectiveHost ?? host;
         this.selection = selection;
+        agentHost = EnvKnobs.Agent.Value == "1" && File.Exists(AgentDll) ? AgentHostFor(tests, spawnHost) : null;
         (workerRuntimeConfig, RuntimeSetup) = BuildWorkerRuntimeConfig();
+        if (agentHost is not null)
+        {
+            // The suite's own runtime and startup switches, which differ from the classic worker's for a suite older
+            // than mutato's runtime: no verdict crosses between the two.
+            RuntimeSetup = "agent;" + RuntimeSetup;
+        }
+    }
+
+    /// <summary>The host the test-owned agent runs a suite under, or null when the agent can't serve it and the
+    /// classic worker must: the agent carries no copy of a test framework, so it serves only the hosts whose
+    /// framework code is a driver binding the suite's own copy (MTP, TUnit, NUnit, the xUnit 4.x driver). An xUnit
+    /// 3.x suite that deploys the MTP adapter runs through MTP.</summary>
+    internal static string? AgentHostFor(string tests, string? requested)
+    {
+        var testDir = Path.GetDirectoryName(Path.GetFullPath(tests))!;
+        var resolved = TestHostRegistry.Resolve(testDir, requested);
+        return resolved switch
+        {
+            "mtp" or "tunit" or "nunit" => resolved,
+            "xunit" when TestHostRegistry.UsesXunitDriver(TestHostRegistry.DeployedXunitV3Core(testDir)) => resolved,
+            "xunit" when requested is null && TestHostRegistry.MtpCanServeXunit(testDir) => "mtp",
+            _ => null,
+        };
     }
 
     /// <summary>The runtime every process that runs the suite starts on, as the run history's setup names it
@@ -295,13 +324,12 @@ public sealed class WorkerPool : IDisposable
     /// `dotnet exec tests.dll` would run nothing and exit 0. Caller sets MUTANT_ACTIVE_ID.</summary>
     public ProcessStartInfo ColdRunPsi()
     {
-        var psi = WorkerPsi();
+        var psi = WorkerPsi(cold: true);
         psi.RedirectStandardInput = false; // the one-shot reads no commands
-        psi.ArgumentList.Add("--cold-run");
         return psi;
     }
 
-    ProcessStartInfo WorkerPsi()
+    ProcessStartInfo WorkerPsi(bool cold = false)
     {
         var psi = new ProcessStartInfo("dotnet")
         {
@@ -310,24 +338,45 @@ public sealed class WorkerPool : IDisposable
             RedirectStandardError = true,
             UseShellExecute = false
         };
+        var args = new List<string> { "--test-assembly", tests };
+        if ((agentHost ?? spawnHost) is { } h)
+        {
+            args.Add("--host");
+            args.Add(h);
+        }
+        args.AddRange(selection?.WorkerArgs() ?? []);
+        if (cold)
+        {
+            args.Add("--cold-run");
+        }
+
         psi.ArgumentList.Add("exec");
-        if (workerRuntimeConfig is not null)
+        if (agentHost is not null)
         {
-            psi.ArgumentList.Add("--runtimeconfig");
-            psi.ArgumentList.Add(workerRuntimeConfig);
+            // The test-owned agent: the suite's own app, under its own runtimeconfig and deps.json, with the agent
+            // as a startup hook that takes the process over before Main. A hook the user set runs first, as it would
+            // under `dotnet test`.
+            psi.ArgumentList.Add(tests);
+            psi.WorkingDirectory = Path.GetDirectoryName(tests)!;
+            var hooks = Environment.GetEnvironmentVariable("DOTNET_STARTUP_HOOKS");
+            psi.Environment["DOTNET_STARTUP_HOOKS"] = string.IsNullOrEmpty(hooks)
+                ? AgentDll
+                : hooks + Path.PathSeparator + AgentDll;
+            psi.Environment[EnvKnobs.AgentArgs.Name] = string.Join('\n', args);
         }
-        psi.ArgumentList.Add(self);
-        psi.ArgumentList.Add("--worker");
-        psi.ArgumentList.Add("--test-assembly");
-        psi.ArgumentList.Add(tests);
-        if (spawnHost is not null)
+        else
         {
-            psi.ArgumentList.Add("--host");
-            psi.ArgumentList.Add(spawnHost);
-        }
-        foreach (var a in selection?.WorkerArgs() ?? [])
-        {
-            psi.ArgumentList.Add(a);
+            if (workerRuntimeConfig is not null)
+            {
+                psi.ArgumentList.Add("--runtimeconfig");
+                psi.ArgumentList.Add(workerRuntimeConfig);
+            }
+            psi.ArgumentList.Add(self);
+            psi.ArgumentList.Add("--worker");
+            foreach (var a in args)
+            {
+                psi.ArgumentList.Add(a);
+            }
         }
         psi.Environment["TESTINGPLATFORM_TELEMETRY_OPTOUT"] = "1";
         TestHostEnv.Scrub(psi);

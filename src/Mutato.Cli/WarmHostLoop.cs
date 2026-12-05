@@ -266,7 +266,7 @@ internal static class WarmHostLoop
         {
             foreach (var (uid, name) in names)
             {
-                w.WriteLine($"{uid}\t{TestNames.Escape(name)}");
+                w.WriteLine($"{uid}\t{WorkerProtocol.EscapeName(name)}");
             }
         }
         // Each case's class, where its host said (#573): a slow test's display name can be a bare method name
