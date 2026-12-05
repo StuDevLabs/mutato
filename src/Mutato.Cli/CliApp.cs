@@ -301,6 +301,7 @@ public static class CliApp
         mcp.SetAction((_, _) => McpServer.RunOnStdioAsync());
         root.Subcommands.Add(mcp);
         root.Subcommands.Add(RunCommands.BuildSuperviseCommand());
+        root.Subcommands.Add(BuildDoctorCommand());
         root.Subcommands.Add(BuildInitCommand());
         root.Subcommands.Add(BuildProbeCommand());
         root.Subcommands.Add(BuildCompletionsCommand(root));
@@ -309,6 +310,43 @@ public static class CliApp
         // report partial results, exit 130). System.CommandLine's own termination handling
         // would hard-kill the process 2s after the signal, cutting that wind-down off mid-report.
         return await root.Parse(args).InvokeAsync(new InvocationConfiguration { ProcessTerminationTimeout = null });
+    }
+
+    // `mutato doctor` — the checks to run before `mutato init` (DoctorCommand; docs: before-getting-started.md).
+    static Command BuildDoctorCommand()
+    {
+        var project = new Option<string[]>("--project")
+        {
+            Description = "with --run: the project to mutate (repeatable); default: the config's, else derived from each test project"
+        };
+        var testsProject = new Option<string[]>("--test-project")
+        {
+            Description = "a test project to check (repeatable); default: the config's, else every test project here that tests another project"
+        };
+        var config = new Option<string?>("--config")
+        { Description = "config file (default: .mutato/config.json)" };
+        var run = new Option<bool>("--run")
+        {
+            Description = "also build and run each suite once, unmutated, through mutato's baseline pass, and report slow tests, a suite that mostly waits and state that leaks between runs. Asked on a terminal; off otherwise"
+        };
+        var noRestore = new Option<bool>("--no-restore")
+        { Description = "don't restore a test project to read its packages; report it unread instead" };
+        var plain = new Option<bool>("--plain")
+        {
+            Description = "never prompt, and line-oriented output for the run; automatic when output is redirected or CI is set"
+        };
+
+        var doctor = new Command("doctor",
+            "Check the test projects before mutation testing: the test framework and its version (and the host mutato runs it "
+          + "on), libraries that matter under mutation (Verify, browser automation, containers), and test code that makes "
+          + "runs slow or noisy (sleeps, fixed delays, spinning, disk, processes, categories mutato can't select). With "
+          + "--run, it also times each suite once through mutato's own baseline pass. Exits 1 when it finds a problem "
+          + "that would stop or mislead a run, 0 otherwise. Read-only, apart from a restore and, with --run, a build.")
+        { project, testsProject, config, run, noRestore, plain };
+        doctor.SetAction((pr, _) => DoctorCommand.RunAsync(
+            Directory.GetCurrentDirectory(), pr.GetValue(project), pr.GetValue(testsProject), pr.GetValue(config),
+            pr.GetValue(run), pr.GetValue(noRestore), pr.GetValue(plain), Console.Out));
+        return doctor;
     }
 
     // `mutato init` — the one-command repo on-ramp (docs/ERGONOMICS.md).
@@ -452,7 +490,8 @@ public static class CliApp
     const string RootDescription = """
         mutato — mutation testing via type-aware source rewrite (csc-mutato).
 
-        First time in a repo? `mutato init` sets up the .mutato/ home — a starter config.json
+        First time in a repo? `mutato doctor` checks the test projects for what makes mutation
+        testing slow or noisy (--run also times each suite). Then `mutato init` sets up the .mutato/ home — a starter config.json
         (keys share the flag names) plus a .gitignore that keeps reports/ untracked (and, with
         --hooks, adds the optional Mutato.Testing hooks package to the test project). With no
         --project/--test-assembly, mutato reads .mutato/config.json if present, else auto-discovers a target/test project pair under the current directory

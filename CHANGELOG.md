@@ -6,6 +6,14 @@ version may change the command line, the config file or the report.
 
 ## Unreleased
 
+- **`mutato doctor` checks a repo before you set it up.** It reads each test project's packages
+  and test code and reports what makes mutation testing slow or noisy: the test framework and its
+  version (and the host mutato runs it on), Verify before 19, browser and container libraries,
+  `Thread.Sleep` and `Task.Delay`, spin waits, disk and process use, and test categories mutato
+  can't select by. `--run` also runs each suite once, unmutated, and reports slow tests (with an
+  `exclude-test-classes` line to paste), a suite that mostly waits, and tests that fail a second
+  run in the same process. The new [Before getting started](https://mutato.dev/docs/before-getting-started/)
+  page explains each finding.
 - **Your tests run in their own process.** Each test worker is now your test project's own app
   (`dotnet exec tests.dll`) with mutato's small worker loaded as a .NET startup hook, instead of
   mutato's process with your tests loaded into it. Your tests get the runtime, dependencies,

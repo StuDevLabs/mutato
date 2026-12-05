@@ -50,9 +50,14 @@ For tab completion in bash, zsh, PowerShell, fish or Nushell, see
 **2. Initialize and run** from the root of the repository you want to test:
 
 ```bash
+mutato doctor    # optional: check the test projects first (--run also times each suite)
 mutato init      # pick projects and write .mutato/config.json (--yes accepts suggestions)
 mutato           # your first mutation score
 ```
+
+`mutato doctor` reports what would make mutation testing slow or noisy: the test framework and
+its version, fixed waits and spinning in test code, slow tests, and state that leaks between runs.
+[Before getting started](https://mutato.dev/docs/before-getting-started/) explains each finding.
 
 `mutato init` presents suggested target and test projects as checklists (or asks nothing when a
 repo has one of each). You can also run `mutato` directly without `init`: with no
