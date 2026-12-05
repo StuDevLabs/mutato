@@ -59,6 +59,74 @@ source next to your existing ones, for example with
 Don't use `init --source` for this: it replaces the other sources for that
 restore ([#774](https://github.com/StuDevLabs/mutato/issues/774)).
 
+### Shell completions
+
+`mutato completions script <shell>` prints a tab-completion script for the
+commands and flags, for `bash`, `zsh`, `pwsh`, `fish` or `nushell`. Leave the
+shell out and Mutato picks yours from `$SHELL` (PowerShell on Windows). The
+script lists the flags of the version that wrote it, so write it again after
+upgrading Mutato.
+
+**bash**, with the `bash-completion` package (most Linux distributions have
+it; on macOS, `brew install bash-completion@2`), which loads the file the first
+time you press Tab after `mutato`:
+
+```bash
+mkdir -p ~/.local/share/bash-completion/completions
+mutato completions script bash > ~/.local/share/bash-completion/completions/mutato
+```
+
+Without `bash-completion`, add `source <(mutato completions script bash)` to
+`~/.bashrc` instead.
+
+**zsh**: save it as `_mutato` in a folder on your `fpath`:
+
+```zsh
+mkdir -p ~/.zfunc
+mutato completions script zsh > ~/.zfunc/_mutato
+```
+
+Then in `~/.zshrc`, add the folder before `compinit` runs (with Oh My Zsh,
+before `source $ZSH/oh-my-zsh.sh`):
+
+```zsh
+fpath=(~/.zfunc $fpath)
+autoload -Uz compinit && compinit
+```
+
+**fish** loads it from its completions folder the first time you press Tab after `mutato`:
+
+```fish
+mutato completions script fish > ~/.config/fish/completions/mutato.fish
+```
+
+**PowerShell** 7 or later (the script doesn't run on Windows PowerShell 5.1).
+Save it as a `.ps1` file next to your profile and dot-source it from there. Don't
+append it to the profile itself: it starts with `using` statements, which
+PowerShell only accepts at the top of a file.
+
+```powershell
+New-Item -ItemType Directory -Force (Split-Path $PROFILE) | Out-Null
+$file = Join-Path (Split-Path $PROFILE) mutato-completions.ps1
+mutato completions script pwsh > $file
+Add-Content $PROFILE ". '$file'"
+```
+
+**Nushell**: save it in your config folder and source it from `config.nu`:
+
+```nu
+mkdir ($nu.default-config-dir | path join completions)
+mutato completions script nushell | save -f ($nu.default-config-dir | path join completions mutato.nu)
+```
+
+```nu
+# in config.nu
+source ($nu.default-config-dir | path join completions mutato.nu)
+```
+
+The Nushell script asks `mutato` itself for each completion, so every Tab press
+starts the tool, which makes Nushell slower to complete than the other shells.
+
 ## Run it
 
 From the root of the repository you want to test:

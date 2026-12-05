@@ -178,9 +178,11 @@
     <Protobuf Include="Protos\run_history.proto" GrpcServices="None" Access="Internal" />
   </ItemGroup>
 
-  <!-- Command-line parsing (verbs, options, auto-generated help). -->
+  <!-- Command-line parsing (verbs, options, auto-generated help), and `mutato completions script <shell>`,
+       which writes a static tab-completion script for bash, zsh, pwsh, fish or nushell. -->
   <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="3.0.0" />
+    <PackageReference Include="System.CommandLine.StaticCompletions" Version="3.0.0" />
   </ItemGroup>
 
   <!-- xUnit v3 in-process host API. At runtime the TEST project's own framework

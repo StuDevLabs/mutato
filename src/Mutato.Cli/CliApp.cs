@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.StaticCompletions;
 
 namespace Mutato.Cli;
 
@@ -322,6 +323,7 @@ public static class CliApp
         root.Subcommands.Add(RunCommands.BuildSuperviseCommand());
         root.Subcommands.Add(BuildInitCommand());
         root.Subcommands.Add(BuildProbeCommand());
+        root.Subcommands.Add(BuildCompletionsCommand(root));
 
         // Ctrl-C is owned by the orchestrator's AbortSignal (graceful abort: stop scheduling,
         // report partial results, exit 130). System.CommandLine's own termination handling
@@ -391,6 +393,49 @@ public static class CliApp
                     : InitCommand.StrykerMode.Ask,
             strykerPath: pr.GetValue(fromStryker), yes: pr.GetValue(yes)));
         return init;
+    }
+
+    // `mutato completions script <shell>`: a static tab-completion script for bash, zsh, pwsh, fish or
+    // nushell, generated from this command tree (docs: web/src/content/docs/docs/getting-started.md).
+    // The library names the script's command after the root command, and RootCommand's name is the
+    // running assembly's (Mutato.Cli, even from the installed tool's shim), so its scripts would
+    // complete a `Mutato.Cli` command nobody types. Generate from a copy of the tree named `mutato`
+    // instead, built only when a script is asked for, so the real tree keeps one parent per symbol
+    // for help.
+    static Command BuildCompletionsCommand(RootCommand root)
+    {
+        var completions = new CompletionsCommandDefinition();
+        CompletionsCommandParser.ConfigureCommand(completions);
+        var generate = completions.GenerateScriptCommand;
+        generate.SetAction(pr =>
+        {
+            var shell = pr.GetValue(generate.ShellArgument) ?? ShellNames.GetShellNameFromEnvironment();
+            if (!CompletionsCommandParser.ShellProviders.TryGetValue(shell, out var provider))
+            {
+                Console.Error.WriteLine(
+                    $"no completions for shell '{shell}': pick one of {string.Join(", ", CompletionsCommandParser.ShellProviders.Keys)}");
+                return 1;
+            }
+            var named = new Command("mutato", root.Description);
+            foreach (var option in root.Options)
+            {
+                named.Options.Add(option);
+            }
+            foreach (var argument in root.Arguments)
+            {
+                named.Arguments.Add(argument);
+            }
+            foreach (var command in root.Subcommands)
+            {
+                named.Subcommands.Add(command);
+            }
+            // The library's templates mix CRLF into LF output, and bash runs a stray \r as a command (an error
+            // on every new shell). Every supported shell takes LF, PowerShell on Windows included. The scripts
+            // also end mid-line; end them with a newline, as a text file should.
+            Console.Out.Write(provider.GenerateCompletions(named).ReplaceLineEndings("\n").TrimEnd('\n') + "\n");
+            return 0;
+        });
+        return completions;
     }
 
     // `mutato probe` — the discovery-only server-mode probe (ServerModeProbe). Separate from a
