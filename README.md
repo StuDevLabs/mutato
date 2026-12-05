@@ -44,6 +44,8 @@ dotnet tool install -g dotnet-mutato
 
 Or run it once without installing: `dnx dotnet-mutato`. To build it yourself, see
 [Building from source](#building-from-source).
+For tab completion in bash, zsh, PowerShell, fish or Nushell, see
+[Shell completions](https://mutato.dev/docs/getting-started/#shell-completions).
 
 **2. Initialize and run** from the root of the repository you want to test:
 

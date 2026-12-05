@@ -154,7 +154,7 @@
        as a Terminal.Live region on interactive terminals; plain output otherwise. -->
   <ItemGroup>
     <PackageReference Include="GitReader" Version="1.18.0" />
-    <PackageReference Include="XenoAtom.Terminal.UI" Version="3.9.0" />
+    <PackageReference Include="XenoAtom.Terminal.UI" Version="3.12.0" />
   </ItemGroup>
 
   <!-- Live build-phase feedback (#158): a bundled netstandard2.0 MSBuild logger streams typed
@@ -166,7 +166,7 @@
        2.0.0 or newer is required: 1.1.1 served a single connection, so it hung any
        `dotnet build -f <tfm>` (two submissions). See BuildProgress's type doc. -->
   <ItemGroup>
-    <PackageReference Include="XenoAtom.MsBuildPipeLogger" Version="2.0.2" />
+    <PackageReference Include="XenoAtom.MsBuildPipeLogger" Version="2.0.3" />
   </ItemGroup>
 
   <!-- The run history file (#501). Grpc.Tools runs protoc at build time and is build-only (no runtime
@@ -174,13 +174,15 @@
        without reflection, which keeps the format AOT- and trim-safe. -->
   <ItemGroup>
     <PackageReference Include="Google.Protobuf" Version="3.36.2" />
-    <PackageReference Include="Grpc.Tools" Version="2.84.0" PrivateAssets="all" />
+    <PackageReference Include="Grpc.Tools" Version="2.86.0" PrivateAssets="all" />
     <Protobuf Include="Protos\run_history.proto" GrpcServices="None" Access="Internal" />
   </ItemGroup>
 
-  <!-- Command-line parsing (verbs, options, auto-generated help). -->
+  <!-- Command-line parsing (verbs, options, auto-generated help), and `mutato completions script <shell>`,
+       which writes a static tab-completion script for bash, zsh, pwsh, fish or nushell. -->
   <ItemGroup>
-    <PackageReference Include="System.CommandLine" Version="2.0.11" />
+    <PackageReference Include="System.CommandLine" Version="3.0.0" />
+    <PackageReference Include="System.CommandLine.StaticCompletions" Version="3.0.0" />
   </ItemGroup>
 
   <!-- xUnit v3 in-process host API. At runtime the TEST project's own framework
