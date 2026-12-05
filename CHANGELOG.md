@@ -4,6 +4,33 @@ All notable changes to the packages (`dotnet-mutato`, `Mutato.Testing`, `Mutato.
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.1 (2026-12)
+
+```bash
+dotnet tool update -g dotnet-mutato
+```
+
+- **.NET 11 test projects run.** Test workers now start on the tests' own runtime when it is newer
+  than mutato's (.NET 10), so a suite that targets `net11.0` no longer fails with `worker failed to
+  start`. Workers also take the tests' runtimeconfig properties (InvariantGlobalization, GC
+  settings, TieredPGO and your own `RuntimeHostConfigurationOption`s), as `dotnet test` would. A
+  suite that relied on them, such as one built for invariant globalization, no longer has a red
+  baseline under mutato. (#803)
+- **No more temp-file litter.** Each run keeps its temp files in one directory and deletes it on
+  every way out, including a failed build, Ctrl-C, and the next run after a killed one. Before,
+  coverage files were left behind on every run, and MSTest under the VSTest host left a
+  `Deploy_*` directory per killed mutant. (#806)
+- **Shell completions:** `mutato completions script <shell>` writes a tab-completion script for
+  bash, zsh, PowerShell, fish or Nushell. See
+  [Shell completions](https://mutato.dev/docs/getting-started/#shell-completions).
+- Updated System.CommandLine to 3.0.0 and the terminal UI packages.
+
+A multi-targeted test project is still run on its newest framework no newer than .NET 10, so a
+`net10.0;net11.0` suite is mutation-tested on `net10.0` only.
+
+Run history from 0.9.0 is not reused: verdicts may differ on suites that set runtime properties,
+so the first 0.9.1 run re-scores every mutant.
+
 ## 0.9.0 (2026-12)
 
 The first release on nuget.org.
