@@ -69,9 +69,11 @@
 
 /* Browsers without light-dark() (Safari before 17.5) would drop every declaration that reads a
    token above, so they keep the light theme, as before dark mode existed: the same light values,
-   and light form controls and scrollbars. */
+   and light form controls and scrollbars. :root[data-theme] too, so a dark theme saved in the docs
+   can't set color-scheme over it. */
 @supports not (color: light-dark(#000, #fff)) {
-  :root {
+  :root,
+  :root[data-theme] {
     color-scheme: light;
     --bg: #fef4dc;
     --panel: #fff;
