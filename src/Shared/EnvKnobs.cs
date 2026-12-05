@@ -99,6 +99,10 @@ internal static class EnvKnobs
         "MUTATO_ID_BASES",
         KnobKind.Protocol,
         "Each woven assembly's mutant id base (ADR 0002)");
+    public static readonly Knob RunTemp = new(
+        "MUTATO_RUN_TEMP",
+        KnobKind.Protocol,
+        "The run's own temp directory, deleted when the run ends: where a test host puts per-run files (#806)");
 
     // Test seams.
     public static readonly Knob InjectDriftMs = new(

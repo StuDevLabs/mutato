@@ -729,4 +729,11 @@ internal static partial class Posix
 
     [DllImport("libc", SetLastError = true)]
     public static extern int getpgid(int pid);
+
+    public const int EEXIST = 17; // the same on Linux and macOS
+
+    /// <summary>Creates a directory, failing with EEXIST if anything (a directory, a file, a symlink) already has the
+    /// name: the exclusive create Directory.CreateDirectory doesn't offer.</summary>
+    [DllImport("libc", SetLastError = true)]
+    public static extern int mkdir(string path, uint mode);
 }

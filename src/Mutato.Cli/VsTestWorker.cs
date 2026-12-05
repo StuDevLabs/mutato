@@ -750,7 +750,11 @@ internal sealed class StubRunContext : IRunContext
     public bool InIsolation => false;
     public bool IsDataCollectionEnabled => false;
     public bool IsBeingDebugged => false;
-    public string? TestRunDirectory => Path.GetTempPath();
+    // MSTest roots a Deploy_<user> <timestamp> directory here on every run, and deletes it only when every test
+    // passed (#806): one per killed mutant. The run's own directory takes them, and goes when the run ends.
+    public string? TestRunDirectory => EnvKnobs.RunTemp.Value is { Length: > 0 } dir && Directory.Exists(dir)
+        ? dir
+        : Path.GetTempPath();
     public string? SolutionDirectory => null;
     public ITestCaseFilterExpression? GetTestCaseFilter(IEnumerable<string>? supportedProperties,
         Func<string, TestProperty?> propertyProvider) => null; // scoping is explicit TestCase lists

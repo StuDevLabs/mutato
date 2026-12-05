@@ -719,7 +719,7 @@ public sealed class BuildTooling
     // Plain (incremental) build — used for the TEST project, which is never instrumented.
     public void Build(string proj, string projTf)
     {
-        var errFile = Path.GetTempFileName();
+        var errFile = RunTemp.Current.NewFile("build-errors");
         var psi = new ProcessStartInfo(dotnet)
         {
             RedirectStandardOutput = true,
@@ -798,7 +798,7 @@ public sealed class BuildTooling
     // (the persisted catalog stands in for the wrapper's output; see InstrumentCache).
     public void BuildViaWrapper(string proj, string projTf, Dictionary<string, string> extraEnv, bool noIncremental)
     {
-        var errFile = Path.GetTempFileName();
+        var errFile = RunTemp.Current.NewFile("build-errors");
         var psi = new ProcessStartInfo(dotnet)
         {
             RedirectStandardOutput = true,
