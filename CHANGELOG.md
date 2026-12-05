@@ -12,10 +12,9 @@ version may change the command line, the config file or the report.
   settings and folder that `dotnet test` gives them, and none of mutato's own dependencies (Roslyn,
   FSharp.Core, its test-framework packages) is in the process. This fixes, among others: a `net8.0`
   suite running on .NET 10, suites whose own Roslyn or FSharp.Core clashed with mutato's (#565,
-  #340), and source-generator tests that saw mutato's assembly list (#766). A test project that
-  turns startup hooks off (`<StartupHookSupport>false</StartupHookSupport>`, which trimming sets)
-  is refused with that fix. Tests that target a runtime older than .NET 8 (`net6.0`,
-  `netcoreapp3.1`) start on the newest .NET installed, as before. (ADR 0003)
+  #340), and source-generator tests that saw mutato's assembly list (#766). Tests that target a
+  runtime older than .NET 8 (`net6.0`, `netcoreapp3.1`) start on the newest .NET installed, as
+  before. (ADR 0003)
 - **xUnit v3 3.x suites run on the suite's own xUnit**, like 4.x ones, so a 3.x release newer than
   mutato's is no longer read through an older copy. (#729)
 - **A multi-targeted project is no longer capped at .NET 10**: a `net10.0;net11.0` library tested

@@ -34,7 +34,7 @@ arguments in `MUTATO_AGENT_ARGS`. The runtime calls the agent before the suite's
 protocol over stdio and exits, so the suite's own `Main` (empty for a VSTest app) never runs. The cold one-shot is
 the same recipe with `--cold-run`.
 
-- **Everything process-wide is the suite's by construction**, as under `dotnet test`. None of the compensations
+- **Everything process-wide is the suite's by construction**, as under `dotnet test` (one switch aside, below). None of the compensations
   above exists any more.
 - **The agent carries no third-party code.** Beside it ship only `Mutato.Runtime`, `Mutato.HostContract` and the
   framework **drivers**, in `agent/` apart from mutato's own assemblies. A default-context `Resolving` handler answers
@@ -52,9 +52,14 @@ the same recipe with `--cold-run`.
 - **Tests older than the agent start rolled forward**: a runtimeconfig asking for .NET before 8 (net6.0,
   netcoreapp3.1) would start a runtime the net8.0 agent can't load on, so its app starts with
   `dotnet exec --roll-forward LatestMajor`, on the newest .NET installed, where the old worker ran it on mutato's own.
-  Its history setup is marked `latest-major;`.
-- **A suite whose app can't host the agent is refused at the gate**: no runtimeconfig beside the tests, or
-  `System.StartupHookProvider.IsSupported: false` (trimming sets it). The message names `StartupHookSupport`.
+  Its history setup is marked `latest-major:<N>;` with the newest release major installed beside mutato's runtime,
+  so installing a new major stops reuse.
+- **Tests with startup hooks off start from a one-switch copy of their runtimeconfig.** PublishAot and PublishTrimmed
+  write `System.StartupHookProvider.IsSupported: false` into the build's runtimeconfig. A Debug build's
+  runtimeconfig.dev.json turns hooks back on (for hot reload), so only a Release build is affected; its workers start
+  with `dotnet exec --runtimeconfig <copy>`, the suite's file with that one switch on. The build output is untrimmed,
+  so nothing the switch guards is missing. This is the one process-wide fact mutato still edits.
+- **Tests with no runtimeconfig are refused at the gate**: there is no app to start.
 - **The run history keys a setup by the tests' own runtimeconfig** (`WorkerPool.RuntimeKey`), the one file every
   worker and cold exec starts from. The verdict epoch moves to 20.
 - **The TFM picker no longer caps at mutato's runtime** (#809): a net10 mutato measures net11 tests on net11.

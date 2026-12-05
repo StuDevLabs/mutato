@@ -282,9 +282,7 @@ See the full mapping table at
 > Whatever the host, the tests run inside their own test app (`dotnet exec tests.dll`) on the runtime and with the
 > settings its `runtimeconfig.json` names, with Mutato's small worker loaded as a .NET startup hook. None of Mutato's
 > own dependencies is ever in the tests' process, so a suite can ship any version of Roslyn, FSharp.Core or a test
-> framework. A test project that turns startup hooks off (`<StartupHookSupport>false</StartupHookSupport>`, which
-> trimming sets) is refused with that fix. Tests that target a runtime older than .NET 8 run on the newest .NET
-> installed instead.
+> framework. Tests that target a runtime older than .NET 8 run on the newest .NET installed instead.
 
 ### Run history
 

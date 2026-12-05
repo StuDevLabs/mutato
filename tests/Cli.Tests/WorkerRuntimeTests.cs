@@ -98,7 +98,7 @@ public class WorkerRuntimeTests
         await Assert.That(WorkerPool.OlderThanAgent(JsonNode.Parse(config)!.AsObject())).IsEqualTo(rolls);
         await Assert.That(string.Join(' ', args.Take(args.IndexOf(tests) + 1)))
             .IsEqualTo(rolls ? $"exec --roll-forward LatestMajor {tests}" : $"exec {tests}");
-        await Assert.That(pool.RuntimeSetup.StartsWith("latest-major;", StringComparison.Ordinal)).IsEqualTo(rolls);
+        await Assert.That(pool.RuntimeSetup.StartsWith("latest-major:", StringComparison.Ordinal)).IsEqualTo(rolls);
     }
 
     [Test]
@@ -120,18 +120,74 @@ public class WorkerRuntimeTests
         await Assert.That(first).IsNotEqualTo(good);
     }
 
+    /// <summary>Where `--roll-forward LatestMajor` lands: the newest release, a preview only when nothing else is
+    /// installed. The run history keys a rolled-forward suite on it, so installing a new major stops reuse.</summary>
     [Test]
-    public async Task A_suite_that_turns_startup_hooks_off_or_has_no_app_is_refused()
+    public async Task The_newest_installed_release_major_is_what_a_rolled_forward_suite_runs_on()
+    {
+        var shared = TempDir();
+        foreach (var version in new[] { "8.0.31", "10.0.15", "11.0.0-rc.3.26522.148" })
+        {
+            Directory.CreateDirectory(Path.Combine(shared, version));
+        }
+        var previewsOnly = TempDir();
+        Directory.CreateDirectory(Path.Combine(previewsOnly, "12.0.0-preview.1"));
+
+        await Assert.That(WorkerPool.NewestReleaseMajor(shared)).IsEqualTo(10);
+        await Assert.That(WorkerPool.NewestReleaseMajor(previewsOnly)).IsEqualTo(12);
+        await Assert.That(WorkerPool.NewestReleaseMajor(Path.Combine(shared, "missing"))).IsNull();
+    }
+
+    private static readonly string HooksOffTests = InvariantTests.Replace("\"System.GC.Server\": false",
+        "\"System.GC.Server\": false, \"System.StartupHookProvider.IsSupported\": false");
+
+    [Test]
+    public async Task Only_tests_without_a_runtimeconfig_are_refused()
     {
         var dir = TempDir();
-        var off = InvariantTests.Replace("\"System.GC.Server\": false",
-            "\"System.GC.Server\": false, \"System.StartupHookProvider.IsSupported\": false");
 
         await Assert.That(WorkerPool.CannotHost(Suite(dir, InvariantTests))).IsNull();
-        await Assert.That(WorkerPool.CannotHost(Suite(dir, off))).Contains("StartupHookSupport");
+        await Assert.That(WorkerPool.CannotHost(Suite(dir, HooksOffTests))).IsNull();
         await Assert.That(WorkerPool.CannotHost(Suite(dir, null))).Contains("no runtimeconfig.json");
         // Unreadable: the .NET host's own error says more than a guess.
         await Assert.That(WorkerPool.CannotHost(Suite(dir, "{ not json"))).IsNull();
+    }
+
+    /// <summary>PublishAot and PublishTrimmed turn startup hooks off in the build's runtimeconfig. A Debug build's
+    /// dev file turns them back on, so its tests start as built; a Release build's start from a copy with only that
+    /// switch on, which goes when the pool does.</summary>
+    [Test]
+    public async Task Tests_that_turn_startup_hooks_off_start_from_a_copy_with_only_hooks_on()
+    {
+        var dir = TempDir();
+        var tests = Suite(dir, HooksOffTests);
+        var dev = Path.ChangeExtension(tests, ".runtimeconfig.dev.json");
+        File.WriteAllText(
+            dev,
+            """{ "runtimeOptions": { "configProperties": { "System.StartupHookProvider.IsSupported": true } } }""");
+        await Assert.That(WorkerPool.HooksOff(tests)).IsFalse();
+        using (var debug = new WorkerPool(tests, Path.Combine(dir, "Mutato.Cli.dll"), null, null))
+        {
+            await Assert.That(debug.ColdRunPsi().ArgumentList).DoesNotContain("--runtimeconfig");
+        }
+
+        File.Delete(dev);
+        await Assert.That(WorkerPool.HooksOff(tests)).IsTrue();
+        string copy;
+        using (var release = new WorkerPool(tests, Path.Combine(dir, "Mutato.Cli.dll"), null, null))
+        {
+            var args = release.ColdRunPsi().ArgumentList.ToList();
+            copy = args[args.IndexOf("--runtimeconfig") + 1];
+            await Assert.That(args.IndexOf("--runtimeconfig")).IsLessThan(args.IndexOf(tests));
+            await Assert.That(Path.GetFileName(copy)).IsEqualTo(
+                Path.GetFileName(Path.ChangeExtension(tests, ".runtimeconfig.json")));
+            var props = JsonNode.Parse(File.ReadAllText(copy))!["runtimeOptions"]!["configProperties"]!;
+            await Assert.That(props["System.StartupHookProvider.IsSupported"]!.GetValue<bool>()).IsTrue();
+            await Assert.That(props["System.Globalization.Invariant"]!.GetValue<bool>()).IsTrue();
+            // The history keys the suite's own file, not the copy.
+            await Assert.That(release.RuntimeSetup).IsEqualTo(Key(HooksOffTests));
+        }
+        await Assert.That(File.Exists(copy)).IsFalse();
     }
 
     // The .NET host's own message when the worker's runtime isn't installed, as a net10 muxer prints it.

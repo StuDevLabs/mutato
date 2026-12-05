@@ -41,6 +41,7 @@ public sealed class WorkerPool : IDisposable
         spawnHost = effectiveHost ?? host;
         this.selection = selection;
         RuntimeSetup = RuntimeSetupOf(tests, out rollsForward);
+        hooksOnConfig = HooksOnCopy(tests);
     }
 
     /// <summary>The oldest .NET the agent runs on: its own TargetFramework (src/Mutato.Agent).</summary>
@@ -49,6 +50,12 @@ public sealed class WorkerPool : IDisposable
     // The tests ask for a runtime older than the agent's floor (net6.0, netcoreapp3.1), so their app starts with
     // `--roll-forward LatestMajor`: on the newest .NET installed, as the classic worker ran them on mutato's own.
     readonly bool rollsForward;
+
+    // A copy of the tests' runtimeconfig with startup hooks turned back on, when theirs turns them off (see
+    // HooksOff); every worker starts with `--runtimeconfig` naming it. Null: the tests' own file is used as is.
+    readonly string? hooksOnConfig;
+
+    const string HooksSwitch = "System.StartupHookProvider.IsSupported";
 
     /// <summary>The runtime every process that runs the suite starts on, as the run history's setup names it
     /// (<see cref="RunHistory.SetupOf"/>): <see cref="RuntimeKey"/> of the tests' own runtimeconfig, which every worker
@@ -75,11 +82,30 @@ public sealed class WorkerPool : IDisposable
             if (JsonNode.Parse(File.ReadAllText(testRc), documentOptions: RuntimeConfigJson) is JsonObject testNode)
             {
                 rollsForward = OlderThanAgent(testNode);
-                return (rollsForward ? "latest-major;" : "") + RuntimeKey(testNode);
+                var rolledTo = rollsForward
+                    ? $"latest-major:{NewestReleaseMajor(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(
+                        System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory()))!) ?? 0};"
+                    : "";
+                return rolledTo + RuntimeKey(testNode);
             }
         }
         catch { }
         return "unkeyed-" + Guid.NewGuid().ToString("N")[..16];
+    }
+
+    /// <summary>The newest Microsoft.NETCore.App major in <paramref name="sharedFramework"/> (an install's
+    /// shared/Microsoft.NETCore.App), which is where `--roll-forward LatestMajor` lands: a release, unless only
+    /// previews are installed. Mutato's own runtime came from the same install, which every worker's `dotnet` normally
+    /// is. Null when it lists none.</summary>
+    internal static int? NewestReleaseMajor(string sharedFramework)
+    {
+        var versions = Directory.Exists(sharedFramework)
+            ? Directory.GetDirectories(sharedFramework).Select(Path.GetFileName).OfType<string>().ToList()
+            : [];
+        var releases = versions.Where(v => !v.Contains('-')).ToList();
+        return (releases.Count > 0 ? releases : versions)
+            .Select(v => int.TryParse(v.Split('.')[0], out var major) ? major : (int?)null)
+            .Max();
     }
 
     /// <summary>Whether a runtimeconfig asks for a Microsoft.NETCore.App older than the agent runs on
@@ -96,32 +122,63 @@ public sealed class WorkerPool : IDisposable
         AllowTrailingCommas = true
     };
 
-    /// <summary>Why the agent can't run in this suite's process, or null when it can. The agent is a startup hook, so
-    /// the tests need a runtimeconfig (their app is what starts) that leaves startup hooks on: a trimmed or AOT-minded
-    /// test project can turn them off (<c>System.StartupHookProvider.IsSupported: false</c>), and its app would then
-    /// run its own Main instead of serving mutato.</summary>
-    internal static string? CannotHost(string tests)
+    /// <summary>Why the agent can't run in this suite's process, or null when it can: the agent is a startup hook in
+    /// the tests' own app, so the tests need a runtimeconfig (their app is what starts).</summary>
+    internal static string? CannotHost(string tests) =>
+        File.Exists(Path.ChangeExtension(tests, ".runtimeconfig.json"))
+            ? null
+            : $"{Path.GetFileName(tests)} has no runtimeconfig.json beside it — mutato runs the tests inside their own "
+              + "app, and a .NET test project builds one";
+
+    /// <summary>Whether the tests' app starts with startup hooks off. PublishAot and PublishTrimmed write
+    /// <c>System.StartupHookProvider.IsSupported: false</c> into the build's runtimeconfig; a Debug build's
+    /// runtimeconfig.dev.json turns them back on (for hot reload), and the host reads it over the main file, so only
+    /// a Release build is left with them off. An unreadable file is left to the .NET host's own error.</summary>
+    internal static bool HooksOff(string tests)
     {
         var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
-        if (!File.Exists(testRc))
+        return Switch(testRc) is false && Switch(Path.ChangeExtension(testRc, ".dev.json")) is not true;
+
+        static bool? Switch(string path)
         {
-            return $"{Path.GetFileName(tests)} has no runtimeconfig.json beside it — mutato runs the tests inside "
-                + "their own app, and a .NET test project builds one";
-        }
-        try
-        {
-            if (JsonNode.Parse(
-                    File.ReadAllText(testRc),
-                    documentOptions: RuntimeConfigJson)?["runtimeOptions"]?["configProperties"]?["System.StartupHookProvider.IsSupported"] is { } flag
-                && flag.GetValueKind() == JsonValueKind.False)
+            try
             {
-                return $"{Path.GetFileName(testRc)} turns startup hooks off — mutato runs the tests through one "
-                    + "(System.StartupHookProvider.IsSupported is false). Set <StartupHookSupport>true</StartupHookSupport> "
-                    + "in the test project; trimming turns it off by default";
+                return File.Exists(path)
+                    && JsonNode.Parse(
+                        File.ReadAllText(path),
+                        documentOptions: RuntimeConfigJson)?["runtimeOptions"]?["configProperties"]?[HooksSwitch] is { } flag
+                    && flag.GetValueKind() is JsonValueKind.True or JsonValueKind.False
+                    ? flag.GetValueKind() == JsonValueKind.True
+                    : null;
+            }
+            catch
+            {
+                return null;
             }
         }
-        catch { } // unreadable: the host's own error says more than a guess here
-        return null;
+    }
+
+    /// <summary>When <see cref="HooksOff"/>: a copy of the tests' runtimeconfig (and its dev file) with only the
+    /// startup-hook switch turned on, in a folder of its own, under the tests' file name. The build output is
+    /// untrimmed, so nothing the switch guards is missing; every other property stays the suite's. Null when the
+    /// tests' own file serves.</summary>
+    static string? HooksOnCopy(string tests)
+    {
+        if (!HooksOff(tests))
+        {
+            return null;
+        }
+        var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
+        var config = JsonNode.Parse(File.ReadAllText(testRc), documentOptions: RuntimeConfigJson)!.AsObject();
+        config["runtimeOptions"]!["configProperties"]![HooksSwitch] = true;
+        var dir = Directory.CreateTempSubdirectory("mutato-runtimeconfig-").FullName;
+        var copy = Path.Combine(dir, Path.GetFileName(testRc));
+        File.WriteAllText(copy, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        if (File.Exists(Path.ChangeExtension(testRc, ".dev.json")))
+        {
+            File.Copy(Path.ChangeExtension(testRc, ".dev.json"), Path.ChangeExtension(copy, ".dev.json"));
+        }
+        return copy;
     }
 
     /// <summary>The id base of each instrumented assembly the tests load (ADR 0002), handed to every process that runs
@@ -194,6 +251,15 @@ public sealed class WorkerPool : IDisposable
 
     public void Dispose()
     {
+        if (hooksOnConfig is not null)
+        {
+            try
+            {
+                Directory.Delete(Path.GetDirectoryName(hooksOnConfig)!, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     /// <summary>The stderr of the last worker that died before READY, already printed as a digest: what
@@ -390,6 +456,11 @@ public sealed class WorkerPool : IDisposable
         {
             psi.ArgumentList.Add("--roll-forward");
             psi.ArgumentList.Add("LatestMajor");
+        }
+        if (hooksOnConfig is not null)
+        {
+            psi.ArgumentList.Add("--runtimeconfig");
+            psi.ArgumentList.Add(hooksOnConfig);
         }
         psi.ArgumentList.Add(tests);
         psi.WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(tests))!;

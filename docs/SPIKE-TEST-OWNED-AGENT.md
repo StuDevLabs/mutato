@@ -146,8 +146,10 @@ The spike ended with a list of items before default-on. In the change that made 
 - **VSTest and xUnit 3.x drivers**: `Mutato.VsTestDriver` (ObjectModel 17.0 floor) and `Mutato.Xunit3Driver` (the
   4.x driver's source against xUnit 3.0.0). The VSTest driver probes the test folder for names the suite's deps.json
   leaves out, as testhost does (NUnit3TestAdapter's `nunit.engine.api` is one).
-- **Startup hooks disabled**: refused at the host gate with the `StartupHookSupport` fix, rather than a testhost-style
-  fallback that would keep the runtime but not the base directory or entry assembly.
+- **Startup hooks disabled** (PublishAot or PublishTrimmed write `IsSupported: false` into the build's runtimeconfig):
+  a Debug build's runtimeconfig.dev.json turns them back on, so only Release builds are affected, and those start from
+  a copy of the runtimeconfig with that one switch on (`--runtimeconfig`). The first cut refused these suites; a
+  Debug-only probe had suggested the switch was ignored.
 - **The gate's #565 line** is gone with the shadowed-internals gate.
 - **TFM picking (#809)**: the cap at mutato's runtime is gone.
 - **Packaging**: `agent/` ships in the RID packages (checked with `dotnet pack`; the release workflow now checks each

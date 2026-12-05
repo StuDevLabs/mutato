@@ -39,8 +39,8 @@ internal static class HostGate
 
     /// <inheritdoc cref="Evaluate"/>
     /// <param name="err">Where the refusals and warnings go: stderr unless the caller words them itself (#765).</param>
-    /// <param name="tests">The test assembly, when known: the workers run inside its app, which has to allow
-    /// that (<see cref="WorkerPool.CannotHost"/>).</param>
+    /// <param name="tests">The test assembly, when known: the workers run inside its app, which needs a
+    /// runtimeconfig to start (<see cref="WorkerPool.CannotHost"/>).</param>
     internal static HostDecision EvaluateDetailed(string testDir, string? host, TextWriter? err = null,
         string? tests = null)
     {
