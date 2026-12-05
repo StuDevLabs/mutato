@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <!-- The xUnit runner settings reader binds xUnit; the CLI and the xUnit driver link it themselves. -->
+    <!-- The xUnit runner settings reader binds xUnit; the xUnit drivers (and Cli.Tests) link it themselves. -->
     <Compile Remove="XunitTestConfig.cs" />
     <InternalsVisibleTo Include="fsc-mutato" />
   </ItemGroup>

@@ -97,12 +97,11 @@ public class IsolatedMtpHostTests
             .Because("every MtpRollForward mutant is fully tested and must be Killed:\n" + string.Join("\n", rows));
 
         // Guard the guard: the fixture only proves roll-forward while its MTP stays
-        // AHEAD of the driver's compiled floor (= the copy in mutato's bin). If the
+        // AHEAD of the driver's compiled floor (the MTP version Mutato.MtpDriver references). If the
         // floor catches up, bump the fixture's TUnit so the scenario stays real.
         var fixtureMtp = AssemblyName.GetAssemblyName(
             Harness.Instrumented(fx, "MtpRollForward.Tests", "Microsoft.Testing.Platform.dll")).Version!;
-        var driverFloor = AssemblyName.GetAssemblyName(Path.Combine(
-            Path.GetDirectoryName(Harness.MutateDll)!, "Microsoft.Testing.Platform.dll")).Version!;
+        var driverFloor = DriverFloor();
         await Assert.That(fixtureMtp > driverFloor).IsTrue().Because(
             $"MtpRollForward's MTP ({fixtureMtp}) no longer exceeds the driver floor ({driverFloor}) — "
             + "the fixture has stopped testing roll-forward; bump its TUnit version");
@@ -140,15 +139,25 @@ public class IsolatedMtpHostTests
 
         // Guard the guard, exactly as the roll-forward test does in the other direction: the
         // fixture only proves the older-than-floor bind while its MTP stays BEHIND the driver's
-        // compiled floor (= the copy in mutato's bin). If a bump ever carries it past, pin its
+        // compiled floor (the MTP version Mutato.MtpDriver references). If a bump ever carries it past, pin its
         // TUnit back down — renovate.json is told to leave this fixture alone for that reason.
         var fixtureMtp = AssemblyName.GetAssemblyName(
             Harness.Instrumented(fx, "MtpOlderFloor.Tests", "Microsoft.Testing.Platform.dll")).Version!;
-        var driverFloor = AssemblyName.GetAssemblyName(Path.Combine(
-            Path.GetDirectoryName(Harness.MutateDll)!, "Microsoft.Testing.Platform.dll")).Version!;
+        var driverFloor = DriverFloor();
         await Assert.That(fixtureMtp < driverFloor).IsTrue().Because(
             $"MtpOlderFloor's MTP ({fixtureMtp}) is no longer below the driver floor ({driverFloor}) — "
             + "the fixture has stopped testing the older-than-floor bind; pin its TUnit back down");
+    }
+
+    /// <summary>The Microsoft.Testing.Platform version the MTP driver shipped beside the agent is compiled against: its
+    /// floor. Read from the driver's metadata, since mutato ships no MTP of its own.</summary>
+    private static Version DriverFloor()
+    {
+        var driver = Path.Combine(Path.GetDirectoryName(Harness.MutateDll)!, "agent", "Mutato.MtpDriver.dll");
+        using var pe = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(driver));
+        var md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
+        return md.AssemblyReferences.Select(md.GetAssemblyReference)
+            .Single(r => md.GetString(r.Name) == "Microsoft.Testing.Platform").Version;
     }
 
     // The corlib-only purity check of the boundary contract lives in

@@ -57,6 +57,13 @@ the field and reruns **only its covering tests**. Timeouts adapt per mutant, and
 a worker that crashes is respawned. A cold subprocess handles static-constructor
 mutants that can't be re-flipped in a warm host.
 
+Each worker is your test project's own app (`dotnet exec tests.dll`), started on
+the runtime its `runtimeconfig.json` asks for, with Mutato's worker loaded as a
+.NET startup hook that takes over before the app's `Main`. The process, its
+dependencies, base directory and settings are the ones `dotnet test` would give
+your tests; Mutato adds only its small worker and a driver for your test
+framework, which binds your suite's own copy of that framework.
+
 ### Reports
 
 Survivors are rendered as exact text or HTML diffs, spliced from the rewriter's

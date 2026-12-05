@@ -1,4 +1,3 @@
-using Microsoft.VisualStudio.TestPlatform.ObjectModel;
 using Mutato;
 using Mutato.Cli;
 
@@ -125,28 +124,25 @@ public class HitMemoTests
     public async Task The_vstest_host_signals_each_test_boundary() =>
         await Recording(async host =>
         {
-            // VSTest's own resolver, counted: the static uid RecordStart/RecordEnd bracket.
-            Func<string?> vstest = VsTestWorker.CurrentUidResolver;
+            // VSTest's own resolver, counted: the static uid the driver's CaseStarting/CaseFinished bracket.
+            Func<string?> vstest = VsTestHost.CurrentUidResolver;
             MutantContext.CurrentTestResolver = () =>
             {
                 host.Resolved++;
                 return vstest();
             };
-            var handle = new RunHandle(new RunSink(), quiet: true);
-            var a = new TestCase("N.T.A", new Uri("executor://x"), "t.dll");
-            var b = new TestCase("N.T.B", new Uri("executor://x"), "t.dll");
+            var sink = new VsTestHost.Bracket(new RunSink());
 
-            handle.RecordStart(a);
+            sink.CaseStarting("a", "A", "N.T");
             MutantContext.Hit(7);
             MutantContext.Hit(7);
-            handle.RecordEnd(a, TestOutcome.Passed);
-            handle.RecordStart(b);
+            sink.CaseFinished("a");
+            sink.CaseStarting("b", "B", "N.T");
             MutantContext.Hit(7);
             MutantContext.Hit(7);
-            handle.RecordEnd(b, TestOutcome.Passed);
+            sink.CaseFinished("b");
 
             await Assert.That(host.Resolved).IsEqualTo(2);
-            await Assert.That(MutantContext.Coverage[7])
-                .IsEquivalentTo(new[] { VsTestWorker.Uid(a), VsTestWorker.Uid(b) });
+            await Assert.That(MutantContext.Coverage[7]).IsEquivalentTo(new[] { "a", "b" });
         });
 }

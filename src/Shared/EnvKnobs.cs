@@ -36,6 +36,10 @@ internal sealed record Knob(string Name, KnobKind Kind, string Purpose, DateOnly
 internal static class EnvKnobs
 {
     // Protocol: the CLI sets these for the compiler wrappers (the instrumentation request and the real compilers).
+    public static readonly Knob AgentArgs = new(
+        "MUTATO_AGENT_ARGS",
+        KnobKind.Protocol,
+        "the agent's worker arguments, one per line");
     public static readonly Knob Catalog = new(
         "MUTATO_CATALOG",
         KnobKind.Protocol,
@@ -113,10 +117,6 @@ internal static class EnvKnobs
         "MUTATO_INJECT_HANG",
         KnobKind.TestSeam,
         "Makes every warm run wait out its budget");
-    public static readonly Knob InjectNaiveResolver = new(
-        "MUTATO_INJECT_NAIVE_RESOLVER",
-        KnobKind.TestSeam,
-        "Puts back the #298 assembly resolver, so its guard can fail");
     public static readonly Knob InjectSilenceMs = new(
         "MUTATO_INJECT_SILENCE_MS",
         KnobKind.TestSeam,
@@ -250,7 +250,7 @@ internal static class EnvKnobs
     public static readonly Knob BindTrace = new(
         "MUTATO_BIND_TRACE",
         KnobKind.Diagnostic,
-        "A file for the worker's assembly-resolve trace (#298)",
+        "A file for the worker's unbound assembly names (#298)",
         new(2027, 3, 31));
     public static readonly Knob BuildProgressLog = new(
         "MUTATO_BUILD_PROGRESS_LOG",

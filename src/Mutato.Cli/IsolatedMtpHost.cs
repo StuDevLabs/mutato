@@ -5,15 +5,12 @@ using Mutato.HostContract;
 namespace Mutato.Cli;
 
 /// <summary>
-/// How the MTP host loads its driver (--host mtp): inside a test-rooted
-/// AssemblyLoadContext instead of the default context. Inside that child context the
-/// suite's OWN Microsoft.Testing.Platform is the only MTP — the driver's compiled MTP
-/// version is an API floor that rolls forward onto it, never a runtime ceiling, so
-/// mutato's baked MTP need not be >= every adapter's
-/// (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md; renovate #64 is the canonical symptom).
-/// The host talks to the driver purely through the corlib-only Mutato.HostContract
-/// interfaces, which resolve to the same shared assembly in both contexts — plain
-/// virtual calls, no MTP type crosses.
+/// How the hosts load their framework drivers (MTP, TUnit, xUnit v3 3.x and 4.x, VSTest): each driver is compiled
+/// against its framework family's oldest supported version and loads into <see cref="SuiteBoundLoadContext"/>, where
+/// every framework reference binds the suite's own copy. A driver's compiled version is an API floor that rolls
+/// forward onto the suite's, never a ceiling (renovate #64 was the symptom when it was). The host talks to the driver
+/// purely through the corlib-only Mutato.HostContract interfaces, which resolve to one shared assembly: plain virtual
+/// calls, no framework type crosses.
 /// </summary>
 internal static class IsolatedMtpHost
 {
@@ -28,83 +25,50 @@ internal static class IsolatedMtpHost
     public static IMutatoTUnitDriver CreateTUnitDriver(string testDll) =>
         Create<IMutatoTUnitDriver>(testDll, "Mutato.MtpDriver", "Mutato.MtpDriver.TUnitSessionDriver");
 
+    /// <summary>The xUnit v3 3.x driver: the same source as the 4.x one, compiled against the 3.x floor.</summary>
+    public static IMutatoXunitDriver CreateXunit3Driver(string testDll) =>
+        Create<IMutatoXunitDriver>(testDll, "Mutato.Xunit3Driver", "Mutato.XunitDriver.XunitTestDriver");
+
+    /// <summary>The VSTest driver: the suite's own adapters, through the suite's own ObjectModel.</summary>
+    public static IMutatoVsTestDriver CreateVsTestDriver(string testDll) =>
+        Create<IMutatoVsTestDriver>(testDll, "Mutato.VsTestDriver", "Mutato.VsTestDriver.VsTestDriver");
+
+    /// <summary>The context a driver loads in: see <see cref="SuiteBoundLoadContext"/>.</summary>
+    internal static AssemblyLoadContext TestContext => SuiteBoundLoadContext.Instance;
+
     private static T Create<T>(string testDll, string driverAssembly, string implementation)
     {
         var mutatoBin = Path.GetDirectoryName(typeof(IsolatedMtpHost).Assembly.Location)!;
         var testPath = Path.GetFullPath(testDll);
-        var alc = new TestScopedLoadContext(testPath, mutatoBin);
-        var driverAsm = alc.LoadFromAssemblyPath(Path.Combine(mutatoBin, driverAssembly + ".dll"));
+        var driverAsm = TestContext.LoadFromAssemblyPath(Path.Combine(mutatoBin, driverAssembly + ".dll"));
         var implType = driverAsm.GetType(implementation, throwOnError: true)!;
-        // The cast works because the interface lives in Mutato.HostContract, which the
-        // child context defers to the default context — one shared type identity.
+        // The cast works because the interface lives in Mutato.HostContract, which the driver's context binds from the
+        // default context: one shared type identity.
         return (T)Activator.CreateInstance(implType, testPath)!;
     }
 }
 
 /// <summary>
-/// The combined resolver (proposal §4.4). Routing policy, in order:
-///   1. Mutato.HostContract → defer to the default context (shared identity — this is
-///      what makes host↔driver calls ordinary virtual calls).
-///   2. The test's own dependency graph (AssemblyDependencyResolver over the test
-///      dll's deps.json) — MTP, the framework adapter, the test assembly's transitive
-///      closure. The closest thing to a real testhost's view.
-///   3. A file beside the test dll (covers anything the deps graph doesn't name —
-///      mirrors the worker's long-standing test-dir probe).
-///   4. Microsoft.Testing.* ONLY: mutato's bin, loaded INTO the child context — the
-///      driver still needs a platform when a suite somehow deploys none. Never wider:
-///      a broad mutato-bin fallback would quietly re-introduce mutato's copies.
-///   5. null → the default context (framework assemblies, corlib).
-/// Native libraries resolve from the same deps.json (LoadUnmanagedDll).
+/// The agent's context for a framework driver. The process is the suite's, so the suite's assemblies are
+/// already the default context's; this context holds the driver alone and answers each of its references with the
+/// default context's copy BY SIMPLE NAME, so a driver compiled against a newer framework than the suite ships (the MTP
+/// driver's 2.3.1 on Pidgin's 2.1.0) binds the suite's copy, and every type stays one identity with the suite's. The
+/// default context itself would refuse the older copy. Version floors stay real: an API missing from the suite's copy
+/// still fails at the call.
 /// </summary>
-internal sealed class TestScopedLoadContext : AssemblyLoadContext
+internal sealed class SuiteBoundLoadContext() : AssemblyLoadContext(Mutato.HostContract.TestEntry.SuiteBoundContext)
 {
-    private readonly AssemblyDependencyResolver? _testResolver;
-    private readonly string _testDir;
-    private readonly string _mutatoBin;
-
-    public TestScopedLoadContext(string testDll, string mutatoBin) : base(
-            name: "mutato-test-scope",
-            isCollectible: false) // worker-lifetime, deliberately non-collectible
-    {
-        _testDir = Path.GetDirectoryName(testDll)!;
-        _mutatoBin = mutatoBin;
-        _testResolver = SuiteNativeLibraries.TryResolver(testDll); // null: dir probing still applies
-    }
-
-    /// <summary>The suite's native libraries from its deps.json (runtimes/&lt;rid&gt;/native), as
-    /// the test project's own launch finds them; see <see cref="SuiteNativeLibraries"/>.</summary>
-    protected override IntPtr LoadUnmanagedDll(string unmanagedDllName)
-    {
-        var path = _testResolver?.ResolveUnmanagedDllToPath(unmanagedDllName);
-        return path is null ? IntPtr.Zero : LoadUnmanagedDllFromPath(path);
-    }
+    public static readonly SuiteBoundLoadContext Instance = new();
 
     protected override Assembly? Load(AssemblyName name)
     {
-        if (name.Name is "Mutato.HostContract")
+        try
         {
-            return null; // the parent's: the contract is shared
+            return Default.LoadFromAssemblyName(new AssemblyName(name.Name!));
         }
-
-        var path = _testResolver?.ResolveAssemblyToPath(name);
-        if (path is null)
+        catch (FileNotFoundException)
         {
-            var beside = Path.Combine(_testDir, name.Name + ".dll");
-            if (File.Exists(beside))
-            {
-                path = beside;
-            }
+            return null;
         }
-
-        if (path is null && name.Name!.StartsWith("Microsoft.Testing.", StringComparison.Ordinal))
-        {
-            var ours = Path.Combine(_mutatoBin, name.Name + ".dll");
-            if (File.Exists(ours))
-            {
-                path = ours;
-            }
-        }
-
-        return path is null ? null : LoadFromAssemblyPath(path);
     }
 }

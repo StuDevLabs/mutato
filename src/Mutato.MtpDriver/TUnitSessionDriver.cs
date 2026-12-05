@@ -68,8 +68,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
     public TUnitSessionDriver(string testDll)
     {
         var path = Path.GetFullPath(testDll);
-        var testAssembly = MtpTestDriver.LoadInOwnContext(path);
-        Assembly.SetEntryAssembly(testAssembly);
+        var testAssembly = TestEntry.Load(path, MtpTestDriver.LoadInOwnContext);
 
         // The source generator registers the suite's tests and hooks from a module initializer. Run it
         // before the engine looks (see TUnitShim.Prime for what happens otherwise).

@@ -16,10 +16,13 @@
     <Project Path="src/Mutato/Mutato.csproj" />
     <Project Path="src/Mutato.CscWrapper/Mutato.CscWrapper.csproj" />
     <Project Path="src/Mutato.FscWrapper/Mutato.FscWrapper.fsproj" />
+    <Project Path="src/Mutato.Agent/Mutato.Agent.csproj" />
     <Project Path="src/Mutato.HostContract/Mutato.HostContract.csproj" />
     <Project Path="src/Mutato.MtpDriver/Mutato.MtpDriver.csproj" />
     <Project Path="src/Mutato.Runtime/Mutato.Runtime.csproj" />
     <Project Path="src/Mutato.XunitDriver/Mutato.XunitDriver.csproj" />
+    <Project Path="src/Mutato.Xunit3Driver/Mutato.Xunit3Driver.csproj" />
+    <Project Path="src/Mutato.VsTestDriver/Mutato.VsTestDriver.csproj" />
     <Project Path="src/Mutato.Testing/Mutato.Testing.csproj" />
     <Project Path="src/Mutato.Cli/Mutato.Cli.csproj" />
     <Project Path="src/Shared/Mutato.Shared.csproj" />

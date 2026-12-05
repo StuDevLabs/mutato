@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The in-process VSTest host's test side: everything typed against Microsoft.TestPlatform.ObjectModel. The agent
+       loads it where the suite's own ObjectModel (which every VSTest suite deploys through Microsoft.NET.Test.Sdk) is
+       the only one, binding each reference by name. Its assembly version has been 15.0.0.0 for years, so this package
+       version is only an API floor (renovate.json excludes it). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\EnvKnobs.cs" Link="Shared\EnvKnobs.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mutato.HostContract\Mutato.HostContract.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.TestPlatform.ObjectModel" Version="17.0.0" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

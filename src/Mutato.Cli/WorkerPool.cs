@@ -7,11 +7,11 @@ using System.Text.RegularExpressions;
 
 namespace Mutato.Cli;
 
-// Launches and owns the recipe for warm/coverage worker processes
-// (`dotnet exec Mutato.Cli.dll --worker`): each loads the test assembly + instrumented
-// target in-process and streams line-oriented commands/results over stdio. SpawnAsync
-// hands back a live Worker, or null (having surfaced the worker's stderr) if it dies
-// before signalling READY.
+// Launches and owns the recipe for warm/coverage worker processes: the suite's own test app
+// (`dotnet exec tests.dll`) with mutato's agent as a startup hook (src/Mutato.Agent), which takes the process over
+// before the suite's Main, loads the instrumented target in-process and streams line-oriented commands/results over
+// stdio. SpawnAsync hands back a live Worker, or null (having surfaced the worker's stderr) if it dies before
+// signalling READY.
 public sealed class WorkerPool : IDisposable
 {
     readonly string tests;
@@ -19,11 +19,17 @@ public sealed class WorkerPool : IDisposable
     readonly string? host;
     readonly string? spawnHost;
     readonly TestSelection? selection;
-    readonly string? workerRuntimeConfig;
+
+    /// <summary>The agent the workers load, shipped in agent/ beside mutato and apart from mutato's own assemblies:
+    /// nothing of mutato's but the agent's few files is ever in a suite's process.</summary>
+    internal static string AgentDll(string self) => Path.Combine(
+        Path.GetDirectoryName(self)!,
+        "agent",
+        "mutato-agent.dll");
 
     /// <param name="host">The host the run asked for (null: auto), as traces report it.</param>
     /// <param name="effectiveHost">The host the parent's gate settled on, passed to every worker so none
-    /// re-derives it: auto-selection reads the suite's assemblies (#565), which is not free per spawn, and one
+    /// re-derives it: auto-selection reads the suite's assemblies, which is not free per spawn, and one
     /// decision cannot drift between parent and child. Null: workers get <paramref name="host"/>.</param>
     public WorkerPool(string tests, string self, string? host, TestSelection? selection, string? effectiveHost = null,
         IdBases? idBases = null)
@@ -34,24 +40,148 @@ public sealed class WorkerPool : IDisposable
         this.host = host;
         spawnHost = effectiveHost ?? host;
         this.selection = selection;
-        (workerRuntimeConfig, RuntimeSetup) = BuildWorkerRuntimeConfig();
+        RuntimeSetup = RuntimeSetupOf(tests, out rollsForward);
+        hooksOnConfig = HooksOnCopy(tests);
     }
 
+    /// <summary>The oldest .NET the agent runs on: its own TargetFramework (src/Mutato.Agent).</summary>
+    internal const int AgentFloorMajor = 8;
+
+    // The tests ask for a runtime older than the agent's floor (net6.0, netcoreapp3.1), so their app starts with
+    // `--roll-forward LatestMajor`: on the newest .NET installed, as the classic worker ran them on mutato's own.
+    readonly bool rollsForward;
+
+    // A copy of the tests' runtimeconfig with startup hooks turned back on, when theirs turns them off (see
+    // HooksOff); every worker starts with `--runtimeconfig` naming it. Null: the tests' own file is used as is.
+    readonly string? hooksOnConfig;
+
+    const string HooksSwitch = "System.StartupHookProvider.IsSupported";
+
     /// <summary>The runtime every process that runs the suite starts on, as the run history's setup names it
-    /// (<see cref="RunHistory.SetupOf"/>): <see cref="RuntimeKey"/> of the synthesized runtimeconfig, so a verdict is
-    /// reused only on the same runtime under the same startup properties, and an edit to the tests' runtimeconfig alone
-    /// (InvariantGlobalization turned on) stops reuse. Empty when the tests have no runtimeconfig and mutato's own config
-    /// stands, as it always has. When the tests have one that couldn't be carried over (unreadable, or the synthesized
-    /// copy couldn't be written), the workers fall back to mutato's own config, and this is a key no other run has, so
-    /// those verdicts are never reused and none is reused into this run.</summary>
+    /// (<see cref="RunHistory.SetupOf"/>): <see cref="RuntimeKey"/> of the tests' own runtimeconfig, which every worker
+    /// and every cold exec starts from, so a verdict is reused only on the same runtime under the same startup
+    /// properties, and an edit to the runtimeconfig alone (InvariantGlobalization turned on) stops reuse. Empty when
+    /// the tests have none. An unreadable one is a key no other run has, so those verdicts are never reused and none is
+    /// reused into this run. Tests older than the agent's floor, which run rolled forward, key apart from the same
+    /// runtimeconfig run as written.</summary>
     public string RuntimeSetup
     {
         get;
     }
 
-    /// <summary>The synthesized runtimeconfig every worker starts under, or null when mutato's own config stands.
-    /// </summary>
-    internal string? RuntimeConfigPath => workerRuntimeConfig;
+    static string RuntimeSetupOf(string tests, out bool rollsForward)
+    {
+        rollsForward = false;
+        var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
+        if (!File.Exists(testRc))
+        {
+            return "";
+        }
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(testRc), documentOptions: RuntimeConfigJson) is JsonObject testNode)
+            {
+                rollsForward = OlderThanAgent(testNode);
+                var rolledTo = rollsForward
+                    ? $"latest-major:{NewestReleaseMajor(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(
+                        System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory()))!) ?? 0};"
+                    : "";
+                return rolledTo + RuntimeKey(testNode);
+            }
+        }
+        catch { }
+        return "unkeyed-" + Guid.NewGuid().ToString("N")[..16];
+    }
+
+    /// <summary>The newest Microsoft.NETCore.App major in <paramref name="sharedFramework"/> (an install's
+    /// shared/Microsoft.NETCore.App), which is where `--roll-forward LatestMajor` lands: a release, unless only
+    /// previews are installed. Mutato's own runtime came from the same install, which every worker's `dotnet` normally
+    /// is. Null when it lists none.</summary>
+    internal static int? NewestReleaseMajor(string sharedFramework)
+    {
+        var versions = Directory.Exists(sharedFramework)
+            ? Directory.GetDirectories(sharedFramework).Select(Path.GetFileName).OfType<string>().ToList()
+            : [];
+        var releases = versions.Where(v => !v.Contains('-')).ToList();
+        return (releases.Count > 0 ? releases : versions)
+            .Select(v => int.TryParse(v.Split('.')[0], out var major) ? major : (int?)null)
+            .Max();
+    }
+
+    /// <summary>Whether a runtimeconfig asks for a Microsoft.NETCore.App older than the agent runs on
+    /// (<see cref="AgentFloorMajor"/>). One that names no version is taken at its word.</summary>
+    internal static bool OlderThanAgent(JsonObject config) =>
+        config["runtimeOptions"] is JsonObject ro
+        && CoreVersion(Frameworks(ro)) is { } version
+        && int.TryParse(version.Split('.')[0], out var major)
+        && major < AgentFloorMajor;
+
+    static readonly JsonDocumentOptions RuntimeConfigJson = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
+    };
+
+    /// <summary>Why the agent can't run in this suite's process, or null when it can: the agent is a startup hook in
+    /// the tests' own app, so the tests need a runtimeconfig (their app is what starts).</summary>
+    internal static string? CannotHost(string tests) =>
+        File.Exists(Path.ChangeExtension(tests, ".runtimeconfig.json"))
+            ? null
+            : $"{Path.GetFileName(tests)} has no runtimeconfig.json beside it — mutato runs the tests inside their own "
+              + "app, and a .NET test project builds one";
+
+    /// <summary>Whether the tests' app starts with startup hooks off. PublishAot and PublishTrimmed write
+    /// <c>System.StartupHookProvider.IsSupported: false</c> into the build's runtimeconfig; a Debug build's
+    /// runtimeconfig.dev.json turns them back on (for hot reload), and the host reads it over the main file, so only
+    /// a Release build is left with them off. An unreadable file is left to the .NET host's own error.</summary>
+    internal static bool HooksOff(string tests)
+    {
+        var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
+        return Switch(testRc) is false && Switch(Path.ChangeExtension(testRc, ".dev.json")) is not true;
+
+        static bool? Switch(string path)
+        {
+            try
+            {
+                return File.Exists(path)
+                    && JsonNode.Parse(
+                        File.ReadAllText(path),
+                        documentOptions: RuntimeConfigJson)?["runtimeOptions"]?["configProperties"]?[HooksSwitch] is { } flag
+                    && flag.GetValueKind() is JsonValueKind.True or JsonValueKind.False
+                    ? flag.GetValueKind() == JsonValueKind.True
+                    : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>When <see cref="HooksOff"/>: a copy of the tests' runtimeconfig (and its dev file) with only the
+    /// startup-hook switch turned on, in a folder of its own in the run's temp folder, under the tests' file name. The build output is
+    /// untrimmed, so nothing the switch guards is missing; every other property stays the suite's. Null when the
+    /// tests' own file serves.</summary>
+    static string? HooksOnCopy(string tests)
+    {
+        if (!HooksOff(tests))
+        {
+            return null;
+        }
+        var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
+        var config = JsonNode.Parse(File.ReadAllText(testRc), documentOptions: RuntimeConfigJson)!.AsObject();
+        config["runtimeOptions"]!["configProperties"]![HooksSwitch] = true;
+        // In the run's own temp folder, which an Environment.Exit or a killed run's successor still clears.
+        var dir = Directory.CreateDirectory(
+            Path.Combine(RunTemp.Current.Dir, "runtimeconfig-" + Guid.NewGuid().ToString("N")[..8])).FullName;
+        var copy = Path.Combine(dir, Path.GetFileName(testRc));
+        File.WriteAllText(copy, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        if (File.Exists(Path.ChangeExtension(testRc, ".dev.json")))
+        {
+            File.Copy(Path.ChangeExtension(testRc, ".dev.json"), Path.ChangeExtension(copy, ".dev.json"));
+        }
+        return copy;
+    }
 
     /// <summary>The id base of each instrumented assembly the tests load (ADR 0002), handed to every process that runs
     /// the suite, the pool's and the cold phase's bare execs alike. Null: none, every base 0.</summary>
@@ -75,7 +205,7 @@ public sealed class WorkerPool : IDisposable
 
     /// <summary>What this run's workers reported about assembly names they could not bind. All
     /// zeros on a healthy run — the notice only exists above
-    /// <see cref="LastChanceResolver.RecurringMissThreshold"/>.</summary>
+    /// <see cref="BindMissOdometer.RecurringMissThreshold"/>.</summary>
     internal BindRecurrence Binds
     {
         get
@@ -121,17 +251,16 @@ public sealed class WorkerPool : IDisposable
         get;
     } = new();
 
-    // The synthesized worker runtimeconfig lives in the run's own directory (RunTemp), which the run deletes when it
-    // ends; delete it as soon as the pool is done, too.
     public void Dispose()
     {
-        if (workerRuntimeConfig is not null)
+        if (hooksOnConfig is not null)
         {
             try
             {
-                File.Delete(workerRuntimeConfig);
+                Directory.Delete(Path.GetDirectoryName(hooksOnConfig)!, recursive: true);
             }
-            catch { }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -153,8 +282,8 @@ public sealed class WorkerPool : IDisposable
         if (MissingFramework(workerStderr) is var (name, version, location))
         {
             var where = location is null ? "" : $" in {location.TrimEnd('/', '\\')}";
-            return $"can't start a worker: {name} {version} isn't installed{where}. Workers run the tests on the newer "
-                + "of their runtime and mutato's; install that .NET runtime (`dotnet --list-runtimes` lists what is).";
+            return $"can't start a worker: {name} {version} isn't installed{where}. Workers run the tests on the runtime "
+                + "their runtimeconfig asks for; install that .NET runtime (`dotnet --list-runtimes` lists what is).";
         }
         if (workerStderr?.Contains(WarmHostLoop.DiscoveredNoTests, StringComparison.Ordinal) != true)
         {
@@ -289,19 +418,17 @@ public sealed class WorkerPool : IDisposable
         return worker;
     }
 
-    /// <summary>The cold-phase one-shot recipe (VSTest host only): the normal worker spawn
-    /// plus --cold-run — run the (class-scoped) suite once and exit with the verdict. Exists
-    /// because a VSTest test app's auto-generated Main is empty, so the usual cold
-    /// `dotnet exec tests.dll` would run nothing and exit 0. Caller sets MUTANT_ACTIVE_ID.</summary>
+    /// <summary>The cold-phase one-shot recipe, for the hosts whose <see cref="TestHostInfo.ColdViaWorker"/> is set:
+    /// the normal worker spawn plus --cold-run, which runs the (class-scoped) suite once and exits with the verdict.
+    /// Caller sets MUTANT_ACTIVE_ID.</summary>
     public ProcessStartInfo ColdRunPsi()
     {
-        var psi = WorkerPsi();
+        var psi = WorkerPsi(cold: true);
         psi.RedirectStandardInput = false; // the one-shot reads no commands
-        psi.ArgumentList.Add("--cold-run");
         return psi;
     }
 
-    ProcessStartInfo WorkerPsi()
+    ProcessStartInfo WorkerPsi(bool cold = false)
     {
         var psi = new ProcessStartInfo("dotnet")
         {
@@ -310,93 +437,56 @@ public sealed class WorkerPool : IDisposable
             RedirectStandardError = true,
             UseShellExecute = false
         };
+        var args = new List<string> { "--test-assembly", tests };
+        if (spawnHost is { } h)
+        {
+            args.Add("--host");
+            args.Add(h);
+        }
+        args.AddRange(selection?.WorkerArgs() ?? []);
+        if (cold)
+        {
+            args.Add("--cold-run");
+        }
+
+        // The suite's own app, under its own runtimeconfig and deps.json, from its own folder, with the agent as a
+        // startup hook that takes the process over before Main. A hook the user set runs first, as it would under
+        // `dotnet test`. The agent clears both variables from its own environment, so a process the tests start
+        // isn't taken over too.
         psi.ArgumentList.Add("exec");
-        if (workerRuntimeConfig is not null)
+        if (rollsForward)
+        {
+            psi.ArgumentList.Add("--roll-forward");
+            psi.ArgumentList.Add("LatestMajor");
+        }
+        if (hooksOnConfig is not null)
         {
             psi.ArgumentList.Add("--runtimeconfig");
-            psi.ArgumentList.Add(workerRuntimeConfig);
+            psi.ArgumentList.Add(hooksOnConfig);
         }
-        psi.ArgumentList.Add(self);
-        psi.ArgumentList.Add("--worker");
-        psi.ArgumentList.Add("--test-assembly");
         psi.ArgumentList.Add(tests);
-        if (spawnHost is not null)
-        {
-            psi.ArgumentList.Add("--host");
-            psi.ArgumentList.Add(spawnHost);
-        }
-        foreach (var a in selection?.WorkerArgs() ?? [])
-        {
-            psi.ArgumentList.Add(a);
-        }
+        psi.WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(tests))!;
+        var hooks = Environment.GetEnvironmentVariable("DOTNET_STARTUP_HOOKS");
+        psi.Environment["DOTNET_STARTUP_HOOKS"] = string.IsNullOrEmpty(hooks)
+            ? AgentDll(self)
+            : hooks + Path.PathSeparator + AgentDll(self);
+        psi.Environment[EnvKnobs.AgentArgs.Name] = string.Join('\n', args);
         psi.Environment["TESTINGPLATFORM_TELEMETRY_OPTOUT"] = "1";
         TestHostEnv.Scrub(psi);
         IdBases.ApplyTo(psi, IdBases);
         return psi;
     }
 
-    // The warm worker is `dotnet exec Mutato.Cli.dll`, so left alone it runs under mutato's OWN runtimeconfig, and
-    // every process that runs the suite starts from this recipe: coverage, warm lanes, fresh tries, rechecks and the
-    // cold one-shots (ColdRunPsi). Synthesized once per pool from both runtimeconfigs (WorkerRuntimeConfig), reused
-    // per spawn. Path null: mutato's own config stands; see RuntimeSetup for what the history keys each case by.
-    (string? Path, string Setup) BuildWorkerRuntimeConfig()
-    {
-        var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
-        var selfRc = Path.ChangeExtension(self, ".runtimeconfig.json");
-        if (!File.Exists(testRc))
-        {
-            return (null, "");
-        }
-        try
-        {
-            var options = new JsonDocumentOptions
-            {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true
-            };
-            if (JsonNode.Parse(File.ReadAllText(selfRc), documentOptions: options) is JsonObject selfNode
-                && JsonNode.Parse(File.ReadAllText(testRc), documentOptions: options) is JsonObject testNode
-                && WorkerRuntimeConfig(selfNode, testNode) is { } config)
-            {
-                // It carries the suite's property values: in the run's own directory, owner-only (#806), and readable
-                // by the user alone where the run had to fall back to the shared temp dir.
-                var outPath = Path.Combine(
-                    RunTemp.Current.Dir,
-                    "mutato-worker-" + Guid.NewGuid().ToString("N") + ".runtimeconfig.json");
-                var create = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-                if (!OperatingSystem.IsWindows())
-                {
-                    create.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-                }
-                using (var writer = new StreamWriter(outPath, create))
-                {
-                    writer.Write(config.ToJsonString());
-                }
-                return (outPath, RuntimeKey(config, testNode));
-            }
-        }
-        catch { }
-        return (null, "unkeyed-" + Guid.NewGuid().ToString("N")[..16]);
-    }
-
-    /// <summary>How the run history keys a synthesized runtimeconfig: the Microsoft.NETCore.App version the worker asks
-    /// for, then a hash of its runtimeOptions with every object's keys in ordinal order, which covers the tests'
-    /// configProperties, their extra shared frameworks and the rollForward that came with a newer runtime. The same
-    /// options give the same key whatever order a file lists them in. <paramref name="tests"/>, the tests' own
-    /// runtimeconfig, is hashed beside it: the cold phase's bare <c>dotnet exec</c> starts from that file, not the
-    /// synthesized one, so a change only it sees (tests moved from 8.0.0 to 9.0.0, both hosted on mutato's runtime
-    /// here) must still stop reuse.</summary>
-    internal static string RuntimeKey(JsonObject config, JsonObject? tests = null)
+    /// <summary>How the run history keys a runtimeconfig: the Microsoft.NETCore.App version it asks for, then a hash of
+    /// its runtimeOptions with every object's keys in ordinal order, which covers its configProperties, its extra
+    /// shared frameworks and its rollForward. The same options give the same key whatever order a file lists them
+    /// in.</summary>
+    internal static string RuntimeKey(JsonObject config)
     {
         var ro = config["runtimeOptions"] as JsonObject;
         var core = ro is null ? null : CoreVersion(Frameworks(ro));
         var canonical = new StringBuilder();
         Canonical(ro, canonical);
-        if (tests?["runtimeOptions"] is JsonObject testsRo)
-        {
-            canonical.Append("|tests:");
-            Canonical(testsRo, canonical);
-        }
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())))[..16];
         return $"{core ?? "?"}:{hash}";
 
@@ -432,84 +522,6 @@ public sealed class WorkerPool : IDisposable
 
     internal const string CoreFramework = "Microsoft.NETCore.App";
 
-    /// <summary>The runtimeconfig a worker runs under: mutato's own (<paramref name="self"/>) with what the tests'
-    /// (<paramref name="tests"/>) says about the runtime the suite runs on. Null when either has no runtimeOptions.
-    /// <list type="bullet">
-    /// <item>Microsoft.NETCore.App is the newer of the two, so tests built for a newer .NET than mutato's (net11 tests,
-    /// net10 mutato) run on their own runtime (#803): a net10 runtime can't load net11's System.Runtime. When the
-    /// tests' version wins, so does their rollForward: the one on their Microsoft.NETCore.App entry, which the host
-    /// prefers, and the config-wide one beside it. Older tests stay on mutato's runtime, which hosts them by
-    /// roll-forward, as it always has.</item>
-    /// <item>Every other shared framework the tests reference (e.g. <c>&lt;FrameworkReference
-    /// Include="Microsoft.AspNetCore.App"/&gt;</c>) is added, pinned to that same version: its assemblies
-    /// (DI.Abstractions, ...) are not copied to the test output, so a worker without the framework can't resolve
-    /// them.</item>
-    /// <item>configProperties are the tests', as <c>dotnet test</c> would start them (#803): InvariantGlobalization,
-    /// GC settings, TieredPGO, the user's own RuntimeHostConfigurationOptions. Startup-time switches can't be set
-    /// any later, and a suite built for invariant globalization fails under ICU. Mutato's own two properties
-    /// (MetadataUpdater.IsSupported, EnableUnsafeBinaryFormatterSerialization: false) are SDK defaults its code
-    /// doesn't rely on, so they make way. The settings mutato wants for a test host go in the environment instead
-    /// (<see cref="TestHostEnv.Scrub"/>), which the runtime reads before runtimeconfig, the same way for the bare
-    /// cold exec of the tests' own runtimeconfig: DOTNET_TieredPGO=0 still wins over a TieredPGO the tests
-    /// set.</item>
-    /// </list></summary>
-    internal static JsonObject? WorkerRuntimeConfig(JsonObject self, JsonObject tests)
-    {
-        if (self["runtimeOptions"] is not JsonObject || tests["runtimeOptions"] is not JsonObject testsRo)
-        {
-            return null;
-        }
-        var config = self.DeepClone().AsObject();
-        var ro = config["runtimeOptions"]!.AsObject();
-        var selfCore = CoreVersion(Frameworks(ro)) ?? $"{Environment.Version.Major}.0.0";
-        var testsFx = Frameworks(testsRo);
-        var testsCore = CoreVersion(testsFx);
-        var testsNewer = testsCore is not null && IsNewer(testsCore, selfCore);
-        var core = testsNewer ? testsCore! : selfCore;
-
-        var coreEntry = new JsonObject { ["name"] = CoreFramework, ["version"] = core };
-        var frameworks = new JsonArray { coreEntry };
-        foreach (var entry in testsFx
-            .Where(f => (string?)f["name"] is { } n && !n.Equals(CoreFramework, StringComparison.OrdinalIgnoreCase))
-            .DistinctBy(f => (string)f["name"]!, StringComparer.OrdinalIgnoreCase))
-        {
-            // A newer suite's entry is kept as it asked: its own version (ASP.NET 11.0.1 beside core 11.0.0) and its
-            // own rollForward, which the host applies per entry, so Disable still finds the exact version it named.
-            // Otherwise every framework follows mutato's runtime and policy, as it always has.
-            var version = testsNewer && entry["version"]?.GetValueKind() == JsonValueKind.String
-                ? (string)entry["version"]!
-                : core;
-            var extra = new JsonObject { ["name"] = (string?)entry["name"], ["version"] = version };
-            if (testsNewer && entry["rollForward"] is { } entryRollForward)
-            {
-                extra["rollForward"] = entryRollForward.DeepClone();
-            }
-            frameworks.Add(extra);
-        }
-        ro.Remove("framework");
-        ro["frameworks"] = frameworks;
-
-        if (testsNewer)
-        {
-            ro.Remove("rollForward");
-            if (testsRo["rollForward"] is { } rollForward)
-            {
-                ro["rollForward"] = rollForward.DeepClone();
-            }
-            if (CoreEntry(testsFx)?["rollForward"] is { } entryRollForward)
-            {
-                coreEntry["rollForward"] = entryRollForward.DeepClone();
-            }
-        }
-
-        ro.Remove("configProperties");
-        if (testsRo["configProperties"] is JsonObject properties)
-        {
-            ro["configProperties"] = properties.DeepClone();
-        }
-        return config;
-    }
-
     // The shared frameworks a runtimeOptions names, in both forms: the host reads a "framework" as the first entry
     // of the list, before the "frameworks" array, when a file has both.
     static List<JsonObject> Frameworks(JsonObject runtimeOptions)
@@ -526,18 +538,10 @@ public sealed class WorkerPool : IDisposable
         return all;
     }
 
-    // The Microsoft.NETCore.App entry the version comes from: the first one that names a version.
-    static JsonObject? CoreEntry(List<JsonObject> frameworks) =>
-        frameworks.FirstOrDefault(
-            f => string.Equals((string?)f["name"], CoreFramework, StringComparison.OrdinalIgnoreCase)
-                && f["version"]?.GetValueKind() == JsonValueKind.String);
-
-    static string? CoreVersion(List<JsonObject> frameworks) => (string?)CoreEntry(frameworks)?["version"];
-
-    // Whether framework version a is newer than b, by the numbers before any prerelease suffix: 11.0.0-rc.3 is newer
-    // than 10.0.0, and a tie leaves b (mutato's) in place. An unreadable version is never newer.
-    static bool IsNewer(string a, string b) =>
-        Version.TryParse(a.Split('-')[0], out var va) && Version.TryParse(b.Split('-')[0], out var vb) && va > vb;
+    // The version of the first Microsoft.NETCore.App entry that names one.
+    static string? CoreVersion(List<JsonObject> frameworks) => (string?)frameworks.FirstOrDefault(
+        f => string.Equals((string?)f["name"], CoreFramework, StringComparison.OrdinalIgnoreCase)
+            && f["version"]?.GetValueKind() == JsonValueKind.String)?["version"];
 
     /// <summary>The shared framework the .NET host couldn't find to start a worker on, read from the host's own
     /// "You must install or update .NET" message, with the .NET location it looked in. Null for any other failure.

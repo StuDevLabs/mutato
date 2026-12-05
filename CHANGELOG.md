@@ -4,6 +4,23 @@ All notable changes to the packages (`dotnet-mutato`, `Mutato.Testing`, `Mutato.
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## Unreleased
+
+- **Your tests run in their own process.** Each test worker is now your test project's own app
+  (`dotnet exec tests.dll`) with mutato's small worker loaded as a .NET startup hook, instead of
+  mutato's process with your tests loaded into it. Your tests get the runtime, dependencies,
+  settings and folder that `dotnet test` gives them, and none of mutato's own dependencies (Roslyn,
+  FSharp.Core, its test-framework packages) is in the process. This fixes, among others: a `net8.0`
+  suite running on .NET 10, suites whose own Roslyn or FSharp.Core clashed with mutato's (#565,
+  #340), and source-generator tests that saw mutato's assembly list (#766). Tests that target a
+  runtime older than .NET 8 (`net6.0`, `netcoreapp3.1`) start on the newest .NET installed, as
+  before. (ADR 0003)
+- **xUnit v3 3.x suites run on the suite's own xUnit**, like 4.x ones, so a 3.x release newer than
+  mutato's is no longer read through an older copy. (#729)
+- **A multi-targeted project is no longer capped at .NET 10**: a `net10.0;net11.0` library tested
+  by `net11.0` tests is mutation-tested as its `net11.0` build. (#809)
+- The first run after this update reuses no verdicts from earlier runs.
+
 ## 0.9.1 (2026-12)
 
 ```bash

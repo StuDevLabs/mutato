@@ -2,15 +2,12 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <!-- net10.0: Assembly.SetEntryAssembly (which the MTP host needs to point the
-         framework adapters at the test assembly) is a .NET 10 API, and a net10
-         runtime warm-hosts net8/net9 test assemblies in-process. Tests built for a
-         newer runtime get workers on that runtime instead (WorkerPool.WorkerRuntimeConfig). -->
+    <!-- The orchestrator's runtime only: the tests run in their own app on their own runtime, with the net8.0 agent
+         (src/Mutato.Agent) as the guest. -->
     <TargetFramework>net10.0</TargetFramework>
     <!-- AssemblyName defaults to Mutato.Cli (not lowercase "mutato"): on case-insensitive
          filesystems that would collide with the engine's Mutato.dll. The installed command
-         is still `mutato` via ToolCommandName; the worker self-relaunch uses the entry
-         assembly's own path, so the DLL name is not load-bearing. -->
+         is still `mutato` via ToolCommandName, so the DLL name is not load-bearing. -->
     <RootNamespace>Mutato.Cli</RootNamespace>
     <!-- Explicit, and load-bearing: the source-only server-mode client package (below) ships a
          build/*.props that defaults LangVersion to 12.0 when the consumer has not chosen one,
@@ -31,9 +28,6 @@
          through. -->
     <PackAsTool>true</PackAsTool>
     <RuntimeIdentifiers>win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
-    <!-- The Microsoft.Testing.Platform reference makes the SDK infer this is a test app
-         and default IsPackable=false; we ship it as a tool, so force it back on. -->
-    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
     <IsPackable>true</IsPackable>
     <ToolCommandName>mutato</ToolCommandName>
     <PackageId>dotnet-mutato</PackageId>
@@ -58,7 +52,6 @@
     <Compile Include="..\Shared\TargetCompiles.cs" Link="Shared\TargetCompiles.cs" />
     <Compile Include="..\Shared\FileGlob.cs" Link="Shared\FileGlob.cs" />
     <Compile Include="..\Shared\PackageSources.cs" Link="Shared\PackageSources.cs" />
-    <Compile Include="..\Shared\XunitTestConfig.cs" Link="Shared\XunitTestConfig.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -81,35 +74,33 @@
          per RID. -->
     <ProjectReference Include="..\Mutato.FscWrapper\Mutato.FscWrapper.fsproj"
                       UndefineProperties="RuntimeIdentifier;SelfContained" />
-    <!-- The runtime surface (MutantContext) the workers set/read with typed calls. The
-         host's copy is a DIFFERENT .NET type from the copy injected into the target —
-         and that's fine: all copies alias the same corlib state cells (see MutantContext),
-         so it doesn't matter which copy anyone binds to. -->
+    <!-- The runtime surface (MutantContext) the worker sources set/read with typed calls. -->
     <ProjectReference Include="..\Mutato.Runtime\Mutato.Runtime.csproj" />
-    <!-- The MTP warm host's two halves (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md): the
-         corlib-only host/driver contract, and the MTP-typed driver. The driver ships
-         beside mutato with its MTP floor; "host mtp" loads Mutato.MtpDriver.dll into a
-         test-rooted ALC (IsolatedMtpHost), where the SUITE's own MTP wins the bind. The MTP package pin lives in the
-         driver project now; this project has no direct MTP reference. -->
+    <!-- The corlib-only host/driver contract the worker sources compile against. The drivers themselves ship with the
+         agent, never beside mutato. -->
     <ProjectReference Include="..\Mutato.HostContract\Mutato.HostContract.csproj" />
-    <ProjectReference Include="..\Mutato.MtpDriver\Mutato.MtpDriver.csproj" />
-    <!-- The in-process xUnit v3 4.x host's test side. Never compiled against: this project binds
-         xUnit 3.x, so the driver only rides along as a file beside mutato, and IsolatedMtpHost loads
-         it into a test-rooted ALC where the SUITE's xUnit wins the bind. The RID is dropped for the
-         reason given on the fsc-mutato reference above. -->
-    <ProjectReference Include="..\Mutato.XunitDriver\Mutato.XunitDriver.csproj"
-                      ReferenceOutputAssembly="false"
-                      OutputItemType="XunitDriverOutput"
-                      UndefineProperties="RuntimeIdentifier;SelfContained" />
   </ItemGroup>
 
-  <Target Name="ShipXunitDriver" DependsOnTargets="ResolveProjectReferences" BeforeTargets="AssignTargetPaths">
+  <!-- The worker: a startup hook loaded into the suite's own process (src/Mutato.Agent). It ships in agent/, with the
+       framework drivers and apart from mutato's own assemblies, so nothing of mutato's but the agent's few files is
+       ever in a suite's process. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Mutato.Agent\Mutato.Agent.csproj" ReferenceOutputAssembly="false"
+                      UndefineProperties="RuntimeIdentifier;SelfContained" />
+  </ItemGroup>
+  <Target Name="ShipAgent" DependsOnTargets="ResolveProjectReferences" BeforeTargets="AssignTargetPaths">
+    <!-- TargetFramework too: pack's inner per-RID build carries TargetFramework=net10.0 as a global property, and
+         the net8.0 agent asked for it answers with a net10.0 path that was never built, so the package shipped no agent. -->
+    <MSBuild Projects="..\Mutato.Agent\Mutato.Agent.csproj" Targets="GetTargetPath"
+             RemoveProperties="RuntimeIdentifier;SelfContained;TargetFramework">
+      <Output TaskParameter="TargetOutputs" ItemName="AgentTargetPath" />
+    </MSBuild>
     <ItemGroup>
-      <None Include="@(XunitDriverOutput)" Link="%(Filename)%(Extension)"
+      <AgentFiles Include="%(AgentTargetPath.RootDir)%(AgentTargetPath.Directory)*.dll" />
+      <None Include="@(AgentFiles)" Link="agent\%(Filename)%(Extension)"
             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
-
   <!-- The HTML report's UI (E32 V4 hybrid), inlined into the self-contained
        mutation-report.html — the GHA artifact viewer serves exactly one blob,
        so CSS, app JS and data all ride inside the one file. -->
@@ -185,25 +176,11 @@
     <PackageReference Include="System.CommandLine.StaticCompletions" Version="3.0.0" />
   </ItemGroup>
 
-  <!-- xUnit v3 in-process host API. At runtime the TEST project's own framework
-       DLLs are used (resolved from its output dir); these are for the API only. -->
-  <ItemGroup>
-    <PackageReference Include="xunit.v3.runner.utility" Version="3.2.2" />
-    <!-- ExcludeAssets build: we want the types (InProcessFrontController etc.), not
-         xUnit's MSBuild targets that auto-generate a test entry point. -->
-    <PackageReference Include="xunit.v3.core" Version="3.2.2" ExcludeAssets="build;buildTransitive" />
-    <PackageReference Include="xunit.v3.runner.common" Version="3.2.2" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Microsoft.TestPlatform.ObjectModel" Version="18.8.1" />
-  </ItemGroup>
-
   <!-- The MTP server-mode client (ServerModeProbe), source-only: the package ships NO
        assembly, injecting the platform's own protocol + client source as internal types
        under Microsoft.Testing.Platform.ServerMode.Client.Protocol.* — a namespace rebased
        away from the real platform's, so nothing here collides with the MTP assembly that
-       flows in transitively from Mutato.MtpDriver. That is the whole reason the probe can
+       a suite ships. That is the whole reason the probe can
        live in this project at all: it binds no platform types, so it is immune to the
        version skew the in-process hosts have to fight (HostGate's MTP 1.x gate). No
        package dependency and no extra dll in the tool package. -->

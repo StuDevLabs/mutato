@@ -15,9 +15,8 @@ namespace Mutato;
 /// A port of xUnit's <c>Xunit.MicrosoftTestingPlatform.TestConfig.Parse</c> (src/common/MicrosoftTestingPlatform),
 /// which reads MTP's <c>IConfiguration</c>, over MTP's JSON configuration provider: the file MTP loads without
 /// <c>--config-file</c> is the test application's name with <c>.testconfig.json</c>, keys are case-insensitive,
-/// comments and trailing commas are allowed, and every value reaches xUnit as a string. The 3.x host compiles this
-/// against xUnit 3.2.2 (the version it binds), the 4.x driver against 4.x with <c>MUTATO_XUNIT4</c>, where 4.x's reader
-/// differs.
+/// comments and trailing commas are allowed, and every value reaches xUnit as a string. The 3.x driver compiles this
+/// against xUnit 3.0.0, the 4.x driver against 4.x with <c>MUTATO_XUNIT4</c>, where 4.x's reader differs.
 /// </para>
 /// </summary>
 internal static class XunitTestConfig

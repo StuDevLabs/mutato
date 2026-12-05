@@ -922,8 +922,7 @@ internal sealed class TestNames
 
     /// <summary>The <c>.names</c> sidecar's escaping: a display name can carry any character its arguments do.
     /// </summary>
-    public static string Escape(string s) =>
-        s.Replace("\\", "\\\\").Replace("\t", "\\t").Replace("\n", "\\n").Replace("\r", "\\r");
+    public static string Escape(string s) => WorkerProtocol.EscapeName(s);
 
     public static string Unescape(string s)
     {

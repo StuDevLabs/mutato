@@ -105,11 +105,15 @@ public class TestSelectionTests
         var custom = new Microsoft.VisualStudio.TestPlatform.ObjectModel.TestCase(
             "Ns.Fixture.Named.With.Dots", new Uri("executor://nunit"), "tests.dll");
         custom.SetPropertyValue(managedType, "Ns.Fixture");
-        await Assert.That(AdapterSet.ClassOf(custom)).IsEqualTo("Ns.Fixture");
+        await Assert.That(
+            Mutato.VsTestDriver.VsTestDriver.ClassOf(custom, TestSelection.ClassOfQualifiedName)).IsEqualTo(
+            "Ns.Fixture");
 
         var plain = new Microsoft.VisualStudio.TestPlatform.ObjectModel.TestCase(
             "Ns.Fixture.Method", new Uri("executor://other"), "tests.dll");
-        await Assert.That(AdapterSet.ClassOf(plain)).IsEqualTo("Ns.Fixture");
+        await Assert.That(
+            Mutato.VsTestDriver.VsTestDriver.ClassOf(plain, TestSelection.ClassOfQualifiedName)).IsEqualTo(
+            "Ns.Fixture");
     }
 
     [Test]

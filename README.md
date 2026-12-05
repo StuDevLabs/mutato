@@ -170,9 +170,9 @@ automatically picks the cheapest host that can run your suite:
 
 | Suite | Host | Notes |
 | --- | --- | --- |
-| xUnit v3 (same major as Mutato's pin) | native runner | Auto-selected first. |
+| xUnit v3 3.x and 4.x | in-process xUnit runner | Auto-selected first; the suite's own xUnit, discovered once per worker. |
 | TUnit | in-process TUnit engine | Auto-selected; skips the MTP pipeline (~85 ms/run saved) while keeping TUnit's hooks, injection, and skips. |
-| xUnit v3 on `xunit.v3.core.mtp-v2` (or another v3 major) | Microsoft Testing Platform | ALC-isolated and framework-agnostic. |
+| xUnit v3 on `xunit.v3.core.mtp-v2` (another major, or `--host mtp`) | Microsoft Testing Platform | Framework-agnostic. |
 | NUnit 3.14 and later | in-process NUnit framework | Auto-selected; the suite's own NUnit without the VSTest adapter (~50 ms/run saved), so the adapter is optional. A suite that also deploys another framework's VSTest adapter falls back to the VSTest host when no higher-priority host applies. |
 | MSTest (classic or `MSTest.Sdk`) | in-process VSTest adapter | Auto-selected (`host: vstest`). MSTest's adapter is its own runner, so a run costs about 1 ms on top of the tests, and a kill stops at its first failure. |
 | xUnit v2, older NUnit | in-process VSTest adapter | Fallback; no `vstest.console` or `testhost`. |
@@ -277,9 +277,12 @@ See the full mapping table at
 > **When to override `--host`:** TUnit suites default to `tunit` (TUnit's in-process engine; `tunit-runner` still works as an older spelling).
 > NUnit 3.14+ suites default to `nunit` (the framework driven in-process) unless another
 > framework's VSTest adapter is beside the tests; when NUnit3TestAdapter is deployed, `--host vstest`
-> runs them through it instead. For an xUnit v3 suite that ships a different version of an assembly Mutato itself carries
-> and touches its internals (for example Roslyn scripting), use `--host mtp` so the suite binds its
-> own copy instead of Mutato's.
+> runs them through it instead.
+>
+> Whatever the host, the tests run inside their own test app (`dotnet exec tests.dll`) on the runtime and with the
+> settings its `runtimeconfig.json` names, with Mutato's small worker loaded as a .NET startup hook. None of Mutato's
+> own dependencies is ever in the tests' process, so a suite can ship any version of Roslyn, FSharp.Core or a test
+> framework. Tests that target a runtime older than .NET 8 run on the newest .NET installed instead.
 
 ### Run history
 

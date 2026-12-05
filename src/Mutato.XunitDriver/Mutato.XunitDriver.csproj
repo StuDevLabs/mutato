@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -18,11 +18,11 @@
     <ProjectReference Include="..\Mutato.HostContract\Mutato.HostContract.csproj" />
   </ItemGroup>
 
-  <!-- The xUnit compile-time API for the in-process xUnit v3 4.x host. The driver loads in a
-       test-rooted ALC, where the suite's own xUnit is the only xUnit, so this version is a FLOOR:
+  <!-- The xUnit compile-time API for the in-process xUnit v3 4.x host. The agent loads the
+       driver where every reference binds the suite's own xUnit, so this version is a FLOOR:
        it binds forward onto a newer 4.x, but a suite older than the pin fails to bind. So keep it
        at the first 4.x release (renovate.json excludes it). PrivateAssets keeps these out of
-       Mutato.Cli's restore graph, where they would collide with its 3.x pin. -->
+       every referencing project's restore graph. -->
   <ItemGroup>
     <PackageReference Include="xunit.v3.extensibility.core" Version="4.0.0" ExcludeAssets="build;buildTransitive" PrivateAssets="all" />
     <PackageReference Include="xunit.v3.runner.common" Version="4.0.0" PrivateAssets="all" />

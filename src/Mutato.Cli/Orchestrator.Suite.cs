@@ -368,7 +368,7 @@ public static partial class Orchestrator
             }
 
             var hostDecision = gated is not null ? new HostGate.HostDecision(gated)
-                : HostGate.EvaluateDetailed(TestDir, Plan.Host);
+                : HostGate.EvaluateDetailed(TestDir, Plan.Host, tests: Tests);
             if (hostDecision.Host is { } settled)
             {
                 SetupLog.Default(SetupFact.Host, RunCards.Esc(settled));
@@ -404,8 +404,8 @@ public static partial class Orchestrator
         /// refused before the baseline spends anything.</summary>
         public string? SelectionProblem() => ColdSelectionProblem(Plan.Selection, EffHost, Tests, TestDir);
 
-        /// <summary>Warm/coverage workers run out-of-process (`dotnet exec Mutato.Cli.dll --worker`); WorkerPool owns the
-        /// spawn recipe (incl. the runtimeconfig synthesized from the tests' own) and hands back a Worker to talk to each
+        /// <summary>Warm/coverage workers run out-of-process, inside the suite's own app (`dotnet exec tests.dll` with
+        /// mutato's agent as a startup hook); WorkerPool owns the spawn recipe and hands back a Worker to talk to each
         /// one over stdio.</summary>
         public void OpenPool(Activity? run, RunUi ui)
         {

@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The in-process xUnit v3 3.x driver: Mutato.XunitDriver's source, built against the FIRST 3.x release. The agent
+       loads it where the suite's own xUnit is the only xUnit, binding each reference by name, so this version is
+       a floor: any 3.x suite binds its own copy, and an API missing from it fails at the call. Keep it at 3.0.0
+       (renovate.json excludes it). The 4.x build is Mutato.XunitDriver; one source, two majors (#729). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <RootNamespace>Mutato.XunitDriver</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Mutato.XunitDriver\XunitTestDriver.cs" Link="XunitTestDriver.cs" />
+    <Compile Include="..\Shared\XunitTestConfig.cs" Link="Shared\XunitTestConfig.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mutato.HostContract\Mutato.HostContract.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.extensibility.core" Version="3.0.0" ExcludeAssets="build;buildTransitive" PrivateAssets="all" />
+    <PackageReference Include="xunit.v3.runner.common" Version="3.0.0" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

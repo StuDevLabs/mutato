@@ -1971,7 +1971,7 @@ public static partial class Orchestrator
             return (null, null);
         }
         var said = new StringWriter();
-        if (HostGate.EvaluateDetailed(Path.GetDirectoryName(tests)!, plan.Host, said).Host is { } host)
+        if (HostGate.EvaluateDetailed(Path.GetDirectoryName(tests)!, plan.Host, said, tests).Host is { } host)
         {
             // A warning the gate gave about a suite it settled is still said.
             Console.Error.Write(said.ToString());
@@ -2371,7 +2371,6 @@ public static partial class Orchestrator
         {
             var bt = plan.Bt;
             var targetTfms = bt.DetectTfms(project);
-            SayNewerThanHost(plan, testsTfms, targetTfms);
             var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
             var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned, testsTf);
             if (TfmPolicy.UnsupportedTarget(tf, Path.GetFileName(project)) is { } unsupported)
@@ -2704,24 +2703,12 @@ public static partial class Orchestrator
                 ? "built in Debug with the code under test optimized: if a test needs unoptimized code (an object kept alive to the end of its method, an exact stack depth or trace), try --no-optimize; if the suite's own CI tests Release, try --configuration Release."
                 : "built in Debug: if the suite's own CI tests Release (allocation, GC-lifetime or timing assertions), try --configuration Release.";
 
-    // The TFMs the host runtime cannot load, named once for both projects. The target's list only
-    // goes through TfmPolicy.Pick without an explicit --tf; the tests' always does.
-    private static void SayNewerThanHost(RunPlan plan, string[] testsTfms, string[] targetTfms)
-    {
-        if (TfmPolicy.NewerThanHostNote(Environment.Version.Major, testsTfms, plan.Tf is null ? targetTfms : [])
-            is { } note)
-        {
-            SetupLog.Line(note);
-        }
-    }
-
     // Two-step: a prebuilt --tests dll — instrument the target on its own, then swap the
     // instrumented assembly into the test directory.
     private static BuildOutput? BuildTwoStep(RunPlan plan)
     {
         var bt = plan.Bt;
         var targetTfms = bt.DetectTfms(plan.Project);
-        SayNewerThanHost(plan, [], targetTfms);
         var tests = Path.GetFullPath(plan.Tests!);
         if (!File.Exists(tests))
         {

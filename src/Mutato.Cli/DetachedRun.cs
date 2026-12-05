@@ -695,7 +695,7 @@ internal static class DetachedRun
             or System.ComponentModel.Win32Exception) { }
     }
 
-    /// <summary>mutato relaunching itself, as its workers are started: <c>dotnet exec Mutato.Cli.dll</c>.</summary>
+    /// <summary>mutato relaunching itself: <c>dotnet exec Mutato.Cli.dll</c>.</summary>
     private static ProcessStartInfo SelfPsi(string workingDir)
     {
         var psi = new ProcessStartInfo("dotnet") { UseShellExecute = false, WorkingDirectory = workingDir };

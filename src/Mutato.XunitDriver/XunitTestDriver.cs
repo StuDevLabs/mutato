@@ -8,14 +8,14 @@ using Xunit.v3;
 namespace Mutato.XunitDriver;
 
 /// <summary>
-/// The test-side half of the in-process xUnit v3 4.x host (see <see cref="IMutatoXunitDriver"/>).
-/// Everything xUnit-typed lives here, so the whole assembly loads into a test-rooted
-/// AssemblyLoadContext where the suite's own xUnit is the only xUnit. A second copy beside mutato's
-/// 3.x pin would find no tests: the suite's [Fact] would not be assignable to that copy's
-/// IFactAttribute.
+/// The test-side half of the in-process xUnit v3 host (see <see cref="IMutatoXunitDriver"/>), built twice: against
+/// 4.x as Mutato.XunitDriver (MUTATO_XUNIT4) and against the first 3.x as Mutato.Xunit3Driver. Everything xUnit-typed
+/// lives here, and the agent binds it to the suite's own xUnit, the only xUnit in the suite's process.
 ///
-/// Where a choice can change a verdict it follows what xUnit's MTP adapter does on 4.x
-/// (TestPlatformTestFramework and ProjectAssemblyRunner), because MTP is the host this one replaces.
+/// Where a choice can change a verdict the 4.x build follows what xUnit's MTP adapter does on 4.x
+/// (TestPlatformTestFramework and ProjectAssemblyRunner), because MTP is the host it replaced. The 3.x build keeps
+/// what the 3.x host always did: the stock framework, no theory pre-enumeration, the cases in the order asked, and no
+/// verdict from a cleanup failure.
 /// </summary>
 public sealed class XunitTestDriver : IMutatoXunitDriver
 {
@@ -33,11 +33,10 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     public XunitTestDriver(string testDll)
     {
         this.testDll = Path.GetFullPath(testDll);
-        testAsm = AssemblyLoadContext.GetLoadContext(typeof(XunitTestDriver).Assembly)!.LoadFromAssemblyPath(
-            this.testDll);
-        // MTP's adapter finds the test assembly this way, so a suite reading the entry assembly
-        // sees the same one on either host.
-        Assembly.SetEntryAssembly(testAsm);
+        // MTP's adapter finds the test assembly as the entry assembly, so a suite reading it sees the same one on
+        // either host.
+        testAsm = TestEntry.Load(this.testDll,
+            AssemblyLoadContext.GetLoadContext(typeof(XunitTestDriver).Assembly)!.LoadFromAssemblyPath);
     }
 
     public int TestCount => cases.Count;
@@ -55,13 +54,14 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         // Honour the suite's xunit.runner.json and, on MTP, its testconfig.json (#679), as the
         // 3.x host does: a suite that pins parallelizeTestCollections=false relies on it.
         XunitTestConfig.Load(config, testDll);
+        var configPath = Path.Combine(Path.GetDirectoryName(testDll)!, "xunit.runner.json");
+        var configFile = File.Exists(configPath) ? configPath : null;
+#if MUTATO_XUNIT4
         // MTP's adapter turns this on unless the suite decided. It decides what a test case IS: one
         // per theory row, or one per theory. That changes the uids and the passed count the
         // orchestrator checks against them.
         config.PreEnumerateTheories ??= true;
 
-        var configPath = Path.Combine(Path.GetDirectoryName(testDll)!, "xunit.runner.json");
-        var configFile = File.Exists(configPath) ? configPath : null;
         // Not `new XunitTestFramework()`: a suite can register its own framework or a pipeline
         // startup through assembly attributes, and the suite's own runner honours both.
         var framework = RegisteredEngineConfig.GetTestFramework(testAsm, configFile);
@@ -71,6 +71,9 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
             await startup.StartAsync(NullMessageSink.Instance);
             framework.SetTestPipelineStartup(startup);
         }
+#else
+        var framework = new XunitTestFramework();
+#endif
 
         controller = new InProcessFrontController(framework, testAsm, configFile);
         findOpts = TestFrameworkOptions.ForDiscovery(config);
@@ -151,8 +154,6 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         IReadOnlyCollection<ITestCase> run = cases;
         if (uids.Count > 0)
         {
-            // In discovery order, whatever order the uids came in: MTP's adapter filters discovery
-            // with a set, and it is the order the suite's own run would use.
             var selected = new List<int>(uids.Count);
             foreach (var uid in uids)
             {
@@ -161,7 +162,11 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
                     selected.Add(index);
                 }
             }
+#if MUTATO_XUNIT4
+            // In discovery order, whatever order the uids came in: MTP's adapter filters discovery
+            // with a set, and it is the order the suite's own run would use.
             selected.Sort();
+#endif
             run = selected.ConvertAll(i => cases[i]);
         }
 
@@ -226,10 +231,12 @@ internal sealed class DriverMessageSink(
             case ITestResultMessage other: // skipped / not-run
                 sink.NonVerdict(other.TestCaseUniqueID, (double)other.ExecutionTime * 1000.0);
                 break;
+#if MUTATO_XUNIT4
             case IErrorMetadata error when IsCleanupFailure(message) && firstStartedUid is { } first:
                 var uid = (message as ITestCaseMessage)?.TestCaseUniqueID ?? first;
                 sink.Result(uid, passed: false, millis: -1, HostFailures.CleanupPrefix + Describe(error));
                 break;
+#endif
         }
         return true;
     }

@@ -54,14 +54,24 @@
       "enabled": false
     },
     {
-      "description": "Mutato.Cli's in-process xUnit v3 hosts are built on xunit.v3 3.x on purpose: a host only binds a suite of its own major (#363), and 4.x suites already go to Mutato.XunitDriver (pinned at 4.0.0 below). A major bump here moved the hosts to 4.x and sent every 3.x suite to the MTP host instead (PR #316, 8 Cli.Tests failures); in the fixtures it would turn the 3.x coverage into more 4.x coverage, which XunitV3Four already has. Minor and patch bumps still come in the weekly NuGet batch.",
+      "description": "The fixtures' and Cli.Tests' xUnit v3 stays on 3.x on purpose: the in-process xUnit host has a driver per major (#363), 3.x on Mutato.Xunit3Driver and 4.x on Mutato.XunitDriver (both pinned below), and a major bump in the fixtures would turn the 3.x coverage into more 4.x coverage, which XunitV3Four already has. Minor and patch bumps still come in the weekly NuGet batch.",
       "matchPackageNames": ["xunit.v3", "xunit.v3.*", "xunit.runner.visualstudio"],
       "matchUpdateTypes": ["major"],
       "enabled": false
     },
     {
-      "description": "Mutato.XunitDriver's xUnit pin is a compile-time floor: the driver binds the suite's own xUnit in a test-rooted load context, so a suite older than the pin can't bind. It stays at the first 4.x release.",
+      "description": "Mutato.XunitDriver's xUnit pin is a compile-time floor: the driver binds the suite's own xUnit, so a suite older than the pin can't bind. It stays at the first 4.x release.",
       "matchFileNames": ["src/Mutato.XunitDriver/**"],
+      "enabled": false
+    },
+    {
+      "description": "Mutato.Xunit3Driver's xUnit pin is a compile-time floor, the first 3.x release: the driver binds the suite's own xUnit, so a 3.x suite older than the pin can't bind.",
+      "matchFileNames": ["src/Mutato.Xunit3Driver/**"],
+      "enabled": false
+    },
+    {
+      "description": "Mutato.VsTestDriver's Microsoft.TestPlatform.ObjectModel pin is a compile-time floor: the driver binds the suite's own ObjectModel (Microsoft.NET.Test.Sdk deploys it), so the pin only names the oldest API it may call.",
+      "matchFileNames": ["src/Mutato.VsTestDriver/**"],
       "enabled": false
     },
     {
