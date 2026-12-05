@@ -15,11 +15,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="SkiaSharp" Version="4.157.0" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
     <!-- The core SkiaSharp package ships libSkiaSharp only for Windows and macOS; Linux needs its
          native binary from here. NoDependencies: the art draws shapes, never text, so the
          libfontconfig dependency of the plain NativeAssets.Linux is dead weight. -->
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.157.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
   </ItemGroup>
 
 </Project>
