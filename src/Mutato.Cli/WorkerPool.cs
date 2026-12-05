@@ -1,5 +1,9 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Mutato.Cli;
 
@@ -30,8 +34,24 @@ public sealed class WorkerPool : IDisposable
         this.host = host;
         spawnHost = effectiveHost ?? host;
         this.selection = selection;
-        workerRuntimeConfig = BuildWorkerRuntimeConfig();
+        (workerRuntimeConfig, RuntimeSetup) = BuildWorkerRuntimeConfig();
     }
+
+    /// <summary>The runtime every process that runs the suite starts on, as the run history's setup names it
+    /// (<see cref="RunHistory.SetupOf"/>): <see cref="RuntimeKey"/> of the synthesized runtimeconfig, so a verdict is
+    /// reused only on the same runtime under the same startup properties, and an edit to the tests' runtimeconfig alone
+    /// (InvariantGlobalization turned on) stops reuse. Empty when the tests have no runtimeconfig and mutato's own config
+    /// stands, as it always has. When the tests have one that couldn't be carried over (unreadable, or the synthesized
+    /// copy couldn't be written), the workers fall back to mutato's own config, and this is a key no other run has, so
+    /// those verdicts are never reused and none is reused into this run.</summary>
+    public string RuntimeSetup
+    {
+        get;
+    }
+
+    /// <summary>The synthesized runtimeconfig every worker starts under, or null when mutato's own config stands.
+    /// </summary>
+    internal string? RuntimeConfigPath => workerRuntimeConfig;
 
     /// <summary>The id base of each instrumented assembly the tests load (ADR 0002), handed to every process that runs
     /// the suite, the pool's and the cold phase's bare execs alike. Null: none, every base 0.</summary>
@@ -101,8 +121,8 @@ public sealed class WorkerPool : IDisposable
         get;
     } = new();
 
-    // The synthesized worker runtimeconfig lives in the system temp dir; delete it when the
-    // pool is done so runs don't leave orphaned mutato-worker-*.runtimeconfig.json behind.
+    // The synthesized worker runtimeconfig lives in the run's own directory (RunTemp), which the run deletes when it
+    // ends; delete it as soon as the pool is done, too.
     public void Dispose()
     {
         if (workerRuntimeConfig is not null)
@@ -122,13 +142,20 @@ public sealed class WorkerPool : IDisposable
         get; private set;
     }
 
-    /// <summary>The line that follows a worker's stderr digest when it never started. A suite whose
+    /// <summary>The line that follows a worker's stderr digest when it never started, or stands alone when the host
+    /// couldn't find the runtime to start it on (<see cref="MissingFramework"/>). A suite whose
     /// discovery came back empty is the suite's own problem, not the worker's (#614: semver's xunit
     /// adapter package has no asset for its TFMs, so NuGet hands it the .NET Framework build, which
     /// throws in discovery on .NET), and plain <c>dotnet test</c> shows the same thing.</summary>
     internal static string StartFailure(string? workerStderr, string? testsProject, TestSelection? selection,
         string relativeTo)
     {
+        if (MissingFramework(workerStderr) is var (name, version, location))
+        {
+            var where = location is null ? "" : $" in {location.TrimEnd('/', '\\')}";
+            return $"can't start a worker: {name} {version} isn't installed{where}. Workers run the tests on the newer "
+                + "of their runtime and mutato's; install that .NET runtime (`dotnet --list-runtimes` lists what is).";
+        }
         if (workerStderr?.Contains(WarmHostLoop.DiscoveredNoTests, StringComparison.Ordinal) != true)
         {
             return "worker failed to start";
@@ -226,7 +253,9 @@ public sealed class WorkerPool : IDisposable
             catch { }
             var err = await errTask;
             LastStartStderr = err;
-            if (!string.IsNullOrWhiteSpace(err))
+            // A runtime the host can't find is said in one line by StartFailure: the host's own message lists every
+            // installed runtime, which buries it.
+            if (!string.IsNullOrWhiteSpace(err) && MissingFramework(err) is null)
             {
                 Console.Error.WriteLine(Worker.StderrDigest(err));
             }
@@ -306,56 +335,228 @@ public sealed class WorkerPool : IDisposable
         return psi;
     }
 
-    // The warm worker is `dotnet exec Mutato.Cli.dll`, so it runs under mutato's OWN
-    // runtimeconfig — which references only Microsoft.NETCore.App. Test projects that
-    // pull in a shared framework (e.g. <FrameworkReference Include="Microsoft.AspNetCore.App"/>)
-    // depend on assemblies (DI.Abstractions, ...) that live in that framework and are NOT
-    // copied to the test output dir — so the worker can't resolve them and fails to start.
-    // Fix: synthesize a worker runtimeconfig that KEEPS mutato's net10 Microsoft.NETCore.App
-    // but ADDS every extra shared framework the test references (pinned to the worker's own
-    // runtime version, so roll-forward hosts net8 tests too). Written once, reused per Spawn.
-    string? BuildWorkerRuntimeConfig()
+    // The warm worker is `dotnet exec Mutato.Cli.dll`, so left alone it runs under mutato's OWN runtimeconfig, and
+    // every process that runs the suite starts from this recipe: coverage, warm lanes, fresh tries, rechecks and the
+    // cold one-shots (ColdRunPsi). Synthesized once per pool from both runtimeconfigs (WorkerRuntimeConfig), reused
+    // per spawn. Path null: mutato's own config stands; see RuntimeSetup for what the history keys each case by.
+    (string? Path, string Setup) BuildWorkerRuntimeConfig()
     {
+        var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
+        var selfRc = Path.ChangeExtension(self, ".runtimeconfig.json");
+        if (!File.Exists(testRc))
+        {
+            return (null, "");
+        }
         try
         {
-            var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
-            var selfRc = Path.ChangeExtension(self, ".runtimeconfig.json");
-            if (!File.Exists(testRc) || !File.Exists(selfRc))
+            var options = new JsonDocumentOptions
             {
-                return null;
-            }
-            var testFx = JsonNode.Parse(File.ReadAllText(testRc))?["runtimeOptions"]?["frameworks"]?.AsArray();
-            var extra = testFx?.Where(
-                f => (string?)f?["name"] is { } n && !n.Equals(
-                    "Microsoft.NETCore.App",
-                    StringComparison.OrdinalIgnoreCase)).ToList();
-            if (extra is null || extra.Count == 0)
-            {
-                return null;
-            } // nothing beyond the base framework — mutato's own config is fine
-            var selfNode = JsonNode.Parse(File.ReadAllText(selfRc))!;
-            var ro = selfNode["runtimeOptions"]!.AsObject();
-            var baseVersion = (string?)ro["framework"]?["version"] ?? "10.0.0";
-            var arr = new JsonArray
-            {
-                new JsonObject { ["name"] = "Microsoft.NETCore.App", ["version"] = baseVersion }
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true
             };
-            foreach (var name in extra.Select(f => (string?)f!["name"]).Where(n => n is not null).Distinct())
+            if (JsonNode.Parse(File.ReadAllText(selfRc), documentOptions: options) is JsonObject selfNode
+                && JsonNode.Parse(File.ReadAllText(testRc), documentOptions: options) is JsonObject testNode
+                && WorkerRuntimeConfig(selfNode, testNode) is { } config)
             {
-                arr.Add(new JsonObject { ["name"] = name, ["version"] = baseVersion });
+                // It carries the suite's property values: in the run's own directory, owner-only (#806), and readable
+                // by the user alone where the run had to fall back to the shared temp dir.
+                var outPath = Path.Combine(
+                    RunTemp.Current.Dir,
+                    "mutato-worker-" + Guid.NewGuid().ToString("N") + ".runtimeconfig.json");
+                var create = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+                if (!OperatingSystem.IsWindows())
+                {
+                    create.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                }
+                using (var writer = new StreamWriter(outPath, create))
+                {
+                    writer.Write(config.ToJsonString());
+                }
+                return (outPath, RuntimeKey(config, testNode));
             }
-            ro.Remove("framework");
-            ro["frameworks"] = arr;
-            var outPath = Path.Combine(
-                Path.GetTempPath(),
-                "mutato-worker-" + Guid.NewGuid().ToString("N") + ".runtimeconfig.json");
-            File.WriteAllText(outPath, selfNode.ToJsonString());
-            return outPath;
         }
-        catch
+        catch { }
+        return (null, "unkeyed-" + Guid.NewGuid().ToString("N")[..16]);
+    }
+
+    /// <summary>How the run history keys a synthesized runtimeconfig: the Microsoft.NETCore.App version the worker asks
+    /// for, then a hash of its runtimeOptions with every object's keys in ordinal order, which covers the tests'
+    /// configProperties, their extra shared frameworks and the rollForward that came with a newer runtime. The same
+    /// options give the same key whatever order a file lists them in. <paramref name="tests"/>, the tests' own
+    /// runtimeconfig, is hashed beside it: the cold phase's bare <c>dotnet exec</c> starts from that file, not the
+    /// synthesized one, so a change only it sees (tests moved from 8.0.0 to 9.0.0, both hosted on mutato's runtime
+    /// here) must still stop reuse.</summary>
+    internal static string RuntimeKey(JsonObject config, JsonObject? tests = null)
+    {
+        var ro = config["runtimeOptions"] as JsonObject;
+        var core = ro is null ? null : CoreVersion(Frameworks(ro));
+        var canonical = new StringBuilder();
+        Canonical(ro, canonical);
+        if (tests?["runtimeOptions"] is JsonObject testsRo)
+        {
+            canonical.Append("|tests:");
+            Canonical(testsRo, canonical);
+        }
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())))[..16];
+        return $"{core ?? "?"}:{hash}";
+
+        static void Canonical(JsonNode? node, StringBuilder into)
+        {
+            switch (node)
+            {
+                case JsonObject o:
+                    into.Append('{');
+                    foreach (var (key, value) in o.OrderBy(p => p.Key, StringComparer.Ordinal))
+                    {
+                        into.Append(JsonSerializer.Serialize(key)).Append(':');
+                        Canonical(value, into);
+                        into.Append(',');
+                    }
+                    into.Append('}');
+                    break;
+                case JsonArray a:
+                    into.Append('[');
+                    foreach (var item in a)
+                    {
+                        Canonical(item, into);
+                        into.Append(',');
+                    }
+                    into.Append(']');
+                    break;
+                default:
+                    into.Append(node?.ToJsonString() ?? "null");
+                    break;
+            }
+        }
+    }
+
+    internal const string CoreFramework = "Microsoft.NETCore.App";
+
+    /// <summary>The runtimeconfig a worker runs under: mutato's own (<paramref name="self"/>) with what the tests'
+    /// (<paramref name="tests"/>) says about the runtime the suite runs on. Null when either has no runtimeOptions.
+    /// <list type="bullet">
+    /// <item>Microsoft.NETCore.App is the newer of the two, so tests built for a newer .NET than mutato's (net11 tests,
+    /// net10 mutato) run on their own runtime (#803): a net10 runtime can't load net11's System.Runtime. When the
+    /// tests' version wins, so does their rollForward: the one on their Microsoft.NETCore.App entry, which the host
+    /// prefers, and the config-wide one beside it. Older tests stay on mutato's runtime, which hosts them by
+    /// roll-forward, as it always has.</item>
+    /// <item>Every other shared framework the tests reference (e.g. <c>&lt;FrameworkReference
+    /// Include="Microsoft.AspNetCore.App"/&gt;</c>) is added, pinned to that same version: its assemblies
+    /// (DI.Abstractions, ...) are not copied to the test output, so a worker without the framework can't resolve
+    /// them.</item>
+    /// <item>configProperties are the tests', as <c>dotnet test</c> would start them (#803): InvariantGlobalization,
+    /// GC settings, TieredPGO, the user's own RuntimeHostConfigurationOptions. Startup-time switches can't be set
+    /// any later, and a suite built for invariant globalization fails under ICU. Mutato's own two properties
+    /// (MetadataUpdater.IsSupported, EnableUnsafeBinaryFormatterSerialization: false) are SDK defaults its code
+    /// doesn't rely on, so they make way. The settings mutato wants for a test host go in the environment instead
+    /// (<see cref="TestHostEnv.Scrub"/>), which the runtime reads before runtimeconfig, the same way for the bare
+    /// cold exec of the tests' own runtimeconfig: DOTNET_TieredPGO=0 still wins over a TieredPGO the tests
+    /// set.</item>
+    /// </list></summary>
+    internal static JsonObject? WorkerRuntimeConfig(JsonObject self, JsonObject tests)
+    {
+        if (self["runtimeOptions"] is not JsonObject || tests["runtimeOptions"] is not JsonObject testsRo)
         {
             return null;
         }
+        var config = self.DeepClone().AsObject();
+        var ro = config["runtimeOptions"]!.AsObject();
+        var selfCore = CoreVersion(Frameworks(ro)) ?? $"{Environment.Version.Major}.0.0";
+        var testsFx = Frameworks(testsRo);
+        var testsCore = CoreVersion(testsFx);
+        var testsNewer = testsCore is not null && IsNewer(testsCore, selfCore);
+        var core = testsNewer ? testsCore! : selfCore;
+
+        var coreEntry = new JsonObject { ["name"] = CoreFramework, ["version"] = core };
+        var frameworks = new JsonArray { coreEntry };
+        foreach (var entry in testsFx
+            .Where(f => (string?)f["name"] is { } n && !n.Equals(CoreFramework, StringComparison.OrdinalIgnoreCase))
+            .DistinctBy(f => (string)f["name"]!, StringComparer.OrdinalIgnoreCase))
+        {
+            // A newer suite's entry is kept as it asked: its own version (ASP.NET 11.0.1 beside core 11.0.0) and its
+            // own rollForward, which the host applies per entry, so Disable still finds the exact version it named.
+            // Otherwise every framework follows mutato's runtime and policy, as it always has.
+            var version = testsNewer && entry["version"]?.GetValueKind() == JsonValueKind.String
+                ? (string)entry["version"]!
+                : core;
+            var extra = new JsonObject { ["name"] = (string?)entry["name"], ["version"] = version };
+            if (testsNewer && entry["rollForward"] is { } entryRollForward)
+            {
+                extra["rollForward"] = entryRollForward.DeepClone();
+            }
+            frameworks.Add(extra);
+        }
+        ro.Remove("framework");
+        ro["frameworks"] = frameworks;
+
+        if (testsNewer)
+        {
+            ro.Remove("rollForward");
+            if (testsRo["rollForward"] is { } rollForward)
+            {
+                ro["rollForward"] = rollForward.DeepClone();
+            }
+            if (CoreEntry(testsFx)?["rollForward"] is { } entryRollForward)
+            {
+                coreEntry["rollForward"] = entryRollForward.DeepClone();
+            }
+        }
+
+        ro.Remove("configProperties");
+        if (testsRo["configProperties"] is JsonObject properties)
+        {
+            ro["configProperties"] = properties.DeepClone();
+        }
+        return config;
+    }
+
+    // The shared frameworks a runtimeOptions names, in both forms: the host reads a "framework" as the first entry
+    // of the list, before the "frameworks" array, when a file has both.
+    static List<JsonObject> Frameworks(JsonObject runtimeOptions)
+    {
+        var all = new List<JsonObject>();
+        if (runtimeOptions["framework"] is JsonObject one)
+        {
+            all.Add(one);
+        }
+        if (runtimeOptions["frameworks"] is JsonArray many)
+        {
+            all.AddRange(many.OfType<JsonObject>());
+        }
+        return all;
+    }
+
+    // The Microsoft.NETCore.App entry the version comes from: the first one that names a version.
+    static JsonObject? CoreEntry(List<JsonObject> frameworks) =>
+        frameworks.FirstOrDefault(
+            f => string.Equals((string?)f["name"], CoreFramework, StringComparison.OrdinalIgnoreCase)
+                && f["version"]?.GetValueKind() == JsonValueKind.String);
+
+    static string? CoreVersion(List<JsonObject> frameworks) => (string?)CoreEntry(frameworks)?["version"];
+
+    // Whether framework version a is newer than b, by the numbers before any prerelease suffix: 11.0.0-rc.3 is newer
+    // than 10.0.0, and a tie leaves b (mutato's) in place. An unreadable version is never newer.
+    static bool IsNewer(string a, string b) =>
+        Version.TryParse(a.Split('-')[0], out var va) && Version.TryParse(b.Split('-')[0], out var vb) && va > vb;
+
+    /// <summary>The shared framework the .NET host couldn't find to start a worker on, read from the host's own
+    /// "You must install or update .NET" message, with the .NET location it looked in. Null for any other failure.
+    /// </summary>
+    internal static (string Name, string Version, string? Location)? MissingFramework(string? stderr)
+    {
+        if (stderr is null || !stderr.Contains("You must install or update .NET", StringComparison.Ordinal))
+        {
+            return null;
+        }
+        var framework = Regex.Match(stderr, @"^Framework: '(?<name>[^']+)', version '(?<version>[^']+)'",
+            RegexOptions.Multiline);
+        if (!framework.Success)
+        {
+            return null;
+        }
+        var location = Regex.Match(stderr, @"^\.NET location: (?<dir>.+?)\s*$", RegexOptions.Multiline);
+        return (framework.Groups["name"].Value, framework.Groups["version"].Value,
+            location.Success ? location.Groups["dir"].Value : null);
     }
 }
 

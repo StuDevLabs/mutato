@@ -405,7 +405,7 @@ public static partial class Orchestrator
         public string? SelectionProblem() => ColdSelectionProblem(Plan.Selection, EffHost, Tests, TestDir);
 
         /// <summary>Warm/coverage workers run out-of-process (`dotnet exec Mutato.Cli.dll --worker`); WorkerPool owns the
-        /// spawn recipe (incl. the synthesized shared-framework runtimeconfig) and hands back a Worker to talk to each
+        /// spawn recipe (incl. the runtimeconfig synthesized from the tests' own) and hands back a Worker to talk to each
         /// one over stdio.</summary>
         public void OpenPool(Activity? run, RunUi ui)
         {
@@ -452,6 +452,8 @@ public static partial class Orchestrator
                 : Path.GetFileName(Tests);
 
             var runnerSettings = RunHistory.RunnerSettingsOf(Tests);
+            // A suite the selection leaves nothing in opens no pool, and takes no part in the history.
+            var runtime = Pool?.RuntimeSetup ?? "";
 
             string Setup(BuiltTarget t, bool optimized) => RunHistory.SetupOf(
                 suiteId,
@@ -459,7 +461,8 @@ public static partial class Orchestrator
                 Plan.Bt.Configuration,
                 Plan.Selection,
                 optimized,
-                runnerSettings);
+                runnerSettings,
+                runtime);
 
             Setups = Targets.Select(t => Setup(t, Optimized(t))).ToArray();
             // The suite-wide records describe every target it reaches, so they are optimized when any of those is: a
