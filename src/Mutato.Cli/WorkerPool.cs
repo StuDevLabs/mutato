@@ -159,7 +159,7 @@ public sealed class WorkerPool : IDisposable
     }
 
     /// <summary>When <see cref="HooksOff"/>: a copy of the tests' runtimeconfig (and its dev file) with only the
-    /// startup-hook switch turned on, in a folder of its own, under the tests' file name. The build output is
+    /// startup-hook switch turned on, in a folder of its own in the run's temp folder, under the tests' file name. The build output is
     /// untrimmed, so nothing the switch guards is missing; every other property stays the suite's. Null when the
     /// tests' own file serves.</summary>
     static string? HooksOnCopy(string tests)
@@ -171,7 +171,9 @@ public sealed class WorkerPool : IDisposable
         var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
         var config = JsonNode.Parse(File.ReadAllText(testRc), documentOptions: RuntimeConfigJson)!.AsObject();
         config["runtimeOptions"]!["configProperties"]![HooksSwitch] = true;
-        var dir = Directory.CreateTempSubdirectory("mutato-runtimeconfig-").FullName;
+        // In the run's own temp folder, which an Environment.Exit or a killed run's successor still clears.
+        var dir = Directory.CreateDirectory(
+            Path.Combine(RunTemp.Current.Dir, "runtimeconfig-" + Guid.NewGuid().ToString("N")[..8])).FullName;
         var copy = Path.Combine(dir, Path.GetFileName(testRc));
         File.WriteAllText(copy, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         if (File.Exists(Path.ChangeExtension(testRc, ".dev.json")))
