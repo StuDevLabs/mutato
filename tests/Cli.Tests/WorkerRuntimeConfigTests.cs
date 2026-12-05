@@ -254,6 +254,19 @@ public class WorkerRuntimeConfigTests
         await Assert.That((string?)Options(config)["rollForward"]).IsEqualTo("Minor");
     }
 
+    [Test]
+    public async Task A_newer_suites_extra_framework_keeps_its_own_version()
+    {
+        var config = Synthesize("""
+            { "runtimeOptions": { "frameworks": [
+              { "name": "Microsoft.NETCore.App", "version": "11.0.0" },
+              { "name": "Microsoft.AspNetCore.App", "version": "11.0.1", "rollForward": "Disable" } ] } }
+            """);
+
+        await Assert.That(Frameworks(config))
+            .IsEquivalentTo(["Microsoft.NETCore.App 11.0.0", "Microsoft.AspNetCore.App 11.0.1"]);
+    }
+
     private static string TempDir()
     {
         var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "worker-runtime-config", Guid.NewGuid().ToString("N"));

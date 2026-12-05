@@ -473,9 +473,13 @@ public sealed class WorkerPool : IDisposable
             .Where(f => (string?)f["name"] is { } n && !n.Equals(CoreFramework, StringComparison.OrdinalIgnoreCase))
             .DistinctBy(f => (string)f["name"]!, StringComparer.OrdinalIgnoreCase))
         {
-            var extra = new JsonObject { ["name"] = (string?)entry["name"], ["version"] = core };
-            // The host applies each entry's own rollForward separately, so a newer suite's ASP.NET entry keeps its
-            // policy the way the core entry does below; otherwise mutato's policy stands for every framework.
+            // A newer suite's entry is kept as it asked: its own version (ASP.NET 11.0.1 beside core 11.0.0) and its
+            // own rollForward, which the host applies per entry, so Disable still finds the exact version it named.
+            // Otherwise every framework follows mutato's runtime and policy, as it always has.
+            var version = testsNewer && entry["version"]?.GetValueKind() == JsonValueKind.String
+                ? (string)entry["version"]!
+                : core;
+            var extra = new JsonObject { ["name"] = (string?)entry["name"], ["version"] = version };
             if (testsNewer && entry["rollForward"] is { } entryRollForward)
             {
                 extra["rollForward"] = entryRollForward.DeepClone();
