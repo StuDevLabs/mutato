@@ -1,35 +1,102 @@
 /* Mutato landing page — "toy sticker" aesthetic: cream paper, chunky ink
    outlines, hard offset shadows, Fredoka display + Nunito body. */
 
+/* Light and dark follow the system (color-scheme below), unless the visitor picked one in the
+   docs' theme menu: PageHead.astro copies that choice to <html data-theme>. Every themed colour
+   is a light-dark() pair, light first; the dark side is the docs' Starlight palette. */
 :root {
-  --cream: #fef4dc;
-  --cream-panel: #fffdf6;
-  --ink: #23201c;
+  color-scheme: light dark;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+:root {
+  /* Page paper, the panels on it, and body text. */
+  --bg: light-dark(#fef4dc, #17181c);
+  --panel: light-dark(#fff, #24262f);
+  --panel-tint: light-dark(#fffdf6, #1e2026);
+  --ink: light-dark(#23201c, #eceef3);
+  /* Sticker outlines and hard shadows. The ink in light mode; near-black in dark, so the
+     outline still reads as a cut edge with the panels sitting lighter than the page. */
+  --line: light-dark(#23201c, #08090b);
+  --dot: light-dark(#e7ba5f, #2b2e37);
+  --muted: light-dark(#6a6154, #a3a6af);
+  --muted-strong: light-dark(#5a5245, #c1c3c8);
+  --hairline: light-dark(rgba(35, 32, 28, 0.12), rgba(255, 255, 255, 0.1));
+  --tint: light-dark(rgba(35, 32, 28, 0.07), rgba(255, 255, 255, 0.08));
+  --tint-strong: light-dark(rgba(35, 32, 28, 0.09), rgba(255, 255, 255, 0.11));
+
+  /* The ink bands (explainer, CTA, trust spotlight, code snippets): ink on cream in light mode,
+     a well darker than the page in dark, edged so it doesn't dissolve into it. */
+  --band: light-dark(#23201c, #0e0f12);
+  --band-edge: light-dark(#23201c, #2b2e37);
+  --band-card: light-dark(#2c2823, #1b1d23);
+  --band-well: light-dark(#171512, #08090b);
+  --on-band: light-dark(#fef4dc, #eceef3);
+
   /* White labels need darker fills than the brand --green and --red (white on those is
      3.2:1 and 3.1:1): --green-fill is 5.1:1 and --red-fill 4.6:1 under white text.
-     --green-dark is the green for text (4.9:1 on cream, 5.4:1 on white). --red-text is
-     the red for display type only (3.7:1 on cream, the 3:1 bar for large text);
-     body-size red would need darker still. */
+     --green-dark is the green for text (4.9:1 on cream, 5.4:1 on white; in dark, the docs'
+     link green). --red-text is the red for display type only (3.7:1 on cream, the 3:1 bar for
+     large text); body-size red would need darker still. */
   --green: #3fa34d;
   --green-fill: #2a7d36;
-  --green-dark: #267a33;
+  --green-dark: light-dark(#267a33, #6fd07d);
   --orange: #e7a94e;
   --red: #ff5a3c;
   --red-fill: #d9381e;
-  --red-text: #e5432a;
+  --red-text: light-dark(#e5432a, #ff7a5e);
   --peach: #ff9a7a;
-  --dot: #e7ba5f;
-  --muted: #6a6154;
-  --muted-strong: #5a5245;
+  /* Text on the always-light fills (the orange badge). */
+  --ink-on-light: #23201c;
+  --tag-yes-text: light-dark(#1f6428, #9be3a5);
+  --tag-partial-text: light-dark(#5c3a04, #f6cf8f);
+  --mascot-shadow: light-dark(rgba(35, 32, 28, 0.12), rgba(0, 0, 0, 0.45));
 
   --font-display: var(--font-fredoka);
   --font-body: var(--font-nunito);
   --font-mono: var(--font-jetbrains-mono);
 
-  --shadow-sm: 3px 3px 0 var(--ink);
-  --shadow: 4px 4px 0 var(--ink);
-  --shadow-lg: 5px 5px 0 var(--ink);
+  --shadow-sm: 3px 3px 0 var(--line);
+  --shadow: 4px 4px 0 var(--line);
+  --shadow-lg: 5px 5px 0 var(--line);
   --radius: 16px;
+}
+
+/* Browsers without light-dark() (Safari before 17.5) would drop every declaration that reads a
+   token above, so they keep the light theme, as before dark mode existed: the same light values,
+   and light form controls and scrollbars. :root[data-theme] too, so a dark theme saved in the docs
+   can't set color-scheme over it. */
+@supports not (color: light-dark(#000, #fff)) {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+    --bg: #fef4dc;
+    --panel: #fff;
+    --panel-tint: #fffdf6;
+    --ink: #23201c;
+    --line: #23201c;
+    --dot: #e7ba5f;
+    --muted: #6a6154;
+    --muted-strong: #5a5245;
+    --hairline: rgba(35, 32, 28, 0.12);
+    --tint: rgba(35, 32, 28, 0.07);
+    --tint-strong: rgba(35, 32, 28, 0.09);
+    --band: #23201c;
+    --band-edge: #23201c;
+    --band-card: #2c2823;
+    --band-well: #171512;
+    --on-band: #fef4dc;
+    --green-dark: #267a33;
+    --red-text: #e5432a;
+    --tag-yes-text: #1f6428;
+    --tag-partial-text: #5c3a04;
+    --mascot-shadow: rgba(35, 32, 28, 0.12);
+  }
 }
 
 * {
@@ -44,7 +111,7 @@ html {
 
 body {
   margin: 0;
-  background: var(--cream);
+  background: var(--bg);
   color: var(--ink);
   font-family: var(--font-body);
   font-weight: 600;
@@ -91,11 +158,11 @@ p {
   left: 10px;
   z-index: 100;
   padding: 10px 18px;
-  background: var(--cream-panel);
+  background: var(--panel-tint);
   color: var(--ink);
   font-family: var(--font-display);
   font-weight: 600;
-  border: 3px solid var(--ink);
+  border: 3px solid var(--line);
   border-radius: 12px;
   box-shadow: var(--shadow-sm);
   transform: translateY(-200%);
@@ -118,7 +185,7 @@ main[tabindex='-1']:focus {
 .explainer :focus-visible,
 .ink-band :focus-visible,
 .cta-card :focus-visible {
-  outline-color: var(--cream);
+  outline-color: var(--on-band);
 }
 
 /* ---------- buttons / pills ---------- */
@@ -130,7 +197,7 @@ main[tabindex='-1']:focus {
   font-weight: 600;
   font-size: 17px;
   padding: 14px 26px;
-  border: 3px solid var(--ink);
+  border: 3px solid var(--line);
   border-radius: 14px;
   box-shadow: var(--shadow);
   text-decoration: none;
@@ -139,18 +206,18 @@ main[tabindex='-1']:focus {
 }
 .btn:hover {
   transform: translate(-2px, -2px);
-  box-shadow: 6px 6px 0 var(--ink);
+  box-shadow: 6px 6px 0 var(--line);
 }
 .btn:active {
   transform: translate(2px, 2px);
-  box-shadow: 2px 2px 0 var(--ink);
+  box-shadow: 2px 2px 0 var(--line);
 }
 .btn--primary {
   background: var(--green-fill);
   color: #fff;
 }
 .btn--ghost {
-  background: #fff;
+  background: var(--panel);
   color: var(--ink);
 }
 
@@ -160,7 +227,7 @@ main[tabindex='-1']:focus {
   gap: 8px;
   background: var(--green-fill);
   color: #fff;
-  border: 2.5px solid var(--ink);
+  border: 2.5px solid var(--line);
   border-radius: 99px;
   padding: 6px 16px;
   font-family: var(--font-display);
@@ -178,8 +245,8 @@ main[tabindex='-1']:focus {
   font-size: 14px;
   font-weight: 500;
   padding: 14px 20px;
-  background: #fff;
-  border: 3px solid var(--ink);
+  background: var(--panel);
+  border: 3px solid var(--line);
   border-radius: 14px;
   box-shadow: var(--shadow);
   /* wrap the command rather than force horizontal overflow on small screens */
@@ -202,7 +269,7 @@ main[tabindex='-1']:focus {
    leading, so h1/h2 override below. */
 .paper {
   display: inline;
-  background: var(--cream);
+  background: var(--bg);
   padding: 0.24em 0.42em;
   border-radius: 0.55em;
   box-decoration-break: clone;
@@ -220,9 +287,9 @@ h2 > .paper,
   position: sticky;
   top: 0;
   z-index: 20;
-  background: color-mix(in srgb, var(--cream) 88%, transparent);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(6px);
-  border-bottom: 2px solid rgba(35, 32, 28, 0.12);
+  border-bottom: 2px solid var(--hairline);
 }
 .nav__inner {
   display: flex;
@@ -261,10 +328,10 @@ h2 > .paper,
   white-space: nowrap;
 }
 .nav__links a:hover {
-  background: rgba(35, 32, 28, 0.07);
+  background: var(--tint);
 }
 .nav__link--active {
-  background: rgba(35, 32, 28, 0.09);
+  background: var(--tint-strong);
 }
 .nav__gh {
   display: inline-flex;
@@ -273,7 +340,7 @@ h2 > .paper,
   padding: 9px 16px !important;
   background: var(--red-fill);
   color: #fff;
-  border: 2.5px solid var(--ink);
+  border: 2.5px solid var(--line);
   border-radius: 99px;
   box-shadow: var(--shadow-sm);
 }
@@ -370,9 +437,9 @@ h2 > .paper,
 
 /* ---------- explainer strip ---------- */
 .explainer {
-  background: var(--ink);
-  color: var(--cream);
-  border: 3px solid var(--ink);
+  background: var(--band);
+  color: var(--on-band);
+  border: 3px solid var(--band-edge);
   border-radius: 22px;
   padding: 34px 34px;
   display: grid;
@@ -395,7 +462,7 @@ h2 > .paper,
 .explainer p {
   margin: 0;
   font-size: 16.5px;
-  color: rgba(254, 244, 220, 0.82);
+  color: color-mix(in srgb, var(--on-band) 82%, transparent);
 }
 .explainer code {
   font-family: var(--font-mono);
@@ -412,8 +479,8 @@ h2 > .paper,
   gap: 22px;
 }
 .card {
-  background: #fff;
-  border: 3px solid var(--ink);
+  background: var(--panel);
+  border: 3px solid var(--line);
   border-radius: 18px;
   padding: 26px;
   box-shadow: var(--shadow-lg);
@@ -448,8 +515,8 @@ h2 > .paper,
 }
 .step {
   position: relative;
-  background: var(--cream-panel);
-  border: 3px solid var(--ink);
+  background: var(--panel-tint);
+  border: 3px solid var(--line);
   border-radius: 16px;
   padding: 24px 22px 22px;
   box-shadow: var(--shadow);
@@ -462,7 +529,7 @@ h2 > .paper,
   height: 34px;
   background: var(--green-fill);
   color: #fff;
-  border: 2.5px solid var(--ink);
+  border: 2.5px solid var(--line);
   border-radius: 10px;
   font-family: var(--font-display);
   font-weight: 700;
@@ -494,7 +561,7 @@ h2 > .paper,
   width: 100%;
   height: auto;
   aspect-ratio: 1176 / 636;
-  border: 3px solid var(--ink);
+  border: 3px solid var(--line);
   border-radius: 16px;
   box-shadow: var(--shadow-lg);
 }
@@ -527,7 +594,7 @@ h2 > .paper,
   aspect-ratio: 1872 / 1200;
   /* The window is dark; match it so the frame doesn't flash cream before the poster. */
   background: #17181c;
-  border: 3px solid var(--ink);
+  border: 3px solid var(--line);
   border-radius: 16px;
   box-shadow: var(--shadow-lg);
 }
@@ -539,12 +606,13 @@ h2 > .paper,
 }
 .cta-card {
   display: inline-block;
-  background: var(--ink);
-  color: var(--cream);
+  background: var(--band);
+  color: var(--on-band);
   border-radius: 22px;
   padding: 40px 48px;
   transform: rotate(-1deg);
-  box-shadow: var(--shadow-lg);
+  /* An inset edge rather than a border, so light mode (ink on ink) keeps its size. */
+  box-shadow: inset 0 0 0 3px var(--band-edge), var(--shadow-lg);
   max-width: 100%;
 }
 .cta-card h2 {
@@ -555,12 +623,12 @@ h2 > .paper,
 }
 .cta-card p {
   margin: 0 0 22px;
-  color: rgba(254, 244, 220, 0.78);
+  color: color-mix(in srgb, var(--on-band) 78%, transparent);
   font-size: 15px;
 }
 .cta-card .cmd {
-  background: #2a2621;
-  color: #e7e2d6;
+  background: var(--band-card);
+  color: var(--on-band);
   border-color: #000;
 }
 .cta-card .cmd .prompt {
@@ -569,7 +637,7 @@ h2 > .paper,
 
 /* ---------- footer ---------- */
 .footer {
-  border-top: 2px solid rgba(35, 32, 28, 0.12);
+  border-top: 2px solid var(--hairline);
   padding-block: 30px 44px;
 }
 .footer__inner {

@@ -88,6 +88,11 @@ const { class: className, animate = true, title } = Astro.props;
     width: 100%;
     height: auto;
   }
+  /* Overrides the fill attribute so the ground shadow shows on the dark theme too; the
+     fallback is for the share card, which renders the artwork without the site's tokens. */
+  .mascot__shadow {
+    fill: var(--mascot-shadow, rgba(35, 32, 28, 0.12));
+  }
   .mascot__eye {
     transform-origin: 124px 110px;
   }
