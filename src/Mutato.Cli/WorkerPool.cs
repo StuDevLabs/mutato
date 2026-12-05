@@ -372,7 +372,7 @@ public sealed class WorkerPool : IDisposable
                 {
                     writer.Write(config.ToJsonString());
                 }
-                return (outPath, RuntimeKey(config));
+                return (outPath, RuntimeKey(config, testNode));
             }
         }
         catch { }
@@ -382,13 +382,21 @@ public sealed class WorkerPool : IDisposable
     /// <summary>How the run history keys a synthesized runtimeconfig: the Microsoft.NETCore.App version the worker asks
     /// for, then a hash of its runtimeOptions with every object's keys in ordinal order, which covers the tests'
     /// configProperties, their extra shared frameworks and the rollForward that came with a newer runtime. The same
-    /// options give the same key whatever order a file lists them in.</summary>
-    internal static string RuntimeKey(JsonObject config)
+    /// options give the same key whatever order a file lists them in. <paramref name="tests"/>, the tests' own
+    /// runtimeconfig, is hashed beside it: the cold phase's bare <c>dotnet exec</c> starts from that file, not the
+    /// synthesized one, so a change only it sees (tests moved from 8.0.0 to 9.0.0, both hosted on mutato's runtime
+    /// here) must still stop reuse.</summary>
+    internal static string RuntimeKey(JsonObject config, JsonObject? tests = null)
     {
         var ro = config["runtimeOptions"] as JsonObject;
         var core = ro is null ? null : CoreVersion(Frameworks(ro));
         var canonical = new StringBuilder();
         Canonical(ro, canonical);
+        if (tests?["runtimeOptions"] is JsonObject testsRo)
+        {
+            canonical.Append("|tests:");
+            Canonical(testsRo, canonical);
+        }
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())))[..16];
         return $"{core ?? "?"}:{hash}";
 
@@ -461,11 +469,18 @@ public sealed class WorkerPool : IDisposable
 
         var coreEntry = new JsonObject { ["name"] = CoreFramework, ["version"] = core };
         var frameworks = new JsonArray { coreEntry };
-        foreach (var name in testsFx.Select(f => (string?)f["name"])
-            .Where(n => n is not null && !n.Equals(CoreFramework, StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var entry in testsFx
+            .Where(f => (string?)f["name"] is { } n && !n.Equals(CoreFramework, StringComparison.OrdinalIgnoreCase))
+            .DistinctBy(f => (string)f["name"]!, StringComparer.OrdinalIgnoreCase))
         {
-            frameworks.Add(new JsonObject { ["name"] = name, ["version"] = core });
+            var extra = new JsonObject { ["name"] = (string?)entry["name"], ["version"] = core };
+            // The host applies each entry's own rollForward separately, so a newer suite's ASP.NET entry keeps its
+            // policy the way the core entry does below; otherwise mutato's policy stands for every framework.
+            if (testsNewer && entry["rollForward"] is { } entryRollForward)
+            {
+                extra["rollForward"] = entryRollForward.DeepClone();
+            }
+            frameworks.Add(extra);
         }
         ro.Remove("framework");
         ro["frameworks"] = frameworks;

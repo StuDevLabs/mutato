@@ -222,6 +222,38 @@ public class WorkerRuntimeConfigTests
         await Assert.That(newer).StartsWith("11.0.0:");
     }
 
+    [Test]
+    public async Task The_history_key_moves_with_a_tests_runtime_change_the_worker_config_hides()
+    {
+        // Both stay on mutato's net10 runtime in the worker, but the cold phase's bare exec runs on what the tests ask for.
+        const string Net8 = """
+            { "runtimeOptions": { "framework": { "name": "Microsoft.NETCore.App", "version": "8.0.0" } } }
+            """;
+        var net9 = Net8.Replace("8.0.0", "9.0.0");
+        var key8 = WorkerPool.RuntimeKey(Synthesize(Net8), JsonNode.Parse(Net8)!.AsObject());
+        var key9 = WorkerPool.RuntimeKey(Synthesize(net9), JsonNode.Parse(net9)!.AsObject());
+
+        await Assert.That(Synthesize(net9).ToJsonString()).IsEqualTo(Synthesize(Net8).ToJsonString());
+        await Assert.That(key9).IsNotEqualTo(key8);
+        await Assert.That(key8).StartsWith("10.0.0:");
+    }
+
+    [Test]
+    public async Task A_newer_suites_extra_frameworks_keep_their_own_roll_forward()
+    {
+        var config = Synthesize("""
+            { "runtimeOptions": { "rollForward": "Minor", "frameworks": [
+              { "name": "Microsoft.NETCore.App", "version": "11.0.0", "rollForward": "LatestMajor" },
+              { "name": "Microsoft.AspNetCore.App", "version": "11.0.0", "rollForward": "LatestMajor" },
+              { "name": "Microsoft.WindowsDesktop.App", "version": "11.0.0" } ] } }
+            """);
+        var fx = Options(config)["frameworks"]!.AsArray();
+
+        await Assert.That((string?)fx[1]!["rollForward"]).IsEqualTo("LatestMajor");
+        await Assert.That(fx[2]!["rollForward"]).IsNull();
+        await Assert.That((string?)Options(config)["rollForward"]).IsEqualTo("Minor");
+    }
+
     private static string TempDir()
     {
         var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "worker-runtime-config", Guid.NewGuid().ToString("N"));
