@@ -17,11 +17,26 @@
       "enabled": false
     },
     {
-      "description": "Every Renovate push reruns engine-tests (~12 min on the 4-vCPU Depot runner, billed at 2x), and one PR per package meant a run per package per release: the TUnit PR alone took 14 engine-tests runs in Oct-Nov 2026. Batch every non-major NuGet bump (packages, dotnet tools, global.json) into one weekly PR; with updateNotScheduled false above, it is only rebased or re-pushed inside the Monday window. Meziantou.Analyzer is left out so its monthly rule below keeps its own schedule.",
+      "description": "Mutato's own process: the CLI, csc-mutato/fsc-mutato's other packages, our four test suites, the sample, the SDK and dotnet tools. Since ADR 0003 none of this loads into a suite's process (the worker runs in the suite's own app), so these are ordinary application dependencies and our own tests are the whole check. Every Renovate push reruns engine-tests (~12 min on the 4-vCPU Depot runner, billed at 2x), so all non-major bumps come as one weekly PR; with updateNotScheduled false above, it is only rebased or re-pushed inside the Monday window. The compilers and Meziantou.Analyzer have rules of their own below, and tests/fixtures/** is its own group.",
       "matchManagers": ["nuget"],
+      "matchFileNames": ["!tests/fixtures/**"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
-      "matchPackageNames": ["!Meziantou.Analyzer"],
+      "matchPackageNames": ["!Meziantou.Analyzer", "!Microsoft.CodeAnalysis.CSharp", "!FSharp.Compiler.Service"],
       "groupName": "NuGet non-major"
+    },
+    {
+      "description": "Roslyn (csc-mutato) and FCS (fsc-mutato) only analyse and rewrite: the SDK's own csc and fsc do the real compile. They should stay ahead of the SDK, not behind it: an older Roslyn can't parse a newer C# that the user's SDK accepts, and Generators.cs skips source generators built against a Roslyn newer than ours. FCS changes its API in minor releases (43.13 changed FSharpSourceTokenizer's constructor), so these bumps often need code changes and come on their own PR, majors included, so they never hold up the rest of the NuGet batch. The test projects' Roslyn moves with csc-mutato's.",
+      "matchManagers": ["nuget"],
+      "matchFileNames": ["!tests/fixtures/**"],
+      "matchPackageNames": ["Microsoft.CodeAnalysis.CSharp", "FSharp.Compiler.Service"],
+      "groupName": "Roslyn and FCS"
+    },
+    {
+      "description": "The test fixtures are the suites mutato is tested on, and since ADR 0003 they are its early warning. Each driver is compiled against the oldest framework version mutato supports and binds the suite's own, newer copy at run time, so the break left is a framework release that changes an API a driver uses; only fixtures on the latest versions see that before users do. So every fixture takes every release, majors included (as a separate '(major)' PR), unless a rule below holds it on purpose: a minimum-version fixture, or one kept per major. A red build here is a product bug to fix or file, not churn. Meziantou.Analyzer keeps its monthly rule.",
+      "matchManagers": ["nuget"],
+      "matchFileNames": ["tests/fixtures/**"],
+      "matchPackageNames": ["!Meziantou.Analyzer"],
+      "groupName": "test fixtures"
     },
     {
       "description": "web/ (the Astro site) is paths-ignored by engine-tests, so these bumps are cheap, but one weekly PR is still less churn than one per package.",
@@ -45,6 +60,12 @@
       "schedule": ["before 4am on the first day of the month"]
     },
     {
+      "description": "The .NET release band (SDK, Microsoft.Extensions.*, Microsoft.Data.Sqlite) moves to a new major by hand, together with the target frameworks, not through a Renovate PR. Since #809 mutato no longer has to run on the newest .NET to run a suite that targets it, so a new .NET major is not needed to support new suites.",
+      "matchPackageNames": ["dotnet-sdk", "Microsoft.Extensions.**", "Microsoft.Data.Sqlite", "Microsoft.Data.Sqlite.**"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "Mutato.MtpDriver's MTP pin is a deliberate compile-time floor that must LAG the newest ecosystem MTP, or the MtpRollForward fixture can no longer prove roll-forward (guarded by IsolatedMtpHostTests).",
       "matchFileNames": ["src/Mutato.MtpDriver/**"],
       "matchPackageNames": [
@@ -54,9 +75,22 @@
       "enabled": false
     },
     {
-      "description": "The fixtures' and Cli.Tests' xUnit v3 stays on 3.x on purpose: the in-process xUnit host has a driver per major (#363), 3.x on Mutato.Xunit3Driver and 4.x on Mutato.XunitDriver (both pinned below), and a major bump in the fixtures would turn the 3.x coverage into more 4.x coverage, which XunitV3Four already has. Minor and patch bumps still come in the weekly NuGet batch.",
+      "description": "The xUnit v3 3.x fixtures and Cli.Tests stay on 3.x on purpose: the in-process xUnit host has a driver per major (#363), 3.x on Mutato.Xunit3Driver and 4.x on Mutato.XunitDriver (both pinned below), and a major bump of the 3.x projects would turn the 3.x coverage into more 4.x coverage, which XunitV3Four already has. Only projects currently on 3.x are held: the 4.x fixtures take the next major, as the latest-version fixtures. Minor and patch bumps still come in the weekly batches.",
       "matchPackageNames": ["xunit.v3", "xunit.v3.*", "xunit.runner.visualstudio"],
+      "matchCurrentVersion": "/^3\\./",
       "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "The NUnit 4.x fixtures (HungVsTest, NUnitMtp, NUnitVsTest, RerunDrift.NUnit) stay on 4.x on purpose: NUnitNative already runs NUnit 5 and NUnit3VsTest runs 3.14, so these are the only NUnit 4 coverage. NUnit 5 changed FrameworkController (StopRun has no force flag), so the 4.x shape is worth keeping. Only projects currently on 4.x are held: NUnitNative takes the next major.",
+      "matchPackageNames": ["NUnit"],
+      "matchCurrentVersion": "/^4\\./",
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "xUnit v2 and Verify.Xunit are deprecated in favour of xUnit v3 and Verify.XunitV3, which the fixtures also cover. The v2 fixtures exist so mutato keeps running v2 suites, so they stay on v2 and take no updates.",
+      "matchPackageNames": ["xunit", "Verify.Xunit"],
       "enabled": false
     },
     {
@@ -77,6 +111,11 @@
     {
       "description": "MtpOlderFloor deliberately pins TUnit 1.0.0 — the fixture exists to prove the driver still binds a suite whose Microsoft.Testing.Platform (2.0.1, the bottom of the supported range) is OLDER than the driver's compiled floor, so its MTP must stay behind that pin (guarded by IsolatedMtpHostTests).",
       "matchFileNames": ["tests/fixtures/MtpOlderFloor/**"],
+      "enabled": false
+    },
+    {
+      "description": "TUnitOlderLostFailure deliberately pins TUnit 1.66: that release read the MTP client info unguarded when it reported a failure, so a host without one lost every failure and a red baseline read green (TUnitRunnerHostTests.A_failure_on_an_older_TUnit_reaches_the_baseline). On a newer TUnit the test still passes but no longer tests anything.",
+      "matchFileNames": ["tests/fixtures/TUnitOlderLostFailure/**"],
       "enabled": false
     },
     {
