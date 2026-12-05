@@ -236,7 +236,7 @@ internal static class Doctor
         new("Task.Delay", DoctorLevel.Warn, new(@"\bTask\.Delay\b"),
             "a fixed delay or a poll loop: it waits the same whether the code is done or not, and a mutant that "
             + "slows the code turns it into a flaky timeout",
-            "await the completion itself (a TaskCompletionSource the code completes, WaitAsync on a token), or a fake clock"),
+            "await the completion itself (a TaskCompletionSource the code completes, WaitAsync on a token), or advance a fake clock (FakeTimeProvider)"),
         new("spin wait", DoctorLevel.Warn,
             new(@"\bSpinWait\.SpinUntil\s*\(|\bThread\.SpinWait\s*\(|\bwhile\s*\([^)]*\)\s*(;|\{\s*\})"),
             "busy-waiting burns a core: under mutation testing several workers do it at once, and the CPU starvation "

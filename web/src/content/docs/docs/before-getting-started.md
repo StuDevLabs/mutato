@@ -34,7 +34,7 @@ its test code, then reports:
 
 - the test framework and version, and the host Mutato will run it on;
 - libraries that matter under mutation testing: Verify, browser automation,
-  containers;
+  containers, and `FakeTimeProvider` without the hooks that guard it;
 - code that makes runs slow or noisy: `Thread.Sleep`, `Task.Delay`, spin waits,
   disk access, `Process.Start`, real network calls, and test categories Mutato
   can't select by.
@@ -192,11 +192,49 @@ worker.Start();
 await processed.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 ```
 
-For code that waits on time itself (retries, backoff, timeouts, schedules),
-inject a `TimeProvider` and drive it from the test with `FakeTimeProvider`
-(`Microsoft.Extensions.TimeProvider.Testing`). Waiting then costs nothing, and
-the [cooperative hooks](/docs/hooks/) can kill a mutant that inflates a delay
-before the wait even starts.
+### Fake the clock with `FakeTimeProvider`
+
+Some code waits on time itself: retries, backoff, timeouts, schedules, cache
+expiry. There's no signal to wait for, so the test either sleeps for real or
+the code needs a clock it can be handed. Since .NET 8, that clock is
+`TimeProvider`. Take one in the constructor (`TimeProvider.System` in
+production) and route timers, delays and `GetUtcNow()` through it. On older
+targets, the `Microsoft.Bcl.TimeProvider` package provides the same type.
+
+In the test, pass a `FakeTimeProvider` from
+`Microsoft.Extensions.TimeProvider.Testing` and move time forward yourself:
+
+```csharp
+var time = new FakeTimeProvider();
+var client = new RetryingClient(flakyHandler, time); // backs off 2 s, then 4 s
+
+var call = client.SendAsync(request);
+time.Advance(TimeSpan.FromSeconds(6)); // both backoffs pass instantly
+
+await Assert.That(await call).IsEqualTo(expected);
+```
+
+A test of a 30-second retry policy now finishes in milliseconds, and it gives
+the same answer on a busy machine as on an idle one. Time only moves when the
+test says so.
+
+Under Mutato, one more step pays off. A mutant that lengthens a delay (`2 s`
+becomes `2 h`, or a backoff that never stops doubling) leaves a fake-clock test
+waiting for a timer the test will never advance far enough to fire. Mutato's
+timeout still kills that mutant, but only at the deadline, and it takes the
+worker down with it. Wrap the fake in `MutationTimeGuard.Wrap` from the
+optional `Mutato.Testing` package (`mutato init --hooks` adds it), and the
+mutant fails the moment it asks for the inflated delay:
+
+```csharp
+var time = new FakeTimeProvider();
+var client = new RetryingClient(flakyHandler, MutationTimeGuard.Wrap(time));
+time.Advance(TimeSpan.FromSeconds(6)); // keep driving the original fake
+```
+
+Outside a mutation run the wrapper passes everything through, so it can stay
+in place. [Cooperative hooks](/docs/hooks/) explains how it decides what
+counts as inflated.
 
 ## Don't spin the CPU
 
