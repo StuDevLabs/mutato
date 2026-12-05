@@ -67,6 +67,36 @@
   --radius: 16px;
 }
 
+/* Browsers without light-dark() (Safari before 17.5) would drop every declaration that reads a
+   token above, so they keep the light theme, as before dark mode existed: the same light values,
+   and light form controls and scrollbars. */
+@supports not (color: light-dark(#000, #fff)) {
+  :root {
+    color-scheme: light;
+    --bg: #fef4dc;
+    --panel: #fff;
+    --panel-tint: #fffdf6;
+    --ink: #23201c;
+    --line: #23201c;
+    --dot: #e7ba5f;
+    --muted: #6a6154;
+    --muted-strong: #5a5245;
+    --hairline: rgba(35, 32, 28, 0.12);
+    --tint: rgba(35, 32, 28, 0.07);
+    --tint-strong: rgba(35, 32, 28, 0.09);
+    --band: #23201c;
+    --band-edge: #23201c;
+    --band-card: #2c2823;
+    --band-well: #171512;
+    --on-band: #fef4dc;
+    --green-dark: #267a33;
+    --red-text: #e5432a;
+    --tag-yes-text: #1f6428;
+    --tag-partial-text: #5c3a04;
+    --mascot-shadow: rgba(35, 32, 28, 0.12);
+  }
+}
+
 * {
   box-sizing: border-box;
 }
