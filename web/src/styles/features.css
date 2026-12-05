@@ -27,9 +27,9 @@
   align-items: center;
   gap: 6px;
   padding: 7px 14px;
-  background: #fff;
+  background: var(--panel);
   color: var(--ink);
-  border: 2.5px solid var(--ink);
+  border: 2.5px solid var(--line);
   border-radius: 99px;
   box-shadow: var(--shadow-sm);
   font-family: var(--font-display);
@@ -39,13 +39,13 @@
   transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.08s ease;
 }
 .jump-pill:hover {
-  background: var(--cream-panel);
+  background: var(--panel-tint);
   transform: translate(-1px, -1px);
-  box-shadow: 4px 4px 0 var(--ink);
+  box-shadow: 4px 4px 0 var(--line);
 }
 .jump-pill:active {
   transform: translate(1px, 1px);
-  box-shadow: 1px 1px 0 var(--ink);
+  box-shadow: 1px 1px 0 var(--line);
 }
 
 /* ---------- section rhythm & anchor offset ---------- */
@@ -75,7 +75,7 @@
   grid-column: 1 / -1;
 }
 .card--tint {
-  background: var(--cream-panel);
+  background: var(--panel-tint);
 }
 .card__head {
   display: flex;
@@ -97,7 +97,7 @@
   font-family: var(--font-mono);
   font-size: 0.87em;
   font-weight: 500;
-  background: rgba(35, 32, 28, 0.07);
+  background: var(--tint);
   padding: 1px 6px;
   border-radius: 6px;
   color: var(--ink);
@@ -109,25 +109,25 @@
   align-items: center;
   flex: none;
   padding: 3px 10px;
-  border: 2px solid var(--ink);
+  border: 2px solid var(--line);
   border-radius: 99px;
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 12px;
   line-height: 1.2;
   letter-spacing: 0.02em;
-  box-shadow: 2px 2px 0 var(--ink);
+  box-shadow: 2px 2px 0 var(--line);
 }
 .badge--early {
   background: var(--orange);
-  color: var(--ink);
+  color: var(--ink-on-light);
 }
 .badge--default {
   background: var(--green-fill);
   color: #fff;
 }
 .badge--optin {
-  background: var(--cream);
+  background: var(--bg);
   color: var(--ink);
 }
 
@@ -144,8 +144,8 @@
   display: inline-flex;
   align-items: center;
   padding: 4px 10px;
-  background: var(--cream);
-  border: 2px solid var(--ink);
+  background: var(--bg);
+  border: 2px solid var(--line);
   border-radius: 10px;
   font-size: 13px;
   font-weight: 700;
@@ -173,8 +173,8 @@
 
 /* ---------- host matrix table ---------- */
 .host-card {
-  background: #fff;
-  border: 3px solid var(--ink);
+  background: var(--panel);
+  border: 3px solid var(--line);
   border-radius: 18px;
   padding: 24px 26px;
   box-shadow: var(--shadow-lg);
@@ -214,11 +214,11 @@
   letter-spacing: 0.06em;
   color: var(--muted-strong);
   padding: 8px 12px 10px;
-  border-bottom: 2.5px solid var(--ink);
+  border-bottom: 2.5px solid var(--line);
 }
 .host-table td {
   padding: 11px 12px;
-  border-bottom: 1.5px solid rgba(35, 32, 28, 0.12);
+  border-bottom: 1.5px solid var(--hairline);
   color: var(--muted);
   vertical-align: top;
 }
@@ -233,9 +233,9 @@
 
 /* ---------- dark ink trust spotlight ---------- */
 .ink-band {
-  background: var(--ink);
-  color: var(--cream);
-  border: 3px solid var(--ink);
+  background: var(--band);
+  color: var(--on-band);
+  border: 3px solid var(--band-edge);
   border-radius: 22px;
   padding: 34px;
   box-shadow: var(--shadow-lg);
@@ -258,12 +258,12 @@
   font-size: clamp(26px, 4.4vw, 36px);
   line-height: 1.15;
   margin: 8px 0 10px;
-  color: var(--cream);
+  color: var(--on-band);
 }
 .ink-band__head p {
   margin: 0;
   font-size: 16px;
-  color: rgba(254, 244, 220, 0.82);
+  color: color-mix(in srgb, var(--on-band) 82%, transparent);
 }
 .ink-cards {
   display: grid;
@@ -271,8 +271,8 @@
   gap: 18px;
 }
 .ink-card {
-  background: #2c2823;
-  border: 2.5px solid rgba(254, 244, 220, 0.2);
+  background: var(--band-card);
+  border: 2.5px solid color-mix(in srgb, var(--on-band) 20%, transparent);
   border-radius: 16px;
   padding: 22px;
 }
@@ -281,28 +281,28 @@
   font-weight: 600;
   font-size: 19px;
   margin: 0 0 8px;
-  color: var(--cream);
+  color: var(--on-band);
 }
 .ink-card p {
   margin: 0;
   font-size: 14.5px;
-  color: rgba(254, 244, 220, 0.78);
+  color: color-mix(in srgb, var(--on-band) 78%, transparent);
 }
 .ink-card ul {
   margin: 10px 0 0;
   padding: 0 0 0 18px;
   font-size: 14px;
-  color: rgba(254, 244, 220, 0.8);
+  color: color-mix(in srgb, var(--on-band) 80%, transparent);
 }
 .ink-card li + li {
   margin-top: 6px;
 }
 .ink-card strong {
-  color: var(--cream);
+  color: var(--on-band);
 }
 .ink-card code {
   background: rgba(255, 255, 255, 0.12);
-  color: var(--cream);
+  color: var(--on-band);
 }
 
 /* ---------- code / terminal strip ---------- */
@@ -313,9 +313,9 @@
   margin-top: 22px;
 }
 .snippet {
-  background: var(--ink);
-  color: var(--cream);
-  border: 3px solid var(--ink);
+  background: var(--band);
+  color: var(--on-band);
+  border: 3px solid var(--band-edge);
   border-radius: 16px;
   padding: 20px 22px;
   box-shadow: var(--shadow);
@@ -354,20 +354,20 @@
   font-size: 15px;
   text-decoration: none;
   padding: 9px 18px;
-  background: var(--cream-panel);
-  border: 2.5px solid var(--ink);
+  background: var(--panel-tint);
+  border: 2.5px solid var(--line);
   border-radius: 12px;
   box-shadow: var(--shadow-sm);
   transition: transform 0.08s ease, box-shadow 0.08s ease;
 }
 .doc-link:hover {
   transform: translate(-1px, -1px);
-  box-shadow: 4px 4px 0 var(--ink);
+  box-shadow: 4px 4px 0 var(--line);
 }
 
 /* ---------- nav active state & mobile polish ---------- */
 .nav__link--active {
-  background: rgba(35, 32, 28, 0.09);
+  background: var(--tint-strong);
 }
 
 /* ---------- CTA actions ---------- */
@@ -380,7 +380,7 @@
   margin-top: 20px;
 }
 .cta-card .btn--ghost {
-  background: var(--cream);
+  background: var(--bg);
   color: var(--ink);
   border-color: #000;
 }

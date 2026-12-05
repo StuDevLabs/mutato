@@ -31,8 +31,17 @@ const canonical = withCanonical ? new URL(Astro.url.pathname, Astro.site).href :
 {
   brandHead.map(({ tag: Tag, attrs }) => <Tag {...attrs} />)
 }
-<meta name="theme-color" content="#fef4dc" />
-<!-- These pages have no dark theme; stop auto-dark user agents from tinting them. -->
-<meta name="color-scheme" content="light" />
+<meta name="theme-color" content="#fef4dc" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#17181c" media="(prefers-color-scheme: dark)" />
+<meta name="color-scheme" content="light dark" />
+<!-- The pages follow the system theme (landing.css), unless the visitor picked light or dark in
+     the docs' theme menu; Starlight keeps that choice under this key. Inline and first, so the
+     page never paints in the other theme. -->
+<script is:inline>
+  try {
+    const theme = localStorage.getItem('starlight-theme');
+    if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  } catch {}
+</script>
 <Fonts />
 <slot />

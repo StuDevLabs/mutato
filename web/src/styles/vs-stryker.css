@@ -16,8 +16,8 @@
 
 /* ---------- comparison category tables ---------- */
 .compare-group {
-  background: #fff;
-  border: 3px solid var(--ink);
+  background: var(--panel);
+  border: 3px solid var(--line);
   border-radius: 18px;
   box-shadow: var(--shadow-lg);
   margin-bottom: 26px;
@@ -31,8 +31,8 @@
   gap: 12px;
   flex-wrap: wrap;
   padding: 18px 24px;
-  background: var(--cream-panel);
-  border-bottom: 2.5px solid var(--ink);
+  background: var(--panel-tint);
+  border-bottom: 2.5px solid var(--line);
 }
 .compare-group__title {
   display: flex;
@@ -95,17 +95,17 @@
   letter-spacing: 0.06em;
   color: var(--muted-strong);
   padding: 11px 18px;
-  background: #fff;
-  border-bottom: 2px solid var(--ink);
+  background: var(--panel);
+  border-bottom: 2px solid var(--line);
 }
 .compare-table thead th.col-mutato-head {
   color: var(--green-dark);
-  background: color-mix(in srgb, var(--green) 9%, #fff);
+  background: color-mix(in srgb, var(--green) 9%, var(--panel));
 }
 
 .compare-table tbody td {
   padding: 14px 18px;
-  border-bottom: 1.5px solid rgba(35, 32, 28, 0.12);
+  border-bottom: 1.5px solid var(--hairline);
   color: var(--muted);
   vertical-align: top;
   line-height: 1.5;
@@ -118,7 +118,7 @@
   color: var(--ink);
 }
 .compare-table tbody td.cell-mutato {
-  background: color-mix(in srgb, var(--green) 4.5%, #fff);
+  background: color-mix(in srgb, var(--green) 4.5%, var(--panel));
   color: var(--ink);
 }
 .compare-table tbody td.cell-stryker {
@@ -129,7 +129,7 @@
   font-family: var(--font-mono);
   font-size: 0.85em;
   font-weight: 500;
-  background: rgba(35, 32, 28, 0.07);
+  background: var(--tint);
   padding: 1px 5px;
   border-radius: 5px;
   color: var(--ink);
@@ -145,25 +145,25 @@
   font-size: 11.5px;
   line-height: 1.2;
   padding: 2px 8px;
-  border: 1.75px solid var(--ink);
+  border: 1.75px solid var(--line);
   border-radius: 99px;
   margin-bottom: 6px;
   vertical-align: middle;
 }
 .tag--yes {
-  background: color-mix(in srgb, var(--green) 18%, #fff);
-  color: #1f6428;
+  background: color-mix(in srgb, var(--green) 18%, var(--panel));
+  color: var(--tag-yes-text);
 }
 .tag--partial {
-  background: color-mix(in srgb, var(--orange) 28%, #fff);
-  color: #5c3a04;
+  background: color-mix(in srgb, var(--orange) 28%, var(--panel));
+  color: var(--tag-partial-text);
 }
 .tag--no {
-  background: rgba(35, 32, 28, 0.07);
+  background: var(--tint);
   color: var(--muted-strong);
 }
 .tag--diff {
-  background: var(--cream);
+  background: var(--bg);
   color: var(--ink);
 }
 
@@ -186,7 +186,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: var(--cream);
+  background: var(--bg);
   padding: 3px 10px;
   border-radius: 99px;
 }
@@ -201,17 +201,17 @@
   gap: 22px;
 }
 .pick-card {
-  background: #fff;
-  border: 3px solid var(--ink);
+  background: var(--panel);
+  border: 3px solid var(--line);
   border-radius: 18px;
   padding: 26px;
   box-shadow: var(--shadow-lg);
 }
 .pick-card--mutato {
-  background: color-mix(in srgb, var(--green) 6%, #fff);
+  background: color-mix(in srgb, var(--green) 6%, var(--panel));
 }
 .pick-card--stryker {
-  background: var(--cream-panel);
+  background: var(--panel-tint);
 }
 .pick-card__head {
   display: flex;
@@ -246,8 +246,8 @@
   gap: 14px;
 }
 .ink-band .snippet {
-  background: #171512;
-  border: 2.5px solid rgba(254, 244, 220, 0.22);
+  background: var(--band-well);
+  border: 2.5px solid color-mix(in srgb, var(--on-band) 22%, transparent);
   box-shadow: none;
 }
 .ink-band .doc-link {

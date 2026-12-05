@@ -14,6 +14,11 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
 - **vs Stryker page** — `src/pages/vs-stryker.astro` (side-by-side comparison with Stryker.NET at `/vs-stryker`).
 - **Docs** — `src/content/docs/docs/*` (Starlight, served under `/docs`).
 - **Brand skin for docs** — `src/styles/theme.css`.
+- **Light and dark** — the hand-built pages follow the system setting, or the docs' theme menu
+  when a visitor picked light or dark there (`src/components/PageHead.astro` reads Starlight's
+  `starlight-theme` key). Every themed colour is a `light-dark()` token at the top of
+  `src/styles/landing.css`, whose dark side is the docs' Starlight palette; style new rules
+  with those tokens (`--bg`, `--panel`, `--ink`, `--line`, `--band`…), not hex values.
 - **Docs for agents** — `/llms.txt`, `/llms-full.txt` and a Markdown twin of every docs
   page (`/docs/getting-started/` → `/docs/getting-started.md`), built from the pages' source
   by `src/lib/agent-markdown.ts` and the endpoints in `src/pages/`. `/llms.txt` lists pages
