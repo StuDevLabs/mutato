@@ -70,7 +70,16 @@ code that doesn't compile with it (a sync twin, #564).
 
 **Warm worker**:
 A long-lived test-host process serving many mutants' reruns in one lane. Fast, but its
-health is an assumption the engine must police rather than trust.
+health is an assumption the engine must police rather than trust. The process is the
+suite's own test app (`dotnet exec tests.dll`) with mutato's **agent** as a startup hook
+(ADR 0003): the suite's runtime, dependencies and settings, mutato as the guest.
+_Avoid_: mutato worker process (the process is never mutato's)
+
+**Agent**:
+The worker side of mutato (`mutato-agent.dll`, src/Mutato.Agent), loaded into the suite's
+own process as a .NET startup hook. It serves the worker protocol and drives the suite
+through a **driver**, a per-framework-family assembly compiled against that family's
+oldest supported version that binds the suite's own copy of the framework.
 
 **Cold one-shot**:
 A fresh process scoring exactly one mutant against the whole suite. A correctness route,

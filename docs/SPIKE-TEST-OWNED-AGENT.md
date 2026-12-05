@@ -1,6 +1,8 @@
 # Spike: the test-owned worker (agent)
 
-**Status:** spike, Dec 5 2026, branch `multi-process-runtime-isolation`. Behind `MUTATO_AGENT=1`; off by default.
+**Status:** spike, Dec 5 2026, branch `multi-process-runtime-isolation`. Adopted: the agent is now the only worker,
+and the classic worker and its compensations are gone ([ADR 0003](adr/0003-the-worker-runs-in-the-suites-own-process.md)).
+The sections below record the spike as it ran, behind a `MUTATO_AGENT=1` switch that no longer exists.
 **Question:** mutato's workers are separate processes already, but each one is *mutato's* process
 (`dotnet exec Mutato.Cli.dll --worker`) with the suite loaded into it. Can the process be the *suite's* own, with
 mutato as a guest, and does that retire the class of bugs where mutato's runtime, `deps.json` or assemblies leak into
@@ -137,20 +139,20 @@ family's floor:
 - The *entry point* doesn't need splitting: the suite's own app is the entry point, and the agent is one small,
   framework-free hook. Splitting at the driver keeps one protocol loop and one set of hosts' semantics.
 
-## Open items before default-on
+## What the full change did with the open items
 
-- **VSTest and xUnit 3.x drivers**, so every host runs in the agent (and AutoMocker/#766, FsToolkit/#340 can be tried).
-- **Startup hooks can be disabled** (`System.StartupHookProvider.IsSupported: false` in a trimmed or AOT-minded test
-  app's runtimeconfig). The parent should read that and fall back, or launch the testhost way
-  (`dotnet exec --runtimeconfig tests.runtimeconfig.json --depsfile tests.deps.json mutato-agent.dll`), which keeps the
-  runtime and deps but not the base directory or entry assembly.
-- **A suite that ships `Mutato.Runtime` / `Mutato.Testing`** at another version: the trusted copy wins over the agent's.
-  Fine while all copies alias corlib cells, but it needs a test.
-- **Packaging**: `agent/` is copied into the CLI's build and publish output; the tool package and the RID packages
-  aren't checked.
-- **The gate's `host: mtp — ... binds mutato's own Microsoft.CodeAnalysis` line** still prints in agent mode, where it
-  is no longer true.
-- **TFM picking (#809)** is orchestrator-side and unchanged. With the agent there is no runtime reason left to cap it
-  at mutato's own.
-- An Engine.Tests fixture pair (net8 suite asserting its runtime; a suite on an older MTP than the driver floor) would
-  pin both findings.
+The spike ended with a list of items before default-on. In the change that made the agent the only worker:
+
+- **VSTest and xUnit 3.x drivers**: `Mutato.VsTestDriver` (ObjectModel 17.0 floor) and `Mutato.Xunit3Driver` (the
+  4.x driver's source against xUnit 3.0.0). The VSTest driver probes the test folder for names the suite's deps.json
+  leaves out, as testhost does (NUnit3TestAdapter's `nunit.engine.api` is one).
+- **Startup hooks disabled**: refused at the host gate with the `StartupHookSupport` fix, rather than a testhost-style
+  fallback that would keep the runtime but not the base directory or entry assembly.
+- **The gate's #565 line** is gone with the shadowed-internals gate.
+- **TFM picking (#809)**: the cap at mutato's runtime is gone.
+- **Packaging**: `agent/` ships in the RID packages (checked with `dotnet pack`; the release workflow now checks each
+  RID package for it). The first pack shipped none: pack's inner build passes `TargetFramework=net10.0` globally, and
+  the net8.0 agent asked for its path under it answered with an unbuilt net10.0 one.
+- **Tests older than .NET 8** (semver's net6.0): their app can't load the net8.0 agent, so they start with
+  `--roll-forward LatestMajor`, on the newest .NET installed, as the classic worker ran them on mutato's net10.
+- Not done: a test of a suite that ships its own `Mutato.Runtime` at another version.
