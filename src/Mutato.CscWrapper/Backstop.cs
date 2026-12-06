@@ -38,8 +38,12 @@ static class Backstop
         var generatedPaths = generatedBefore.Select(t => t.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sourceTrees = baseComp.SyntaxTrees.Where(t => !generatedBefore.Contains(t)).ToList();
         var driver = generators?.Driver;
-        var pristineByPath = sourceTrees.ToDictionary(t => t.FilePath, StringComparer.OrdinalIgnoreCase);
-        var positions = new OriginalPositions.Cache();
+        var original = new Dictionary<string, OriginalPositions>(StringComparer.OrdinalIgnoreCase);
+        foreach (var t in sourceTrees)
+        {
+            original.TryAdd(t.FilePath, new OriginalPositions(t));
+        }
+
         var generatorClock = new System.Diagnostics.Stopwatch();
         var generatorPasses = 0;
 
@@ -181,8 +185,8 @@ static class Backstop
 
             (string, string) Describe(Diagnostic d) =>
                 d.Location.SourceTree is { } st && passTrees.TryGetValue(st.FilePath, out var rewritten)
-                    && pristineByPath.TryGetValue(st.FilePath, out var pristine)
-                    ? positions.GetOrAdd(st.FilePath, pristine).Describe(d, rewritten)
+                    && original.TryGetValue(st.FilePath, out var positions)
+                    ? positions.Describe(d, rewritten)
                     : OriginalPositions.Format(d, d.Location.GetLineSpan().StartLinePosition);
 
             var (badIds, revertFiles, unguardFiles) = Classify(errors, comp, generated, mutated, log);
@@ -512,15 +516,8 @@ sealed class OriginalPositions(SyntaxTree pristine)
     // The anchor walk stops here: past it the answer would be too far from the error to help.
     private const int MaxTokensBack = 5000;
 
+    // The pristine nodes by kind and length, built on the first error in the file.
     private Dictionary<(int Kind, int Length), List<SyntaxNode>>? _byShape;
-
-    public sealed class Cache
-    {
-        private readonly Dictionary<string, OriginalPositions> _files = new(StringComparer.OrdinalIgnoreCase);
-
-        public OriginalPositions GetOrAdd(string path, SyntaxTree pristine) =>
-            _files.TryGetValue(path, out var p) ? p : _files[path] = new OriginalPositions(pristine);
-    }
 
     /// <summary>The diagnostic as csc prints it, and a short <c>File.cs(line,col)</c>, both at the
     /// original position when there is one.</summary>
@@ -597,11 +594,10 @@ sealed class OriginalPositions(SyntaxTree pristine)
             }
         }
 
-        if (shared is var (node, candidates))
+        if (shared is { } s)
         {
-            var pick = candidates.Where(c => c.FullSpan.Start >= (anchor ?? 0)).MinBy(c => c.FullSpan.Start)
-                ?? candidates[0];
-            return pick.FullSpan.Start + (position - node.FullSpan.Start);
+            var pick = s.Same.Where(c => c.FullSpan.Start >= (anchor ?? 0)).MinBy(c => c.FullSpan.Start) ?? s.Same[0];
+            return pick.FullSpan.Start + (position - s.Node.FullSpan.Start);
         }
 
         if (anchor is not { } end)
