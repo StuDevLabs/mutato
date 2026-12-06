@@ -643,7 +643,7 @@ public static partial class Orchestrator
                 several ? s.Name : null)))));
         if (targets.Count > 1)
         {
-            ReportTargets(ui, targets, outcome);
+            ReportTargets(ui, targets, outcome, scored: stats.SystemicHardKills == 0);
         }
         if (several)
         {
@@ -723,7 +723,8 @@ public static partial class Orchestrator
 
     /// <summary>A line per target of a run with several (ADR 0002): the run's score covers them all, and these say where
     /// it comes from.</summary>
-    private static void ReportTargets(RunUi ui, IReadOnlyList<BuiltTarget> targets, RunOutcome outcome)
+    private static void ReportTargets(RunUi ui, IReadOnlyList<BuiltTarget> targets, RunOutcome outcome,
+        bool scored = true)
     {
         var width = targets.Max(t => t.TargetFileName.Length);
         for (var k = 0; k < targets.Count; k++)
@@ -734,7 +735,8 @@ public static partial class Orchestrator
                 + $"{o.Survived} survived · {o.NoCoverage} no-cover"
                 + (o.Unverified > 0 ? $" · {o.Unverified} unverified" : "")
                 + (o.Pending > 0 ? $" · {o.Pending} pending" : "")
-                + (o.Killed + o.Survived + o.NoCoverage > 0 ? $" · {o.Score:F1}%" : ""));
+                // A run that gives no score (#820) gives none per target either.
+                + (scored && o.Killed + o.Survived + o.NoCoverage > 0 ? $" · {o.Score:F1}%" : ""));
         }
     }
 
