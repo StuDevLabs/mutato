@@ -18,13 +18,14 @@ sealed record RewriteOptions(
     bool Guards = true,
     string? FaultFile = null,
     IReadOnlyList<string>? IgnoreMethods = null,
-    bool AwaitGuard = true);
+    bool AwaitGuard = true,
+    bool TypeInitBrackets = true);
 
 static class RewriteCore
 {
     /// <summary>
     /// First pass: rewrite each user file into an in-memory mutated tree.
-    /// Untouched files are absent from the returned map. <paramref name="ledger"/>, when
+    /// Untouched files (no mutant and no type initializer to bracket) are absent from the returned map. <paramref name="ledger"/>, when
     /// given, is told what each file offered — and what a faulted file took back with it.
     /// </summary>
     public static (Dictionary<string, SyntaxTree> MutatedTrees, List<Mutant> Catalog) Rewrite(
@@ -84,17 +85,28 @@ static class RewriteCore
                 var rewriter = new SchemataRewriter(model, abs, () => nextId++, catalog, options, staticInit,
                     ignoredMethods);
                 var newRoot = rewriter.Visit(tree.GetRoot())!;
-                if (newRoot.ToFullString() == tree.ToString())
-                {
-                    continue; // untouched
-                }
+                var mutated = newRoot.ToFullString() != tree.ToString();
                 // Second pass: weave loop/recursion guards into the mutated methods (parity
                 // with the retired IL weave's hazard hardening). Keys off the IsActive() markers so
                 // only scopes that actually contain a mutation are guarded — same blast radius
                 // as "woven methods", so the loop budget never fires on an un-mutated hot loop.
-                if (options.Guards)
+                if (mutated && options.Guards)
                 {
                     newRoot = new GuardRewriter().Visit(newRoot)!;
+                }
+
+                // Last: bracket type initialization (#825), in a file without mutants too, since a static default instance
+                // runs initializers that may live anywhere.
+                if (options.TypeInitBrackets)
+                {
+                    var bracketed = TypeInitBrackets.Apply(newRoot);
+                    mutated |= !ReferenceEquals(bracketed, newRoot);
+                    newRoot = bracketed;
+                }
+
+                if (!mutated)
+                {
+                    continue; // untouched
                 }
                 mutatedTrees[abs] = CSharpSyntaxTree.Create(
                     (CSharpSyntaxNode)newRoot,

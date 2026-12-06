@@ -63,6 +63,13 @@ public class VerdictReasonTests
             .IsEqualTo("cold one-shot (lazy static initialization)");
         await Assert.That(VerdictReason.ColdRoute(isCctor: false, isStaticInit: false, outsideTestContext: true))
             .IsEqualTo("cold one-shot (covered outside any test context)");
+        await Assert.That(
+                VerdictReason.ColdRoute(
+                    isCctor: false,
+                    isStaticInit: false,
+                    outsideTestContext: false,
+                    underTypeInit: true))
+            .IsEqualTo("cold one-shot (survived its tests, but ran under a type initializer)");
         await Assert.That(VerdictReason.ColdRoute(isCctor: false, isStaticInit: false, outsideTestContext: false))
             .IsEqualTo("cold one-shot (first-touch only)");
     }

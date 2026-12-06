@@ -23,13 +23,15 @@ internal static class VerdictReason
 
     /// <summary>Why a mutant was scored by a cold one-shot rather than a warm lane — in the order the
     /// orchestrator routes them, so a <c>.cctor</c> that also ran outside a test reads as a
-    /// <c>.cctor</c>.</summary>
+    /// <c>.cctor</c>. <paramref name="underTypeInit"/>: a warm-first mutant the coverage pass saw run under a type
+    /// initializer (#825), which went on to the cold run once its own tests passed.</summary>
     public static string ColdRoute(bool isCctor, bool isStaticInit, bool outsideTestContext, bool isLazyInit = false,
-        bool freshInDoubt = false) =>
+        bool freshInDoubt = false, bool underTypeInit = false) =>
         "cold one-shot (" + (freshInDoubt ? "a fresh worker's reading left it in doubt"
             : isCctor ? "static constructor"
                 : isStaticInit ? "static-initialization helper"
                     : isLazyInit ? "lazy static initialization"
                         : outsideTestContext ? "covered outside any test context"
-                            : "first-touch only") + ")";
+                            : underTypeInit ? "survived its tests, but ran under a type initializer"
+                                : "first-touch only") + ")";
 }

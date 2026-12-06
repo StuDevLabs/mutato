@@ -56,6 +56,10 @@ namespace Mutato
         private static readonly bool[] _reached; // the active mutant's own IsActive ran since the host's last BeginReach
         private static readonly HashSet<string>[] _reachTests; // box: the tests it ran in; null = not tracked
         private static readonly int[] _reachHits; // its hits since BeginReach, counted up to ReachHitCap
+        private static readonly int[] _typeInitActive; // type initializers running now, process-wide (#825)
+        // ... on this async flow: work a type initializer starts and waits for (Task.Run, Parallel.For) runs under it too
+        private static readonly AsyncLocal<int> _typeInitDepth;
+        private static readonly bool[][] _typeInitMarked; // box: mutantId -> TypeInit already recorded this pass
 
         static MutantContext()
         {
@@ -146,6 +150,13 @@ namespace Mutato
                     cells["ReachTests"] = new HashSet<string>[1];
                     cells["ReachHits"] = new int[1];
                 }
+
+                if (!cells.ContainsKey("TypeInitActive"))
+                {
+                    cells["TypeInitActive"] = new int[1];
+                    cells["TypeInitFlow"] = new AsyncLocal<int>();
+                    cells["TypeInitMarked"] = new bool[1][];
+                }
             }
             _activeId = (int[])cells["ActiveId"];
             _hostActive = (bool[])cells["HostActive"];
@@ -169,6 +180,9 @@ namespace Mutato
             _reached = (bool[])cells["Reached"];
             _reachTests = (HashSet<string>[])cells["ReachTests"];
             _reachHits = (int[])cells["ReachHits"];
+            _typeInitActive = (int[])cells["TypeInitActive"];
+            _typeInitDepth = (AsyncLocal<int>)cells["TypeInitFlow"];
+            _typeInitMarked = (bool[][])cells["TypeInitMarked"];
             _idBase = ReadIdBase();
         }
 
@@ -225,6 +239,10 @@ namespace Mutato
         /// <summary>Recorded beside a test id that came from <see cref="RunningTest"/> rather than
         /// the test's own flow. Not a test id.</summary>
         public const string OffFlow = "~";
+
+        /// <summary>Recorded beside the tests of a mutant the coverage pass saw run under a type initializer (#825). Not
+        /// a test id.</summary>
+        public const string TypeInit = "^";
 
         /// <summary>
         /// Called by a host whose test id is the same on every thread (VSTest's serial executor keeps it
@@ -461,6 +479,12 @@ namespace Mutato
                 return;
             }
 
+            // One int read while no type initializer runs, which is nearly always.
+            if (Volatile.Read(ref _typeInitActive[0]) != 0)
+            {
+                MarkIfInTypeInit(mutantId);
+            }
+
             // A host that signals its test boundaries (TestChanged): already recorded in this test, done.
             // The array before the generation, so an array from before a clear is only compared against a
             // generation newer than anything stamped into it.
@@ -575,6 +599,93 @@ namespace Mutato
             }
         }
 
+        // A hit on a type initializer's async flow while it runs (#825), on its own thread or in work it started and waits
+        // for, marks the mutant TypeInit: a static field's value built there is kept for the process, so every later test
+        // reads what this code built without running it, and isn't credited with it. Work that outlives the initializer
+        // keeps the flow's depth but is marked only while some initializer runs. Once per mutant and pass; the hit then
+        // records its test as any other does.
+        private static void MarkIfInTypeInit(int mutantId)
+        {
+            try
+            {
+                if (_typeInitDepth.Value == 0)
+                {
+                    return;
+                }
+
+                var marked = _typeInitMarked[0];
+                if (marked != null && (uint)mutantId < (uint)marked.Length && marked[mutantId])
+                {
+                    return;
+                }
+
+                lock (_gate)
+                {
+                    // An id past the memo's range (none in practice) skips the marks, as Hit skips its memo, and takes
+                    // the lock on every hit under an initializer instead.
+                    if ((uint)mutantId < MemoCap)
+                    {
+                        marked = _typeInitMarked[0];
+                        if (marked == null || mutantId >= marked.Length)
+                        {
+                            Array.Resize(ref marked, Math.Max(1024, mutantId * 2));
+                            _typeInitMarked[0] = marked;
+                        }
+
+                        if (marked[mutantId])
+                        {
+                            return;
+                        }
+
+                        marked[mutantId] = true;
+                    }
+
+                    if (!_coverage.TryGetValue(mutantId, out var set))
+                    {
+                        _coverage[mutantId] = set = new HashSet<string>();
+                    }
+
+                    set.Add(TypeInit);
+                }
+            }
+            catch
+            {
+                // Hit must not throw.
+            }
+        }
+
+        /// <summary>
+        /// Runs a static field or property initializer of the target as part of its type's initialization (#825):
+        /// csc-mutato wraps each one in this call, so a mutant hit while it runs is marked <see cref="TypeInit"/>.
+        /// </summary>
+        public static T RunTypeInit<T>(Func<T> init)
+        {
+            EnterTypeInit();
+            try
+            {
+                return init();
+            }
+            finally
+            {
+                ExitTypeInit();
+            }
+        }
+
+        /// <summary>Opens a static constructor body of the target (#825); csc-mutato closes it with
+        /// <see cref="ExitTypeInit"/> in a <c>finally</c>.</summary>
+        public static void EnterTypeInit()
+        {
+            _typeInitDepth.Value = _typeInitDepth.Value + 1;
+            Interlocked.Increment(ref _typeInitActive[0]);
+        }
+
+        /// <summary>Closes what <see cref="EnterTypeInit"/> opened.</summary>
+        public static void ExitTypeInit()
+        {
+            Interlocked.Decrement(ref _typeInitActive[0]);
+            _typeInitDepth.Value = _typeInitDepth.Value - 1;
+        }
+
         private static void MarkSeen(int mutantId)
         {
             var seen = _seen[0];
@@ -648,6 +759,7 @@ namespace Mutato
                 _coverage.Clear();
                 Interlocked.Increment(ref _coverageEpoch[0]);
                 _seen[0] = null;
+                _typeInitMarked[0] = null;
                 _genMemo[0] = null;
                 // A hit that read the old array before the null still compares against the generation:
                 // move it past every stamp in that array.
