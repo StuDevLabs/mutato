@@ -214,6 +214,21 @@ public class SweepBudgetTests
     }
 
     [Test]
+    public async Task Set_up_window_is_a_cold_run_of_the_whole_suite()
+    {
+        // #820: the set-up before a warm run's first test rebuilds its class fixtures, which no test's baseline
+        // holds. EntityFramework.Exceptions' coverage pass took 13.5 s: its set-up gets a cold run's 4 × 13.5 + 5 s,
+        // where the inactivity window it used to share was the 1.5 s floor.
+        var b = new SweepBudget(new Dictionary<string, double> { ["a"] = 10 }, new Dictionary<string, double>(),
+            timeoutSec: 10, suiteWallMs: 13_500);
+        await Assert.That(b.SetupMs).IsEqualTo(ColdBudget.For(13_500).DeadlineMs);
+        await Assert.That(b.SetupMs).IsEqualTo(59_000);
+        await Assert.That(b.InactivityMs(["a"])).IsEqualTo(1500);
+        // An unmeasured wall still gives the cold floor, never less than a run's own budget would.
+        await Assert.That(Budget(new Dictionary<string, double> { ["a"] = 10 }).SetupMs).IsEqualTo(10_000);
+    }
+
+    [Test]
     public async Task Inactivity_window_scales_off_the_slowest_covering_test()
     {
         // max = 1000 → 4×1000 + 500 = 4500, regardless of the fast siblings.

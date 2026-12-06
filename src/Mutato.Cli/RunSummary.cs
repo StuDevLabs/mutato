@@ -27,7 +27,13 @@ public sealed record RunSummary(
     // Survivors not verified: first touch, left warm over the reroute budget; not in Survived or the score (#682).
     int Unverified = 0,
     // A non-idempotent suite's failures, when they stay in a class or two (#685).
-    RecheckLeak? Leak = null);
+    RecheckLeak? Leak = null,
+    // Warm runs hard-killed before any test started, when no warm run started one (#820): no score.
+    int SystemicHardKills = 0)
+{
+    /// <summary>What the score line says instead of a number when no warm run got past its set-up (#820).</summary>
+    internal string SystemicNote => $"no score: all {SystemicHardKills} warm run(s) were hard-killed before any test started";
+}
 
 /// <summary>
 /// The summary ledger (E34, winning variant "bars"): a label column where both
@@ -157,6 +163,14 @@ public static class SummaryRenderer
                     : $"{s.HardUnguarded} with the {off}; {s.HardGuarded} under its ceiling";
             yield return ("hangs", $"{s.TimeoutHard} hard-killed {C(color, "dim", $"({detail})")}");
         }
+        // #820: before the #170 rows, because this one voids every warm verdict, not some.
+        if (s.SystemicHardKills > 0)
+        {
+            yield return ("trust", $"{C(color, Red, "⚠ systemic: no warm run started a test")} "
+                + C(color, "dim", $"— all {s.SystemicHardKills} were hard-killed in the suite's set-up (its fixtures, a "
+                    + "container that won't start), not by the mutants, so their kills are no result and the run gives no "
+                    + "score; `dotnet test` on the suite shows whether its set-up runs"));
+        }
         // Both #170 rows can invalidate everything above them, so they sit directly under the
         // outcome they qualify rather than down in the footnotes.
         if (s.SuiteIdempotent is false && s.Leak is { } leak)
@@ -221,6 +235,12 @@ public static class SummaryRenderer
 
     internal static (double Score, bool Measured) MeasuredScore(RunSummary s)
     {
+        // #820: kills of runs that never got past the suite's set-up measure nothing, so there is no score to show.
+        if (s.SystemicHardKills > 0)
+        {
+            return (0, false);
+        }
+
         int denom = s.Killed + s.Survived + s.NoCoverage;
         return denom == 0 ? (0, false) : (100.0 * s.Killed / denom, true);
     }
@@ -236,6 +256,11 @@ public static class SummaryRenderer
         string exit = s.Aborted ? "partial, exit 130" : "exit 2";
         if (!measured)
         {
+            // #820: red and no number, and the run exits 1, as one with an empty baseline does.
+            if (s.SystemicHardKills > 0)
+            {
+                return (Red, s.Aborted ? $"{s.SystemicNote} · partial, exit 130" : $"{s.SystemicNote} · exit 1");
+            }
             // #682: nothing left to score but unverified survivors is no pass, and the line says why.
             if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified))
             {
@@ -268,7 +293,7 @@ public static class SummaryRenderer
     {
         var (scol, verdict) = ScoreStyle(s);
         // #682: no verified score is no number at all; a 0.0% would read as measured (the results card shows none).
-        if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified))
+        if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified) || s.SystemicHardKills > 0)
         {
             return C(color, scol, verdict);
         }

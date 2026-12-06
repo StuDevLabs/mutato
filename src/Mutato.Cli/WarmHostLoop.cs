@@ -410,8 +410,39 @@ internal static class WarmHostLoop
             // Total budget on the token (cooperative: a hung mutant that honours it unwinds
             // and the worker stays warm; a truly-stuck native wait rides the orchestrator's
             // outer timeout instead) + the same budget on the woven deadline checkpoints, so
-            // a mutant that spins without observing the token dies in-process too.
-            using var cts = new CancellationTokenSource(cmd.TimeoutMs);
+            // a mutant that spins without observing the token dies in-process too. Both are
+            // armed when the run's first test starts (Begin), not now (#820): the set-up before
+            // it builds the class fixtures again, which can take seconds (a Testcontainers
+            // database), and is the suite's own cost, not the mutant's.
+            using var cts = new CancellationTokenSource();
+            var begun = false;
+            var gate = new object();
+            // The run's first test has started: arm its budget, and tell the orchestrator with a heartbeat, so
+            // its silence window starts here too. Once, from whichever framework thread gets here first; never
+            // after a bail, whose poisoned deadline must stand.
+            void Begin()
+            {
+                lock (gate)
+                {
+                    if (begun)
+                    {
+                        return;
+                    }
+
+                    begun = true;
+                    if (!bailed)
+                    {
+                        try
+                        {
+                            cts.CancelAfter(cmd.TimeoutMs);
+                        }
+                        catch (ObjectDisposedException) { }
+                        MutantContext.ArmDeadline(cmd.TimeoutMs);
+                    }
+                }
+
+                WorkerProtocol.Heartbeat(ipc, ref prgLast, cmd.MutantId, 0);
+            }
             // Per-test overstay watchdog: each covering test carries its OWN budget (from its
             // baseline). A hang is the CURRENT test overstaying that budget — detectable in
             // ~1s even when the mutant is also covered by legitimately slow tests.
@@ -423,13 +454,17 @@ internal static class WarmHostLoop
                 SkipCredit = cmd.SkippedInBaseline,
                 OnFirstFailure = () =>
                 {
-                    guardFirst = MutantContext.GuardFiredCount != guardsAtStart;
-                    bailed = true;
-                    cts.Cancel();
-                    MutantContext.ArmDeadline(1);
+                    lock (gate)
+                    {
+                        guardFirst = MutantContext.GuardFiredCount != guardsAtStart;
+                        bailed = true;
+                        cts.Cancel();
+                        MutantContext.ArmDeadline(1);
+                    }
                 },
                 OnCaseStarting = (uid, _) =>
                 {
+                    Begin();
                     if (caseBudget.TryGetValue(uid, out var b))
                     {
                         inflight[uid] = (Environment.TickCount64, b);
@@ -444,11 +479,12 @@ internal static class WarmHostLoop
                         inflight[uid] = (Environment.TickCount64, e.Budget);
                     }
 
+                    // A host that never said a test started has still started one by its first result.
+                    Begin();
                     WorkerProtocol.Heartbeat(ipc, ref prgLast, cmd.MutantId, 200);
                 },
             };
             MutantContext.EnvelopeCeiling = cmd.EnvelopeCeiling; // arm the cooperative envelope guard (0 = off)
-            MutantContext.ArmDeadline(cmd.TimeoutMs);
             using var wdStop = new CancellationTokenSource();
             _ = Task.Run(async () =>
             {

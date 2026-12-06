@@ -892,52 +892,79 @@ public sealed class Worker
         }
     }
 
+    /// <summary>Whether the run <see cref="ReadResRollingAsync"/> last read started a test: sent its first <c>PRG</c>
+    /// (#820). A run hard-killed without one never got past its set-up, which says nothing about the mutant.</summary>
+    public bool LastRunStarted
+    {
+        get; private set;
+    }
+
+    /// <summary>How long the run <see cref="ReadResRollingAsync"/> last read took to start its first test, or the
+    /// whole read when it never did (#820): the set-up its budgets leave out.</summary>
+    public long LastRunSetupMs
+    {
+        get; private set;
+    }
+
     // Like ReadUntilAsync, but with a rolling deadline: the worker streams throttled "PRG"
-    // heartbeats on test completion, so a HANG is silence — give up after inactivityMs
+    // heartbeats on test start and completion, so a HANG is silence — give up after inactivityMs
     // without a line instead of waiting out the (suite-size-scaled) total budget. totalMs
-    // stays the ceiling.
-    public async Task<string?> ReadResRollingAsync(string prefix, int totalMs, int inactivityMs)
+    // stays the ceiling. Both count from the run's first test (#820), the worker's first PRG:
+    // the set-up before it builds the class fixtures again, which can take seconds with no test
+    // to report (a Testcontainers database), so until then only setupMs bounds the wait.
+    public async Task<string?> ReadResRollingAsync(string prefix, int totalMs, int inactivityMs, int setupMs)
     {
         long start = Environment.TickCount64, last = start;
-        while (true)
+        long? begun = null;
+        LastRunStarted = false;
+        try
         {
-            var now = Environment.TickCount64;
-            var wait = (int)(Math.Min(start + totalMs, last + inactivityMs) - now);
-            if (wait <= 0)
+            while (true)
             {
-                return null;
-            }
+                var now = Environment.TickCount64;
+                var wait = (int)((begun is { } b ? Math.Min(b + totalMs, last + inactivityMs) : start + setupMs) - now);
+                if (wait <= 0)
+                {
+                    return null;
+                }
 
-            var read = process.StandardOutput.ReadLineAsync();
-            if (await Task.WhenAny(read, Task.Delay(wait)) != read)
-            {
-                return null;
-            }
+                var read = process.StandardOutput.ReadLineAsync();
+                if (await Task.WhenAny(read, Task.Delay(wait)) != read)
+                {
+                    return null;
+                }
 
-            var l = await read;
-            if (l is null)
-            {
-                return null;
-            }
+                var l = await read;
+                if (l is null)
+                {
+                    return null;
+                }
 
-            // A BIND notice is not progress — it must not re-arm the silence timeout, or a worker
-            // stuck in a resolve loop would look alive. Recorded and otherwise read past (#334),
-            // and tested first for the same reason ReadUntil does it.
-            if (OnBindNotice is { } sink && BindNotice.Parse(l) is { } notice)
-            {
-                sink(notice);
-                continue;
-            }
+                // A BIND notice is not progress — it must not re-arm the silence timeout, or a worker
+                // stuck in a resolve loop would look alive. Recorded and otherwise read past (#334),
+                // and tested first for the same reason ReadUntil does it.
+                if (OnBindNotice is { } sink && BindNotice.Parse(l) is { } notice)
+                {
+                    sink(notice);
+                    continue;
+                }
 
-            if (l.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                return l;
-            }
+                if (l.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return l;
+                }
 
-            if (l.StartsWith("PRG ", StringComparison.Ordinal))
-            {
-                last = Environment.TickCount64;
+                if (l.StartsWith("PRG ", StringComparison.Ordinal))
+                {
+                    last = Environment.TickCount64;
+                    begun ??= last;
+                    LastRunStarted = true;
+                }
             }
+        }
+        finally
+        {
+            LastRunSetupMs = (begun ?? Environment.TickCount64) - start;
         }
     }
 }

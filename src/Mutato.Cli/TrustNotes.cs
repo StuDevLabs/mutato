@@ -8,11 +8,18 @@ internal static class TrustNotes
     public static List<string> For(IsolationAudit? audit, FirstTouchScan firstTouch,
         InstrumentationRecovery? recovery = null, WarmRecycles recycles = default,
         BindRecurrence binds = default, ReuseSummary? reuse = null, IReadOnlySet<int>? leftWarm = null,
-        string? linked = null, bool leakSpreads = false)
+        string? linked = null, bool leakSpreads = false, int systemicHardKills = 0)
     {
         // The mutants the reports mark (#567): the scan's left-warm set, less any a cold run went on to decide.
         var marked = (leftWarm ?? firstTouch.LeftWarm).Count;
         var notes = new List<string>();
+        // First, because it voids every warm verdict on the page (#820).
+        if (systemicHardKills > 0)
+        {
+            notes.Add($"Systemic: no warm run started a test. All {systemicHardKills:N0} were hard-killed in the suite's "
+                + "set-up (its fixtures, or a container that won't start), not by the mutants, so the kills they show are "
+                + "no result and the run gives no score. `dotnet test` on the suite shows whether its set-up runs.");
+        }
         // Not a verdict problem but a reading one (#572): the verdicts on those files are right about the target,
         // and wrong about what the tests check. LinkedSources has the sentence; the console prints the same one.
         if (linked is not null)

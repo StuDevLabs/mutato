@@ -79,6 +79,20 @@ internal sealed class SweepBudget
         this.caseEnvelope = caseEnvelope;
         ceilingMs = timeoutSec * 1000;
         PerTestMs = caseMs.Count == 0 ? 0 : Math.Max(0, (suiteWallMs - caseMs.Values.Sum()) / caseMs.Count);
+        SetupMs = ColdBudget.For(suiteWallMs).DeadlineMs;
+    }
+
+    /// <summary>How long a warm run may go before its first test starts (#820). The other budgets count from that
+    /// test, because the set-up before it builds the run's class fixtures again, and a fixture can take seconds with
+    /// no test to report (a Testcontainers database: the inactivity window hard-killed every run of
+    /// EntityFramework.Exceptions in its set-up, a false 100%). Sized as a cold run of the whole suite is
+    /// (<see cref="ColdBudget.DeadlineMs"/>): one run's set-up is part of the whole suite's, and any warm mutant
+    /// could be given a cold run that long anyway. Generous by design, and cheap: a warm mutant's own code runs in
+    /// its tests, not their fixtures (one hit outside any test runs cold), so a run that never starts a test is
+    /// the suite's set-up stuck, not a hang the mutant caused, and the run takes no longer unless that happens.</summary>
+    public int SetupMs
+    {
+        get;
     }
 
     /// <summary>What one test costs to DISPATCH, over and above the time it reports as its own
