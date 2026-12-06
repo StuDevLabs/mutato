@@ -4088,9 +4088,11 @@ public static partial class Orchestrator
             var span = RunTrace.WarmRun(parent, mutantId, lane, worker);
             span?.SetTag("alone", alone);
             RunResult? result = null;
+            var sent = false;
             try
             {
                 await worker.SendAsync(RunCommand.Format(mutantId, tmo, inact, envelope, tests, baseline.Skipped));
+                sent = true;
                 var line = worker.Prg
                     // The worker's budget counts only the time a test runs (#820), so the ceiling holds the suite's
                     // set-up as well.
@@ -4098,36 +4100,48 @@ public static partial class Orchestrator
                         inact + ResGraceMs)
                     : await worker.ReadUntilAsync($"RES {mutantId} ", tmo + ResGraceMs); // outer = budget + grace
                 result = RunResult.Parse(line);
-                if (result is not null)
-                {
-                    Interlocked.Increment(ref RunsAnswered);
-                }
-                else if (worker.Prg && worker.LastRunEndedIdle)
-                {
-                    Interlocked.Increment(ref SetupHardKills);
-                }
-                else
-                {
-                    Interlocked.Increment(ref TestHardKills);
-                }
-
+                CountRun(worker, result is not null);
                 return result;
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException)
             {
                 // The worker died mid-flight (broken pipe on the RUN send, or its stdout closed) — a mutant that
                 // crashed the host, or a host killed out from under us. Treated exactly like a non-response, so the
-                // caller's null path decides, instead of an unhandled broken pipe aborting the whole sweep.
+                // caller's null path decides, instead of an unhandled broken pipe aborting the whole sweep. Counted as
+                // a no-answer run only once the read began: a failed send leaves the last run's idle flag behind.
+                if (sent)
+                {
+                    CountRun(worker, answered: false);
+                }
+
                 return null;
             }
             finally
             {
-                if (span is not null && worker.Prg)
+                if (span is not null && worker.Prg && sent)
                 {
                     span.SetTag("started", worker.LastRunStarted);
                     span.SetTag("setup_ms", worker.LastRunSetupMs);
                 }
                 RunTrace.EndWarmRun(span, result);
+            }
+        }
+
+        // A warm run's outcome for the systemic guard (#820): answered, or a no-answer run with no test running (its
+        // last word idle, or none) or with one running.
+        private void CountRun(Worker worker, bool answered)
+        {
+            if (answered)
+            {
+                Interlocked.Increment(ref RunsAnswered);
+            }
+            else if (worker.Prg && worker.LastRunEndedIdle)
+            {
+                Interlocked.Increment(ref SetupHardKills);
+            }
+            else
+            {
+                Interlocked.Increment(ref TestHardKills);
             }
         }
 
