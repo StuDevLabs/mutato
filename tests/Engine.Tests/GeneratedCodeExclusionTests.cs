@@ -5,8 +5,9 @@ namespace Engine.Tests;
 /// intricacies belong to its generator's own suite, and mutating source-you-own is the
 /// consistent stance (LocalSqsSnsMessaging: 91% of mutants landed in `.g.cs`, drowning
 /// the real score). By default the wrapper skips a file when its name carries a generated
-/// suffix (`.g.cs` here) OR it opens with an &lt;auto-generated&gt; header (Legacy.cs);
-/// `--include-generated` brings them back. A NuGet package's content file (Shortcuts.cs, #645) is compiled but never
+/// suffix (`.g.cs` here) OR it opens with an &lt;auto-generated&gt; header that names its generator (Legacy.cs);
+/// `--include-generated` brings them back. A bare `// &lt;auto-generated/&gt;` on hand-written source (Bundled.cs, the
+/// source-package idiom of the dadhi libraries, #822) is mutated. A NuGet package's content file (Shortcuts.cs, #645) is compiled but never
 /// mutated, whatever the flags: the fixture's nuget-packages/ folder stands in for the global packages folder.
 /// </summary>
 [NotInParallel("fixture:GeneratedCodeExclusion")]
@@ -53,8 +54,9 @@ public class GeneratedCodeExclusionTests
         var (mutate, rows) = Run();
         await AssertRan(mutate);
 
-        // The hand-written file is still mutated.
+        // The hand-written files are still mutated, the one with a bare marker included.
         await Assert.That(rows).Contains(m => m.File == "Calc.cs" && m.Mutato == "Arithmetic");
+        await Assert.That(rows).Contains(m => m.File == "Bundled.cs");
         // Neither generated file contributes a single mutant.
         await Assert.That(rows).DoesNotContain(m => m.File == "Widgets.g.cs");
         await Assert.That(rows).DoesNotContain(m => m.File == "Legacy.cs");
@@ -80,5 +82,20 @@ public class GeneratedCodeExclusionTests
         await Assert.That(mutate.StdOut).DoesNotContain("generated file(s)");
         // Package sources are not generated code: --include-generated leaves them out still.
         await Assert.That(rows).DoesNotContain(m => m.File == "Shortcuts.cs");
+    }
+
+    [Test]
+    public async Task A_build_left_with_no_mutants_stops_before_the_baseline()
+    {
+        // The only file in scope is generated: the run says so, names the flag, and never starts the suite (#822).
+        var (mutate, rows) = Run("--files", "Widgets.g.cs");
+
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.ExitCode).IsEqualTo(0).Because(mutate.Merged);
+        await Assert.That(mutate.Merged).Contains(
+            "no mutants in Widgets.g.cs after skipping 2 generated file(s): pass --include-generated to mutate them");
+        await Assert.That(mutate.Merged).DoesNotContain("baseline green");
+        await Assert.That(mutate.Merged).Contains("stops before the baseline");
+        await Assert.That(rows).IsEmpty();
     }
 }

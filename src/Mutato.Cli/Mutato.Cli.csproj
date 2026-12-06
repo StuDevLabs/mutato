@@ -52,6 +52,7 @@
     <Compile Include="..\Shared\TargetCompiles.cs" Link="Shared\TargetCompiles.cs" />
     <Compile Include="..\Shared\FileGlob.cs" Link="Shared\FileGlob.cs" />
     <Compile Include="..\Shared\PackageSources.cs" Link="Shared\PackageSources.cs" />
+    <Compile Include="..\Shared\GeneratedSources.cs" Link="Shared\GeneratedSources.cs" />
   </ItemGroup>
 
   <ItemGroup>
