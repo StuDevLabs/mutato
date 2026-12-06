@@ -3,7 +3,7 @@
 The MIT License (MIT)
 
 A bare marker on hand-written source, as the dadhi libraries ship theirs (#822): it tells the analyzers of a
-project that takes this file as a source package to skip it. It names no generator, so the file is mutated.
+project that takes this file as a source package to skip it. It names no tool that wrote it, so the file is mutated.
 */
 namespace GeneratedCodeExclusion;
 
