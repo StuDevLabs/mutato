@@ -35,7 +35,20 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
     private Dictionary<string, TestCase> byUid = new(StringComparer.Ordinal);
     private Func<string, string?> classOfName = _ => null;
 
-    public VsTestDriver(string testDll) => this.testDll = Path.GetFullPath(testDll);
+    public VsTestDriver(string testDll)
+    {
+        this.testDll = Path.GetFullPath(testDll);
+        Stderr = Console.Error;
+    }
+
+    /// <summary>The process's own stderr, held from before any test runs: the adapters' messages go here, never to
+    /// whatever Console.Error is when one arrives. NUnit swaps Console.Error for its capturing writer while a test
+    /// runs, and its adapter forwards what that writer captures as a Warning message: echoed back into the capture,
+    /// it went round again until the stack overflowed (#819).</summary>
+    internal TextWriter Stderr
+    {
+        get;
+    }
 
     public string AdapterNames => adapters?.Names ?? "";
 
@@ -85,7 +98,7 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
         adapters = AdapterSet.Load(adapterFiles);
         var sink = new CaseSink();
         var ctx = new StubDiscoveryContext(SettingsXml);
-        var logger = new StderrLogger();
+        var logger = new StderrLogger(Stderr);
         NUnit3TraceLatch.Reset();
         foreach (var d in adapters.Discoverers)
         {
@@ -541,7 +554,7 @@ internal sealed class RunHandle : IFrameworkHandle
     {
         if (!quiet && testMessageLevel != TestMessageLevel.Informational)
         {
-            Console.Error.WriteLine($"[vstest {testMessageLevel}] {message}");
+            driver.Stderr.WriteLine($"[vstest {testMessageLevel}] {message}");
         }
     }
 }
@@ -588,13 +601,14 @@ internal sealed class StubRunContext : IRunContext
         Func<string, TestProperty?> propertyProvider) => null; // scoping is explicit TestCase lists
 }
 
-internal sealed class StderrLogger : IMessageLogger
+/// <summary>Discovery's logger: writes to the stderr the driver held (see <see cref="VsTestDriver.Stderr"/>).</summary>
+internal sealed class StderrLogger(TextWriter stderr) : IMessageLogger
 {
     public void SendMessage(TestMessageLevel testMessageLevel, string message)
     {
         if (testMessageLevel != TestMessageLevel.Informational)
         {
-            Console.Error.WriteLine($"[vstest {testMessageLevel}] {message}");
+            stderr.WriteLine($"[vstest {testMessageLevel}] {message}");
         }
     }
 }

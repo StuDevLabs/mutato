@@ -95,6 +95,50 @@ public class VsTestHostTests
         await NUnitSuiteRunsWithExactVerdicts("NUnit3VsTest", "vstest");
     }
 
+    [Test, NotInParallel("fixture:NUnitStderrVsTest")]
+    public async Task NUnit_3_13_suite_that_writes_to_stderr_survives_the_coverage_pass()
+    {
+        // #819: NUnit before 3.14 routes to this host. While a test runs, NUnit has swapped Console.Error for its
+        // capturing writer; the adapter forwards each captured line back as a Warning message, and a host that
+        // echoed that to Console.Error at call time handed it straight back to NUnit, which raised it again. On
+        // ImTools and DryIoc the coverage pass died of a stack overflow before a single mutant ran. Here the echo
+        // stops short of the overflow, but each round carries every earlier round's prefix, so one line of stderr
+        // took each test 7.6 s and the coverage worker to 2.3 GB.
+        const string fixture = "NUnitStderrVsTest";
+        Harness.CleanFixture(fixture);
+        var fx = Harness.Fixture(fixture);
+        var scratch = Harness.ScratchDir("nunit-stderr-vstest");
+        var report = Path.Combine(scratch, "report.json");
+        var traceFile = Path.Combine(scratch, "trace.jsonl");
+
+        var r = Harness.Mutate(fixture,
+            new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
+            "--project", Path.Combine(fx, fixture, fixture + ".csproj"),
+            "--test-project", Path.Combine(fx, fixture + ".Tests", fixture + ".Tests.csproj"),
+            "--json", report,
+            "--workers", "2");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0, got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("host: vstest"); // auto-selected: NUnit 3.13 is below the native floor
+        await Assert.That(r.StdOut).Contains("baseline green");
+
+        var rows = Harness.ParseReport(report);
+
+        string StatusOf(string replacement) =>
+            rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");
+
+        // The assertion that reverts: a two-test suite's coverage worker stays well under the echo's 2.3 GB.
+        var config = RunTraceTests.Trace.Read(traceFile).Points("run.config").Single();
+        await Assert
+            .That((long)config["coverage_worker_peak_bytes"]!)
+            .IsLessThan(1L << 30)
+            .Because(config.ToJsonString());
+    }
+
     /// <summary>The NUnit fixtures' forced verdicts on <paramref name="host"/>: the VSTest adapter host here, and
     /// the in-process NUnit host it defaults to since #663 (NUnitHostTests, null = auto-selection).</summary>
     internal static async Task NUnitSuiteRunsWithExactVerdicts(string fixture, string? host)
