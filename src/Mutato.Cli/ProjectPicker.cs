@@ -112,9 +112,27 @@ public static class ProjectPicker
             candidates = hinted;
         }
 
+        // A flag settles what only one pair honours, as the pair discovery settles on does: a suite named with
+        // --test-project that takes its one target as a package (#852 left the single-suite single-target shape to the
+        // shortlist).
+        if ((pinnedProject ?? pinnedTests) is not null && candidates is [var only])
+        {
+            return new Choice(only.Pair, Prompted: false);
+        }
+
         if (takeTop)
         {
-            return new Choice(candidates[0].Pair, Prompted: false, TookTop: candidates[0].Reason);
+            // With nothing pinned, never a pair whose suite references no project: its build compiles nothing to
+            // mutate (#852). Say so, rather than take one that fails after building.
+            var top = (pinnedProject ?? pinnedTests) is null
+                ? candidates.FirstOrDefault(c => !c.NoReference)
+                : candidates[0];
+            if (top is null)
+            {
+                err.WriteLine(ProjectDiscovery.NoReferenceReason(candidates));
+                return null;
+            }
+            return new Choice(top.Pair, Prompted: false, TookTop: top.Reason);
         }
 
         // RunUi.IsPlain is the repo-wide "is a human watching this terminal" rule; a prompt also
@@ -351,6 +369,12 @@ public static class ProjectPicker
                 defaults.Suites)
                 ? defaults
                 : defaults with { ShapedBy = Path.GetRelativePath(root, stryker!) };
+        }
+        // Every suite takes what it tests as a package: say that, not the candidates a run can't build (#852).
+        if (ProjectDiscovery.NoReferenceReason(analysis.Candidates) is { } noReference)
+        {
+            err.WriteLine(noReference);
+            return null;
         }
         ProjectDiscovery.Discover(root, err);
         return null;

@@ -354,10 +354,11 @@ public class InitSelectionTests : IDisposable
     [Test]
     public async Task A_testing_helper_library_is_never_the_default_target()
     {
-        var api = Project("API/General", "GenHTTP.Api");
-        var shared = Project("Engine/Shared", "GenHTTP.Engine.Shared", api);
-        var io = Project("Modules/IO", "GenHTTP.Modules.IO", api);
-        var aspNet = Project("Adapters/AspNetCore", "GenHTTP.Adapters.AspNetCore", api, shared, io);
+        // Sizes as in dd1aafe: of the equal pairs, GenHTTP.Api has the most source (#852), not the first by name.
+        var api = Source(Project("API/General", "GenHTTP.Api"), 120_352);
+        var shared = Source(Project("Engine/Shared", "GenHTTP.Engine.Shared", api), 83_117);
+        var io = Source(Project("Modules/IO", "GenHTTP.Modules.IO", api), 108_202);
+        var aspNet = Source(Project("Adapters/AspNetCore", "GenHTTP.Adapters.AspNetCore", api, shared, io), 32_546);
         var engine = Project("Engine/Internal", "GenHTTP.Engine.Internal", api, shared, io);
         var helper = Project("Testing/Testing", "GenHTTP.Testing", api, engine, io);
         Project("Playground", "GenHTTP.Playground", api, engine);
@@ -376,7 +377,7 @@ public class InitSelectionTests : IDisposable
 
         await Assert.That(lists.Targets).Contains(helper);
         await Assert.That(lists.DefaultTargets).DoesNotContain(helper);
-        await Assert.That(picked!.Targets).DoesNotContain(helper);
+        await Assert.That(picked!.Targets).IsEquivalentTo([api]);
         await Assert.That(picked.Suites).IsEquivalentTo([acceptance]);
     }
 
@@ -399,8 +400,9 @@ public class InitSelectionTests : IDisposable
     }
 
     /// <summary>timewarp-state's own shape: the suites that reference the library run on Fixie, which discovery doesn't
-    /// count as a test framework, so the packaging suite is the only one it finds. Taking it is all a run can do; the
-    /// build then says the suite doesn't reference the target as a project, not that its compile was skipped.</summary>
+    /// count as a test framework, so the packaging suite is the only one it finds. A run takes no default it can't build
+    /// a catalog from (#852) and says why; named with flags, the build says the suite doesn't reference the target as a
+    /// project, not that its compile was skipped.</summary>
     [Test]
     public async Task A_suite_that_takes_the_target_as_a_package_gets_its_own_no_catalog_reason()
     {
@@ -411,10 +413,12 @@ public class InitSelectionTests : IDisposable
         var fixie = Project("tests/timewarp-state-tests", "timewarp-state-tests", state, blazor);
         File.WriteAllText(fixie, File.ReadAllText(fixie).Replace("xunit", "Fixie.TestAdapter"));
 
-        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+        var err = new StringWriter();
 
-        await Assert.That(picked!.Suites).IsEquivalentTo([packaging]);
-        await Assert.That(picked.Targets).IsEquivalentTo([state]);
+        await Assert.That(ProjectPicker.ForRun(_root, err)).IsNull();
+        await Assert.That(err.ToString()).StartsWith(
+            "no test project references a target project here: timewarp-state-packaging-tests takes what it tests as a "
+            + "package");
         await Assert.That(Orchestrator.NoCatalogReason("TimeWarp.State.dll", state, packaging)).IsEqualTo(
             "single-pass build produced no mutant catalog for TimeWarp.State.dll: timewarp-state-packaging-tests.csproj "
             + "doesn't reference timewarp-state.csproj as a project, so its build never compiles it (a package "
@@ -426,7 +430,9 @@ public class InitSelectionTests : IDisposable
     /// <summary>BrighterCommand/Darker 7263a7b (#824): the core library's suite is Paramore.Darker.Core.Tests, named for
     /// no target, so only the extension libraries were checked and the core (553 mutants) was silently left out. A suite
     /// named for no target brings the one it derives, or its top-ranked pair's, when the suite's name starts with that
-    /// target's: Extensions.Tests derives the DI extensions and SampleMinimalApi.Tests a sample, so neither brings one.</summary>
+    /// target's, or that target's name with the suite's stem (#852): Extensions.Tests brings the DI extensions it
+    /// derives; SampleMinimalApi.Tests derives a sample, and All.Tests names neither of its targets, so they bring
+    /// none.</summary>
     [Test]
     public async Task A_suite_named_for_no_target_brings_its_derived_or_top_ranked_target()
     {
@@ -451,11 +457,230 @@ public class InitSelectionTests : IDisposable
         var picked = ProjectPicker.ForRun(_root, new StringWriter());
 
         await Assert.That(Names(lists.DefaultTargets)).IsEqualTo(
-            "Paramore.Darker, Paramore.Darker.Caching, Paramore.Darker.Validation");
+            "Paramore.Darker, Paramore.Darker.Caching, Paramore.Darker.Extensions.DependencyInjection, "
+            + "Paramore.Darker.Validation");
         await Assert.That(picked!.Targets).Contains(darker);
         await Assert.That(picked.Suites).Contains(core);
         await Assert.That(picked.Targets).DoesNotContain(testing);
         await Assert.That(picked.Targets).DoesNotContain(minimalApi);
+    }
+
+    /// <summary>Gives <paramref name="project"/> <paramref name="bytes"/> of source beside it, in the project's own
+    /// language, the measure a tie between targets or between suites goes by (#852).</summary>
+    private string Source(string project, int bytes)
+    {
+        var file = Path.Combine(
+            Path.GetDirectoryName(project)!,
+            Path.GetFileNameWithoutExtension(project) + (project.EndsWith(".fsproj", StringComparison.Ordinal)
+                ? ".fs"
+                : ".cs"));
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, new string('x', bytes));
+        return project;
+    }
+
+    /// <summary>xoofx/kalk ff685d2 (#852): Kalk.Tests is named for no project (there is no Kalk), and so brought nothing:
+    /// the run mutated the console helper Consolus (766 mutants, 1 test) and left out Kalk.Core (4,967 mutants, 254
+    /// tests). A suite's stem that its derived target's name extends (Kalk → Kalk.Core) names it as plainly as a target
+    /// that the suite's name extends (Paramore.Darker → Paramore.Darker.Core.Tests).</summary>
+    [Test]
+    public async Task A_suite_whose_stem_its_target_extends_brings_that_target()
+    {
+        var consolus = Project("src/Consolus", "Consolus");
+        var consolusTests = Project("src/Consolus.Tests", "Consolus.Tests", consolus);
+        var core = Project("src/Kalk.Core", "Kalk.Core", consolus);
+        var kalkTests = Project("src/Kalk.Tests", "Kalk.Tests", core);
+        Project("src/Kalk.ConsoleApp", "Kalk.ConsoleApp", core);
+        Project("src/Kalk.CodeGen", "Kalk.CodeGen");
+        Project("src/Kalk.IntrinsicsGen", "Kalk.IntrinsicsGen");
+
+        var lists = ProjectDiscovery.InitLists(_root);
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(Names(lists.DefaultTargets)).IsEqualTo("Consolus, Kalk.Core");
+        await Assert.That(picked!.Targets).IsEquivalentTo([consolus, core]);
+        await Assert.That(picked.Suites).IsEquivalentTo([consolusTests, kalkTests]);
+    }
+
+    /// <summary>Giorgi/SharpPostgres d2fd8d5 (#852): the one suite references no project (it takes the library as a
+    /// package), so every pair is offered by name alone, and the run took one, built for 25 s and found no catalog. A
+    /// pair whose suite references no project is never a default: the run says why before building.</summary>
+    [Test]
+    public async Task A_suite_that_references_no_project_is_never_a_default()
+    {
+        Project("SharpPostgres.Benchmarks", "SharpPostgres.Benchmarks");
+        var toolkit = Project("SharpPostgres.Toolkit", "SharpPostgres.Toolkit");
+        var generator = Project("SharpPostgres.SourceGenerator", "SharpPostgres.SourceGenerator");
+        Project("SharpPostgres.Demos", "SharpPostgres.Demos", toolkit, generator);
+        Project("SharpPostgres.JsonSchemaCheck", "SharpPostgres.JsonSchemaCheck", toolkit, generator);
+        Project("SharpPostgres.SchemaWriter", "SharpPostgres.SchemaWriter");
+        Suite("SharpPostgres.IntegrationTests", "SharpPostgres.IntegrationTests");
+        var err = new StringWriter();
+
+        var picked = ProjectPicker.ForRun(_root, err);
+        var setup = RunQueries.DescribeSetup(_root);
+        var yesErr = new StringWriter();
+        var yes = ProjectPicker.ResolveSets(_root, null, null, plain: true, yesErr, yes: true);
+
+        await Assert.That(picked).IsNull();
+        await Assert.That(err.ToString()).IsEqualTo(
+            "no test project references a target project here: SharpPostgres.IntegrationTests takes what it tests as a "
+            + "package, so its build compiles nothing to mutate. Pass --project and --test-project for a test project "
+            + "that references the target" + Environment.NewLine);
+        await Assert.That(setup.Problem).StartsWith("no test project references a target project here");
+        await Assert.That(yes).IsNull();
+        await Assert.That(yesErr.ToString()).StartsWith("no test project references a target project here");
+        // Still offered, for a reference discovery can't read (one in a build file above the suite).
+        await Assert.That(ProjectDiscovery.Analyze(_root).Candidates.Count).IsGreaterThan(0);
+    }
+
+    /// <summary>Giorgi/DuckDB.ExtensionKit 409da36 (#852): two suites, each named for its library and each taking it as
+    /// a package, and a one-library repo with one such suite, which discovery used to pair on its own. Neither is a
+    /// default; a suite the user names still gets its pair by name.</summary>
+    [Test]
+    public async Task Suites_named_for_targets_they_take_as_packages_are_never_a_default()
+    {
+        var generators = Project("DuckDB.ExtensionKit.Generators", "DuckDB.ExtensionKit.Generators");
+        var kit = Project("DuckDB.ExtensionKit", "DuckDB.ExtensionKit", generators);
+        Project("DuckDB.ExtensionKit.TestExtension", "DuckDB.ExtensionKit.TestExtension", kit, generators);
+        Project("DuckDB.ExtensionKit.Tests", "DuckDB.ExtensionKit.Tests");
+        Project("DuckDB.JWT", "DuckDB.JWT", kit, generators);
+        Project("DuckDB.JWT.Tests", "DuckDB.JWT.Tests");
+        var err = new StringWriter();
+
+        await Assert.That(ProjectPicker.ForRun(_root, err)).IsNull();
+        await Assert.That(err.ToString()).StartsWith(
+            "no test project references a target project here: DuckDB.ExtensionKit.Tests and DuckDB.JWT.Tests take "
+            + "what they test as packages");
+
+        // One library, one such suite: no pair of its own either.
+        foreach (var dir in Directory.GetDirectories(_root))
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+        var lib = Project("src/Lib", "Lib");
+        var libTests = Project("test/Lib.Tests", "Lib.Tests");
+
+        await Assert.That(ProjectDiscovery.Analyze(_root).Auto).IsNull();
+        await Assert.That(ProjectPicker.ForRun(_root, new StringWriter())).IsNull();
+        var named = ProjectPicker.ResolveSets(_root, null, ["test/Lib.Tests/Lib.Tests.csproj"], plain: true,
+            new StringWriter());
+        await Assert.That((named!.Targets.Single(), named.Suites.Single())).IsEqualTo((lib, libTests));
+    }
+
+    /// <summary>BrighterCommand/Fences ee4a5bb (#852): docs snippets that reference xunit.v3.assert (and set
+    /// IsTestProject false) were the only "suite", so the run built them and stopped: no test runner. The real suites take
+    /// xunit through eng/$(ProjectType).targets, which discovery can't follow. An assertion package alone is no test
+    /// framework.</summary>
+    [Test]
+    public async Task An_assertion_package_alone_makes_no_suite()
+    {
+        var core = Project("src/Paramore.Fences.Core", "Paramore.Fences.Core");
+        var fences = Project("src/Paramore.Fences", "Paramore.Fences", core);
+        var extensions = Project("src/Paramore.Fences.Extensions", "Paramore.Fences.Extensions", core);
+        var testing = Project("src/Paramore.Fences.Testing", "Paramore.Fences.Testing", core);
+        var snippets = Project("src/Snippets", "Snippets", extensions, testing, fences);
+        File.WriteAllText(snippets, File.ReadAllText(snippets).Replace(
+            "<ItemGroup>",
+            "<PropertyGroup><IsTestProject>false</IsTestProject></PropertyGroup>"
+            + "<ItemGroup><PackageReference Include=\"xunit.v3.assert\" /><PackageReference Include=\"Shouldly\" />"));
+        var err = new StringWriter();
+
+        var picked = ProjectPicker.ForRun(_root, err);
+
+        await Assert.That(picked).IsNull();
+        await Assert.That(err.ToString()).Contains("no test project found");
+        await Assert.That(ProjectDiscovery.InitLists(_root).Suites).IsEmpty();
+    }
+
+    /// <summary>lunet-io/lunet b828d95 (#852): Lunet.Tests references four projects, none it is named for, and the run
+    /// took the first by name, Lunet.Api.DotNet.Extractor, an extractor tool whose build then failed. It has the most
+    /// source too (vendored DocFX code it compiles); a tie between targets goes first to the one the rest of the repo
+    /// builds on most: Lunet.Core, under every plugin.</summary>
+    [Test]
+    public async Task A_tie_between_referenced_targets_goes_to_the_one_the_repo_builds_on_most()
+    {
+        var core = Source(Project("src/Lunet.Core", "Lunet.Core"), 196_890);
+        var datas = Source(Project("src/Lunet.Datas", "Lunet.Datas", core), 3_000);
+        var yaml = Source(Project("src/Lunet.Yaml", "Lunet.Yaml", core, datas), 10_242);
+        var api = Source(Project("src/Lunet.Api", "Lunet.Api", core), 5_000);
+        Project("src/Lunet.Cards", "Lunet.Cards", core);
+        var application = Source(Project("src/Lunet.Application", "Lunet.Application", api, core, yaml), 2_848);
+        var extractor = Source(Project("src/Lunet.Api.DotNet.Extractor", "Lunet.Api.DotNet.Extractor"), 71_921);
+        // Vendored source in a folder of its own with no project: the extractor compiles it.
+        Source(Path.Combine(_root, "src/Lunet.Api.DotNet.Extractor/Microsoft.DocAsCode.Common/Common.csproj"), 581_655);
+        // A project nested under the extractor's folder is its own, not the extractor's source.
+        Source(Project(
+            "src/Lunet.Api.DotNet.Extractor/Microsoft.DocAsCode.Plugins",
+            "Microsoft.DocAsCode.Plugins"), 500_000);
+        Project("src/Lunet.Api.DotNet.Extractor.CodeGen", "Lunet.Api.DotNet.Extractor.CodeGen", extractor);
+        Project("src/Lunet", "Lunet", application);
+        Suite("src/Lunet.Tests", "Lunet.Tests", application, extractor, core, yaml);
+
+        await Assert.That(ProjectDiscovery.SourceSize(extractor)).IsEqualTo(71_921 + 581_655);
+
+        var lists = ProjectDiscovery.InitLists(_root);
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(Names(lists.DefaultTargets)).IsEqualTo("Lunet.Core");
+        await Assert.That(picked!.Targets).IsEquivalentTo([core]);
+    }
+
+    /// <summary>Giorgi/DuckDB.NET 294cba3 (#852): the one suite, Test, references the ADO.NET provider and the
+    /// P/Invoke bindings under it; the bindings won by name (158 mutants, not 2,217). The provider has the most
+    /// source.</summary>
+    [Test]
+    public async Task A_suite_named_for_nothing_tests_the_referenced_target_with_the_most_source()
+    {
+        var bindings = Source(Project("DuckDB.NET.Bindings", "Bindings"), 131_350);
+        var data = Source(Project("DuckDB.NET.Data", "Data", bindings), 503_151);
+        Project("DuckDB.NET.Benchmarks", "Benchmarks", data, bindings);
+        Project("DuckDB.NET.Samples", "Samples", data, bindings);
+        var test = Suite("DuckDB.NET.Test", "Test", data, bindings);
+
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(picked!.Targets).IsEquivalentTo([data]);
+        await Assert.That(picked.Suites).IsEquivalentTo([test]);
+    }
+
+    /// <summary>WillEhrendreich/SageTUI 2330480 (#852): the container smoke suite (two tests that start Docker) is the
+    /// one suite with a sole reference, so discovery paired it with the library on its own, over SageTUI.Tests (1,500+
+    /// tests), which references the library beside its samples. A sole reference settles no pair when a suite with more
+    /// source references the target too: the run takes init's defaults, every suite that references the library, the
+    /// bigger first.</summary>
+    [Test]
+    public async Task A_sole_reference_suite_settles_nothing_beside_a_bigger_suite_of_its_target()
+    {
+        var library = Source(Project("", "SageTUI.Library.fsproj"), 400_000);
+        var smoke = Source(
+            Project("SageTUI.LinuxContainerTests", "SageTUI.LinuxContainerTests.fsproj", library),
+            4_822);
+        var html = Source(Project("SageTUI.Html", "SageTUI.Html.fsproj", library), 20_000);
+        var counter = Project("examples/Counter", "Counter.fsproj", library);
+        var form = Project("samples/04-InteractiveForm", "InteractiveForm.fsproj", library);
+        Project("SageTUI.Benchmarks", "SageTUI.Benchmarks.fsproj", library);
+        Project("SageTUI.ContainerProbe", "SageTUI.ContainerProbe.fsproj", library);
+        Project("", "SageTUI.Templates.fsproj");
+        var tests = Source(
+            Project("SageTUI.Tests", "SageTUI.Tests.fsproj", library, html, counter, form),
+            1_106_653);
+
+        var analysis = ProjectDiscovery.Analyze(_root);
+        var lists = ProjectDiscovery.InitLists(_root);
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(analysis.Auto).IsNull();
+        await Assert.That(Names(lists.DefaultSuites([library]))).IsEqualTo(
+            "SageTUI.Tests, SageTUI.LinuxContainerTests");
+        await Assert.That(picked!.Targets).IsEquivalentTo([library]);
+        await Assert.That(picked.Suites).IsEquivalentTo([tests, smoke]);
+        await Assert.That(picked.Suites[0]).IsEqualTo(tests);
+
+        // The same suites with no more source than the sole reference's: it still settles, as before (#390's rule).
+        Source(tests, 4_822);
+
+        await Assert.That(ProjectDiscovery.Analyze(_root).Auto).IsEqualTo(new ProjectDiscovery.Pair(library, smoke));
     }
 
     [Test]
