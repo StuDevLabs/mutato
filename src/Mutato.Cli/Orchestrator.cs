@@ -643,13 +643,20 @@ public static partial class Orchestrator
                 several ? s.Name : null)))));
         if (targets.Count > 1)
         {
-            ReportTargets(ui, targets, outcome);
+            ReportTargets(ui, targets, outcome, scored: stats.SystemicHardKills == 0);
         }
         if (several)
         {
             ReportSuites(ui, suites, catalog);
         }
-        if (history is not null)
+        // #820: a run whose warm runs all stuck with no test running observed nothing, and its hard kills would
+        // read as hangs a later run could reuse without running them: the history stays as it was.
+        if (history is not null && stats.SystemicHardKills > 0)
+        {
+            ui.Report(
+                "  history   : not written — every warm run was hard-killed with no test running, so this run observed no verdict");
+        }
+        else if (history is not null)
         {
             var bySuite = scored.Select(s => new SuiteObservation(
                 ObserveRecheck(s.TestBuild, s.FirstTouch, s.RecheckUnanswered, history.Keys, s.HistoryHost,
@@ -716,7 +723,8 @@ public static partial class Orchestrator
 
     /// <summary>A line per target of a run with several (ADR 0002): the run's score covers them all, and these say where
     /// it comes from.</summary>
-    private static void ReportTargets(RunUi ui, IReadOnlyList<BuiltTarget> targets, RunOutcome outcome)
+    private static void ReportTargets(RunUi ui, IReadOnlyList<BuiltTarget> targets, RunOutcome outcome,
+        bool scored = true)
     {
         var width = targets.Max(t => t.TargetFileName.Length);
         for (var k = 0; k < targets.Count; k++)
@@ -727,7 +735,8 @@ public static partial class Orchestrator
                 + $"{o.Survived} survived · {o.NoCoverage} no-cover"
                 + (o.Unverified > 0 ? $" · {o.Unverified} unverified" : "")
                 + (o.Pending > 0 ? $" · {o.Pending} pending" : "")
-                + (o.Killed + o.Survived + o.NoCoverage > 0 ? $" · {o.Score:F1}%" : ""));
+                // A run that gives no score (#820) gives none per target either.
+                + (scored && o.Killed + o.Survived + o.NoCoverage > 0 ? $" · {o.Score:F1}%" : ""));
         }
     }
 
@@ -1251,6 +1260,9 @@ public static partial class Orchestrator
         }
         Interlocked.Add(ref sweep.CrashKilled, recheck.CrashKilled);
         Interlocked.Add(ref sweep.TimeoutKilled, recheck.TimeoutKilled);
+        Interlocked.Add(ref sweep.RunsAnswered, recheck.RunsAnswered);
+        Interlocked.Add(ref sweep.SetupHardKills, recheck.SetupHardKills);
+        Interlocked.Add(ref sweep.TestHardKills, recheck.TestHardKills);
         var survived = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Survived);
         var left = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Pending);
         ui.Note($"  note      : {suspects.Count - left} kill(s) taken as read before their failure turned out suspect, "
@@ -3400,6 +3412,10 @@ public static partial class Orchestrator
         // Sweep-mechanics counters, frozen into a SweepStats by Stats() once RunAsync completes.
         public long WarmMs;
         public int TimeoutKilled, CrashKilled;
+        /// <summary>Warm runs that answered, runs hard-killed with no test running (in the suite's set-up or teardown),
+        /// and runs hard-killed otherwise (#820). Only the second: every warm run stuck in the suite's set-up or teardown, so its hard
+        /// kills say nothing about the mutants, and the run gives no score.</summary>
+        public int RunsAnswered, SetupHardKills, TestHardKills;
         /// <summary>Every replacement worker a lane started (<see cref="SwapWorkerAsync"/>): after a hard kill, a
         /// recycle, or to read a mutant again fresh. The recycle counters below say why for some of them.</summary>
         public int Respawns;
@@ -4072,25 +4088,66 @@ public static partial class Orchestrator
             var span = RunTrace.WarmRun(parent, mutantId, lane, worker);
             span?.SetTag("alone", alone);
             RunResult? result = null;
+            var sent = false;
             try
             {
                 await worker.SendAsync(RunCommand.Format(mutantId, tmo, inact, envelope, tests, baseline.Skipped));
+                sent = true;
                 var line = worker.Prg
-                    ? await worker.ReadResRollingAsync($"RES {mutantId} ", tmo + ResGraceMs, inact + ResGraceMs)
+                    // The worker's budget counts only the time a test runs (#820), so the ceiling holds the suite's
+                    // set-up as well.
+                    ? await worker.ReadResRollingAsync($"RES {mutantId} ", budget.SetupMs + tmo + ResGraceMs,
+                        inact + ResGraceMs)
                     : await worker.ReadUntilAsync($"RES {mutantId} ", tmo + ResGraceMs); // outer = budget + grace
                 result = RunResult.Parse(line);
+                CountRun(worker, mutantId, result is not null);
                 return result;
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException)
             {
                 // The worker died mid-flight (broken pipe on the RUN send, or its stdout closed) — a mutant that
                 // crashed the host, or a host killed out from under us. Treated exactly like a non-response, so the
-                // caller's null path decides, instead of an unhandled broken pipe aborting the whole sweep.
+                // caller's null path decides, instead of an unhandled broken pipe aborting the whole sweep. Counted as
+                // a no-answer run only once the read began: a failed send leaves the last run's idle flag behind.
+                if (sent)
+                {
+                    CountRun(worker, mutantId, answered: false);
+                }
+
                 return null;
             }
             finally
             {
+                if (span is not null && worker.Prg && sent)
+                {
+                    span.SetTag("started", worker.LastRunStarted);
+                    span.SetTag("idle_ms", worker.LastRunIdleMs);
+                }
                 RunTrace.EndWarmRun(span, result);
+            }
+        }
+
+        // A warm run's outcome for the systemic guard (#820): answered, or a no-answer run with no test running (its
+        // last word idle, or none) or with one running. Only runs with a mutant active count: a control (mutant 0)
+        // decides no verdict, so its answer must not vouch for mutant runs that all stalled in set-up.
+        private void CountRun(Worker worker, int mutantId, bool answered)
+        {
+            if (mutantId == 0)
+            {
+                return;
+            }
+
+            if (answered)
+            {
+                Interlocked.Increment(ref RunsAnswered);
+            }
+            else if (worker.Prg && worker.LastRunEndedIdle)
+            {
+                Interlocked.Increment(ref SetupHardKills);
+            }
+            else
+            {
+                Interlocked.Increment(ref TestHardKills);
             }
         }
 
@@ -4099,7 +4156,7 @@ public static partial class Orchestrator
         public SweepStats Stats() => new(WarmMs, TimeoutKilled, CrashKilled, Respawns, Requeued,
             UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
             new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues), ColdConfirmations, WarmFirstRechecks,
-            OffFlowRechecks, LanesMax);
+            OffFlowRechecks, LanesMax, RunsAnswered, SetupHardKills, TestHardKills);
 
         /// <summary>The most lanes this sweep ran at once, and the fewest memory allowed once it was measured
         /// (0 when memory never held the sweep below its growth target).</summary>
@@ -5113,9 +5170,15 @@ public static partial class Orchestrator
                     {
                         // truly stuck past cancellation -> killed; hard-kill + respawn.
                         var exitCode = worker.ExitCodeWithin(CrashExitWaitMs);
-                        var overrun = HardKillOverrun(exitCode, worker.Prg, lastRunMs, tmo, inact, expectedMs,
-                            budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null,
-                            OverstayOverrun());
+                        // A run killed with no test running is measured by nothing (#820): it was stuck in the suite's
+                        // set-up or teardown, which no budget counts, so the history can't reuse it as a hang. One
+                        // killed in a test is measured by the time its tests ran, as the worker's budget is.
+                        var overrun = worker.Prg && worker.LastRunEndedIdle && exitCode is null
+                            ? 0
+                            : HardKillOverrun(exitCode, worker.Prg,
+                                worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs, tmo, inact,
+                                expectedMs, budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null,
+                                OverstayOverrun());
                         ledger.Record(m.Id, MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
                             // No RES at all: the worker crashed, closed its pipe, went silent past the
                             // inactivity window, or overran the total budget. Which one is not knowable
@@ -5934,8 +5997,13 @@ public static partial class Orchestrator
     private sealed record SweepStats(
         long WarmMs, int TimeoutKilled, int CrashKilled, int Respawns, int Requeued, int UnderRanKilled,
         IReadOnlyList<(Mutant M, int Ceiling)> HardKills, IReadOnlyDictionary<int, int> BudgetOf,
-        WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks, int OffFlowRechecks, int LanesMax)
+        WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks, int OffFlowRechecks, int LanesMax,
+        int RunsAnswered, int SetupHardKills, int TestHardKills)
     {
+        /// <summary>Every warm run of the sweep was hard-killed with no test running (#820): stuck in the suite's
+        /// set-up, not on a mutant, so its kills score nothing. The number of those runs, or 0.</summary>
+        public int SystemicHardKills => RunsAnswered == 0 && TestHardKills == 0 ? SetupHardKills : 0;
+
         /// <summary>Two suites' sweeps as the run's (ADR 0002): counts add, the widest sweep's lanes stand.</summary>
         public static SweepStats Plus(SweepStats a, SweepStats b) => new(
             a.WarmMs + b.WarmMs, a.TimeoutKilled + b.TimeoutKilled, a.CrashKilled + b.CrashKilled,
@@ -5945,7 +6013,8 @@ public static partial class Orchestrator
                 .ToDictionary(kv => kv.Key, kv => kv.Value),
             a.Recycles.Plus(b.Recycles), a.ColdConfirmations + b.ColdConfirmations,
             a.WarmFirstRechecks + b.WarmFirstRechecks, a.OffFlowRechecks + b.OffFlowRechecks,
-            Math.Max(a.LanesMax, b.LanesMax));
+            Math.Max(a.LanesMax, b.LanesMax), a.RunsAnswered + b.RunsAnswered, a.SetupHardKills + b.SetupHardKills,
+            a.TestHardKills + b.TestHardKills);
     }
 
     /// <summary>The presentation-time extras the report tail needs BESIDES the outcome — plan
@@ -6069,7 +6138,8 @@ public static partial class Orchestrator
             FluentGrouped: MutantIdioms.FluentGroups(outcome.Survivors).Sum(g => g.Count()),
             RecheckSkippedS: ctx.RecheckSkippedS,
             Unverified: outcome.Unverified,
-            Leak: failing is [{ Leak: { } leak }] ? leak : null));
+            Leak: failing is [{ Leak: { } leak }] ? leak : null,
+            SystemicHardKills: sweep.SystemicHardKills));
         if (ctx.Audit is { Clean: false } bad)
         {
             // Name the mutants. "Some verdicts are unreliable" is not actionable; "these ones flipped,
@@ -6273,7 +6343,8 @@ public static partial class Orchestrator
             WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, reportedCoverage ??= ctx.ReportedCoverage(),
                 TrustNotesOf(),
                 ctx.TargetOf,
-                ctx.Tests));
+                ctx.Tests,
+                noScore: sweep.SystemicHardKills > 0 ? RunSummary.SystemicNoteFor(sweep.SystemicHardKills) : null));
             RunReporter.Current?.ReportWritten(hf);
         }
         // A detached run (#641) also keeps every mutant in a form its queries read: handle, change, verdict, tests.
@@ -6285,12 +6356,15 @@ public static partial class Orchestrator
                 TrustNotesOf(), ctx.TargetOf, ctx.TargetFileName, sweep.TimeoutKilled + sweep.CrashKilled,
                 ctx.Aborted, divergent: ctx.Audit?.Divergences.Select(d => d.Mutant.Id).ToList()));
         }
-        return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak);
+        // #820: every warm run stuck with no test running, so nothing here is a result: 1, as an empty baseline exits.
+        return sweep.SystemicHardKills > 0 && !ctx.Aborted
+            ? ExitCodes.NoResult
+            : ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak);
 
         IReadOnlyList<string> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
             ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked,
             // Contained only when one suite failed its second pass, as the summary row says (#685).
-            leakSpreads: failing.Count > 1);
+            leakSpreads: failing.Count > 1, systemicHardKills: sweep.SystemicHardKills);
     }
 
     private static void WriteArtifact(string path, string content)

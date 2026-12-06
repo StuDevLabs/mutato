@@ -449,6 +449,37 @@ public class WarmHostLoopTests
     }
 
     [Test]
+    public async Task A_wait_entered_before_the_host_reports_its_first_case_is_still_guarded()
+    {
+        // xUnit reports a case starting from its own message thread, so a test can be in its body, and in a guarded wait,
+        // before the loop hears of it (#820, Shouldly's TimeoutAfter). The budget counts only test time and starts at
+        // that report, but the deadline token a wait captures must already be the run's, or no budget, overstay or bail
+        // ever unwinds it and the worker is hard-killed.
+        var captured = default(CancellationToken);
+        var fired = false;
+        var host = new FakeHost
+        {
+            OnRunTests = async (uids, _, _, sink, ct) =>
+            {
+                captured = MutantContext.DeadlineToken;
+                sink.CaseStarting(uids[0], uids[0]);
+                var released = new TaskCompletionSource();
+                using var reg = captured.Register(() => released.TrySetResult());
+                fired = await Task.WhenAny(released.Task, Task.Delay(10_000)) == released.Task;
+                sink.CaseFinished(uids[0]);
+                return default;
+            },
+        };
+        var lines = await Serve(host,
+            RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE");
+
+        await Assert.That(captured.CanBeCanceled).IsTrue();
+        await Assert.That(fired).IsTrue();
+        await Assert.That(WithoutTiming(lines)).Contains(
+            WorkerProtocol.FormatRes(9, 0, 0, cancelled: true));
+    }
+
+    [Test]
     public async Task Run_arms_the_envelope_for_the_duration_and_resets_it_after()
     {
         double duringRun = -1;

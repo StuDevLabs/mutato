@@ -189,6 +189,37 @@ public class ScoreSummaryTests
     }
 
     [Test]
+    public async Task A_systemic_run_shows_no_score_and_says_why()
+    {
+        // #820: every warm run hard-killed with no test running, all of them Killed. 100.0% would be a lie.
+        var s = Summary(Outcome(23, 0), null) with { SystemicHardKills = 23 };
+        var lines = Lines(s);
+
+        await Assert.That(lines[0]).IsEqualTo("  score     " + RunSummary.SystemicNoteFor(23) + " · exit 1");
+        await Assert.That(string.Join("\n", lines)).DoesNotContain("100.0%");
+        await Assert.That(Row(lines, "trust")).Contains("every warm run was hard-killed with no test running");
+        await Assert.That(SummaryRenderer.MeasuredScore(s).Measured).IsFalse();
+    }
+
+    [Test]
+    public async Task A_systemic_runs_html_payload_carries_no_score()
+    {
+        var src = Path.Combine(dir, "Builder.cs");
+        File.WriteAllLines(src, [.. Enumerable.Range(1, 5).Select(_ => "        return this;")]);
+        var ledger = new VerdictLedger();
+        var m = Sourced(1, src, 2);
+        ledger.Record(m.Id, MutantStatus.Killed);
+
+        using var systemic = Payload(HtmlReport.Render(ledger.Snapshot([m]), "Probe.dll",
+            noScore: RunSummary.SystemicNoteFor(1)));
+        using var plain = Payload(HtmlReport.Render(ledger.Snapshot([m]), "Probe.dll"));
+
+        await Assert.That(systemic.RootElement.GetProperty("noScore").GetString()).IsEqualTo(
+            RunSummary.SystemicNoteFor(1));
+        await Assert.That(plain.RootElement.TryGetProperty("noScore", out _)).IsFalse();
+    }
+
+    [Test]
     public async Task The_html_payload_carries_the_idiom()
     {
         var src = Path.Combine(dir, "Builder.cs");

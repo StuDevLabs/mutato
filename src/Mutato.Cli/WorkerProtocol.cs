@@ -23,6 +23,7 @@ namespace Mutato.Cli;
 //                                                   read, "-" for one absent before a present one;
 //                                                   carriedFrom also optional on read)
 //     PRG <n>                                      (heartbeat; consumed inline by the readers)
+//     PRG <id> idle                                (a RUN with no test running: set-up, teardown; #820)
 //     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
 //     BIND <count> <assembly>                      (unsolicited; a name that keeps failing to bind)
 //     QUIRK <name> <applied|unsupported|failed> <detail>  (just before COVERED; see SuiteQuirks)
@@ -429,10 +430,18 @@ internal static class WorkerProtocol
         return flat.Length <= max ? flat : flat[..(max - 1)] + "…";
     }
 
+    /// <summary>What follows the mutant id in a RUN's idle heartbeat, <c>PRG &lt;id&gt; idle</c> (#820): no test is
+    /// running (fixture set-up, teardown), which is no hang, but no test has started on its account either.</summary>
+    public const string IdleBeat = "idle";
+
     /// <summary>Throttled `PRG &lt;payload&gt;` heartbeat with an explicit payload and interval —
     /// the mutant-RUN flavour (payload = the mutant id, 200 ms) as opposed to the counting
     /// flavour below (payload = completed cases, 500 ms).</summary>
-    public static void Heartbeat(TextWriter ipc, ref long lastMs, int payload, int minIntervalMs)
+    public static void Heartbeat(TextWriter ipc, ref long lastMs, int payload, int minIntervalMs) =>
+        Heartbeat(ipc, ref lastMs, payload.ToString(CultureInfo.InvariantCulture), minIntervalMs);
+
+    /// <summary><see cref="Heartbeat(TextWriter, ref long, int, int)"/> with any payload: the RUN's idle beat.</summary>
+    public static void Heartbeat(TextWriter ipc, ref long lastMs, string payload, int minIntervalMs)
     {
         var now = Environment.TickCount64;
         var seen = Interlocked.Read(ref lastMs);

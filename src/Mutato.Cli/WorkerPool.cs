@@ -892,52 +892,105 @@ public sealed class Worker
         }
     }
 
+    /// <summary>Whether the run <see cref="ReadResRollingAsync"/> last read started a test: sent a <c>PRG</c> that
+    /// isn't an idle one (#820). A run hard-killed without one never got past its set-up, which says nothing about the
+    /// mutant.</summary>
+    public bool LastRunStarted
+    {
+        get; private set;
+    }
+
+    /// <summary>Whether the run <see cref="ReadResRollingAsync"/> last read had no test running when the read ended: its
+    /// last word an idle heartbeat, or no heartbeat at all (#820). A run hard-killed so was stuck in the suite's set-up
+    /// or teardown, not in a test.</summary>
+    public bool LastRunEndedIdle
+    {
+        get; private set;
+    }
+
+    /// <summary>How long the run <see cref="ReadResRollingAsync"/> last read spent with no test running (#820): the
+    /// set-up before its first test, every gap between tests after it (a class fixture's set-up or teardown), and the
+    /// whole read when no test ever started. The worker's budget counts none of it. Measured from heartbeats, so a gap
+    /// reads up to one idle-beat interval short.</summary>
+    public long LastRunIdleMs
+    {
+        get; private set;
+    }
+
     // Like ReadUntilAsync, but with a rolling deadline: the worker streams throttled "PRG"
-    // heartbeats on test completion, so a HANG is silence — give up after inactivityMs
+    // heartbeats on test start and completion, so a HANG is silence — give up after inactivityMs
     // without a line instead of waiting out the (suite-size-scaled) total budget. totalMs
-    // stays the ceiling.
+    // stays the ceiling. While no test runs (the class fixtures' set-up, teardown) the worker
+    // sends idle heartbeats instead (#820): a fixture can take seconds to start with no test to
+    // report (a Testcontainers database), and that is no hang, so they re-arm the window too.
     public async Task<string?> ReadResRollingAsync(string prefix, int totalMs, int inactivityMs)
     {
-        long start = Environment.TickCount64, last = start;
-        while (true)
+        long start = Environment.TickCount64, last = start, idleMs = 0;
+        // When the current stretch with no test running began: the read starts in one.
+        long? idleSince = start;
+        LastRunStarted = false;
+        LastRunEndedIdle = true;
+        try
         {
-            var now = Environment.TickCount64;
-            var wait = (int)(Math.Min(start + totalMs, last + inactivityMs) - now);
-            if (wait <= 0)
+            while (true)
             {
-                return null;
-            }
+                var now = Environment.TickCount64;
+                var wait = (int)(Math.Min(start + totalMs, last + inactivityMs) - now);
+                if (wait <= 0)
+                {
+                    return null;
+                }
 
-            var read = process.StandardOutput.ReadLineAsync();
-            if (await Task.WhenAny(read, Task.Delay(wait)) != read)
-            {
-                return null;
-            }
+                var read = process.StandardOutput.ReadLineAsync();
+                if (await Task.WhenAny(read, Task.Delay(wait)) != read)
+                {
+                    return null;
+                }
 
-            var l = await read;
-            if (l is null)
-            {
-                return null;
-            }
+                var l = await read;
+                if (l is null)
+                {
+                    return null;
+                }
 
-            // A BIND notice is not progress — it must not re-arm the silence timeout, or a worker
-            // stuck in a resolve loop would look alive. Recorded and otherwise read past (#334),
-            // and tested first for the same reason ReadUntil does it.
-            if (OnBindNotice is { } sink && BindNotice.Parse(l) is { } notice)
-            {
-                sink(notice);
-                continue;
-            }
+                // A BIND notice is not progress — it must not re-arm the silence timeout, or a worker
+                // stuck in a resolve loop would look alive. Recorded and otherwise read past (#334),
+                // and tested first for the same reason ReadUntil does it.
+                if (OnBindNotice is { } sink && BindNotice.Parse(l) is { } notice)
+                {
+                    sink(notice);
+                    continue;
+                }
 
-            if (l.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                return l;
-            }
+                if (l.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return l;
+                }
 
-            if (l.StartsWith("PRG ", StringComparison.Ordinal))
-            {
-                last = Environment.TickCount64;
+                if (l.StartsWith("PRG ", StringComparison.Ordinal))
+                {
+                    last = Environment.TickCount64;
+                    LastRunEndedIdle = l.EndsWith(" " + WorkerProtocol.IdleBeat, StringComparison.Ordinal);
+                    if (LastRunEndedIdle)
+                    {
+                        idleSince ??= last;
+                    }
+                    else
+                    {
+                        if (idleSince is { } since)
+                        {
+                            idleMs += last - since;
+                            idleSince = null;
+                        }
+
+                        LastRunStarted = true;
+                    }
+                }
             }
+        }
+        finally
+        {
+            LastRunIdleMs = idleMs + (idleSince is { } since ? Environment.TickCount64 - since : 0);
         }
     }
 }
