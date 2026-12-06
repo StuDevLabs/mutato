@@ -1,0 +1,154 @@
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// #850: DuckDB.NET's test project downloads the native library in a build target and copies it into its output with a
+/// wildcard item over the folder that target fills. MSBuild reads the wildcard before the target runs, so the first
+/// build of a fresh clone copies nothing, plain <c>dotnet test</c> included. Mutato's run happened to be that first
+/// build, and its baseline went red on 4,202 <c>DllNotFoundException</c>s with no word on why. A red baseline that
+/// can't load a native library says which, whether the test output holds a copy, and where else one is.
+/// </summary>
+public class NativeLibraryHintTests
+{
+    readonly string dir = Directory.CreateTempSubdirectory("mutato-native-hint-").FullName;
+
+    [After(Test)]
+    public void DeleteDir() => Directory.Delete(dir, recursive: true);
+
+    string Touch(string relative, string content = "")
+    {
+        var path = Path.Combine(dir, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+        return path;
+    }
+
+    // DuckDB.NET 294cba3's failure detail, cut short, apart from the clone root.
+    string DuckDbFailure(string test = "ReadMapTwoRows") =>
+        $"DuckDB.NET.Test.DuckDBDataReaderMapTests.{test} — Class fixture type 'DuckDB.NET.Test.DuckDBDatabaseFixture' "
+        + "threw in its constructor ¶ ---- System.TypeInitializationException : The type initializer for "
+        + "'DuckDB.NET.Data.DuckDBConnectionStringBuilder' threw an exception. ¶ -------- System.DllNotFoundException : "
+        + "Unable to load shared library 'duckdb' or one of its dependencies. In order to help diagnose loading problems, "
+        + "consider using a tool like strace. ¶ "
+        + $"{TestOutput}/libduckdb.so: cannot open shared object file: No such file or directory ¶ ";
+
+    string TestOutput => Path.Combine(dir, "DuckDB.NET.Test", "bin", "mutato-Debug", "net8.0");
+
+    // The test project references Bindings, whose own build target downloads into its obj/runtimes/.
+    string DuckDbLayout()
+    {
+        Touch("DuckDB.NET.Bindings/Bindings.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
+        Touch("DuckDB.NET.Test/bin/mutato-Debug/net8.0/DuckDB.NET.Test.dll");
+        return Touch("DuckDB.NET.Test/Test.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <ProjectReference Include="../DuckDB.NET.Bindings/Bindings.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+    }
+
+    [Test]
+    public async Task A_library_the_build_fetched_but_did_not_copy_names_where_it_is_and_says_to_rerun()
+    {
+        var tests = DuckDbLayout();
+        Touch("DuckDB.NET.Bindings/obj/runtimes/linux-x64/libduckdb.so");
+
+        var hint = BaselineFailures.NativeLibraryHint([DuckDbFailure()], TestOutput, dir, tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains("'duckdb'");
+        await Assert.That(hint).Contains(Path.Combine("DuckDB.NET.Test", "bin", "mutato-Debug", "net8.0"));
+        await Assert.That(hint).Contains(Path.Combine("DuckDB.NET.Bindings", "obj", "runtimes", "linux-x64",
+            "libduckdb.so"));
+        await Assert.That(hint).Contains("fresh clone");
+        await Assert.That(hint).Contains("rerun mutato");
+    }
+
+    [Test]
+    public async Task No_copy_anywhere_still_names_the_library_and_the_empty_output()
+    {
+        var tests = DuckDbLayout();
+
+        var hint = BaselineFailures.NativeLibraryHint([DuckDbFailure()], TestOutput, dir, tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains("'duckdb'");
+        await Assert.That(hint).Contains("no copy");
+        await Assert.That(hint).Contains("dotnet test");
+        await Assert.That(hint).DoesNotContain("obj");
+    }
+
+    [Test]
+    public async Task A_copy_in_the_test_output_that_did_not_load_is_named_as_such()
+    {
+        var tests = DuckDbLayout();
+        Touch("DuckDB.NET.Test/bin/mutato-Debug/net8.0/runtimes/linux-x64/native/libduckdb.so");
+        Touch("DuckDB.NET.Bindings/obj/runtimes/linux-x64/libduckdb.so");
+
+        var hint = BaselineFailures.NativeLibraryHint([DuckDbFailure()], TestOutput, dir, tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(Path.Combine("runtimes", "linux-x64", "native", "libduckdb.so"));
+        await Assert.That(hint).Contains("bug report");
+        await Assert.That(hint).DoesNotContain("fresh clone");
+    }
+
+    [Test]
+    public async Task Each_library_is_named_once_however_many_tests_fail_on_it()
+    {
+        var tests = DuckDbLayout();
+
+        var hint = BaselineFailures.NativeLibraryHint(
+            [DuckDbFailure("one"), DuckDbFailure("two"), DuckDbFailure("three")], TestOutput, dir, tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!.Split("'duckdb'").Length - 1).IsEqualTo(1).Because(hint);
+    }
+
+    [Test]
+    public async Task The_windows_message_is_read_too()
+    {
+        var tests = DuckDbLayout();
+        Touch("DuckDB.NET.Bindings/obj/runtimes/win-x64/duckdb.dll");
+        var failure = "OpenTests.OpenWithFile — System.DllNotFoundException : Unable to load DLL 'duckdb' or one of its "
+            + "dependencies: The specified module could not be found. (0x8007007E)";
+
+        var hint = BaselineFailures.NativeLibraryHint([failure], TestOutput, dir, tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(Path.Combine("DuckDB.NET.Bindings", "obj", "runtimes", "win-x64",
+            "duckdb.dll"));
+    }
+
+    [Test]
+    public async Task No_hint_when_no_failure_is_a_native_load()
+    {
+        var tests = DuckDbLayout();
+
+        await Assert.That(BaselineFailures.NativeLibraryHint(
+            ["Add_pins_sum — Expected 5 but found 6"], TestOutput, dir, tests)).IsNull();
+    }
+
+    [Test]
+    public async Task The_report_says_it_under_shared_output_too()
+    {
+        // Unlike the bin/<config>/ redirect, a native library missing from the output is no matter of where mutato
+        // builds: the hint holds under --shared-output.
+        var tests = DuckDbLayout();
+        Touch("DuckDB.NET.Bindings/obj/runtimes/linux-x64/libduckdb.so");
+        var cov = Path.Combine(dir, "cov", "cov.tsv");
+        Directory.CreateDirectory(Path.GetDirectoryName(cov)!);
+        File.WriteAllText(cov, "");
+        File.WriteAllLines(cov + ".fail", [DuckDbFailure("one"), DuckDbFailure("two")]);
+
+        foreach (var isolated in new[] { true, false })
+        {
+            var lines = BaselineFailures.Explain(cov, failedCount: 2, named: 10, "Debug", dir, tests, isolated,
+                TestOutput);
+
+            await Assert.That(string.Join('\n', lines)).Contains("'duckdb'");
+        }
+    }
+}

@@ -35,10 +35,17 @@ internal static class BaselineFailures
             lines.Add(group);
         }
 
-        if (isolated && ReadLines(covFile + ".fail") is { Count: > 0 } failures
+        var failures = ReadLines(covFile + ".fail");
+        if (isolated && failures is { Count: > 0 }
             && OutputRedirectHint(failures, configuration, relativeTo, testsProject, workingDirectory) is { } hint)
         {
             lines.Add(hint);
+        }
+
+        if (failures is { Count: > 0 } && workingDirectory is not null
+            && NativeLibraryHint(failures, workingDirectory, relativeTo, testsProject) is { } native)
+        {
+            lines.Add(native);
         }
 
         return lines;
@@ -75,6 +82,154 @@ internal static class BaselineFailures
             "  and rerun mutato (those tests then use your own, unmutated build: no mutant reaches what they run from it),",
             "  or leave them out with --exclude-test-class and rerun.",
         ]);
+    }
+
+    /// <summary>Failures that couldn't load a native library (#850): which library, whether the test output holds a
+    /// copy of it, and else where in the test project's reference closure one is. DuckDB.NET's test build downloads
+    /// the library in a target and copies it with a wildcard item MSBuild reads before that target runs, so the first
+    /// build of a fresh clone copies nothing, plain <c>dotnet test</c> included. Null when no failure is a native
+    /// load.</summary>
+    /// <param name="testOutput">The folder the test assembly runs from.</param>
+    /// <param name="testsProject">The test project mutato built, whose project folders (and those of every project
+    /// it references) are searched for a copy the build didn't deploy.</param>
+    internal static string? NativeLibraryHint(IEnumerable<string> failures, string testOutput, string relativeTo,
+        string? testsProject)
+    {
+        var names = failures.SelectMany(f => NativeLoadFailure.Matches(f))
+            .Select(m => LibraryName(m.Groups["name"].Value))
+            .Where(n => n.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .Take(3)
+            .ToList();
+        if (names.Count == 0)
+        {
+            return null;
+        }
+
+        var lines = new List<string>();
+        var output = Path.GetRelativePath(relativeTo, testOutput);
+        foreach (var name in names)
+        {
+            if (CopiesOf(name, testOutput).FirstOrDefault() is { } deployed)
+            {
+                lines.Add($"  hint: the failing tests couldn't load the native library '{name}', though the test output has "
+                    + Path.GetRelativePath(testOutput, deployed) + ":");
+                lines.Add("  it, or a library it needs, didn't load from where the runtime looked. If `dotnet test` loads it,"
+                    + " that's worth a bug report.");
+                continue;
+            }
+
+            lines.Add($"  hint: the failing tests couldn't load the native library '{name}', and the test output ({output})"
+                + " holds no copy of it.");
+            if (testsProject is not null && FetchedCopy(name, testsProject, testOutput) is { } fetched)
+            {
+                lines.Add($"  a copy is at {Path.GetRelativePath(relativeTo, fetched)}: a build step that fetches a library"
+                    + " and a wildcard item that copies it into the output");
+                lines.Add("  miss each other on the first build of a fresh clone (MSBuild reads the wildcard before the step"
+                    + " runs; `dotnet test` fails the same way).");
+                lines.Add("  rerun mutato: the next build copies it.");
+            }
+            else
+            {
+                lines.Add("  if the build fetches or unpacks it, the first build of a fresh clone may not copy it yet"
+                    + " (`dotnet test` fails the same way): rerun mutato.");
+                lines.Add("  if it should come from the system or a package, check that `dotnet test` loads it.");
+            }
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    /// <summary>"Unable to load shared library 'duckdb'" (Linux, macOS), "Unable to load DLL 'duckdb'" (Windows).
+    /// </summary>
+    static readonly Regex NativeLoadFailure = new(@"Unable to load (?:shared library|DLL) '(?<name>[^']+)'");
+
+    /// <summary>The library a <c>DllImport</c> names, without a folder or a native extension: "duckdb" of
+    /// "runtimes/linux-x64/native/libduckdb.so".</summary>
+    static string LibraryName(string imported)
+    {
+        var file = Path.GetFileName(imported.Replace('\\', '/'));
+        foreach (var ext in NativeExtensions)
+        {
+            if (file.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+            {
+                file = file[..^ext.Length];
+                break;
+            }
+        }
+
+        return file.StartsWith("lib", StringComparison.Ordinal) && file.Length > 3 ? file[3..] : file;
+    }
+
+    static readonly string[] NativeExtensions = [".so", ".dll", ".dylib"];
+
+    /// <summary>Whether <paramref name="file"/> is a build of the native library <paramref name="name"/>: duckdb.dll,
+    /// libduckdb.so, libduckdb.so.1, libduckdb.dylib.</summary>
+    static bool IsLibrary(string file, string name)
+    {
+        foreach (var stem in new[] { name, "lib" + name })
+        {
+            if (file.StartsWith(stem, StringComparison.OrdinalIgnoreCase) && file.Length > stem.Length)
+            {
+                var rest = file[stem.Length..];
+                if (NativeExtensions.Any(e => rest.Equals(e, StringComparison.OrdinalIgnoreCase))
+                    || rest.StartsWith(".so.", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The copies of a native library under <paramref name="folder"/>, its runtimes/ included; none when it
+    /// can't be read.</summary>
+    static IEnumerable<string> CopiesOf(string name, string folder)
+    {
+        if (!Directory.Exists(folder))
+        {
+            return [];
+        }
+
+        try
+        {
+            return Directory.EnumerateFiles(folder, "*", NativeSearch)
+                .Where(f => IsLibrary(Path.GetFileName(f), name))
+                .Order(StringComparer.Ordinal)
+                .ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    static readonly EnumerationOptions NativeSearch = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true,
+        MaxRecursionDepth = 8,
+    };
+
+    /// <summary>A copy of the library in the folder of the test project or of a project it references, outside the
+    /// test output: what a build step fetched or unpacked there.</summary>
+    /// <remarks>A copy under an obj/ or other folder comes before one in a bin/ folder: the build step's own copy
+    /// names the cause, where a plain build's output only shows that a second build deployed it.</remarks>
+    static string? FetchedCopy(string name, string testsProject, string testOutput)
+    {
+        var output = Path.GetFullPath(testOutput);
+        return ProjectDiscovery.ReferenceClosure([Path.GetFullPath(testsProject)], built: true)
+            .Select(p => Path.GetDirectoryName(Path.GetFullPath(p))!)
+            .Distinct(PathCanon.Comparer)
+            .SelectMany(folder => CopiesOf(name, folder))
+            .Where(f => !Under(f, output))
+            .OrderBy(f => f.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains("bin"))
+            .FirstOrDefault();
+
+        static bool Under(string path, string folder) =>
+            Path.GetRelativePath(folder, path) is var rel && !Path.IsPathRooted(rel) && rel != ".."
+            && !rel.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
     /// <summary>"  499 of 501 failures are [Integration] tests": a leading [tag] or a class that at least four in five
