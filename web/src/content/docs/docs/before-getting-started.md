@@ -33,9 +33,9 @@ The first pass builds nothing. It reads each test project's restored packages an
 its test code, then reports:
 
 - the test framework and version, and the host Mutato will run it on;
-- libraries that matter under mutation testing: Verify (its version, and
-  whether its assert-only and fail-fast modes are on), browser automation,
-  containers, and `FakeTimeProvider` without the hooks that guard it;
+- libraries that matter under mutation testing: Verify (and whether it's new
+  enough for its assert-only mode), browser automation, containers, and
+  `FakeTimeProvider` without the hooks that guard it;
 - code that makes runs slow or noisy: `Thread.Sleep`, `Task.Delay`, spin waits,
   disk access, `Process.Start`, real network calls, and test categories Mutato
   can't select by.
@@ -254,38 +254,35 @@ tests out of mutation runs.
 ## Snapshot tests (Verify)
 
 Snapshot libraries such as [Verify](https://github.com/VerifyTests/Verify)
-work under Mutato. For the fastest, quietest runs, **use Verify 33.9.0 or later
-and run Mutato with its assert-only and fail-fast modes on**:
+work under Mutato. For the fastest, quietest runs, **use Verify 33.9.0 or
+later**. From that version, Verify has an assert-only mode and a fail-fast mode
+for tools that rerun tests, and Mutato turns both on in every test process it
+starts (`Verify_AssertOnly=true`, `Verify_FailFast=true`). Your project and
+your normal `dotnet test` runs stay as they are. The modes fix three things
+that make snapshot tests costly or misleading under mutation testing:
 
-```bash
-Verify_AssertOnly=true Verify_FailFast=true mutato
-```
+- **Failing snapshots write files.** On a mismatch, older Verify writes a
+  `.received.` file beside the test's source, a path every worker shares. One
+  worker can read or delete a file another just wrote, so Mutato decides each
+  kill that names such a file again, on its own, after the main run. Snapshot
+  tests that fail under many mutants make that final stage long. In
+  assert-only mode Verify writes, deletes and launches nothing (no `.received.`
+  files, no diff tool, no clipboard), so those kills are final the first time.
+- **Auto-verify can accept a mutant.** A suite that runs with auto-verify
+  turned on can take a mutant's output as the new snapshot. The test passes,
+  the mutant survives, and your `.verified.` file now holds the mutant's
+  output. Assert-only mode turns auto-verify off.
+- **Failures are expensive to report.** A mutant usually breaks a snapshot, and
+  Verify then builds a full diff that nobody reads. In fail-fast mode it stops
+  at the first target that differs and throws a one-line error.
 
-Mutato's workers inherit its environment, so every test process picks the
-modes up, and your project and your normal `dotnet test` runs stay as they are.
+Because auto-verify is off, a test whose `.verified.` file doesn't exist yet
+fails the baseline. Commit your snapshots before a mutation run.
 
 If you're upgrading from Verify 32 or earlier, note that Verify 33 adopted the
 [Open Source Maintenance Fee](https://github.com/VerifyTests/Verify/blob/main/docs/maintenance-fee.md):
 the build stops with error `SC021` until the project declares a license
 property, and the error lists the options.
-The two modes fix the two things that make snapshot tests costly under
-mutation testing:
-
-- **Failing snapshots write files.** Normally, on a mismatch, Verify writes a
-  `.received.` file beside the test's source, a path every worker shares. One
-  worker can read or delete a file another just wrote, so Mutato decides each
-  kill that names such a file again, on its own, after the main run. Snapshot
-  tests that fail under many mutants make that final stage long. In
-  **assert-only** mode Verify writes, deletes and launches nothing (no
-  `.received.` files, no diff tool, no clipboard), so those kills are final the
-  first time.
-- **Failures are expensive to report.** A mutant usually breaks a snapshot, and
-  Verify then builds a full diff that nobody reads. In **fail-fast** mode it
-  stops at the first target that differs and throws a one-line error.
-
-Assert-only mode also turns off auto-verify, so a test whose `.verified.` file
-doesn't exist yet fails instead of being accepted. Commit your snapshots before
-a mutation run.
 
 On older versions:
 

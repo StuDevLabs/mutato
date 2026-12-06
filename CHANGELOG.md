@@ -8,8 +8,8 @@ version may change the command line, the config file or the report.
 
 - **`mutato doctor` checks a repo before you set it up.** It reads each test project's packages
   and test code and reports what makes mutation testing slow or noisy: the test framework and its
-  version (and the host mutato runs it on), the Verify version and whether its assert-only and
-  fail-fast modes (Verify 33.9.0+) are on, browser and container libraries,
+  version (and the host mutato runs it on), Verify before 33.9.0 (the first with an assert-only
+  mode), browser and container libraries,
   `Thread.Sleep` and `Task.Delay`, spin waits, disk and process use, and test categories mutato
   can't select by. `--run` also runs each suite once, unmutated, and reports slow tests (with an
   `exclude-test-classes` line to paste), a suite that mostly waits, and tests that fail a second
