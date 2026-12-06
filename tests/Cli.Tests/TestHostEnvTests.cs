@@ -45,4 +45,15 @@ public class TestHostEnvTests
             await Assert.That(psi.Environment.ContainsKey(TestHostEnv.TieredPgoVariable)).IsFalse();
         }
     }
+
+    [Test]
+    public async Task A_test_host_runs_Verify_assert_only_and_fail_fast_over_the_users_setting()
+    {
+        var psi = new ProcessStartInfo("dotnet");
+        psi.Environment["Verify_AssertOnly"] = "false";
+        psi.Environment.Remove("Verify_FailFast");
+        TestHostEnv.Scrub(psi);
+        await Assert.That(psi.Environment["Verify_AssertOnly"]).IsEqualTo("true");
+        await Assert.That(psi.Environment["Verify_FailFast"]).IsEqualTo("true");
+    }
 }

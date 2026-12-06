@@ -27,6 +27,19 @@ internal static class TestHostEnv
         psi.Environment["DiffEngine_Disabled"] = "true";
         psi.Environment["Verify_DisableClipboard"] = "true";
 
+        // Verify 33.9+ (VerifyTests/Verify#2041) has two modes made for runners like this one. Assert-only reads the
+        // .verified. files and writes nothing: no .received. files beside the user's sources (which two lanes running
+        // one test could otherwise read or delete under each other, SnapshotFiles), no AutoVerify accepting a mutant's
+        // output as the new snapshot, and no unique-prefix check to fail a warm rerun. Fail-fast stops at the first
+        // mismatch and skips building the diff nobody reads. An older Verify ignores both, and the quirk and the
+        // snapshot recheck cover it as before. Set over any value the user has, as the diff tool is: a run that wrote
+        // snapshots would score its own writes.
+        if (SuiteQuirks.Enabled)
+        {
+            psi.Environment[SuiteQuirks.VerifyAssertOnlyVariable] = "true";
+            psi.Environment[SuiteQuirks.VerifyFailFastVariable] = "true";
+        }
+
         // The GitHub Actions job summary. Test frameworks that ship a GitHub reporter (TUnit's
         // is on by default) APPEND a results section to $GITHUB_STEP_SUMMARY at end of run, so a
         // mutation run posts one section per mutant — and every KILLED mutant, i.e. the outcome

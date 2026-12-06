@@ -34,6 +34,10 @@ internal static class SuiteQuirks
 
     internal const string VerifyUniquePrefix = "verify-unique-prefix";
 
+    /// <summary>Verify 33.9+'s modes for external runners, which every suite process starts with (TestHostEnv).</summary>
+    internal const string VerifyAssertOnlyVariable = "Verify_AssertOnly";
+    internal const string VerifyFailFastVariable = "Verify_FailFast";
+
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, QuirkNotice> results = new();
 
     /// <summary>What happened, one entry per quirk that found its library — empty for a suite that
@@ -41,11 +45,13 @@ internal static class SuiteQuirks
     /// has run and anything it loads has loaded.</summary>
     internal static IReadOnlyCollection<QuirkNotice> Results => results.Values.ToList();
 
+    /// <summary>Off under the escape hatch, the A/B switch the regression fixture uses to prove the quirks are
+    /// what make it pass. It turns off Verify's assert-only and fail-fast modes as well (TestHostEnv).</summary>
+    public static bool Enabled => EnvKnobs.NoQuirks.Value != "1";
+
     public static void Install()
     {
-        // The escape hatch, and the A/B switch the regression fixture uses to prove the quirk is what
-        // makes it pass.
-        if (EnvKnobs.NoQuirks.Value == "1")
+        if (!Enabled)
         {
             return;
         }
@@ -61,6 +67,18 @@ internal static class SuiteQuirks
 
     private static void Record(QuirkNotice notice) =>
         results.AddOrUpdate(notice.Quirk, notice, (_, prior) => notice.Outcome >= prior.Outcome ? notice : prior);
+
+    /// <summary>Whether this Verify runs read-only and fails fast: it has the modes (33.9+), and this process was
+    /// started with them on (TestHostEnv). The run says so beside the version, so a user on an older Verify can tell
+    /// what upgrading would change.</summary>
+    private static string AssertOnlyNote(Assembly verify) =>
+        verify.GetType("VerifyTests.VerifierSettings", throwOnError: false)?.GetMethod(
+            "AssertOnly",
+            BindingFlags.Public | BindingFlags.Static,
+            Type.EmptyTypes) is not null
+        && Environment.GetEnvironmentVariable(VerifyAssertOnlyVariable) == "true"
+            ? " (assert-only, fail-fast)"
+            : "";
 
     private static void OnLoad(Assembly assembly)
     {
@@ -86,7 +104,7 @@ internal static class SuiteQuirks
             }
 
             disable.Invoke(null, null);
-            Record(new QuirkNotice(VerifyUniquePrefix, Outcome.Applied, version));
+            Record(new QuirkNotice(VerifyUniquePrefix, Outcome.Applied, version + AssertOnlyNote(assembly)));
         }
         catch (Exception ex)
         {
