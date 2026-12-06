@@ -24,8 +24,10 @@ internal static class BaselineFailures
     /// output.</param>
     /// <param name="isolated">Whether mutato built into bin/mutato-&lt;config&gt;/; under <c>--shared-output</c> it built
     /// bin/&lt;config&gt;/ itself, and a stale bin/mutato-&lt;config&gt;/ from an earlier run explains nothing.</param>
+    /// <param name="workingDirectory">The test process's working directory, which a relative path a failure names
+    /// resolves against.</param>
     internal static List<string> Explain(string covFile, int failedCount, int named, string configuration,
-        string relativeTo, string? testsProject, bool isolated)
+        string relativeTo, string? testsProject, bool isolated, string? workingDirectory = null)
     {
         var lines = new List<string>();
         if (SharedGroup(ReadFailed(covFile), failedCount, named) is { } group)
@@ -34,7 +36,7 @@ internal static class BaselineFailures
         }
 
         if (isolated && ReadLines(covFile + ".fail") is { Count: > 0 } failures
-            && OutputRedirectHint(failures, configuration, relativeTo, testsProject) is { } hint)
+            && OutputRedirectHint(failures, configuration, relativeTo, testsProject, workingDirectory) is { } hint)
         {
             lines.Add(hint);
         }
@@ -45,10 +47,12 @@ internal static class BaselineFailures
     /// <summary>Failures that name a project's bin/&lt;config&gt;/ output that isn't there, while mutato built it
     /// under bin/mutato-&lt;config&gt;/: which project, the path the tests looked for, where mutato built it, and what
     /// to do. Null when no failure names such a path.</summary>
+    /// <param name="workingDirectory">The test process's working directory: a process a test starts by a relative path
+    /// is named as given.</param>
     internal static string? OutputRedirectHint(IEnumerable<string> failures, string configuration, string relativeTo,
-        string? testsProject, bool? ignoreCase = null)
+        string? testsProject, string? workingDirectory = null, bool? ignoreCase = null)
     {
-        var missing = BuildTooling.MissingRedirectedOutput(failures, configuration, ignoreCase);
+        var missing = BuildTooling.MissingRedirectedOutput(failures, configuration, ignoreCase, workingDirectory);
         if (missing.Count == 0)
         {
             return null;
@@ -133,16 +137,36 @@ internal static class BaselineFailures
             var coverage = CoverageMap.Load(covFile);
             return
             [
-                .. rows.Select(row => new FailedTest(coverage.Names.NameOf(row[0]),
-                    row.Length > 1 && row[1].Length > 0
-                        ? TestSelection.Normalize(row[1])
-                        : WarmTimeShare.ClassOf(row[0], coverage))),
+                .. rows.Select(row =>
+                {
+                    var name = coverage.Names.NameOf(row[0]);
+                    return new FailedTest(name, ClassOf(row[0], row.Length > 1 ? row[1] : "", name, coverage));
+                }),
             ];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException)
         {
             return [];
         }
+    }
+
+    /// <summary>The class its host gave a failed test, else one read off a qualified name. Not off a tagged one:
+    /// "[Integration] Server.start" is no class, and an exclusion of "[Integration] Server" matches nothing.</summary>
+    static string? ClassOf(string uid, string listed, string name, CoverageData coverage)
+    {
+        if ((listed.Length > 0 ? listed : coverage.Classes.GetValueOrDefault(uid)) is { Length: > 0 } given)
+        {
+            return TestSelection.Normalize(given);
+        }
+
+        if (Tag(name) is null)
+        {
+            return WarmTimeShare.ClassOf(uid, coverage);
+        }
+
+        return Tag(uid) is null && TestSelection.ClassOfQualifiedName(uid) is { } cls
+            ? TestSelection.Normalize(cls)
+            : null;
     }
 
     static List<string>? ReadLines(string file)

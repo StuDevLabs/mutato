@@ -100,6 +100,58 @@ public class BaselineFailureHintTests
             ["Add_pins_sum — Expected 5 but found 6"], "Debug", dir, tests)).IsNull();
     }
 
+    [Test]
+    public async Task A_relative_process_path_resolves_against_the_test_process_working_directory()
+    {
+        // Process.Start names the file as given; the suite's worker runs in the test output folder, which sits at the
+        // same depth under bin/mutato-Debug/ as under bin/Debug/.
+        var tests = SageFsLayout();
+        var workingDirectory = Path.Combine(dir, "SageFs.Tests", "bin", "mutato-Debug", "net11.0");
+        var failure = "[Integration] starts the host — An error occurred trying to start process "
+            + "'../../../../SageFs/bin/Debug/net11.0/SageFs' with working directory '/somewhere'. No such file or directory";
+
+        var hint = BaselineFailures.OutputRedirectHint([failure], "Debug", dir, tests, workingDirectory);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(HostPath);
+    }
+
+    [Test]
+    public async Task An_owner_with_several_projects_keeps_its_folder_in_the_build_command()
+    {
+        // Neither project is referenced by the tests, so the hint can't fold it into the test project's build, and a
+        // bare `dotnet build -c Debug` from the repository root builds the wrong thing or nothing.
+        var tests = SageFsLayout();
+        Touch("Tools/A.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
+        Touch("Tools/B.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
+        Touch("Tools/bin/mutato-Debug/net10.0/Tool.dll");
+        var failure = $"Tool — Could not find file '{dir}/Tools/bin/Debug/net10.0/Tool.dll'.";
+
+        var hint = BaselineFailures.OutputRedirectHint([failure], "Debug", dir, tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains("dotnet build " + Path.Combine("Tools", "<project>") + " -c Debug")
+            .Because(hint);
+        await Assert.That(hint).Contains("A.csproj, B.csproj").Because(hint);
+    }
+
+    [Test]
+    public async Task A_tagged_name_with_dots_is_not_read_as_a_class()
+    {
+        // No class from the host and opaque uids: "[Integration] Server.start case 0" would read as class
+        // "[Integration] Server", tie with the tag, and win with an exclusion that matches nothing.
+        var cov = Path.Combine(dir, "cov", "cov.tsv");
+        Directory.CreateDirectory(Path.GetDirectoryName(cov)!);
+        File.WriteAllText(cov, "");
+        var uids = Enumerable.Range(0, 16).Select(i => $"{i:x8}").ToList();
+        File.WriteAllLines(cov + ".names", uids.Select((u, i) => $"{u}\t[Integration] Server.start case {i}"));
+        File.WriteAllLines(cov + ".failed", uids.Select(u => $"{u}\t"));
+
+        var lines = BaselineFailures.Explain(cov, failedCount: 16, named: 10, "Debug", dir, null, isolated: true);
+
+        await Assert.That(lines).IsEquivalentTo(["  all 16 failures are [Integration] tests"]);
+    }
+
     static IReadOnlyList<BaselineFailures.FailedTest> Failed(int count, Func<int, string> name, string? cls = null) =>
         [.. Enumerable.Range(0, count).Select(i => new BaselineFailures.FailedTest(name(i), cls))];
 

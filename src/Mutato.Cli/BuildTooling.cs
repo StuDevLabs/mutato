@@ -257,8 +257,11 @@ public sealed class BuildTooling
     /// <summary>The paths under a project's bin/&lt;config&gt;/ that <paramref name="lines"/> name, that aren't there,
     /// and whose bin/mutato-&lt;config&gt;/ counterpart is (#571, #828): the redirect's doing, not the project's. Each
     /// with the folder that owns it and the counterpart, in the order first named, once each.</summary>
+    /// <param name="fallbackBase">Where a relative path resolves on a line that names no project or file to resolve it
+    /// against: a test process's working directory, for a failure that names a process or file as the test gave it.
+    /// </param>
     internal static IReadOnlyList<(string Path, string Owner, string Ours)> MissingRedirectedOutput(
-        IEnumerable<string> lines, string configuration, bool? ignoreCase = null)
+        IEnumerable<string> lines, string configuration, bool? ignoreCase = null, string? fallbackBase = null)
     {
         // A path may hold spaces ("My Repo/…", "Code Gen.dll") and share a quoted command with
         // other paths, so no pattern can say where it starts or ends. Try each path start before a
@@ -281,6 +284,10 @@ public sealed class BuildTooling
                     .Where(b => b.Success)
                     .Select(b => Path.GetDirectoryName(Path.GetFullPath(b.Groups["file"].Value.Replace('\\', '/')))!)
                     .Distinct()];
+            if (bases.Length == 0 && fallbackBase is not null)
+            {
+                bases = [Path.GetFullPath(fallbackBase)];
+            }
             foreach (Match m in segment.Matches(line))
             {
                 var hit = (from start in PathStarts(line, m.Index, relative: bases.Length > 0)
@@ -338,19 +345,33 @@ public sealed class BuildTooling
     internal static (IReadOnlyList<string> Builds, int Outside) PlainBuilds(IEnumerable<string> owners,
         string configuration, string relativeTo, string? builtProject)
     {
-        var projects = owners.Distinct().Select(ProjectIn).ToList();
+        var projects = owners.Distinct().Select(owner => (Owner: owner, Project: ProjectIn(owner))).ToList();
         // An owner the built project doesn't reference gets its own build: a plain build of the built
         // project writes no output of a project outside its graph, hardcoded path or not.
         var reach = builtProject is null
             ? null
             : ProjectDiscovery.ReferenceClosure([Path.GetFullPath(builtProject)], built: true);
-        var outside = reach is null ? [] : projects.Where(p => p is null || !reach.Contains(p)).ToList();
+        var outside = reach is null
+            ? []
+            : projects.Where(p => p.Project is null || !reach.Contains(p.Project)).ToList();
         // Those come first: the built project's own build step is what reads their output.
-        var builds = (builtProject is null ? projects : outside.Append(builtProject))
-            .Select(project => project is not null
-                ? $"dotnet build {Arg(Path.GetRelativePath(relativeTo, project))} -c {Arg(configuration)}"
-                : $"dotnet build -c {Arg(configuration)}").Distinct().ToList();
+        var builds = (builtProject is null ? projects : outside.Append((Owner: "", Project: builtProject)))
+            .Select(p => Build(p.Owner, p.Project)).Distinct().ToList();
         return (builds, outside.Count);
+
+        string Build(string owner, string? project)
+        {
+            if (project is not null)
+            {
+                return $"dotnet build {Arg(Path.GetRelativePath(relativeTo, project))} -c {Arg(configuration)}";
+            }
+            // A folder with several projects: name it and them, rather than a bare build from wherever the user is.
+            var several = ProjectFiles(owner);
+            return several.Length > 1
+                ? $"dotnet build {Arg(Path.Combine(Path.GetRelativePath(relativeTo, owner), "<project>"))} -c {Arg(configuration)}"
+                + $"   (one of: {string.Join(", ", several.Select(Path.GetFileName).Order(StringComparer.Ordinal))})"
+                : $"dotnet build -c {Arg(configuration)}";
+        }
 
         static string Arg(string s) => s.Any(char.IsWhiteSpace) ? $"\"{s}\"" : s;
     }

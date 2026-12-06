@@ -706,7 +706,7 @@ public static partial class Orchestrator
         /// elsewhere (#828), for the report that lists the first <paramref name="named"/> of them.</summary>
         private List<string> ExplainFailures(BaselineOutcome baseline, int named) =>
             BaselineFailures.Explain(baseline.CovFile, baseline.Failed, named, Plan.Bt.Configuration,
-                Environment.CurrentDirectory, Plan.TestsProject, Plan.Bt.Isolated);
+                Environment.CurrentDirectory, Plan.TestsProject, Plan.Bt.Isolated, TestDir);
 
         /// <summary>The coverage pass in brief, for `mutato doctor --run`: its counts, cost and each case's time.</summary>
         public BaselineDigest Digest()
