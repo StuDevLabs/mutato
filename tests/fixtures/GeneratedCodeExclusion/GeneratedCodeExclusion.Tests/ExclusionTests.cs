@@ -14,6 +14,9 @@ public class ExclusionTests
     public void Twice_doubles() => Assert.Equal(6, Shortcuts.Twice(3));
 
     [Fact]
+    public void Negate_flips_sign() => Assert.Equal(-4, Bundled.Negate(4));
+
+    [Fact]
     public void IsPositive_checks_sign()
     {
         Assert.True(Legacy.IsPositive(1));

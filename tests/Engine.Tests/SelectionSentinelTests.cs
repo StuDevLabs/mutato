@@ -84,8 +84,10 @@ public class SelectionSentinelTests
             + "well-formed empty artifact:\n" + mutate.Merged);
         await Assert.That(sel.Rows).IsEmpty().Because("selected: " + string.Join("; ", sel.Rows));
         // The scope the CLI echoes is the receipt that the value was carried, not dropped —
-        // "0 mutants" alone is also what a target with nothing to mutate prints.
-        await Assert.That(mutate.StdOut).Contains($"0 mutants (0 source-mapped) in {scopeLabel}");
+        // "no mutants" alone is also what a target with nothing to mutate prints. An empty catalog stops the run
+        // before the baseline (#822).
+        await Assert.That(mutate.StdOut).Contains($"no mutants in {scopeLabel} — nothing to mutate");
+        await Assert.That(mutate.Merged).DoesNotContain("baseline green");
         await Assert.That(mutate.Merged).DoesNotContain("no mutant catalog").Because(
             "an out-of-scope compile writes an EMPTY catalog; a MISSING one means the compile "
             + "never ran, and conflating them misdiagnoses over-narrow selection as stale obj state");

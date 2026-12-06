@@ -495,7 +495,11 @@ public sealed class BuildTooling
     // catalog is a per-run temp with no reusing run to serve, so delete the sidecar after
     // reporting rather than leaking one per run.
     // Files from NuGet packages (#645) take the same route through their own sidecar.
-    public static void ReportSkippedSources(string catFile, bool persisted = true)
+    // A skip that takes most or all of the target's source is said as a warning naming the flag (#822): the dadhi
+    // libraries' hand-written source carried the header, and the one-liner was all that said the run had nothing left.
+    /// <returns>What the compile of <paramref name="target"/> skipped as generated, for the run to say why it has
+    /// nothing to mutate.</returns>
+    internal static GeneratedSkip ReportSkippedSources(string catFile, string target, bool persisted = true)
     {
         if (PackageSources.Summary(PackageSources.Read(catFile)) is { } packages)
         {
@@ -506,22 +510,17 @@ public sealed class BuildTooling
             TryDelete(PackageSources.PathFor(catFile));
         }
 
-        var sidecar = catFile + ".generated";
-        if (!File.Exists(sidecar))
+        var generated = GeneratedSources.Read(catFile);
+        if (GeneratedSources.Summary(generated, target) is { } summary)
         {
-            return;
-        }
-
-        var count = File.ReadAllLines(sidecar).Count(l => l.Trim().Length > 0);
-        if (count > 0)
-        {
-            Say($"  skipped {count} generated file(s) — --include-generated to mutate them");
+            Say("  " + summary);
         }
 
         if (!persisted)
         {
-            TryDelete(sidecar);
+            TryDelete(GeneratedSources.PathFor(catFile));
         }
+        return generated;
     }
 
     /// <summary>Read back the instrumentation's own ledger (#238) and print what it lost.
@@ -657,7 +656,7 @@ public sealed class BuildTooling
     // type-aware Roslyn schemata rewrite and emits a mutant catalog. The produced
     // assembly references the real Mutato.Runtime (shared ActiveId/Hit state), so the
     // coverage / warm / cold / report pipeline all key off the same mutant ids.
-    internal (IReadOnlyList<Mutant> Catalog, InstrumentationRecovery? Recovery)? InstrumentFromSource(
+    internal (IReadOnlyList<Mutant> Catalog, InstrumentationRecovery? Recovery, GeneratedSkip Generated)? InstrumentFromSource(
         string proj, string projTf, InstrumentationRequest request, string outTarget)
     {
         var cache = CreateCache(proj, projTf, request);
@@ -683,7 +682,7 @@ public sealed class BuildTooling
             cache.Invalidate(); // the overwritten catalog must not be reused by an unchanged next run
             return null;
         }
-        ReportSkippedSources(catFile, cache.Persisted);
+        var generated = ReportSkippedSources(catFile, request.OnlyAssembly ?? Path.GetFileName(proj), cache.Persisted);
         var recovery = ReportRecovery(catFile, cache.Persisted);
         if (recovery is { Bailed: true } bailed)
         {
@@ -713,7 +712,7 @@ public sealed class BuildTooling
                 ? $"up to date · reused instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} and its mutant catalog [{RunCards.Faint}]· {bsw.Elapsed.TotalSeconds:F1}s[/]"
                 : $"instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} via {WrapperNameFor(proj)} [{RunCards.Faint}]· {bsw.Elapsed.TotalSeconds:F1}s[/]");
 
-        return (catalog, recovery);
+        return (catalog, recovery, generated);
     }
 
     public static IReadOnlyList<Mutant> LoadCatalog(string catFile)
