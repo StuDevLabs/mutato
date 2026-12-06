@@ -95,10 +95,23 @@ public class VsTestHostTests
         await NUnitSuiteRunsWithExactVerdicts("NUnit3VsTest", "vstest");
     }
 
-    /// <summary>The NUnit fixtures' forced verdicts on <paramref name="host"/>: the VSTest adapter host here, and
-    /// the in-process NUnit host it defaults to since #663 (NUnitHostTests, null = auto-selection).</summary>
-    internal static async Task NUnitSuiteRunsWithExactVerdicts(string fixture, string? host)
+    [Test, NotInParallel("fixture:NUnit313VsTest")]
+    public async Task NUnit_before_3_14_defaults_to_the_vstest_host_and_a_test_may_write_to_stderr()
     {
+        // #819: below the native host's 3.14 floor, auto-selection picks the adapter. NUnit replaces Console.Error while
+        // a test runs, and adapter 4.5 hands each line written there back as a Warning message; the driver echoed it to
+        // Console.Error, back into NUnit, until the stack ran out (dadhi/ImTools, DryIoc). The fixture's stderr test
+        // times its own WriteLine, so the echo fails the baseline here. This is the test that reverts.
+        await NUnitSuiteRunsWithExactVerdicts("NUnit313VsTest", host: null, expectedHost: "vstest");
+    }
+
+    /// <summary>The NUnit fixtures' forced verdicts on <paramref name="host"/>: the VSTest adapter host here, and
+    /// the in-process NUnit host it defaults to since #663 (NUnitHostTests, null = auto-selection).
+    /// <paramref name="expectedHost"/> is the host the run must report: the one asked for, else <c>nunit</c>.</summary>
+    internal static async Task NUnitSuiteRunsWithExactVerdicts(string fixture, string? host,
+        string? expectedHost = null)
+    {
+        expectedHost ??= host ?? "nunit";
         Harness.CleanFixture(fixture);
         var fx = Harness.Fixture(fixture);
         var scratch = Harness.ScratchDir(fixture.ToLowerInvariant() + "-" + (host ?? "auto") + "-host");
@@ -117,7 +130,7 @@ public class VsTestHostTests
             .That(r.ExitCode == 0)
             .IsTrue()
             .Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
-        if (host == "vstest")
+        if (expectedHost == "vstest")
         {
             await Assert.That(r.StdOut).Contains("host: vstest");
             await Assert.That(r.StdOut).Contains("NUnit3.TestAdapter.dll");

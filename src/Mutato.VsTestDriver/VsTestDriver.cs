@@ -541,7 +541,7 @@ internal sealed class RunHandle : IFrameworkHandle
     {
         if (!quiet && testMessageLevel != TestMessageLevel.Informational)
         {
-            Console.Error.WriteLine($"[vstest {testMessageLevel}] {message}");
+            AdapterLog.Write(testMessageLevel, message);
         }
     }
 }
@@ -588,13 +588,27 @@ internal sealed class StubRunContext : IRunContext
         Func<string, TestProperty?> propertyProvider) => null; // scoping is explicit TestCase lists
 }
 
+/// <summary>Where the adapters' messages go: the process's real stderr, opened once, never <see cref="Console.Error"/> at
+/// call time (#819). NUnit 3 replaces Console.Error while a test runs, and NUnit3TestAdapter 4.x hands each line a test
+/// writes there back as a Warning through <see cref="IFrameworkHandle.SendMessage"/>. Echoing that message to
+/// Console.Error wrote it into NUnit's capture again, which raised another TestOutput event, and so on until the
+/// coverage pass died of a stack overflow.</summary>
+internal static class AdapterLog
+{
+    private static readonly TextWriter Stderr =
+        TextWriter.Synchronized(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
+
+    public static void Write(TestMessageLevel level, string message) =>
+        Stderr.WriteLine($"[vstest {level}] {message}");
+}
+
 internal sealed class StderrLogger : IMessageLogger
 {
     public void SendMessage(TestMessageLevel testMessageLevel, string message)
     {
         if (testMessageLevel != TestMessageLevel.Informational)
         {
-            Console.Error.WriteLine($"[vstest {testMessageLevel}] {message}");
+            AdapterLog.Write(testMessageLevel, message);
         }
     }
 }

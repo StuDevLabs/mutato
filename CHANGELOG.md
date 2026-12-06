@@ -28,6 +28,10 @@ version may change the command line, the config file or the report.
   mutato's is no longer read through an older copy. (#729)
 - **A multi-targeted project is no longer capped at .NET 10**: a `net10.0;net11.0` library tested
   by `net11.0` tests is mutation-tested as its `net11.0` build. (#809)
+- **NUnit before 3.14 no longer crashes on a test that writes to stderr.** Under NUnit3TestAdapter
+  4.x, each line a test wrote to `Console.Error` came back to mutato as an adapter message, which
+  mutato wrote to `Console.Error` again, where NUnit captured it again. The coverage pass then died
+  of a stack overflow, or spent seconds and gigabytes on one line. (#819)
 - The first run after this update reuses no verdicts from earlier runs.
 
 ## 0.9.1 (2026-12)
