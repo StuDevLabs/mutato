@@ -194,12 +194,12 @@ sealed partial class SchemataRewriter
         _ => _model.GetConstantValue(e).HasValue,
     };
 
-    // Literals, string.Empty, and creations and tuples of those: the only names in it are a created type
-    // (`new Entry(...)`) or an argument's name (`format: "date"`).
+    // Literals, string.Empty, and creations, casts and tuples of those: the only names in it are types
+    // (`new Entry(...)`, `(Kind)0`, `default(Kind)`) or an argument's name (`format: "date"`).
     private bool NamesNoMember(ExpressionSyntax value) => !value.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
             .Any(n => n.Parent is not NameColonSyntax
                 && !(n.Parent is MemberAccessExpressionSyntax ma && IsStringEmpty(ma))
-                && !n.AncestorsAndSelf().Any(t => t.Parent is ObjectCreationExpressionSyntax oc && oc.Type == t));
+                && _model.GetSymbolInfo(n).Symbol is not (ITypeSymbol or INamespaceSymbol));
 
     // The VALUE of a keyed entry (`[key] = value`, or an Add-style entry after its key) is data
     // when it is data, or a plain reference to a static member or static method (#684: SmartFormat's

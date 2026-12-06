@@ -435,6 +435,45 @@ public class TupleAndConstantCollectionTableTests
             .IsEmpty().Because(r.Dump());
     }
 
+    // A value that names only a type (`(Prop)0`, `default(Prop)`) names no member, so it takes any key as a
+    // literal does; `Prop.A` under the same keys stays per-entry (Guarded's ComputedMember).
+    private const string TypedConstants = """
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public enum Prop { A, B, C }
+
+        public static class Tables
+        {
+            public static Dictionary<string, Prop> Cast(string prefix) => new()
+            {
+                [prefix + "a"] = (Prop)0, [prefix + "b"] = (Prop)1, [prefix + "c"] = (Prop)2,
+                [prefix + "d"] = (Prop)0, [prefix + "e"] = (Prop)1, [prefix + "f"] = (Prop)2,
+                [prefix + "g"] = (Prop)0, [prefix + "h"] = (Prop)1, [prefix + "i"] = (Prop)2,
+            };
+
+            public static Dictionary<string, Prop> Default(string prefix) => new()
+            {
+                [prefix + "a"] = default(Prop), [prefix + "b"] = default(Prop), [prefix + "c"] = default(Prop),
+                [prefix + "d"] = default(Prop), [prefix + "e"] = default(Prop), [prefix + "f"] = default(Prop),
+                [prefix + "g"] = default(Prop), [prefix + "h"] = default(Prop), [prefix + "i"] = default(Prop),
+            };
+        }
+        """;
+
+    [Test]
+    public async Task Values_naming_only_a_type_take_any_key()
+    {
+        var r = Snippets.Rewrite(TypedConstants);
+        await Snippets.AssertMutatedCompiles(r);
+        foreach (var member in new[] { "Cast", "Default" })
+        {
+            await Assert.That(r.In(member).Count(m => m.Category == "DataTable")).IsEqualTo(1)
+                .Because($"{member}\n{r.Dump()}");
+        }
+    }
+
     // Each of these is in a data context (a table factory) but holds something the collapse would hide.
     private const string Guarded = """
         using System.Collections.Generic;
