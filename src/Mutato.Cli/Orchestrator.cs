@@ -653,7 +653,8 @@ public static partial class Orchestrator
         // read as hangs a later run could reuse without running them: the history stays as it was.
         if (history is not null && stats.SystemicHardKills > 0)
         {
-            ui.Report("  history   : not written — no warm run started a test, so this run observed no verdict");
+            ui.Report(
+                "  history   : not written — no warm run got past the suite's set-up, so this run observed no verdict");
         }
         else if (history is not null)
         {
@@ -1257,8 +1258,9 @@ public static partial class Orchestrator
         }
         Interlocked.Add(ref sweep.CrashKilled, recheck.CrashKilled);
         Interlocked.Add(ref sweep.TimeoutKilled, recheck.TimeoutKilled);
-        Interlocked.Add(ref sweep.RunsStarted, recheck.RunsStarted);
-        Interlocked.Add(ref sweep.UnstartedHardKills, recheck.UnstartedHardKills);
+        Interlocked.Add(ref sweep.RunsAnswered, recheck.RunsAnswered);
+        Interlocked.Add(ref sweep.SetupHardKills, recheck.SetupHardKills);
+        Interlocked.Add(ref sweep.TestHardKills, recheck.TestHardKills);
         var survived = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Survived);
         var left = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Pending);
         ui.Note($"  note      : {suspects.Count - left} kill(s) taken as read before their failure turned out suspect, "
@@ -3408,10 +3410,10 @@ public static partial class Orchestrator
         // Sweep-mechanics counters, frozen into a SweepStats by Stats() once RunAsync completes.
         public long WarmMs;
         public int TimeoutKilled, CrashKilled;
-        /// <summary>Warm runs that started a test (or ran on a worker that can't say), and runs hard-killed before
-        /// any test started (#820). None of the first and some of the second: the suite's set-up never let a warm run
-        /// start, so the hard kills say nothing about the mutants, and the run gives no score.</summary>
-        public int RunsStarted, UnstartedHardKills;
+        /// <summary>Warm runs that answered, runs hard-killed with no test running (in the suite's set-up or teardown),
+        /// and runs hard-killed otherwise (#820). Only the second: no warm run got past the suite's set-up, so its hard
+        /// kills say nothing about the mutants, and the run gives no score.</summary>
+        public int RunsAnswered, SetupHardKills, TestHardKills;
         /// <summary>Every replacement worker a lane started (<see cref="SwapWorkerAsync"/>): after a hard kill, a
         /// recycle, or to read a mutant again fresh. The recycle counters below say why for some of them.</summary>
         public int Respawns;
@@ -4088,17 +4090,23 @@ public static partial class Orchestrator
             {
                 await worker.SendAsync(RunCommand.Format(mutantId, tmo, inact, envelope, tests, baseline.Skipped));
                 var line = worker.Prg
-                    ? await worker.ReadResRollingAsync($"RES {mutantId} ", tmo + ResGraceMs, inact + ResGraceMs,
-                        Math.Max(tmo, budget.SetupMs) + ResGraceMs)
+                    // The worker's budget counts only the time a test runs (#820), so the ceiling holds the suite's
+                    // set-up as well.
+                    ? await worker.ReadResRollingAsync($"RES {mutantId} ", budget.SetupMs + tmo + ResGraceMs,
+                        inact + ResGraceMs)
                     : await worker.ReadUntilAsync($"RES {mutantId} ", tmo + ResGraceMs); // outer = budget + grace
                 result = RunResult.Parse(line);
-                if (!worker.Prg || worker.LastRunStarted)
+                if (result is not null)
                 {
-                    Interlocked.Increment(ref RunsStarted);
+                    Interlocked.Increment(ref RunsAnswered);
                 }
-                else if (result is null)
+                else if (worker.Prg && worker.LastRunEndedIdle)
                 {
-                    Interlocked.Increment(ref UnstartedHardKills);
+                    Interlocked.Increment(ref SetupHardKills);
+                }
+                else
+                {
+                    Interlocked.Increment(ref TestHardKills);
                 }
 
                 return result;
@@ -4126,7 +4134,7 @@ public static partial class Orchestrator
         public SweepStats Stats() => new(WarmMs, TimeoutKilled, CrashKilled, Respawns, Requeued,
             UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
             new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues), ColdConfirmations, WarmFirstRechecks,
-            OffFlowRechecks, LanesMax, RunsStarted, UnstartedHardKills);
+            OffFlowRechecks, LanesMax, RunsAnswered, SetupHardKills, TestHardKills);
 
         /// <summary>The most lanes this sweep ran at once, and the fewest memory allowed once it was measured
         /// (0 when memory never held the sweep below its growth target).</summary>
@@ -5140,10 +5148,10 @@ public static partial class Orchestrator
                     {
                         // truly stuck past cancellation -> killed; hard-kill + respawn.
                         var exitCode = worker.ExitCodeWithin(CrashExitWaitMs);
-                        // A run that never started a test is measured by nothing (#820): its budgets count from the
-                        // first test, and its set-up is the suite's, so the history can't reuse it as a hang. One that
-                        // did is measured from that test.
-                        var overrun = worker.Prg && !worker.LastRunStarted && exitCode is null
+                        // A run killed with no test running is measured by nothing (#820): it was stuck in the suite's
+                        // set-up or teardown, which no budget counts, so the history can't reuse it as a hang. One
+                        // killed in a test is measured from its first.
+                        var overrun = worker.Prg && worker.LastRunEndedIdle && exitCode is null
                             ? 0
                             : HardKillOverrun(exitCode, worker.Prg,
                                 worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunSetupMs) : lastRunMs, tmo, inact,
@@ -5968,11 +5976,11 @@ public static partial class Orchestrator
         long WarmMs, int TimeoutKilled, int CrashKilled, int Respawns, int Requeued, int UnderRanKilled,
         IReadOnlyList<(Mutant M, int Ceiling)> HardKills, IReadOnlyDictionary<int, int> BudgetOf,
         WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks, int OffFlowRechecks, int LanesMax,
-        int RunsStarted, int UnstartedHardKills)
+        int RunsAnswered, int SetupHardKills, int TestHardKills)
     {
-        /// <summary>Every warm run of the sweep was hard-killed before its first test started (#820): the suite's
-        /// set-up, not the mutants, so its kills score nothing. The number of those runs, or 0.</summary>
-        public int SystemicHardKills => RunsStarted == 0 ? UnstartedHardKills : 0;
+        /// <summary>Every warm run of the sweep was hard-killed with no test running (#820): stuck in the suite's
+        /// set-up, not on a mutant, so its kills score nothing. The number of those runs, or 0.</summary>
+        public int SystemicHardKills => RunsAnswered == 0 && TestHardKills == 0 ? SetupHardKills : 0;
 
         /// <summary>Two suites' sweeps as the run's (ADR 0002): counts add, the widest sweep's lanes stand.</summary>
         public static SweepStats Plus(SweepStats a, SweepStats b) => new(
@@ -5983,7 +5991,8 @@ public static partial class Orchestrator
                 .ToDictionary(kv => kv.Key, kv => kv.Value),
             a.Recycles.Plus(b.Recycles), a.ColdConfirmations + b.ColdConfirmations,
             a.WarmFirstRechecks + b.WarmFirstRechecks, a.OffFlowRechecks + b.OffFlowRechecks,
-            Math.Max(a.LanesMax, b.LanesMax), a.RunsStarted + b.RunsStarted, a.UnstartedHardKills + b.UnstartedHardKills);
+            Math.Max(a.LanesMax, b.LanesMax), a.RunsAnswered + b.RunsAnswered, a.SetupHardKills + b.SetupHardKills,
+            a.TestHardKills + b.TestHardKills);
     }
 
     /// <summary>The presentation-time extras the report tail needs BESIDES the outcome — plan

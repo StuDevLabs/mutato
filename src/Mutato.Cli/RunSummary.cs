@@ -28,11 +28,12 @@ public sealed record RunSummary(
     int Unverified = 0,
     // A non-idempotent suite's failures, when they stay in a class or two (#685).
     RecheckLeak? Leak = null,
-    // Warm runs hard-killed before any test started, when no warm run started one (#820): no score.
+    // Warm runs hard-killed in the suite's set-up, when every warm run was (#820): no score.
     int SystemicHardKills = 0)
 {
     /// <summary>What the score line says instead of a number when no warm run got past its set-up (#820).</summary>
-    internal string SystemicNote => $"no score: all {SystemicHardKills} warm run(s) were hard-killed before any test started";
+    internal string SystemicNote =>
+        $"no score: all {SystemicHardKills} warm run(s) were hard-killed in the suite's set-up, with no test running";
 }
 
 /// <summary>
@@ -166,10 +167,10 @@ public static class SummaryRenderer
         // #820: before the #170 rows, because this one voids every warm verdict, not some.
         if (s.SystemicHardKills > 0)
         {
-            yield return ("trust", $"{C(color, Red, "⚠ systemic: no warm run started a test")} "
-                + C(color, "dim", $"— all {s.SystemicHardKills} were hard-killed in the suite's set-up (its fixtures, a "
-                    + "container that won't start), not by the mutants, so their kills are no result and the run gives no "
-                    + "score; `dotnet test` on the suite shows whether its set-up runs"));
+            yield return ("trust", $"{C(color, Red, "⚠ systemic: no warm run got past the suite's set-up")} "
+                + C(color, "dim", $"— all {s.SystemicHardKills} were hard-killed with no test running (stuck in its "
+                    + "fixtures, a container that won't start), not by the mutants, so their kills are no result and the "
+                    + "run gives no score; `dotnet test` on the suite shows whether its set-up runs"));
         }
         // Both #170 rows can invalidate everything above them, so they sit directly under the
         // outcome they qualify rather than down in the footnotes.

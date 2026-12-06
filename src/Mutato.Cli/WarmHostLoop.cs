@@ -410,16 +410,25 @@ internal static class WarmHostLoop
             // Total budget on the token (cooperative: a hung mutant that honours it unwinds
             // and the worker stays warm; a truly-stuck native wait rides the orchestrator's
             // outer timeout instead) + the same budget on the woven deadline checkpoints, so
-            // a mutant that spins without observing the token dies in-process too. Both are
-            // armed when the run's first test starts (Begin), not now (#820): the set-up before
-            // it builds the class fixtures again, which can take seconds (a Testcontainers
-            // database), and is the suite's own cost, not the mutant's.
+            // a mutant that spins without observing the token dies in-process too.
+            // Both count only the time a test is running (#820). A run builds its class fixtures
+            // again, each before its class's first test, and one can take seconds with no test
+            // running (a Testcontainers database), which is the suite's cost, not the mutant's: a
+            // warm mutant's own code runs in tests (one hit outside any runs cold). So the budget is
+            // armed at the first test start (Begin), and while no test runs the watchdog below
+            // pushes it back by the time that took and tells the orchestrator the run is in set-up
+            // (an idle heartbeat), so neither clock reads set-up or teardown as a hang.
             using var cts = new CancellationTokenSource();
-            var begun = false;
             var gate = new object();
-            // The run's first test has started: arm its budget, and tell the orchestrator with a heartbeat, so
-            // its silence window starts here too. Once, from whichever framework thread gets here first; never
-            // after a bail, whose poisoned deadline must stand.
+            // Under gate: begun once the first test starts; poisoned once a bail or an overstay has cut the run
+            // short, whose deadline must stand; stopped once the run is over, so nothing re-arms after the disarm.
+            bool begun = false, poisoned = false, stopped = false;
+            long busyMs = 0;
+            // Every case started and not yet finished, budget or not: what "a test is running" means here.
+            var running = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+
+            // The run's first test has started: arm its budget, and tell the orchestrator, whose silence and total
+            // windows count from a test. Once, from whichever framework thread gets here first.
             void Begin()
             {
                 lock (gate)
@@ -430,18 +439,40 @@ internal static class WarmHostLoop
                     }
 
                     begun = true;
-                    if (!bailed)
-                    {
-                        try
-                        {
-                            cts.CancelAfter(cmd.TimeoutMs);
-                        }
-                        catch (ObjectDisposedException) { }
-                        MutantContext.ArmDeadline(cmd.TimeoutMs);
-                    }
+                    Arm(cmd.TimeoutMs);
                 }
 
                 WorkerProtocol.Heartbeat(ipc, ref prgLast, cmd.MutantId, 0);
+            }
+
+            // Under gate: the run's budget, msLeft from now, on the token and the woven deadline.
+            void Arm(int msLeft)
+            {
+                if (poisoned || stopped)
+                {
+                    return;
+                }
+
+                try
+                {
+                    cts.CancelAfter(msLeft);
+                }
+                catch (ObjectDisposedException) { }
+                MutantContext.ArmDeadline(msLeft);
+            }
+
+            void Poison()
+            {
+                lock (gate)
+                {
+                    poisoned = true;
+                    try
+                    {
+                        cts.Cancel();
+                    }
+                    catch (ObjectDisposedException) { }
+                    MutantContext.ArmDeadline(1);
+                }
             }
             // Per-test overstay watchdog: each covering test carries its OWN budget (from its
             // baseline). A hang is the CURRENT test overstaying that budget — detectable in
@@ -454,23 +485,24 @@ internal static class WarmHostLoop
                 SkipCredit = cmd.SkippedInBaseline,
                 OnFirstFailure = () =>
                 {
-                    lock (gate)
-                    {
-                        guardFirst = MutantContext.GuardFiredCount != guardsAtStart;
-                        bailed = true;
-                        cts.Cancel();
-                        MutantContext.ArmDeadline(1);
-                    }
+                    guardFirst = MutantContext.GuardFiredCount != guardsAtStart;
+                    bailed = true;
+                    Poison();
                 },
                 OnCaseStarting = (uid, _) =>
                 {
+                    running[uid] = 0;
                     Begin();
                     if (caseBudget.TryGetValue(uid, out var b))
                     {
                         inflight[uid] = (Environment.TickCount64, b);
                     }
                 },
-                OnCaseFinished = uid => inflight.TryRemove(uid, out _),
+                OnCaseFinished = uid =>
+                {
+                    inflight.TryRemove(uid, out _);
+                    running.TryRemove(uid, out _);
+                },
                 OnResult = uid =>
                 {
                     // Multi-row theories: each row's result slides the case's window.
@@ -490,10 +522,34 @@ internal static class WarmHostLoop
             {
                 try
                 {
+                    long tick = Environment.TickCount64, idleLast = 0;
                     while (true)
                     {
                         await Task.Delay(100, wdStop.Token).ConfigureAwait(false);
                         var now = Environment.TickCount64;
+                        if (running.IsEmpty)
+                        {
+                            // No test running: set-up, teardown or the gap between classes. Not the mutant's time,
+                            // so the budget moves out by it, and not silence (#820).
+                            lock (gate)
+                            {
+                                if (begun)
+                                {
+                                    Arm((int)Math.Max(1, cmd.TimeoutMs - busyMs));
+                                }
+                            }
+                            WorkerProtocol.Heartbeat(
+                                ipc,
+                                ref idleLast,
+                                $"{cmd.MutantId} {WorkerProtocol.IdleBeat}",
+                                500);
+                        }
+                        else
+                        {
+                            busyMs += now - tick;
+                        }
+
+                        tick = now;
                         foreach (var kv in inflight)
                         {
                             if (now - kv.Value.Start <= kv.Value.Budget)
@@ -505,12 +561,7 @@ internal static class WarmHostLoop
                             // uncancellable — exit so the orchestrator respawns (~0.13s) instead
                             // of riding the mutant's total budget. Grace is verdict-neutral
                             // (hard-kill and coop kill both score Killed).
-                            try
-                            {
-                                cts.Cancel();
-                            }
-                            catch (ObjectDisposedException) { }
-                            MutantContext.ArmDeadline(1);
+                            Poison();
                             await Task.Delay(500).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
                             {
@@ -531,7 +582,11 @@ internal static class WarmHostLoop
             catch (OperationCanceledException) { }
             finally
             {
-                MutantContext.DisarmDeadline();
+                lock (gate)
+                {
+                    stopped = true;
+                    MutantContext.DisarmDeadline();
+                }
                 MutantContext.EnvelopeCeiling = 0;
                 wdStop.Cancel();
             }

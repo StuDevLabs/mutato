@@ -3,8 +3,8 @@ namespace Engine.Tests;
 /// <summary>
 /// #820: a test class whose fixture takes seconds to start (Testcontainers, in the corpus). Each warm run builds the
 /// fixture again, with no test started and so no progress, and the warm lane's inactivity window (1.5 s + grace) used to
-/// hard-kill every run before its first test: every mutant Killed, a false 100%. The run's clocks now start at its first
-/// test, and a sweep whose every warm run was hard-killed before any test started gives no score.
+/// hard-kill every run in that set-up: every mutant Killed, a false 100%. A run's budget now counts only the time a test
+/// runs, and a sweep whose every warm run was hard-killed with no test running gives no score.
 /// </summary>
 public class SlowClassFixtureTests
 {
@@ -25,13 +25,14 @@ public class SlowClassFixtureTests
     }
 
     [Test]
-    public async Task Warm_runs_that_never_start_a_test_give_no_score()
+    public async Task Warm_runs_stuck_in_set_up_give_no_score()
     {
         var scratch = Harness.ScratchDir("slow-fixture-hang-count");
         var (r, report) = Run("slow-fixture-hang", env: new Dictionary<string, string>
         {
             ["SLOW_FIXTURE_MS"] = "0",
-            // The coverage pass builds the fixture once (--no-recheck); every warm run's never finishes.
+            // The coverage pass builds the fixture once (--no-recheck); every warm run's never finishes. Add's runs
+            // still start its quick tests, Describe's start none: every run ends stuck in the slow class's set-up.
             ["SLOW_FIXTURE_COUNT_FILE"] = Path.Combine(scratch, "constructions"),
             ["SLOW_FIXTURE_HANG_AFTER"] = "1",
         }, "--no-recheck");
@@ -40,7 +41,7 @@ public class SlowClassFixtureTests
         await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
         // No result to trust: exit 1, as an empty baseline exits, and no score printed.
         await Assert.That(r.ExitCode).IsEqualTo(1).Because(r.Merged);
-        await Assert.That(r.StdOut).Contains("before any test started").Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("hard-killed in the suite's set-up").Because(r.Merged);
         await Assert.That(r.StdOut).DoesNotContain("100.0%").Because(r.Merged);
         await Assert.That(File.Exists(report)).IsTrue().Because(r.Merged);
     }

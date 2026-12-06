@@ -44,12 +44,14 @@ public class SlowTests(SlowFixture fixture) : IClassFixture<SlowFixture>
 }
 
 /// <summary>Many quick cases beside the slow class, so the coverage pass spreads the fixture's set-up thin over the
-/// suite and the slow class's mutants get the smallest budgets: the case where the set-up alone outlasts them.</summary>
+/// suite and the slow class's mutants get the smallest budgets: the case where the set-up alone outlasts them. They
+/// also cover Add, without killing its mutants (adding 0), so a run of Add's tests starts one at once and then waits
+/// seconds on the slow class's fixture, as EntityFramework.Exceptions' SQLite tests ran beside its containers.</summary>
 public class FastTests
 {
     public static TheoryData<int> Rows => new(Enumerable.Range(0, 40));
 
     [Theory]
     [MemberData(nameof(Rows))]
-    public void Row_is_quick(int row) => Assert.True(row >= 0);
+    public void Row_is_quick(int row) => Assert.Equal(row, Calc.Add(row, 0));
 }

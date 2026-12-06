@@ -82,14 +82,14 @@ internal sealed class SweepBudget
         SetupMs = ColdBudget.For(suiteWallMs).DeadlineMs;
     }
 
-    /// <summary>How long a warm run may go before its first test starts (#820). The other budgets count from that
-    /// test, because the set-up before it builds the run's class fixtures again, and a fixture can take seconds with
-    /// no test to report (a Testcontainers database: the inactivity window hard-killed every run of
-    /// EntityFramework.Exceptions in its set-up, a false 100%). Sized as a cold run of the whole suite is
-    /// (<see cref="ColdBudget.DeadlineMs"/>): one run's set-up is part of the whole suite's, and any warm mutant
-    /// could be given a cold run that long anyway. Generous by design, and cheap: a warm mutant's own code runs in
-    /// its tests, not their fixtures (one hit outside any test runs cold), so a run that never starts a test is
-    /// the suite's set-up stuck, not a hang the mutant caused, and the run takes no longer unless that happens.</summary>
+    /// <summary>The set-up a warm run may spend on top of its budget (#820): the time with no test running, before
+    /// its first, between classes, and after its last. The worker's budget counts only the time a test runs, because a
+    /// run builds its class fixtures again, and a fixture can take seconds with no test to report (a Testcontainers
+    /// database: the inactivity window hard-killed every run of EntityFramework.Exceptions in its set-up, a false
+    /// 100%). The orchestrator's ceiling on a run is this plus the budget. Sized as a cold run of the whole suite is
+    /// (<see cref="ColdBudget.DeadlineMs"/>): one run's set-up is part of the whole suite's, and any warm mutant could
+    /// be given a cold run that long anyway. Generous by design, and cheap: a warm mutant's own code runs in its tests,
+    /// not their fixtures (one hit outside any test runs cold), and a run takes longer only when its set-up does.</summary>
     public int SetupMs
     {
         get;
