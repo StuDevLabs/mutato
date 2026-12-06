@@ -602,7 +602,9 @@ internal static class WarmHostLoop
                             // woven deadline). If still stuck shortly after, the wait is native/
                             // uncancellable — exit so the orchestrator respawns (~0.13s) instead
                             // of riding the mutant's total budget. Grace is verdict-neutral
-                            // (hard-kill and coop kill both score Killed).
+                            // (hard-kill and coop kill both score Killed). Named first, so a hard kill is
+                            // measured against this test's own time (#858).
+                            WorkerProtocol.Overstay(ipc, cmd.MutantId, kv.Key);
                             Poison();
                             await Task.Delay(500).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)

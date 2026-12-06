@@ -434,6 +434,33 @@ internal static class WorkerProtocol
     /// running (fixture set-up, teardown), which is no hang, but no test has started on its account either.</summary>
     public const string IdleBeat = "idle";
 
+    /// <summary>What starts the line a RUN's watchdog writes as it ends the run on a test past that test's own budget,
+    /// <c>OVS &lt;id&gt; &lt;uid&gt;</c> (#858): which test it was, so a hard kill can be measured against that test's
+    /// own time rather than the slowest of the covering set's.</summary>
+    public const string OverstayPrefix = "OVS ";
+
+    /// <summary>Writes <see cref="OverstayPrefix"/>'s line for <paramref name="uid"/>.</summary>
+    public static void Overstay(TextWriter ipc, int mutantId, string uid)
+    {
+        lock (ipc)
+        {
+            ipc.WriteLine($"{OverstayPrefix}{mutantId.ToString(CultureInfo.InvariantCulture)} {OneField(uid)}");
+        }
+    }
+
+    /// <summary>The test an <see cref="OverstayPrefix"/> line names, or null when the line is not one. A worker runs one
+    /// RUN at a time, so the line is the current run's.</summary>
+    public static string? ParseOverstay(string line)
+    {
+        if (!line.StartsWith(OverstayPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var space = line.IndexOf(' ', OverstayPrefix.Length);
+        return space < 0 || space == line.Length - 1 ? null : line[(space + 1)..];
+    }
+
     /// <summary>Throttled `PRG &lt;payload&gt;` heartbeat with an explicit payload and interval —
     /// the mutant-RUN flavour (payload = the mutant id, 200 ms) as opposed to the counting
     /// flavour below (payload = completed cases, 500 ms).</summary>

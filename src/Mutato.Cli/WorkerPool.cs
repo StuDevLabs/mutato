@@ -917,6 +917,13 @@ public sealed class Worker
         get; private set;
     }
 
+    /// <summary>The test the run <see cref="ReadResRollingAsync"/> last read was ended on for overstaying its own budget,
+    /// as the worker's watchdog named it (<see cref="WorkerProtocol.OverstayPrefix"/>, #858); null when none was.</summary>
+    public string? LastRunOverstayed
+    {
+        get; private set;
+    }
+
     // Like ReadUntilAsync, but with a rolling deadline: the worker streams throttled "PRG"
     // heartbeats on test start and completion, so a HANG is silence — give up after inactivityMs
     // without a line instead of waiting out the (suite-size-scaled) total budget. totalMs
@@ -930,6 +937,7 @@ public sealed class Worker
         long? idleSince = start;
         LastRunStarted = false;
         LastRunEndedIdle = true;
+        LastRunOverstayed = null;
         try
         {
             while (true)
@@ -965,6 +973,12 @@ public sealed class Worker
                 if (l.StartsWith(prefix, StringComparison.Ordinal))
                 {
                     return l;
+                }
+
+                if (WorkerProtocol.ParseOverstay(l) is { } overstayed)
+                {
+                    LastRunOverstayed = overstayed;
+                    continue;
                 }
 
                 if (l.StartsWith("PRG ", StringComparison.Ordinal))

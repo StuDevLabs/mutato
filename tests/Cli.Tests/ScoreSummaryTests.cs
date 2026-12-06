@@ -202,6 +202,20 @@ public class ScoreSummaryTests
     }
 
     [Test]
+    public async Task Hard_kills_re_scored_alone_are_a_trust_row()
+    {
+        // #858: memorizer's eight lanes, read again alone.
+        var s = Summary(Outcome(18, 25), null) with { Alone = new AloneRescoreTally(26, 2, 11, 15, 0, 0, 0) };
+        var row = Row(Lines(s), "trust");
+
+        await Assert.That(row).IsNotNull();
+        await Assert.That(row!).Contains("26 hard kill(s) re-scored alone");
+        await Assert.That(row!).Contains("2 with no test of theirs started");
+        await Assert.That(row!).Contains("11 survived, 15 killed by a failing test, 0 hard-killed again");
+        await Assert.That(Row(Lines(Summary(Outcome(18, 25), null)), "trust")).IsNull();
+    }
+
+    [Test]
     public async Task A_systemic_runs_html_payload_carries_no_score()
     {
         var src = Path.Combine(dir, "Builder.cs");

@@ -15,6 +15,20 @@ public class WorkerProtocolTests
     private const char Us = (char)0x1F; // the uid⟷budget separator
 
     [Test]
+    public async Task The_overstaying_test_round_trips()
+    {
+        // #858: the watchdog names the test it ends a run on, uids with spaces included.
+        var w = new StringWriter();
+        WorkerProtocol.Overstay(w, 12, "a uid with spaces");
+        var line = w.ToString().TrimEnd('\r', '\n');
+
+        await Assert.That(line).IsEqualTo("OVS 12 a uid with spaces");
+        await Assert.That(WorkerProtocol.ParseOverstay(line)).IsEqualTo("a uid with spaces");
+        await Assert.That(WorkerProtocol.ParseOverstay("PRG 12 idle")).IsNull();
+        await Assert.That(WorkerProtocol.ParseOverstay("OVS 12")).IsNull();
+    }
+
+    [Test]
     public async Task Run_command_round_trips_through_format_and_parse()
     {
         var line = RunCommand.Format(7, 45_000, 1_500, 2.5,

@@ -47,6 +47,13 @@ version may change the command line, the config file or the report.
   and so does a keyed table whose values are constant collections (`["flex"] = [Id.Grow, Id.Shrink]`).
   Starling's HTML entity table went from 2,231 cold mutants to one. `--data-detail` brings them back.
   (#804)
+- **A hard kill beside other lanes is read again alone before it counts.** Tests that call their
+  own database or container (Testcontainers) slow each other down when several lanes run them at
+  once, past the time a warm run allows them, and mutato scored those runs Killed: 26 of 43 on
+  memorizer, 11 of them falsely. Such a hard kill, or one that ended before any of the mutant's
+  tests started, is now held unscored and re-run on one lane once everything else is done, and
+  that run decides it. The summary's `trust` line says how many were held and what came of them.
+  A suite of real hangs stops paying after 5 in a row hang again alone. (#858)
 - The first run after this update reuses no verdicts from earlier runs.
 
 ## 0.9.1 (2026-12)

@@ -347,4 +347,5 @@ internal static class SweepTags
     public const string Audit = "audit";
     public const string Snapshot = "snapshot";
     public const string SharedFailure = "shared-failure";
+    public const string Alone = "alone";
 }

@@ -29,7 +29,9 @@ public sealed record RunSummary(
     // A non-idempotent suite's failures, when they stay in a class or two (#685).
     RecheckLeak? Leak = null,
     // Warm runs hard-killed with no test running, when every warm run was (#820): no score.
-    int SystemicHardKills = 0)
+    int SystemicHardKills = 0,
+    // Hard kills held back as no verdict and re-scored alone (#858).
+    AloneRescoreTally Alone = default)
 {
     /// <summary>What the score line says instead of a number when every warm run was hard-killed with no test running
     /// (#820).</summary>
@@ -175,6 +177,12 @@ public static class SummaryRenderer
                 + C(color, "dim", $"— all {s.SystemicHardKills} stuck in the suite's set-up or teardown (its fixtures, a "
                     + "container that won't start or stop), not on a mutant, so their kills are no result and the run gives "
                     + "no score; `dotnet test` on the suite shows whether its fixtures run"));
+        }
+        // #858: verdicts this run took from a second reading, alone, rather than from a hard kill.
+        if (s.Alone.Held > 0)
+        {
+            yield return ("trust", $"{C(color, Gold, $"{s.Alone.Held} hard kill(s) re-scored alone")} "
+                + C(color, "dim", $"— {s.Alone.Row}"));
         }
         // Both #170 rows can invalidate everything above them, so they sit directly under the
         // outcome they qualify rather than down in the footnotes.
