@@ -70,6 +70,16 @@ sealed partial class SchemataRewriter
         // and an overflow (`int.MaxValue - 1` -> `+`, CS0220) or a division by a constant
         // zero (`n * 0` -> `/`, CS0020) is a compile error rather than a mutant.
         ops.RemoveAll(op => FoldsToError(node, op));
+        // A user type's & / | / && / || swap compiles only if the type has the counterpart
+        // (#849: Irony's BnfTerm defines `|` alone, CS0019 on `TRUE_KEYWORD | FALSE_KEYWORD`).
+        // == and != always come in pairs (CS0216), and the numeric rows never see a user type.
+        if (node.Kind() is SyntaxKind.BitwiseAndExpression or SyntaxKind.BitwiseOrExpression
+                or SyntaxKind.LogicalAndExpression or SyntaxKind.LogicalOrExpression
+            && IsUserDefinedOperator(node))
+        {
+            ops.RemoveAll(op => !Binds(node, BinaryExpression(op, node.Left, node.Right)));
+        }
+
         if (ops.Count == 0 && bitwiseOps.Count == 0)
         {
             return rewritten;
@@ -226,7 +236,7 @@ sealed partial class SchemataRewriter
     // operation, which the by-operator summary reports as Bitwise; on bools, and a user type's own operator, Logical.
     private string AndOrCategory(BinaryExpressionSyntax node)
     {
-        if (_model.GetSymbolInfo(node).Symbol is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator })
+        if (IsUserDefinedOperator(node))
         {
             return "Logical";
         }
@@ -237,6 +247,10 @@ sealed partial class SchemataRewriter
         }
         return IsIntegral(t) || t?.TypeKind == TypeKind.Enum ? "Bitwise" : "Logical";
     }
+
+    // A user type's own operator. An && / || on one binds to its & / | (with operator false / true).
+    private bool IsUserDefinedOperator(ExpressionSyntax node) =>
+        _model.GetSymbolInfo(node).Symbol is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator };
 
     // Bitwise (#417) on integral operands only: bool & / | / ^ are Logical's (it already swaps
     // & <-> | there), and enums and nullables are left out like the numeric rows leave them.
@@ -296,13 +310,14 @@ sealed partial class SchemataRewriter
     // the operand types. `+=` is defined on string (concat) and delegates, but the swapped
     // `-=` is not → CS0019 (mutato's default-on CE source, #96). Arithmetic swaps therefore
     // require numeric operands on both sides, mirroring BinaryCandidates' semantic gate.
-    // Bitwise `&=`/`|=` swap within one type domain (bool/integral), so they need no gate —
-    // exactly as BinaryCandidates keeps `&`/`|` un-gated.
+    // Built-in `&=`/`|=` swap within one type domain (bool/integral/enum); on a user type the
+    // counterpart must exist, as MutateBinary asks of `&`/`|` (#849: XenoAtom's Style has `|`
+    // for two Styles but `&` only for a Style and a TextStyle).
     private bool CompoundOperandsValid(AssignmentExpressionSyntax asn, SyntaxKind swapKind)
     {
         if (swapKind is SyntaxKind.AndAssignmentExpression or SyntaxKind.OrAssignmentExpression)
         {
-            return true;
+            return !IsUserDefinedOperator(asn) || Binds(asn, AssignmentExpression(swapKind, asn.Left, asn.Right));
         }
         var lt = _model.GetTypeInfo(asn.Left).ConvertedType;
         var rt = _model.GetTypeInfo(asn.Right).ConvertedType;

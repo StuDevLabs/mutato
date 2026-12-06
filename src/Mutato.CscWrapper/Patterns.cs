@@ -92,19 +92,35 @@ sealed partial class SchemataRewriter
             return null;
         }
 
-        var not = UnaryPattern(
-            Token(SyntaxKind.NotKeyword).WithTrailingTrivia(Space),
-            TypePattern(type.WithoutTrivia()));
         // `n is int` for an int n always matches, so `n is not int` never does (CS8518).
-        // Bound on the pristine operand, like every other mutant.
-        if (!Binds(node, IsPatternExpression(node.Left, node.OperatorToken, not.WithTriviaFrom(type))
-                .WithTriviaFrom(node)))
+        // Bound on the pristine operand, like every other mutant, and on the pattern csc will
+        // lex from the text: the binary `is` binds its right side as a type, but a bare name in
+        // a pattern binds as a constant first, so a member of that name shadows the type there
+        // (#849: akka.net's `message is OnComplete` beside an `OnComplete()` method, CS0150, and
+        // `e is TryPull` beside `TryPull()`, CS9135). Then the type is spelled in full.
+        var not = NotPattern(type.WithoutTrivia().ToString());
+        if (not is null || !Binds(node, Flip(not)))
         {
-            return null;
+            not = _model.GetTypeInfo(type).Type is { TypeKind: not TypeKind.Error } t
+                ? NotPattern(t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+                : null;
+            if (not is null || !Binds(node, Flip(not)))
+            {
+                return null;
+            }
         }
 
         var flipped = IsPatternExpression(rw.Left, rw.OperatorToken, not.WithTriviaFrom(type));
         return PatternSchemata(rw, [(node.Right, "Pattern", "is -> is not", not.ToString(), flipped)]);
+
+        ExpressionSyntax Flip(PatternSyntax p) =>
+            IsPatternExpression(node.Left, node.OperatorToken, p.WithTriviaFrom(type)).WithTriviaFrom(node);
+
+        // `not T` as csc parses it from the text (`int?` does not parse as a pattern at all).
+        static PatternSyntax? NotPattern(string t) =>
+            ParseExpression("_ is not " + t) is IsPatternExpressionSyntax { Pattern: var p, ContainsDiagnostics: false }
+                ? p
+                : null;
     }
 
     public override SyntaxNode? VisitSwitchExpression(SwitchExpressionSyntax node)

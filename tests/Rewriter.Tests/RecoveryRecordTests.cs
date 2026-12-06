@@ -181,6 +181,75 @@ public class RecoveryRecordTests
         await Assert.That(text).Contains($"UserMutantContext.IsActive({poisonedId}) ? 1 : 2").Because(dump);
     }
 
+    private const string Shifted = """
+        namespace Probe
+        {
+            public static class Loops
+            {
+                private const int Marker = 7;
+
+                public static int Sum(int n)
+                {
+                    var total = 0;
+                    for (var i = 0; i < n; i++)
+                    {
+                        total += i;
+                    }
+
+                    int seen = Marker;
+                    return total + seen;
+                }
+            }
+        }
+        """;
+
+    // Where `needle` starts in the original snippet, 1-based, as csc prints it.
+    private static (int Line, int Column) At(string source, string needle)
+    {
+        var lines = source.Split('\n');
+        var line = Array.FindIndex(lines, l => l.Contains(needle, StringComparison.Ordinal));
+        return (line + 1, lines[line].IndexOf(needle, StringComparison.Ordinal) + 1);
+    }
+
+    [Test]
+    public async Task A_loss_names_its_error_where_it_sits_in_the_original_source()
+    {
+        // The guards add lines above the read (#849: TestBase's HttpResponseMessageShoulds.cs(40,110)
+        // was reported in a 39-line file), so a position in the instrumented text points nowhere.
+        var clean = Snippets.Rewrite(Shifted, backstop: true);
+        var rewritten = clean.Mutated.SyntaxTrees.Single(t => t.FilePath == "/snippets/Snippet.cs").ToString();
+        var (line, column) = At(Shifted, "Marker;");
+        await Assert.That(At(rewritten, "Marker;")).IsNotEqualTo((line, column)).Because(rewritten);
+
+        // The read is renamed outside every schema, so nothing pins it and the file reverts.
+        var r = Snippets.Rewrite(Shifted, backstop: true, damage: t =>
+        {
+            var root = t.GetRoot();
+            var read = root.DescendantNodes().OfType<IdentifierNameSyntax>().Single(n => n.Identifier.Text == "Marker");
+            return t.WithRootAndOptions(
+                root.ReplaceNode(read, SyntaxFactory.IdentifierName("Mraker").WithTriviaFrom(read)),
+                t.Options);
+        });
+        var dump = r.Dump() + "\n" + string.Join("\n", r.Log);
+        var revert = r.Recovery.Files.Single().Losses.Single(l => l.Reverted);
+        await Assert.That(revert.Diagnostic).StartsWith($"/snippets/Snippet.cs({line},{column}): error CS0103")
+            .Because(dump);
+        await Assert.That(r.Log.Single(l => l.Contains("backstop: reverted"))).Contains($"Snippet.cs({line},{column})")
+            .Because(dump);
+    }
+
+    [Test]
+    public async Task An_arm_drop_names_the_line_of_its_site_in_the_original_source()
+    {
+        // Each method's guard line pushes its body down one, so Pos's arm sits two lines lower
+        // in the instrumented text than in Calc.
+        var r = Snippets.Rewrite(Calc, backstop: true, damage: PoisonFirstArmPerMethod);
+        var dump = r.Dump() + "\n" + string.Join("\n", r.Log);
+        var loss = r.Recovery.Files.Single().Losses.Single();
+        await Assert.That(loss.Diagnostic).StartsWith($"/snippets/Snippet.cs({At(Calc, "Add(").Line},")
+            .Because(dump);
+    }
+
     // The outermost schema in each method gets a string-typed mutant arm.
     private static SyntaxTree PoisonFirstArmPerMethod(SyntaxTree tree)
     {
