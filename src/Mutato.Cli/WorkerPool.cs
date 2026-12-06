@@ -908,9 +908,11 @@ public sealed class Worker
         get; private set;
     }
 
-    /// <summary>How long the run <see cref="ReadResRollingAsync"/> last read took to start its first test, or the
-    /// whole read when it never did (#820): set-up, which no budget counts.</summary>
-    public long LastRunSetupMs
+    /// <summary>How long the run <see cref="ReadResRollingAsync"/> last read spent with no test running (#820): the
+    /// set-up before its first test, every gap between tests after it (a class fixture's set-up or teardown), and the
+    /// whole read when no test ever started. The worker's budget counts none of it. Measured from heartbeats, so a gap
+    /// reads up to one idle-beat interval short.</summary>
+    public long LastRunIdleMs
     {
         get; private set;
     }
@@ -923,8 +925,9 @@ public sealed class Worker
     // report (a Testcontainers database), and that is no hang, so they re-arm the window too.
     public async Task<string?> ReadResRollingAsync(string prefix, int totalMs, int inactivityMs)
     {
-        long start = Environment.TickCount64, last = start;
-        long? begun = null;
+        long start = Environment.TickCount64, last = start, idleMs = 0;
+        // When the current stretch with no test running began: the read starts in one.
+        long? idleSince = start;
         LastRunStarted = false;
         LastRunEndedIdle = true;
         try
@@ -968,9 +971,18 @@ public sealed class Worker
                 {
                     last = Environment.TickCount64;
                     LastRunEndedIdle = l.EndsWith(" " + WorkerProtocol.IdleBeat, StringComparison.Ordinal);
-                    if (!LastRunEndedIdle)
+                    if (LastRunEndedIdle)
                     {
-                        begun ??= last;
+                        idleSince ??= last;
+                    }
+                    else
+                    {
+                        if (idleSince is { } since)
+                        {
+                            idleMs += last - since;
+                            idleSince = null;
+                        }
+
                         LastRunStarted = true;
                     }
                 }
@@ -978,7 +990,7 @@ public sealed class Worker
         }
         finally
         {
-            LastRunSetupMs = (begun ?? Environment.TickCount64) - start;
+            LastRunIdleMs = idleMs + (idleSince is { } since ? Environment.TickCount64 - since : 0);
         }
     }
 }

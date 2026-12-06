@@ -4121,7 +4121,7 @@ public static partial class Orchestrator
                 if (span is not null && worker.Prg && sent)
                 {
                     span.SetTag("started", worker.LastRunStarted);
-                    span.SetTag("setup_ms", worker.LastRunSetupMs);
+                    span.SetTag("idle_ms", worker.LastRunIdleMs);
                 }
                 RunTrace.EndWarmRun(span, result);
             }
@@ -5172,11 +5172,11 @@ public static partial class Orchestrator
                         var exitCode = worker.ExitCodeWithin(CrashExitWaitMs);
                         // A run killed with no test running is measured by nothing (#820): it was stuck in the suite's
                         // set-up or teardown, which no budget counts, so the history can't reuse it as a hang. One
-                        // killed in a test is measured from its first.
+                        // killed in a test is measured by the time its tests ran, as the worker's budget is.
                         var overrun = worker.Prg && worker.LastRunEndedIdle && exitCode is null
                             ? 0
                             : HardKillOverrun(exitCode, worker.Prg,
-                                worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunSetupMs) : lastRunMs, tmo, inact,
+                                worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs, tmo, inact,
                                 expectedMs, budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null,
                                 OverstayOverrun());
                         ledger.Record(m.Id, MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
