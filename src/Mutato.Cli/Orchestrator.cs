@@ -2712,15 +2712,31 @@ public static partial class Orchestrator
     [GeneratedRegex(@"(?<![\w.])Mutato\.(MutantContext|Mutation(Loop|Stack|Timeout|Envelope)Exception)\b")]
     private static partial Regex InjectedType();
 
-    // A red baseline whose failure names the injected runtime (#826): the test scanned the library's own assembly (an
-    // AOT or trimming guard reading its IL, a reflection or "no new types" check) and found mutato's code compiled into
-    // it. On its own the failure reads as the user's regression.
-    internal static string? InjectedCodeHint(IEnumerable<string> failures) =>
-        failures.FirstOrDefault(f => InjectedType().IsMatch(f)) is not { } failure
-            ? null
-            : $"{RunTrace.FailedTestIn(failure) ?? "a failing test"} names mutato's injected runtime (Mutato.MutantContext): "
-              + "the test inspected the instrumented assembly and found the code mutato compiles into it, not yours. "
-              + "Leave it out with --exclude-test-class <its class>.";
+    // The injected runtime failing in the test, rather than being found by it: its frame in a stack trace, its type
+    // initializer, or one of its exceptions thrown.
+    [GeneratedRegex(
+        @"\bat Mutato\.MutantContext\.|type initializer for 'Mutato\.|(?<![\w.])Mutato\.Mutation(Loop|Stack|Timeout|Envelope)Exception:")]
+    private static partial Regex InjectedRuntimeFailed();
+
+    // A red baseline whose failure names the injected runtime (#826). Usually the test scanned the library's own
+    // assembly (an AOT or trimming guard reading its IL, a reflection or "no new types" check) and found mutato's code
+    // compiled into it; on its own the failure reads as the user's regression. When that code failed instead, it is
+    // mutato's bug, and a test to keep.
+    internal static string? InjectedCodeHint(IEnumerable<string> failures)
+    {
+        if (failures.FirstOrDefault(f => InjectedType().IsMatch(f)) is not { } failure)
+        {
+            return null;
+        }
+
+        var test = RunTrace.FailedTestIn(failure) ?? "a failing test";
+        return InjectedRuntimeFailed().IsMatch(failure)
+            ? $"{test} failed in mutato's injected runtime (Mutato.MutantContext), not in your code. If `dotnet test` "
+              + "passes it, that is a mutato bug: please report it."
+            : $"{test} names mutato's injected runtime (Mutato.MutantContext): the test inspected the instrumented "
+              + "assembly and found the code mutato compiles into it, not yours. If `dotnet test` passes it, leave it "
+              + "out with --exclude-test-class <its class>.";
+    }
 
     // Two-step: a prebuilt --tests dll — instrument the target on its own, then swap the
     // instrumented assembly into the test directory.

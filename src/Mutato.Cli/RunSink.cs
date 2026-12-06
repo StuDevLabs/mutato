@@ -157,7 +157,9 @@ internal sealed class RunSink : IMutatoRunSink
 
             if (failDetail is not null && Failures.Count < MaxFailures)
             {
-                Failures.Add(failDetail);
+                // One failure, one line: the .fail sidecar is read line by line, and each line names its test. Most
+                // hosts flatten their message already; TUnit's comes raw.
+                Failures.Add(failDetail.ReplaceLineEndings(" ¶ "));
             }
 
             if (!passed && FailedUids.Count < MaxFailedUids)
