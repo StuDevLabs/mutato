@@ -37,8 +37,12 @@ internal static class Doctor
     /// <summary>The findings for one test project's resolved packages (package id → version, from its
     /// project.assets.json): which test framework and host it gets, and the libraries known to matter under mutato.
     /// </summary>
-    public static List<DoctorFinding> PackageFindings(IReadOnlyDictionary<string, Version> packages)
+    /// <param name="environment">Reads an environment variable; the process's own by default. The Verify check asks
+    /// it whether Verify's assert-only and fail-fast modes are on for the runs that follow.</param>
+    public static List<DoctorFinding> PackageFindings(
+        IReadOnlyDictionary<string, Version> packages, Func<string, string?>? environment = null)
     {
+        environment ??= Environment.GetEnvironmentVariable;
         var found = new List<DoctorFinding>();
 
         Version? Pkg(string id) => packages.TryGetValue(id, out var v) ? v : null;
@@ -150,26 +154,45 @@ internal static class Doctor
                 Fix: "upgrade the test framework to a release built on Microsoft.Testing.Platform 2.x"));
         }
 
-        // The unique-prefix check came in Verify 11; its switch in 19 (SuiteQuirks).
+        // The unique-prefix check came in Verify 11; its switch in 19 (SuiteQuirks). From 33.9 Verify has an
+        // assert-only mode (no .received files, so SnapshotFiles has nothing to re-decide) and a fail-fast one,
+        // both switched on by environment variables that mutato's workers inherit.
         if (Pkg("Verify") is { Major: >= 11 } verify)
         {
-            found.Add(verify.Major >= 19
-                ? new(DoctorLevel.Ok,
-                    $"Verify {V(verify)}: mutato relaxes its unique-prefix check (DisableRequireUniquePrefix) so warm "
-                    + "workers can rerun snapshot tests")
-                : new(DoctorLevel.Problem,
-                    $"Verify {V(verify)}: before 19 Verify has no switch for its unique-prefix check, so every rerun "
-                    + "of a snapshot test in a warm worker fails, and mutants it covers read as killed",
-                    Fix: "upgrade Verify to 19 or later"));
+            if (verify >= VerifyModesFloor)
+            {
+                found.Add(IsTruthy(environment("Verify_AssertOnly")) && IsTruthy(environment("Verify_FailFast"))
+                    ? new(DoctorLevel.Ok,
+                        $"Verify {V(verify)} with Verify_AssertOnly and Verify_FailFast set: snapshot tests write "
+                        + "nothing to disk and stop at the first difference")
+                    : new(DoctorLevel.Note,
+                        $"Verify {V(verify)} has assert-only and fail-fast modes: with them on, a failing snapshot "
+                        + "writes no .received file for the workers to share and fails at its first difference",
+                        Fix: "run mutato with Verify_AssertOnly=true and Verify_FailFast=true in its environment"));
+            }
+            else
+            {
+                found.Add(verify.Major >= 19
+                    ? new(DoctorLevel.Warn,
+                        $"Verify {V(verify)}: runs under mutato (it relaxes the unique-prefix check), but a failing "
+                        + "snapshot writes a .received file beside the test's source, a path every worker shares, so "
+                        + "mutato decides each such kill again alone after the sweep",
+                        Fix: $"upgrade Verify to {V(VerifyModesFloor)} or later and run mutato with "
+                        + "Verify_AssertOnly=true and Verify_FailFast=true" + MaintenanceFee(verify))
+                    : new(DoctorLevel.Problem,
+                        $"Verify {V(verify)}: before 19 Verify has no switch for its unique-prefix check, so every "
+                        + "rerun of a snapshot test in a warm worker fails, and mutants it covers read as killed",
+                        Fix: $"upgrade Verify to {V(VerifyModesFloor)} or later" + MaintenanceFee(verify)));
+            }
         }
 
         // SnapshotFiles: a failure naming a .received. file is decided again after the sweep, one test at a time.
-        if (new[] { "Verify", "ApprovalTests" }.Where(id => Pkg(id) is not null).ToList() is { Count: > 0 } approval)
+        if (Pkg("ApprovalTests") is not null)
         {
             found.Add(new(DoctorLevel.Note,
-                $"{string.Join(" and ", approval)} write a .received file beside the test's source when a snapshot "
-                + "doesn't match, a path every worker shares, so mutato decides each such kill again alone after the "
-                + "sweep. Snapshot tests that fail under many mutants make that tail long"));
+                "ApprovalTests writes a .received file beside the test's source when an approval doesn't match, a "
+                + "path every worker shares, so mutato decides each such kill again alone after the sweep. Tests that "
+                + "fail under many mutants make that tail long"));
         }
 
         if (packages.Keys.Where(IsBrowserPackage).ToList() is { Count: > 0 } browsers)
@@ -199,6 +222,20 @@ internal static class Doctor
 
         return found;
     }
+
+    /// <summary>The first Verify with assert-only and fail-fast modes (VerifyTests/Verify#2041).</summary>
+    internal static readonly Version VerifyModesFloor = new(33, 9, 0);
+
+    // Verify 33 adopted the Open Source Maintenance Fee: an upgrade across it stops the build (SC021) until the
+    // project declares a license property, so the advice to upgrade says so.
+    private static string MaintenanceFee(Version from) => from.Major < 33
+        ? " (from 33, Verify's build asks for a license property, its Open Source Maintenance Fee; error SC021 lists "
+          + "the options)"
+        : "";
+
+    // Verify's own reading of its mode variables: true, 1, yes or on, any case.
+    private static bool IsTruthy(string? value) =>
+        value?.Trim().ToLowerInvariant() is "true" or "1" or "yes" or "on";
 
     /// <summary>Whether the packages hold a test framework <see cref="PackageFindings"/> knows.</summary>
     public static bool HasTestFramework(IReadOnlyDictionary<string, Version> packages) =>

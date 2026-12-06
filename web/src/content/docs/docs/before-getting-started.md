@@ -33,7 +33,8 @@ The first pass builds nothing. It reads each test project's restored packages an
 its test code, then reports:
 
 - the test framework and version, and the host Mutato will run it on;
-- libraries that matter under mutation testing: Verify, browser automation,
+- libraries that matter under mutation testing: Verify (its version, and
+  whether its assert-only and fail-fast modes are on), browser automation,
   containers, and `FakeTimeProvider` without the hooks that guard it;
 - code that makes runs slow or noisy: `Thread.Sleep`, `Task.Delay`, spin waits,
   disk access, `Process.Start`, real network calls, and test categories Mutato
@@ -253,28 +254,52 @@ tests out of mutation runs.
 ## Snapshot tests (Verify)
 
 Snapshot libraries such as [Verify](https://github.com/VerifyTests/Verify)
-work under Mutato, with two things to know:
+work under Mutato. For the fastest, quietest runs, **use Verify 33.9.0 or later
+and run Mutato with its assert-only and fail-fast modes on**:
 
-- **Use Verify 19 or later.** Verify refuses to run the same snapshot twice in
+```bash
+Verify_AssertOnly=true Verify_FailFast=true mutato
+```
+
+Mutato's workers inherit its environment, so every test process picks the
+modes up, and your project and your normal `dotnet test` runs stay as they are.
+
+If you're upgrading from Verify 32 or earlier, note that Verify 33 adopted the
+[Open Source Maintenance Fee](https://github.com/VerifyTests/Verify/blob/main/docs/maintenance-fee.md):
+the build stops with error `SC021` until the project declares a license
+property, and the error lists the options.
+The two modes fix the two things that make snapshot tests costly under
+mutation testing:
+
+- **Failing snapshots write files.** Normally, on a mismatch, Verify writes a
+  `.received.` file beside the test's source, a path every worker shares. One
+  worker can read or delete a file another just wrote, so Mutato decides each
+  kill that names such a file again, on its own, after the main run. Snapshot
+  tests that fail under many mutants make that final stage long. In
+  **assert-only** mode Verify writes, deletes and launches nothing (no
+  `.received.` files, no diff tool, no clipboard), so those kills are final the
+  first time.
+- **Failures are expensive to report.** A mutant usually breaks a snapshot, and
+  Verify then builds a full diff that nobody reads. In **fail-fast** mode it
+  stops at the first target that differs and throws a one-line error.
+
+Assert-only mode also turns off auto-verify, so a test whose `.verified.` file
+doesn't exist yet fails instead of being accepted. Commit your snapshots before
+a mutation run.
+
+On older versions:
+
+- **Verify 19 to 33.8** works. Verify refuses to run the same snapshot twice in
   one process ("The prefix has already been used"), and Mutato's workers rerun
-  every test. From Verify 19, Mutato turns that check off inside its workers
-  (`VerifierSettings.DisableRequireUniquePrefix()`), without changing your
-  project. Verify 11 to 18 have the check but no switch, so every rerun of a
-  snapshot test fails.
-- **Failing snapshots write files.** On a mismatch, Verify (and ApprovalTests,
-  and Shouldly's `ShouldMatchApproved`) writes a `.received.` file beside the
-  test's source, a path every worker shares. One worker can read or delete a
-  file another just wrote, so Mutato re-decides each kill that names such a
-  file on its own, after the main run. Snapshot tests that fail under many
-  mutants make that final stage long.
+  every test, so Mutato turns that check off inside its workers
+  (`VerifierSettings.DisableRequireUniquePrefix()`) without changing your
+  project. Failing snapshots still write `.received.` files, with the final
+  stage described above.
+- **Verify 11 to 18** have the check but no switch, so every rerun of a
+  snapshot test fails. Upgrade.
 
-:::note[Coming: assert-only Verify]
-A mode for Verify that writes nothing to disk on a mismatch and fails at the
-first difference is proposed upstream
-([VerifyTests/Verify#2041](https://github.com/VerifyTests/Verify/pull/2041)).
-Once it ships, this page will recommend the Verify version and setting to use,
-and `mutato doctor` will check for them.
-:::
+ApprovalTests and Shouldly's `ShouldMatchApproved` also write a `.received.`
+file on a mismatch, and get the same final stage, with no mode to turn it off.
 
 ## Keep slow tests out of mutation runs
 

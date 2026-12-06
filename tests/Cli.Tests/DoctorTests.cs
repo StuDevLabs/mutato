@@ -48,16 +48,40 @@ public class DoctorTests
         await Assert.That(Worst(current)).IsEqualTo(DoctorLevel.Ok);
     }
 
+    static readonly Func<string, string?> NoEnvironment = _ => null;
+
     [Test]
-    public async Task Verify_before_19_is_a_problem_and_snapshot_files_are_noted()
+    public async Task Verify_before_19_is_a_problem_and_before_33_9_writes_received_files()
     {
-        var old = Doctor.PackageFindings(Packages(("xunit.v3.extensibility.core", "3.1.0"), ("Verify", "18.4.0")));
-        var current = Doctor.PackageFindings(Packages(("xunit.v3.extensibility.core", "3.1.0"), ("Verify", "31.0.0")));
+        var old = Doctor.PackageFindings(
+            Packages(("xunit.v3.extensibility.core", "3.1.0"), ("Verify", "18.4.0")), NoEnvironment);
+        var noModes = Doctor.PackageFindings(
+            Packages(("xunit.v3.extensibility.core", "3.1.0"), ("Verify", "33.8.1")), NoEnvironment);
 
         await Assert.That(
             old.Any(f => f.Level == DoctorLevel.Problem && f.Message.StartsWith("Verify 18.4.0"))).IsTrue();
-        await Assert.That(Worst(current)).IsEqualTo(DoctorLevel.Note);
-        await Assert.That(current.Any(f => f.Message.Contains(".received"))).IsTrue();
+        var warn = noModes.Single(f => f.Level == DoctorLevel.Warn);
+        await Assert.That(warn.Message).Contains(".received");
+        await Assert.That(warn.Fix!).Contains("33.9.0");
+        await Assert.That(warn.Fix!).DoesNotContain("SC021");
+        await Assert.That(old.Single(f => f.Level == DoctorLevel.Problem).Fix!).Contains("SC021");
+    }
+
+    [Test]
+    public async Task Verify_33_9_asks_for_its_modes_until_both_are_on()
+    {
+        var packages = Packages(("xunit.v3.extensibility.core", "3.1.0"), ("Verify", "33.9.0"));
+        Func<string, string?> both = name => name == "Verify_AssertOnly" ? "TRUE" : " on ";
+        Func<string, string?> one = name => name == "Verify_AssertOnly" ? "1" : null;
+
+        var off = Doctor.PackageFindings(packages, NoEnvironment).Single(f => f.Message.StartsWith("Verify"));
+        var half = Doctor.PackageFindings(packages, one).Single(f => f.Message.StartsWith("Verify"));
+        var on = Doctor.PackageFindings(packages, both).Single(f => f.Message.StartsWith("Verify"));
+
+        await Assert.That(off.Level).IsEqualTo(DoctorLevel.Note);
+        await Assert.That(off.Fix!).Contains("Verify_AssertOnly=true and Verify_FailFast=true");
+        await Assert.That(half.Level).IsEqualTo(DoctorLevel.Note);
+        await Assert.That(on.Level).IsEqualTo(DoctorLevel.Ok);
     }
 
     [Test]

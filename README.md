@@ -426,6 +426,11 @@ building a diff, so kills are final and cheaper. Older Verify ignores the variab
 name a `.received.` file (two lanes can share one) and deletes the files the run left behind. Upgrading to Verify
 33.9+ is recommended. Set `MUTATO_NO_QUIRKS=1` to disable all of this handling.
 
+From Verify 33.9.0, run mutato with `Verify_AssertOnly=true Verify_FailFast=true` in its
+environment: the workers inherit it, so a failing snapshot writes no `.received.` file (no
+re-deciding the kill after the run) and fails at its first difference. See
+[Before getting started](https://mutato.dev/docs/before-getting-started/#snapshot-tests-verify).
+
 ## Cooperative hooks (optional)
 
 Some mutants don't fail — they *hang* (inflated delays, broken completion conditions). The outer
