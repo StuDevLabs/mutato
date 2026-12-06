@@ -29,6 +29,42 @@ public class UpToDateSkipWarningTests
         }
     }
 
+    /// <summary>#853: SageTUI's target compiled (its instrumented obj assembly was there afterwards) but fsc-mutato died
+    /// before writing a catalog, and the run said the compile was skipped as up to date, which a rerun couldn't change.
+    /// An assembly this build wrote rules that guess out; the line names the catalog it looked for instead.</summary>
+    [Test]
+    public async Task A_target_this_build_compiled_is_not_called_up_to_date()
+    {
+        var root = Directory.CreateTempSubdirectory("mutato-skip-").FullName;
+        try
+        {
+            var objDll = Path.Combine(root, "obj", "mutato", "Debug", "net10.0", "SageTUI.Library.dll");
+            Directory.CreateDirectory(Path.GetDirectoryName(objDll)!);
+            var started = DateTime.UtcNow.AddMinutes(-1);
+
+            // Missing, or from before the build: no evidence the build compiled it.
+            await Assert.That(Orchestrator.CompiledSince(objDll, started)).IsNull();
+            File.WriteAllText(objDll, "");
+            File.SetLastWriteTimeUtc(objDll, started.AddHours(-1));
+            await Assert.That(Orchestrator.CompiledSince(objDll, started)).IsNull();
+            File.SetLastWriteTimeUtc(objDll, DateTime.UtcNow);
+            await Assert.That(Orchestrator.CompiledSince(objDll, started)).IsEqualTo(objDll);
+
+            var project = Path.Combine(root, "SageTUI.Library.fsproj");
+            var catalog = Path.Combine(root, "obj", "mutato", "mutants.json");
+            var reason = Orchestrator.NoCatalogReason("SageTUI.Library.dll", project,
+                Path.Combine(root, "SageTUI.Tests", "SageTUI.Tests.fsproj"), objDll, catalog);
+            await Assert.That(reason).IsEqualTo(
+                $"single-pass build compiled SageTUI.Library.dll ({objDll}) but no mutant catalog appeared at {catalog}: "
+                + "fsc-mutato failed without saying why. Set MUTATO_LOG=<file> and rerun to keep its log, and please "
+                + "report it");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Test]
     [Arguments("Debug/net8.0", "Debug/net10.0")]
     [Arguments("debug_net8.0", "debug_net10.0")]

@@ -592,8 +592,11 @@ public sealed class BuildTooling
     public static void SayBailed(InstrumentationRecovery bail)
     {
         Console.Error.WriteLine($"instrumentation bailed to pass-through — {bail.Reason}");
-        Console.Error.WriteLine($"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; " +
-                                "the target built UNMUTATED, so there is nothing to score.");
+        // A wrapper that failed in itself (#853) records no files: what it collected went with the failure.
+        Console.Error.WriteLine(bail.Collected == 0 && bail.Files.Length == 0
+            ? "  the target built UNMUTATED, so there is nothing to score."
+            : $"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; " +
+              "the target built UNMUTATED, so there is nothing to score.");
         if (ExplainBail(bail.Reason) is { } why)
         {
             Console.Error.WriteLine($"  {why}");

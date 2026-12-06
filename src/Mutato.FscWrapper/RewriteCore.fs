@@ -3325,9 +3325,11 @@ let private candidatesInFile
 // would never schedule it. IsActive records coverage on every evaluation (dormant included),
 // which is what feeds the baseline coverage pass — and at baseline (ActiveId = 0) no arm
 // matches, so every id in the chain is evaluated and recorded, exactly as before.
-// Nested candidates duplicate inner schemata into EVERY arm (same shape a bottom-up
-// Roslyn rewrite produces). Rendering records the FINAL span of every mutated-arm copy,
-// which is what makes backstop blame exact.
+// A nested candidate's schema sits in its parent's `else` arm only; the parent's mutated
+// arms copy the child as its original text (#853: copying the schema into every arm, the
+// shape a bottom-up Roslyn rewrite produces, multiplied the text per level and ran out of
+// memory on a 50-deep `||` chain). Rendering records the FINAL span of every mutated-arm
+// copy, which is what makes backstop blame exact.
 
 type private Node = { C: Cand; Children: Node list }
 
@@ -3390,6 +3392,13 @@ let rec private render
         appendText (if delta = 0 then raw else raw.Replace("\n", "\n" + pad))
         cur <- upTo
 
+    // A child's own slice, as written: no schema, and no splice of `op` (which `appendGap`
+    // only ever made in the gaps between children, so an arm reads exactly as before).
+    let appendOriginal (upTo: int) =
+        let raw = ft.Text.Substring(cur, upTo - cur)
+        appendText (if delta = 0 then raw else raw.Replace("\n", "\n" + pad))
+        cur <- upTo
+
     // A WHOLE-SPAN replacement (`not e` → `e`, `Some e` → `None`, a guard forced to `true`,
     // an operand swap) leaves nothing of the original slice behind, so the arm is the
     // replacement text and nothing else. Taking the general path instead would be a silent
@@ -3406,6 +3415,21 @@ let rec private render
     then
         let (_, _, newOp) = Option.get op
         appendText (if delta = 0 then newOp else newOp.Replace("\n", "\n" + pad))
+        sb.ToString(), spans
+    elif op.IsSome then
+        // A mutated arm (#853): its children are copied as their original text, not as their
+        // schemata. Only one mutant is active at a time, so inside this arm every child is
+        // dormant and would take its `else` branch, which IS that text; and coverage is
+        // recorded only in the baseline pass, when no arm is taken. So the copies were dead
+        // code, but each level multiplied them by its arm count plus one: SageTUI's 50-deep
+        // `||` chain rendered past the wrapper's memory. A child's schema lives on in the
+        // parent's `else` arm, the only place it can run, and its blame spans with it.
+        for n in nodes do
+            if n.C.Start >= cur then
+                appendGap n.C.Start
+                appendOriginal n.C.End
+
+        appendGap s1
         sb.ToString(), spans
     else
 
@@ -4199,6 +4223,34 @@ let private writeRecovery (cx: Rewrite) (bailReason: string) =
             JsonSerializer.Serialize(record, JsonSerializerOptions(WriteIndented = true))
         )
 
+/// The wrapper failed in itself (#853) and compiles the original sources: a bail, with no file
+/// rows, since whatever it collected went with the failure. Any catalog an earlier step wrote
+/// describes an instrumented build that is not the one being made, so it goes too. Best-effort:
+/// this runs on the fail-open path, which must never break the build it is rescuing.
+let WriteWrapperBail (catalogPath: string) (reason: string) =
+    if catalogPath <> "" then
+        try
+            File.Delete catalogPath
+        with _ ->
+            ()
+
+        try
+            let record =
+                {
+                    Outcome = "bail"
+                    Reason = reason
+                    Collected = 0
+                    Kept = 0
+                    Files = [||]
+                }
+
+            File.WriteAllText(
+                catalogPath + ".recovery",
+                JsonSerializer.Serialize(record, JsonSerializerOptions(WriteIndented = true))
+            )
+        with _ ->
+            ()
+
 let private writeCatalog (cx: Rewrite) =
     let catalogPath, mutFiles = cx.CatalogPath, cx.MutFiles
 
@@ -4985,7 +5037,8 @@ let private frontRun (cx: Rewrite) (dropped: HashSet<int>) =
 // candidates in the library compile in 87s. What is wrong is how much TEXT one file
 // renders: `Fitting/NonLinearRegression.fs` carries 1,442 sites in 1,270 lines, nested
 // up to 12 deep, and the IsActive chain copies a site's whole slice per arm — so nested
-// sites MULTIPLY, and 74 KB of source renders as 6.5 MB. That is 88x, against the
+// sites MULTIPLIED (until #853 stopped copying a child's schema into its parent's arms),
+// and 74 KB of source rendered as 6.5 MB. That is 88x, against the
 // library's median of 2.0x and a next-worst file of 293 KB. The compiler's
 // trait-constraint solver then rescans an unsolved set that grew with the copies.
 // Reverting the file is the smallest move available, and it is what the file-granular

@@ -42,6 +42,20 @@ internal sealed record FsRecovery(string Outcome, string Reason, int Collected, 
 /// returns one directly; <see cref="Rewritten"/> extends it with the dlls.</summary>
 internal record Catalogued(IReadOnlyList<FsMutant> Catalog, IReadOnlyList<string> Log)
 {
+    /// <summary>The snippet's scratch directory: its rewritten sources sit in <c>mutants/</c> under it.</summary>
+    public string Dir
+    {
+        get; init;
+    } = "";
+
+    /// <summary>The rewritten text of the snippet's own source, as the mutated compile reads it.</summary>
+    public string RenderedSnippet() =>
+        File.ReadAllText(Directory.EnumerateFiles(
+                Path.Combine(Dir, "mutants"),
+                "Snippet.fs",
+                SearchOption.AllDirectories)
+            .Single());
+
     public string Dump() => string.Join("\n",
         Catalog.Select(
                 m => $"  #{m.Id} {m.DeclaringType}.{m.MethodName} {m.Category} `{m.Symbol}` ({Path.GetFileName(m.File)}:{m.StartLine})")
@@ -197,7 +211,7 @@ internal static class Snippets
         var recoveryPath = catalogPath + ".recovery";
         var recovery = !File.Exists(recoveryPath) ? null
             : JsonSerializer.Deserialize<FsRecovery>(File.ReadAllText(recoveryPath));
-        return new Rewritten(catalog, pristineDll, mutatedDll, log, recovery);
+        return new Rewritten(catalog, pristineDll, mutatedDll, log, recovery) { Dir = dir };
     }
 
     /// <summary>
@@ -243,7 +257,7 @@ internal static class Snippets
 
         var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<FsMutant>)[]
             : JsonSerializer.Deserialize<List<FsMutant>>(File.ReadAllText(catalogPath))!;
-        return new Catalogued(catalog, log);
+        return new Catalogued(catalog, log) { Dir = dir };
     }
 
     /// <summary>
