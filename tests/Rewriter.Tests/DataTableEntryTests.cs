@@ -455,6 +455,14 @@ public class TupleAndConstantCollectionTableTests
                 [prefix + "g"] = [Prop.G], [prefix + "h"] = [Prop.H], [prefix + "i"] = [Prop.I],
             };
 
+            // A computed key with an enum-member value: the key is logic, as under a reference value.
+            public static Dictionary<string, Prop> ComputedMember(string prefix) => new()
+            {
+                [prefix + "a"] = Prop.A, [prefix + "b"] = Prop.B, [prefix + "c"] = Prop.C,
+                [prefix + "d"] = Prop.D, [prefix + "e"] = Prop.E, [prefix + "f"] = Prop.F,
+                [prefix + "g"] = Prop.G, [prefix + "h"] = Prop.H, [prefix + "i"] = Prop.I,
+            };
+
             // A collection naming a parameter holds a runtime value.
             public static Dictionary<string, Prop[]> Runtime(Prop p) => new()
             {
@@ -517,6 +525,7 @@ public class TupleAndConstantCollectionTableTests
         foreach (var (member, strings) in new[]
         {
             ("Computed", 9),
+            ("ComputedMember", 9),
             ("Runtime", 9),
             ("Calls", 9),
             ("Conditional", 9),

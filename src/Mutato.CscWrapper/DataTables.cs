@@ -173,9 +173,11 @@ sealed partial class SchemataRewriter
         TupleExpressionSyntax t => t.Arguments.All(a => IsDataEntry(a.Expression)),
         // `[key] = value` dictionary/indexer initializer (ImplicitElementAccess LHS). Property
         // initializers (`Prop = x`, an IdentifierName LHS) are deliberately NOT matched.
-        // A reference or constant-collection value (#684, #804) also needs data keys: a computed key
-        // (`[prefix + "a"] = Rule`) is logic the collapse would hide. Data values keep accepting any key.
-        AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax lhs } a => IsDataEntry(a.Right)
+        // A value that names a member (a reference, an enum member, a const, a constant collection: #684,
+        // #804, #827) also needs data keys: a computed key (`[prefix + "a"] = Kind.A`) is logic the collapse
+        // would hide. Data spelled without a name keeps accepting any key.
+        AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax lhs } a =>
+            (IsDataEntry(a.Right) && NamesNoMember(a.Right))
             || (IsDataValue(a.Right) && lhs.ArgumentList.Arguments.All(k => IsDataEntry(k.Expression))),
         // `{ key, value }` Add-style entry (new Dictionary<K, V> { { "a", "b" }, … }, or any
         // collection type with a multi-argument Add): data when the key is and every value is.
@@ -191,6 +193,13 @@ sealed partial class SchemataRewriter
         // itself; an entry that reads a static readonly field is not constant and keeps its per-entry mutants.
         _ => _model.GetConstantValue(e).HasValue,
     };
+
+    // Literals, string.Empty, and creations and tuples of those: the only names in it are a created type
+    // (`new Entry(...)`) or an argument's name (`format: "date"`).
+    private bool NamesNoMember(ExpressionSyntax value) => !value.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
+            .Any(n => n.Parent is not NameColonSyntax
+                && !(n.Parent is MemberAccessExpressionSyntax ma && IsStringEmpty(ma))
+                && !n.AncestorsAndSelf().Any(t => t.Parent is ObjectCreationExpressionSyntax oc && oc.Type == t));
 
     // The VALUE of a keyed entry (`[key] = value`, or an Add-style entry after its key) is data
     // when it is data, or a plain reference to a static member or static method (#684: SmartFormat's

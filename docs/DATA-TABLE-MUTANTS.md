@@ -162,8 +162,10 @@ properties is never mistaken for a table.
 A keyed entry's value may also be a plain reference to a static member (`{ "az", Singular }`, #684)
 or a constant collection: a collection expression or array creation whose elements are data or such
 references (`["flex"] = [PropertyId.FlexGrow, PropertyId.FlexShrink, PropertyId.FlexBasis]`, #804;
-enum members and consts are static references). Those two values need data keys as well: under a
-computed key (`[prefix + "a"] = Rule`) the key is logic the collapse would hide. A value naming a
+enum members and consts are static references). Those values need data keys as well, and so does a
+constant value that names a member (`Kind.A`, `Kind.Read | Kind.Write`): under a computed key
+(`[prefix + "a"] = Rule`) the key is logic the collapse would hide. Data spelled without a name
+(literals, `string.Empty`, and creations and tuples of those) accepts any key. A value naming a
 local, a parameter or instance state is a runtime value, so its table keeps its per-key mutants.
 
 The tuple rule closes an inconsistency (#804): Starling's WHATWG entity table,
@@ -183,8 +185,8 @@ for now; revisit with a "never written after init" data-flow check if it proves 
 The residual risk is a **false positive** — a data-context collection whose elements are
 semantically load-bearing (magic protocol constants where each value matters). Mitigations: a
 conservative size threshold (`> DataTableMinElements`), an all-elements-are-data requirement
-(literals, compile-time constants, literal-argument creations and tuples, static references — never
-a value computed at run time), and A3-as-default (never a
+(literals, compile-time constants, literal-argument creations and tuples, static references), and
+A3-as-default (never a
 *silent* drop — the table always contributes its one "is it used" verdict). `--data-detail` restores
 full per-entry mutation for anyone who wants it.
 
