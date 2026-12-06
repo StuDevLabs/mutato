@@ -14,8 +14,9 @@ namespace Mutato.Cli;
 //     the single non-test project in the tree. A suite named exactly for a target it reaches
 //     only through that reference ("Foo.Tests" -> Foo.DI -> Foo) is paired with the named
 //     target instead (#570).
-//   * a benchmark or sample project (Foo.Benchmarks, Samples) is never auto-picked as the suite,
-//     and any pair with one on either side ranks last (#614).
+//   * a benchmark or sample project (Foo.Benchmarks, Samples, or any project under a samples/,
+//     playground/ or docs/ folder of the repo, #823) is never auto-picked as the suite, and any pair
+//     with one on either side ranks last (#614).
 // Anything ambiguous → no auto-selection. Discover() prints the candidates and gives up (a run takes what `mutato init
 // --yes` would set up instead, ProjectPicker.ForRun);
 // Analyze() hands back a ranked shortlist so `mutato init` can offer them (see ProjectPicker).
@@ -132,7 +133,7 @@ public static class ProjectDiscovery
         // A benchmark or sample app with xunit in it is no suite to auto-pick (#614: Superpower.Benchmarks
         // beside Superpower.Tests); it still reaches the shortlist, last.
         var pairs = tests
-            .Where(t => refsByTest[t].Count == 1 && !IsHarnessNamed(t))
+            .Where(t => refsByTest[t].Count == 1 && !IsHarness(root, t))
             .Select(t => new Pair(NamedTargetBehind(t, refsByTest[t][0], targets) ?? refsByTest[t][0], t))
             .ToList();
         // ...unless some test project is named exactly for a target and this pair isn't: then the
@@ -154,19 +155,19 @@ public static class ProjectDiscovery
         }
 
         // Otherwise the single-test / single-target shape.
-        if (pairs.Count == 0 && tests.Count == 1 && targets.Count == 1 && !IsHarnessNamed(tests[0]))
+        if (pairs.Count == 0 && tests.Count == 1 && targets.Count == 1 && !IsHarness(root, tests[0]))
         {
             return new Analysis(new Pair(targets[0], tests[0]), [], tests, targets, null);
         }
 
-        return new Analysis(null, Rank(tests, targets, refsByTest), tests, targets, null);
+        return new Analysis(null, Rank(root, tests, targets, refsByTest), tests, targets, null);
     }
 
     // Turn the ambiguous tree into a ranked shortlist of (target, tests) pairs. Every pair carries
     // the signals that put it there, so the list explains itself rather than asking the user to
     // re-derive the repo layout from two flat lists of paths.
     static List<Candidate> Rank(
-        List<string> tests, List<string> targets, Dictionary<string, List<string>> refsByTest)
+        string root, List<string> tests, List<string> targets, Dictionary<string, List<string>> refsByTest)
     {
         var candidates = new List<Candidate>();
         foreach (var test in tests)
@@ -226,7 +227,7 @@ public static class ProjectDiscovery
                     why.Add("indirect reference");
                 }
                 // Still offered, so a repo whose only suite is a benchmark can pick it, but last.
-                if (IsHarnessNamed(test) || IsHarnessNamed(target))
+                if (IsHarness(root, test) || IsHarness(root, target))
                 {
                     score -= HarnessPenalty;
                     why.Add("benchmark/sample project");
@@ -256,6 +257,25 @@ public static class ProjectDiscovery
         return TestNameSuffixes.FirstOrDefault(
             x => name.Length > x.Length && name.EndsWith(x, StringComparison.OrdinalIgnoreCase))
             is { } suffix ? name[..^suffix.Length] : name;
+    }
+
+    // A benchmark, sample or scratch project, by its name or by a folder it sits in under the repo root (#823).
+    static bool IsHarness(string root, string project) => IsHarnessNamed(project) || InHarnessFolder(root, project);
+
+    // Folders a repo keeps sample apps, scratch apps and documentation in, whatever their projects are named: DryIoc's
+    // samples/MinimalWeb.Tests, playground/LoadTest and docs/DryIoc.Docs, each with tests in it (#823).
+    static readonly string[] HarnessFolders =
+        [.. HarnessNameEndings, "Playground", "Playgrounds", "Docs", "Documentation"];
+
+    // Whether a folder between root and the project is one of HarnessFolders, in any case. Only below root: a repo
+    // checked out under ~/docs keeps its suites.
+    static bool InHarnessFolder(string root, string project)
+    {
+        var dir = Path.GetRelativePath(Path.GetFullPath(root), Path.GetDirectoryName(Path.GetFullPath(project))!);
+        return !Path.IsPathRooted(dir)
+            && dir.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) is var folders
+            && folders[0] != ".."
+            && folders.Any(f => HarnessFolders.Contains(f, StringComparer.OrdinalIgnoreCase));
     }
 
     // "Superpower.Benchmarks", "samples", "ParserBenchmarks": a dotted segment of the name that is one
@@ -476,7 +496,7 @@ public static class ProjectDiscovery
         var found = new List<string>();
         foreach (var project in FindProjects(root))
         {
-            if (!IsTestProject(project) || IsHarnessNamed(project) || !HasTestFramework(project))
+            if (!IsTestProject(project) || IsHarness(root, project) || !HasTestFramework(project))
             {
                 continue;
             }
@@ -600,7 +620,7 @@ public static class ProjectDiscovery
                 ByName(reaches),
                 ByName(reaches.Where(t => ExactNameMatch(suite, t))),
                 direct,
-                IsHarnessNamed(suite)));
+                IsHarness(root, suite)));
         }
         found = [.. found.OrderBy(s => Path.GetFileNameWithoutExtension(s.Path), StringComparer.OrdinalIgnoreCase)
                 .ThenBy(s => s.Path, StringComparer.Ordinal)];
@@ -619,7 +639,7 @@ public static class ProjectDiscovery
                     PathCanon.Comparer)
                     ? [Path.GetFullPath(derived)]
                     : [TopTarget([s])]))
-            : ByName(found.Where(s => !s.Harness).SelectMany(s => s.Named).Where(t => !IsHarnessNamed(t)));
+            : ByName(found.Where(s => !s.Harness).SelectMany(s => s.Named).Where(t => !IsHarness(root, t)));
         if (defaults.Count == 0)
         {
             defaults = [TopTarget(found)];
@@ -632,7 +652,7 @@ public static class ProjectDiscovery
             var reached = from.SelectMany(s => s.Reaches).ToHashSet(PathCanon.Comparer);
             var nonTests = suites is null ? projects.Where(p => !IsTest(p)).ToList() : [.. reached];
             var refs = from.ToDictionary(s => s.Path, s => s.Direct.ToList(), PathCanon.Comparer);
-            return Rank([.. from.Select(s => s.Path)], nonTests, refs)
+            return Rank(root, [.. from.Select(s => s.Path)], nonTests, refs)
                 .FirstOrDefault(c => reached.Contains(c.Pair.Project))?.Pair.Project ?? from[0].Reaches[0];
         }
 
@@ -816,7 +836,7 @@ public static class ProjectDiscovery
 
     // The projects <paramref name="csproj"/> references, less those whose output it doesn't take
     // (ReferenceOutputAssembly="false", as an attribute or a metadata element) unless <paramref name="all"/>.
-    static IEnumerable<string> ProjectRefs(string csproj, bool all = false)
+    internal static IEnumerable<string> ProjectRefs(string csproj, bool all = false)
     {
         XDocument doc;
         try

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A suite MSBuild can't evaluate (the import is missing): discovery finds it, the run leaves it out and goes on.
+       One folder deeper than CI's fixture restore looks, which would fail on it. -->
+  <Import Project="missing.props" />
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Lib\Lib.csproj" />
+  </ItemGroup>
+
+</Project>

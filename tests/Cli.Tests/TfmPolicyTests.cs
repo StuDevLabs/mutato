@@ -120,6 +120,14 @@ public class TfmPolicyTests
     }
 
     [Test]
+    public async Task Pick_reads_a_platform_tests_tfm_as_its_framework()
+    {
+        // net8.0-windows tests reference a net8.0;net10.0 target's net8.0 build, as MSBuild picks it (#823 review).
+        await Assert.That(TfmPolicy.Pick(Tfms("net8.0;net10.0"), testsDll: null, testsTf: "net8.0-windows"))
+            .IsEqualTo("net8.0");
+    }
+
+    [Test]
     public async Task Pick_compares_the_runtimes_minor_version_too()
     {
         var dll = TestsDllWithRuntimeConfig(
@@ -204,6 +212,190 @@ public class TfmPolicyTests
     public async Task Tests_with_anything_but_dotnet_framework_go_on(string tfms)
     {
         await Assert.That(TfmPolicy.FrameworkOnlyTests(Tfms(tfms), "Tests.csproj")).IsNull();
+    }
+
+    // ---- Several suites: the TFM they share, and what can't run with the rest (#823) --
+
+    [Test]
+    [Arguments("net10.0;net11.0;net481|net10.0|net10.0|net10.0", "net10.0")] // elastic-transport-net: not each one's newest
+    [Arguments("net472;net10.0;net11.0|net10.0;net11.0|net10.0", "net10.0")] // localstack-dotnet-client
+    [Arguments("net8.0;net10.0|net10.0;net8.0", "net10.0")] // the newest of those they share, whatever the order
+    [Arguments("NET10.0;net11.0|net10.0", "NET10.0")] // TFMs are case-insensitive
+    [Arguments("netcoreapp3.1;net6.0|netcoreapp3.1", "netcoreapp3.1")]
+    [Arguments("net8.0|net10.0", null)] // none shared
+    [Arguments("net472|net472", null)] // .NET Framework is no TFM a run can share
+    [Arguments("net8.0-windows|net8.0-windows", null)] // nor a platform one, which Pick passes over too
+    public async Task Several_suites_take_the_newest_tfm_they_all_list(string suites, string? expected)
+    {
+        await Assert.That(TfmPolicy.SharedTestsTf([.. suites.Split('|').Select(Tfms)])).IsEqualTo(expected);
+    }
+
+    static readonly string Lib = Path.Combine("src", "Lib", "Lib.csproj");
+    static readonly string Other = Path.Combine("src", "Other", "Other.csproj");
+
+    static string Suite(string name) => Path.Combine("test", name, name + ".csproj");
+
+    static TfmPolicy.FoundSuites Settle(
+        (string Name, string? Tfms, string[] References)[] suites,
+        Dictionary<string, string> targetTfms,
+        Func<string, string, string?>? pinned = null) =>
+        TfmPolicy.SettleFound(
+            [.. suites.Select(s => Suite(s.Name))],
+            [.. suites.Select(s => s.Tfms is null ? null : Tfms(s.Tfms))],
+            [.. suites.Select(s => (IReadOnlyList<string>)s.References)],
+            t => targetTfms.TryGetValue(t, out var tfms) ? Tfms(tfms) : null,
+            pinned ?? ((_, _) => null));
+
+    [Test]
+    public async Task Found_suites_that_share_a_tfm_all_run_on_it()
+    {
+        // elastic-transport-net 20358bb: the unit suite also lists net11.0, which the integration suites don't.
+        var settled = Settle(
+            [
+                ("Elastic.Transport.Tests", "net10.0;net11.0;net481", [Lib]),
+                ("Elastic.Transport.IntegrationTests", "net10.0", [Lib]),
+                ("Elastic.Elasticsearch.IntegrationTests", "net10.0", [Lib]),
+            ],
+            new() { [Lib] = "netstandard2.0;netstandard2.1;net462;net8.0;net10.0;net11.0" });
+
+        await Assert.That(settled.Shared).IsEqualTo("net10.0");
+        await Assert.That(settled.Left).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_found_suite_on_only_dotnet_framework_is_left_out_before_the_build()
+    {
+        // dadhi/DryIoc 9d48389: DryIoc.Owin.UnitTests targets net472 alone; the rest share net8.0.
+        var settled = Settle(
+            [
+                ("DryIoc.UnitTests", "net472;net8.0;net10.0;net11.0", [Lib]),
+                ("DryIoc.Owin.UnitTests", "net472", [Lib, Other]),
+                ("DryIoc.CommonServiceLocator.UnitTests", "net8.0", [Lib]),
+            ],
+            new() { [Lib] = "net472;netstandard2.1;net8.0;net10.0;net11.0", [Other] = "net472" });
+
+        await Assert.That(settled.Left.Keys).IsEquivalentTo([1]);
+        await Assert.That(settled.Left[1]).IsEqualTo("it targets only .NET Framework (net472)");
+        await Assert.That(settled.Shared).IsEqualTo("net8.0");
+    }
+
+    [Test]
+    public async Task A_found_suite_that_shares_no_tfm_and_would_load_another_build_is_left_out()
+    {
+        // Each suite's newest TFM would load another build of Lib, and no TFM serves both: the later one goes.
+        var settled = Settle(
+            [("Lib.Tests", "net10.0", [Lib]), ("Lib.Legacy.Tests", "net8.0", [Lib])],
+            new() { [Lib] = "net8.0;net10.0" });
+
+        await Assert.That(settled.Shared).IsNull(); // each on its own newest, as the loads were checked
+        await Assert.That(settled.Left.Keys).IsEquivalentTo([1]);
+        await Assert.That(settled.Left[1]).IsEqualTo(
+            "it would load Lib built for net8.0, and Lib.Tests.csproj loads it built for net10.0: a run scores one "
+            + "build of each target");
+    }
+
+    [Test]
+    public async Task Found_suites_that_share_no_tfm_but_load_one_build_of_each_target_all_stay()
+    {
+        // One build of a netstandard-only target serves every runtime; suites of different targets never meet; a pin
+        // decides which build the suite loads.
+        Dictionary<string, string> targets = new() { [Lib] = "netstandard2.0", [Other] = "net8.0;net10.0" };
+        var shared = Settle([("A.Tests", "net10.0", [Lib]), ("B.Tests", "net8.0", [Lib])], targets);
+        var apart = Settle([("A.Tests", "net10.0", [Other]), ("B.Tests", "net8.0", [Lib])], targets);
+        var pinned = Settle(
+            [("A.Tests", "net10.0", [Other]), ("B.Tests", "net8.0", [Other])],
+            targets,
+            (suite, target) => suite == Suite("A.Tests") && target == Other ? "net8.0" : null);
+
+        await Assert.That(shared.Left).IsEmpty();
+        await Assert.That(apart.Left).IsEmpty();
+        await Assert.That(pinned.Left).IsEmpty();
+        await Assert.That(shared.Shared).IsNull();
+    }
+
+    [Test]
+    public async Task Suites_kept_with_no_shared_tfm_stay_on_the_tfms_their_loads_were_checked_for()
+    {
+        // B pins Lib to net10.0, which A's newest also loads; C's net9.0 loads net8.0 and goes. A TFM A and B share
+        // (net8.0) would move A's load of Lib and not B's, so none is returned.
+        var settled = Settle(
+            [("A.Tests", "net8.0;net10.0", [Lib]), ("B.Tests", "net8.0;net11.0", [Lib]), ("C.Tests", "net9.0", [Lib])],
+            new() { [Lib] = "net8.0;net10.0" },
+            (suite, target) => suite == Suite("B.Tests") && target == Lib ? "net10.0" : null);
+
+        await Assert.That(settled.Left.Keys).IsEquivalentTo([2]);
+        await Assert.That(settled.Shared).IsNull();
+    }
+
+    [Test]
+    public async Task Found_suites_on_a_shared_tfm_whose_pins_load_two_builds_keep_the_first()
+    {
+        // Both run on net10.0, but A pins Lib to net8.0 and B's net10.0 loads Lib's net10.0 build.
+        var settled = Settle(
+            [("A.Tests", "net10.0", [Lib]), ("B.Tests", "net10.0", [Lib])],
+            new() { [Lib] = "net8.0;net10.0" },
+            (suite, target) => suite == Suite("A.Tests") && target == Lib ? "net8.0" : null);
+
+        await Assert.That(settled.Shared).IsEqualTo("net10.0");
+        await Assert.That(settled.Left.Keys).IsEquivalentTo([1]);
+    }
+
+    [Test]
+    [Arguments("net8.0", true)] // both load Lib's net8.0 build
+    [Arguments("net10.0", false)] // net8.0-windows loads net8.0, net10.0 loads net10.0
+    public async Task A_platform_tfm_loads_targets_as_its_framework_does(string other, bool together)
+    {
+        var settled = Settle(
+            [("Win.Tests", "net8.0-windows", [Lib]), ("Other.Tests", other, [Lib])],
+            new() { [Lib] = "net8.0;net10.0" });
+
+        await Assert.That(settled.Left.Count == 0).IsEqualTo(together);
+    }
+
+    [Test]
+    public async Task A_pin_the_target_does_not_list_is_no_load()
+    {
+        // elastic-transport-net 20358bb: Elastic.Transport.Tests pins SetTargetFramework="TargetFramework=$(TransportAssetTfm)"
+        // under a Condition. Read without MSBuild it names no TFM of the target, so the shared net10.0 decides, as Resolve
+        // ignores it too.
+        var settled = Settle(
+            [
+                ("Elastic.Transport.Tests", "net10.0;net11.0;net481", [Lib]),
+                ("Elastic.Transport.IntegrationTests", "net10.0", [Lib])
+            ],
+            new() { [Lib] = "netstandard2.0;net8.0;net10.0;net11.0" },
+            (suite, _) => suite == Suite("Elastic.Transport.Tests") ? "$(TransportAssetTfm)" : null);
+
+        await Assert.That(settled.Shared).IsEqualTo("net10.0");
+        await Assert.That(settled.Left).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_target_a_suite_reaches_only_through_another_project_decides_nothing()
+    {
+        // A.Tests (net10.0) reaches Lib through a net8.0-only adapter, so it loads the net8.0 build B.Tests loads too:
+        // its own TFM can't say which build it loads, so only the targets each references itself are compared.
+        var settled = Settle(
+            [("A.Tests", "net10.0", []), ("B.Tests", "net8.0", [Lib])],
+            new() { [Lib] = "net8.0;net10.0" });
+
+        await Assert.That(settled.Left).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_found_suite_whose_tfms_cannot_be_read_is_left_to_its_build()
+    {
+        // An evaluation that fails decides nothing here: the build fails soft and leaves the suite out (#765).
+        var settled = Settle(
+            [
+                ("Lib.Tests", "net8.0;net10.0", [Lib]),
+                ("Lib.Broken.Tests", null, [Lib]),
+                ("Lib.Int.Tests", "net8.0", [Lib])
+            ],
+            new() { [Lib] = "net8.0;net10.0" });
+
+        await Assert.That(settled.Left).IsEmpty();
+        await Assert.That(settled.Shared).IsEqualTo("net8.0");
     }
 
     // ---- netstandard1.x targets: no AppDomain for the injected runtime (#767) ---------

@@ -1606,7 +1606,10 @@ public static partial class Orchestrator
         /// build or that no host can run, where a named one stops the run.</summary>
         bool SuitesFound = false,
         /// <summary>Discovery found the targets too, so one left with no suite is left out with it.</summary>
-        bool TargetsFound = false)
+        bool TargetsFound = false,
+        /// <summary>With several suites, the TFM each builds for where it lists it: the newest they all list (#823), so
+        /// they load one build of each target. Null: each builds for its own newest.</summary>
+        string? TestsTf = null)
     {
         /// <summary>The instrumentation payload for the target — the ONE place it is
         /// assembled (arch #2). BuildTooling.CreateCache and ToEnvironment consume the same
@@ -1665,6 +1668,8 @@ public static partial class Orchestrator
         IReadOnlyList<string>? testsProjects = opts.TestProject ?? config.TestProjects;
         var testsProject = testsProjects?.FirstOrDefault();
         bool suitesFound = false, targetsFound = false;
+        // Said once the run settles its suites: one it leaves out before building has no place in the command to pin.
+        ProjectPicker.Selection? pinned = null;
 
         // Zero-config first run: nothing specified anywhere → discover a target/test pair, or, where none stands out,
         // take what `mutato init --yes` would set up and say how to pin it (#647).
@@ -1687,10 +1692,7 @@ public static partial class Orchestrator
                     projects.Length == 1 && testsProjects.Count == 1
                         ? "target and tests discovered"
                         : $"{projects.Length} target(s) and {testsProjects.Count} test project(s) discovered");
-                if (ProjectPicker.PinNote(cwd, picked) is { } pin)
-                {
-                    SetupLog.Line(pin);
-                }
+                pinned = picked;
             }
         }
         // --test-project alone (e.g. the hooks package's /t:Mutate target): the target is
@@ -1814,6 +1816,48 @@ public static partial class Orchestrator
             }
         }
 
+        // Several suites build for the TFM they share; found ones that can't run with the rest are left out before any
+        // of them builds (#823).
+        string? testsTf = null;
+        if (suites is { Count: > 1 } && tests is null)
+        {
+            if (SettleSuiteFrameworks(
+                    bt,
+                    targets,
+                    suites,
+                    reaches!,
+                    suitesFound,
+                    targetsFound,
+                    out var settleProblem) is not
+                { } settled)
+            {
+                SetupLog.Refuse(settleProblem!);
+                return null;
+            }
+            testsTf = settled.TestsTf;
+            if (settled.Suites.Count < suites.Count)
+            {
+                (targets, suites, reaches) = (settled.Targets, settled.Suites, settled.Reaches);
+                testsProject = suites[0];
+                if (!PathCanon.Comparer.Equals(targets[0], project))
+                {
+                    // BuildTooling resolves the SDK from the first target's folder, and isolates the build there.
+                    project = targets[0];
+                    bt = new BuildTooling(
+                        Path.GetDirectoryName(project)!,
+                        opts.Wrapper,
+                        RunUi.IsPlain(opts.Plain),
+                        sharedOutput,
+                        configuration);
+                }
+            }
+        }
+        if (pinned is not null && ProjectPicker.PinNote(cwd, pinned with { Targets = targets, Suites = suites! }) is
+            { } pin)
+        {
+            SetupLog.Line(pin);
+        }
+
         // --since: resolve the git scope up front so a bad ref fails here, before any build.
         var since = opts.Since ?? config.Since;
         GitScope? sinceScope = null;
@@ -1880,7 +1924,8 @@ public static partial class Orchestrator
             Precompile: !opts.NoPrecompile && (config.Precompile ?? true) && tests is null && !sharedOutput,
             Optimize: !opts.NoOptimize && (config.Optimize ?? true),
             SuitesFound: suitesFound,
-            TargetsFound: targetsFound);
+            TargetsFound: targetsFound,
+            TestsTf: testsTf);
 
         // A set flag the target's front-end cannot act on must say so BEFORE anything
         // builds — the alternative is a run that reports success while the flag silently
@@ -1934,6 +1979,62 @@ public static partial class Orchestrator
         }
         problem = null;
         return (kept, Enumerable.Range(0, targets.Count).Where(i => reached.Contains(targets[i])).ToList());
+    }
+
+    /// <summary>A run of several suites before any builds (#823): the TFM they share (<see cref="TfmPolicy.SharedTestsTf"/>),
+    /// and, where discovery found them, the run without those that can't run with the rest (<see
+    /// cref="TfmPolicy.SettleFound"/>), each said in a line, as a failed build leaves one out (#765). Null, with
+    /// <paramref name="problem"/>, when <see cref="Remaining"/> leaves no run.</summary>
+    private static (string? TestsTf, List<string> Targets, List<string> Suites, IReadOnlyList<IReadOnlyList<string>> Reaches)? SettleSuiteFrameworks(BuildTooling bt, List<string> targets, List<string> suites,
+        IReadOnlyList<IReadOnlyList<string>> reaches, bool suitesFound, bool targetsFound, out string? problem)
+    {
+        problem = null;
+        // One evaluation each, a few at a time: the builds read them again from BuildTooling's memo.
+        var tfms = new string[]?[suites.Count];
+        Parallel.For(0, suites.Count, new ParallelOptions { MaxDegreeOfParallelism = 4 },
+            k => tfms[k] = bt.TryDetectTfms(suites[k]));
+        if (!suitesFound)
+        {
+            return (TfmPolicy.SharedTestsTf([.. tfms.OfType<string[]>()]), targets, suites, reaches);
+        }
+
+        // The targets each references itself: one it reaches through another project gets that project's pick.
+        var references = new List<IReadOnlyList<string>>();
+        for (var k = 0; k < suites.Count; k++)
+        {
+            var reached = reaches[k];
+            references.Add([.. ProjectDiscovery.ProjectRefs(suites[k])
+                    .Select(PathCanon.Full)
+                    .Where(r => reached.Contains(r, PathCanon.Comparer))]);
+        }
+        var settled = TfmPolicy.SettleFound(
+            suites,
+            tfms,
+            references,
+            bt.TryDetectTfms,
+            ProjectDiscovery.PinnedTargetTf);
+        if (settled.Left.Count == 0)
+        {
+            return (settled.Shared, targets, suites, reaches);
+        }
+        foreach (var (k, why) in settled.Left)
+        {
+            SetupLog.Line($"  ! {Path.GetFileName(suites[k])} left out: {why}. Discovery found it; a suite named with "
+                + "--test-project stops the run instead");
+        }
+        if (Remaining(targets, suites, reaches, settled.Left.Keys.ToHashSet(), targetsFound, out problem) is not
+            { } kept)
+        {
+            return null;
+        }
+        if (kept.Targets.Count < targets.Count)
+        {
+            var gone = targets.Where((_, i) => !kept.Targets.Contains(i)).Select(Path.GetFileName).ToList();
+            SetupLog.Line($"  ! {string.Join(", ", gone)} left out with {(settled.Left.Count == 1 ? "it" : "them")}: no "
+                + $"other suite reaches {(gone.Count == 1 ? "it" : "them")}");
+        }
+        return (settled.Shared, [.. kept.Targets.Select(i => targets[i])], [.. kept.Suites.Select(k => suites[k])],
+            [.. kept.Suites.Select(k => reaches[k])]);
     }
 
     /// <summary>Why a run can't go on without the suites at <paramref name="left"/> (#765); null when it can. A suite left
@@ -2147,7 +2248,10 @@ public static partial class Orchestrator
             SetupLog.Refuse(frameworkOnly);
             return null;
         }
-        var testsTf = TfmPolicy.Pick(testsTfms, null);
+        var testsTf = plan.TestsTf is { } shared
+            && testsTfms.FirstOrDefault(t => t.Equals(shared, StringComparison.OrdinalIgnoreCase)) is { } listed
+            ? listed
+            : TfmPolicy.Pick(testsTfms, null);
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath"); // resolvable pre-build
         var targets = new List<SinglePassTarget>();
         foreach (var project in plan.SuiteTargets ?? plan.Projects)

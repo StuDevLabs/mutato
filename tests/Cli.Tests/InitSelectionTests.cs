@@ -139,6 +139,47 @@ public class InitSelectionTests : IDisposable
         await Assert.That(Names(lists.DefaultSuites([foo]))).IsEqualTo("Foo.Tests, Foo.IntegrationTests");
     }
 
+    /// <summary>As <see cref="Project"/>, with a test framework whatever its name: a suite not named like one.</summary>
+    private string Suite(string relDir, string name, params string[] refs)
+    {
+        var p = Project(relDir, name, refs);
+        File.WriteAllText(
+            p,
+            File.ReadAllText(p).Replace("<ItemGroup>", "<ItemGroup><PackageReference Include=\"NUnit\" />"));
+        return p;
+    }
+
+    /// <summary>dadhi/DryIoc 9d48389 (#823): suites under samples/, playground/ and docs/ are offered, never checked,
+    /// nor are the targets only they are named for; the folder counts from the repo root down, so a repo checked out
+    /// under a docs folder still has its defaults.</summary>
+    [Test]
+    [Arguments("")]
+    [Arguments("docs/checkout")]
+    public async Task Suites_under_samples_playground_or_docs_are_offered_but_never_checked(string under)
+    {
+        var root = Path.Combine(_root, under);
+
+        string At(string rel) => Path.Combine(under, rel);
+
+        var foo = Project(At("src/Foo"), "Foo");
+        var fooTests = Project(At("test/Foo.Tests"), "Foo.Tests", foo);
+        var web = Project(At("samples/MinimalWeb"), "MinimalWeb", foo);
+        Project(At("samples/MinimalWeb.Tests"), "MinimalWeb.Tests", web);
+        Suite(At("docs/Foo.Docs"), "Foo.Docs", foo);
+        Suite(At("playground/LoadTest"), "LoadTest", foo);
+
+        var lists = ProjectDiscovery.InitLists(root);
+
+        await Assert.That(Names(lists.Suites)).IsEqualTo("Foo.Docs, Foo.Tests, LoadTest, MinimalWeb.Tests");
+        await Assert.That(Names(lists.Suites.Where(s => s.Harness))).IsEqualTo("Foo.Docs, LoadTest, MinimalWeb.Tests");
+        await Assert.That(Names(lists.DefaultTargets)).IsEqualTo("Foo");
+        await Assert.That(Names(lists.DefaultSuites(lists.DefaultTargets))).IsEqualTo("Foo.Tests");
+        await Assert.That(Names(ProjectDiscovery.SuitesFor([foo], root))).IsEqualTo("Foo.Tests");
+        var picked = ProjectPicker.ForRun(root, new StringWriter());
+        await Assert.That(picked!.Targets).IsEquivalentTo([foo]);
+        await Assert.That(picked.Suites).IsEquivalentTo([fooTests]);
+    }
+
     [Test]
     public async Task With_no_suite_named_for_a_target_the_top_ranked_pairs_target_is_checked()
     {

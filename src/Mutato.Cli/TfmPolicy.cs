@@ -23,6 +23,9 @@ internal static class TfmPolicy
     // test project's nearest-TFM reference to a target never picks one when anything else is listed.
     static bool IsFramework(string tfm) => Regex.IsMatch(tfm, @"^net\d{2,3}$", RegexOptions.IgnoreCase);
 
+    // A platform TFM's framework, which is what a reference to another project negotiates on: net8.0-windows -> net8.0.
+    static string BaseTfm(string tfm) => tfm.Split('-', 2)[0];
+
     // Parse netstandardN.M into (major, minor); null for anything else.
     static (int, int)? StandardVer(string tfm)
     {
@@ -78,6 +81,98 @@ internal static class TfmPolicy
             : $"{testsProject} targets only .NET Framework ({string.Join(";", testsTfms)}): mutato runs the tests "
               + "on .NET, as their own app, and a .NET Framework test assembly isn't one it can start. Add a .NET "
               + "TargetFramework (net8.0, say) to the test project to mutation-test it.";
+
+    /// <summary>The newest .NET (Core) TFM every one of <paramref name="suites"/> lists, in the first one's spelling, or
+    /// null when they share none (#823). A run of several suites builds each for it rather than for its own newest: one
+    /// suite's newest can be a TFM the others lack, and a target the suites load built for two frameworks can't be
+    /// scored as one build.</summary>
+    public static string? SharedTestsTf(IReadOnlyList<string[]> suites) =>
+        suites.Count == 0
+            ? null
+            : suites[0].Where(t => Ver(t) is not null
+                    && suites.All(s => s.Contains(t, StringComparer.OrdinalIgnoreCase)))
+                .OrderBy(Ver)
+                .LastOrDefault();
+
+    /// <summary>What a run of several suites discovery found can settle before building any of them (#823): the TFM
+    /// they share (<see cref="SharedTestsTf"/>, null when none), and why each suite left out can't run with the rest,
+    /// by its index.</summary>
+    public sealed record FoundSuites(string? Shared, IReadOnlyDictionary<int, string> Left);
+
+    /// <summary>
+    /// The suites at <paramref name="suites"/> as a run of several that discovery found settles them before any build
+    /// (#823): one that targets only .NET Framework is left out, as its build would be refused; the rest run on the
+    /// TFM they share, or where they share none each on its own newest (<see cref="FoundSuites.Shared"/> is null). One
+    /// that would then load a target another suite earlier in the run loads built for another framework (its own
+    /// runtime's pick, or a pin) is left out, as the run would refuse the two after building them. <paramref name="tfms"/>: each suite's TFMs, null
+    /// where they can't be read, which leaves that suite to its build. <paramref name="references"/>: the targets each
+    /// suite references directly, the only ones whose build its own TFM decides; one it reaches through another project
+    /// gets that project's pick, which is left to the build. <paramref name="targetTfms"/> reads a target's TFMs (null:
+    /// unreadable), and <paramref name="pinned"/> the TFM a suite's reference pins on a target
+    /// (<see cref="ProjectDiscovery.PinnedTargetTf"/>).
+    /// </summary>
+    public static FoundSuites SettleFound(IReadOnlyList<string> suites, IReadOnlyList<string[]?> tfms,
+        IReadOnlyList<IReadOnlyList<string>> references, Func<string, string[]?> targetTfms,
+        Func<string, string, string?> pinned)
+    {
+        var left = new SortedDictionary<int, string>();
+        var known = new List<int>();
+        for (var k = 0; k < suites.Count; k++)
+        {
+            if (tfms[k] is { Length: > 0 } own)
+            {
+                if (own.All(IsFramework))
+                {
+                    left[k] = $"it targets only .NET Framework ({string.Join(";", own)})";
+                }
+                else
+                {
+                    known.Add(k);
+                }
+            }
+        }
+        // Each suite runs on the TFM they all share, else on its own newest, and loads each target it references as a
+        // consumer on that runtime does, unless its reference pins one: two pins, or a pin and a runtime, can disagree.
+        var shared = SharedTestsTf([.. known.Select(k => tfms[k]!)]);
+        var loads = new Dictionary<(int, string), string?>();
+
+        string? Load(int k, string target)
+        {
+            if (!loads.TryGetValue((k, target), out var tf))
+            {
+                // A pin counts only where the target lists it, as Resolve takes it: one that names a property
+                // (elastic-transport-net's $(TransportAssetTfm), under a Condition) can't be read without MSBuild.
+                tf = targetTfms(target) is { Length: > 0 } built
+                    ? pinned(suites[k], target) is { } pin && built.FirstOrDefault(
+                        t => t.Equals(pin, StringComparison.OrdinalIgnoreCase)) is { } listed
+                        ? listed
+                        : Pick(built, null, shared ?? Pick(tfms[k]!, null))
+                    : null;
+                loads[(k, target)] = tf;
+            }
+            return tf;
+        }
+
+        var kept = new List<int>();
+        foreach (var k in known)
+        {
+            var clash = kept.SelectMany(j => references[k].Where(t => references[j].Contains(t, PathCanon.Comparer))
+                    .Select(t => (J: j, Target: t, Mine: Load(k, t), Theirs: Load(j, t))))
+                .FirstOrDefault(c => c.Mine is not null && c.Theirs is not null
+                    && !c.Mine.Equals(c.Theirs, StringComparison.OrdinalIgnoreCase));
+            if (clash.Target is null)
+            {
+                kept.Add(k);
+                continue;
+            }
+            left[k] = $"it would load {Path.GetFileNameWithoutExtension(clash.Target)} built for {clash.Mine}, and "
+                + $"{Path.GetFileName(suites[clash.J])} loads it built for {clash.Theirs}: a run scores one build of "
+                + "each target";
+        }
+        // On the TFMs the loads were checked for: where all of them share none, a TFM only the kept suites share would
+        // move their unpinned loads and not their pinned ones.
+        return new FoundSuites(shared, left);
+    }
 
     // Resolve which TFM of the TARGET to actually build/instrument. An explicit --tf (or
     // config tf) commonly names the *test* runtime (e.g. net10.0) — but the library under
@@ -140,7 +235,7 @@ internal static class TfmPolicy
             return tfms[0];
         }
 
-        if ((RuntimeVersion(testsDll) ?? (testsTf is null ? null : Ver(testsTf))) is { } runtime
+        if ((RuntimeVersion(testsDll) ?? (testsTf is null ? null : Ver(BaseTfm(testsTf)))) is { } runtime
             && Nearest(tfms, runtime) is { } match)
         {
             return match;
