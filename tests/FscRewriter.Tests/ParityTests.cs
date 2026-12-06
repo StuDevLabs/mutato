@@ -39,6 +39,10 @@ public class ParityTests
         ("C# cell: GuardFired",
             "F# weaves no await guard (#540): an F# mutant that never completes a task rides the overstay watchdog "
             + "to a hard kill"),
+        .. Each("C# cell: ",
+            "#825: fsc-mutato doesn't bracket an F# target's type initialization (`static let`, `static do`), so the F# "
+            + "copy has no type-init hit to mark",
+            "TypeInitActive", "TypeInitDepth", "TypeInitMarked"),
         ("C# gated: guard-removal", "a C# row; not ported to F#"),
         ("C# gated: assignment-removal", "a C# row; not ported to F#"),
         ("C# gated: call-removal", "a C# row; not ported to F#"),
