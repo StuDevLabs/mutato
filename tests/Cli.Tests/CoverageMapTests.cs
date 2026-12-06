@@ -39,6 +39,26 @@ public class CoverageMapTests
         }
     }
 
+    /// <summary>#821: a coverage pass that saw no test reach any mutant, which a green baseline must not score.
+    /// A row with no uid is a mutant recorded by nothing; "*" (code run outside any test) is still reached.</summary>
+    [Test]
+    [Arguments(new string[0], true)]
+    [Arguments(new[] { "1\t", "2\t" }, true)]
+    [Arguments(new[] { "1\t", "2\tTestA" }, false)]
+    [Arguments(new[] { "1\t*" }, false)]
+    public async Task Reached_nothing_only_when_no_row_names_a_test_or_the_sentinel(string[] rows, bool nothing)
+    {
+        var cov = Temp(rows);
+        try
+        {
+            await Assert.That(CoverageMap.Load(cov).ReachedNothing).IsEqualTo(nothing);
+        }
+        finally
+        {
+            File.Delete(cov);
+        }
+    }
+
     [Test]
     public async Task Load_reads_sidecars_and_tolerates_malformed_rows()
     {

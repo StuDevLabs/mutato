@@ -15,6 +15,11 @@ internal sealed record CoverageData(
     Dictionary<string, double> CaseMs,
     Dictionary<string, double> CaseEnvelope)
 {
+    /// <summary>No test, and no code run outside any test ("*"), reached a mutant: every row is empty, or there is none
+    /// (#821). Behind a green baseline that is an adapter running the tests out of process, or tests that never call
+    /// into the target; either way nothing the run could score was seen to run.</summary>
+    public bool ReachedNothing => Map.Values.All(uids => uids.Length == 0);
+
     /// <summary>Mutants with a hit that ran off its test's async flow, attributed to the test the host
     /// was running at the time (<see cref="MutantContext.RunningTest"/>). That test is in
     /// <see cref="Map"/>; the marker itself isn't.</summary>

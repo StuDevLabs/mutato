@@ -54,6 +54,17 @@ internal static class HostGate
             return default;
         }
 
+        // Whatever --host asks for (#821): no host mutato has sees these tests run, and a run of them would only score
+        // every mutant NoCoverage behind a green baseline.
+        if (TestHostRegistry.OutOfProcessAdapterIn(testDir) is { } outOfProcess)
+        {
+            foreach (var line in TestHostRegistry.OutOfProcessRefusal(outOfProcess))
+            {
+                err.WriteLine(line);
+            }
+            return default;
+        }
+
         var hasXunitV3 = File.Exists(Path.Combine(testDir, "xunit.v3.core.dll"));
         var hasMtp = File.Exists(Path.Combine(testDir, "Microsoft.Testing.Platform.dll"));
         var hasVsTestAdapter = TestHostRegistry.AdapterFiles(testDir).Length > 0;

@@ -410,4 +410,63 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(ProjectDiscovery.FindProjects(Path.Combine(_root, ".claude/worktrees/agent")))
             .Contains(hiddenLib);
     }
+
+    /// <summary>#821: a suite on an adapter that runs its tests in a child process (Fixie) is named before anything
+    /// builds, from its own project file or one its build imports.</summary>
+    [Test]
+    public async Task An_out_of_process_adapter_is_found_in_the_suite_project()
+    {
+        var lib = Project("source/timewarp-state", "timewarp-state");
+        var suite = Project("tests/timewarp-state-tests", "timewarp-state-tests",
+            ["Fixie.TestAdapter", "TimeWarp.Fixie", "Shouldly"], [lib]);
+
+        await Assert.That(ProjectDiscovery.OutOfProcessAdapter(suite)).IsEqualTo("Fixie.TestAdapter");
+    }
+
+    /// <summary>Only the suite's own unconditional reference is read before the build. One a build file above it, a
+    /// <c>Condition</c> or a referenced helper brings in may not reach this suite's build (MSBuild imports only the
+    /// nearest Directory.Build.props; a helper can keep its packages private), so it is left to the host gate, which
+    /// sees the adapter beside the built tests.</summary>
+    [Test]
+    public async Task An_adapter_the_suite_may_not_build_with_is_left_to_the_host_gate()
+    {
+        Write("Directory.Build.props",
+            """<Project><ItemGroup><PackageReference Include="Fixie.TestAdapter" /></ItemGroup></Project>""");
+        var helper = Write("tests/Helper/Helper.csproj",
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup><PackageReference Include="Fixie.TestAdapter" PrivateAssets="all" /></ItemGroup>
+            </Project>
+            """);
+        var suite = Write("tests/Foo.Tests/Foo.Tests.csproj",
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <PackageReference Include="xunit.v3" />
+                <PackageReference Include="Fixie.TestAdapter" Condition="'$(MSBuildProjectName)' == 'FixieTests'" />
+              </ItemGroup>
+              <ItemGroup Condition="'$(UseFixie)' == 'true'">
+                <PackageReference Include="Fixie.TestAdapter" />
+              </ItemGroup>
+              <Choose>
+                <When Condition="'$(UseXunit)' != 'false'"><ItemGroup><PackageReference Include="xunit.v3" /></ItemGroup></When>
+                <Otherwise><ItemGroup><PackageReference Include="Fixie.TestAdapter" /></ItemGroup></Otherwise>
+              </Choose>
+              <ItemGroup><ProjectReference Include="../Helper/Helper.csproj" /></ItemGroup>
+            </Project>
+            """);
+
+        await Assert.That(ProjectDiscovery.OutOfProcessAdapter(suite)).IsNull();
+        await Assert.That(ProjectDiscovery.OutOfProcessAdapter(helper)).IsEqualTo("Fixie.TestAdapter");
+    }
+
+    [Test]
+    public async Task An_in_process_suite_has_no_out_of_process_adapter()
+    {
+        var lib = Project("src/Foo", "Foo");
+        var suite = Project("tests/Foo.Tests", "Foo.Tests",
+            ["xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"], [lib]);
+
+        await Assert.That(ProjectDiscovery.OutOfProcessAdapter(suite)).IsNull();
+    }
 }
