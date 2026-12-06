@@ -146,8 +146,9 @@ public class ProjectDiscoveryTests : IDisposable
             </Project>
             """);
 
+        // The helper is no suite itself, framework or not: a *.Testing project is a library for writing tests (#824).
         await Assert.That(ProjectDiscovery.SuitesFor([lib], _root)).IsEquivalentTo(
-            new[] { props, import, sdk, helper, shared, viaHelper, nested }.Select(PathCanon.Full));
+            new[] { props, import, sdk, shared, viaHelper, nested }.Select(PathCanon.Full));
     }
 
     [Test]
@@ -302,19 +303,30 @@ public class ProjectDiscoveryTests : IDisposable
     }
 
     [Test]
-    public async Task A_suite_named_for_its_target_ranks_first_even_with_no_project_reference()
+    public async Task A_suite_named_for_its_target_outranks_a_sole_reference_harness()
     {
-        // Foo.Tests consumes Foo as a package, so it has no ProjectReference; the harness has the
-        // sole reference and a name prefix, which together must not outrank the exact name.
+        // #390: the harness has the sole reference and a name prefix, which together must not
+        // outrank the exact name.
         var lib = Project("src/Foo", "Foo");
-        var suite = Project("tests/Foo.Tests", "Foo.Tests", ["xunit.v3", "Foo"]);
+        var other = Project("src/Foo.Io", "Foo.Io");
+        var suite = Project("tests/Foo.Tests", "Foo.Tests", ["xunit.v3"], [lib, other]);
         // A harness with a test framework in it: one without is no suite at all (#765).
-        Project("bench/Foo.StressTests", "Foo.StressTests", ["Polly", "xunit"], [lib]);
+        var stress = Project("bench/Foo.StressTests", "Foo.StressTests", ["Polly", "xunit"], [lib]);
 
         var a = ProjectDiscovery.Analyze(_root);
 
         await Assert.That(a.Auto).IsNull();
         await Assert.That(a.Candidates[0].Pair).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+
+        // Taking Foo as a package instead, Foo.Tests can't be run against an instrumented build of it, as its build
+        // never compiles Foo: it ranks after the harness that references Foo (#824).
+        File.WriteAllText(suite, File.ReadAllText(suite).Replace("<ProjectReference", "<PackageReference"));
+
+        var package = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(package.Candidates[0].Pair).IsEqualTo(new ProjectDiscovery.Pair(lib, stress));
+        await Assert.That(package.Candidates.Single(c => c.Pair.TestsProject == suite).Reason).Contains(
+            "no project reference");
     }
 
     [Test]

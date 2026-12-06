@@ -2493,11 +2493,26 @@ public static partial class Orchestrator
     internal static string DisplayName(IReadOnlyList<string> targetFileNames) =>
         targetFileNames.Count == 1 ? targetFileNames[0] : $"{targetFileNames[0]} + {targetFileNames.Count - 1}";
 
+    /// <summary>Why a single-pass build left no catalog for <paramref name="project"/> (no bail, nothing competing): a
+    /// suite that doesn't reference it as a project never compiles it, as a package consumer doesn't (#824:
+    /// timewarp-state's packaging suite); one that does had the compile skipped as up to date.</summary>
+    internal static string NoCatalogReason(string targetFileName, string project, string testsProject) =>
+        ProjectDiscovery.ReferenceClosure([testsProject], built: true).Contains(Path.GetFullPath(project))
+            ? $"single-pass build produced no mutant catalog for {targetFileName} — the target's compile was skipped "
+                + "as up-to-date (obj assembly not deletable?); rerun or use --test-assembly <dll>"
+            : $"single-pass build produced no mutant catalog for {targetFileName}: {Path.GetFileName(testsProject)} "
+                + $"doesn't reference {Path.GetFileName(project)} as a project, so its build never compiles it (a package "
+                + "reference builds nothing to instrument); pass --test-project for a test project that references it";
+
     /// <summary>One target of a single-pass build: what its instrument cache and compile need before the build, and the
     /// checks its catalog must pass after it.</summary>
     private sealed class SinglePassTarget
     {
         public required string Project
+        {
+            get; init;
+        }
+        public required string TestsProject
         {
             get; init;
         }
@@ -2580,6 +2595,7 @@ public static partial class Orchestrator
             return new SinglePassTarget
             {
                 Project = project,
+                TestsProject = testsProject,
                 Tf = tf,
                 Tfms = targetTfms,
                 TargetFileName = targetFileName,
@@ -2649,8 +2665,7 @@ public static partial class Orchestrator
             }
             if (!HasCatalog(catFile))
             {
-                SetupLog.Refuse($"single-pass build produced no mutant catalog for {TargetFileName} — the target's "
-                    + "compile was skipped as up-to-date (obj assembly not deletable?); rerun or use --test-assembly <dll>");
+                SetupLog.Refuse(NoCatalogReason(TargetFileName, Project, TestsProject));
                 return null;
             }
             // The last word on #605, reused catalogs included: the catalog must describe the build the tests load.
