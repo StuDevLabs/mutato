@@ -4100,7 +4100,7 @@ public static partial class Orchestrator
                         inact + ResGraceMs)
                     : await worker.ReadUntilAsync($"RES {mutantId} ", tmo + ResGraceMs); // outer = budget + grace
                 result = RunResult.Parse(line);
-                CountRun(worker, result is not null);
+                CountRun(worker, mutantId, result is not null);
                 return result;
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException)
@@ -4111,7 +4111,7 @@ public static partial class Orchestrator
                 // a no-answer run only once the read began: a failed send leaves the last run's idle flag behind.
                 if (sent)
                 {
-                    CountRun(worker, answered: false);
+                    CountRun(worker, mutantId, answered: false);
                 }
 
                 return null;
@@ -4128,9 +4128,15 @@ public static partial class Orchestrator
         }
 
         // A warm run's outcome for the systemic guard (#820): answered, or a no-answer run with no test running (its
-        // last word idle, or none) or with one running.
-        private void CountRun(Worker worker, bool answered)
+        // last word idle, or none) or with one running. Only runs with a mutant active count: a control (mutant 0)
+        // decides no verdict, so its answer must not vouch for mutant runs that all stalled in set-up.
+        private void CountRun(Worker worker, int mutantId, bool answered)
         {
+            if (mutantId == 0)
+            {
+                return;
+            }
+
             if (answered)
             {
                 Interlocked.Increment(ref RunsAnswered);
