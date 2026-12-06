@@ -149,10 +149,11 @@ public class HitMemoTests
     // Past the memo's range: marked without the per-mutant memo.
     private const int Huge = 300_000;
 
-    /// <summary>#825: a hit while this thread runs a type initializer (csc-mutato brackets each static initializer and
-    /// static constructor of the target) marks the mutant <see cref="MutantContext.TypeInit"/> beside its tests, on
-    /// either path to the map, even when the pair was already recorded. Another thread's hit meanwhile isn't marked, nor a
-    /// mutant hit only outside, and a clear drops the marks with the coverage.</summary>
+    /// <summary>#825: a hit on a running type initializer's flow (csc-mutato brackets each static initializer and static
+    /// constructor of the target), on its own thread or in work it waits for, marks the mutant
+    /// <see cref="MutantContext.TypeInit"/> beside its tests, on either path to the map, even when the pair was already
+    /// recorded. A thread off that flow isn't marked, nor work that runs after the initializer, nor a mutant hit only
+    /// outside, and a clear drops the marks with the coverage.</summary>
     [Test]
     [Arguments(true)]
     [Arguments(false)]
@@ -173,18 +174,34 @@ public class HitMemoTests
 
             Enter("A");
             MutantContext.Hit(31);
+            using var gate = new ManualResetEventSlim();
+            Task? late = null;
             var built = MutantContext.RunTypeInit(() =>
             {
                 MutantContext.Hit(30);
                 MutantContext.Hit(31);
                 MutantContext.Hit(Huge);
                 MutantContext.Hit(Huge);
-                var other = new Thread(() => MutantContext.Hit(33));
-                other.Start();
+                // Work the initializer waits for runs on its flow.
+                Task.Run(() => MutantContext.Hit(35)).Wait();
+                // A thread that doesn't carry its flow, and work still running after it, aren't marked.
+                Thread other;
+                using (ExecutionContext.SuppressFlow())
+                {
+                    other = new Thread(() => MutantContext.Hit(33));
+                    other.Start();
+                }
                 other.Join();
+                late = Task.Run(() =>
+                {
+                    gate.Wait();
+                    MutantContext.Hit(36);
+                });
                 return 1;
             });
             await Assert.That(built).IsEqualTo(1);
+            gate.Set();
+            await late!;
             Enter("B");
             MutantContext.Hit(30);
             MutantContext.Hit(32);
@@ -203,6 +220,8 @@ public class HitMemoTests
             await Assert.That(coverage[31]).IsEquivalentTo(new[] { "A", MutantContext.TypeInit });
             await Assert.That(coverage[32]).IsEquivalentTo(new[] { "B" });
             await Assert.That(coverage[33]).IsEquivalentTo(new[] { "A" });
+            await Assert.That(coverage[35]).IsEquivalentTo(new[] { "A", MutantContext.TypeInit });
+            await Assert.That(coverage[36]).IsEquivalentTo(new[] { "A" });
             await Assert.That(coverage[34]).IsEquivalentTo(new[] { "B", MutantContext.TypeInit });
             await Assert.That(coverage[Huge]).IsEquivalentTo(new[] { "A", MutantContext.TypeInit });
 

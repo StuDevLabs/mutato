@@ -170,6 +170,34 @@ public class TypeInitBracketTests
                 public static int Read() => X;
             }
 
+            public static class ArrowLines
+            {
+                public static int Y;
+                static ArrowLines() =>
+            #if FEATURE
+                    Y = Shapes.Limit + 2
+            #else
+                    Y = 0
+            #endif
+                    ;
+                public static int Read() => Y;
+            }
+
+            public readonly struct Name
+            {
+                public readonly string Value;
+                public Name(string value) => Value = value;
+                public static implicit operator Name(string value) => new(value);
+            }
+
+            public static class Converted
+            {
+                // A literal that goes through a user-defined conversion runs code.
+                public static readonly Name App = "app";
+                public static event Action? Built = Handler();
+                private static Action Handler() => () => { };
+            }
+
             public struct Point
             {
                 public static readonly Point Origin = new(0, 0);
@@ -206,6 +234,10 @@ public class TypeInitBracketTests
             "Collection =",
             "Listed =",
             "Sized =",
+            "Name App =",
+            // Into a type that isn't predefined, even typeof may go through a conversion.
+            "Kind =",
+            "Built =",
             "Pair =",
             "Prop {",
             "Shapes Default =",
@@ -226,7 +258,6 @@ public class TypeInitBracketTests
             "Plain = 3",
             "Twice =",
             "Named =",
-            "Kind =",
             "Pointer =",
             "Function =",
             "int Instance =",
@@ -248,7 +279,7 @@ public class TypeInitBracketTests
         string Bracketed(string start) => bracketedOnly.Split('\n').Single(l => l.TrimStart().StartsWith(start));
 
         await Assert.That(Bracketed("static Arrow()")).EndsWith(
-            "static Arrow() { global::Mutato.MutantContext.EnterTypeInit(); try {X = Shapes.Limit + 1;} finally {"
+            "static Arrow() { global::Mutato.MutantContext.EnterTypeInit(); try { X = Shapes.Limit + 1;} finally {"
             + " global::Mutato.MutantContext.ExitTypeInit(); } }").Because(bracketedOnly);
         await Assert.That(Bracketed("{ global::Mutato.MutantContext.EnterTypeInit(); try {").Trim())
             .IsEqualTo("{ global::Mutato.MutantContext.EnterTypeInit(); try {").Because(bracketedOnly);

@@ -11,8 +11,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// <para>
 /// Syntax only, after the mutation passes, over every file in scope, mutated or not: the default instance and the
 /// initializers it runs are often in different files. Nothing is added on a new line, so the lines of the rewritten
-/// file stay those of the source. Left alone: a const, an initializer that runs no code (a literal, <c>default</c>,
-/// <c>typeof</c>, <c>nameof</c>, a lambda or anonymous method, which only builds a delegate), a pointer-typed field (not a
+/// file stay those of the source. Left alone: a const, an initializer that runs no code (see <see cref="RunsCode"/>), a pointer-typed field (not a
 /// type argument), an array initializer whose declared type isn't written as an array, and an initializer that writes a
 /// variable in place (see <see cref="WritesInPlace"/>).
 /// </para>
@@ -41,6 +40,20 @@ sealed class TypeInitBrackets : CSharpSyntaxRewriter
             (clause, _) => Wrap(clause, type));
     }
 
+    // static event Action Changed = BuildHandler();
+    public override SyntaxNode? VisitEventFieldDeclaration(EventFieldDeclarationSyntax node)
+    {
+        if (!IsStatic(node.Modifiers) || !Bracketable(node.Declaration.Type))
+        {
+            return node;
+        }
+
+        var type = node.Declaration.Type;
+        return node.ReplaceNodes(
+            node.Declaration.Variables.Select(v => v.Initializer).OfType<EqualsValueClauseSyntax>(),
+            (clause, _) => Wrap(clause, type));
+    }
+
     public override SyntaxNode? VisitPropertyDeclaration(PropertyDeclarationSyntax node) =>
         node.Initializer is { } clause && IsStatic(node.Modifiers) && Bracketable(node.Type)
             ? node.WithInitializer(Wrap(clause, node.Type))
@@ -61,9 +74,17 @@ sealed class TypeInitBrackets : CSharpSyntaxRewriter
         }
         else if (node.ExpressionBody is { } arrow)
         {
-            // static C() => x = 1;  ->  static C() { x = 1; }, ending the line the semicolon ended.
-            body = SyntaxFactory.Block(SyntaxFactory.ExpressionStatement(arrow.Expression));
-            after = node.SemicolonToken.TrailingTrivia;
+            // static C() => x = 1;  ->  static C() { x = 1; }. The braces take the arrow's trivia and the closing one the
+            // semicolon's line end; the semicolon keeps what precedes it (an #endif, say).
+            var semicolon = node.SemicolonToken;
+            body = SyntaxFactory.Block(
+                SyntaxFactory.Token(arrow.ArrowToken.LeadingTrivia, SyntaxKind.OpenBraceToken,
+                    arrow.ArrowToken.TrailingTrivia),
+                SyntaxFactory.SingletonList<StatementSyntax>(SyntaxFactory.ExpressionStatement(
+                    arrow.Expression,
+                    SyntaxFactory.Token(semicolon.LeadingTrivia, SyntaxKind.SemicolonToken, SyntaxFactory.TriviaList()))),
+                SyntaxFactory.Token(SyntaxKind.CloseBraceToken));
+            after = semicolon.TrailingTrivia;
             node = node.WithExpressionBody(null).WithSemicolonToken(default);
         }
         else
@@ -105,7 +126,7 @@ sealed class TypeInitBrackets : CSharpSyntaxRewriter
     private static EqualsValueClauseSyntax Wrap(EqualsValueClauseSyntax clause, TypeSyntax type)
     {
         var value = clause.Value;
-        if (!RunsCode(value) || WritesInPlace(value))
+        if (!RunsCode(value, type) || WritesInPlace(value))
         {
             return clause;
         }
@@ -162,11 +183,20 @@ sealed class TypeInitBrackets : CSharpSyntaxRewriter
             _ => false,
         });
 
-    private static bool RunsCode(ExpressionSyntax value) => value switch
+    /// <summary>
+    /// False for an initializer that runs no code: a lambda or anonymous method, which only builds a delegate, and
+    /// <c>null</c> or a <c>default</c> literal. A literal, <c>default(T)</c>, <c>typeof</c> or <c>nameof</c> runs none
+    /// only into a predefined type: into any other it may go through a user-defined conversion
+    /// (<c>static readonly Options Default = "app";</c>), which can build an instance.
+    /// </summary>
+    private static bool RunsCode(ExpressionSyntax value, TypeSyntax type) => value switch
     {
+        AnonymousFunctionExpressionSyntax => false,
+        LiteralExpressionSyntax l when l.IsKind(SyntaxKind.NullLiteralExpression)
+            || l.IsKind(SyntaxKind.DefaultLiteralExpression) => false,
         LiteralExpressionSyntax or DefaultExpressionSyntax or TypeOfExpressionSyntax
-            or AnonymousFunctionExpressionSyntax => false,
-        InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "nameof" } } => false,
+            or InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "nameof" } } =>
+            type is not (PredefinedTypeSyntax or NullableTypeSyntax { ElementType: PredefinedTypeSyntax }),
         _ => true,
     };
 }

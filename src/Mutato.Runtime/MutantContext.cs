@@ -57,7 +57,8 @@ namespace Mutato
         private static readonly HashSet<string>[] _reachTests; // box: the tests it ran in; null = not tracked
         private static readonly int[] _reachHits; // its hits since BeginReach, counted up to ReachHitCap
         private static readonly int[] _typeInitActive; // type initializers running now, process-wide (#825)
-        private static readonly ThreadLocal<int> _typeInitDepth; // ... on this thread
+        // ... on this async flow: work a type initializer starts and waits for (Task.Run, Parallel.For) runs under it too
+        private static readonly AsyncLocal<int> _typeInitDepth;
         private static readonly bool[][] _typeInitMarked; // box: mutantId -> TypeInit already recorded this pass
 
         static MutantContext()
@@ -153,7 +154,7 @@ namespace Mutato
                 if (!cells.ContainsKey("TypeInitActive"))
                 {
                     cells["TypeInitActive"] = new int[1];
-                    cells["TypeInitDepth"] = new ThreadLocal<int>();
+                    cells["TypeInitFlow"] = new AsyncLocal<int>();
                     cells["TypeInitMarked"] = new bool[1][];
                 }
             }
@@ -180,7 +181,7 @@ namespace Mutato
             _reachTests = (HashSet<string>[])cells["ReachTests"];
             _reachHits = (int[])cells["ReachHits"];
             _typeInitActive = (int[])cells["TypeInitActive"];
-            _typeInitDepth = (ThreadLocal<int>)cells["TypeInitDepth"];
+            _typeInitDepth = (AsyncLocal<int>)cells["TypeInitFlow"];
             _typeInitMarked = (bool[][])cells["TypeInitMarked"];
             _idBase = ReadIdBase();
         }
@@ -598,9 +599,11 @@ namespace Mutato
             }
         }
 
-        // A hit while this thread runs a type initializer (#825) marks the mutant TypeInit: a static field's value built
-        // there is kept for the process, so every later test reads what this code built without running it, and isn't
-        // credited with it. Once per mutant and pass; the hit then records its test as any other does.
+        // A hit on a type initializer's async flow while it runs (#825), on its own thread or in work it started and waits
+        // for, marks the mutant TypeInit: a static field's value built there is kept for the process, so every later test
+        // reads what this code built without running it, and isn't credited with it. Work that outlives the initializer
+        // keeps the flow's depth but is marked only while some initializer runs. Once per mutant and pass; the hit then
+        // records its test as any other does.
         private static void MarkIfInTypeInit(int mutantId)
         {
             try
@@ -672,7 +675,7 @@ namespace Mutato
         /// <see cref="ExitTypeInit"/> in a <c>finally</c>.</summary>
         public static void EnterTypeInit()
         {
-            _typeInitDepth.Value++;
+            _typeInitDepth.Value = _typeInitDepth.Value + 1;
             Interlocked.Increment(ref _typeInitActive[0]);
         }
 
@@ -680,7 +683,7 @@ namespace Mutato
         public static void ExitTypeInit()
         {
             Interlocked.Decrement(ref _typeInitActive[0]);
-            _typeInitDepth.Value--;
+            _typeInitDepth.Value = _typeInitDepth.Value - 1;
         }
 
         private static void MarkSeen(int mutantId)
