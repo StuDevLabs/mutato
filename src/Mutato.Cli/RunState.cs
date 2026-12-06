@@ -214,6 +214,8 @@ internal static class RunProblem
 {
     public const string BaselineRed = "baseline-red";
     public const string BaselineEmpty = "baseline-empty";
+    /// <summary>A green baseline that reached no mutant (#821).</summary>
+    public const string BaselineReachedNothing = "baseline-reached-nothing";
     public const string Refused = "refused";
 }
 

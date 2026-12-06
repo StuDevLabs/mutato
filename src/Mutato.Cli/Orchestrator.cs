@@ -448,6 +448,16 @@ public static partial class Orchestrator
             // The selection left every suite nothing to run: refused as one suite's empty baseline is.
             return await suites[^1].RefuseEmptyBaselineAsync(ui, abort);
         }
+        // A green baseline that reached no mutant in any target (#821) must not score: every mutant would be NoCoverage,
+        // 0.0%, exit 0, which reads as "these tests test nothing" when the run simply never saw them run. Refused as an
+        // empty baseline is, --baseline-only too: a real run of it would not be trustworthy. Not in a run scoped by
+        // --filter, --files or --since, which instruments only that scope: there, untested code is the likelier reading
+        // (a change no test reaches), and its NoCoverage is the answer the run was asked for.
+        if (catalog.Count > 0 && plan is { Filter: null, Files: null, Since: null }
+            && scored.All(s => s.Baseline.Failed == 0 && s.ReachedNothing))
+        {
+            return await RefuseReachedNothingAsync(ui, targets, scored);
+        }
         if (plan.BaselineOnly)
         {
             await ui.StopAsync();
@@ -1760,6 +1770,20 @@ public static partial class Orchestrator
             SetupLog.Refuse(flagsProblem);
             return null;
         }
+        // A suite on an adapter that runs its tests out of process (#821) is refused by name before the build. One of
+        // several suites discovery found is left out after its build instead, by its host gate, as any it can't run.
+        if (!(suitesFound && suites is { Count: > 1 }))
+        {
+            foreach (var suite in suites ?? [])
+            {
+                if (ProjectDiscovery.OutOfProcessAdapter(suite) is { } adapter)
+                {
+                    SetupLog.Refuse(
+                        string.Join(Environment.NewLine, TestHostRegistry.OutOfProcessRefusal(adapter, suite)));
+                    return null;
+                }
+            }
+        }
         // Which targets each suite tests (ADR 0002): those it reaches. A run's only pair is taken as given.
         IReadOnlyList<IReadOnlyList<string>>? reaches = null;
         if (suites is not null && (targets.Count > 1 || suites.Count > 1))
@@ -2056,6 +2080,36 @@ public static partial class Orchestrator
             }
         }
         return null;
+    }
+
+    /// <summary>A green baseline whose coverage pass reached no mutant in any target (#821), refused: the run stops with 1.
+    /// The run can't tell an adapter that runs the tests out of process from tests that never call into the target, so
+    /// the message names both.</summary>
+    private static async Task<int> RefuseReachedNothingAsync(RunUi ui, IReadOnlyList<BuiltTarget> targets,
+        IReadOnlyList<SuiteRun> suites)
+    {
+        RunReporter.Current?.Problem(RunProblem.BaselineReachedNothing);
+        await ui.StopAsync();
+        Console.Error.WriteLine(ReachedNothingMessage(
+            targets.Select(t => Path.GetFileName(t.Project)).ToList(),
+            suites.Select(s => s.Name).ToList(),
+            suites.Sum(s => s.Baseline.Passed)));
+        return ExitCodes.NoResult;
+    }
+
+    /// <summary>The words of <see cref="RefuseReachedNothingAsync"/>: what the run saw, then what to check.</summary>
+    internal static string ReachedNothingMessage(
+        IReadOnlyList<string> targets,
+        IReadOnlyList<string> suites,
+        int passed)
+    {
+        var what = string.Join(", ", targets);
+        return $"baseline green ({passed} tests in {string.Join(", ", suites)}), but no test reached any mutant in "
+            + $"{what} — aborting; every mutant would score NoCoverage, and a 0% score would say only that the run never "
+            + "saw the code run." + Environment.NewLine
+            + "check that the suite's test adapter doesn't run the tests out of process (one that starts the test "
+            + "assembly as a child process of its own, as Fixie's does, hides every test from mutato), and that the tests "
+            + $"call into {what}; --baseline-only re-checks without mutating.";
     }
 
     /// <summary>The run as <see cref="Remaining"/> leaves it: its suites, targets, their history files and reach.</summary>

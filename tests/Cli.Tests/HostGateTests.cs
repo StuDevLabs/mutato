@@ -183,4 +183,34 @@ public class HostGateTests : IDisposable
         var (framework, _) = HostGate.DescribeRunnerless(TempDirWith());
         await Assert.That(framework).IsEqualTo("this test suite");
     }
+
+    /// <summary>#821: Fixie's VSTest adapter starts the test assembly as a child process of its own and reads the
+    /// results back over a pipe, so mutato's in-process coverage never sees a test run: a green baseline, every mutant
+    /// NoCoverage, 0.0%. Refused by name, whatever --host asks for, as no host mutato has runs those tests in process.
+    /// </summary>
+    [Test]
+    [Arguments(null)]
+    [Arguments("vstest")]
+    [Arguments("mtp")]
+    public async Task An_out_of_process_adapter_beside_the_tests_is_refused_by_name(string? host)
+    {
+        var dir = TempDirWith("Fixie.TestAdapter.dll", "Fixie.dll", "Microsoft.Testing.Platform.dll");
+        var err = new StringWriter();
+
+        var decision = HostGate.EvaluateDetailed(dir, host, err);
+
+        await Assert.That(decision.Host).IsNull();
+        await Assert.That(err.ToString()).Contains("Fixie.TestAdapter");
+        await Assert.That(err.ToString()).Contains("child process");
+    }
+
+    [Test]
+    public async Task An_in_process_adapter_is_not_taken_for_an_out_of_process_one()
+    {
+        var dir = TempDirWith("xunit.runner.visualstudio.testadapter.dll", "xunit.core.dll");
+        var err = new StringWriter();
+
+        await Assert.That(HostGate.EvaluateDetailed(dir, null, err).Host).IsEqualTo("vstest");
+        await Assert.That(err.ToString()).IsEmpty();
+    }
 }

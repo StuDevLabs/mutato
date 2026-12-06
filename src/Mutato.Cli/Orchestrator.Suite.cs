@@ -666,6 +666,11 @@ public static partial class Orchestrator
             return 1;
         }
 
+        /// <summary>Whether this suite's coverage pass saw no test reach any mutant (#821): read from the pass's coverage
+        /// file when <see cref="Route"/> hasn't loaded it (--baseline-only).</summary>
+        public bool ReachedNothing => Coverage is { } routed ? routed.ReachedNothing
+            : !File.Exists(Baseline.CovFile) || CoverageMap.Load(Baseline.CovFile).ReachedNothing;
+
         /// <summary>--baseline-only, once every suite has had its pass and the UI has stopped: what this suite's baseline
         /// found, and the exit code it asks for.</summary>
         public int ReportBaselineOnly()

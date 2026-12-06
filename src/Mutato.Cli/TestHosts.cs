@@ -191,6 +191,37 @@ internal static class TestHostRegistry
                 .ToArray()
             : Array.Empty<string>();
 
+    /// <summary>VSTest adapters, by package and assembly name, that run the tests in a child process of their own (#821):
+    /// Fixie's starts the test assembly with `dotnet tests.dll` and reads the results back over a named pipe. mutato's
+    /// coverage and mutant switch live in the process that loads the adapter, so they never see one of its tests run,
+    /// and every mutant would score NoCoverage behind a green baseline.</summary>
+    public static readonly IReadOnlyList<string> OutOfProcessAdapters = ["Fixie.TestAdapter"];
+
+    /// <summary>Whether <paramref name="name"/> (a package, or an assembly without .dll) is one of
+    /// <see cref="OutOfProcessAdapters"/>.</summary>
+    public static bool IsOutOfProcessAdapter(string name) =>
+        OutOfProcessAdapters.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The out-of-process adapter beside the tests (<see cref="OutOfProcessAdapters"/>), or null.</summary>
+    public static string? OutOfProcessAdapterIn(string testDir) => AdapterFiles(testDir)
+        .Select(Path.GetFileNameWithoutExtension)
+        .FirstOrDefault(n => IsOutOfProcessAdapter(n!));
+
+    /// <summary>The refusal for a suite on an out-of-process adapter, as lines: what it does and why mutato can't run
+    /// it, then what to do. The first line's words before " — " are its reason in a few words.</summary>
+    /// <param name="suite">The suite's project, when the refusal comes before the build; null beside its tests.</param>
+    public static string[] OutOfProcessRefusal(string adapter, string? suite = null) =>
+    [
+        (suite is null
+            ? $"unsupported: {adapter} runs the tests out of process — "
+            : $"unsupported: {Path.GetFileName(suite)} runs its tests through {adapter}, out of process — ")
+        + "it starts the test assembly as a child process of its own and reads the results back, so mutato's coverage "
+        + "and mutant switch never see a test run, and every mutant would score NoCoverage behind a green baseline.",
+        "  Fix: mutato runs tests in the process that loads them: through Microsoft.Testing.Platform (TUnit, xUnit v3, "
+        + "MSTest, NUnit), xUnit v3's native runner, NUnit 3.14 or later, or the VSTest adapters of xUnit v2, NUnit and "
+        + "MSTest. Mutate this code with a suite on one of those.",
+    ];
+
     /// <summary>The filter for a bare cold `dotnet exec tests.dll` that runs exactly
     /// <paramref name="selection"/>, spelled for whatever runner that exec invokes, and naming the classes it
     /// resolved to among <paramref name="classes"/> rather than passing its patterns on (see

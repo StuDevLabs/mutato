@@ -410,4 +410,36 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(ProjectDiscovery.FindProjects(Path.Combine(_root, ".claude/worktrees/agent")))
             .Contains(hiddenLib);
     }
+
+    /// <summary>#821: a suite on an adapter that runs its tests in a child process (Fixie) is named before anything
+    /// builds, from its own project file or one its build imports.</summary>
+    [Test]
+    public async Task An_out_of_process_adapter_is_found_in_the_suite_project()
+    {
+        var lib = Project("source/timewarp-state", "timewarp-state");
+        var suite = Project("tests/timewarp-state-tests", "timewarp-state-tests",
+            ["Fixie.TestAdapter", "TimeWarp.Fixie", "Shouldly"], [lib]);
+
+        await Assert.That(ProjectDiscovery.OutOfProcessAdapter(suite)).IsEqualTo("Fixie.TestAdapter");
+    }
+
+    [Test]
+    public async Task An_out_of_process_adapter_is_found_in_a_build_file_above_the_suite()
+    {
+        Write("tests/Directory.Build.props",
+            """<Project><ItemGroup><PackageReference Include="Fixie.TestAdapter" /></ItemGroup></Project>""");
+        var suite = Project("tests/Foo.Tests", "Foo.Tests");
+
+        await Assert.That(ProjectDiscovery.OutOfProcessAdapter(suite)).IsEqualTo("Fixie.TestAdapter");
+    }
+
+    [Test]
+    public async Task An_in_process_suite_has_no_out_of_process_adapter()
+    {
+        var lib = Project("src/Foo", "Foo");
+        var suite = Project("tests/Foo.Tests", "Foo.Tests",
+            ["xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"], [lib]);
+
+        await Assert.That(ProjectDiscovery.OutOfProcessAdapter(suite)).IsNull();
+    }
 }

@@ -400,22 +400,45 @@ public static class ProjectDiscovery
         }
     }
 
+    /// <summary>
+    /// The VSTest adapter <paramref name="project"/>'s build brings in that runs the tests out of process
+    /// (<see cref="TestHostRegistry.OutOfProcessAdapters"/>, #821), or null: a <c>PackageReference</c> to one, found
+    /// as <see cref="HasTestFramework"/> finds a framework, so such a suite is refused by name before anything builds.
+    /// </summary>
+    internal static string? OutOfProcessAdapter(string project)
+    {
+        var scan = new FrameworkScan();
+        foreach (var p in ReferenceClosure([project]))
+        {
+            var projectDir = Path.GetDirectoryName(Path.GetFullPath(p))!;
+            foreach (var file in BuildFilesAbove(p).Append(p))
+            {
+                if (Find(file, projectDir, scan, OutOfProcessAdapterIn) is { } adapter)
+                {
+                    return adapter;
+                }
+            }
+        }
+        return null;
+    }
+
+    static string? OutOfProcessAdapterIn(IReadOnlyList<XElement> elements) => elements
+        .Where(e => e.Name.LocalName == "PackageReference")
+        .Select(e => ((string?)e.Attribute("Include"))?.Trim())
+        .FirstOrDefault(name => name is not null && TestHostRegistry.IsOutOfProcessAdapter(name));
+
     // One MSBuild file, and those it imports, declare a test framework, as built for the project in
     // <paramref name="projectDir"/>, which $(MSBuildProjectDirectory) names in every file it imports.
-    static bool DeclaresFramework(string file, string projectDir, FrameworkScan scan)
-    {
-        file = Path.GetFullPath(file);
-        if (!scan.FirstVisit(file, projectDir) || scan.Parse(file) is not { } doc)
-        {
-            return false;
-        }
+    static bool DeclaresFramework(string file, string projectDir, FrameworkScan scan) =>
+        Find(file, projectDir, scan, elements => FrameworkIn(elements) ? file : null) is not null;
 
+    static bool FrameworkIn(IReadOnlyList<XElement> elements)
+    {
         static bool Framework(string? name) =>
             name is not null && TestPackagePrefixes.Any(
                 p => name.Trim().StartsWith(p, StringComparison.OrdinalIgnoreCase));
 
-        var elements = doc.Descendants().ToList();
-        if (elements.Any(e => e.Name.LocalName == "IsTestProject"
+        return elements.Any(e => e.Name.LocalName == "IsTestProject"
                 && e.Value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
             || elements.Any(e => e.Name.LocalName is "PackageReference" or "Reference"
                 && Framework((string?)e.Attribute("Include")))
@@ -423,9 +446,24 @@ public static class ProjectDiscovery
             || elements.Any(e => (e.Name.LocalName is "Project" or "Import"
                     ? (string?)e.Attribute("Sdk")
                     : e.Name.LocalName == "Sdk" ? (string?)e.Attribute("Name") : null)?.Split(';').Any(
-                    Framework) == true))
+                    Framework) == true);
+    }
+
+    // What <paramref name="match"/> finds in one MSBuild file or those it imports, as built for the project in
+    // <paramref name="projectDir"/>, which $(MSBuildProjectDirectory) names in every file it imports; null for nothing.
+    static string? Find(string file, string projectDir, FrameworkScan scan,
+        Func<IReadOnlyList<XElement>, string?> match)
+    {
+        file = Path.GetFullPath(file);
+        if (!scan.FirstVisit(file, projectDir) || scan.Parse(file) is not { } doc)
         {
-            return true;
+            return null;
+        }
+
+        var elements = doc.Descendants().ToList();
+        if (match(elements) is { } found)
+        {
+            return found;
         }
 
         var dir = Path.GetDirectoryName(Path.GetFullPath(file))!;
@@ -450,12 +488,12 @@ public static class ProjectDiscovery
             {
                 continue; // a path no build could import is no evidence
             }
-            if (File.Exists(full) && DeclaresFramework(full, projectDir, scan))
+            if (File.Exists(full) && Find(full, projectDir, scan, match) is { } inImport)
             {
-                return true;
+                return inImport;
             }
         }
-        return false;
+        return null;
     }
 
     // The target for a known test project: its single non-test ProjectReference, or the project
