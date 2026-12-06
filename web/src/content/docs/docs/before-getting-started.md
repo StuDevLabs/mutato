@@ -253,50 +253,20 @@ tests out of mutation runs.
 
 ## Snapshot tests (Verify)
 
-Snapshot libraries such as [Verify](https://github.com/VerifyTests/Verify)
-work under Mutato. For the fastest, quietest runs, **use Verify 33.9.0 or
-later**. From that version, Verify has an assert-only mode and a fail-fast mode
-for tools that rerun tests, and Mutato turns both on in every test process it
-starts (`Verify_AssertOnly=true`, `Verify_FailFast=true`). Your project and
-your normal `dotnet test` runs stay as they are. The modes fix three things
-that make snapshot tests costly or misleading under mutation testing:
+[Verify](https://github.com/VerifyTests/Verify) just works on **33.9.0 or
+later**: Mutato runs it in assert-only, fail-fast mode, so a failing snapshot
+writes nothing to disk and stops at its first difference. Your project and
+your normal `dotnet test` runs don't change. Commit your snapshots first: a
+test with no `.verified.` file fails the baseline.
 
-- **Failing snapshots write files.** On a mismatch, older Verify writes a
-  `.received.` file beside the test's source, a path every worker shares. One
-  worker can read or delete a file another just wrote, so Mutato decides each
-  kill that names such a file again, on its own, after the main run. Snapshot
-  tests that fail under many mutants make that final stage long. In
-  assert-only mode Verify writes, deletes and launches nothing (no `.received.`
-  files, no diff tool, no clipboard), so those kills are final the first time.
-- **Auto-verify can accept a mutant.** A suite that runs with auto-verify
-  turned on can take a mutant's output as the new snapshot. The test passes,
-  the mutant survives, and your `.verified.` file now holds the mutant's
-  output. Assert-only mode turns auto-verify off.
-- **Failures are expensive to report.** A mutant usually breaks a snapshot, and
-  Verify then builds a full diff that nobody reads. In fail-fast mode it stops
-  at the first target that differs and throws a one-line error.
-
-Because auto-verify is off, a test whose `.verified.` file doesn't exist yet
-fails the baseline. Commit your snapshots before a mutation run.
-
-If you're upgrading from Verify 32 or earlier, note that Verify 33 adopted the
-[Open Source Maintenance Fee](https://github.com/VerifyTests/Verify/blob/main/docs/maintenance-fee.md):
-the build stops with error `SC021` until the project declares a license
-property, and the error lists the options.
-
-On older versions:
-
-- **Verify 19 to 33.8** works. Verify refuses to run the same snapshot twice in
-  one process ("The prefix has already been used"), and Mutato's workers rerun
-  every test, so Mutato turns that check off inside its workers
-  (`VerifierSettings.DisableRequireUniquePrefix()`) without changing your
-  project. Failing snapshots still write `.received.` files, with the final
-  stage described above.
-- **Verify 11 to 18** have the check but no switch, so every rerun of a
-  snapshot test fails. Upgrade.
-
-ApprovalTests and Shouldly's `ShouldMatchApproved` also write a `.received.`
-file on a mismatch, and get the same final stage, with no mode to turn it off.
+On an older Verify, upgrade. Verify 19 to 33.8 runs, but every failing
+snapshot writes a `.received.` file the workers share, so Mutato has to decide
+those kills again, one at a time, at the end of the run. Verify 11 to 18 fails
+every rerun of a snapshot test. If you're upgrading from Verify 32 or earlier,
+Verify 33 adopted the
+[Open Source Maintenance Fee](https://github.com/VerifyTests/Verify/blob/main/docs/maintenance-fee.md),
+and the build stops with error `SC021` until the project declares a license
+property.
 
 ## Keep slow tests out of mutation runs
 
