@@ -28,6 +28,14 @@ internal sealed record CoverageData(
         get; init;
     } = new();
 
+    /// <summary>Mutants the coverage pass saw run under a type initializer (#825), beside whichever test triggered it
+    /// (<see cref="MutantContext.TypeInit"/>). What that code built there is cached for the process, so tests that only
+    /// read it cover the mutant without the pass crediting them. The marker itself isn't in <see cref="Map"/>.</summary>
+    public HashSet<int> TypeInit
+    {
+        get; init;
+    } = new();
+
     /// <summary>Test uid → display name, from the <c>.names</c> sidecar (#501). Empty when the host named nothing.
     /// </summary>
     public TestNames Names
@@ -96,6 +104,7 @@ internal static class CoverageMap
     {
         var map = new Dictionary<int, string[]>();
         var offFlow = new HashSet<int>();
+        var typeInit = new HashSet<int>();
         foreach (var l in File.ReadLines(covFile))
         {
             var sp = l.Split('\t');
@@ -104,9 +113,12 @@ internal static class CoverageMap
             if (uids.Contains(MutantContext.OffFlow))
             {
                 offFlow.Add(id);
-                uids = uids.Where(u => u != MutantContext.OffFlow).ToArray();
             }
-            map[id] = uids;
+            if (uids.Contains(MutantContext.TypeInit))
+            {
+                typeInit.Add(id);
+            }
+            map[id] = uids.Where(u => u != MutantContext.OffFlow && u != MutantContext.TypeInit).ToArray();
         }
         var caseMs = new Dictionary<string, double>();
         if (File.Exists(covFile + ".time"))
@@ -181,6 +193,7 @@ internal static class CoverageMap
         return new CoverageData(map, caseMs, caseEnvelope)
         {
             OffFlow = offFlow,
+            TypeInit = typeInit,
             Names = new TestNames(names),
             Classes = classes,
             Skipped = skipped,
@@ -190,16 +203,26 @@ internal static class CoverageMap
     /// <summary>Which warm mutants owe a cold run and which only a fresh-worker reread. Any "*" in a row
     /// makes it warm-first (#387): something ran with no test running, and only a cold run replays that.
     /// Off-flow means hit off its test's async flow while a test was running, and never with none: the
-    /// test is named, so a warm run replays it all. A mutant hit both ways is warm-first, never off-flow.</summary>
+    /// test is named, so a warm run replays it all. A mutant hit both ways is warm-first, never off-flow.
+    /// <para>A mutant hit under a type initializer (<see cref="CoverageData.TypeInit"/>, #825) is warm-first too: what
+    /// that code built is cached for the process, and every test that only reads it covers the mutant uncredited, so
+    /// only a cold full-suite run replays them all (XenoAtom's <c>static readonly CommandConfig Default = new()</c>,
+    /// whose instance initializers its constructing tests also reach). One in <paramref name="firstTouch"/> is left to the
+    /// first-touch scan, which decides code that runs only once per process.</para></summary>
     public static (List<Mutant> WarmFirst, List<Mutant> OffFlow) RouteByAttribution(
         IEnumerable<Mutant> warm,
-        CoverageData coverage)
+        CoverageData coverage,
+        IReadOnlySet<int>? firstTouch = null)
     {
         var warmFirst = new List<Mutant>();
         var offFlow = new List<Mutant>();
         foreach (var m in warm)
         {
             if (coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(Sentinel))
+            {
+                warmFirst.Add(m);
+            }
+            else if (coverage.TypeInit.Contains(m.Id) && firstTouch?.Contains(m.Id) != true)
             {
                 warmFirst.Add(m);
             }

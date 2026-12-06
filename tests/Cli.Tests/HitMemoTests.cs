@@ -145,4 +145,64 @@ public class HitMemoTests
             await Assert.That(host.Resolved).IsEqualTo(2);
             await Assert.That(MutantContext.Coverage[7]).IsEquivalentTo(new[] { "a", "b" });
         });
+
+    /// <summary>#825: a hit while this thread runs a type initializer (csc-mutato brackets each static initializer and
+    /// static constructor of the target) marks the mutant <see cref="MutantContext.TypeInit"/> beside its tests, on
+    /// either path to the map, even when the pair was already recorded. Another thread's hit meanwhile isn't marked, nor a
+    /// mutant hit only outside, and a clear drops the marks with the coverage.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_hit_under_a_type_initializer_marks_its_mutant(bool boundaries) =>
+        await Recording(async host =>
+        {
+            void Enter(string test)
+            {
+                if (boundaries)
+                {
+                    host.Enter(test);
+                }
+                else
+                {
+                    host.Current = test;
+                }
+            }
+
+            Enter("A");
+            MutantContext.Hit(31);
+            var built = MutantContext.RunTypeInit(() =>
+            {
+                MutantContext.Hit(30);
+                MutantContext.Hit(31);
+                var other = new Thread(() => MutantContext.Hit(33));
+                other.Start();
+                other.Join();
+                return 1;
+            });
+            await Assert.That(built).IsEqualTo(1);
+            Enter("B");
+            MutantContext.Hit(30);
+            MutantContext.Hit(32);
+            MutantContext.EnterTypeInit();
+            try
+            {
+                MutantContext.Hit(34);
+            }
+            finally
+            {
+                MutantContext.ExitTypeInit();
+            }
+
+            var coverage = MutantContext.Coverage;
+            await Assert.That(coverage[30]).IsEquivalentTo(new[] { "A", "B", MutantContext.TypeInit });
+            await Assert.That(coverage[31]).IsEquivalentTo(new[] { "A", MutantContext.TypeInit });
+            await Assert.That(coverage[32]).IsEquivalentTo(new[] { "B" });
+            await Assert.That(coverage[33]).IsEquivalentTo(new[] { "A" });
+            await Assert.That(coverage[34]).IsEquivalentTo(new[] { "B", MutantContext.TypeInit });
+
+            MutantContext.ClearCoverage();
+            Enter("C");
+            MutantContext.Hit(30);
+            await Assert.That(MutantContext.Coverage[30]).IsEquivalentTo(new[] { "C" });
+        });
 }

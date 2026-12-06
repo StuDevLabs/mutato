@@ -239,6 +239,11 @@ public static partial class Orchestrator
         {
             get; private set;
         } = [];
+        /// <summary>The mutants in <see cref="WarmFirst"/> for a hit under a type initializer (#825) alone.</summary>
+        public HashSet<int> TypeInitFirst
+        {
+            get; private set;
+        } = [];
         public bool RecheckUnanswered
         {
             get; private set;
@@ -901,11 +906,22 @@ public static partial class Orchestrator
             // After the scan: one it just moved cold is decided there and has nothing to confirm.
             // Off-flow kills still repeat in a fresh worker, as warm-first ones do: this is pooled-context
             // code, where a lane's leftovers are likeliest to show (#387).
-            (WarmFirst, OffFlow) = CoverageMap.RouteByAttribution(warm, coverage);
+            (WarmFirst, OffFlow) = CoverageMap.RouteByAttribution(
+                warm,
+                EnvKnobs.TypeInitFirst.Value == "0" ? coverage with { TypeInit = new HashSet<int>() } : coverage,
+                FirstTouch.AllFirstTouch);
             if (OffFlow.Count > 0)
             {
                 ui.Note(
                     $"  {OffFlow.Count} mutant(s) hit off their test's async flow, attributed to the test running then → warm, no cold run");
+            }
+            TypeInitFirst = WarmFirst.Where(m => coverage.TypeInit.Contains(m.Id)
+                && !(coverage.Map.TryGetValue(m.Id, out var tests) && tests.Contains(CoverageMap.Sentinel)))
+                .Select(m => m.Id).ToHashSet();
+            if (TypeInitFirst.Count > 0)
+            {
+                ui.Note($"  {TypeInitFirst.Count} mutant(s) also ran under a type initializer, whose result other tests read without "
+                    + "being credited → warm first on their named tests, cold only if they survive");
             }
             RecheckUnanswered = ((Plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
                     q => q.Outcome != SuiteQuirks.Outcome.Applied))
@@ -996,8 +1012,9 @@ public static partial class Orchestrator
                 offFlow.RemoveAll(m => reuse.Reused.Contains(m.Id));
             }
             // Warm kills the history already saw on the same test (#502): a repeat needs no clean replay (#568), and
-            // one read twice (off-flow, warm-first) no second reading.
-            var readTwice = offFlow.Concat(warmFirst).Select(m => m.Id).ToHashSet();
+            // one read twice (off-flow, warm-first) no second reading. A type-init warm-first kill isn't read twice (#825).
+            var readTwice = offFlow.Concat(warmFirst).Select(m => m.Id).Where(id => !TypeInitFirst.Contains(id))
+                .ToHashSet();
             var killsSeenBefore = history is not null && plan.Reuse
                 ? warmCovered.Where(m => history.Keys.TryGetValue(m.Id, out var key)
                         && history.File.Entries.TryGetValue(key, out var e) && !history.File.RecheckTurn(key, e)
@@ -1056,6 +1073,7 @@ public static partial class Orchestrator
                 ledger,
                 confirmCold: (warmFirst.Select(m => m.Id).ToHashSet(), coldQueue.Writer),
                 rereadKills: offFlow.Select(m => m.Id).ToHashSet(),
+                typeInitFirst: TypeInitFirst,
                 knownKillers: KnownKillers,
                 trustedKills: trustedKills,
                 survivedLastRun: survivedLastRun,
@@ -1171,7 +1189,7 @@ public static partial class Orchestrator
             // A mutant a warm lane sent on from a fresh worker (#611, #683) says so: it isn't first-touch.
             Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
                 coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit,
-                freshInDoubt: sweep.KillRecheckCold.ContainsKey(m.Id));
+                freshInDoubt: sweep.KillRecheckCold.ContainsKey(m.Id), underTypeInit: TypeInitFirst.Contains(m.Id));
             var coldPhase = RunTrace.Phase(run, "cold");
             // A known killer is tried alone only where a cold run costs well over the fresh worker that tries it: about
             // three worker starts (its own, the unmutated check's share, the run), and a miss pays for both. Kevlar's cold

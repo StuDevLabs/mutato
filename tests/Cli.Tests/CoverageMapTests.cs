@@ -187,6 +187,34 @@ public class CoverageMapTests
         }
     }
 
+    /// <summary>#825: a mutant the coverage pass saw run under a type initializer is credited only to the test that
+    /// triggered it, while every later test reads the value that code cached. It runs warm first on its named tests, and
+    /// a survivor goes on to a cold full-suite run. One the first-touch scan found is that scan's to decide.</summary>
+    [Test]
+    public async Task A_mutant_hit_under_a_type_initializer_is_warm_first_unless_first_touch_only()
+    {
+        var cov = Temp(
+            "1\tTestA\t" + MutantContext.TypeInit,
+            "2\tTestA\t" + MutantContext.TypeInit,
+            "3\tTestA\t" + MutantContext.OffFlow + "\t" + MutantContext.TypeInit,
+            "4\tTestA");
+        try
+        {
+            var data = CoverageMap.Load(cov);
+            await Assert.That(data.TypeInit).IsEquivalentTo(new[] { 1, 2, 3 });
+            await Assert.That(data.Map[1]).IsEquivalentTo(new[] { "TestA" });
+            await Assert.That(data.Map[3]).IsEquivalentTo(new[] { "TestA" });
+            var (warmFirst, offFlow) = CoverageMap.RouteByAttribution([Mut(1), Mut(2), Mut(3), Mut(4)], data,
+                firstTouch: new HashSet<int> { 2 });
+            await Assert.That(warmFirst.Select(m => m.Id)).IsEquivalentTo(new[] { 1, 3 });
+            await Assert.That(offFlow).IsEmpty();
+        }
+        finally
+        {
+            File.Delete(cov);
+        }
+    }
+
     private static Mutant Mut(int id) => new()
     {
         Id = id,

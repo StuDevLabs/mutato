@@ -110,6 +110,17 @@ one-shot; a kill is read a second time in a fresh worker. A hit with no test run
 outside any test context, and still owes the cold one-shot.
 _Avoid_: star hit (that is the hit with no test running)
 
+**Type-init hit**:
+A coverage hit while the target's type initialization runs (#825): a static field or property initializer, or a static
+constructor body, which csc-mutato brackets so the runtime can tell. What that code builds is kept for the process, so
+every later test that only reads it runs the code's result without being credited with it:
+`static readonly Options Default = new()` runs each instance initializer once, under whichever test reads `Default`
+first. Its mutant runs warm first on the tests it has, as a mutant also hit outside any test does, and one that survives
+them gets the cold one-shot, whose whole suite includes the readers. A mutant the first-touch scan finds (its code runs
+only once per process) is left to that scan. Not bracketed: the test assembly's own statics, F# targets, and lazy caches
+(`Lazy<T>`, `??=`), which aren't type initialization.
+_Avoid_: cctor mutant (that is code written in the initializer, routed cold by name)
+
 **Clean replay**:
 After a warm kill, its failing test run again alone in the same worker with no mutant active (#568). A failure
 there means the worker fails that test whatever runs, usually because an earlier mutant was active while a cached

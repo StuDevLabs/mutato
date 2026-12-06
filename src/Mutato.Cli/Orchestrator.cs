@@ -596,7 +596,11 @@ public static partial class Orchestrator
             : swept.Select(s => ObserveVerdicts(s.History!, catalog.Where(s.Considers).ToList(), s.Outcome(catalog),
                 s.Coverage.Names, s.RouteOf, s.CoveringOf, s.Sweep.KnownKillerMissed, s.Reuse?.Reused ?? [],
                 s.FirstTouchMarkOf, s.Sweep.KillRecheckCold.Keys.ToHashSet(), SuiteRun.ColdCoveringOf,
-                s.Sweep.Unread.Keys.ToHashSet(), s.Sweep.UnnamedKills.Keys.ToHashSet())).ToList();
+                s.Sweep.Unread.Keys.ToHashSet(),
+                // A type-init warm-first kill isn't read twice (#825), so with the clean replay off nothing vouches for it.
+                WarmSweep.CleanReplayOn
+                    ? s.Sweep.UnnamedKills.Keys.ToHashSet()
+                    : s.Sweep.UnnamedKills.Keys.Concat(s.TypeInitFirst).ToHashSet())).ToList();
         var (observedVerdicts, decidedBy) = observedBySuite is null
             ? (null, null)
             : several
@@ -620,6 +624,7 @@ public static partial class Orchestrator
                 b.WorstCount > a.WorstCount ? b.WorstName : a.WorstName, Math.Max(a.WorstCount, b.WorstCount))),
             AuditRecycles: swept.Select(s => s.AuditRecycles).Aggregate(default(WarmRecycles), (a, b) => a.Plus(b)),
             WarmFirst: swept.SelectMany(s => s.WarmFirst).ToList(),
+            TypeInitFirst: swept.Sum(s => s.WarmFirst.Count(m => s.TypeInitFirst.Contains(m.Id))),
             OffFlow: swept.SelectMany(s => s.OffFlow).ToList(), Reuse: reuseSummary,
             Linked: scored.Select(s => s.Linked).OfType<string>().Distinct().ToList() is { Count: > 0 } linked
                 ? string.Join(" ", linked)
@@ -3287,6 +3292,9 @@ public static partial class Orchestrator
         // Mutants hit off their test's flow, attributed to the running test: decided warm, but a kill
         // repeats in a fresh worker as a warm-first one does.
         private readonly IReadOnlySet<int> rereadKills;
+        // The warm-first mutants there for a hit under a type initializer alone (#825). Only their survivors owe the cold
+        // run: a kill is the mutant's own code failing a test in it, as any warm kill is, so it isn't read twice.
+        private readonly IReadOnlySet<int> typeInitFirst;
         // Where this sweep's verdicts land. The run's ledger for the scoring pass; the audit
         // pass records into its own, so re-deciding a mutant never disturbs a reported verdict.
         private readonly VerdictLedger ledger;
@@ -3502,9 +3510,11 @@ public static partial class Orchestrator
             IReadOnlySet<int>? survivedLastRun = null,
             IReadOnlySet<int>? replayTrusted = null,
             IReadOnlySet<int>? killedLastRun = null,
-            IReadOnlyList<Mutant>? fileSiblings = null)
+            IReadOnlyList<Mutant>? fileSiblings = null,
+            IReadOnlySet<int>? typeInitFirst = null)
         {
             this.killedLastRun = killedLastRun ?? new HashSet<int>();
+            this.typeInitFirst = typeInitFirst ?? new HashSet<int>();
             this.survivedLastRun = survivedLastRun ?? new HashSet<int>();
             this.replayTrusted = replayTrusted ?? new HashSet<int>();
             this.knownKillers = knownKillers ?? new Dictionary<int, string[]>();
@@ -4643,7 +4653,8 @@ public static partial class Orchestrator
                 }
                 bool offFlowRecheck = carriedFrom == 0 && rereadKills.Contains(m.Id) && !seenBefore
                     && !abort.IsCancellationRequested && res is not { Failed: 0, Cancelled: false };
-                bool warmFirstRecheck = carriedFrom == 0 && confirmCold.Contains(m.Id) && !seenBefore
+                bool warmFirstRecheck = carriedFrom == 0 && confirmCold.Contains(m.Id) && !typeInitFirst.Contains(m.Id)
+                    && !seenBefore
                     && !abort.IsCancellationRequested && res is not { Failed: 0, Cancelled: false };
                 // A kill of a mutant last run saw survive repeats in a fresh worker too (#519): a lane's leftovers
                 // can fail whichever test runs next, and recorded, such a kill flips the mutant.
@@ -6040,6 +6051,8 @@ public static partial class Orchestrator
         WarmRecycles AuditRecycles = default,
         // Mutants also hit outside any test, tried warm on their named tests first (#387).
         IReadOnlyList<Mutant>? WarmFirst = null,
+        // How many of WarmFirst are there for a hit under a type initializer (#825), not one outside any test.
+        int TypeInitFirst = 0,
         // Mutants hit off their test's flow and attributed to the running test, decided warm.
         IReadOnlyList<Mutant>? OffFlow = null,
         // Verdicts taken from the run history without re-running them (#502).
@@ -6244,10 +6257,18 @@ public static partial class Orchestrator
         }
         if (!ctx.Aborted && ctx.WarmFirst is { Count: > 0 } warmFirst)
         {
-            ui.Report($"  note      : {warmFirst.Count} mutant(s) also hit outside any test ran warm first: "
-                + $"{warmFirst.Count - ctx.Sweep.ColdConfirmations} killed there and again in a fresh worker, "
-                + $"{ctx.Sweep.ColdConfirmations} went on to a cold full-suite run, the only thing that replays what ran "
-                + $"outside a test ({ctx.Sweep.WarmFirstRechecks} kill(s) read twice).");
+            ui.Report(ctx.TypeInitFirst == 0
+                ? $"  note      : {warmFirst.Count} mutant(s) also hit outside any test ran warm first: "
+                    + $"{warmFirst.Count - ctx.Sweep.ColdConfirmations} killed there and again in a fresh worker, "
+                    + $"{ctx.Sweep.ColdConfirmations} went on to a cold full-suite run, the only thing that replays what ran "
+                    + $"outside a test ({ctx.Sweep.WarmFirstRechecks} kill(s) read twice)."
+                // #825's are there for a type initializer: a warm kill stands, and only the cold run runs every test that
+                // reads what the initializer built.
+                : $"  note      : {warmFirst.Count} mutant(s) also hit outside any test or run under a type initializer "
+                    + $"({ctx.TypeInitFirst}) ran warm first: {warmFirst.Count - ctx.Sweep.ColdConfirmations} killed there, "
+                    + $"{ctx.Sweep.ColdConfirmations} went on to a cold full-suite run, the only thing that replays what ran "
+                    + $"outside a test or every test that reads what an initializer built ({ctx.Sweep.WarmFirstRechecks} "
+                    + "kill(s) read twice in a fresh worker).");
         }
         if (ctx.Cold.CountConfirmed > 0)
         {

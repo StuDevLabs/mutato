@@ -175,6 +175,11 @@ internal static class EnvKnobs
         KnobKind.KillSwitch,
         "=0 turns off the first-touch fresh read (#701)",
         new(2027, 1, 31));
+    public static readonly Knob TypeInitFirst = new(
+        "MUTATO_TYPE_INIT_FIRST",
+        KnobKind.KillSwitch,
+        "=0 routes a mutant hit under a type initializer as any warm mutant, not warm-first (#825)",
+        new(2027, 2, 28));
     public static readonly Knob SharedFailures = new(
         "MUTATO_SHARED_FAILURES",
         KnobKind.KillSwitch,
