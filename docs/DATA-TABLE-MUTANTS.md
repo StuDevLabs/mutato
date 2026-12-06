@@ -147,16 +147,33 @@ A large all-literal collection is treated as data when it is either:
 
 ### What counts as a table "entry"
 
-An entry is *immutable data* (`IsDataEntry`) when it is a literal, a unary-signed literal, a constant
-expression the compiler folds (`Kind.Read | Kind.Write`, `1 << 4`, an enum member: AsmArm64's
-generated register table had 1,375 `MRS | MSR` entries, each its own cold `.cctor` mutant, #827), an object
-creation whose constructor arguments and initializer values are themselves data
-(`new("string", format: "date")`, `new()`), or a `[key] = value` dictionary entry whose **value** is
-data (the key is table structure, not mutated content). This is broader than "bare literal": a static
+An entry is *immutable data* (`IsDataEntry`) when it is a literal, `string.Empty`, a unary-signed
+literal, a constant expression the compiler folds (`Kind.Read | Kind.Write`, `1 << 4`, an enum member:
+AsmArm64's generated register table had 1,375 `MRS | MSR` entries, each its own cold `.cctor` mutant,
+#827), an object creation whose constructor arguments and initializer values are themselves data
+(`new("string", format: "date")`, `new()`), a tuple of data (`("AElig", 0xC6, null)`, nested tuples
+included), or a keyed entry, `[key] = value` or Add-style `{ key, value }`, whose **value** is data
+(the key is table structure, not mutated content). This is broader than "bare literal": a static
 `Dictionary<K, V>` of small `new(...)` records — a JSON-schema map, a format table — is data, not
 logic, and collapses like any other table. Object-*property* initializers (`new Foo { Bar = 1 }`, an
 `IdentifierName` LHS) are deliberately **not** entries, so a builder-style object with many literal
 properties is never mistaken for a table.
+
+A keyed entry's value may also be a plain reference to a static member (`{ "az", Singular }`, #684)
+or a constant collection: a collection expression or array creation whose elements are data or such
+references (`["flex"] = [PropertyId.FlexGrow, PropertyId.FlexShrink, PropertyId.FlexBasis]`, #804;
+enum members and consts are static references). Those values need data keys as well, and so does a
+constant value that names a member (`Kind.A`, `Kind.Read | Kind.Write`): under a computed key
+(`[prefix + "a"] = Rule`) the key is logic the collapse would hide. Data spelled without a name
+(literals, `string.Empty`, and creations and tuples of those) accepts any key. A value naming a
+local, a parameter or instance state is a runtime value, so its table keeps its per-key mutants.
+
+The tuple rule closes an inconsistency (#804): Starling's WHATWG entity table,
+`(string Name, int Cp1, int? Cp2)[] Table = [("AElig", 0xC6, null), …]`, made 2,261 cold
+(`.cctor`) mutants, while the same 2,231 entries spelled `new Entry("AElig", 0xC6, null)` would have
+been one. Switch-expression arms are not table entries and keep their per-arm mutants: Starling's
+`CreateInitialValue(id) => id switch { PropertyId.Display => new CssKeyword("inline"), … }` maps a
+property to its initial value, and its survivors are real "initial value never asserted" gaps.
 
 **Deferred:** a bare `int[]`/`List<T>` **local** that merely *happens* never to be mutated. Proving
 that needs whole-method flow analysis, and a mutable-typed local is a weaker proxy for reference
@@ -168,7 +185,8 @@ for now; revisit with a "never written after init" data-flow check if it proves 
 The residual risk is a **false positive** — a data-context collection whose elements are
 semantically load-bearing (magic protocol constants where each value matters). Mitigations: a
 conservative size threshold (`> DataTableMinElements`), an all-elements-are-data requirement
-(literals, compile-time constants or literal-argument creations — never a value computed at run time), and A3-as-default (never a
+(literals, compile-time constants, literal-argument creations and tuples, static references), and
+A3-as-default (never a
 *silent* drop — the table always contributes its one "is it used" verdict). `--data-detail` restores
 full per-entry mutation for anyone who wants it.
 
@@ -299,9 +317,13 @@ Default (A3), whole `Lunr` library:
 | survivors | 210 | 110 |
 
 `EnglishStopWordFilter` collapsed **119 mutants → 1** `DataTable` HOM, **killed** (the suite does
-exercise filtering). `EnglishStemmer`'s tables were correctly *left alone* — they are
-suffix→replacement pairs/tuples, not pure literals, so the all-literal gate skips them (the safe
-call). The score now reflects the logic instead of the stop-word corpus.
+exercise filtering). `EnglishStemmer`'s two suffix→replacement tables were left alone at the time,
+but only because the first gate accepted bare literals; nobody judged them. They are Add-style
+`Dictionary<string, string>` pairs (`{ "ational", "ate" }`), not tuples, and once Add-style entries
+became data `step2list` (21 pairs) collapsed to one `DataTable`, killed. `step3list` has 7 pairs, under
+`DataTableMinElements`, so it keeps 14 per-entry survivors. Re-run on Dec 4 2026 (#804, lunr-core
+`499f4aa`), tuple entries changed nothing here: 737 mutants and identical verdicts before and after,
+since Lunr has no tuple tables. The score now reflects the logic instead of the stop-word corpus.
 
 `--data-detail` (scoped to the stop-word filter): headline stays **100% (1/1 HOM killed)**, plus a
 separate `data cov  : 16.0% (19/119 static-data-table entries pinned by tests, excluded from
@@ -312,14 +334,16 @@ excludes them from the score too while preserving each real outcome.
 
 ## Where it landed in the code
 
-- Rewriter (`src/Mutato.CscWrapper/Support.cs`): `VisitImplicitArrayCreationExpression` /
+- Rewriter (`src/Mutato.CscWrapper/DataTables.cs`): `VisitImplicitArrayCreationExpression` /
   `VisitArrayCreationExpression` / `VisitObjectCreationExpression` /
   `VisitImplicitObjectCreationExpression` (target-typed `new()`) / `VisitCollectionExpression`
   → `IsDataTable` (`> DataTableMinElements` elements, all `IsDataEntry`, in a `IsDataContext`) →
   `EmitDataTable` (one `DataTable` collapse HOM; under `--data-detail`, also visit the elements with
   `_inDataTable` set so each is tagged `Data`). The two object-creation visitors accept either a
   collection or a dictionary/indexer initializer via `IsTableInitializer`; `IsDataEntry` accepts
-  literals, literal-argument object creations, and `[key] = data` dictionary entries (recursively).
+  literals, literal-argument object creations and tuples, and keyed entries whose value passes
+  `IsDataValue` (data, a static reference, or a constant collection of either; recursively). Pinned
+  by `tests/Rewriter.Tests/DataTableEntryTests.cs`.
   `IsDataContext = InDataMemberInitializer || IsReadOnlyCollectionTarget || IsTableFactoryBody`
   (pinned by `tests/Rewriter.Tests/TableFactoryTests.cs` and `InstanceTableTests.cs`). Catalog `Mutant` record gains
   `Data`.

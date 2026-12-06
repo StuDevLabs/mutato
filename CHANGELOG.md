@@ -43,6 +43,10 @@ version may change the command line, the config file or the report.
 - **A static table of constant expressions collapses into one mutant**, like a table of literals:
   entries such as `Kind.Read | Kind.Write` or `1 << 4` no longer each get a cold `.cctor` mutant.
   `--data-detail` brings them back. (#827)
+- **A table of tuples collapses into one mutant**, like the same table written as `new Entry(...)`,
+  and so does a keyed table whose values are constant collections (`["flex"] = [Id.Grow, Id.Shrink]`).
+  Starling's HTML entity table went from 2,231 cold mutants to one. `--data-detail` brings them back.
+  (#804)
 - The first run after this update reuses no verdicts from earlier runs.
 
 ## 0.9.1 (2026-12)
