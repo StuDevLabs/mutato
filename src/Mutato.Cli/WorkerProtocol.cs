@@ -482,6 +482,15 @@ internal static class WorkerProtocol
 
         // Best-effort: without it the run only keeps its strong wording (RecheckLeak.Read), but a throw here would cost
         // the RECHECKED reply and turn a known failure into an inconclusive check.
+        WriteFailed(file, failedUids, classes);
+    }
+
+    /// <summary>Each failed test with the class its host gave it, if any (<c>.failed</c>): the second pass's for
+    /// <see cref="RecheckLeak"/>, the coverage pass's for what a red baseline's failures share
+    /// (<see cref="BaselineFailures"/>, #828). Best-effort: a file it can't write is left out, never half written.</summary>
+    public static void WriteFailed(string file, IReadOnlyCollection<string> failedUids,
+        IReadOnlyDictionary<string, string>? classes)
+    {
         if (failedUids.Count > 0)
         {
             try

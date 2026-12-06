@@ -564,6 +564,10 @@ public static partial class Orchestrator
                         Console.Error.WriteLine("  " + l);
                     }
                 }
+                foreach (var l in ExplainFailures(baseline, named: 10))
+                {
+                    Console.Error.WriteLine(l);
+                }
                 Console.Error.WriteLine(
                     "fix or exclude the failing tests (--exclude-test-class <class>), then rerun; --baseline-only re-checks without mutating.");
                 if (InjectedCodeHintIn(baseline.CovFile + ".fail") is { } injected)
@@ -683,6 +687,13 @@ public static partial class Orchestrator
             {
                 Console.WriteLine("  " + injected);
             }
+            if (baseline.Failed != 0)
+            {
+                foreach (var l in ExplainFailures(baseline, named: 15))
+                {
+                    Console.WriteLine(l);
+                }
+            }
             if (baseline.Failed != 0 && ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
             {
                 Console.WriteLine("  " + hint);
@@ -690,6 +701,12 @@ public static partial class Orchestrator
             // 1, not 2: a red baseline is "no trustworthy result", and 2 means only "below break".
             return baseline.Failed == 0 ? ExitCodes.Completed : ExitCodes.NoResult;
         }
+
+        /// <summary>What a red baseline's failures share, and a bin/&lt;config&gt;/ path they name that mutato built
+        /// elsewhere (#828), for the report that lists the first <paramref name="named"/> of them.</summary>
+        private List<string> ExplainFailures(BaselineOutcome baseline, int named) =>
+            BaselineFailures.Explain(baseline.CovFile, baseline.Failed, named, Plan.Bt.Configuration,
+                Environment.CurrentDirectory, Plan.TestsProject, Plan.Bt.Isolated);
 
         /// <summary>The coverage pass in brief, for `mutato doctor --run`: its counts, cost and each case's time.</summary>
         public BaselineDigest Digest()
