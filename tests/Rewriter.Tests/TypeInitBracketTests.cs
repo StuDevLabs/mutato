@@ -190,10 +190,20 @@ public class TypeInitBracketTests
                 public static implicit operator Name(string value) => new(value);
             }
 
+            public readonly struct Holder
+            {
+                public readonly int Length;
+                public Holder(int length) => Length = length;
+                public static implicit operator Holder(string? value) => new(value?.Length ?? -1);
+            }
+
             public static class Converted
             {
                 // A literal that goes through a user-defined conversion runs code.
                 public static readonly Name App = "app";
+                // So does null, through an operator from string?.
+                public static readonly Holder Held = null;
+                public static readonly string? Nothing = null;
                 public static event Action? Built = Handler();
                 private static Action Handler() => () => { };
             }
@@ -235,6 +245,7 @@ public class TypeInitBracketTests
             "Listed =",
             "Sized =",
             "Name App =",
+            "Holder Held =",
             // Into a type that isn't predefined, even typeof may go through a conversion.
             "Kind =",
             "Built =",
@@ -263,6 +274,7 @@ public class TypeInitBracketTests
             "int Instance =",
             "Changed =",
             "Valid =",
+            "Nothing =",
             "Next ="
         })
         {

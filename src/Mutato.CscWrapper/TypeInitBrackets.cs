@@ -184,16 +184,16 @@ sealed class TypeInitBrackets : CSharpSyntaxRewriter
         });
 
     /// <summary>
-    /// False for an initializer that runs no code: a lambda or anonymous method, which only builds a delegate, and
-    /// <c>null</c> or a <c>default</c> literal. A literal, <c>default(T)</c>, <c>typeof</c> or <c>nameof</c> runs none
+    /// False for an initializer that runs no code: a lambda or anonymous method, which only builds a delegate, and a
+    /// <c>default</c> literal. A literal (<c>null</c> too), <c>default(T)</c>, <c>typeof</c> or <c>nameof</c> runs none
     /// only into a predefined type: into any other it may go through a user-defined conversion
-    /// (<c>static readonly Options Default = "app";</c>), which can build an instance.
+    /// (<c>static readonly Options Default = "app";</c>, or <c>= null</c> through an operator from <c>string?</c>),
+    /// which can build an instance.
     /// </summary>
     private static bool RunsCode(ExpressionSyntax value, TypeSyntax type) => value switch
     {
         AnonymousFunctionExpressionSyntax => false,
-        LiteralExpressionSyntax l when l.IsKind(SyntaxKind.NullLiteralExpression)
-            || l.IsKind(SyntaxKind.DefaultLiteralExpression) => false,
+        LiteralExpressionSyntax l when l.IsKind(SyntaxKind.DefaultLiteralExpression) => false,
         LiteralExpressionSyntax or DefaultExpressionSyntax or TypeOfExpressionSyntax
             or InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "nameof" } } =>
             type is not (PredefinedTypeSyntax or NullableTypeSyntax { ElementType: PredefinedTypeSyntax }),
