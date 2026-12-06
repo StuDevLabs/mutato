@@ -448,6 +448,10 @@ public class ProjectDiscoveryTests : IDisposable
               <ItemGroup Condition="'$(UseFixie)' == 'true'">
                 <PackageReference Include="Fixie.TestAdapter" />
               </ItemGroup>
+              <Choose>
+                <When Condition="'$(UseXunit)' != 'false'"><ItemGroup><PackageReference Include="xunit.v3" /></ItemGroup></When>
+                <Otherwise><ItemGroup><PackageReference Include="Fixie.TestAdapter" /></ItemGroup></Otherwise>
+              </Choose>
               <ItemGroup><ProjectReference Include="../Helper/Helper.csproj" /></ItemGroup>
             </Project>
             """);

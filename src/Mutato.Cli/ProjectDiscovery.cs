@@ -404,7 +404,7 @@ public static class ProjectDiscovery
     /// The VSTest adapter that runs the tests out of process (<see cref="TestHostRegistry.OutOfProcessAdapters"/>, #821)
     /// that <paramref name="project"/> references itself, or null, so such a suite is refused by name before anything
     /// builds. Only an unconditional <c>PackageReference</c> in the suite's own file counts: one in a build file above
-    /// it, an import, a referenced project or under a <c>Condition</c> may not reach this suite's build, and is left to
+    /// it, an import, a referenced project, under a <c>Condition</c> or in a <c>Choose</c> may not reach this suite's build, and is left to
     /// the host gate, which sees the adapter beside the built tests (<see cref="TestHostRegistry.OutOfProcessAdapterIn"/>).
     /// </summary>
     internal static string? OutOfProcessAdapter(string project)
@@ -420,7 +420,7 @@ public static class ProjectDiscovery
         }
         return doc.Descendants()
             .Where(e => e.Name.LocalName == "PackageReference"
-                && e.AncestorsAndSelf().All(a => a.Attribute("Condition") is null))
+                && e.AncestorsAndSelf().All(a => a.Attribute("Condition") is null && a.Name.LocalName != "Choose"))
             .Select(e => ((string?)e.Attribute("Include"))?.Trim())
             .FirstOrDefault(name => name is not null && TestHostRegistry.IsOutOfProcessAdapter(name));
     }
