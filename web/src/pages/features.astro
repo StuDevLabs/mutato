@@ -375,9 +375,11 @@ const optInFlags = [
             <h3>Framework quirks &amp; discovery diagnostics</h3>
             <p>
               Mutato automatically configures <a href="https://github.com/VerifyTests/Verify">Verify</a>
-              for repeated in-process runs (<code>DisableRequireUniquePrefix</code>) without editing
-              your tests, and ships <code>mutato probe &lt;tests.dll&gt;</code> to diagnose test
-              discovery directly over Microsoft Testing Platform server mode.
+              for repeated in-process runs (<code>DisableRequireUniquePrefix</code>) and, on Verify
+              33.9+, runs it assert-only and fail-fast, so a killed mutant writes no
+              <code>.received.</code> file into your tree. None of it edits your tests. Mutato also
+              ships <code>mutato probe &lt;tests.dll&gt;</code> to diagnose test discovery directly
+              over Microsoft Testing Platform server mode.
             </p>
           </article>
         </div>

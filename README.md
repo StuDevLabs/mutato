@@ -412,7 +412,14 @@ Some test libraries intentionally refuse a second run in the same process. Mutat
 `VerifierSettings.DisableRequireUniquePrefix()` before the first verification (logged on a `quirks`
 line) without modifying your project. On older Verify versions without that switch (v11–18), Mutato
 runs the idempotence check even under `--no-recheck` and reports whether warm verdicts can be
-trusted. Set `MUTATO_NO_QUIRKS=1` to disable this handling.
+trusted.
+
+Every process that runs your suite also starts with `Verify_AssertOnly=true` and `Verify_FailFast=true`, the
+modes Verify 33.9 added for external runners. On Verify 33.9+ a failing snapshot test writes no `.received.` file
+beside your sources, `AutoVerify` can't accept a mutant's output as the new snapshot, and a mismatch fails without
+building a diff, so kills are final and cheaper. Older Verify ignores the variables; Mutato then rechecks kills that
+name a `.received.` file (two lanes can share one) and deletes the files the run left behind. Upgrading to Verify
+33.9+ is recommended. Set `MUTATO_NO_QUIRKS=1` to disable all of this handling.
 
 ## Cooperative hooks (optional)
 

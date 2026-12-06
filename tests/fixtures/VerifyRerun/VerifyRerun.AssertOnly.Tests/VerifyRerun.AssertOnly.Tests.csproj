@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <!-- Verify 33.9's SponsorCheck fails the build without a licence property. Mutato is open source and earns
+         no revenue; the exemption runs at most 12 months, so renew it before it lapses. -->
+    <Verify_SponsorshipExemption>OpenSource</Verify_SponsorshipExemption>
+    <Verify_SponsorshipExemptionUntil>2027-12</Verify_SponsorshipExemptionUntil>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Verify 33.9+, which has the Verify_AssertOnly and Verify_FailFast modes mutato turns on in every suite
+         process (TestHostEnv). Verify.XunitV3 33.9 needs xUnit v3 4.x, so this project is on xUnit v3 4.x
+         while VerifyRerun.XunitV3.Tests stays on a Verify without the modes. -->
+    <PackageReference Include="xunit.v3.core.mtp-v2" Version="4.0.4" />
+    <PackageReference Include="xunit.v3.assert" Version="4.0.4" />
+    <PackageReference Include="Verify.XunitV3" Version="33.9.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VerifyRerun\VerifyRerun.csproj" />
+  </ItemGroup>
+
+</Project>

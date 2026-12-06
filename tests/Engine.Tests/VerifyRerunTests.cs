@@ -61,6 +61,29 @@ public class VerifyRerunTests
             + string.Join("\n", mutants.Select(m => m.ToString())) + "\n" + r.Merged);
     }
 
+    // Verify 33.9+ (VerifyTests/Verify#2041): every suite process starts with Verify_AssertOnly and Verify_FailFast
+    // (TestHostEnv), so a kill reads the .verified. file and writes nothing beside the tests. With no .received. file
+    // there is no collision to recheck and nothing left to tidy, and the run names the modes beside the version.
+    [Test, NotInParallel("fixture:VerifyRerun")]
+    public async Task Verify_33_9_runs_assert_only_and_writes_no_received_files()
+    {
+        var (r, mutants) = Mutate("VerifyRerun.AssertOnly.Tests", "verify-rerun-assert-only");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0, got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("quirks    : Verify 33.9.0 (assert-only, fail-fast)").Because(
+            "the run must say Verify ran read-only:\n" + r.Merged);
+        await Assert.That(r.StdOut).DoesNotContain("snapshots : removed").Because(
+            "an assert-only Verify writes no .received. file for the run to tidy:\n" + r.Merged);
+        await Assert.That(mutants.Count(m => m.Status == "Killed")).IsGreaterThan(0).Because(
+            "the fixture must kill something, or no failure was written:\n" + r.Merged);
+
+        var survived = mutants.Where(m => m.Status == "Survived").Select(m => m.Replacement).Order().ToList();
+        await Assert.That(survived).IsEquivalentTo(Equivalent).Because(
+            "exactly the equivalent boundary mutants survive:\n"
+            + string.Join("\n", mutants.Select(m => m.ToString())) + "\n" + r.Merged);
+    }
+
     // The A/B that proves the fixture bites: with the quirk off, the same run falsely kills an
     // equivalent mutant. If this ever passes with all three surviving, the fixture no longer
     // exercises the rerun and the test above proves nothing.

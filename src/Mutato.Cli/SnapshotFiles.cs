@@ -20,13 +20,16 @@ namespace Mutato.Cli;
 /// file, and when that is the approved text the test passes under a mutant it should have failed.
 /// So a survivor covered by a test that failed on such a file is provisional as well, and runs that
 /// test again alone after the kills are settled.</para>
+///
+/// <para>Verify 33.9+ writes no such file: mutato runs it assert-only (TestHostEnv), and its failures name the
+/// <c>.verified.</c> file instead, so its kills are final and nothing here runs for them.</para>
 /// </summary>
 internal static partial class SnapshotFiles
 {
     private const string Marker = ".received.";
 
     /// <summary>The same switch that turns off <see cref="SuiteQuirks"/>, for the same A/B use.</summary>
-    public static bool RecheckEnabled => EnvKnobs.NoQuirks.Value != "1";
+    public static bool RecheckEnabled => SuiteQuirks.Enabled;
 
     /// <summary>The snapshot file a failure message names, without its directory, or null. Read from
     /// the whole message, before the protocol's cap: Shouldly's names the file past that cap. Two runs

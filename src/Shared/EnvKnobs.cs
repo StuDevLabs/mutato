@@ -183,7 +183,7 @@ internal static class EnvKnobs
     public static readonly Knob NoQuirks = new(
         "MUTATO_NO_QUIRKS",
         KnobKind.KillSwitch,
-        "=1 turns off the suite quirks and the snapshot recheck (#442)",
+        "=1 turns off the suite quirks, Verify's assert-only and fail-fast modes, and the snapshot recheck (#442)",
         new(2027, 3, 31));
     public static readonly Knob NoBackstop = new(
         "MUTATO_NO_BACKSTOP",
