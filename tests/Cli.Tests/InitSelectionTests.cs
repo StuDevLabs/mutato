@@ -22,11 +22,16 @@ public class InitSelectionTests : IDisposable
         catch (DirectoryNotFoundException) { }
     }
 
-    /// <summary>A project at <c>relDir/name.csproj</c>; a name ending in Tests makes it a test project, with a test
+    /// <summary>A project at <c>relDir/name.csproj</c> (or <c>relDir/name</c> for a name ending in .fsproj); a name ending
+    /// in Tests makes it a test project, with a test
     /// framework in it, as discovery offers no suite without one (#765).</summary>
     private string Project(string relDir, string name, params string[] refs)
     {
-        var p = Path.Combine(_root, relDir, $"{name}.csproj");
+        var p = Path.Combine(
+            _root,
+            relDir,
+            name.EndsWith(".fsproj", StringComparison.Ordinal) ? name : $"{name}.csproj");
+        name = Path.GetFileNameWithoutExtension(p);
         Directory.CreateDirectory(Path.GetDirectoryName(p)!);
         var items = string.Concat(refs.Select(r =>
             $"<ProjectReference Include=\"{Path.GetRelativePath(Path.GetDirectoryName(p)!, r)}\" />"))
@@ -178,6 +183,202 @@ public class InitSelectionTests : IDisposable
         var picked = ProjectPicker.ForRun(root, new StringWriter());
         await Assert.That(picked!.Targets).IsEquivalentTo([foo]);
         await Assert.That(picked.Suites).IsEquivalentTo([fooTests]);
+    }
+
+    /// <summary>WillEhrendreich/SageFs dd09e94 (#824): a fixture deep under scripts/ was the only suite with one
+    /// reference and a name match, so a run took it over SageFs.Tests (seven references), and failed: the fixture builds
+    /// only inside the outer folder's CPM. Either signal leaves it out: its folder (fixtures/, scripts/, testdata/), or
+    /// the root solution, which lists the real suite and not the fixture.</summary>
+    [Test]
+    [Arguments("fixture folder", "scripts/lemmings/fixtures/demoenv")]
+    [Arguments("solution only", "tools/lemmings/demoenv")]
+    [Arguments("folder only, no solution", "scripts/lemmings/fixtures/demoenv")]
+    public async Task A_fixture_outside_the_root_solution_or_under_a_fixture_folder_is_never_the_pick(
+        string shape,
+        string demoDir)
+    {
+        var core = Project("SageFs.Core", "SageFs.Core.fsproj");
+        var simulation = Project("SageFs.Simulation", "SageFs.Simulation.fsproj", core);
+        var host = Project("SageFs.Host", "SageFs.Host.fsproj", core);
+        var sageFs = Project("SageFs", "SageFs.fsproj", core, host);
+        var webApp = Project("SageFs.Tests/fixtures/WebAppFixture", "WebAppFixture.fsproj");
+        var tests = Project("SageFs.Tests", "SageFs.Tests.fsproj", core, simulation, sageFs, host, webApp);
+        var demo = Project($"{demoDir}/DemoEnv", "DemoEnv.fsproj");
+        Project($"{demoDir}/DemoEnv.Tests", "DemoEnv.Tests.fsproj", demo);
+        var score = Project("scripts/lemmings/LemScore", "LemScore.fsproj");
+        Project("scripts/lemmings/LemScore.Tests", "LemScore.Tests.fsproj", score);
+        if (shape != "folder only, no solution")
+        {
+            File.WriteAllText(Path.Combine(_root, "SageFs.slnx"), $"""
+                <Solution>
+                  <Project Path="SageFs.Core/SageFs.Core.fsproj" />
+                  <Project Path="SageFs.Simulation/SageFs.Simulation.fsproj" />
+                  <Project Path="SageFs/SageFs.fsproj" />
+                  <Project Path="SageFs.Host/SageFs.Host.fsproj" />
+                  <Project Path="SageFs.Tests/SageFs.Tests.fsproj" />
+                </Solution>
+                """);
+        }
+
+        var analysis = ProjectDiscovery.Analyze(_root);
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(analysis.Auto).IsNull();
+        await Assert.That(picked!.Suites).IsEquivalentTo([tests]);
+        await Assert.That(Names(picked.Targets)).IsEqualTo("SageFs");
+    }
+
+    /// <summary>A root solution is a signal only when it lists a suite: one that lists the library alone says nothing
+    /// about where the tests are. The classic .sln format is read too.</summary>
+    [Test]
+    public async Task A_root_solution_that_lists_no_suite_marks_nothing()
+    {
+        var foo = Project("src/Foo", "Foo");
+        var fooTests = Project("test/Foo.Tests", "Foo.Tests", foo);
+        File.WriteAllText(Path.Combine(_root, "Foo.sln"), """
+            Microsoft Visual Studio Solution File, Format Version 12.00
+            Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Foo", "src\Foo\Foo.csproj", "{11111111-1111-1111-1111-111111111111}"
+            EndProject
+            """);
+
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(picked!.Targets).IsEquivalentTo([foo]);
+        await Assert.That(picked.Suites).IsEquivalentTo([fooTests]);
+    }
+
+    /// <summary>A classic .sln that lists the suite leaves out a project it doesn't list, as a .slnx does.</summary>
+    [Test]
+    public async Task A_classic_sln_that_lists_the_suite_leaves_out_what_it_does_not_list()
+    {
+        var foo = Project("src/Foo", "Foo");
+        var fooTests = Project("test/Foo.Tests", "Foo.Tests", foo);
+        var scratch = Project("spike/Scratch", "Scratch");
+        Project("spike/Scratch.Tests", "Scratch.Tests", scratch);
+        File.WriteAllText(Path.Combine(_root, "Foo.sln"), """
+            Microsoft Visual Studio Solution File, Format Version 12.00
+            Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Foo", "src\Foo\Foo.csproj", "{11111111-1111-1111-1111-111111111111}"
+            EndProject
+            Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Foo.Tests", "test\Foo.Tests\Foo.Tests.csproj", "{22222222-2222-2222-2222-222222222222}"
+            EndProject
+            """);
+
+        var lists = ProjectDiscovery.InitLists(_root);
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(Names(lists.Suites.Where(s => s.Harness))).IsEqualTo("Scratch.Tests");
+        await Assert.That(picked!.Targets).IsEquivalentTo([foo]);
+        await Assert.That(picked.Suites).IsEquivalentTo([fooTests]);
+    }
+
+    /// <summary>Kaliumhexacyanoferrat/GenHTTP dd1aafe (#824): the one suite, GenHTTP.Testing.Acceptance, is named for
+    /// no target, and the top-ranked pair's target was GenHTTP.Testing, a helper for writing tests, by its name prefix.
+    /// A *.Testing project is a harness: offered, never checked.</summary>
+    [Test]
+    public async Task A_testing_helper_library_is_never_the_default_target()
+    {
+        var api = Project("API/General", "GenHTTP.Api");
+        var shared = Project("Engine/Shared", "GenHTTP.Engine.Shared", api);
+        var io = Project("Modules/IO", "GenHTTP.Modules.IO", api);
+        var aspNet = Project("Adapters/AspNetCore", "GenHTTP.Adapters.AspNetCore", api, shared, io);
+        var engine = Project("Engine/Internal", "GenHTTP.Engine.Internal", api, shared, io);
+        var helper = Project("Testing/Testing", "GenHTTP.Testing", api, engine, io);
+        Project("Playground", "GenHTTP.Playground", api, engine);
+        var acceptance = Suite(
+            "Testing/Acceptance",
+            "GenHTTP.Testing.Acceptance",
+            api,
+            aspNet,
+            engine,
+            shared,
+            io,
+            helper);
+
+        var lists = ProjectDiscovery.InitLists(_root);
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(lists.Targets).Contains(helper);
+        await Assert.That(lists.DefaultTargets).DoesNotContain(helper);
+        await Assert.That(picked!.Targets).DoesNotContain(helper);
+        await Assert.That(picked.Suites).IsEquivalentTo([acceptance]);
+    }
+
+    /// <summary>TimeWarpEngineering/timewarp-state b042bba (#824): a suite that takes the library as a package, named
+    /// for it, outranked one that references it, and the run failed with no catalog: its build never compiles the
+    /// target. A pair whose suite references no project ranks after every pair whose suite does.</summary>
+    [Test]
+    public async Task A_suite_that_references_the_target_outranks_one_that_takes_it_as_a_package()
+    {
+        var state = Project("source/TimeWarp.State", "TimeWarp.State");
+        Project("tests/TimeWarp.State.Tests", "TimeWarp.State.Tests"); // a package consumer: no ProjectReference
+        var behaviour = Project("tests/TimeWarp.State.Behaviour.Tests", "TimeWarp.State.Behaviour.Tests", state);
+
+        var analysis = ProjectDiscovery.Analyze(_root);
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(analysis.Candidates[0].Pair.TestsProject).IsEqualTo(behaviour);
+        await Assert.That(picked!.Targets).IsEquivalentTo([state]);
+        await Assert.That(picked.Suites).IsEquivalentTo([behaviour]);
+    }
+
+    /// <summary>timewarp-state's own shape: the suites that reference the library run on Fixie, which discovery doesn't
+    /// count as a test framework, so the packaging suite is the only one it finds. Taking it is all a run can do; the
+    /// build then says the suite doesn't reference the target as a project, not that its compile was skipped.</summary>
+    [Test]
+    public async Task A_suite_that_takes_the_target_as_a_package_gets_its_own_no_catalog_reason()
+    {
+        var analyzer = Project("source/timewarp-state-analyzer", "timewarp-state-analyzer");
+        var state = Project("source/timewarp-state", "timewarp-state", analyzer);
+        var blazor = Project("source/timewarp-state-blazor", "timewarp-state-blazor", state);
+        var packaging = Project("tests/timewarp-state-packaging-tests", "timewarp-state-packaging-tests");
+        var fixie = Project("tests/timewarp-state-tests", "timewarp-state-tests", state, blazor);
+        File.WriteAllText(fixie, File.ReadAllText(fixie).Replace("xunit", "Fixie.TestAdapter"));
+
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(picked!.Suites).IsEquivalentTo([packaging]);
+        await Assert.That(picked.Targets).IsEquivalentTo([state]);
+        await Assert.That(Orchestrator.NoCatalogReason("TimeWarp.State.dll", state, packaging)).IsEqualTo(
+            "single-pass build produced no mutant catalog for TimeWarp.State.dll: timewarp-state-packaging-tests.csproj "
+            + "doesn't reference timewarp-state.csproj as a project, so its build never compiles it (a package "
+            + "reference builds nothing to instrument); pass --test-project for a test project that references it");
+        await Assert.That(Orchestrator.NoCatalogReason("TimeWarp.State.dll", state, fixie)).StartsWith(
+            "single-pass build produced no mutant catalog for TimeWarp.State.dll — the target's compile was skipped");
+    }
+
+    /// <summary>BrighterCommand/Darker 7263a7b (#824): the core library's suite is Paramore.Darker.Core.Tests, named for
+    /// no target, so only the extension libraries were checked and the core (553 mutants) was silently left out. A suite
+    /// named for no target brings the one it derives, or its top-ranked pair's, when the suite's name starts with that
+    /// target's: Extensions.Tests derives the DI extensions and SampleMinimalApi.Tests a sample, so neither brings one.</summary>
+    [Test]
+    public async Task A_suite_named_for_no_target_brings_its_derived_or_top_ranked_target()
+    {
+        var darker = Project("src/Paramore.Darker", "Paramore.Darker");
+        var di = Project(
+            "src/Paramore.Darker.Extensions.DependencyInjection",
+            "Paramore.Darker.Extensions.DependencyInjection",
+            darker);
+        var testing = Project("src/Paramore.Darker.Testing", "Paramore.Darker.Testing", darker);
+        var caching = Project("src/Paramore.Darker.Caching", "Paramore.Darker.Caching", darker, di);
+        var validation = Project("src/Paramore.Darker.Validation", "Paramore.Darker.Validation", darker);
+        var minimalApi = Project("samples/SampleMinimalApi", "SampleMinimalApi", di);
+        Project("test/Paramore.Darker.Benchmarks", "Paramore.Darker.Benchmarks", darker);
+        Project("test/Paramore.Darker.Caching.Tests", "Paramore.Darker.Caching.Tests", caching, di);
+        var core = Project("test/Paramore.Darker.Core.Tests", "Paramore.Darker.Core.Tests", di, testing, darker);
+        Project("test/Paramore.Darker.Extensions.Tests", "Paramore.Darker.Extensions.Tests", di, core);
+        Project("test/Paramore.Darker.SampleMinimalApi.Tests", "Paramore.Darker.SampleMinimalApi.Tests", minimalApi);
+        Project("test/Paramore.Darker.Validation.Tests", "Paramore.Darker.Validation.Tests", validation);
+        Project("test/Paramore.Darker.All.Tests", "Paramore.Darker.All.Tests", caching, validation); // no name: none
+
+        var lists = ProjectDiscovery.InitLists(_root);
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(Names(lists.DefaultTargets)).IsEqualTo(
+            "Paramore.Darker, Paramore.Darker.Caching, Paramore.Darker.Validation");
+        await Assert.That(picked!.Targets).Contains(darker);
+        await Assert.That(picked.Suites).Contains(core);
+        await Assert.That(picked.Targets).DoesNotContain(testing);
+        await Assert.That(picked.Targets).DoesNotContain(minimalApi);
     }
 
     [Test]
