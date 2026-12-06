@@ -1030,6 +1030,13 @@ public sealed class BuildTooling
     public string[] DetectTfms(string proj)
     {
         var read = ReadTfms(proj);
+        // Under FailSoft a suite discovery found is left out, as a failed build leaves it out (#823), and the run goes on.
+        if (FailSoft && (!read.Evaluated || read.Tfms.Length == 0))
+        {
+            throw new BuildFailedException(proj, read.Evaluated
+                ? "it declares no TargetFramework"
+                : $"its TargetFramework could not be read: {FirstError(read.Stdout + "\n" + read.Stderr)}", "");
+        }
         if (!read.Evaluated)
         {
             FailPropertyRead(proj, null, TfmProps, read.ExitCode, read.Stdout, read.Stderr);

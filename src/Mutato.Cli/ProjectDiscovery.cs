@@ -836,7 +836,7 @@ public static class ProjectDiscovery
 
     // The projects <paramref name="csproj"/> references, less those whose output it doesn't take
     // (ReferenceOutputAssembly="false", as an attribute or a metadata element) unless <paramref name="all"/>.
-    static IEnumerable<string> ProjectRefs(string csproj, bool all = false)
+    internal static IEnumerable<string> ProjectRefs(string csproj, bool all = false)
     {
         XDocument doc;
         try

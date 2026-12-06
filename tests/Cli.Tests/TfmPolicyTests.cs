@@ -228,13 +228,13 @@ public class TfmPolicyTests
     static string Suite(string name) => Path.Combine("test", name, name + ".csproj");
 
     static TfmPolicy.FoundSuites Settle(
-        (string Name, string? Tfms, string[] Reaches)[] suites,
+        (string Name, string? Tfms, string[] References)[] suites,
         Dictionary<string, string> targetTfms,
         Func<string, string, string?>? pinned = null) =>
         TfmPolicy.SettleFound(
             [.. suites.Select(s => Suite(s.Name))],
             [.. suites.Select(s => s.Tfms is null ? null : Tfms(s.Tfms))],
-            [.. suites.Select(s => (IReadOnlyList<string>)s.Reaches)],
+            [.. suites.Select(s => (IReadOnlyList<string>)s.References)],
             t => targetTfms.TryGetValue(t, out var tfms) ? Tfms(tfms) : null,
             pinned ?? ((_, _) => null));
 
@@ -279,7 +279,7 @@ public class TfmPolicyTests
             [("Lib.Tests", "net10.0", [Lib]), ("Lib.Legacy.Tests", "net8.0", [Lib])],
             new() { [Lib] = "net8.0;net10.0" });
 
-        await Assert.That(settled.Shared).IsEqualTo("net10.0"); // the one suite left: its own newest
+        await Assert.That(settled.Shared).IsNull(); // each on its own newest, as the loads were checked
         await Assert.That(settled.Left.Keys).IsEquivalentTo([1]);
         await Assert.That(settled.Left[1]).IsEqualTo(
             "it would load Lib built for net8.0, and Lib.Tests.csproj loads it built for net10.0: the two list no "
@@ -303,6 +303,32 @@ public class TfmPolicyTests
         await Assert.That(apart.Left).IsEmpty();
         await Assert.That(pinned.Left).IsEmpty();
         await Assert.That(shared.Shared).IsNull();
+    }
+
+    [Test]
+    public async Task Suites_kept_with_no_shared_tfm_stay_on_the_tfms_their_loads_were_checked_for()
+    {
+        // B pins Lib to net10.0, which A's newest also loads; C's net9.0 loads net8.0 and goes. A TFM A and B share
+        // (net8.0) would move A's load of Lib and not B's, so none is returned.
+        var settled = Settle(
+            [("A.Tests", "net8.0;net10.0", [Lib]), ("B.Tests", "net8.0;net11.0", [Lib]), ("C.Tests", "net9.0", [Lib])],
+            new() { [Lib] = "net8.0;net10.0" },
+            (suite, target) => suite == Suite("B.Tests") && target == Lib ? "net10.0" : null);
+
+        await Assert.That(settled.Left.Keys).IsEquivalentTo([2]);
+        await Assert.That(settled.Shared).IsNull();
+    }
+
+    [Test]
+    public async Task A_target_a_suite_reaches_only_through_another_project_decides_nothing()
+    {
+        // A.Tests (net10.0) reaches Lib through a net8.0-only adapter, so it loads the net8.0 build B.Tests loads too:
+        // its own TFM can't say which build it loads, so only the targets each references itself are compared.
+        var settled = Settle(
+            [("A.Tests", "net10.0", []), ("B.Tests", "net8.0", [Lib])],
+            new() { [Lib] = "net8.0;net10.0" });
+
+        await Assert.That(settled.Left).IsEmpty();
     }
 
     [Test]

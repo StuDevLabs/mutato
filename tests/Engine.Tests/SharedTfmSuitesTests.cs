@@ -3,12 +3,14 @@ namespace Engine.Tests;
 /// <summary>
 /// A run with no flags takes the suites discovery finds (#823). Here Lib.Tests lists net8.0;net10.0 and
 /// Lib.IntegrationTests net8.0 alone, so each one's newest would load another build of Lib: the run takes net8.0, the
-/// TFM both list. Lib.Legacy.Tests targets only net472, so it is left out before any suite builds, and
+/// TFM both list. Lib.Legacy.Tests targets only net472, so it is left out before any suite builds;
+/// broken/Lib.Unreadable.Tests can't be evaluated, so it is left out when its build comes, and the run goes on;
 /// samples/Demo.Tests is never taken by default.
 ///
 /// Revert check: picking each suite's newest TFM refuses the run after both builds ("loads Lib.dll built for
 /// .NETCoreApp,Version=v10.0, but …"); without the check before the build the run stops at Lib.Legacy.Tests' .NET
-/// Framework refusal; without the folder rule Demo.Tests is taken.
+/// Framework refusal; with the TFM read ending the run on failure it stops at Lib.Unreadable.Tests; without the folder
+/// rule Demo.Tests is taken.
 /// </summary>
 [NotInParallel("fixture:SharedTfmSuites")]
 public class SharedTfmSuitesTests
@@ -26,6 +28,9 @@ public class SharedTfmSuitesTests
         await Assert.That(r.ExitCode).IsEqualTo(0).Because(r.Merged);
         await Assert.That(r.StdOut)
             .Contains("Lib.Legacy.Tests.csproj left out: it targets only .NET Framework (net472)")
+            .Because(r.Merged);
+        await Assert.That(r.StdOut)
+            .Contains("Lib.Unreadable.Tests.csproj left out: its build failed — its TargetFramework could not be read")
             .Because(r.Merged);
         await Assert.That(r.StdOut).Contains("building Lib.Tests.csproj (net8.0)").Because(r.Merged);
         await Assert.That(r.Merged).DoesNotContain("building Lib.Legacy.Tests").Because(r.Merged);

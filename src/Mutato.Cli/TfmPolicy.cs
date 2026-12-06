@@ -99,15 +99,17 @@ internal static class TfmPolicy
     /// <summary>
     /// The suites at <paramref name="suites"/> as a run of several that discovery found settles them before any build
     /// (#823): one that targets only .NET Framework is left out, as its build would be refused; the rest run on the
-    /// TFM they share. Where they share none, each runs on its own newest, and one that would then load a target
-    /// another suite earlier in the run loads built for another framework is left out, as the run would refuse the
-    /// two after building them. <paramref name="tfms"/>: each suite's TFMs, null where they can't be read, which leaves
-    /// that suite to its build. <paramref name="reaches"/>: the targets each suite reaches. <paramref name="targetTfms"/>
-    /// reads a target's TFMs (null: unreadable), and <paramref name="pinned"/> the TFM a suite's reference pins on a
-    /// target (<see cref="ProjectDiscovery.PinnedTargetTf"/>).
+    /// TFM they share. Where they share none, each runs on its own newest (<see cref="FoundSuites.Shared"/> is null),
+    /// and one that would then load a target another suite earlier in the run loads built for another framework is
+    /// left out, as the run would refuse the two after building them. <paramref name="tfms"/>: each suite's TFMs, null
+    /// where they can't be read, which leaves that suite to its build. <paramref name="references"/>: the targets each
+    /// suite references directly, the only ones whose build its own TFM decides; one it reaches through another project
+    /// gets that project's pick, which is left to the build. <paramref name="targetTfms"/> reads a target's TFMs (null:
+    /// unreadable), and <paramref name="pinned"/> the TFM a suite's reference pins on a target
+    /// (<see cref="ProjectDiscovery.PinnedTargetTf"/>).
     /// </summary>
     public static FoundSuites SettleFound(IReadOnlyList<string> suites, IReadOnlyList<string[]?> tfms,
-        IReadOnlyList<IReadOnlyList<string>> reaches, Func<string, string[]?> targetTfms,
+        IReadOnlyList<IReadOnlyList<string>> references, Func<string, string[]?> targetTfms,
         Func<string, string, string?> pinned)
     {
         var left = new SortedDictionary<int, string>();
@@ -131,7 +133,7 @@ internal static class TfmPolicy
             return new FoundSuites(shared, left);
         }
 
-        // No TFM serves them all: each loads each target it reaches as its own newest TFM would.
+        // No TFM serves them all: each loads each target it references as its own newest TFM would.
         var loads = new Dictionary<(int, string), string?>();
 
         string? Load(int k, string target)
@@ -148,7 +150,7 @@ internal static class TfmPolicy
         var kept = new List<int>();
         foreach (var k in known)
         {
-            var clash = kept.SelectMany(j => reaches[k].Where(t => reaches[j].Contains(t, PathCanon.Comparer))
+            var clash = kept.SelectMany(j => references[k].Where(t => references[j].Contains(t, PathCanon.Comparer))
                     .Select(t => (J: j, Target: t, Mine: Load(k, t), Theirs: Load(j, t))))
                 .FirstOrDefault(c => c.Mine is not null && c.Theirs is not null
                     && !c.Mine.Equals(c.Theirs, StringComparison.OrdinalIgnoreCase));
@@ -161,7 +163,8 @@ internal static class TfmPolicy
                 + $"{Path.GetFileName(suites[clash.J])} loads it built for {clash.Theirs}: the two list no target "
                 + "framework in common to run both on";
         }
-        return new FoundSuites(SharedTestsTf([.. kept.Select(k => tfms[k]!)]), left);
+        // On the TFMs the loads were checked for: a TFM the kept suites share would move only the unpinned loads.
+        return new FoundSuites(null, left);
     }
 
     // Resolve which TFM of the TARGET to actually build/instrument. An explicit --tf (or

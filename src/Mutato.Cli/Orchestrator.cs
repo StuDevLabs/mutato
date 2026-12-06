@@ -1998,7 +1998,17 @@ public static partial class Orchestrator
             return (TfmPolicy.SharedTestsTf([.. tfms.OfType<string[]>()]), targets, suites, reaches);
         }
 
-        var settled = TfmPolicy.SettleFound(suites, tfms, reaches, bt.TryDetectTfms, ProjectDiscovery.PinnedTargetTf);
+        // The targets each references itself: one it reaches through another project gets that project's pick.
+        var references = suites.Select((suite, k) => (IReadOnlyList<string>)[.. ProjectDiscovery.ProjectRefs(suite)
+                    .Select(PathCanon.Full)
+                    .Where(r => reaches[k].Contains(r, PathCanon.Comparer))])
+            .ToList();
+        var settled = TfmPolicy.SettleFound(
+            suites,
+            tfms,
+            references,
+            bt.TryDetectTfms,
+            ProjectDiscovery.PinnedTargetTf);
         if (settled.Left.Count == 0)
         {
             return (settled.Shared, targets, suites, reaches);
