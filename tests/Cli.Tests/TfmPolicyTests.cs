@@ -282,8 +282,8 @@ public class TfmPolicyTests
         await Assert.That(settled.Shared).IsNull(); // each on its own newest, as the loads were checked
         await Assert.That(settled.Left.Keys).IsEquivalentTo([1]);
         await Assert.That(settled.Left[1]).IsEqualTo(
-            "it would load Lib built for net8.0, and Lib.Tests.csproj loads it built for net10.0: the two list no "
-            + "target framework in common to run both on");
+            "it would load Lib built for net8.0, and Lib.Tests.csproj loads it built for net10.0: a run scores one "
+            + "build of each target");
     }
 
     [Test]
@@ -317,6 +317,19 @@ public class TfmPolicyTests
 
         await Assert.That(settled.Left.Keys).IsEquivalentTo([2]);
         await Assert.That(settled.Shared).IsNull();
+    }
+
+    [Test]
+    public async Task Found_suites_on_a_shared_tfm_whose_pins_load_two_builds_keep_the_first()
+    {
+        // Both run on net10.0, but A pins Lib to net8.0 and B's net10.0 loads Lib's net10.0 build.
+        var settled = Settle(
+            [("A.Tests", "net10.0", [Lib]), ("B.Tests", "net10.0", [Lib])],
+            new() { [Lib] = "net8.0;net10.0" },
+            (suite, target) => suite == Suite("A.Tests") && target == Lib ? "net8.0" : null);
+
+        await Assert.That(settled.Shared).IsEqualTo("net10.0");
+        await Assert.That(settled.Left.Keys).IsEquivalentTo([1]);
     }
 
     [Test]

@@ -99,9 +99,9 @@ internal static class TfmPolicy
     /// <summary>
     /// The suites at <paramref name="suites"/> as a run of several that discovery found settles them before any build
     /// (#823): one that targets only .NET Framework is left out, as its build would be refused; the rest run on the
-    /// TFM they share. Where they share none, each runs on its own newest (<see cref="FoundSuites.Shared"/> is null),
-    /// and one that would then load a target another suite earlier in the run loads built for another framework is
-    /// left out, as the run would refuse the two after building them. <paramref name="tfms"/>: each suite's TFMs, null
+    /// TFM they share, or where they share none each on its own newest (<see cref="FoundSuites.Shared"/> is null). One
+    /// that would then load a target another suite earlier in the run loads built for another framework (its own
+    /// runtime's pick, or a pin) is left out, as the run would refuse the two after building them. <paramref name="tfms"/>: each suite's TFMs, null
     /// where they can't be read, which leaves that suite to its build. <paramref name="references"/>: the targets each
     /// suite references directly, the only ones whose build its own TFM decides; one it reaches through another project
     /// gets that project's pick, which is left to the build. <paramref name="targetTfms"/> reads a target's TFMs (null:
@@ -128,12 +128,9 @@ internal static class TfmPolicy
                 }
             }
         }
-        if (SharedTestsTf([.. known.Select(k => tfms[k]!)]) is { } shared)
-        {
-            return new FoundSuites(shared, left);
-        }
-
-        // No TFM serves them all: each loads each target it references as its own newest TFM would.
+        // Each suite runs on the TFM they all share, else on its own newest, and loads each target it references as a
+        // consumer on that runtime does, unless its reference pins one: two pins, or a pin and a runtime, can disagree.
+        var shared = SharedTestsTf([.. known.Select(k => tfms[k]!)]);
         var loads = new Dictionary<(int, string), string?>();
 
         string? Load(int k, string target)
@@ -141,7 +138,9 @@ internal static class TfmPolicy
             if (!loads.TryGetValue((k, target), out var tf))
             {
                 tf = pinned(suites[k], target)
-                    ?? (targetTfms(target) is { Length: > 0 } built ? Pick(built, null, Pick(tfms[k]!, null)) : null);
+                    ?? (targetTfms(target) is { Length: > 0 } built
+                        ? Pick(built, null, shared ?? Pick(tfms[k]!, null))
+                        : null);
                 loads[(k, target)] = tf;
             }
             return tf;
@@ -160,11 +159,12 @@ internal static class TfmPolicy
                 continue;
             }
             left[k] = $"it would load {Path.GetFileNameWithoutExtension(clash.Target)} built for {clash.Mine}, and "
-                + $"{Path.GetFileName(suites[clash.J])} loads it built for {clash.Theirs}: the two list no target "
-                + "framework in common to run both on";
+                + $"{Path.GetFileName(suites[clash.J])} loads it built for {clash.Theirs}: a run scores one build of "
+                + "each target";
         }
-        // On the TFMs the loads were checked for: a TFM the kept suites share would move only the unpinned loads.
-        return new FoundSuites(null, left);
+        // On the TFMs the loads were checked for: where all of them share none, a TFM only the kept suites share would
+        // move their unpinned loads and not their pinned ones.
+        return new FoundSuites(shared, left);
     }
 
     // Resolve which TFM of the TARGET to actually build/instrument. An explicit --tf (or
