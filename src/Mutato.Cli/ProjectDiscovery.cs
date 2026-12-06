@@ -138,10 +138,12 @@ public static class ProjectDiscovery
         // name points at through that reference (#570: FluentValidation.Tests references only
         // FluentValidation.DependencyInjectionExtensions, which references FluentValidation).
         // A benchmark or sample app with xunit in it is no suite to auto-pick (#614: Superpower.Benchmarks
-        // beside Superpower.Tests); it still reaches the shortlist, last.
+        // beside Superpower.Tests); it still reaches the shortlist, last. Nor is a pair whose target is a harness
+        // (Foo.Testing.Acceptance, whose sole reference is the Foo.Testing helper, #824).
         var pairs = tests
             .Where(t => refsByTest[t].Count == 1 && !harness.Contains(t))
             .Select(t => new Pair(NamedTargetBehind(t, refsByTest[t][0], targets) ?? refsByTest[t][0], t))
+            .Where(p => !harness.Contains(p.Project))
             .ToList();
         // ...unless some test project is named exactly for a target and this pair isn't: then the
         // sole reference is as likely a harness (#390: a console stress app called
@@ -162,7 +164,8 @@ public static class ProjectDiscovery
         }
 
         // Otherwise the single-test / single-target shape.
-        if (pairs.Count == 0 && tests.Count == 1 && targets.Count == 1 && !harness.Contains(tests[0]))
+        if (pairs.Count == 0 && tests.Count == 1 && targets.Count == 1 && !harness.Contains(tests[0])
+            && !harness.Contains(targets[0]))
         {
             return new Analysis(new Pair(targets[0], tests[0]), [], tests, targets, null);
         }
@@ -290,7 +293,8 @@ public static class ProjectDiscovery
     static bool IsTestHelperNamed(string project) =>
         Path.GetFileNameWithoutExtension(project).Split('.')[^1].Equals("Testing", StringComparison.OrdinalIgnoreCase);
 
-    // Every project the .sln/.slnx files in the root list, or null when they list no test project, or there are none:
+    // Every project the .sln/.slnx files in the root list, or null when they list no suite (a test project with a test
+    // framework: a console app only named SmokeTests is none), or there are none:
     // then they say nothing about which projects are the repo's own. A project they leave out is no build the repo's CI
     // makes, as SageFs's fixtures under scripts/ are not (#824).
     static HashSet<string>? RootSolutionProjects(string root)
@@ -305,7 +309,7 @@ public static class ProjectDiscovery
                 listed.Add(Path.GetFullPath(path.Replace('\\', Path.DirectorySeparatorChar), root));
             }
         }
-        return listed.Any(p => File.Exists(p) && IsTestProject(p)) ? listed : null;
+        return listed.Any(p => File.Exists(p) && IsTestProject(p) && HasTestFramework(p)) ? listed : null;
     }
 
     // The project paths one solution lists, relative to it: <Project Path="..."/> in a .slnx, the second string of each
@@ -603,12 +607,11 @@ public static class ProjectDiscovery
             {
                 continue;
             }
-            var reach = ReferenceClosure([project]).Select(PathCanon.Full).Where(wanted.Contains).ToList();
-            if (reach.Count > 0
-                && (!harness.Contains(project) || reach.Any(harness.Contains))
-                && (reach.Any(t => ExactNameMatch(project, t)) || ProjectRefs(project)
-                    .Select(PathCanon.Full)
-                    .Any(wanted.Contains)))
+            var direct = ProjectRefs(project).Select(PathCanon.Full).ToHashSet(PathCanon.Comparer);
+            var suiteIsHarness = harness.Contains(project);
+            // A target it is named for or references directly, and, for a harness suite, one that is a harness too.
+            if (ReferenceClosure([project]).Select(PathCanon.Full).Where(wanted.Contains).Any(t =>
+                (ExactNameMatch(project, t) || direct.Contains(t)) && (!suiteIsHarness || harness.Contains(t))))
             {
                 found.Add(PathCanon.Full(project));
             }
@@ -766,8 +769,16 @@ public static class ProjectDiscovery
             var reached = from.SelectMany(s => s.Reaches).ToHashSet(PathCanon.Comparer);
             var nonTests = suites is null ? projects.Where(p => !IsTest(p)).ToList() : [.. reached];
             var refs = from.ToDictionary(s => s.Path, s => s.Direct.ToList(), PathCanon.Comparer);
-            return Rank(harness, [.. from.Select(s => s.Path)], nonTests, refs)
-                .FirstOrDefault(c => reached.Contains(c.Pair.Project))?.Pair.Project ?? from[0].Reaches[0];
+            // A harness target only when the suites reach nothing else: Foo.Testing.Acceptance's sole reference is the
+            // Foo.Testing helper, and it tests Foo behind it (#824).
+            var ranked = Rank(harness, [.. from.Select(s => s.Path)], nonTests, refs)
+                .Where(c => reached.Contains(c.Pair.Project))
+                .Select(c => c.Pair.Project)
+                .ToList();
+            return ranked.FirstOrDefault(t => !harness.Contains(t))
+                ?? from.SelectMany(s => s.Reaches).FirstOrDefault(t => !harness.Contains(t))
+                ?? ranked.FirstOrDefault()
+                ?? from[0].Reaches[0];
         }
 
         static List<string> ByName(IEnumerable<string> paths) => [.. paths.Distinct(PathCanon.Comparer)

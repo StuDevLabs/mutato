@@ -234,7 +234,8 @@ public class InitSelectionTests : IDisposable
     [Test]
     public async Task A_named_target_under_a_harness_folder_still_gets_its_suites()
     {
-        var foo = Project("src/Foo", "Foo");
+        var helper = Project("tests/fixtures/Helper", "Helper");
+        var foo = Project("src/Foo", "Foo", helper);
         var fooTests = Project("test/Foo.Tests", "Foo.Tests", foo);
         var lib = Project("tests/fixtures/LeftOut/Lib", "Lib");
         var libTests = Project("tests/fixtures/LeftOut/Lib.Tests", "Lib.Tests", lib);
@@ -248,6 +249,54 @@ public class InitSelectionTests : IDisposable
 
         await Assert.That(ProjectDiscovery.SuitesFor([lib], _root)).IsEquivalentTo([PathCanon.Full(libTests)]);
         await Assert.That(ProjectDiscovery.SuitesFor([foo], _root)).IsEquivalentTo([PathCanon.Full(fooTests)]);
+        // The harness suite reaches the harness Helper only through Foo, which it isn't a harness for: still left out.
+        await Assert.That(ProjectDiscovery.SuitesFor([foo, helper], _root)).IsEquivalentTo([PathCanon.Full(fooTests)]);
+    }
+
+    /// <summary>A solution's say needs a suite in it: a console app only named SmokeTests (no test framework) doesn't
+    /// turn the projects it leaves out into harnesses.</summary>
+    [Test]
+    public async Task A_root_solution_that_lists_only_a_suite_by_name_marks_nothing()
+    {
+        var foo = Project("src/Foo", "Foo");
+        var fooTests = Project("test/Foo.Tests", "Foo.Tests", foo);
+        var smoke = Path.Combine(_root, "tools", "SmokeTests", "SmokeTests.csproj");
+        Directory.CreateDirectory(Path.GetDirectoryName(smoke)!);
+        File.WriteAllText(smoke, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+              <ItemGroup><ProjectReference Include="../../src/Foo/Foo.csproj" /></ItemGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(_root, "Foo.slnx"), """
+            <Solution>
+              <Project Path="tools/SmokeTests/SmokeTests.csproj" />
+            </Solution>
+            """);
+
+        var analysis = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(analysis.Auto).IsEqualTo(new ProjectDiscovery.Pair(foo, fooTests));
+        await Assert.That(ProjectDiscovery.InitLists(_root).Suites.Single().Harness).IsFalse();
+    }
+
+    /// <summary>A suite whose sole reference is a *.Testing helper tests what the helper wraps: neither the automatic
+    /// pair nor the defaults land on the helper.</summary>
+    [Test]
+    public async Task A_suite_whose_sole_reference_is_a_testing_helper_tests_what_it_wraps()
+    {
+        var foo = Project("src/Foo", "Foo");
+        var helper = Project("src/Foo.Testing", "Foo.Testing", foo);
+        var acceptance = Suite("test/Foo.Testing.Acceptance", "Foo.Testing.Acceptance", helper);
+
+        var analysis = ProjectDiscovery.Analyze(_root);
+        var lists = ProjectDiscovery.InitLists(_root);
+        var picked = ProjectPicker.ForRun(_root, new StringWriter());
+
+        await Assert.That(analysis.Auto?.Project).IsNotEqualTo(helper);
+        await Assert.That(lists.DefaultTargets).IsEquivalentTo([foo]);
+        await Assert.That(picked!.Targets).IsEquivalentTo([foo]);
+        await Assert.That(picked.Suites).IsEquivalentTo([acceptance]);
     }
 
     /// <summary>A root solution is a signal only when it lists a suite: one that lists the library alone says nothing
