@@ -62,6 +62,27 @@ public class ZeroCoverageBaselineTests
         await Assert.That(r.ExitCode).IsNotEqualTo(1).Because(r.Merged);
     }
 
+    /// <summary>`mutato doctor --run` runs the baseline under --baseline-only: the refusal still hands it the suite's
+    /// timings, so it reports the suite as timed, not as a pass that never finished.</summary>
+    [Test]
+    public async Task Doctor_still_times_a_suite_whose_baseline_reached_no_mutant()
+    {
+        Harness.CleanFixture("ZeroCoverage");
+        var fx = Harness.Fixture("ZeroCoverage");
+
+        var r = Harness.Run("dotnet",
+            ["exec", Harness.MutateDll, "doctor", "--run", "--plain",
+                "--project", Path.Combine(fx, "ZeroCoverage", "ZeroCoverage.csproj"),
+                "--test-project", Path.Combine(fx, "ZeroCoverage.Tests", "ZeroCoverage.Tests.csproj")],
+            fx, timeoutSec: 420);
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdErr).Contains("no test reached any mutant");
+        await Assert.That(r.StdOut).Contains("ZeroCoverage.Tests, timed").Because(r.Merged);
+        await Assert.That(r.StdOut).DoesNotContain("didn't finish").Because(r.Merged);
+        await Assert.That(r.ExitCode).IsEqualTo(1).Because(r.Merged);
+    }
+
     [Test]
     public async Task Baseline_only_reports_a_baseline_that_reached_no_mutant_as_a_failure()
     {

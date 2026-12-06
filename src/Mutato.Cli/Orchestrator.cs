@@ -456,7 +456,16 @@ public static partial class Orchestrator
         if (catalog.Count > 0 && plan is { Filter: null, Files: null, Since: null }
             && scored.All(s => s.Baseline.Failed == 0 && s.ReachedNothing))
         {
-            return await RefuseReachedNothingAsync(ui, targets, scored);
+            var refused = await RefuseReachedNothingAsync(ui, targets, scored);
+            // The suites did run: `mutato doctor --run` still times them, and the exit says the run can't be trusted.
+            if (plan.BaselineOnly)
+            {
+                foreach (var s in scored)
+                {
+                    onBaseline?.Invoke(s.Digest());
+                }
+            }
+            return refused;
         }
         if (plan.BaselineOnly)
         {

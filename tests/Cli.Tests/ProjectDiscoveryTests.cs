@@ -423,14 +423,37 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(ProjectDiscovery.OutOfProcessAdapter(suite)).IsEqualTo("Fixie.TestAdapter");
     }
 
+    /// <summary>Only the suite's own unconditional reference is read before the build. One a build file above it, a
+    /// <c>Condition</c> or a referenced helper brings in may not reach this suite's build (MSBuild imports only the
+    /// nearest Directory.Build.props; a helper can keep its packages private), so it is left to the host gate, which
+    /// sees the adapter beside the built tests.</summary>
     [Test]
-    public async Task An_out_of_process_adapter_is_found_in_a_build_file_above_the_suite()
+    public async Task An_adapter_the_suite_may_not_build_with_is_left_to_the_host_gate()
     {
-        Write("tests/Directory.Build.props",
+        Write("Directory.Build.props",
             """<Project><ItemGroup><PackageReference Include="Fixie.TestAdapter" /></ItemGroup></Project>""");
-        var suite = Project("tests/Foo.Tests", "Foo.Tests");
+        var helper = Write("tests/Helper/Helper.csproj",
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup><PackageReference Include="Fixie.TestAdapter" PrivateAssets="all" /></ItemGroup>
+            </Project>
+            """);
+        var suite = Write("tests/Foo.Tests/Foo.Tests.csproj",
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <PackageReference Include="xunit.v3" />
+                <PackageReference Include="Fixie.TestAdapter" Condition="'$(MSBuildProjectName)' == 'FixieTests'" />
+              </ItemGroup>
+              <ItemGroup Condition="'$(UseFixie)' == 'true'">
+                <PackageReference Include="Fixie.TestAdapter" />
+              </ItemGroup>
+              <ItemGroup><ProjectReference Include="../Helper/Helper.csproj" /></ItemGroup>
+            </Project>
+            """);
 
-        await Assert.That(ProjectDiscovery.OutOfProcessAdapter(suite)).IsEqualTo("Fixie.TestAdapter");
+        await Assert.That(ProjectDiscovery.OutOfProcessAdapter(suite)).IsNull();
+        await Assert.That(ProjectDiscovery.OutOfProcessAdapter(helper)).IsEqualTo("Fixie.TestAdapter");
     }
 
     [Test]
