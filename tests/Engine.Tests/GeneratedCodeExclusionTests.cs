@@ -87,13 +87,14 @@ public class GeneratedCodeExclusionTests
     [Test]
     public async Task A_build_left_with_no_mutants_stops_before_the_baseline()
     {
-        // The only file in scope is generated: the run says so, names the flag, and never starts the suite (#822).
+        // The only file in scope is generated: the run says so, names the flag, and never starts the suite (#822). The
+        // count is of the generated files in scope (Widgets.g.cs), not the target's (Legacy.cs is outside --files).
         var (mutate, rows) = Run("--files", "Widgets.g.cs");
 
         await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
         await Assert.That(mutate.ExitCode).IsEqualTo(0).Because(mutate.Merged);
         await Assert.That(mutate.Merged).Contains(
-            "no mutants in Widgets.g.cs after skipping 2 generated file(s): pass --include-generated to mutate them");
+            "no mutants in Widgets.g.cs after skipping 1 generated file(s): pass --include-generated to mutate them");
         await Assert.That(mutate.Merged).DoesNotContain("baseline green");
         await Assert.That(mutate.Merged).Contains("stops before the baseline");
         await Assert.That(rows).IsEmpty();
