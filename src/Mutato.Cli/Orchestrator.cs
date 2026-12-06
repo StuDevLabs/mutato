@@ -649,12 +649,12 @@ public static partial class Orchestrator
         {
             ReportSuites(ui, suites, catalog);
         }
-        // #820: a run whose warm runs never got past the suite's set-up observed nothing, and its hard kills would
+        // #820: a run whose warm runs all stuck with no test running observed nothing, and its hard kills would
         // read as hangs a later run could reuse without running them: the history stays as it was.
         if (history is not null && stats.SystemicHardKills > 0)
         {
             ui.Report(
-                "  history   : not written — no warm run got past the suite's set-up, so this run observed no verdict");
+                "  history   : not written — every warm run was hard-killed with no test running, so this run observed no verdict");
         }
         else if (history is not null)
         {
@@ -3411,7 +3411,7 @@ public static partial class Orchestrator
         public long WarmMs;
         public int TimeoutKilled, CrashKilled;
         /// <summary>Warm runs that answered, runs hard-killed with no test running (in the suite's set-up or teardown),
-        /// and runs hard-killed otherwise (#820). Only the second: no warm run got past the suite's set-up, so its hard
+        /// and runs hard-killed otherwise (#820). Only the second: every warm run stuck in the suite's set-up or teardown, so its hard
         /// kills say nothing about the mutants, and the run gives no score.</summary>
         public int RunsAnswered, SetupHardKills, TestHardKills;
         /// <summary>Every replacement worker a lane started (<see cref="SwapWorkerAsync"/>): after a hard kill, a
@@ -6321,7 +6321,8 @@ public static partial class Orchestrator
             WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, reportedCoverage ??= ctx.ReportedCoverage(),
                 TrustNotesOf(),
                 ctx.TargetOf,
-                ctx.Tests));
+                ctx.Tests,
+                noScore: sweep.SystemicHardKills > 0 ? RunSummary.SystemicNoteFor(sweep.SystemicHardKills) : null));
             RunReporter.Current?.ReportWritten(hf);
         }
         // A detached run (#641) also keeps every mutant in a form its queries read: handle, change, verdict, tests.
@@ -6333,7 +6334,7 @@ public static partial class Orchestrator
                 TrustNotesOf(), ctx.TargetOf, ctx.TargetFileName, sweep.TimeoutKilled + sweep.CrashKilled,
                 ctx.Aborted, divergent: ctx.Audit?.Divergences.Select(d => d.Mutant.Id).ToList()));
         }
-        // #820: no warm run got past the suite's set-up, so nothing here is a result: 1, as an empty baseline exits.
+        // #820: every warm run stuck with no test running, so nothing here is a result: 1, as an empty baseline exits.
         return sweep.SystemicHardKills > 0 && !ctx.Aborted
             ? ExitCodes.NoResult
             : ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak);

@@ -28,12 +28,16 @@ public sealed record RunSummary(
     int Unverified = 0,
     // A non-idempotent suite's failures, when they stay in a class or two (#685).
     RecheckLeak? Leak = null,
-    // Warm runs hard-killed in the suite's set-up, when every warm run was (#820): no score.
+    // Warm runs hard-killed with no test running, when every warm run was (#820): no score.
     int SystemicHardKills = 0)
 {
-    /// <summary>What the score line says instead of a number when no warm run got past its set-up (#820).</summary>
-    internal string SystemicNote =>
-        $"no score: all {SystemicHardKills} warm run(s) were hard-killed in the suite's set-up, with no test running";
+    /// <summary>What the score line says instead of a number when every warm run was hard-killed with no test running
+    /// (#820).</summary>
+    internal string SystemicNote => SystemicNoteFor(SystemicHardKills);
+
+    /// <summary><see cref="SystemicNote"/> for <paramref name="hardKills"/> such runs: the HTML report says it too.</summary>
+    internal static string SystemicNoteFor(int hardKills) =>
+        $"no score: all {hardKills} warm run(s) were hard-killed with no test running, in set-up or teardown";
 }
 
 /// <summary>
@@ -167,10 +171,10 @@ public static class SummaryRenderer
         // #820: before the #170 rows, because this one voids every warm verdict, not some.
         if (s.SystemicHardKills > 0)
         {
-            yield return ("trust", $"{C(color, Red, "⚠ systemic: no warm run got past the suite's set-up")} "
-                + C(color, "dim", $"— all {s.SystemicHardKills} were hard-killed with no test running (stuck in its "
-                    + "fixtures, a container that won't start), not by the mutants, so their kills are no result and the "
-                    + "run gives no score; `dotnet test` on the suite shows whether its set-up runs"));
+            yield return ("trust", $"{C(color, Red, "⚠ systemic: every warm run was hard-killed with no test running")} "
+                + C(color, "dim", $"— all {s.SystemicHardKills} stuck in the suite's set-up or teardown (its fixtures, a "
+                    + "container that won't start or stop), not on a mutant, so their kills are no result and the run gives "
+                    + "no score; `dotnet test` on the suite shows whether its fixtures run"));
         }
         // Both #170 rows can invalidate everything above them, so they sit directly under the
         // outcome they qualify rather than down in the footnotes.
@@ -236,7 +240,7 @@ public static class SummaryRenderer
 
     internal static (double Score, bool Measured) MeasuredScore(RunSummary s)
     {
-        // #820: kills of runs that never got past the suite's set-up measure nothing, so there is no score to show.
+        // #820: kills of runs stuck with no test running measure nothing, so there is no score to show.
         if (s.SystemicHardKills > 0)
         {
             return (0, false);

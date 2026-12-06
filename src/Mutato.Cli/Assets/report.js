@@ -80,7 +80,8 @@
   const active = new Map();    // `${fi}|${line}` -> mutant id
 
   const scoreCls = v => v >= 80 ? "good" : v >= 60 ? "warn" : "bad";
-  const scoreTxt = (c, dp = 1) => c.k + c.s + c.n ? c.score.toFixed(dp) + "%" : "–";  // no scored mutants → no score
+  // No scored mutants, or a run whose every warm run stuck with no test running (#820, R.noScore): no score.
+  const scoreTxt = (c, dp = 1) => c.k + c.s + c.n && !R.noScore ? c.score.toFixed(dp) + "%" : "–";
   const meter = (c, h, anim) => {
     const t = Math.max(c.k + c.s + c.u + c.n + c.p, 1);
     const seg = (w, k) => {
@@ -94,10 +95,10 @@
     // The run's counts (R.totals), the ones the gate reads: they include scored mutants with no source to list,
     // which the per-file counts don't.
     const t = { k: R.totals.killed, s: R.totals.survived, n: R.totals.noCoverage, u: R.totals.unverified || 0 };
-    const all = t.k + t.s + t.n;
+    const all = R.noScore ? 0 : t.k + t.s + t.n;
     const allPct = all ? 100 * t.k / all : 0;
     const uv = t.u ? `<div class="allscore uv" title="${esc(UV_TITLE)}"><b>${t.u}</b> unverified survivor${t.u > 1 ? "s" : ""} left out</div>` : "";
-    return `<div class="score${all ? " " + scoreCls(allPct) : ""}">${all ? allPct.toFixed(1) + "%" : "–"}<small>mutation score</small></div>` + uv;
+    return `<div class="score${all ? " " + scoreCls(allPct) : R.noScore ? " bad" : ""}" ${R.noScore ? `title="${esc(R.noScore)}"` : ""}>${all ? allPct.toFixed(1) + "%" : "–"}<small>${R.noScore ? "no score" : "mutation score"}</small></div>` + uv;
   }
 
   // ── skeleton ──

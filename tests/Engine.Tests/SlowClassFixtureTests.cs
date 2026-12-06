@@ -41,7 +41,7 @@ public class SlowClassFixtureTests
         await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
         // No result to trust: exit 1, as an empty baseline exits, and no score printed.
         await Assert.That(r.ExitCode).IsEqualTo(1).Because(r.Merged);
-        await Assert.That(r.StdOut).Contains("hard-killed in the suite's set-up").Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("hard-killed with no test running").Because(r.Merged);
         await Assert.That(r.StdOut).DoesNotContain("100.0%").Because(r.Merged);
         await Assert.That(File.Exists(report)).IsTrue().Because(r.Merged);
     }

@@ -24,7 +24,8 @@ public static class HtmlReport
         IReadOnlyDictionary<int, string[]>? coveredBy = null,
         IReadOnlyList<string>? trustNotes = null,
         Func<Mutant, string>? targetOf = null,
-        ReportTests? tests = null)
+        ReportTests? tests = null,
+        string? noScore = null)
     {
         tests ??= ReportTests.None;
         // CompileError mutants are engine artifacts (backstop-reverted), not test
@@ -67,6 +68,12 @@ public static class HtmlReport
             // Survivors not verified (#682): first touch, over the reroute budget. Not in "survived" or the score.
             w.WriteNumber("unverified", outcome.Unverified);
             w.WriteEndObject();
+            // Why the run gives no score (#820): every warm run stuck with no test running, so the page shows no
+            // percentage anywhere, as the console shows none, and its trust note says why.
+            if (noScore is not null)
+            {
+                w.WriteString("noScore", noScore);
+            }
             // Trust notes (#170): whatever the run learned about whether these verdicts can be
             // believed — an isolation-audit divergence, a suite that is not idempotent in-process.
             // They have to live HERE and not only on stdout: this report is where mutants are
