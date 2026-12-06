@@ -147,7 +147,9 @@ A large all-literal collection is treated as data when it is either:
 
 ### What counts as a table "entry"
 
-An entry is *immutable data* (`IsDataEntry`) when it is a literal, a unary-signed literal, an object
+An entry is *immutable data* (`IsDataEntry`) when it is a literal, a unary-signed literal, a constant
+expression the compiler folds (`Kind.Read | Kind.Write`, `1 << 4`, an enum member: AsmArm64's
+generated register table had 1,375 `MRS | MSR` entries, each its own cold `.cctor` mutant, #827), an object
 creation whose constructor arguments and initializer values are themselves data
 (`new("string", format: "date")`, `new()`), or a `[key] = value` dictionary entry whose **value** is
 data (the key is table structure, not mutated content). This is broader than "bare literal": a static
@@ -166,7 +168,7 @@ for now; revisit with a "never written after init" data-flow check if it proves 
 The residual risk is a **false positive** — a data-context collection whose elements are
 semantically load-bearing (magic protocol constants where each value matters). Mitigations: a
 conservative size threshold (`> DataTableMinElements`), an all-elements-are-data requirement
-(literals or literal-argument creations — never a computed value), and A3-as-default (never a
+(literals, compile-time constants or literal-argument creations — never a value computed at run time), and A3-as-default (never a
 *silent* drop — the table always contributes its one "is it used" verdict). `--data-detail` restores
 full per-entry mutation for anyone who wants it.
 
