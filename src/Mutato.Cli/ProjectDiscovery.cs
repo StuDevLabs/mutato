@@ -587,8 +587,9 @@ public static class ProjectDiscovery
     /// <summary>
     /// The suites a run given targets but no suites takes (ADR 0002): every test project under <paramref name="root"/>
     /// that reaches one of <paramref name="targets"/> and is named for one it reaches ("Foo.Tests" -> Foo) or
-    /// references one directly. A benchmark or sample project is never taken, as discovery never picks one (#614).
-    /// In the order they sweep in: a suite named for a target that other targets of the run depend on first, then the
+    /// references one directly. A benchmark or sample project is never taken, as discovery never picks one (#614),
+    /// unless one of the targets it reaches is a harness project too: a target the user named under fixtures/ or
+    /// samples/ keeps the suites beside it (mutato's own engine fixtures, run from the repo root). In the order they sweep in: a suite named for a target that other targets of the run depend on first, then the
     /// rest named for one, then those that only reference one, each by path.
     /// </summary>
     public static IReadOnlyList<string> SuitesFor(IReadOnlyList<string> targets, string root)
@@ -598,12 +599,13 @@ public static class ProjectDiscovery
         var found = new List<string>();
         foreach (var project in FindProjects(root))
         {
-            if (!IsTestProject(project) || harness.Contains(project) || !HasTestFramework(project))
+            if (!IsTestProject(project) || !HasTestFramework(project))
             {
                 continue;
             }
             var reach = ReferenceClosure([project]).Select(PathCanon.Full).Where(wanted.Contains).ToList();
             if (reach.Count > 0
+                && (!harness.Contains(project) || reach.Any(harness.Contains))
                 && (reach.Any(t => ExactNameMatch(project, t)) || ProjectRefs(project)
                     .Select(PathCanon.Full)
                     .Any(wanted.Contains)))

@@ -228,6 +228,28 @@ public class InitSelectionTests : IDisposable
         await Assert.That(Names(picked.Targets)).IsEqualTo("SageFs");
     }
 
+    /// <summary>A target the user names keeps its suites wherever it sits: under fixtures/ and outside the root solution
+    /// (mutato's own engine fixtures, run with --project from the repo root), its suites are harnesses only beside a
+    /// target that isn't one.</summary>
+    [Test]
+    public async Task A_named_target_under_a_harness_folder_still_gets_its_suites()
+    {
+        var foo = Project("src/Foo", "Foo");
+        var fooTests = Project("test/Foo.Tests", "Foo.Tests", foo);
+        var lib = Project("tests/fixtures/LeftOut/Lib", "Lib");
+        var libTests = Project("tests/fixtures/LeftOut/Lib.Tests", "Lib.Tests", lib);
+        Project("tests/fixtures/LeftOut/Foo.Bench.Tests", "Foo.Bench.Tests", foo);
+        File.WriteAllText(Path.Combine(_root, "Foo.slnx"), """
+            <Solution>
+              <Project Path="src/Foo/Foo.csproj" />
+              <Project Path="test/Foo.Tests/Foo.Tests.csproj" />
+            </Solution>
+            """);
+
+        await Assert.That(ProjectDiscovery.SuitesFor([lib], _root)).IsEquivalentTo([PathCanon.Full(libTests)]);
+        await Assert.That(ProjectDiscovery.SuitesFor([foo], _root)).IsEquivalentTo([PathCanon.Full(fooTests)]);
+    }
+
     /// <summary>A root solution is a signal only when it lists a suite: one that lists the library alone says nothing
     /// about where the tests are. The classic .sln format is read too.</summary>
     [Test]
