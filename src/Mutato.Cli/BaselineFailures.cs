@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace Mutato.Cli;
@@ -215,7 +216,8 @@ internal static class BaselineFailures
     /// <summary>A copy of the library in the folder of the test project or of a project it references, outside the
     /// test output: what a build step fetched or unpacked there.</summary>
     /// <remarks>A copy under an obj/ or other folder comes before one in a bin/ folder: the build step's own copy
-    /// names the cause, where a plain build's output only shows that a second build deployed it.</remarks>
+    /// names the cause, where a plain build's output only shows that a second build deployed it. Then the copy for the
+    /// running RID (runtimes/linux-x64/) before those for others.</remarks>
     static string? FetchedCopy(string name, string testsProject, string testOutput)
     {
         var output = Path.GetFullPath(testOutput);
@@ -224,7 +226,10 @@ internal static class BaselineFailures
             .Distinct(PathCanon.Comparer)
             .SelectMany(folder => CopiesOf(name, folder))
             .Where(f => !Under(f, output))
-            .OrderBy(f => f.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains("bin"))
+            .Select(f => (Path: f, Segments: f.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)))
+            .OrderBy(f => f.Segments.Contains("bin"))
+            .ThenBy(f => !f.Segments.Contains(RuntimeInformation.RuntimeIdentifier, StringComparer.OrdinalIgnoreCase))
+            .Select(f => f.Path)
             .FirstOrDefault();
 
         static bool Under(string path, string folder) =>

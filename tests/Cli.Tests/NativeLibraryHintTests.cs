@@ -67,6 +67,24 @@ public class NativeLibraryHintTests
     }
 
     [Test]
+    public async Task The_copy_for_the_running_rid_is_named_before_the_others()
+    {
+        // DuckDB.NET's target fetches every platform's library: linux-arm64 sorts before linux-x64.
+        var tests = DuckDbLayout();
+        var rid = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
+        foreach (var other in new[] { "aaa-x64", "linux-arm64", "osx", "win-arm64", "zzz-x64" })
+        {
+            Touch($"DuckDB.NET.Bindings/obj/runtimes/{other}/native/libduckdb.so");
+        }
+        Touch($"DuckDB.NET.Bindings/obj/runtimes/{rid}/native/libduckdb.so");
+
+        var hint = BaselineFailures.NativeLibraryHint([DuckDbFailure()], TestOutput, dir, tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(Path.Combine("runtimes", rid, "native", "libduckdb.so"));
+    }
+
+    [Test]
     public async Task No_copy_anywhere_still_names_the_library_and_the_empty_output()
     {
         var tests = DuckDbLayout();
