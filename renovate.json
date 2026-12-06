@@ -132,6 +132,11 @@
       "description": "NUnitStderrVsTest deliberately pins NUnit 3.13.3 with NUnit3TestAdapter 4.5.0 and Test.Sdk 17.6.2 (the versions ImTools and DryIoc ship): below 3.14 NUnit routes to the in-process VSTest host, where the adapter echoes captured stderr back as a message (#819, guarded by VsTestHostTests).",
       "matchFileNames": ["tests/fixtures/NUnitStderrVsTest/**"],
       "enabled": false
+    },
+    {
+      "description": "MixedAdapterVsTest deliberately pins MSTest 1.1.18 beside NUnit 4.5.1 on NUnit3TestAdapter 4.6.0 and Test.Sdk 17.12.0 (TestBase.Tests' versions): the fixture exists to prove each case of a two-adapter suite reaches its own executor, which MSTest 1.x punished by crashing on an NUnit case (#851, guarded by VsTestHostTests).",
+      "matchFileNames": ["tests/fixtures/MixedAdapterVsTest/**"],
+      "enabled": false
     }
   ]
 }
