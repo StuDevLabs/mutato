@@ -127,6 +127,11 @@
       "description": "NUnit3VsTest deliberately pins NUnit 3.14.0 with NUnit3TestAdapter 4.6.0 and Test.Sdk 17.10.0 (the versions NCrontab ships): the fixture exists to prove the in-process VSTest host can load an NUnit 3 framework more than once per process, which NUnit 4 changed (#642, guarded by VsTestHostTests).",
       "matchFileNames": ["tests/fixtures/NUnit3VsTest/**"],
       "enabled": false
+    },
+    {
+      "description": "NUnitStderrVsTest deliberately pins NUnit 3.13.3 with NUnit3TestAdapter 4.5.0 and Test.Sdk 17.6.2 (the versions ImTools and DryIoc ship): below 3.14 NUnit routes to the in-process VSTest host, where the adapter echoes captured stderr back as a message (#819, guarded by VsTestHostTests).",
+      "matchFileNames": ["tests/fixtures/NUnitStderrVsTest/**"],
+      "enabled": false
     }
   ]
 }
