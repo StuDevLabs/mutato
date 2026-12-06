@@ -21,15 +21,44 @@ public class GuiFeedTests
     /// <summary>A reader that stopped with its pipe still open: a write waits until the stream is closed under it.</summary>
     private sealed class StalledStream : MemoryStream
     {
-        private readonly TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ManualResetEventSlim closed = new();
 
-        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default) =>
-            new(closed.Task);
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            closed.Wait();
+            throw new ObjectDisposedException(nameof(StalledStream));
+        }
 
         protected override void Dispose(bool disposing)
         {
-            closed.TrySetException(new ObjectDisposedException(nameof(StalledStream)));
+            closed.Set();
             base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>Notes whether any write came from a thread-pool thread.</summary>
+    private sealed class PoolWatchingStream : MemoryStream
+    {
+        public volatile bool WroteOnPool;
+
+        public override void Write(ReadOnlySpan<byte> buffer) => Write(buffer.ToArray(), 0, buffer.Length);
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            WroteOnPool |= Thread.CurrentThread.IsThreadPoolThread;
+            base.Write(buffer, offset, count);
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken ct)
+        {
+            WroteOnPool = true;
+            return base.WriteAsync(buffer, offset, count, ct);
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
+        {
+            WroteOnPool = true;
+            return base.WriteAsync(buffer, ct);
         }
     }
 
@@ -181,6 +210,24 @@ public class GuiFeedTests
         await Assert.That(await lost.Task.WaitAsync(TimeSpan.FromSeconds(5))).IsEqualTo("window");
         await feed.CloseAsync(TimeSpan.FromSeconds(5));
         await Assert.That(Lines(good.ToArray()).Count).IsEqualTo(200);
+    }
+
+    [Test]
+    public async Task A_sink_drains_on_a_thread_of_its_own_not_the_pool()
+    {
+        // A run that keeps the pool busy once starved the drain until close gave up on it, losing the whole feed
+        // file (#815): the drain writes synchronously from its own thread, so nothing it does waits on the pool.
+        var sink = new PoolWatchingStream();
+        var feed = new GuiFeed(("mem", sink));
+        for (var i = 0; i < 20; i++)
+        {
+            feed.Emit("warm", w => w.WriteNumber("id", i));
+            await Task.Yield();
+        }
+        await feed.CloseAsync(TimeSpan.FromSeconds(5));
+
+        await Assert.That(Lines(sink.ToArray()).Count).IsEqualTo(20);
+        await Assert.That(sink.WroteOnPool).IsFalse();
     }
 
     [Test]
