@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Diagnostics;
 using System.Text.Json;
-using System.Threading.Channels;
 
 namespace Mutato.Cli;
 
@@ -11,14 +10,15 @@ namespace Mutato.Cli;
 /// anything in it, so nothing here may slow or stop the run.
 /// <para>
 /// A line is serialised on the caller's thread, so its <c>ms</c> is the moment of the event, and handed to each
-/// sink's own queue. Each sink drains on a task of its own, so a window that stops reading can't hold up the
-/// file, and no caller ever waits on either. The queues are unbounded rather than bounded: dropping a verdict
-/// would mislead the window, and blocking would slow the run, so neither is allowed. A sink that falls behind
-/// collapses instead: of the progress-only events in what it drains at once (<c>build</c>, <c>coverage</c>,
-/// <c>eta</c>), only the last of each is written, since each says the whole of where things stand. Everything
-/// else is bounded by the catalog, a line or two per mutant. A reader that stops altogether while its pipe stays
-/// open (a hung window) would still let the queue grow for as long as the run lasts, so a sink with more than
-/// <see cref="MaxBacklog"/> characters queued and unwritten is dropped as a failed one is, and its queue let go.
+/// sink's own queue. Each sink drains on a thread of its own, not the pool's, so a window that stops reading can't
+/// hold up the file, a run that keeps the pool busy can't hold up either, and no caller ever waits on them. The
+/// queues are unbounded rather than bounded: dropping a verdict would mislead the window, and blocking would slow
+/// the run, so neither is allowed. A sink that falls behind collapses instead: of the progress-only events in what
+/// it drains at once (<c>build</c>, <c>coverage</c>, <c>eta</c>), only the last of each is written, since each says
+/// the whole of where things stand. Everything else is bounded by the catalog, a line or two per mutant. A reader
+/// that stops altogether while its pipe stays open (a hung window) would still let the queue grow for as long as
+/// the run lasts, so a sink with more than <see cref="MaxBacklog"/> characters queued and unwritten is dropped as a
+/// failed one is, and its queue let go.
 /// </para>
 /// <para>
 /// A sink whose write fails (the window was closed, the disk filled) is dropped, and <see cref="SinkLost"/> says
@@ -143,11 +143,14 @@ internal sealed class GuiFeed : IAsyncDisposable
 
     private sealed class Sink
     {
-        private readonly Channel<Entry> queue = Channel.CreateUnbounded<Entry>(
-            new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+        /// <summary>Guards the queue; an object, since the drain waits on it (<see cref="Monitor.Wait(object)"/>).
+        /// </summary>
+        private readonly object gate = new();
+        private readonly Queue<Entry> queue = new();
         private readonly Stream stream;
         private readonly GuiFeed owner;
-        private readonly Task drain;
+        private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool completed;
         private volatile bool lost;
         private int lostOnce;
         private long backlog;
@@ -157,7 +160,9 @@ internal sealed class GuiFeed : IAsyncDisposable
             Name = name;
             this.stream = stream;
             this.owner = owner;
-            drain = Task.Run(DrainAsync);
+            // A thread of its own, not the pool's: a run that keeps the pool busy can't hold up its feed, and a
+            // window that stops reading blocks this thread rather than one the run needs (issue #815).
+            new Thread(Drain) { IsBackground = true, Name = $"gui feed: {name}" }.Start();
         }
 
         public string Name
@@ -192,7 +197,28 @@ internal sealed class GuiFeed : IAsyncDisposable
                 });
                 return;
             }
-            queue.Writer.TryWrite(e);
+            lock (gate)
+            {
+                if (completed)
+                {
+                    return;
+                }
+                queue.Enqueue(e);
+                if (queue.Count == 1)
+                {
+                    Monitor.Pulse(gate);
+                }
+            }
+        }
+
+        /// <summary>No more lines: the drain writes what is queued, then ends.</summary>
+        private void Complete()
+        {
+            lock (gate)
+            {
+                completed = true;
+                Monitor.Pulse(gate);
+            }
         }
 
         /// <summary>Stops taking lines and says so, once: <paramref name="offThread"/> from under the feed's order
@@ -200,7 +226,7 @@ internal sealed class GuiFeed : IAsyncDisposable
         private void Fail(bool offThread = false)
         {
             lost = true;
-            queue.Writer.TryComplete();
+            Complete();
             if (Interlocked.Exchange(ref lostOnce, 1) == 0)
             {
                 if (offThread)
@@ -214,41 +240,61 @@ internal sealed class GuiFeed : IAsyncDisposable
             }
         }
 
-        private async Task DrainAsync()
+        /// <summary>The next batch, everything queued at once, or null once the sink is completed and empty or lost.
+        /// Waits for a line while there is none.</summary>
+        private List<Entry>? Take()
         {
-            var batch = new List<Entry>();
+            lock (gate)
+            {
+                while (queue.Count == 0 && !completed)
+                {
+                    Monitor.Wait(gate);
+                }
+                if (queue.Count == 0 || lost)
+                {
+                    return null;
+                }
+                var batch = new List<Entry>(queue.Count);
+                while (queue.TryDequeue(out var e))
+                {
+                    batch.Add(e);
+                }
+                return batch;
+            }
+        }
+
+        private void Drain()
+        {
             var text = new System.Text.StringBuilder();
             try
             {
-                while (await queue.Reader.WaitToReadAsync())
+                while (Take() is { } batch)
                 {
-                    batch.Clear();
-                    var taken = 0L;
-                    while (queue.Reader.TryRead(out var e))
-                    {
-                        batch.Add(e);
-                        taken += e.Line.Length;
-                    }
-                    Interlocked.Add(ref backlog, -taken);
+                    Interlocked.Add(ref backlog, -batch.Sum(e => (long)e.Line.Length));
 
                     text.Clear();
                     foreach (var e in Collapse(batch))
                     {
                         text.Append(e.Line).Append('\n');
                     }
-                    var bytes = System.Text.Encoding.UTF8.GetBytes(text.ToString());
-                    await stream.WriteAsync(bytes);
-                    await stream.FlushAsync();
+                    stream.Write(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
+                    stream.Flush();
                 }
             }
-            catch (Exception e) when (e is IOException or ObjectDisposedException or NotSupportedException
-                                          or InvalidOperationException or UnauthorizedAccessException)
+            catch (Exception)
             {
+                // Whatever the stream threw, the sink is lost and never the run: on a thread of its own, an exception
+                // let out would end the process.
                 Fail();
-                while (queue.Reader.TryRead(out _))
+            }
+            finally
+            {
+                lock (gate)
                 {
                     // Let go of what will never be written.
+                    queue.Clear();
                 }
+                drained.TrySetResult();
             }
         }
 
@@ -275,9 +321,9 @@ internal sealed class GuiFeed : IAsyncDisposable
 
         public async Task CloseAsync(TimeSpan patience)
         {
-            queue.Writer.TryComplete();
-            await Task.WhenAny(drain, Task.Delay(patience));
-            if (!drain.IsCompleted)
+            Complete();
+            await Task.WhenAny(drained.Task, Task.Delay(patience));
+            if (!drained.Task.IsCompleted)
             {
                 // Still blocked writing to a reader that stopped: closing under it fails that write, which ends the
                 // drain. The stream is not ours to wait on any longer, and what it never took is said like a failure.
