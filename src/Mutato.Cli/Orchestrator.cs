@@ -267,7 +267,8 @@ public static partial class Orchestrator
                 $"{catalog.Count:N0} of {total:N0} mutants intersect lines changed since {RunCards.Esc(plan.Since!)}");
             if (catalog.Count == 0 && !plan.BaselineOnly)
             {
-                return SinceNothingToMutate(plan, "no mutants in the changed lines");
+                return SinceNothingToMutate(plan, "no mutants in the changed lines",
+                    GeneratedInScope(GeneratedSkips(builds), plan.Files, sinceScope.ChangedFiles));
             }
         }
         // A build that left nothing to mutate stops here, before the baseline (#822): ImTools, all of whose source
@@ -275,12 +276,8 @@ public static partial class Orchestrator
         // its point is the suite green-check, not the mutants.
         if (catalog.Count == 0 && !plan.BaselineOnly)
         {
-            // A target an earlier suite built is read again by a later one, and a per-run sidecar only the first time.
-            var skipped = builds.SelectMany(b => b.Parts)
-                .GroupBy(p => p.Project, PathCanon.Comparer)
-                .Select(g => g.Select(p => p.Generated).MaxBy(s => s.Files.Count)!)
-                .ToList();
-            return NothingToMutate(plan, NothingToMutateWhy(skipped, ScopeLabel(plan)));
+            return NothingToMutate(plan,
+                NothingToMutateWhy(GeneratedInScope(GeneratedSkips(builds), plan.Files, null), ScopeLabel(plan)));
         }
 
         // The second unmutated pass's memory (#549) keys on every file beside a suite's tests, so it is read before
@@ -6214,25 +6211,48 @@ public static partial class Orchestrator
     /// <summary>--since found nothing to run: report the empty scope as a pass (exit 0).
     /// An empty Stryker JSON is still written when asked for, so CI report parsers see a
     /// well-formed artifact; the HTML report is skipped — this message is the artifact.</summary>
-    private static int SinceNothingToMutate(RunPlan plan, string why)
+    private static int SinceNothingToMutate(RunPlan plan, string why, int generated = 0)
     {
         var baseSha = plan.SinceScope!.BaseSha;
         var mergeBase = baseSha[..Math.Min(12, baseSha.Length)];
-        Console.WriteLine($"  --since {plan.Since}: {why} since merge-base {mergeBase} — nothing to mutate.");
+        // Changed files skipped as generated are the one cause a flag undoes (#822).
+        var hint = generated > 0
+            ? $"; {generated} changed file(s) were skipped as generated: pass --include-generated to mutate them"
+            : "";
+        Console.WriteLine($"  --since {plan.Since}: {why} since merge-base {mergeBase} — nothing to mutate{hint}.");
         // A detached run's status says so too, or `status` reads a bare "completed" (#685).
-        RunReporter.Current?.NothingToMutate($"{why} since {plan.Since}, merge-base {mergeBase}");
+        RunReporter.Current?.NothingToMutate($"{why} since {plan.Since}, merge-base {mergeBase}{hint}");
         return WriteEmptyReport(plan);
     }
 
-    /// <summary>Why a build left no mutants (#822): the generated files it skipped, when it skipped any, since that is
-    /// the one a flag undoes; otherwise the scope that held none.</summary>
-    internal static string NothingToMutateWhy(IReadOnlyList<GeneratedSkip> skipped, string scope)
+    /// <summary>What each target's compile skipped as generated. A target an earlier suite built is read again by a
+    /// later one, and a per-run sidecar only the first time, so each target's fullest record stands.</summary>
+    private static List<GeneratedSkip> GeneratedSkips(IEnumerable<BuildOutput> builds) =>
+        builds.SelectMany(b => b.Parts)
+            .GroupBy(p => p.Project, PathCanon.Comparer)
+            .Select(g => g.Select(p => p.Generated).MaxBy(s => s.Files.Count)!)
+            .ToList();
+
+    /// <summary>How many of the skipped generated files the run's scope would otherwise have mutated (#822): those
+    /// <paramref name="files"/> (--files) matches, and, under --since, those in <paramref name="changed"/>. A generated
+    /// file outside the scope is no reason the scope is empty, so it earns no --include-generated hint.</summary>
+    internal static int GeneratedInScope(IReadOnlyList<GeneratedSkip> skipped, string? files,
+        IReadOnlyCollection<string>? changed)
     {
-        var generated = skipped.Sum(s => s.Files.Count);
-        return generated > 0
+        var globs = FileGlob.Split(files);
+        var changedSet = changed is null ? null : new HashSet<string>(changed, PathCanon.Comparer);
+        return skipped.SelectMany(s => s.Files)
+            .Distinct(PathCanon.Comparer)
+            .Count(f => (globs.Length == 0 || globs.Any(g => FileGlob.Matches(g, f)))
+                && (changedSet is null || changedSet.Contains(f)));
+    }
+
+    /// <summary>Why a build left no mutants (#822): the generated files in scope it skipped, when there are any, since
+    /// that is the one a flag undoes; otherwise the scope that held none.</summary>
+    internal static string NothingToMutateWhy(int generated, string scope) =>
+        generated > 0
             ? $"no mutants in {scope} after skipping {generated} generated file(s): pass --include-generated to mutate them"
             : $"no mutants in {scope}";
-    }
 
     /// <summary>A build that left no mutants: said, and the run ends completed with an empty report, as a --since run
     /// with nothing changed does. An empty scope passes unmeasured (<see cref="ExitCodes.IsBelowBreak"/>).</summary>
