@@ -308,6 +308,8 @@ internal static class WarmHostLoop
         {
             File.WriteAllLines(covFile + ".fail", sink.Failures);
         }
+        // Every failed test, not just the first few with details: what most of them share is a hint of its own (#828).
+        WorkerProtocol.WriteFailed(covFile, sink.FailedUids, sink.Classes);
 
         // Before COVERED, so they reach the reader that is still waiting for it: the whole suite has
         // run by now, so every library a quirk looks for has loaded if the suite uses it at all.

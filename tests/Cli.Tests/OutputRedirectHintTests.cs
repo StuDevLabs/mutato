@@ -156,10 +156,25 @@ public class OutputRedirectHintTests
     }
 
     [Test]
-    public async Task Without_a_single_project_file_the_hint_suggests_a_plain_build()
+    public async Task With_several_project_files_the_hint_names_the_folder_and_them()
     {
+        // A bare `dotnet build -c Debug` from wherever the user stands builds the wrong thing, or nothing.
         Touch("src/SpecFileGen/A.csproj");
         Touch("src/SpecFileGen/B.csproj");
+        Touch("src/SpecFileGen/bin/mutato-Debug/net10.0/SpecFileGen.dll");
+
+        var hint = BuildTooling.OutputRedirectHint(MarkdigError(), "Debug", dir);
+
+        await Assert.That(hint).Contains(
+            "dotnet build " + Path.Combine(
+                "src",
+                "SpecFileGen",
+                "<project>") + " -c Debug   (one of: A.csproj, B.csproj)");
+    }
+
+    [Test]
+    public async Task Without_a_project_file_the_hint_suggests_a_plain_build()
+    {
         Touch("src/SpecFileGen/bin/mutato-Debug/net10.0/SpecFileGen.dll");
 
         var hint = BuildTooling.OutputRedirectHint(MarkdigError(), "Debug", dir);

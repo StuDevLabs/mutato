@@ -230,6 +230,39 @@ public sealed class BuildTooling
     internal static string? OutputRedirectHint(string buildErrors, string configuration, string relativeTo,
         string? builtProject = null, bool? ignoreCase = null)
     {
+        var missing = MissingRedirectedOutput(buildErrors.Split('\n'), configuration, ignoreCase);
+        if (missing.Count == 0)
+        {
+            return null;
+        }
+
+        var (builds, outside) = PlainBuilds(missing.Select(x => x.Owner), configuration, relativeTo, builtProject);
+        return string.Join(Environment.NewLine,
+        [
+            $"  hint: the build looked for output under bin/{configuration}/ that isn't there:",
+            .. missing.Select(x => "    " + Path.GetRelativePath(relativeTo, x.Path)),
+            $"  mutato builds every project into {IsolatedOutputPrefix}{configuration}/ instead, so mutants never reach",
+            "  your real build output, and a build step that hardcodes bin/$(Configuration) can't follow it.",
+            builtProject is null
+                ? "  Build it normally once, then rerun mutato:"
+                : outside > 0
+                    ? $"  Build these normally once, in order ({Path.GetFileName(builtProject)}, last, writes the bin/{configuration}/"
+                    + " output of every project it references), then rerun mutato:"
+                    : $"  Build {Path.GetFileName(builtProject)} normally once, which writes the bin/{configuration}/ output of"
+                    + " every project it references, then rerun mutato:",
+            .. builds.Select(b => "    " + b),
+        ]);
+    }
+
+    /// <summary>The paths under a project's bin/&lt;config&gt;/ that <paramref name="lines"/> name, that aren't there,
+    /// and whose bin/mutato-&lt;config&gt;/ counterpart is (#571, #828): the redirect's doing, not the project's. Each
+    /// with the folder that owns it and the counterpart, in the order first named, once each.</summary>
+    /// <param name="fallbackBase">Where a relative path resolves on a line that names no project or file to resolve it
+    /// against: a test process's working directory, for a failure that names a process or file as the test gave it.
+    /// </param>
+    internal static IReadOnlyList<(string Path, string Owner, string Ours)> MissingRedirectedOutput(
+        IEnumerable<string> lines, string configuration, bool? ignoreCase = null, string? fallbackBase = null)
+    {
         // A path may hold spaces ("My Repo/…", "Code Gen.dll") and share a quoted command with
         // other paths, so no pattern can say where it starts or ends. Try each path start before a
         // bin/<config>/ segment and each word end after it; the filesystem picks the one meant. A
@@ -244,13 +277,17 @@ public sealed class BuildTooling
                 : RegexOptions.None);
         var origin = new Regex(@"^\s*(?:\d+>)?(?<file>\S.*?)\(\d+(?:,\d+)*\)\s*:");
         var project = new Regex(@"\[(?<file>[^\[\]]+?\.\w*proj)(?:::[^\]]*)?\]\s*$");
-        var missing = new List<(string Path, string Owner)>();
-        foreach (var line in buildErrors.Split('\n'))
+        var missing = new List<(string Path, string Owner, string Ours)>();
+        foreach (var line in lines)
         {
             string[] bases = [.. new[] { project.Match(line), origin.Match(line) }
                     .Where(b => b.Success)
                     .Select(b => Path.GetDirectoryName(Path.GetFullPath(b.Groups["file"].Value.Replace('\\', '/')))!)
                     .Distinct()];
+            if (bases.Length == 0 && fallbackBase is not null)
+            {
+                bases = [Path.GetFullPath(fallbackBase)];
+            }
             foreach (Match m in segment.Matches(line))
             {
                 var hit = (from start in PathStarts(line, m.Index, relative: bases.Length > 0)
@@ -264,44 +301,12 @@ public sealed class BuildTooling
                     .FirstOrDefault(c => !Exists(c.Path) && Exists(c.Ours));
                 if (hit.Path is not null && missing.All(x => x.Path != hit.Path))
                 {
-                    missing.Add((hit.Path, hit.Owner));
+                    missing.Add(hit);
                 }
             }
         }
 
-        if (missing.Count == 0)
-        {
-            return null;
-        }
-
-        var owners = missing.Select(x => x.Owner).Distinct()
-            .Select(owner => ProjectFiles(owner) is [var project] ? project : null);
-        // An owner the built project doesn't reference gets its own build: a plain build of the built
-        // project writes no output of a project outside its graph, hardcoded path or not.
-        var reach = builtProject is null
-            ? null
-            : ProjectDiscovery.ReferenceClosure([Path.GetFullPath(builtProject)], built: true);
-        var outside = reach is null ? [] : owners.Where(p => p is null || !reach.Contains(p)).ToList();
-        // Those come first: the built project's own build step is what reads their output.
-        var builds = (builtProject is null ? owners : outside.Append(builtProject))
-            .Select(project => project is not null
-                ? $"dotnet build {Arg(Path.GetRelativePath(relativeTo, project))} -c {Arg(configuration)}"
-                : $"dotnet build -c {Arg(configuration)}").Distinct();
-        return string.Join(Environment.NewLine,
-        [
-            $"  hint: the build looked for output under bin/{configuration}/ that isn't there:",
-            .. missing.Select(x => "    " + Path.GetRelativePath(relativeTo, x.Path)),
-            $"  mutato builds every project into {IsolatedOutputPrefix}{configuration}/ instead, so mutants never reach",
-            "  your real build output, and a build step that hardcodes bin/$(Configuration) can't follow it.",
-            builtProject is null
-                ? "  Build it normally once, then rerun mutato:"
-                : outside.Count > 0
-                    ? $"  Build these normally once, in order ({Path.GetFileName(builtProject)}, last, writes the bin/{configuration}/"
-                    + " output of every project it references), then rerun mutato:"
-                    : $"  Build {Path.GetFileName(builtProject)} normally once, which writes the bin/{configuration}/ output of"
-                    + " every project it references, then rerun mutato:",
-            .. builds.Select(b => "    " + b),
-        ]);
+        return missing;
 
         static bool Boundary(string line, int i) =>
             i == 0 || char.IsWhiteSpace(line[i - 1]) || line[i - 1] is '"' or '\'' or '-' or '=' or '(' or '[';
@@ -332,15 +337,59 @@ public sealed class BuildTooling
         }
 
         static bool Exists(string p) => File.Exists(p) || Directory.Exists(p);
+    }
+
+    /// <summary>The plain builds that write the bin/&lt;config&gt;/ output of <paramref name="owners"/>: one of
+    /// <paramref name="builtProject"/>, which writes the output of every project it references (#614), after one of
+    /// each owner outside its graph; one per owner when no project is given. With how many owners are outside.</summary>
+    internal static (IReadOnlyList<string> Builds, int Outside) PlainBuilds(IEnumerable<string> owners,
+        string configuration, string relativeTo, string? builtProject)
+    {
+        var projects = owners.Distinct().Select(owner => (Owner: owner, Project: ProjectIn(owner))).ToList();
+        // An owner the built project doesn't reference gets its own build: a plain build of the built
+        // project writes no output of a project outside its graph, hardcoded path or not.
+        var reach = builtProject is null
+            ? null
+            : ProjectDiscovery.ReferenceClosure([Path.GetFullPath(builtProject)], built: true);
+        var outside = reach is null
+            ? []
+            : projects.Where(p => p.Project is null || !reach.Contains(p.Project)).ToList();
+        // Those come first: the built project's own build step is what reads their output.
+        var builds = (builtProject is null ? projects : outside.Append((Owner: "", Project: builtProject)))
+            .Select(p => Build(p.Owner, p.Project)).Distinct().ToList();
+        return (builds, outside.Count);
+
+        string Build(string owner, string? project)
+        {
+            if (project is not null)
+            {
+                return $"dotnet build {Arg(Path.GetRelativePath(relativeTo, project))} -c {Arg(configuration)}";
+            }
+            // A folder with several projects: name it and them, rather than a bare build from wherever the user is.
+            var several = ProjectFiles(owner);
+            return several.Length > 1
+                ? $"dotnet build {Arg(Path.Combine(Path.GetRelativePath(relativeTo, owner), "<project>"))} -c {Arg(configuration)}"
+                + $"   (one of: {string.Join(", ", several.Select(Path.GetFileName).Order(StringComparer.Ordinal))})"
+                : $"dotnet build -c {Arg(configuration)}";
+        }
 
         static string Arg(string s) => s.Any(char.IsWhiteSpace) ? $"\"{s}\"" : s;
-
-        static string[] ProjectFiles(string dir) => Directory.Exists(dir)
-            ? Directory.GetFiles(dir, "*.*proj")
-                .Where(f => Path.GetExtension(f) is ".csproj" or ".fsproj" or ".vbproj")
-                .ToArray()
-            : [];
     }
+
+    /// <summary>The one project file in <paramref name="dir"/>, if it holds exactly one.</summary>
+    internal static string? ProjectIn(string dir) => ProjectFiles(dir) is [var project] ? project : null;
+
+    static string[] ProjectFiles(string dir) => Directory.Exists(dir)
+        ? Directory.GetFiles(dir, "*.*proj")
+            .Where(f => Path.GetExtension(f) is ".csproj" or ".fsproj" or ".vbproj")
+            .ToArray()
+        : [];
+
+    /// <summary>Whether mutato builds into its own bin/mutato-&lt;config&gt;/ tree (no <c>--shared-output</c>).</summary>
+    public bool Isolated => isolation.Length > 0;
+
+    /// <summary>"bin/mutato-Debug/": where mutato builds each project under <paramref name="configuration"/>.</summary>
+    internal static string IsolatedOutput(string configuration) => IsolatedOutputPrefix + configuration + "/";
 
     static void WriteIfChanged(string path, string content)
     {
