@@ -1029,21 +1029,46 @@ public sealed class BuildTooling
     // them to build is TfmPolicy's decision — this only reads what MSBuild declares.
     public string[] DetectTfms(string proj)
     {
-        var one = GetProp(proj, null, "TargetFramework");
-        if (one.Length > 0)
+        var read = ReadTfms(proj);
+        if (!read.Evaluated)
         {
-            return [one];
+            FailPropertyRead(proj, null, TfmProps, read.ExitCode, read.Stdout, read.Stderr);
         }
-
-        var many = GetProp(proj, null, "TargetFrameworks")
-            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (many.Length == 0)
+        if (read.Tfms.Length == 0)
         {
             Console.Error.WriteLine($"could not detect a TargetFramework for {proj}");
             Environment.Exit(1);
         }
-        return many;
+        return read.Tfms;
     }
+
+    /// <summary>As <see cref="DetectTfms"/>, but null where the project can't be evaluated or declares no TFM, rather
+    /// than ending the run: for a suite discovery found, which its build may still leave out (#823).</summary>
+    public string[]? TryDetectTfms(string proj) => ReadTfms(proj) is { Evaluated: true, Tfms.Length: > 0 } read
+        ? read.Tfms
+        : null;
+
+    static readonly string[] TfmProps = ["TargetFramework", "TargetFrameworks"];
+
+    sealed record TfmRead(bool Evaluated, string[] Tfms, int ExitCode, string Stdout, string Stderr);
+
+    // Both properties in one evaluation, once per project for the whole run: a run of several suites reads each suite's
+    // TFMs before building any of them (#823), and again as it builds each.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<TfmRead>> tfmReads =
+        new(PathCanon.Comparer);
+
+    TfmRead ReadTfms(string proj) => tfmReads.GetOrAdd(Path.GetFullPath(proj), p => new Lazy<TfmRead>(() =>
+    {
+        var (ok, values, exitCode, stdout, stderr) = ReadProps(p, null, TfmProps);
+        if (!ok)
+        {
+            return new TfmRead(false, [], exitCode, stdout, stderr);
+        }
+        var tfms = values![0].Length > 0
+            ? [values[0]]
+            : values[1].Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return new TfmRead(true, tfms, exitCode, stdout, stderr);
+    })).Value;
 
     public string GetProp(string proj, string? projTf, string name) => GetProps(proj, projTf, name)[0];
 
@@ -1051,6 +1076,19 @@ public sealed class BuildTooling
     // With multiple -getProperty names msbuild prints JSON: {"Properties":{"A":"…"}};
     // with exactly one it prints the bare value, so both shapes have to be read.
     public string[] GetProps(string proj, string? projTf, params string[] names)
+    {
+        var (ok, values, exitCode, stdout, stderr) = ReadProps(proj, projTf, names);
+        if (!ok)
+        {
+            FailPropertyRead(proj, projTf, names, exitCode, stdout, stderr);
+        }
+
+        return values!;
+    }
+
+    // One evaluation's read of names: whether it succeeded, the values, and what MSBuild said.
+    (bool Ok, string[]? Values, int ExitCode, string Stdout, string Stderr) ReadProps(string proj, string? projTf,
+        string[] names)
     {
         var psi = new ProcessStartInfo(dotnet)
         {
@@ -1093,12 +1131,7 @@ public sealed class BuildTooling
         // name, as the error text silently standing in for a TargetPath. Fail here instead,
         // printing what MSBuild said verbatim.
         var read = TryReadProps(names, outp, out var values);
-        if (p.ExitCode != 0 || !read)
-        {
-            FailPropertyRead(proj, projTf, names, p.ExitCode, outp, perr.Result.Trim());
-        }
-
-        return values!;
+        return (p.ExitCode == 0 && read, values, p.ExitCode, outp, perr.Result.Trim());
     }
 
     // The two shapes `msbuild -getProperty:` emits, and nothing else: one name → the bare
