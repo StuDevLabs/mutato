@@ -157,7 +157,7 @@ sealed partial class SchemataRewriter
     }
 
     // A single static-data-table entry counts as immutable DATA when it is a literal, a
-    // unary-signed literal, an object creation whose arguments and initializer values are
+    // unary-signed literal, a constant expression, an object creation whose arguments and initializer values are
     // themselves data (new("string", format: "date"), new()), or a dictionary/indexer entry
     // `[key] = value` whose VALUE is data (the key is table structure, not mutated content).
     // This lets A3 collapse lookup tables of small record/struct values, not just tables of
@@ -183,7 +183,11 @@ sealed partial class SchemataRewriter
         BaseObjectCreationExpressionSyntax oc =>
             (oc.ArgumentList is null || oc.ArgumentList.Arguments.All(a => IsDataEntry(a.Expression)))
             && (oc.Initializer is null || oc.Initializer.Expressions.All(IsDataEntry)),
-        _ => false,
+        // Anything else the compiler folds to a constant is a literal spelled as an expression (#827): enum flags
+        // OR-ed together (AsmArm64's `Arm64SystemRegisterKind.MRS | Arm64SystemRegisterKind.MSR` ×1,375), a shifted
+        // or negated const, an enum member. It holds no logic a test of the table could reach other than the value
+        // itself; an entry that reads a static readonly field is not constant and keeps its per-entry mutants.
+        _ => _model.GetConstantValue(e).HasValue,
     };
 
     // The VALUE of a keyed entry (`[key] = value`, or an Add-style entry after its key) is data
