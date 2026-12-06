@@ -55,3 +55,10 @@ public class FastTests
     [MemberData(nameof(Rows))]
     public void Row_is_quick(int row) => Assert.Equal(row, Calc.Add(row, 0));
 }
+
+/// <summary>Echo's only test, in a class of its own with no fixture: the first test of each of Echo's runs.</summary>
+public class EchoTests
+{
+    [Fact]
+    public void Echo_returns_its_input() => Assert.Equal(3, Calc.Echo(3));
+}

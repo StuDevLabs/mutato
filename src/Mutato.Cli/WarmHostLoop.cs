@@ -563,6 +563,14 @@ internal static class WarmHostLoop
                 },
             };
             MutantContext.EnvelopeCeiling = cmd.EnvelopeCeiling; // arm the cooperative envelope guard (0 = off)
+            // The woven deadline is armed from the start, paused: a host can report a case started after its body has
+            // begun (xUnit, from its message thread), and a guarded wait entered before any deadline is armed holds no
+            // token, so nothing would ever unwind it. Armed now, every wait holds the run's token, which the first start
+            // resumes and a bail or overstay fires.
+            lock (gate)
+            {
+                Arm(PausedMs);
+            }
             using var wdStop = new CancellationTokenSource();
             _ = Task.Run(async () =>
             {

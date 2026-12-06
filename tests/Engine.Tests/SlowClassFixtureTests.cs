@@ -22,6 +22,10 @@ public class SlowClassFixtureTests
         var describe = rows.Where(m => m.Line == 11).ToList();
         await Assert.That(describe.Count > 0 && describe.All(m => m.Status == "Survived")).IsTrue()
             .Because(Harness.RenderRows(rows) + r.Merged);
+        // Removing Settle leaves Echo's wait blocked in a run's first test, which starts before the host reports it: the
+        // deadline is armed from the run's start, so the guard on that wait unwinds it (no hard kill, checked above).
+        await Assert.That(rows).Contains(m => m.Line == 20 && m.Status == "Killed")
+            .Because(Harness.RenderRows(rows) + r.Merged);
     }
 
     [Test]
@@ -33,9 +37,10 @@ public class SlowClassFixtureTests
             ["SLOW_FIXTURE_MS"] = "0",
             // The coverage pass builds the fixture once (--no-recheck); every warm run's never finishes. Add's runs
             // still start its quick tests, Describe's start none: every run ends stuck in the slow class's set-up.
+            // Echo's test, which needs no fixture, is left out.
             ["SLOW_FIXTURE_COUNT_FILE"] = Path.Combine(scratch, "constructions"),
             ["SLOW_FIXTURE_HANG_AFTER"] = "1",
-        }, "--no-recheck");
+        }, "--no-recheck", "--exclude-test-class", "EchoTests");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
