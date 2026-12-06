@@ -1999,10 +1999,14 @@ public static partial class Orchestrator
         }
 
         // The targets each references itself: one it reaches through another project gets that project's pick.
-        var references = suites.Select((suite, k) => (IReadOnlyList<string>)[.. ProjectDiscovery.ProjectRefs(suite)
+        var references = new List<IReadOnlyList<string>>();
+        for (var k = 0; k < suites.Count; k++)
+        {
+            var reached = reaches[k];
+            references.Add([.. ProjectDiscovery.ProjectRefs(suites[k])
                     .Select(PathCanon.Full)
-                    .Where(r => reaches[k].Contains(r, PathCanon.Comparer))])
-            .ToList();
+                    .Where(r => reached.Contains(r, PathCanon.Comparer))]);
+        }
         var settled = TfmPolicy.SettleFound(
             suites,
             tfms,
