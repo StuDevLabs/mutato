@@ -23,6 +23,9 @@ internal static class TfmPolicy
     // test project's nearest-TFM reference to a target never picks one when anything else is listed.
     static bool IsFramework(string tfm) => Regex.IsMatch(tfm, @"^net\d{2,3}$", RegexOptions.IgnoreCase);
 
+    // A platform TFM's framework, which is what a reference to another project negotiates on: net8.0-windows -> net8.0.
+    static string BaseTfm(string tfm) => tfm.Split('-', 2)[0];
+
     // Parse netstandardN.M into (major, minor); null for anything else.
     static (int, int)? StandardVer(string tfm)
     {
@@ -139,7 +142,7 @@ internal static class TfmPolicy
             {
                 tf = pinned(suites[k], target)
                     ?? (targetTfms(target) is { Length: > 0 } built
-                        ? Pick(built, null, shared ?? Pick(tfms[k]!, null))
+                        ? Pick(built, null, BaseTfm(shared ?? Pick(tfms[k]!, null)))
                         : null);
                 loads[(k, target)] = tf;
             }

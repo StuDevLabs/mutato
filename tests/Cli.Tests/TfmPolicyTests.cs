@@ -333,6 +333,18 @@ public class TfmPolicyTests
     }
 
     [Test]
+    [Arguments("net8.0", true)] // both load Lib's net8.0 build
+    [Arguments("net10.0", false)] // net8.0-windows loads net8.0, net10.0 loads net10.0
+    public async Task A_platform_tfm_loads_targets_as_its_framework_does(string other, bool together)
+    {
+        var settled = Settle(
+            [("Win.Tests", "net8.0-windows", [Lib]), ("Other.Tests", other, [Lib])],
+            new() { [Lib] = "net8.0;net10.0" });
+
+        await Assert.That(settled.Left.Count == 0).IsEqualTo(together);
+    }
+
+    [Test]
     public async Task A_target_a_suite_reaches_only_through_another_project_decides_nothing()
     {
         // A.Tests (net10.0) reaches Lib through a net8.0-only adapter, so it loads the net8.0 build B.Tests loads too:
