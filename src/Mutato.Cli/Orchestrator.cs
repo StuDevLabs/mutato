@@ -19,7 +19,9 @@ namespace Mutato.Cli;
 // after printing its own actionable error; the spine just maps that to exit code 1.
 public static partial class Orchestrator
 {
-    internal static async Task<int> RunAsync(MutateOptions opts)
+    /// <param name="onBaseline">Under --baseline-only, handed each suite's baseline once its pass is reported
+    /// (`mutato doctor --run`).</param>
+    internal static async Task<int> RunAsync(MutateOptions opts, Action<BaselineDigest>? onBaseline = null)
     {
         // Nothing listens unless the environment asks, and then every span below is free.
         using var listener = RunTraceListener.FromEnvironment();
@@ -40,7 +42,7 @@ public static partial class Orchestrator
                 GuiTitle(plan),
                 plan.Workers,
                 plan.ColdSlots);
-            var exitCode = await RunPlanAsync(plan, run);
+            var exitCode = await RunPlanAsync(plan, run, onBaseline);
             run?.SetTag("exit_code", exitCode);
             gui?.End(exitCode);
             return exitCode;
@@ -87,7 +89,7 @@ public static partial class Orchestrator
         new(target, targetTf, tests, testsTf, ScopeLabel(plan), plan.Workers, plan.ColdSlots, plan.HistoryPath is not null,
             plan.Reuse);
 
-    private static async Task<int> RunPlanAsync(RunPlan plan, Activity? run)
+    private static async Task<int> RunPlanAsync(RunPlan plan, Activity? run, Action<BaselineDigest>? onBaseline)
     {
         // --since with an empty diff is a PASS, not an error (a docs-only PR in CI must go
         // green) — say why and exit 0 before building anything. --baseline-only still runs:
@@ -312,7 +314,7 @@ public static partial class Orchestrator
                 }
             }
             return await ScoreAsync(plan, run, abort, sw, suites, catalog, keyCatalog, targets, displayName, recovery,
-                tBuild);
+                tBuild, onBaseline);
         }
         finally
         {
@@ -327,7 +329,8 @@ public static partial class Orchestrator
     /// the run history (ADR 0002). A run with one suite is the run as it always was.</summary>
     private static async Task<int> ScoreAsync(RunPlan plan, Activity? run, AbortSignal abort, Stopwatch sw,
         IReadOnlyList<SuiteRun> suites, IReadOnlyList<Mutant> catalog, IReadOnlyList<Mutant> keyCatalog,
-        IReadOnlyList<BuiltTarget> targets, string displayName, InstrumentationRecovery? recovery, TimeSpan tBuild)
+        IReadOnlyList<BuiltTarget> targets, string displayName, InstrumentationRecovery? recovery, TimeSpan tBuild,
+        Action<BaselineDigest>? onBaseline)
     {
         var several = suites.Count > 1;
         // Presentation boundary (E31): plain lines when piped/--plain, an inline live
@@ -442,6 +445,7 @@ public static partial class Orchestrator
             foreach (var s in scored)
             {
                 code = Math.Max(code, s.ReportBaselineOnly());
+                onBaseline?.Invoke(s.Digest());
             }
             return code;
         }

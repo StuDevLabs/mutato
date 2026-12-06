@@ -680,6 +680,34 @@ public static partial class Orchestrator
             return baseline.Failed == 0 ? ExitCodes.Completed : ExitCodes.NoResult;
         }
 
+        /// <summary>The coverage pass in brief, for `mutato doctor --run`: its counts, cost and each case's time.</summary>
+        public BaselineDigest Digest()
+        {
+            var baseline = Baseline;
+            var coverage = File.Exists(baseline.CovFile) ? CoverageMap.Load(baseline.CovFile) : null;
+            var cases = coverage is null
+                ? []
+                : coverage.CaseMs
+                    .Select(
+                        kv => new CaseTime(
+                            coverage.ReportNameOf(kv.Key),
+                            WarmTimeShare.ClassOf(kv.Key, coverage),
+                            kv.Value))
+                    .ToList();
+            bool? idempotent = baseline.Recheck is not { Unsupported: false } r
+                ? null
+                : r.Failed == 0 && r.Passed >= baseline.Passed;
+            return new BaselineDigest(
+                Name.Length > 0 ? Name : Path.GetFileNameWithoutExtension(Tests),
+                baseline.Passed,
+                baseline.Failed,
+                baseline.SuiteWallMs,
+                baseline.SuiteCpu,
+                baseline.FirstPassPeakBytes,
+                cases,
+                idempotent);
+        }
+
         /// <summary>What the coverage pass decides before anything runs: the lanes memory allows, which mutants go
         /// cold, warm, warm-first or off-flow, and which no test covers (recorded NoCoverage). Reads this suite's view
         /// of the run history (<paramref name="historyFile"/>, keyed by <paramref name="historyKeys"/>).</summary>

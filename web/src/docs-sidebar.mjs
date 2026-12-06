@@ -8,6 +8,7 @@ export const docsSidebar = [
     label: 'Start here',
     items: [
       { label: 'Overview', slug: 'docs' },
+      { label: 'Before getting started', slug: 'docs/before-getting-started' },
       { label: 'Getting started', slug: 'docs/getting-started' },
     ],
   },

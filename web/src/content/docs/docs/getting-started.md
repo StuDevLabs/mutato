@@ -132,10 +132,16 @@ starts the tool, which makes Nushell slower to complete than the other shells.
 From the root of the repository you want to test:
 
 ```bash
+mutato doctor    # optional: check the test projects first (--run also times them)
 mutato init      # pick the target and test projects, write .mutato/config.json
                  # (--hooks also adds the Mutato.Testing package)
 mutato           # your first mutation score
 ```
+
+`mutato doctor` reports what would make mutation testing slow or noisy in your
+suite: the test framework and its version, fixed waits, slow tests and more. See
+[Before getting started](/docs/before-getting-started/) for what it checks and
+how to fix what it finds.
 
 `mutato` also works **without** `init` — the hooks package is optional, and
 there is nothing to deploy alongside your tests: the runtime is compiled *into*

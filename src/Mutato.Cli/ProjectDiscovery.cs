@@ -260,7 +260,7 @@ public static class ProjectDiscovery
 
     // "Superpower.Benchmarks", "samples", "ParserBenchmarks": a dotted segment of the name that is one
     // of HarnessNameEndings, in any case, or ends in one as a capitalized word ("Resample" doesn't).
-    static bool IsHarnessNamed(string project) =>
+    internal static bool IsHarnessNamed(string project) =>
         Path.GetFileNameWithoutExtension(project).Split('.').Any(segment => HarnessNameEndings.Any(e =>
             segment.Equals(e, StringComparison.OrdinalIgnoreCase) || segment.EndsWith(e, StringComparison.Ordinal)));
 
@@ -290,7 +290,7 @@ public static class ProjectDiscovery
         return false;
     }
 
-    static bool IsTestProject(string csproj)
+    internal static bool IsTestProject(string csproj)
     {
         try
         {
