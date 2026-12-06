@@ -1030,7 +1030,8 @@ public static partial class Orchestrator
                 : [];
             var trustedKills = killsSeenBefore.Where(readTwice.Contains).ToHashSet();
             // Warm mutants last run saw survive: a kill now is read again in a fresh worker (#519). Off-flow and
-            // warm-first kills are read twice already.
+            // warm-first kills are read twice already. Type-init warm-first kills aren't (#825), so they get this read as
+            // any warm kill does: a fresh worker runs the type initializer again, with the mutant active.
             var survivedLastRun = history is not null
                 ? warmCovered.Where(m => !readTwice.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
                         && history.File.Entries.TryGetValue(key, out var e)

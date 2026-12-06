@@ -13,7 +13,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// initializers it runs are often in different files. Nothing is added on a new line, so the lines of the rewritten
 /// file stay those of the source. Left alone: a const, an initializer that runs no code (a literal, <c>default</c>,
 /// <c>typeof</c>, <c>nameof</c>, a lambda or anonymous method, which only builds a delegate), a pointer-typed field (not a
-/// type argument), and an array initializer whose declared type isn't written as an array.
+/// type argument), an array initializer whose declared type isn't written as an array, and an initializer that writes a
+/// variable in place (see <see cref="WritesInPlace"/>).
 /// </para>
 /// </summary>
 sealed class TypeInitBrackets : CSharpSyntaxRewriter
@@ -104,7 +105,7 @@ sealed class TypeInitBrackets : CSharpSyntaxRewriter
     private static EqualsValueClauseSyntax Wrap(EqualsValueClauseSyntax clause, TypeSyntax type)
     {
         var value = clause.Value;
-        if (!RunsCode(value))
+        if (!RunsCode(value) || WritesInPlace(value))
         {
             return clause;
         }
@@ -119,7 +120,7 @@ sealed class TypeInitBrackets : CSharpSyntaxRewriter
             // static int[] X = { 1, 2 };  ->  new int[] { 1, 2 }, which a lambda can return.
             value = SyntaxFactory.ArrayCreationExpression(
                 SyntaxFactory.Token(SyntaxKind.NewKeyword).WithTrailingTrivia(SyntaxFactory.Space),
-                arrayType.WithoutTrivia(),
+                OneLine(arrayType),
                 array);
         }
 
@@ -130,9 +131,36 @@ sealed class TypeInitBrackets : CSharpSyntaxRewriter
             [generic.TypeArgumentList.Arguments[0], (SyntaxNode)lambda.ExpressionBody!],
             (original, _) => original == lambda.ExpressionBody
                 ? value.WithoutLeadingTrivia().WithoutTrailingTrivia()
-                : type.WithoutTrivia());
+                : OneLine(type));
         return clause.WithValue(call.WithTriviaFrom(clause.Value));
     }
+
+    /// <summary>A copy of <paramref name="type"/> on one line: a generic type written over several lines would otherwise
+    /// push every later line of the file down.</summary>
+    private static T OneLine<T>(T type) where T : SyntaxNode =>
+        type.ReplaceTrivia(type.DescendantTrivia(descendIntoTrivia: true), (_, _) => SyntaxFactory.Space)
+            .WithoutTrivia();
+
+    /// <summary>
+    /// An initializer that writes a variable in place: an <c>out</c> or <c>ref</c> argument, an assignment, an increment.
+    /// A static initializer may write a readonly static field (<c>static readonly bool Valid = int.TryParse(s, out
+    /// Value);</c>), but a lambda may not, so such an initializer stays as it is, unbracketed. Writes inside an object or
+    /// collection initializer (<c>new Options { Name = "a" }</c>) are to the new object's members, and writes inside a
+    /// nested lambda already ran outside the initializer's context: both are fine.
+    /// </summary>
+    private static bool WritesInPlace(ExpressionSyntax value) =>
+        value.DescendantNodesAndSelf(n => n is not AnonymousFunctionExpressionSyntax).Any(n => n switch
+        {
+            ArgumentSyntax a => a.RefKindKeyword.Kind() is SyntaxKind.OutKeyword or SyntaxKind.RefKeyword
+                && a.Expression is not DeclarationExpressionSyntax
+                && a.Expression is not IdentifierNameSyntax { Identifier.Text: "_" },
+            AssignmentExpressionSyntax { Parent: not InitializerExpressionSyntax } => true,
+            PrefixUnaryExpressionSyntax u => u.Kind() is SyntaxKind.PreIncrementExpression
+                or SyntaxKind.PreDecrementExpression,
+            PostfixUnaryExpressionSyntax u => u.Kind() is SyntaxKind.PostIncrementExpression
+                or SyntaxKind.PostDecrementExpression,
+            _ => false,
+        });
 
     private static bool RunsCode(ExpressionSyntax value) => value switch
     {

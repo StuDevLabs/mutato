@@ -132,6 +132,13 @@ public class TypeInitBracketTests
                 public static int[] Array = { 1, 2, Limit };
                 public static int[] Collection = [1, 2, Limit];
                 public static readonly List<int> Listed = new() { Limit };
+                public static readonly List<int> Sized = new() { Capacity = Limit };
+                public static readonly int Parsed;
+                public static readonly bool Valid = int.TryParse("1", out Parsed);
+                public static int Count;
+                public static readonly int Next = Count++ + Limit;
+                public static readonly Dictionary<string,
+                    List<int>> Multi = new() { ["a"] = [Limit] };
                 public static readonly (int A, string B) Pair = (Limit, "b");
                 public static readonly Func<int, int> Twice = x => x * 2;
                 public static readonly string Named = nameof(Limit);
@@ -198,6 +205,7 @@ public class TypeInitBracketTests
             "Array =",
             "Collection =",
             "Listed =",
+            "Sized =",
             "Pair =",
             "Prop {",
             "Shapes Default =",
@@ -222,13 +230,20 @@ public class TypeInitBracketTests
             "Pointer =",
             "Function =",
             "int Instance =",
-            "Changed ="
+            "Changed =",
+            "Valid =",
+            "Next ="
         })
         {
             await Assert.That(Line(left)).DoesNotContain("TypeInit").Because(text);
         }
 
         await Assert.That(Line("int A =")).Contains("B = global::Mutato.MutantContext.RunTypeInit<int>").Because(text);
+        // A generic type declared over two lines is copied onto one.
+        await Assert
+            .That(string.Join(" ", Line("List<int>> Multi =").Split(' ', StringSplitOptions.RemoveEmptyEntries)))
+            .Contains("RunTypeInit<Dictionary<string, List<int>>>(")
+            .Because(text);
 
         string Bracketed(string start) => bracketedOnly.Split('\n').Single(l => l.TrimStart().StartsWith(start));
 

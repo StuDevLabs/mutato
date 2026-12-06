@@ -616,30 +616,33 @@ namespace Mutato
                     return;
                 }
 
-                if ((uint)mutantId >= MemoCap)
-                {
-                    return;
-                }
-
                 lock (_gate)
                 {
-                    marked = _typeInitMarked[0];
-                    if (marked == null || mutantId >= marked.Length)
+                    // An id past the memo's range (none in practice) skips the marks, as Hit skips its memo, and takes
+                    // the lock on every hit under an initializer instead.
+                    if ((uint)mutantId < MemoCap)
                     {
-                        Array.Resize(ref marked, Math.Max(1024, mutantId * 2));
-                        _typeInitMarked[0] = marked;
-                    }
-
-                    if (!marked[mutantId])
-                    {
-                        marked[mutantId] = true;
-                        if (!_coverage.TryGetValue(mutantId, out var set))
+                        marked = _typeInitMarked[0];
+                        if (marked == null || mutantId >= marked.Length)
                         {
-                            _coverage[mutantId] = set = new HashSet<string>();
+                            Array.Resize(ref marked, Math.Max(1024, mutantId * 2));
+                            _typeInitMarked[0] = marked;
                         }
 
-                        set.Add(TypeInit);
+                        if (marked[mutantId])
+                        {
+                            return;
+                        }
+
+                        marked[mutantId] = true;
                     }
+
+                    if (!_coverage.TryGetValue(mutantId, out var set))
+                    {
+                        _coverage[mutantId] = set = new HashSet<string>();
+                    }
+
+                    set.Add(TypeInit);
                 }
             }
             catch

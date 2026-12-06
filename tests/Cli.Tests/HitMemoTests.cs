@@ -146,6 +146,9 @@ public class HitMemoTests
             await Assert.That(MutantContext.Coverage[7]).IsEquivalentTo(new[] { "a", "b" });
         });
 
+    // Past the memo's range: marked without the per-mutant memo.
+    private const int Huge = 300_000;
+
     /// <summary>#825: a hit while this thread runs a type initializer (csc-mutato brackets each static initializer and
     /// static constructor of the target) marks the mutant <see cref="MutantContext.TypeInit"/> beside its tests, on
     /// either path to the map, even when the pair was already recorded. Another thread's hit meanwhile isn't marked, nor a
@@ -174,6 +177,8 @@ public class HitMemoTests
             {
                 MutantContext.Hit(30);
                 MutantContext.Hit(31);
+                MutantContext.Hit(Huge);
+                MutantContext.Hit(Huge);
                 var other = new Thread(() => MutantContext.Hit(33));
                 other.Start();
                 other.Join();
@@ -199,6 +204,7 @@ public class HitMemoTests
             await Assert.That(coverage[32]).IsEquivalentTo(new[] { "B" });
             await Assert.That(coverage[33]).IsEquivalentTo(new[] { "A" });
             await Assert.That(coverage[34]).IsEquivalentTo(new[] { "B", MutantContext.TypeInit });
+            await Assert.That(coverage[Huge]).IsEquivalentTo(new[] { "A", MutantContext.TypeInit });
 
             MutantContext.ClearCoverage();
             Enter("C");
