@@ -297,6 +297,12 @@ public class InitSelectionTests : IDisposable
         await Assert.That(lists.DefaultTargets).IsEquivalentTo([foo]);
         await Assert.That(picked!.Targets).IsEquivalentTo([foo]);
         await Assert.That(picked.Suites).IsEquivalentTo([acceptance]);
+
+        // Beside a suite that brings a target of its own, Foo is still brought, not dropped with the helper.
+        var bar = Project("src/Bar", "Bar");
+        Project("test/Bar.Tests", "Bar.Tests", bar);
+
+        await Assert.That(ProjectDiscovery.InitLists(_root).DefaultTargets).IsEquivalentTo([bar, foo]);
     }
 
     /// <summary>A root solution is a signal only when it lists a suite: one that lists the library alone says nothing

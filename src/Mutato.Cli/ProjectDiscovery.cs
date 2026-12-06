@@ -753,10 +753,12 @@ public static class ProjectDiscovery
 
         // What a suite named for no target brings: the target it derives, else its top-ranked pair's. For a suite the
         // user named, always; for a found one, only when the suite's name starts with that target's: one with no name
-        // to go by (Web.Tests, an end-to-end suite) says nothing about which of what it references it tests.
+        // to go by (Web.Tests, an end-to-end suite) says nothing about which of what it references it tests. A found
+        // suite's derived harness (the Foo.Testing helper) gives way to the ranked target behind it.
         string? Brought(Suite s) =>
             (TargetForTests(s.Path) is { } derived
                 && s.Reaches.Contains(Path.GetFullPath(derived), PathCanon.Comparer)
+                && (suites is not null || !harness.Contains(derived))
                 ? Path.GetFullPath(derived)
                 : TopTarget([s])) is var target
             && (suites is not null || NameMatches(s.Path, target))
