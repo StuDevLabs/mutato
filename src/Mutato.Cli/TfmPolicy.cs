@@ -140,10 +140,14 @@ internal static class TfmPolicy
         {
             if (!loads.TryGetValue((k, target), out var tf))
             {
-                tf = pinned(suites[k], target)
-                    ?? (targetTfms(target) is { Length: > 0 } built
-                        ? Pick(built, null, BaseTfm(shared ?? Pick(tfms[k]!, null)))
-                        : null);
+                // A pin counts only where the target lists it, as Resolve takes it: one that names a property
+                // (elastic-transport-net's $(TransportAssetTfm), under a Condition) can't be read without MSBuild.
+                tf = targetTfms(target) is { Length: > 0 } built
+                    ? pinned(suites[k], target) is { } pin && built.FirstOrDefault(
+                        t => t.Equals(pin, StringComparison.OrdinalIgnoreCase)) is { } listed
+                        ? listed
+                        : Pick(built, null, BaseTfm(shared ?? Pick(tfms[k]!, null)))
+                    : null;
                 loads[(k, target)] = tf;
             }
             return tf;

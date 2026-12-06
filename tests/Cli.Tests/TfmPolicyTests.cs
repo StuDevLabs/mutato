@@ -345,6 +345,24 @@ public class TfmPolicyTests
     }
 
     [Test]
+    public async Task A_pin_the_target_does_not_list_is_no_load()
+    {
+        // elastic-transport-net 20358bb: Elastic.Transport.Tests pins SetTargetFramework="TargetFramework=$(TransportAssetTfm)"
+        // under a Condition. Read without MSBuild it names no TFM of the target, so the shared net10.0 decides, as Resolve
+        // ignores it too.
+        var settled = Settle(
+            [
+                ("Elastic.Transport.Tests", "net10.0;net11.0;net481", [Lib]),
+                ("Elastic.Transport.IntegrationTests", "net10.0", [Lib])
+            ],
+            new() { [Lib] = "netstandard2.0;net8.0;net10.0;net11.0" },
+            (suite, _) => suite == Suite("Elastic.Transport.Tests") ? "$(TransportAssetTfm)" : null);
+
+        await Assert.That(settled.Shared).IsEqualTo("net10.0");
+        await Assert.That(settled.Left).IsEmpty();
+    }
+
+    [Test]
     public async Task A_target_a_suite_reaches_only_through_another_project_decides_nothing()
     {
         // A.Tests (net10.0) reaches Lib through a net8.0-only adapter, so it loads the net8.0 build B.Tests loads too:
