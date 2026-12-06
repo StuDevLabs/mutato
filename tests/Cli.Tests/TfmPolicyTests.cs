@@ -120,6 +120,14 @@ public class TfmPolicyTests
     }
 
     [Test]
+    public async Task Pick_reads_a_platform_tests_tfm_as_its_framework()
+    {
+        // net8.0-windows tests reference a net8.0;net10.0 target's net8.0 build, as MSBuild picks it (#823 review).
+        await Assert.That(TfmPolicy.Pick(Tfms("net8.0;net10.0"), testsDll: null, testsTf: "net8.0-windows"))
+            .IsEqualTo("net8.0");
+    }
+
+    [Test]
     public async Task Pick_compares_the_runtimes_minor_version_too()
     {
         var dll = TestsDllWithRuntimeConfig(

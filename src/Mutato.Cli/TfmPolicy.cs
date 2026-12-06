@@ -146,7 +146,7 @@ internal static class TfmPolicy
                     ? pinned(suites[k], target) is { } pin && built.FirstOrDefault(
                         t => t.Equals(pin, StringComparison.OrdinalIgnoreCase)) is { } listed
                         ? listed
-                        : Pick(built, null, BaseTfm(shared ?? Pick(tfms[k]!, null)))
+                        : Pick(built, null, shared ?? Pick(tfms[k]!, null))
                     : null;
                 loads[(k, target)] = tf;
             }
@@ -235,7 +235,7 @@ internal static class TfmPolicy
             return tfms[0];
         }
 
-        if ((RuntimeVersion(testsDll) ?? (testsTf is null ? null : Ver(testsTf))) is { } runtime
+        if ((RuntimeVersion(testsDll) ?? (testsTf is null ? null : Ver(BaseTfm(testsTf)))) is { } runtime
             && Nearest(tfms, runtime) is { } match)
         {
             return match;
