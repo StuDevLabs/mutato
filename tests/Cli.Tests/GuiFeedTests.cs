@@ -36,6 +36,24 @@ public class GuiFeedTests
         }
     }
 
+    /// <summary>A reader that keeps up, and says when each write has landed.</summary>
+    private sealed class SignallingStream : MemoryStream
+    {
+        public readonly SemaphoreSlim Wrote = new(0);
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            base.Write(buffer);
+            Wrote.Release();
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            base.Write(buffer, offset, count);
+            Wrote.Release();
+        }
+    }
+
     /// <summary>Notes whether any write came from a thread-pool thread.</summary>
     private sealed class PoolWatchingStream : MemoryStream
     {
@@ -196,7 +214,10 @@ public class GuiFeedTests
     [Test]
     public async Task A_sink_that_stops_reading_is_dropped_once_its_backlog_passes_the_cap()
     {
-        var good = new MemoryStream();
+        // The 200 lines come to more than the cap, and both sinks are sent all of them, so the good sink stays under
+        // it only by keeping up. Each line is waited onto it before the next is sent: on a busy box its drain thread
+        // can start late, and a backlog it built up meanwhile would drop it too.
+        var good = new SignallingStream();
         var feed = new GuiFeed(("window", new StalledStream()), ("file", good)) { MaxBacklog = 4_000 };
         var lost = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         feed.SinkLost += name => lost.TrySetResult(name);
@@ -204,7 +225,7 @@ public class GuiFeedTests
         for (var i = 0; i < 200; i++)
         {
             feed.Emit("warm", w => w.WriteNumber("id", i));
-            await Task.Yield();
+            await Assert.That(await good.Wrote.WaitAsync(TimeSpan.FromSeconds(5))).IsTrue();
         }
 
         await Assert.That(await lost.Task.WaitAsync(TimeSpan.FromSeconds(5))).IsEqualTo("window");
