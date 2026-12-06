@@ -1,3 +1,5 @@
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -72,6 +74,73 @@ public class InjectedSourceTests
 
         await Assert.That(diagnostics).IsEmpty();
     }
+
+    [Test]
+    public async Task The_injected_runtime_calls_no_reflection_a_trimming_guard_flags()
+    {
+        // The injected copy compiles into the target, so a library's own IL scan for reflection outside
+        // [RequiresUnreferencedCode] methods (LocalStack's AOT guard, #826) reads mutato's code as the
+        // library's: its baseline went red only under mutato. A modern target's symbols: the pre-.NET 5
+        // stack probe still binds Unsafe.ByteOffset by reflection, where no Unsafe can be compiled against.
+        var injected = new RuntimeVisibilityRewriter()
+            .Visit(CSharpSyntaxTree.ParseText(Injected.Source, Snippets.ParseOpts).GetRoot())!
+            .ToFullString();
+        var compilation = CSharpCompilation.Create(
+            "Injected",
+            [CSharpSyntaxTree.ParseText(injected, Snippets.ParseOpts)],
+            Refs,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        await Assert.That(emitted.Success).IsTrue().Because(string.Join("\n", emitted.Diagnostics));
+
+        image.Position = 0;
+        using var pe = new PEReader(image);
+        var metadata = pe.GetMetadataReader();
+        var calls = metadata
+            .MemberReferences
+            .Select(handle => metadata.GetMemberReference(handle))
+            .Where(member => member.GetKind() == MemberReferenceKind.Method)
+            .Select(member => $"{TypeName(metadata, member.Parent)}.{metadata.GetString(member.Name)}")
+            .Where(IsReflection)
+            .Distinct()
+            .ToArray();
+
+        await Assert.That(calls).IsEmpty();
+    }
+
+    // What IL scanners for trimming safety flag (LocalStack's list), plus binding a method by reflection.
+    private static bool IsReflection(string call)
+    {
+        var dot = call.LastIndexOf('.');
+        var (type, name) = (call[..dot], call[(dot + 1)..]);
+        return type switch
+        {
+            "System.Type" or "System.Reflection.TypeInfo" => name is "GetType" or "GetField" or "GetFields"
+                or "GetProperty" or "GetProperties" or "GetConstructor" or "GetConstructors" or "GetMethod"
+                or "GetMethods" or "GetMember" or "GetMembers" or "InvokeMember" or "MakeGenericType",
+            "System.Reflection.Assembly" => name is "GetType" or "GetTypes" or "GetExportedTypes" or "CreateInstance"
+                or "get_DefinedTypes" or "get_ExportedTypes",
+            "System.Reflection.FieldInfo" or "System.Reflection.PropertyInfo" => name is "GetValue" or "SetValue",
+            "System.Reflection.MethodBase" or "System.Reflection.MethodInfo" or "System.Reflection.ConstructorInfo"
+                => name is "Invoke" or "MakeGenericMethod",
+            "System.Activator" => name == "CreateInstance",
+            "System.Delegate" => name == "CreateDelegate",
+            _ => type.StartsWith("System.Reflection.Emit.", StringComparison.Ordinal)
+                || (type.StartsWith("System.Linq.Expressions.", StringComparison.Ordinal) && name == "Compile"),
+        };
+    }
+
+    private static string TypeName(MetadataReader metadata, EntityHandle handle) => handle.Kind switch
+    {
+        HandleKind.TypeReference => metadata.GetTypeReference((TypeReferenceHandle)handle) is var type
+            ? $"{metadata.GetString(type.Namespace)}.{metadata.GetString(type.Name)}"
+            : "",
+        HandleKind.TypeDefinition => metadata.GetTypeDefinition((TypeDefinitionHandle)handle) is var type
+            ? $"{metadata.GetString(type.Namespace)}.{metadata.GetString(type.Name)}"
+            : "",
+        _ => "",
+    };
 
     [Test]
     public async Task A_compile_error_is_the_injected_files_only_where_csc_locates_it()

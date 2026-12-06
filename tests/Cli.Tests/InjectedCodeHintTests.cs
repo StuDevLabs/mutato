@@ -1,0 +1,40 @@
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// A red baseline whose failure names mutato's injected runtime (#826): csc-mutato and fsc-mutato compile
+/// <c>Mutato.MutantContext</c> into the code under test, so a test that scans the library's own assembly (an AOT or
+/// trimming guard reading its IL, a reflection or "no new types" check) finds mutato's code there. The failure alone
+/// reads as the user's own regression; the hint says whose code the test found.
+/// </summary>
+public class InjectedCodeHintTests
+{
+    [Test]
+    public async Task A_failure_naming_the_injected_runtime_says_the_test_inspected_the_instrumented_assembly()
+    {
+        // LocalStack's AOT guard, as the sweep's baseline reported it.
+        var hint = Orchestrator.InjectedCodeHint([
+            "Other.Tests.Flaky — Assert.Equal() Failure",
+            "LocalStack.Client.Extensions.Tests.ReflectionFreeAssemblyTests.Libraries_Should_Call_Runtime_Reflection_Only_From_RequiresUnreferencedCode_Methods — "
+            + "Mutato.MutantContext.ReserveIsCoreClrs -> System.Reflection.Assembly.GetType ¶ Mutato.MutantContext.ReserveIsCoreClrs -> System.Type.GetType",
+        ]);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(
+            "LocalStack.Client.Extensions.Tests.ReflectionFreeAssemblyTests.Libraries_Should_Call_Runtime_Reflection_Only_From_RequiresUnreferencedCode_Methods");
+        await Assert.That(hint).Contains("instrumented assembly");
+        await Assert.That(hint).Contains("--exclude-test-class");
+    }
+
+    [Test]
+    [Arguments("App.Tests.Parser.Parses — Expected 3 but was 4")]
+    // A namespace of the user's own that happens to start with Mutato, and mutato's host in a stack trace: neither is
+    // the injected runtime.
+    [Arguments("Mutato.Demo.Tests.T.M — Mutato.Demo.Calculator.Add returned 5")]
+    [Arguments("App.Tests.T.M — boom ¶    at Mutato.VsTestDriver.Session.Run()")]
+    public async Task Other_failures_get_no_hint(string failure)
+    {
+        await Assert.That(Orchestrator.InjectedCodeHint([failure])).IsNull();
+    }
+}

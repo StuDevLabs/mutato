@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Mutato;
 
@@ -2706,6 +2707,20 @@ public static partial class Orchestrator
             : optimized
                 ? "built in Debug with the code under test optimized: if a test needs unoptimized code (an object kept alive to the end of its method, an exact stack depth or trace), try --no-optimize; if the suite's own CI tests Release, try --configuration Release."
                 : "built in Debug: if the suite's own CI tests Release (allocation, GC-lifetime or timing assertions), try --configuration Release.";
+
+    // The types csc-mutato and fsc-mutato compile into the code under test, as a failure would name them.
+    [GeneratedRegex(@"(?<![\w.])Mutato\.(MutantContext|Mutation(Loop|Stack|Timeout|Envelope)Exception)\b")]
+    private static partial Regex InjectedType();
+
+    // A red baseline whose failure names the injected runtime (#826): the test scanned the library's own assembly (an
+    // AOT or trimming guard reading its IL, a reflection or "no new types" check) and found mutato's code compiled into
+    // it. On its own the failure reads as the user's regression.
+    internal static string? InjectedCodeHint(IEnumerable<string> failures) =>
+        failures.FirstOrDefault(f => InjectedType().IsMatch(f)) is not { } failure
+            ? null
+            : $"{RunTrace.FailedTestIn(failure) ?? "a failing test"} names mutato's injected runtime (Mutato.MutantContext): "
+              + "the test inspected the instrumented assembly and found the code mutato compiles into it, not yours. "
+              + "Leave it out with --exclude-test-class <its class>.";
 
     // Two-step: a prebuilt --tests dll — instrument the target on its own, then swap the
     // instrumented assembly into the test directory.

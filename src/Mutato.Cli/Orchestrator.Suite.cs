@@ -566,6 +566,10 @@ public static partial class Orchestrator
                 }
                 Console.Error.WriteLine(
                     "fix or exclude the failing tests (--exclude-test-class <class>), then rerun; --baseline-only re-checks without mutating.");
+                if (InjectedCodeHintIn(baseline.CovFile + ".fail") is { } injected)
+                {
+                    Console.Error.WriteLine(injected);
+                }
                 if (ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
                 {
                     Console.Error.WriteLine(hint);
@@ -574,6 +578,9 @@ public static partial class Orchestrator
             }
             return null;
         }
+
+        private static string? InjectedCodeHintIn(string failFile) =>
+            File.Exists(failFile) ? InjectedCodeHint(File.ReadLines(failFile)) : null;
 
         /// <summary>Before its coverage pass, in a run with several suites and a test selection: a suite with no class
         /// the selection matches has nothing to run, and is passed by (ADR 0002). One whose matching classes hold no test
@@ -671,6 +678,10 @@ public static partial class Orchestrator
                 {
                     Console.WriteLine("    " + l);
                 }
+            }
+            if (InjectedCodeHintIn(baseline.CovFile + ".fail") is { } injected)
+            {
+                Console.WriteLine("  " + injected);
             }
             if (baseline.Failed != 0 && ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
             {

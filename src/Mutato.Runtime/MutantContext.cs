@@ -1320,14 +1320,13 @@ namespace Mutato
         // The reserve is confirmed only for CoreCLR, whose Thread::SetStackLimits keeps 128 KB below the
         // line on 64-bit and 64 KB on 32-bit (MinExecutionStackSize), on every OS. .NET Framework's and
         // Mono's are not confirmed, so there the guard keeps the runtime's line, as it always did.
-        private static bool ReserveIsCoreClrs()
-        {
-            var corlib = typeof(object).Assembly;
-            return corlib.GetName().Name == "System.Private.CoreLib"
-                && corlib.GetType("System.StubHelpers.StubHelpers", false) != null
-                && Type.GetType("Mono.Runtime") == null
-                && corlib.GetType("Mono.RuntimeStructs", false) == null;
-        }
+        // No reflection (#826): this copy compiles into the target, and a library's own IL scan for
+        // Type.GetType outside [RequiresUnreferencedCode] reads it as the library's. .NET Framework and
+        // classic Mono name their corlib mscorlib; Mono on .NET 5+ shares CoreLib's name but its
+        // collectors have one or two generations, not CoreCLR's three. NativeAOT passes both, but a
+        // worker is `dotnet exec` with a startup hook (ADR 0003), so mutants never run there.
+        private static bool ReserveIsCoreClrs() =>
+            typeof(object).Assembly.GetName().Name == "System.Private.CoreLib" && GC.MaxGeneration == 2;
 
 #if !NET5_0_OR_GREATER
         private delegate IntPtr StackOffset(ref byte origin, ref byte target);
