@@ -22,7 +22,7 @@ internal static class VerdictEpoch
     public const int Value = 21;
 
     /// <summary>The guarded source's hash when <see cref="Value"/> was last weighed against it.</summary>
-    public const string SourcePin = "86aa9ea92863cb2b";
+    public const string SourcePin = "f54b6e0050ad4469";
 
     /// <summary>What the history stores as <see cref="HistorySource.Engine"/> and every gate compares.</summary>
     public static string Engine => $"epoch-{Value}";
