@@ -1317,11 +1317,12 @@ public static partial class Orchestrator
 
         var read = held.Where(h => !untaken.Contains(h.M.Id)).ToList();
         var status = read.Select(h => ledger.StatusOf(h.M.Id)).ToList();
-        var hardAgain = read.Count(h => rescore.HardKills.Any(k => k.m.Id == h.M.Id));
+        // Killed alone on a budget (hard-killed or timed out), not by a failing test.
+        var hung = read.Count(h => ledger[h.M.Id] is { Status: MutantStatus.Killed, Inferred: true });
         sweep.AloneTally = new AloneRescoreTally(held.Count, noTest,
             Survived: status.Count(x => x == MutantStatus.Survived),
-            TestKilled: status.Count(x => x == MutantStatus.Killed) - hardAgain,
-            HardKilled: hardAgain,
+            TestKilled: status.Count(x => x == MutantStatus.Killed) - hung,
+            HungAgain: hung,
             Unscored: status.Count(x => x == MutantStatus.Pending) + (held.Count - read.Count - kept),
             Kept: kept);
         ui.Note(
@@ -5369,8 +5370,19 @@ public static partial class Orchestrator
                     continue;
                 }
                 Interlocked.Add(ref WarmMs, t.ElapsedMilliseconds);
-                // Answered alone: the run of hangs confirmed again is broken (#858).
-                Interlocked.Exchange(ref hardAgainStreak, 0);
+                // Alone, a cooperative timeout is a hang confirmed as much as a hard kill is; any other answer breaks
+                // the run of them (#858).
+                if (sweepKind == SweepKind.AloneRescore)
+                {
+                    if (!r.Cancelled)
+                    {
+                        Interlocked.Exchange(ref hardAgainStreak, 0);
+                    }
+                    else if (Interlocked.Increment(ref hardAgainStreak) >= AloneRescore.StreakToStop)
+                    {
+                        stopAlone = true;
+                    }
+                }
                 if (r.Cancelled && !killRecheckToCold) // cooperative timeout (worker still alive); a fresh read's goes cold
                 {
                     Interlocked.Increment(ref TimeoutKilled);
@@ -5474,8 +5486,9 @@ public static partial class Orchestrator
                     // ONCE, so a genuine hang costs one confirmation rerun and never a loop —
                     // it re-times-out wherever it lands next and keeps its Killed.
                     // Not a fresh read's timeout sent on to a cold run (#611): that run decides it, and a warm rerun
-                    // as well would race it for the verdict.
-                    if (RunHistory.RequeuesTimeout(r.Cancelled, killRecheckToCold, requeuedOnce.ContainsKey(m.Id))
+                    // as well would race it for the verdict. Nor one read alone (#858), with nothing to move past.
+                    if (sweepKind != SweepKind.AloneRescore
+                        && RunHistory.RequeuesTimeout(r.Cancelled, killRecheckToCold, requeuedOnce.ContainsKey(m.Id))
                         && requeuedOnce.TryAdd(m.Id, 0))
                     {
                         Interlocked.Increment(ref TimeoutRequeues);

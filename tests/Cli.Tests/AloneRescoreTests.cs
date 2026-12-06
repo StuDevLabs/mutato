@@ -59,7 +59,7 @@ public class AloneRescoreTests
         var b = new AloneRescoreTally(9, 2, 0, 1, 5, 1, 2);
         var sum = a.Plus(b);
         await Assert.That(sum).IsEqualTo(new AloneRescoreTally(35, 2, 11, 16, 5, 1, 2));
-        await Assert.That(a.Outcome).IsEqualTo("11 survived, 15 killed by a failing test, 0 hard-killed again");
+        await Assert.That(a.Outcome).IsEqualTo("11 survived, 15 killed by a failing test, 0 hung again");
         await Assert.That(b.Outcome).Contains("1 left unscored");
         await Assert.That(b.Outcome).Contains($"2 not re-scored, after {AloneRescore.StreakToStop} in a row");
     }

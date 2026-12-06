@@ -17,12 +17,12 @@ namespace Mutato.Cli;
 /// <para>
 /// A suite of genuine hangs (Fluid's hundreds) would pay a run alone for each, so the re-score goes most doubtful first
 /// (no test started, then the least margin over its tests' own time) and stops once <see cref="StreakToStop"/> in a row
-/// are hard-killed again alone. The rest keep the kill they were read with, and are counted.
+/// hang again alone (hard-killed or timed out). The rest keep the kill they were read with, and are counted.
 /// </para>
 /// </summary>
 internal static class AloneRescore
 {
-    /// <summary>Hard kills in a row that hard-kill again alone before the re-score stops: the suite's hangs are real,
+    /// <summary>Held kills in a row that hang again alone before the re-score stops: the suite's hangs are real,
     /// and those left, each with more margin than the last, keep their reading.</summary>
     public const int StreakToStop = 5;
 
@@ -49,22 +49,22 @@ internal static class AloneRescore
 
 /// <summary>What the alone re-score held and how it came out (#858). <paramref name="Held"/>: hard kills held back,
 /// <paramref name="NoTest"/> of them with no test of their own started. Read alone: <paramref name="Survived"/>,
-/// <paramref name="TestKilled"/> (a test failed), <paramref name="HardKilled"/> (hard-killed again),
+/// <paramref name="TestKilled"/> (a test failed), <paramref name="HungAgain"/> (hard-killed or timed out again),
 /// <paramref name="Unscored"/> (no test started there either, or the run stopped first). <paramref name="Kept"/>: not
-/// read alone, once <see cref="AloneRescore.StreakToStop"/> in a row hard-killed again, so scored as first read.</summary>
-public readonly record struct AloneRescoreTally(int Held, int NoTest, int Survived, int TestKilled, int HardKilled,
+/// read alone, once <see cref="AloneRescore.StreakToStop"/> in a row hung again, so scored as first read.</summary>
+public readonly record struct AloneRescoreTally(int Held, int NoTest, int Survived, int TestKilled, int HungAgain,
     int Unscored, int Kept)
 {
     public AloneRescoreTally Plus(AloneRescoreTally o) => new(Held + o.Held, NoTest + o.NoTest, Survived + o.Survived,
-        TestKilled + o.TestKilled, HardKilled + o.HardKilled, Unscored + o.Unscored, Kept + o.Kept);
+        TestKilled + o.TestKilled, HungAgain + o.HungAgain, Unscored + o.Unscored, Kept + o.Kept);
 
     internal string Outcome =>
-        $"{Survived} survived, {TestKilled} killed by a failing test, {HardKilled} hard-killed again"
+        $"{Survived} survived, {TestKilled} killed by a failing test, {HungAgain} hung again"
         + (Unscored > 0
             ? $", {Unscored} left unscored (no test of theirs started alone either, or the run stopped)"
             : "")
         + (Kept > 0
-            ? $"; {Kept} not re-scored, after {AloneRescore.StreakToStop} in a row hard-killed again alone, kept their kill"
+            ? $"; {Kept} not re-scored, after {AloneRescore.StreakToStop} in a row hung again alone, kept their kill"
             : "");
 
     /// <summary>The summary's trust row, after its lead.</summary>
