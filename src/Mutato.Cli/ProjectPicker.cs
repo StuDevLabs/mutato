@@ -375,7 +375,8 @@ public static class ProjectPicker
                 ? defaults
                 : defaults with { ShapedBy = Path.GetRelativePath(root, stryker!) };
         }
-        // Every suite takes what it tests as a package: say that, not the candidates a run can't build (#852).
+        // No suite reaches a project, so each likely takes what it tests as a package: say that, not the candidates a run
+        // can't build (#852).
         if (ProjectDiscovery.NoReferenceReason(analysis) is { } noReference)
         {
             err.WriteLine(noReference);

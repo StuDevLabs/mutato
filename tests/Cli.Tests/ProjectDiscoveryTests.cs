@@ -328,6 +328,37 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(a.Candidates.Single().NoReference).IsTrue();
     }
 
+    /// <summary>#861 review: a suite that reaches its library only through a framework-free project named like a suite
+    /// references a project all the same, so the one-suite, one-library repo still settles on it.</summary>
+    [Test]
+    public async Task A_suite_that_reaches_its_library_through_a_shared_test_project_is_no_package_suite()
+    {
+        var lib = Project("src/Lib", "Lib");
+        var shared = Project("test/Shared.Tests", "Shared.Tests", refs: [lib]);
+        var suite = Project("test/Lib.Tests", "Lib.Tests", ["xunit"], [shared]);
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+        await Assert.That(ProjectDiscovery.NoReferenceReason(a)).IsNull();
+    }
+
+    /// <summary>#861 review: a reference that only orders the build (ReferenceOutputAssembly="false") reaches nothing.
+    /// </summary>
+    [Test]
+    public async Task A_build_order_reference_is_no_reach()
+    {
+        var lib = Project("src/Lib", "Lib");
+        var suite = Project("test/Lib.Tests", "Lib.Tests", ["xunit"]);
+        File.WriteAllText(suite, File.ReadAllText(suite).Replace("</Project>",
+            $"""<ItemGroup><ProjectReference Include="{lib}" ReferenceOutputAssembly="false" /></ItemGroup></Project>"""));
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsNull();
+        await Assert.That(a.Candidates.Single().NoReference).IsTrue();
+    }
+
     [Test]
     public async Task A_sole_reference_suite_named_for_its_target_is_still_picked()
     {

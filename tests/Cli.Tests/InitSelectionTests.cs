@@ -417,8 +417,8 @@ public class InitSelectionTests : IDisposable
 
         await Assert.That(ProjectPicker.ForRun(_root, err)).IsNull();
         await Assert.That(err.ToString()).StartsWith(
-            "no test project references a target project here: timewarp-state-packaging-tests takes what it tests as a "
-            + "package");
+            "found no project reference from timewarp-state-packaging-tests to a target project here: it may take what it "
+            + "tests as a package");
         await Assert.That(Orchestrator.NoCatalogReason("TimeWarp.State.dll", state, packaging)).IsEqualTo(
             "single-pass build produced no mutant catalog for TimeWarp.State.dll: timewarp-state-packaging-tests.csproj "
             + "doesn't reference timewarp-state.csproj as a project, so its build never compiles it (a package "
@@ -524,12 +524,12 @@ public class InitSelectionTests : IDisposable
 
         await Assert.That(picked).IsNull();
         await Assert.That(err.ToString()).IsEqualTo(
-            "no test project references a target project here: SharpPostgres.IntegrationTests takes what it tests as a "
-            + "package, so its build compiles nothing to mutate. Pass --project and --test-project for a test project "
-            + "that references the target" + Environment.NewLine);
-        await Assert.That(setup.Problem).StartsWith("no test project references a target project here");
+            "found no project reference from SharpPostgres.IntegrationTests to a target project here: it may take what it "
+            + "tests as a package, and then its build compiles nothing to mutate. Pass --project and --test-project for a "
+            + "test project that references the target" + Environment.NewLine);
+        await Assert.That(setup.Problem).StartsWith("found no project reference from ");
         await Assert.That(yes).IsNull();
-        await Assert.That(yesErr.ToString()).StartsWith("no test project references a target project here");
+        await Assert.That(yesErr.ToString()).StartsWith("found no project reference from ");
         // Still offered, for a reference discovery can't read (one in a build file above the suite).
         await Assert.That(ProjectDiscovery.Analyze(_root).Candidates.Count).IsGreaterThan(0);
     }
@@ -550,8 +550,8 @@ public class InitSelectionTests : IDisposable
 
         await Assert.That(ProjectPicker.ForRun(_root, err)).IsNull();
         await Assert.That(err.ToString()).StartsWith(
-            "no test project references a target project here: DuckDB.ExtensionKit.Tests and DuckDB.JWT.Tests take "
-            + "what they test as packages");
+            "found no project reference from DuckDB.ExtensionKit.Tests or DuckDB.JWT.Tests to a target project here: they "
+            + "may take what they test as packages");
 
         // One library, one such suite: no pair of its own either.
         foreach (var dir in Directory.GetDirectories(_root))
@@ -698,7 +698,7 @@ public class InitSelectionTests : IDisposable
         await Assert.That(ProjectDiscovery.Analyze(_root).Candidates).IsEmpty();
         await Assert.That(ProjectPicker.ForRun(_root, err)).IsNull();
         await Assert.That(err.ToString()).StartsWith(
-            "no test project references a target project here: Checks.Tests takes what it tests as a package");
+            "found no project reference from Checks.Tests to a target project here: it may take what it tests as a package");
     }
 
     /// <summary>#861 review: a Stryker config naming the library settles nothing on a suite that takes it as a package;
@@ -713,7 +713,7 @@ public class InitSelectionTests : IDisposable
         var err = new StringWriter();
 
         await Assert.That(ProjectPicker.ForRun(_root, err)).IsNull();
-        await Assert.That(err.ToString()).StartsWith("no test project references a target project here: Lib.Tests");
+        await Assert.That(err.ToString()).StartsWith("found no project reference from Lib.Tests ");
     }
 
     /// <summary>#861 review: a test project named with --test-project breaks a tie between its references as a no-flag

@@ -124,8 +124,8 @@ public static class ProjectDiscovery
     }
 
     /// <summary>
-    /// Why no pair of <paramref name="candidates"/> is a default, when every one's suite references no project: each
-    /// takes what it tests as a package, so its build compiles nothing to mutate (#852). Null when one references a
+    /// Why no pair of <paramref name="candidates"/> is a default, when no suite of theirs reaches a project: each likely
+    /// takes what it tests as a package, so its build compiles nothing to mutate (#852). Null when one reaches a
     /// project, or there are none.
     /// </summary>
     public static string? NoReferenceReason(IReadOnlyList<Candidate> candidates) =>
@@ -141,22 +141,31 @@ public static class ProjectDiscovery
     public static string? NoReferenceReason(Analysis analysis) =>
         analysis.Candidates.Count > 0
             ? NoReferenceReason(analysis.Candidates)
-            : analysis.Tests.Count > 0 && analysis.Tests.All(t => !ProjectRefs(t).Any(r => !IsTestProject(r)))
+            : analysis.Tests.Count > 0 && !analysis.Tests.Any(ReachesAProject)
                 ? PackageSuitesReason(analysis.Tests)
                 : null;
 
+    // What discovery saw, a suite with no project reference it can read, and the likely cause; not a verdict, as a
+    // reference from an import discovery doesn't read looks the same (#861 review).
     static string PackageSuitesReason(IEnumerable<string> testsProjects)
     {
         var suites = testsProjects.Select(Path.GetFileNameWithoutExtension).OfType<string>()
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var who = suites is [var one]
-            ? $"{one} takes what it tests as a package, so its build compiles"
-            : $"{string.Join(", ", suites[..^1])} and {suites[^1]} take what they test as packages, so their builds compile";
-        return $"no test project references a target project here: {who} nothing to mutate. Pass --project and "
-            + "--test-project for a test project that references the target";
+        var (who, cause) = suites is [var one]
+            ? (one, "it may take what it tests as a package, and then its build compiles")
+            : ($"{string.Join(", ", suites[..^1])} or {suites[^1]}",
+                "they may take what they test as packages, and then their builds compile");
+        return $"found no project reference from {who} to a target project here: {cause} nothing to mutate. Pass "
+            + "--project and --test-project for a test project that references the target";
     }
+
+    // Whether a suite reaches any project not named like a suite through references that take its output, as a suite
+    // can reach its library through a framework-free Shared.Tests (#861 review): one that reaches none takes what it
+    // tests as a package, as far as discovery can tell. A build-order edge (ReferenceOutputAssembly="false") is no reach.
+    static bool ReachesAProject(string testsProject) =>
+        ReferenceClosure(ProjectRefs(testsProject)).Any(p => !IsTestProject(p));
 
     /// <summary>
     /// The full picture behind <see cref="Discover"/>: the same auto-selection rules, plus — when
@@ -232,7 +241,7 @@ public static class ProjectDiscovery
         // Otherwise the single-test / single-target shape, where the suite references a project: one that references
         // none takes the target as a package, and its build compiles nothing to mutate (#852).
         if (pairs.Count == 0 && tests.Count == 1 && targets.Count == 1 && !harness.Contains(tests[0])
-            && !harness.Contains(targets[0]) && refsByTest[tests[0]].Count > 0)
+            && !harness.Contains(targets[0]) && ReachesAProject(tests[0]))
         {
             return new Analysis(new Pair(targets[0], tests[0]), [], tests, targets, null);
         }
@@ -266,6 +275,7 @@ public static class ProjectDiscovery
         {
             var refs = refsByTest[test];
             var hooks = HasHooksPackage(test);
+            var noReach = refs.Count == 0 && !ReachesAProject(test);
 
             // A test project with project references tells us its own answer, plus whatever target
             // its name points at (#570: it may reach that one only through a sibling); one without
@@ -320,7 +330,7 @@ public static class ProjectDiscovery
                 // A suite that references no project takes the target as a package: its build never compiles the
                 // target, so a run of it finds nothing to mutate. After every pair whose suite references one (#824:
                 // timewarp-state's packaging suite), as the only suite still offered.
-                if (refs.Count == 0)
+                if (noReach)
                 {
                     score -= NoReferencePenalty;
                     why.Add("no project reference");
@@ -336,7 +346,7 @@ public static class ProjectDiscovery
                     new Pair(target, test),
                     why.Count > 0 ? string.Join(" · ", why) : "same repo",
                     score,
-                    refs.Count == 0));
+                    noReach));
             }
         }
 
@@ -416,27 +426,44 @@ public static class ProjectDiscovery
         }
         while (pending.TryPop(out var dir))
         {
-            foreach (var file in new DirectoryInfo(dir).EnumerateFiles("*", options))
+            // A folder renamed or deleted since it was queued counts for nothing; its siblings still count.
+            try
             {
-                if (file.Extension.ToLowerInvariant() is ".cs" or ".fs" or ".vb")
+                foreach (var file in new DirectoryInfo(dir).EnumerateFiles("*", options))
                 {
-                    total += file.Length;
+                    if (file.Extension.ToLowerInvariant() is ".cs" or ".fs" or ".vb")
+                    {
+                        total += file.Length;
+                    }
+                }
+                foreach (var sub in Directory.EnumerateDirectories(dir, "*", options))
+                {
+                    var name = Path.GetFileName(sub);
+                    if (!name.StartsWith('.') && !SkippedDirs.Contains(name) && OwnsNoProject(sub))
+                    {
+                        pending.Push(sub);
+                    }
                 }
             }
-            foreach (var sub in Directory.EnumerateDirectories(dir, "*", options))
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return total;
+
+        bool OwnsNoProject(string sub)
+        {
+            try
             {
-                var name = Path.GetFileName(sub);
-                if (!name.StartsWith('.') && !SkippedDirs.Contains(name) && new DirectoryInfo(sub).LinkTarget is null
+                return new DirectoryInfo(sub).LinkTarget is null
                     && !Directory.EnumerateFiles(sub, "*.*proj", options).Any(f =>
                         f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
                         || f.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase)
-                        || f.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase)))
-                {
-                    pending.Push(sub);
-                }
+                        || f.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return false;
             }
         }
-        return total;
     }
 
     /// <summary>The harness projects of the repo under one root: a benchmark, sample, scratch or test-helper project,
