@@ -5,8 +5,9 @@ namespace Engine.Tests;
 /// the target, the run finds Lib.Tests, Lib.Broken.Tests (a compile error: Mapster's CS7027 suite, as far as a run can
 /// tell) and Lib.NoRunner.Tests (IsTestProject, and no test runner beside it). Lib.AotTests, a console app named like a
 /// suite with no test framework (Tomlyn.AotTests' shape), isn't found at all. The same broken suite named with
-/// --test-project still stops the run. Lib.Red.Tests builds and binds, and one of its tests fails: found, it is left out
-/// once its coverage pass is red and the run goes on (#856); named, it stops the run.
+/// --test-project still stops the run. Lib.Red.Tests builds and binds, and one of its tests fails: a red baseline is
+/// never left out for the user, found or named, and stops the run naming the user's choices (#856); the found run here
+/// takes one of them, --exclude-test-class.
 ///
 /// Revert check: without the soft build failure the run ends at BUILD FAILED; settling the host after the join instead
 /// of after each build refuses the run on Lib.NoRunner.Tests; dropping the framework check finds Lib.AotTests.
@@ -27,7 +28,9 @@ public class LeftOutSuitesTests
         var scratch = Harness.ScratchDir("left-out-found");
         var report = Path.Combine(scratch, "report.json");
 
-        var r = Harness.Mutate("LeftOutSuites", "--project", Lib, "--json", report, "--workers", "2");
+        // The user's explicit choice for the red suite (#856): its failing class left out.
+        var r = Harness.Mutate("LeftOutSuites", "--project", Lib, "--exclude-test-class", "Lib.Red.Tests.RedTests",
+            "--json", report, "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
         await Assert.That(r.ExitCode).IsEqualTo(0).Because(r.Merged);
@@ -38,21 +41,31 @@ public class LeftOutSuitesTests
             .Because(r.Merged);
         await Assert.That(r.Merged).DoesNotContain("BUILD FAILED").Because(r.Merged);
         await Assert.That(r.Merged).DoesNotContain("Lib.AotTests").Because(r.Merged);
-        // #856: its baseline red, the found suite is said and passed by, and the summary's line for it says so.
-        await Assert.That(r.StdOut).Contains(
-                "! Lib.Red.Tests left out: its baseline is red, 1 failing test (RedTests.Always_fails); ")
-            .Because(r.Merged);
-        await Assert.That(r.StdOut).Contains(
-                "--exclude-test-class Lib.Red.Tests.RedTests keeps the suite in the run if it has other tests")
-            .Because(r.Merged);
-        // Its coverage pass ran, and its time is said with it (and counted in the coverage phase).
-        await Assert.That(System.Text.RegularExpressions.Regex.IsMatch(r.StdOut,
-                @"Lib\.Red\.Tests +left out: its baseline is red, 1 failing test · \d+\.\ds"))
-            .IsTrue().Because(r.Merged);
-        await Assert.That(r.Merged).DoesNotContain("baseline NOT green in").Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("Lib.Red.Tests skipped").Because(r.Merged);
+        await Assert.That(r.Merged).DoesNotContain("baseline NOT green").Because(r.Merged);
         var mutants = Harness.ParseReport(report);
         await Assert.That(mutants.Count).IsGreaterThan(0).Because(r.Merged);
         await Assert.That(mutants.All(m => m.Status == "Killed")).IsTrue().Because(Harness.RenderRows(mutants));
+    }
+
+    [Test]
+    public async Task A_found_suite_whose_baseline_is_red_stops_the_run_and_names_the_choices()
+    {
+        Harness.CleanFixture("LeftOutSuites");
+        var scratch = Harness.ScratchDir("left-out-found-red");
+        var report = Path.Combine(scratch, "report.json");
+
+        var r = Harness.Mutate("LeftOutSuites", "--project", Lib, "--json", report, "--workers", "2");
+
+        await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
+        await Assert.That(r.ExitCode).IsEqualTo(1).Because(r.Merged);
+        await Assert.That(r.Merged).Contains("baseline NOT green in Lib.Red.Tests").Because(r.Merged);
+        await Assert.That(r.Merged).Contains("failing in Lib.Red.Tests: RedTests.Always_fails").Because(r.Merged);
+        await Assert.That(r.Merged).Contains("  - leave them out: --exclude-test-class Lib.Red.Tests.RedTests")
+            .Because(r.Merged);
+        await Assert.That(r.Merged).Contains("  - leave Lib.Red.Tests out: name the suites to run with --test-project")
+            .Because(r.Merged);
+        await Assert.That(File.Exists(report)).IsFalse().Because(r.Merged);
     }
 
     [Test]

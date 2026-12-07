@@ -5,8 +5,8 @@ using TUnit.Core;
 
 namespace Lib.Red.Tests;
 
-// A suite whose baseline is red, as akka.net's Akka.Remote.Tests was on a timing test (#856): found, it is left out and
-// the run goes on; named with --test-project, it stops the run.
+// A suite whose baseline is red, as akka.net's Akka.Remote.Tests was on a timing test (#856): found or named, it stops the
+// run, which names the user's choices; --exclude-test-class Lib.Red.Tests.RedTests is one.
 public class RedTests
 {
     [Test]

@@ -433,8 +433,7 @@ public static partial class Orchestrator
             }
             if (s.Skipped is not null)
             {
-                // Its pass ran, so it took coverage time all the same: a red suite left out (#856) or one the selection
-                // left nothing to run.
+                // Its pass ran, so it took coverage time all the same: a selection that left it nothing to run.
                 s.CoverWall = sw.Elapsed - coverStart;
                 continue;
             }
@@ -445,42 +444,6 @@ public static partial class Orchestrator
             }
             s.CoverWall = sw.Elapsed - coverStart;
             scored.Add(s);
-        }
-        // Suites left out for a red baseline (#856). With none left, the run stops as one red suite's does, each saying
-        // why; and so it does when a target the user named has no other suite. Otherwise a target only they reach goes
-        // with them, out of the score, as #823 leaves one out before building.
-        var leftRed = suites.Where(s => s.LeftRed is not null).ToList();
-        var leftTargets = new Dictionary<int, string>();
-        if (leftRed.Count > 0)
-        {
-            var gone = TargetsLeftWith([.. suites.Select(s => s.Reach)], leftRed.Select(s => s.Index).ToHashSet(),
-                [.. scored.Select(s => s.Index)]);
-            if (scored.Count == 0 || (gone.Count > 0 && !plan.TargetsFound))
-            {
-                await ui.StopAsync();
-                foreach (var s in leftRed)
-                {
-                    s.SayRed();
-                }
-                if (scored.Count > 0)
-                {
-                    Console.Error.WriteLine($"{string.Join(", ", gone.Select(i => targets[i].TargetFileName))} "
-                        + $"{(gone.Count == 1 ? "has" : "have")} no test project left to run: pass --test-project for the "
-                        + "suites that test it");
-                }
-                return 1;
-            }
-            foreach (var i in gone)
-            {
-                var with = leftRed.Where(s => s.Reach.Contains(i)).Select(s => s.Name).ToList();
-                leftTargets[i] = string.Join(", ", with);
-                ui.Note($"  ! {targets[i].TargetFileName} left out with {leftTargets[i]}: no other suite reaches it");
-            }
-            if (gone.Count > 0)
-            {
-                var goneSet = gone.ToHashSet();
-                catalog = [.. catalog.Where(m => !goneSet.Contains(TargetIndexOf(targets, m.Id)))];
-            }
         }
         if (scored.Count == 0)
         {
@@ -517,7 +480,7 @@ public static partial class Orchestrator
             }
             return code;
         }
-        // Every coverage pass, a suite's left out after it included.
+        // Every coverage pass, a skipped suite's included.
         var tCoverage = several ? tBuild + Sum(suites.Select(s => s.CoverWall)) : scored[0].TCoverage;
 
         // How the run decides a mutant, for a survivor's history entry: every suite that would run it, as one.
@@ -678,7 +641,6 @@ public static partial class Orchestrator
                     s => new SuiteTiming(s.Name, s.WarmCovered, s.Ledger, s.Sweep.Stats(), s.Coverage.Map)).ToList()
                 : null,
             KeyCatalog: keyCatalog,
-            LeftOut: [.. leftRed.Select(s => s.LeftRed!)],
             // Keyed as the reports' test ids are: led by the suite's name in a run with several.
             Baselines: scored.SelectMany(s => s.Coverage.CaseMs.Select(kv => (
                     Id: several ? SuiteVerdicts.Named(s.Name, kv.Key) : kv.Key, Ms: kv.Value)))
@@ -689,7 +651,7 @@ public static partial class Orchestrator
                 several ? s.Name : null)))));
         if (targets.Count > 1)
         {
-            ReportTargets(ui, targets, outcome, scored: stats.SystemicHardKills == 0, leftTargets);
+            ReportTargets(ui, targets, outcome, scored: stats.SystemicHardKills == 0);
         }
         if (several)
         {
@@ -770,17 +732,11 @@ public static partial class Orchestrator
     /// <summary>A line per target of a run with several (ADR 0002): the run's score covers them all, and these say where
     /// it comes from.</summary>
     private static void ReportTargets(RunUi ui, IReadOnlyList<BuiltTarget> targets, RunOutcome outcome,
-        bool scored = true, IReadOnlyDictionary<int, string>? leftWith = null)
+        bool scored = true)
     {
         var width = targets.Max(t => t.TargetFileName.Length);
         for (var k = 0; k < targets.Count; k++)
         {
-            // A target only suites left out for a red baseline reach has no mutants in the score (#856).
-            if (leftWith?.GetValueOrDefault(k) is { } suites)
-            {
-                ui.Report($"  target    {targets[k].TargetFileName.PadRight(width)}  left out with {suites}");
-                continue;
-            }
             var mine = outcome.Catalog.Where(m => TargetIndexOf(targets, m.Id) == k).ToList();
             var o = RunOutcome.From(mine, outcome.Verdicts, outcome.FirstTouchLeftWarm);
             ui.Report($"  target    {targets[k].TargetFileName.PadRight(width)}  {o.Scored} mutants · {o.Killed} killed · "
@@ -2143,20 +2099,15 @@ public static partial class Orchestrator
         return (kept, Enumerable.Range(0, targets.Count).Where(i => reached.Contains(targets[i])).ToList());
     }
 
-    /// <summary>Whether a suite whose baseline is red is left out of the run rather than stopping it (#856): a suite
-    /// discovery found, one of several. A suite named with --test-project, or the run's only one, stops it, as a build
-    /// failure does (#765).</summary>
-    internal static bool LeavesOutRed(int count, bool suitesFound) => count > 1 && suitesFound;
-
-    /// <summary>The line a suite left out for its red baseline is said by (#856): how many tests failed, the first few by
-    /// name (a test's cases are one name), and the class to exclude when every failure is in one, as #823 says a suite
-    /// it leaves out before building.</summary>
+    /// <summary>What a red baseline leaves the user to choose (#856), the last lines of the run's failure: the failing
+    /// tests by Class.Method (a test's cases are one name), then the explicit ways on — fix them, leave their classes out
+    /// with --exclude-test-class, or, in a run of several suites, name the suites to run without this one. A red suite
+    /// always stops the run: on akka.net one timing test in suite 5 of 40 did, and Stu chose that it should, loudly.
+    /// </summary>
     /// <param name="failed">The failed tests the coverage pass listed (<see cref="BaselineFailures.ReadFailed"/>), which
     /// can be fewer than <paramref name="failedCount"/>.</param>
-    internal static string RedLeftOutLine(
-        string suite,
-        int failedCount,
-        IReadOnlyList<BaselineFailures.FailedTest> failed)
+    internal static List<string> RedBaselineChoices(string suite, int failedCount,
+        IReadOnlyList<BaselineFailures.FailedTest> failed, bool several)
     {
         const int named = 3;
         // Class.Method: xUnit's name is qualified, TUnit's is the method's alone.
@@ -2173,32 +2124,32 @@ public static partial class Orchestrator
                     : $"{simple}.{name}";
         }
 
+        var lines = new List<string>();
         var shorts = failed.Select(Short).ToList();
         var shown = shorts.Distinct(StringComparer.Ordinal).Take(named).ToList();
-        var more = failedCount - shorts.Count(shown.Contains);
-        var names = shown.Count == 0
-            ? ""
-            : $" ({string.Join(", ", shown)}{(more > 0 ? $", and {more:N0} more" : "")})";
-        var classes = failed.Select(t => t.Class).Distinct(StringComparer.Ordinal).ToList();
-        var exclude = failed.Count == failedCount && classes is [{ Length: > 0 } only]
-            ? ProjectPicker.Quote(only)
-            : "<class>";
-        return $"  ! {suite} left out: its baseline is red, {failedCount:N0} failing test{(failedCount == 1 ? "" : "s")}"
-            + $"{names}; --exclude-test-class {exclude} keeps the suite in the run if it has other tests. Discovery found "
-            + "it; a suite named "
-            + "with --test-project stops the run instead";
-    }
+        if (shown.Count > 0)
+        {
+            var more = failedCount - shorts.Count(shown.Contains);
+            lines.Add($"failing in {suite}: {string.Join(", ", shown)}{(more > 0 ? $", and {more:N0} more" : "")}");
+        }
 
-    /// <summary>The targets that go with the suites left out for a red baseline (#856), by their place in the run's
-    /// order: those a left-out suite reaches and no suite that took part does. A target only a suite the selection
-    /// passed by reaches stays, the selection's to answer for.</summary>
-    /// <param name="reach">Each suite's targets, by suite.</param>
-    /// <param name="tookPart">The suites whose baselines were green.</param>
-    internal static IReadOnlyList<int> TargetsLeftWith(IReadOnlyList<IReadOnlyList<int>> reach, IReadOnlySet<int> left,
-        IReadOnlyCollection<int> tookPart)
-    {
-        var reached = tookPart.SelectMany(k => reach[k]).ToHashSet();
-        return [.. left.SelectMany(k => reach[k]).Where(i => !reached.Contains(i)).Distinct().Order()];
+        var tests = failedCount == 1 ? "test" : "tests";
+        lines.Add(
+            $"the run stops on a red baseline. To go on, choose one and rerun (--baseline-only re-checks without mutating):");
+        lines.Add($"  - fix the failing {tests}");
+        var classes = failed.Select(t => t.Class).OfType<string>().Where(c => c.Length > 0)
+            .Distinct(StringComparer.Ordinal).ToList();
+        lines.Add(failed.Count == failedCount && failed.All(t => t.Class is { Length: > 0 }) && classes is [var only]
+            ? $"  - leave them out: --exclude-test-class {ProjectPicker.Quote(only)}"
+            : classes.Count > 0
+                ? $"  - leave them out: --exclude-test-class <class> for each class they are in ("
+                    + string.Join(", ", classes.Take(named)) + (classes.Count > named ? ", …" : "") + ")"
+                : $"  - leave them out: --exclude-test-class <class> for each class they are in");
+        if (several)
+        {
+            lines.Add($"  - leave {suite} out: name the suites to run with --test-project");
+        }
+        return lines;
     }
 
     /// <summary>A run of several suites before any builds (#823): the TFM they share (<see cref="TfmPolicy.SharedTestsTf"/>),
@@ -6283,8 +6234,6 @@ public static partial class Orchestrator
         IReadOnlyList<Mutant>? KeyCatalog = null,
         // Each test's unmutated duration, from every suite's coverage pass (the first suite's, for a uid two share).
         IReadOnlyDictionary<string, double>? Baselines = null,
-        // The suites left out for a red baseline, each with its failing count (#856).
-        IReadOnlyList<string>? LeftOut = null,
         // The tests the reports name (#646), by suite.
         ReportTests? Tests = null)
     {
@@ -6598,7 +6547,7 @@ public static partial class Orchestrator
         IReadOnlyList<string> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
             ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked,
             // Contained only when one suite failed its second pass, as the summary row says (#685).
-            leakSpreads: failing.Count > 1, systemicHardKills: sweep.SystemicHardKills, leftOut: ctx.LeftOut);
+            leakSpreads: failing.Count > 1, systemicHardKills: sweep.SystemicHardKills);
     }
 
     private static void WriteArtifact(string path, string content)
