@@ -288,7 +288,8 @@ from fabricating and a hang from looping. Placement at the tail is the work — 
 what rescues a target with seconds of one-time cost, where the first mutant in every
 lane can time out on the opening rerun alone and the retry lands in a now-warm worker.
 With other lanes running, a retry that times out again doesn't keep its Killed: it goes
-to the **alone re-score**, since a neighbour's mutant can still be there (#854). A
+to the **alone re-score**, since a neighbour's mutant can still be there (#854), unless
+no test of the mutant's own had started, which keeps its Killed even beside a spin. A
 deadline guard's kill gets no retry: beside other lanes it goes to the alone re-score
 on its first reading.
 
@@ -296,7 +297,8 @@ on its first reading.
 The pass after every warm lane and cold run is done that reads each held timeout kill
 again on one lane (#858, #854): a hard kill beside other lanes or before any test of its
 own started, a coop-timeout whose requeue timed out again, a deadline guard's kill, and
-any of these while another lane's mutant spun (**spin**). The reading alone decides the
+any of these while another lane's mutant spun (**spin**). Never a coop-timeout before any
+test of the mutant's own started: alone that is no verdict, so it keeps its Killed. The reading alone decides the
 verdict. It goes most doubtful first and stops after 5 in a row are killed again (hung,
 failed a test, crashed), except for kills beside a spin, which it always reads and which
 don't count. `trust` counts the held and the flipped.

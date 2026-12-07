@@ -46,7 +46,8 @@ internal static class AloneRescore
     /// held for a reading alone (<see cref="HoldsTimeout"/>).</summary>
     public const string AfterRequeue = "any that timed out again kept its Killed on that second reading, unless other "
         + "lanes ran beside it and a test of its own had started: then a reading alone decided it, or, if the alone pass "
-        + "stopped on a run of confirmed kills before reading it, it kept that Killed";
+        + "stopped on a run of confirmed kills before reading it, it kept that Killed, and if the run ended before the "
+        + "alone pass read it (cancelled, or no worker to read it on), it stays unscored";
 
     /// <summary>Whether a warm hard kill is held for a reading alone. <paramref name="started"/>: a test of the run
     /// started (only known with <paramref name="prg"/>). <paramref name="contended"/>: other warm lanes ran beside
