@@ -47,6 +47,18 @@ version may change the command line, the config file or the report.
   and so does a keyed table whose values are constant collections (`["flex"] = [Id.Grow, Id.Shrink]`).
   Starling's HTML entity table went from 2,231 cold mutants to one. `--data-detail` brings them back.
   (#804)
+- **`--files` repeats**, as `--test-class` does: `--files A.cs --files B.cs` is `--files A.cs,B.cs`
+  (it used to stop with "expects a single argument"). So does `mutato survivors --files`. (#857)
+- **A build that fails on a command it runs shows that command's own error**, not only MSBuild's
+  "exited with code 1": GitVersion's "Please ensure that the repository is an unshallow clone" on a
+  shallow CI clone, for one. (#857)
+- **A hard-killed mutant says why**: the worker crashed (with its signal or exit code), went silent,
+  or overran its budget, instead of naming all three. (#857)
+- **The Stryker JSON names each mutant's target** in a run with several (a `target` field), and a
+  source file linked into several targets says which target each of its rows is in. (#857)
+- The hint for a build step that reads another project's `bin/<Configuration>/` output now says that
+  the plain build it suggests is unmutated: a test that runs that copy runs none of its mutants.
+  (#857)
 - The first run after this update reuses no verdicts from earlier runs.
 
 ## 0.9.1 (2026-12)

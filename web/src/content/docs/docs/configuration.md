@@ -57,8 +57,8 @@ ignored.
 A key that takes a list (`projects`, `test-projects`, `files`, `test-classes`,
 `exclude-test-classes`, `operators`, `ignore-methods`) always takes a JSON array,
 even of one entry. On the command line, `--project` and `--test-project`
-repeat, `--files` takes a comma-separated list, and `--test-class` and
-`--exclude-test-class` take either; `ignore-methods` has no flag, and the
+repeat, and `--files`, `--test-class` and `--exclude-test-class` take either
+repeats or a comma-separated list; `ignore-methods` has no flag, and the
 operators each have their own (below).
 
 The opt-in mutation operators each have a flag (`--guard-removal`,

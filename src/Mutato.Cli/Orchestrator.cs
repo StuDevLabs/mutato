@@ -994,6 +994,56 @@ public static partial class Orchestrator
             : 0;
     }
 
+    /// <summary>Which of a warm hard-kill's causes ended it, for its status reason (#857), read from what
+    /// <see cref="HardKillOverrun"/> reads: an exit code means the worker ended, by its own crash (named by its signal on
+    /// Unix), by a kill from outside, or by itself on a test that overstayed its own budget; a worker still running ran
+    /// out its whole budget, went silent past the inactivity window (in a test, or with none running), or closed its
+    /// output before either.</summary>
+    internal static string HardKillCause(int? exitCode, bool prg, bool endedIdle, long runMs, int budgetMs,
+        int inactivityMs, int graceMs)
+    {
+        if (exitCode is { } code)
+        {
+            return code == WarmHostLoop.OverstayExitCode
+                ? $"a test overstayed its own budget, and the worker ended itself (exit code {code})"
+                : code == int.MinValue
+                    ? "the worker exited, with an exit code that can't be read"
+                    : KilledFromOutside(code)
+                        ? $"the worker was killed from outside ({ExitText(code)})"
+                        + (code == 128 + 9 && !OperatingSystem.IsWindows() ? ", as a memory cap does" : "")
+                        : $"the worker crashed ({ExitText(code)})";
+        }
+
+        return prg && endedIdle
+            ? "the worker went silent with no test running (in the suite's set-up or teardown)"
+            : runMs >= budgetMs
+                ? $"the worker overran its {budgetMs} ms budget + {graceMs} ms grace"
+                : prg && runMs >= inactivityMs
+                    ? $"the worker went silent past its {inactivityMs} ms inactivity window"
+                    : "the worker closed its output before any limit ran out, and hadn't exited yet";
+
+        static string ExitText(int code) =>
+            !OperatingSystem.IsWindows() && code is > 128 and < 160 && SignalName(code - 128) is { } signal
+                ? $"{signal}, exit code {code}"
+                : code < 0
+                    ? $"exit code 0x{code:X8}"
+                    : $"exit code {code}";
+
+        static string? SignalName(int signal) => signal switch
+        {
+            1 => "SIGHUP",
+            2 => "SIGINT",
+            4 => "SIGILL",
+            6 => "SIGABRT",
+            7 => "SIGBUS",
+            8 => "SIGFPE",
+            9 => "SIGKILL",
+            11 => "SIGSEGV",
+            15 => "SIGTERM",
+            _ => null,
+        };
+    }
+
     /// <summary>Whether a worker's exit code says something outside it ended it: a signal another process sends
     /// (SIGKILL, as a memory cap does, SIGTERM, SIGINT, SIGHUP: 128 + the signal on Unix), a kill on Windows (-1), or a
     /// code that couldn't be read.</summary>
@@ -5181,21 +5231,20 @@ public static partial class Orchestrator
                     {
                         // truly stuck past cancellation -> killed; hard-kill + respawn.
                         var exitCode = worker.ExitCodeWithin(CrashExitWaitMs);
+                        var ranMs = worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs;
                         // A run killed with no test running is measured by nothing (#820): it was stuck in the suite's
                         // set-up or teardown, which no budget counts, so the history can't reuse it as a hang. One
                         // killed in a test is measured by the time its tests ran, as the worker's budget is.
                         var overrun = worker.Prg && worker.LastRunEndedIdle && exitCode is null
                             ? 0
-                            : HardKillOverrun(exitCode, worker.Prg,
-                                worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs, tmo, inact,
+                            : HardKillOverrun(exitCode, worker.Prg, ranMs, tmo, inact,
                                 expectedMs, budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null,
                                 OverstayOverrun());
                         ledger.Record(m.Id, MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
-                            // No RES at all: the worker crashed, closed its pipe, went silent past the
-                            // inactivity window, or overran the total budget. Which one is not knowable
-                            // here, so the reason names the limits without claiming one expired.
-                            reason: $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
-                                + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)",
+                            // No RES at all: which of crash, silence or budget ended it, as the overrun reads it (#857).
+                            reason: $"{path}: hard-killed — the worker returned no verdict: "
+                                + HardKillCause(exitCode, worker.Prg, worker.LastRunEndedIdle, ranMs, tmo, inact,
+                                    ResGraceMs),
                             overrun: overrun);
                         Interlocked.Increment(ref CrashKilled);
                         TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
@@ -6349,7 +6398,7 @@ public static partial class Orchestrator
         {
             WriteArtifact(jf, ReportSchema.BuildReport(
                 outcome, plan.Config.Thresholds?.High, plan.ThresholdBreak, reportedCoverage ??= ctx.ReportedCoverage(),
-                ctx.Tests));
+                ctx.Tests, ctx.TargetOf));
             ui.Report($"  Stryker JSON: {jf}");
         }
         if (htmlPath is { } hf)

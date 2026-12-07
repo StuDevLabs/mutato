@@ -107,6 +107,37 @@ public class OutputRedirectHintTests
     }
 
     [Test]
+    public async Task A_copied_build_time_input_says_a_plain_build_brings_it_unmutated()
+    {
+        // lunet b828d95 (#857): Lunet.Api.DotNet copies the extractor's output as Content from a hardcoded
+        // ..\Lunet.Api.DotNet.Extractor\bin\$(Configuration)\… path. A plain build of the tests writes it, but what the
+        // build copies is then the plain build: a test that runs the copy runs no mutant of the extractor.
+        Touch("src/Lunet.Api.DotNet.Extractor/Lunet.Api.DotNet.Extractor.csproj");
+        Touch("src/Lunet.Api.DotNet.Extractor/bin/mutato-Debug/netstandard2.0/Lunet.Api.DotNet.Extractor.dll");
+        Touch("src/Lunet.Api.DotNet/Lunet.Api.DotNet.csproj");
+        var tests = Touch("src/Lunet.Tests/Lunet.Tests.csproj");
+        File.WriteAllText(tests, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <ProjectReference Include="..\Lunet.Api.DotNet\Lunet.Api.DotNet.csproj" />
+                <ProjectReference Include="..\Lunet.Api.DotNet.Extractor\Lunet.Api.DotNet.Extractor.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+        var error = "2>/sdk/Microsoft.Common.CurrentVersion.targets(5455,5): error MSB3030: Could not copy the file "
+            + $"\"{dir}/src/Lunet.Api.DotNet.Extractor/bin/Debug/netstandard2.0/Lunet.Api.DotNet.Extractor.dll\" "
+            + $"because it was not found. [{dir}/src/Lunet.Api.DotNet/Lunet.Api.DotNet.csproj::TargetFramework=net10.0]";
+
+        var hint = BuildTooling.OutputRedirectHint(error, "Debug", dir, builtProject: tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(
+            "dotnet build " + Path.Combine("src", "Lunet.Tests", "Lunet.Tests.csproj") + " -c Debug");
+        await Assert.That(hint).Contains(
+            "What the build takes from bin/Debug/ is then your own, unmutated build: a test that runs that copy");
+    }
+
+    [Test]
     public async Task The_configuration_is_the_one_mutato_built()
     {
         Touch("src/SpecFileGen/SpecFileGen.csproj");
