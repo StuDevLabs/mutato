@@ -5,6 +5,7 @@ import { satteri } from '@astrojs/markdown-satteri';
 import { brandHead, site } from './src/brand-head.mjs';
 import { docsSidebar } from './src/docs-sidebar.mjs';
 import { fontsourcePackages } from './src/font-provider.mjs';
+import { sponsorUrl } from './src/sponsor.mjs';
 import cspHashes from './integrations/csp-hashes.mjs';
 
 // Starlight styles every markdown <table> as its own scroll box (display: block;
@@ -88,6 +89,11 @@ export default defineConfig({
           icon: 'github',
           label: 'GitHub',
           href: 'https://github.com/StuDevLabs/mutato',
+        },
+        {
+          icon: 'heart',
+          label: 'Sponsor',
+          href: sponsorUrl,
         },
       ],
       // The landing page lives at src/pages/index.astro; docs are namespaced
