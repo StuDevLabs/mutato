@@ -434,7 +434,10 @@ public class WarmHostLoopTests
             OnRunTests = async (uids, _, _, sink, ct) =>
             {
                 sink.CaseStarting(uids[0], uids[0]);
-                var released = new TaskCompletionSource();
+                // Released on another thread, as a real host unwinds: inline, the watchdog's cancel would run this whole
+                // run to its end (its deadline disarmed) before the watchdog poisons the deadline, which then stays
+                // armed into the next test and fires its token at once.
+                var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var reg = ct.Register(() => released.TrySetResult());
                 await released.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 sink.CaseFinished(uids[0]);
@@ -463,7 +466,7 @@ public class WarmHostLoopTests
             {
                 captured = MutantContext.DeadlineToken;
                 sink.CaseStarting(uids[0], uids[0]);
-                var released = new TaskCompletionSource();
+                var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var reg = captured.Register(() => released.TrySetResult());
                 fired = await Task.WhenAny(released.Task, Task.Delay(10_000)) == released.Task;
                 sink.CaseFinished(uids[0]);
