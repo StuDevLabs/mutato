@@ -2206,7 +2206,7 @@ let private lineDirectiveAt (ft: FileText) (unshiftable: (int * int) list) (defi
     else
         let firstReal =
             try
-                let tokenizer = FSharpSourceTokenizer(defines, Some "screen.fs", None, None)
+                let tokenizer = FSharpSourceTokenizer(defines, Some "screen.fs", None)
                 let mutable state = FSharpTokenizerLexState.Initial
                 let inert = ResizeArray<int * int>()
                 let mutable next = 0 // the first hit not yet accounted for; hits ascend
@@ -3145,6 +3145,39 @@ let private statementRemovalRows (cx: FileScan) (head: SynExpr) =
                      }))
     ]
 
+/// Code that can run after the expression that builds it has returned (#853): a lambda, a
+/// `function` or an `_.Member` shorthand, an object expression's members, `lazy`, a
+/// computation expression (any builder, `seq` and `async` among them), and every binding (a
+/// local function's body is a closure; a value binding comes along on the same safe side). An arm that builds a closure can see it
+/// kept and called later, under another mutant, so `render` keeps the schemata inside it live
+/// there, as csc-mutato's `Deschema` keeps lambdas and query clauses.
+let private deferredSpans
+    (ft: FileText)
+    (exprs: ResizeArray<SynExpr>)
+    (bindings: ResizeArray<Scope>)
+    : (int * int) list =
+    let acc = ResizeArray<int * int>()
+
+    for e in exprs do
+        match e with
+        | SynExpr.Lambda _
+        | SynExpr.MatchLambda _
+        | SynExpr.DotLambda _
+        | SynExpr.ObjExpr _
+        | SynExpr.Lazy _
+        | SynExpr.ComputationExpr _ ->
+            let s = offsetAt ft e.Range.StartLine e.Range.StartColumn
+            let en = offsetAt ft e.Range.EndLine e.Range.EndColumn
+
+            if s >= 0 && en > s then
+                acc.Add(s, en)
+        | _ -> ()
+
+    for b in bindings do
+        acc.Add(b.Start, b.End)
+
+    List.ofSeq acc
+
 let private candidatesInFile
     (ft: FileText)
     (parsed: ParsedInput)
@@ -3155,7 +3188,7 @@ let private candidatesInFile
     (say: string -> unit)
     (nextId: unit -> int)
     (defines: string list)
-    : Cand list =
+    : Cand list * (int * int) list =
     let exprs, bindingScopes, guardSpans, unpinnedSpans =
         collectExprsAndBindings ft parsed
 
@@ -3311,6 +3344,7 @@ let private candidatesInFile
         { c with
             Muts = c.Muts |> List.map (fun m -> { m with Id = nextId () })
         })
+    |> fun cands -> cands, deferredSpans ft exprs bindingScopes
 
 // ---------- splicing ----------
 // Schemata — one IsActive chain per site, one arm per replacement, the F# spelling of the
@@ -3325,9 +3359,11 @@ let private candidatesInFile
 // would never schedule it. IsActive records coverage on every evaluation (dormant included),
 // which is what feeds the baseline coverage pass — and at baseline (ActiveId = 0) no arm
 // matches, so every id in the chain is evaluated and recorded, exactly as before.
-// Nested candidates duplicate inner schemata into EVERY arm (same shape a bottom-up
-// Roslyn rewrite produces). Rendering records the FINAL span of every mutated-arm copy,
-// which is what makes backstop blame exact.
+// A nested candidate's schema sits in its parent's `else` arm only; the parent's mutated
+// arms copy the child as its original text (#853: copying the schema into every arm, the
+// shape a bottom-up Roslyn rewrite produces, multiplied the text per level and ran out of
+// memory on a 50-deep `||` chain). Rendering records the FINAL span of every mutated-arm
+// copy, which is what makes backstop blame exact.
 
 type private Node = { C: Cand; Children: Node list }
 
@@ -3360,12 +3396,16 @@ let private nlRun = Regex(@"[ \t]*\r?\n[ \t]*", RegexOptions.Compiled)
 /// inside its own parentheses.
 let rec private render
     (ft: FileText)
+    (deferred: (int * int) list)
     (s0: int)
     (s1: int)
     (nodes: Node list)
     (op: (int * int * string) option)
     (baseCol: int)
     : string * ResizeArray<Span> =
+    // Only what overlaps this slice can contain a child of it: narrowed once per call, so the
+    // per-child lookups stay small all the way down.
+    let deferred = deferred |> List.filter (fun (ds, de) -> de > s0 && ds < s1)
     let sb = StringBuilder()
     let spans = ResizeArray<Span>()
     let mutable cur = s0
@@ -3390,6 +3430,93 @@ let rec private render
         appendText (if delta = 0 then raw else raw.Replace("\n", "\n" + pad))
         cur <- upTo
 
+    // A child's own slice, as written: no schema, and no splice of `op` (which `appendGap`
+    // only ever made in the gaps between children, so an arm reads exactly as before).
+    let appendOriginal (upTo: int) =
+        let raw = ft.Text.Substring(cur, upTo - cur)
+        appendText (if delta = 0 then raw else raw.Replace("\n", "\n" + pad))
+        cur <- upTo
+
+    // One child's schema: an arm per replacement, each with ITS children as the arm's rules
+    // say, then the original slice in the `else` arm with its children's schemata.
+    let schema (n: Node) =
+        let schemStart = sb.Length
+        let mutable opener = n.C.Prefix + "(if Mutato.MutantContext.IsActive "
+
+        for m in n.C.Muts do
+            // Each arm is PARENTHESISED (#229). An arm's text is the site's own slice,
+            // which may end in a construct that runs to the end of the expression and
+            // swallows whatever token follows — a bare `if … then … else …`, a `match`,
+            // a `fun`. Unparenthesised, the schema's own ` elif `/` else ` then binds to
+            // the ARM instead of to the schema and the file fails the PARSE gate, which
+            // has no narrowing below whole-file: `n + if addNewline then 1 else 0` on
+            // line 113 of Fantomas.Core's `CodePrinter.fs` cost all ~615 of that file's
+            // candidates. This is the F# spelling of the C# front-end's dangling-else
+            // defect. Wrapping unconditionally is the safe direction — a redundant pair
+            // of parens around an expression is inert, and it costs one output column,
+            // which `outCol` already carries into the copy's re-indent delta. The final
+            // `else` arm needs no wrap: the schema's own `)` closes right behind it, so
+            // there is no following token for a trailing construct to swallow.
+            appendText (opener + string m.Id + " then (")
+            opener <- " elif Mutato.MutantContext.IsActive "
+            let mutStart = sb.Length
+
+            let mutText, mutSpans =
+                render ft deferred n.C.Start n.C.End n.Children (Some(m.OpStart, m.OpEnd, m.NewOp)) outCol
+
+            appendText mutText
+
+            for s in mutSpans do
+                spans.Add
+                    { s with
+                        Start = s.Start + mutStart
+                        End = s.End + mutStart
+                    }
+
+            appendText ")"
+
+            spans.Add
+                {
+                    Id = m.Id
+                    Start = mutStart
+                    End = sb.Length
+                    Mutated = true
+                }
+
+        appendText " else "
+        let (elsePre, elsePost) = n.C.ElseWrap
+        appendText elsePre
+        let origStart = sb.Length
+
+        let origText, origSpans =
+            render ft deferred n.C.Start n.C.End n.Children None outCol
+
+        appendText origText
+
+        for s in origSpans do
+            spans.Add
+                { s with
+                    Start = s.Start + origStart
+                    End = s.End + origStart
+                }
+
+        appendText elsePost
+        appendText ")"
+        // Whole-schema fallback span, once per arm: an error landing on the chain
+        // itself (an opener, or a gap between arms) is attributable to the site but
+        // not to a particular replacement, so blame takes them one at a time and the
+        // next probe pass re-judges the rest.
+        for m in n.C.Muts do
+            spans.Add
+                {
+                    Id = m.Id
+                    Start = schemStart
+                    End = sb.Length
+                    Mutated = false
+                }
+
+        cur <- n.C.End
+
     // A WHOLE-SPAN replacement (`not e` → `e`, `Some e` → `None`, a guard forced to `true`,
     // an operand swap) leaves nothing of the original slice behind, so the arm is the
     // replacement text and nothing else. Taking the general path instead would be a silent
@@ -3407,84 +3534,46 @@ let rec private render
         let (_, _, newOp) = Option.get op
         appendText (if delta = 0 then newOp else newOp.Replace("\n", "\n" + pad))
         sb.ToString(), spans
+    elif op.IsSome then
+        // A mutated arm (#853): its children are copied as their original text, not as their
+        // schemata. Only one mutant is active at a time, so inside this arm every child is
+        // dormant and would take its `else` branch, which IS that text; and coverage is
+        // recorded only in the baseline pass, when no arm is taken. So the copies were dead
+        // code, but each level multiplied them by its arm count plus one: SageTUI's 50-deep
+        // `||` chain rendered past the wrapper's memory. A child's schema lives on in the
+        // parent's `else` arm, the only place it can run, and its blame spans with it.
+        // Deferred code is the exception, as in csc-mutato's `Deschema`: a closure the arm
+        // builds can be kept and called after this mutant, under another, so a descendant
+        // inside one keeps its schema, however many eager sites lie between it and the arm.
+        let inside = deferred |> List.filter (fun (ds, de) -> ds >= s0 && de <= s1)
+
+        let rec plain (n: Node) =
+            if inside |> List.exists (fun (ds, de) -> ds <= n.C.Start && n.C.End <= de) then
+                schema n
+            elif inside |> List.exists (fun (ds, de) -> ds < n.C.End && de > n.C.Start) then
+                // A deferred span lies within this child: copy it as written, down to there.
+                for g in n.Children do
+                    if g.C.Start >= cur then
+                        appendOriginal g.C.Start
+                        plain g
+
+                appendOriginal n.C.End
+            else
+                appendOriginal n.C.End
+
+        for n in nodes do
+            if n.C.Start >= cur then
+                appendGap n.C.Start
+                plain n
+
+        appendGap s1
+        sb.ToString(), spans
     else
 
         for n in nodes do
             if n.C.Start >= cur then
                 appendGap n.C.Start
-                let schemStart = sb.Length
-                let mutable opener = n.C.Prefix + "(if Mutato.MutantContext.IsActive "
-
-                for m in n.C.Muts do
-                    // Each arm is PARENTHESISED (#229). An arm's text is the site's own slice,
-                    // which may end in a construct that runs to the end of the expression and
-                    // swallows whatever token follows — a bare `if … then … else …`, a `match`,
-                    // a `fun`. Unparenthesised, the schema's own ` elif `/` else ` then binds to
-                    // the ARM instead of to the schema and the file fails the PARSE gate, which
-                    // has no narrowing below whole-file: `n + if addNewline then 1 else 0` on
-                    // line 113 of Fantomas.Core's `CodePrinter.fs` cost all ~615 of that file's
-                    // candidates. This is the F# spelling of the C# front-end's dangling-else
-                    // defect. Wrapping unconditionally is the safe direction — a redundant pair
-                    // of parens around an expression is inert, and it costs one output column,
-                    // which `outCol` already carries into the copy's re-indent delta. The final
-                    // `else` arm needs no wrap: the schema's own `)` closes right behind it, so
-                    // there is no following token for a trailing construct to swallow.
-                    appendText (opener + string m.Id + " then (")
-                    opener <- " elif Mutato.MutantContext.IsActive "
-                    let mutStart = sb.Length
-
-                    let mutText, mutSpans =
-                        render ft n.C.Start n.C.End n.Children (Some(m.OpStart, m.OpEnd, m.NewOp)) outCol
-
-                    appendText mutText
-
-                    for s in mutSpans do
-                        spans.Add
-                            { s with
-                                Start = s.Start + mutStart
-                                End = s.End + mutStart
-                            }
-
-                    appendText ")"
-
-                    spans.Add
-                        {
-                            Id = m.Id
-                            Start = mutStart
-                            End = sb.Length
-                            Mutated = true
-                        }
-
-                appendText " else "
-                let (elsePre, elsePost) = n.C.ElseWrap
-                appendText elsePre
-                let origStart = sb.Length
-                let origText, origSpans = render ft n.C.Start n.C.End n.Children None outCol
-                appendText origText
-
-                for s in origSpans do
-                    spans.Add
-                        { s with
-                            Start = s.Start + origStart
-                            End = s.End + origStart
-                        }
-
-                appendText elsePost
-                appendText ")"
-                // Whole-schema fallback span, once per arm: an error landing on the chain
-                // itself (an opener, or a gap between arms) is attributable to the site but
-                // not to a particular replacement, so blame takes them one at a time and the
-                // next probe pass re-judges the rest.
-                for m in n.C.Muts do
-                    spans.Add
-                        {
-                            Id = m.Id
-                            Start = schemStart
-                            End = sb.Length
-                            Mutated = false
-                        }
-
-                cur <- n.C.End
+                schema n
 
         appendGap s1
         sb.ToString(), spans
@@ -3743,6 +3832,8 @@ type private MutFile =
         Ft: FileText
         TempPath: string
         mutable Cands: Cand list
+        /// Where code can run after the expression building it returns (`deferredSpans`).
+        Deferred: (int * int) list
         mutable FinalFt: FileText
         mutable Spans: ResizeArray<Span>
     }
@@ -4068,7 +4159,7 @@ let private collectFiles
         if parsed.ParseHadErrors then
             say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
         else
-            let cands =
+            let cands, deferred =
                 candidatesInFile
                     ft
                     parsed.ParseTree
@@ -4088,6 +4179,7 @@ let private collectFiles
                         Ft = ft
                         TempPath = mutantPath mutantDir baseDir full
                         Cands = cands
+                        Deferred = deferred
                         FinalFt = ft
                         Spans = ResizeArray()
                     }
@@ -4199,6 +4291,34 @@ let private writeRecovery (cx: Rewrite) (bailReason: string) =
             JsonSerializer.Serialize(record, JsonSerializerOptions(WriteIndented = true))
         )
 
+/// The wrapper failed in itself (#853) and compiles the original sources: a bail, with no file
+/// rows, since whatever it collected went with the failure. Any catalog an earlier step wrote
+/// describes an instrumented build that is not the one being made, so it goes too. Best-effort:
+/// this runs on the fail-open path, which must never break the build it is rescuing.
+let WriteWrapperBail (catalogPath: string) (reason: string) =
+    if catalogPath <> "" then
+        try
+            File.Delete catalogPath
+        with _ ->
+            ()
+
+        try
+            let record =
+                {
+                    Outcome = "bail"
+                    Reason = reason
+                    Collected = 0
+                    Kept = 0
+                    Files = [||]
+                }
+
+            File.WriteAllText(
+                catalogPath + ".recovery",
+                JsonSerializer.Serialize(record, JsonSerializerOptions(WriteIndented = true))
+            )
+        with _ ->
+            ()
+
 let private writeCatalog (cx: Rewrite) =
     let catalogPath, mutFiles = cx.CatalogPath, cx.MutFiles
 
@@ -4229,7 +4349,7 @@ let private writeCatalog (cx: Rewrite) =
         File.WriteAllText(catalogPath, JsonSerializer.Serialize(rows, JsonSerializerOptions(WriteIndented = true)))
 
 let private renderCands (mf: MutFile) (cands: Cand list) =
-    render mf.Ft 0 mf.Ft.Text.Length (nest (cands |> List.sortBy (fun c -> c.Start, -c.End))) None 0
+    render mf.Ft mf.Deferred 0 mf.Ft.Text.Length (nest (cands |> List.sortBy (fun c -> c.Start, -c.End))) None 0
 
 let private splice (mf: MutFile) =
     let text, spans = renderCands mf mf.Cands
@@ -4985,7 +5105,8 @@ let private frontRun (cx: Rewrite) (dropped: HashSet<int>) =
 // candidates in the library compile in 87s. What is wrong is how much TEXT one file
 // renders: `Fitting/NonLinearRegression.fs` carries 1,442 sites in 1,270 lines, nested
 // up to 12 deep, and the IsActive chain copies a site's whole slice per arm — so nested
-// sites MULTIPLY, and 74 KB of source renders as 6.5 MB. That is 88x, against the
+// sites MULTIPLIED (until #853 stopped copying a child's schema into its parent's arms),
+// and 74 KB of source rendered as 6.5 MB. That is 88x, against the
 // library's median of 2.0x and a next-worst file of 293 KB. The compiler's
 // trait-constraint solver then rescans an unsolved set that grew with the copies.
 // Reverting the file is the smallest move available, and it is what the file-granular

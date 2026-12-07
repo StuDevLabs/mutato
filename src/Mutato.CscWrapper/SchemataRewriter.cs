@@ -69,6 +69,19 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             ? node
             : base.Visit(node);
 
+    // csc lexes a hole up to its first top-level `:` and reads the rest as a format string, so
+    // a hole rewritten to `{global::Mutato.MutantContext.GuardSync(t).Result}` is the name
+    // `global` with format `:Mutato…` (CS0103, #849: akka.net's SourceRefImpl.cs, TestBase's
+    // HttpResponseMessageShoulds.cs). A rewritten hole is parenthesised, whatever put the
+    // `::` or `?:` in it.
+    public override SyntaxNode? VisitInterpolation(InterpolationSyntax node)
+    {
+        var rw = (InterpolationSyntax)base.VisitInterpolation(node)!;
+        return ReferenceEquals(rw, node) || rw.Expression is ParenthesizedExpressionSyntax
+            ? rw
+            : rw.WithExpression(ParenthesizedExpression(rw.Expression.WithoutTrivia()).WithTriviaFrom(rw.Expression));
+    }
+
     // Read off the declared symbol, not the syntax: the attribute on one part of a partial
     // type covers every part, and a user attribute that only shares the name is not the BCL's.
     private bool ExcludedFromCoverage(SyntaxNode node)
@@ -360,6 +373,13 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private bool ExprMutable(SyntaxNode node) =>
         _typeMatches(Describe(node).Type) && !InConstantContext(node) && !InExpressionTree(node);
 
+    // `M(out x)` assigns x, and so does `M(&x)`: taking a local's address counts as definitely
+    // assigning it (#849: CppAst.NET's `clang.tokenize(tu, range, &tokens, &size)`, the only
+    // write to `tokens`, removed as a statement, then CS0165 at `tokens[0]`).
+    private static bool WritesThrough(SyntaxNode d) =>
+        d is ArgumentSyntax { RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword }
+        || d.IsKind(SyntaxKind.AddressOfExpression);
+
     // The site writes a local or parameter declared outside it that is not definitely
     // assigned on entry: `M(out x)` is what assigns x. Making that write conditional
     // (BlockRemoval) or skippable (an && / || swap) leaves the next read CS0165, or an out
@@ -369,11 +389,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // a forced condition can BE the write (`bool b; if (b = flag) …`).
     private bool FirstAssignsOuterVariable(SyntaxNode site)
     {
-        if (!site.DescendantNodesAndSelf().Any(d => d is ArgumentSyntax
-                {
-                    RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword
-                }
-                or AssignmentExpressionSyntax))
+        if (!site.DescendantNodesAndSelf().Any(d => WritesThrough(d) || d is AssignmentExpressionSyntax))
         {
             return false;
         }
@@ -402,11 +418,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // TokenMapWordsToNumberConverter.cs, the two `== -> !=` mutants lost to the backstop.)
     private bool ValueDecidesAssignment(SyntaxNode site, ConditionalAccessExpressionSyntax? nonNull = null)
     {
-        if (!site.DescendantNodes().Any(d => d is ArgumentSyntax
-                {
-                    RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword
-                }
-                or AssignmentExpressionSyntax))
+        if (!site.DescendantNodes().Any(d => WritesThrough(d) || d is AssignmentExpressionSyntax))
         {
             return false;
         }
@@ -512,6 +524,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 case CaseSwitchLabelSyntax:
                 case ConstantPatternSyntax:
                 case RelationalPatternSyntax:
+                // `{x,-(width * 2 + 1)}`: an interpolation's alignment is a constant (CS0150, #849:
+                // kalk's MiscModule.cs).
+                case InterpolationAlignmentClauseSyntax:
                     return true;
                 // `goto case <const>;` requires a compile-time constant target — an IsActive()
                 // schema in that slot is CS0150 "constant value expected". The `case` label

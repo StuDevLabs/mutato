@@ -1,0 +1,110 @@
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// #856: on akka.net a run of 40 found suites stopped after 45 minutes, in the coverage pass of suite 5, on one
+/// network-timing test. A red baseline still stops the run, found suite or named (Stu: the user fixes it or does
+/// something explicit about it, mutato never carries on for them), but the failure now names the failing tests and the
+/// user's explicit choices last. And each target's "instrumentation kept …" warning is said once, not once per suite
+/// build (47 copies on akka).
+/// </summary>
+public class RedSuiteTests
+{
+    private static readonly BaselineFailures.FailedTest AkkaFailure = new(
+        "Akka.Remote.Tests.Transport.DotNettyTransportShutdownSpec.DotNettyTcpTransport_should_cleanly_terminate_endpoints_upon_failed_outbound_connection",
+        "Akka.Remote.Tests.Transport.DotNettyTransportShutdownSpec");
+
+    [Test]
+    public async Task A_red_baseline_names_its_failing_tests_and_the_users_choices()
+    {
+        var lines = Orchestrator.RedBaselineChoices("Akka.Remote.Tests", failedCount: 1, [AkkaFailure], several: true);
+
+        await Assert.That(lines).IsEquivalentTo(new[]
+        {
+            "failing in Akka.Remote.Tests: DotNettyTransportShutdownSpec.DotNettyTcpTransport_should_cleanly_terminate_"
+            + "endpoints_upon_failed_outbound_connection",
+            "the run stops on a red baseline. To go on, choose one and rerun (--baseline-only re-checks without mutating):",
+            "  - fix the failing test",
+            "  - leave them out: --exclude-test-class Akka.Remote.Tests.Transport.DotNettyTransportShutdownSpec",
+            "  - leave Akka.Remote.Tests out: name the suites to run with --test-project",
+        }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_lone_suite_has_no_other_suites_to_name()
+    {
+        // TUnit names a test by its method alone: the class's own name leads it.
+        var lines = Orchestrator.RedBaselineChoices("Lib.Red.Tests", failedCount: 1,
+            [new("Always_fails", "Lib.Red.Tests.RedTests")], several: false);
+
+        await Assert.That(lines[0]).IsEqualTo("failing in Lib.Red.Tests: RedTests.Always_fails");
+        await Assert.That(lines).Contains("  - leave them out: --exclude-test-class Lib.Red.Tests.RedTests");
+        await Assert.That(lines.Any(l => l.Contains("--test-project"))).IsFalse();
+    }
+
+    [Test]
+    public async Task Many_failures_name_the_first_few_and_the_classes_they_are_in()
+    {
+        var lines = Orchestrator.RedBaselineChoices("Db.Tests", failedCount: 11_177,
+        [
+            new("Db.Tests.OrderFixture.Saves(id: 1)", "Db.Tests.OrderFixture"),
+            new("Db.Tests.OrderFixture.Saves(id: 2)", "Db.Tests.OrderFixture"),
+            new("Db.Tests.OrderFixture.Loads", "Db.Tests.OrderFixture"),
+            new("Db.Tests.CustomerFixture.Loads", "Db.Tests.CustomerFixture"),
+            new("[Integration] Server.start", null),
+        ], several: true);
+
+        // A test's cases are one name; the rest are counted.
+        await Assert.That(lines[0]).IsEqualTo(
+            "failing in Db.Tests: OrderFixture.Saves, OrderFixture.Loads, CustomerFixture.Loads, and 11,173 more");
+        await Assert.That(lines).Contains("  - fix the failing tests");
+        await Assert.That(lines).Contains("  - leave them out: --exclude-test-class <class> for each class they are in "
+            + "(Db.Tests.OrderFixture, Db.Tests.CustomerFixture)");
+    }
+
+    [Test]
+    public async Task One_class_among_a_partial_list_is_not_named_as_the_only_one()
+    {
+        // The worker listed one failure of two: the other may be in another class.
+        var lines = Orchestrator.RedBaselineChoices("Akka.Remote.Tests", failedCount: 2, [AkkaFailure], several: true);
+        await Assert.That(lines[0]).EndsWith(", and 1 more");
+        await Assert.That(lines).Contains("  - leave them out: --exclude-test-class <class> for each class they are in "
+            + "(Akka.Remote.Tests.Transport.DotNettyTransportShutdownSpec)");
+
+        // No failure list to read: no names, the choices all the same.
+        var bare = Orchestrator.RedBaselineChoices("Db.Tests", failedCount: 2, [], several: false);
+        await Assert.That(bare[0]).StartsWith("the run stops on a red baseline.");
+        await Assert.That(bare).Contains("  - leave them out: --exclude-test-class <class> for each class they are in");
+    }
+
+    [Test]
+    public async Task Each_targets_recovery_warning_is_said_once_per_run()
+    {
+        var rec = new InstrumentationRecovery("ok", "", 9_632, 9_464,
+        [
+            new RecoveryFile("/akka/src/core/Akka.Streams/Implementation/StreamRef/SourceRefImpl.cs", 89, 0,
+                [new RecoveryLoss("backstop", 89, true, "SourceRefImpl.cs(239,122): error CS0103: …")]),
+            new RecoveryFile("/akka/src/core/Akka.Streams/Dsl/Hub.cs", 328, 249,
+                [new RecoveryLoss("backstop", 79, false, "Hub.cs(1809,81): error CS9135: …")]),
+        ]);
+        var said = new HashSet<string>();
+        const string streams = "/akka/src/core/Akka.Streams/Akka.Streams.csproj";
+
+        // Keyed by the target, not its catalog: --shared-output gives each build its own temp catalog (#856 review).
+        var first = BuildTooling.UnsaidRecoveryLines(rec, streams, "net8.0", said);
+        await Assert.That(first).IsNotEmpty();
+        await Assert.That(first[0]).Contains("instrumentation kept 9,464 of 9,632");
+        // The next suite's build reads the same record for the same target: nothing to say again.
+        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec, streams, "net8.0", said)).IsEmpty();
+        // Another target, or the same one for another framework, has its own record.
+        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec, "/akka/src/core/Akka.Remote/Akka.Remote.csproj",
+            "net8.0", said)).IsNotEmpty();
+        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec, streams, "net48", said)).IsNotEmpty();
+        // A record that changed (the target recompiled differently) is said again.
+        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec with { Kept = 9_463 }, streams, "net8.0", said))
+            .IsNotEmpty();
+        // No set (a lone build): said every time, as before.
+        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec, streams, "net8.0", null)).IsNotEmpty();
+    }
+}

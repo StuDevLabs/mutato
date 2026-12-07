@@ -152,11 +152,12 @@ sealed partial class SchemataRewriter
                 // A declaration anywhere in the statement (`x = M(out var y)`) would be
                 // re-scoped into the schema's block — the BlockRemoval `M(out var x)` case.
                 case SingleVariableDesignationSyntax or DeclarationExpressionSyntax:
-                // A nested write (`a = b = c`, `x = M(out y)`, `x = y = z`) makes a SECOND
+                // A nested write (`a = b = c`, `x = M(out y)`, `x = M(&y)`) makes a SECOND
                 // variable conditionally assigned, and the definite-assignment check below
                 // covers only the statement's own target. Refuse rather than analyse both.
                 case AssignmentExpressionSyntax:
                 case ArgumentSyntax { RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword }:
+                case PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.AddressOfExpression }:
                 // `x = ref y;` re-points a ref local — a different statement kind in spirit,
                 // and one whose conditional form has its own ref-safety rules.
                 case RefExpressionSyntax:
