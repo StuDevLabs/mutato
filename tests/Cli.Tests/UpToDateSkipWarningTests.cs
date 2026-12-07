@@ -65,6 +65,45 @@ public class UpToDateSkipWarningTests
         }
     }
 
+    /// <summary>#865 review: the build routes an F# target's compile through fsc-mutato only when both it and the SDK's
+    /// fsc.dll are there. Without either, the plain compiler writes the assembly, and "fsc-mutato failed" would blame a
+    /// wrapper that never ran; the line says which one was missing instead.</summary>
+    [Test]
+    public async Task A_target_the_build_could_not_route_through_its_wrapper_says_why()
+    {
+        var root = Directory.CreateTempSubdirectory("mutato-skip-").FullName;
+        try
+        {
+            var fsproj = Path.Combine(root, "SageTUI.Library.fsproj");
+            var wrapper = Path.Combine(root, "tool", "fsc-mutato.dll");
+            var fsc = Path.Combine(root, "sdk", "FSharp", "fsc.dll");
+            Directory.CreateDirectory(Path.GetDirectoryName(wrapper)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(fsc)!);
+
+            var noWrapper = BuildTooling.NotWrappedWhy(fsproj, wrapper, fsc);
+            await Assert.That(noWrapper).IsEqualTo($"fsc-mutato is missing ({wrapper})");
+            File.WriteAllText(wrapper, "");
+            await Assert.That(BuildTooling.NotWrappedWhy(fsproj, wrapper, fsc))
+                .IsEqualTo($"the SDK has no F# compiler for fsc-mutato to hand on to ({fsc})");
+            File.WriteAllText(fsc, "");
+            await Assert.That(BuildTooling.NotWrappedWhy(fsproj, wrapper, fsc)).IsNull();
+            // csc-mutato is the C# build's compiler itself: nothing to route around.
+            await Assert.That(BuildTooling.NotWrappedWhy(Path.Combine(root, "Lib.csproj"), "/none", "/none")).IsNull();
+
+            var objDll = Path.Combine(root, "obj", "mutato", "Debug", "net10.0", "SageTUI.Library.dll");
+            var catalog = Path.Combine(root, "obj", "mutato", "mutants.json");
+            var reason = Orchestrator.NoCatalogReason("SageTUI.Library.dll", fsproj,
+                Path.Combine(root, "SageTUI.Tests", "SageTUI.Tests.fsproj"), objDll, catalog, noWrapper);
+            await Assert.That(reason).IsEqualTo(
+                $"single-pass build produced no mutant catalog for SageTUI.Library.dll at {catalog}: the build couldn't "
+                + $"route its compile through fsc-mutato, so it compiled plain — fsc-mutato is missing ({wrapper})");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     /// <summary>#865 review: fsc-mutato keeps no compile ledger, and a bail deletes the catalog, so a bail after a source
     /// edit read as "compiled without being instrumented" (the stale-assembly refusal) instead of its recorded reason.
     /// A recovery record this build wrote says the wrapper ran on the target, as a rewritten catalog does.</summary>

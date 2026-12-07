@@ -2512,22 +2512,26 @@ public static partial class Orchestrator
         targetFileNames.Count == 1 ? targetFileNames[0] : $"{targetFileNames[0]} + {targetFileNames.Count - 1}";
 
     /// <summary>Why a single-pass build left no catalog for <paramref name="project"/> (no bail, nothing competing): a
-    /// build that compiled it (<paramref name="compiled"/>, its assembly) had the wrapper die before it wrote one, or
+    /// build that couldn't route its compile through the wrapper (<paramref name="notWrapped"/>, why) compiled it plain;
+    /// a build that compiled it (<paramref name="compiled"/>, its assembly) had the wrapper die before it wrote one, or
     /// say nothing (#853: SageTUI's fsc-mutato ran out of memory), so the line names the <paramref name="catalog"/> it
     /// looked for; a suite that doesn't reference it as a project never compiles it, as a package consumer doesn't
     /// (#824: timewarp-state's packaging suite); one that does had the compile skipped as up to date.</summary>
     internal static string NoCatalogReason(string targetFileName, string project, string testsProject,
-        string? compiled = null, string? catalog = null) =>
-        compiled is not null
-            ? $"single-pass build compiled {targetFileName} ({compiled}) but no mutant catalog appeared at {catalog}: "
-                + $"{BuildTooling.WrapperNameFor(project)} failed without saying why. Set MUTATO_LOG=<file> and rerun to "
-                + "keep its log, and please report it"
-            : ProjectDiscovery.ReferenceClosure([testsProject], built: true).Contains(Path.GetFullPath(project))
-                ? $"single-pass build produced no mutant catalog for {targetFileName} — the target's compile was skipped "
-                    + "as up-to-date (obj assembly not deletable?); rerun or use --test-assembly <dll>"
-                : $"single-pass build produced no mutant catalog for {targetFileName}: {Path.GetFileName(testsProject)} "
-                    + $"doesn't reference {Path.GetFileName(project)} as a project, so its build never compiles it (a package "
-                    + "reference builds nothing to instrument); pass --test-project for a test project that references it";
+        string? compiled = null, string? catalog = null, string? notWrapped = null) =>
+        notWrapped is not null
+            ? $"single-pass build produced no mutant catalog for {targetFileName} at {catalog}: the build couldn't route "
+                + $"its compile through {BuildTooling.WrapperNameFor(project)}, so it compiled plain — {notWrapped}"
+            : compiled is not null
+                ? $"single-pass build compiled {targetFileName} ({compiled}) but no mutant catalog appeared at {catalog}: "
+                    + $"{BuildTooling.WrapperNameFor(project)} failed without saying why. Set MUTATO_LOG=<file> and rerun to "
+                    + "keep its log, and please report it"
+                : ProjectDiscovery.ReferenceClosure([testsProject], built: true).Contains(Path.GetFullPath(project))
+                    ? $"single-pass build produced no mutant catalog for {targetFileName} — the target's compile was skipped "
+                        + "as up-to-date (obj assembly not deletable?); rerun or use --test-assembly <dll>"
+                    : $"single-pass build produced no mutant catalog for {targetFileName}: {Path.GetFileName(testsProject)} "
+                        + $"doesn't reference {Path.GetFileName(project)} as a project, so its build never compiles it (a package "
+                        + "reference builds nothing to instrument); pass --test-project for a test project that references it";
 
     /// <summary>One target of a single-pass build: what its instrument cache and compile need before the build, and the
     /// checks its catalog must pass after it.</summary>
@@ -2573,6 +2577,11 @@ public static partial class Orchestrator
         public DateTime BuildStarted
         {
             get; set;
+        }
+        /// <summary>Why the build can't route this target's compile through its wrapper, or null when it can.</summary>
+        public string? NotWrapped
+        {
+            get; init;
         }
         public InstrumentationRecovery? Recovery
         {
@@ -2632,6 +2641,7 @@ public static partial class Orchestrator
                 ObjDll = objDll,
                 Cache = cache,
                 Request = request with { CatalogPath = cache.CatalogPath },
+                NotWrapped = bt.NotWrappedWhy(project),
             };
         }
 
@@ -2696,7 +2706,7 @@ public static partial class Orchestrator
             if (!HasCatalog(catFile))
             {
                 SetupLog.Refuse(NoCatalogReason(TargetFileName, Project, TestsProject,
-                    CompiledSince(ObjDll, BuildStarted), catFile));
+                    CompiledSince(ObjDll, BuildStarted), catFile, NotWrapped));
                 return null;
             }
             // The last word on #605, reused catalogs included: the catalog must describe the build the tests load.
