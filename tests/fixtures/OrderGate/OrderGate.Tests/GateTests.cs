@@ -3,13 +3,15 @@ using OrderGate;
 
 namespace OrderGate.Tests;
 
-// NUnit runs a fixture's tests in name order.
+// A opens the gate before B runs, which [Order] fixes: NUnit's default order (by name today) is not a documented
+// contract. Run in the other order, B would never call Triple and its mutants would read NoCoverage, failing the
+// engine test rather than passing it.
 public class GateTests
 {
-    [Test]
+    [Test, Order(0)]
     public void A_opens_the_gate() => Gate.Open = true;
 
-    [Test]
+    [Test, Order(1)]
     public void B_triples_through_an_open_gate()
     {
         if (!Gate.Open)
