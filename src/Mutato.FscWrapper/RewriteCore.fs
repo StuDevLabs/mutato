@@ -2206,7 +2206,7 @@ let private lineDirectiveAt (ft: FileText) (unshiftable: (int * int) list) (defi
     else
         let firstReal =
             try
-                let tokenizer = FSharpSourceTokenizer(defines, Some "screen.fs", None, None)
+                let tokenizer = FSharpSourceTokenizer(defines, Some "screen.fs", None)
                 let mutable state = FSharpTokenizerLexState.Initial
                 let inert = ResizeArray<int * int>()
                 let mutable next = 0 // the first hit not yet accounted for; hits ascend
