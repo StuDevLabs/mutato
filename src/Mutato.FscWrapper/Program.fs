@@ -93,6 +93,8 @@ let main argv =
     let mutable rewriteMs = 0L
     let mutable compileMs = 0L
     let mutable instrumented = false
+    // Set once this compile is known to be a target's: where a failure's bail record goes.
+    let mutable targetCatalog = ""
 
     try
         try
@@ -145,6 +147,7 @@ let main argv =
                     passthrough argv
                 else
 
+                    targetCatalog <- req.CatalogPath
                     let phase = Stopwatch.StartNew()
 
                     let rewritten =
@@ -165,6 +168,11 @@ let main argv =
                     // Same derivation Run used (emptyFirst=false: Run already emptied it and the
                     // rewritten sources live there now); deterministic refusals land on the same
                     // fallback path, so sources and rsp can never split across directories.
+                    // MUTATO_FAULT_BAIL=throw is test-only fault injection, as in csc-mutato: the
+                    // wrapper fails once the catalog is on disk, which nothing else reaches on demand.
+                    if EnvKnobs.FaultBail.Value = "throw" then
+                        failwith "injected wrapper fault (MUTATO_FAULT_BAIL)"
+
                     rewriteMs <- phase.ElapsedMilliseconds
                     instrumented <- rewritten <> expanded
                     phase.Restart()
@@ -215,6 +223,9 @@ let main argv =
         with ex ->
             // NEVER break the build: on any wrapper failure, compile the ORIGINAL sources.
             log.AppendLine $"[fsc-mutato] ERROR {ex}" |> ignore
+            // Said as a bail (#853): without a record the CLI saw only a missing catalog, and
+            // read it as a compile skipped as up to date.
+            RewriteCore.WriteWrapperBail targetCatalog $"wrapper error: {ex.GetType().Name}: {ex.Message}"
             passthrough argv
     finally
         match EnvKnobs.Log.Value with

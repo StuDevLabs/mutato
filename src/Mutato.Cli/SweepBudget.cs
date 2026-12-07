@@ -51,6 +51,10 @@ internal sealed class SweepBudget
     // starts killing unmutated covering tests.
     private const double MinHeadroom = 2.0;
     private const int MutantBudgetFloorMs = 1500;
+
+    /// <summary>The least --timeout, in whole seconds, that clears <see cref="MutantBudgetFloorMs"/>: a ceiling under the
+    /// floor leaves no budget between the two, and a run is refused before it starts.</summary>
+    internal const int MinTimeoutSec = (MutantBudgetFloorMs + 999) / 1000;
     // Per-covering-test budget bounds (each test travels with its own budget).
     private const int TestBudgetFloorMs = 1000;
     private const int PipelineSlackMs = 500;

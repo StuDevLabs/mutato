@@ -8,7 +8,14 @@ namespace Mutato.Cli;
 // Parsing lives here (System.CommandLine); the work lives in Orchestrator / InitCommand.
 public static class CliApp
 {
-    public static async Task<int> RunAsync(string[] args)
+    public static Task<int> RunAsync(string[] args) =>
+        // Ctrl-C is owned by the orchestrator's AbortSignal (graceful abort: stop scheduling,
+        // report partial results, exit 130). System.CommandLine's own termination handling
+        // would hard-kill the process 2s after the signal, cutting that wind-down off mid-report.
+        BuildRoot().Parse(args).InvokeAsync(new InvocationConfiguration { ProcessTerminationTimeout = null });
+
+    /// <summary>The whole command line: <c>mutato</c> (the mutate run), its verbs and their actions.</summary>
+    internal static RootCommand BuildRoot()
     {
         // Shared options (the mutate run and its `run` verb). Nullable value options stay null when unset so the
         // orchestrator can tell "unset" from "default" when merging the config file.
@@ -36,9 +43,9 @@ public static class CliApp
         };
         var filter = new Option<string?>("--filter")
         { Description = "restrict mutation to this type / namespace prefix" };
-        var files = new Option<string?>("--files")
+        var files = new Option<string[]>("--files")
         {
-            Description = "restrict mutation to source files matching these globs (comma-separated, e.g. \"Window*.cs,**/Retry/*.cs\"); scopes single-partial-type libraries a type --filter can't"
+            Description = "restrict mutation to source files matching these globs (repeatable or comma-separated, e.g. \"Window*.cs,**/Retry/*.cs\"); scopes single-partial-type libraries a type --filter can't"
         };
         var since = new Option<string?>("--since")
         {
@@ -59,7 +66,7 @@ public static class CliApp
         var workers = new Option<int?>("--workers", "-w")
         { Description = "parallel warm workers (default: physical cores, at most CPUs-1)" };
         var timeout = new Option<int?>("--timeout")
-        { Description = "per-mutant budget ceiling in seconds (default 10)" };
+        { Description = "per-mutant budget ceiling in seconds (default 10, at least 2)" };
         var recheck = new Option<bool>("--recheck")
         {
             Description = "run the unmutated suite a SECOND time at baseline and diff it: reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. Costs one extra serial suite run, plus a cold run per rerouted mutant"
@@ -226,7 +233,7 @@ public static class CliApp
             {
                 return RunCommands.StartDetached(
                     RunCommands.ForwardedArgs(pr, detach, all),
-                    new RunCommands.ScopeFlags(pr.GetValue(since), pr.GetValue(files), pr.GetValue(filter),
+                    new RunCommands.ScopeFlags(pr.GetValue(since), Joined(pr.GetValue(files)), pr.GetValue(filter),
                         pr.GetValue(all), pr.GetValue(config)));
             }
             if (pr.GetValue(all))
@@ -244,7 +251,7 @@ public static class CliApp
                 Tf: pr.GetValue(tf),
                 Configuration: pr.GetValue(configuration),
                 Filter: pr.GetValue(filter),
-                Files: pr.GetValue(files),
+                Files: Joined(pr.GetValue(files)),
                 Since: pr.GetValue(since),
                 TestClass: Joined(pr.GetValue(testClass)),
                 ExcludeTestClass: Joined(pr.GetValue(excludeTestClass)),
@@ -305,11 +312,7 @@ public static class CliApp
         root.Subcommands.Add(BuildInitCommand());
         root.Subcommands.Add(BuildProbeCommand());
         root.Subcommands.Add(BuildCompletionsCommand(root));
-
-        // Ctrl-C is owned by the orchestrator's AbortSignal (graceful abort: stop scheduling,
-        // report partial results, exit 130). System.CommandLine's own termination handling
-        // would hard-kill the process 2s after the signal, cutting that wind-down off mid-report.
-        return await root.Parse(args).InvokeAsync(new InvocationConfiguration { ProcessTerminationTimeout = null });
+        return root;
     }
 
     // `mutato doctor` — the checks to run before `mutato init` (DoctorCommand; docs: before-getting-started.md).
@@ -485,7 +488,7 @@ public static class CliApp
     }
 
     /// <summary>A repeatable list flag as one comma-separated value, the config file's spelling; null when unset.</summary>
-    static string? Joined(string[]? values) => values is { Length: > 0 } ? string.Join(',', values) : null;
+    internal static string? Joined(string[]? values) => values is { Length: > 0 } ? string.Join(',', values) : null;
 
     const string RootDescription = """
         mutato — mutation testing via type-aware source rewrite (csc-mutato).

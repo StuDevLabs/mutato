@@ -506,12 +506,14 @@ internal static class WarmHostLoop
                 lock (gate)
                 {
                     poisoned = true;
+                    // The woven deadline first: the cancel runs the host's callbacks inline, which can end the whole
+                    // run, disarm it, and go on to the next run's arm before returning here (#857).
+                    MutantContext.ArmDeadline(1);
                     try
                     {
                         cts.Cancel();
                     }
                     catch (ObjectDisposedException) { }
-                    MutantContext.ArmDeadline(1);
                 }
             }
             // Per-test overstay watchdog: each covering test carries its OWN budget (from its

@@ -100,6 +100,43 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(ProjectDiscovery.InitLists(_root).Suites.Select(s => s.Path)).IsEquivalentTo(new[] { suite });
     }
 
+    /// <summary>#861 review: MSBuild splits a literal Include on ';', so each package of the list counts on its own: an
+    /// assertion package listed beside another is still no framework, and a framework anywhere in the list still is.</summary>
+    [Test]
+    public async Task Each_package_of_a_literal_include_list_counts_on_its_own()
+    {
+        var lib = Project("src/Lib", "Lib");
+        var snippets = Project("src/Snippets", "Snippets", ["xunit.assert;Shouldly"], [lib]);
+        var suite = Project("test/Lib.Specs", "Lib.Specs", ["xunit.assert; xunit.v3"], [lib]);
+
+        await Assert.That(ProjectDiscovery.IsTestProject(snippets)).IsFalse();
+        await Assert.That(ProjectDiscovery.HasTestFramework(snippets)).IsFalse();
+        await Assert.That(ProjectDiscovery.IsTestProject(suite)).IsTrue();
+        await Assert.That(ProjectDiscovery.HasTestFramework(suite)).IsTrue();
+    }
+
+    /// <summary>#852 (Fences' docs snippets): an assertion library or a framework's analyzers run no test, so alone they
+    /// make no suite; beside the framework they change nothing.</summary>
+    [Test]
+    [Arguments("xunit.assert")]
+    [Arguments("xunit.v3.assert")]
+    [Arguments("xunit.v3.assert.source")]
+    [Arguments("xunit.analyzers")]
+    [Arguments("TUnit.Assertions")]
+    [Arguments("NUnit.Analyzers")]
+    [Arguments("MSTest.Analyzers")]
+    public async Task An_assertion_or_analyzer_package_alone_is_no_test_framework(string package)
+    {
+        var lib = Project("src/Lib", "Lib");
+        var snippets = Project("src/Snippets", "Snippets", [package, "Shouldly", "FluentAssertions"], [lib]);
+        var suite = Project("test/Lib.Specs", "Lib.Specs", [package, "xunit.v3"], [lib]);
+
+        await Assert.That(ProjectDiscovery.IsTestProject(snippets)).IsFalse();
+        await Assert.That(ProjectDiscovery.HasTestFramework(snippets)).IsFalse();
+        await Assert.That(ProjectDiscovery.IsTestProject(suite)).IsTrue();
+        await Assert.That(ProjectDiscovery.HasTestFramework(suite)).IsTrue();
+    }
+
     [Test]
     public async Task A_suite_whose_framework_comes_from_elsewhere_in_its_build_is_still_a_suite()
     {
@@ -271,9 +308,55 @@ public class ProjectDiscoveryTests : IDisposable
     public async Task A_lone_suite_and_a_lone_library_are_still_auto_picked()
     {
         var lib = Project("src/Foo", "Foo");
-        var suite = Project("test/Checks", "Checks", ["xunit"]);
+        var suite = Project("test/Checks", "Checks", ["xunit"], [lib]);
 
         await Assert.That(ProjectDiscovery.Analyze(_root).Auto).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+    }
+
+    /// <summary>#852: the same shape with a suite that references no project takes the library as a package, and its
+    /// build compiles nothing to mutate: offered, never auto-picked.</summary>
+    [Test]
+    public async Task A_lone_suite_that_references_no_project_is_offered_but_not_auto_picked()
+    {
+        var lib = Project("src/Foo", "Foo");
+        var suite = Project("test/Checks", "Checks", ["xunit"]);
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsNull();
+        await Assert.That(a.Candidates.Single().Pair).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+        await Assert.That(a.Candidates.Single().NoReference).IsTrue();
+    }
+
+    /// <summary>#861 review: a suite that reaches its library only through a framework-free project named like a suite
+    /// references a project all the same, so the one-suite, one-library repo still settles on it.</summary>
+    [Test]
+    public async Task A_suite_that_reaches_its_library_through_a_shared_test_project_is_no_package_suite()
+    {
+        var lib = Project("src/Lib", "Lib");
+        var shared = Project("test/Shared.Tests", "Shared.Tests", refs: [lib]);
+        var suite = Project("test/Lib.Tests", "Lib.Tests", ["xunit"], [shared]);
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+        await Assert.That(ProjectDiscovery.NoReferenceReason(a)).IsNull();
+    }
+
+    /// <summary>#861 review: a reference that only orders the build (ReferenceOutputAssembly="false") reaches nothing.
+    /// </summary>
+    [Test]
+    public async Task A_build_order_reference_is_no_reach()
+    {
+        var lib = Project("src/Lib", "Lib");
+        var suite = Project("test/Lib.Tests", "Lib.Tests", ["xunit"]);
+        File.WriteAllText(suite, File.ReadAllText(suite).Replace("</Project>",
+            $"""<ItemGroup><ProjectReference Include="{lib}" ReferenceOutputAssembly="false" /></ItemGroup></Project>"""));
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsNull();
+        await Assert.That(a.Candidates.Single().NoReference).IsTrue();
     }
 
     [Test]

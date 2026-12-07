@@ -433,6 +433,8 @@ public static partial class Orchestrator
             }
             if (s.Skipped is not null)
             {
+                // Its pass ran, so it took coverage time all the same: a selection that left it nothing to run.
+                s.CoverWall = sw.Elapsed - coverStart;
                 continue;
             }
             if (!plan.BaselineOnly)
@@ -478,7 +480,8 @@ public static partial class Orchestrator
             }
             return code;
         }
-        var tCoverage = several ? tBuild + Sum(scored.Select(s => s.CoverWall)) : scored[0].TCoverage;
+        // Every coverage pass, a skipped suite's included.
+        var tCoverage = several ? tBuild + Sum(suites.Select(s => s.CoverWall)) : scored[0].TCoverage;
 
         // How the run decides a mutant, for a survivor's history entry: every suite that would run it, as one.
         SuiteDecision SurvivorDecision(Mutant m) =>
@@ -993,6 +996,65 @@ public static partial class Orchestrator
             ? RunHistory.Overrun(inactivityMs, Math.Max(1, (long)Math.Round(slowest)))
             : 0;
     }
+
+    /// <summary>Why a --timeout (flag or config) can't run, or null when it can: a ceiling below the least budget a mutant
+    /// gets leaves the scheduler no budget at all, and used to stop the run after its baseline (#857 review).</summary>
+    internal static string? TimeoutRefusal(int? timeoutSec) => timeoutSec < SweepBudget.MinTimeoutSec
+        ? $"timeout must be at least {SweepBudget.MinTimeoutSec} seconds (the least budget a mutant gets is 1.5 s), got {timeoutSec}"
+        : null;
+
+    /// <summary>Which of a warm hard-kill's causes ended it, for its status reason (#857), read from what
+    /// <see cref="HardKillOverrun"/> reads: an exit code means the worker ended, by its own crash (named by its signal on
+    /// Unix), by a kill from outside, or by itself on a test that overstayed its own budget; a worker still running ran
+    /// out its whole budget, went silent past the inactivity window (in a test, or with none running), or closed its
+    /// output before either.</summary>
+    internal static string HardKillCause(int? exitCode, bool prg, bool endedIdle, long runMs, int budgetMs,
+        int inactivityMs, int graceMs)
+    {
+        if (exitCode is { } code)
+        {
+            return code == WarmHostLoop.OverstayExitCode
+                ? $"a test overstayed its own budget, and the worker ended itself (exit code {code})"
+                : code == int.MinValue
+                    ? "the worker exited, with an exit code that can't be read"
+                    : KilledFromOutside(code)
+                        ? $"the worker was killed from outside ({ExitText(code)})"
+                        + (code == 128 + 9 && !OperatingSystem.IsWindows() ? ", as a memory cap does" : "")
+                        : $"the worker crashed ({ExitText(code)})";
+        }
+
+        return prg && endedIdle
+            ? "the worker went silent with no test running (in the suite's set-up or teardown)"
+            : runMs >= budgetMs
+                ? $"the worker overran its {budgetMs} ms budget + {graceMs} ms grace"
+                : prg && runMs >= inactivityMs
+                    ? $"the worker went silent past its {inactivityMs} ms inactivity window"
+                    : "the worker closed its output before any limit ran out, and hadn't exited yet";
+
+        static string ExitText(int code) =>
+            !OperatingSystem.IsWindows() && code is > 128 and < 160
+            && SignalName(code - 128, OperatingSystem.IsMacOS()) is { } signal
+                ? $"{signal}, exit code {code}"
+                : code < 0
+                    ? $"exit code 0x{code:X8}"
+                    : $"exit code {code}";
+    }
+
+    /// <summary>A Unix signal's name by its number, which Linux and macOS agree on except for 7 and 10.</summary>
+    internal static string? SignalName(int signal, bool macOS) => signal switch
+    {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        4 => "SIGILL",
+        6 => "SIGABRT",
+        7 => macOS ? "SIGEMT" : "SIGBUS",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        10 => macOS ? "SIGBUS" : "SIGUSR1",
+        11 => "SIGSEGV",
+        15 => "SIGTERM",
+        _ => null,
+    };
 
     /// <summary>Whether a worker's exit code says something outside it ended it: a signal another process sends
     /// (SIGKILL, as a memory cap does, SIGTERM, SIGINT, SIGHUP: 128 + the signal on Unix), a kill on Windows (-1), or a
@@ -1765,6 +1827,12 @@ public static partial class Orchestrator
             return null;
         }
 
+        if (TimeoutRefusal(opts.Timeout ?? config.Timeout) is { } timeoutRefusal)
+        {
+            SetupLog.Refuse(timeoutRefusal);
+            return null;
+        }
+
         // A flag replaces the config's list, as a flag replaces any config value (ADR 0002).
         var projects = opts.Project ?? config.Projects;
         var project = projects?.FirstOrDefault();
@@ -2098,6 +2166,59 @@ public static partial class Orchestrator
         }
         problem = null;
         return (kept, Enumerable.Range(0, targets.Count).Where(i => reached.Contains(targets[i])).ToList());
+    }
+
+    /// <summary>What a red baseline leaves the user to choose (#856), the last lines of the run's failure: the failing
+    /// tests by Class.Method (a test's cases are one name), then the explicit ways on — fix them, leave their classes out
+    /// with --exclude-test-class, or, in a run of several suites, name the suites to run without this one. A red suite
+    /// always stops the run: on akka.net one timing test in suite 5 of 40 did, and Stu chose that it should, loudly.
+    /// </summary>
+    /// <param name="failed">The failed tests the coverage pass listed (<see cref="BaselineFailures.ReadFailed"/>), which
+    /// can be fewer than <paramref name="failedCount"/>.</param>
+    internal static List<string> RedBaselineChoices(string suite, int failedCount,
+        IReadOnlyList<BaselineFailures.FailedTest> failed, bool several)
+    {
+        const int named = 3;
+        // Class.Method: xUnit's name is qualified, TUnit's is the method's alone.
+        static string Short(BaselineFailures.FailedTest t)
+        {
+            var name = t.Name.IndexOf('(') is > 0 and var paren ? t.Name[..paren] : t.Name;
+            if (t.Class is not { Length: > 0 } cls)
+            {
+                return name;
+            }
+            var simple = cls[(cls.LastIndexOf('.') + 1)..];
+            return name.StartsWith(cls + ".", StringComparison.Ordinal) ? $"{simple}.{name[(cls.Length + 1)..]}"
+                : name.StartsWith(simple + ".", StringComparison.Ordinal) ? name
+                    : $"{simple}.{name}";
+        }
+
+        var lines = new List<string>();
+        var shorts = failed.Select(Short).ToList();
+        var shown = shorts.Distinct(StringComparer.Ordinal).Take(named).ToList();
+        if (shown.Count > 0)
+        {
+            var more = failedCount - shorts.Count(shown.Contains);
+            lines.Add($"failing in {suite}: {string.Join(", ", shown)}{(more > 0 ? $", and {more:N0} more" : "")}");
+        }
+
+        var tests = failedCount == 1 ? "test" : "tests";
+        lines.Add(
+            $"the run stops on a red baseline. To go on, choose one and rerun (--baseline-only re-checks without mutating):");
+        lines.Add($"  - fix the failing {tests}");
+        var classes = failed.Select(t => t.Class).OfType<string>().Where(c => c.Length > 0)
+            .Distinct(StringComparer.Ordinal).ToList();
+        lines.Add(failed.Count == failedCount && failed.All(t => t.Class is { Length: > 0 }) && classes is [var only]
+            ? $"  - leave them out: --exclude-test-class {ProjectPicker.Quote(only)}"
+            : classes.Count > 0
+                ? $"  - leave them out: --exclude-test-class <class> for each class they are in ("
+                    + string.Join(", ", classes.Take(named)) + (classes.Count > named ? ", …" : "") + ")"
+                : $"  - leave them out: --exclude-test-class <class> for each class they are in");
+        if (several)
+        {
+            lines.Add($"  - leave {suite} out: name the suites to run with --test-project");
+        }
+        return lines;
     }
 
     /// <summary>A run of several suites before any builds (#823): the TFM they share (<see cref="TfmPolicy.SharedTestsTf"/>),
@@ -2447,6 +2568,7 @@ public static partial class Orchestrator
         foreach (var t in targets)
         {
             t.CatalogBefore = File.Exists(t.CatalogPath) ? File.GetLastWriteTimeUtc(t.CatalogPath) : default;
+            t.BuildStarted = DateTime.UtcNow;
             TargetCompiles.Reset(t.CatalogPath);
         }
         bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false);
@@ -2482,7 +2604,7 @@ public static partial class Orchestrator
         var catalogs = new List<IReadOnlyList<Mutant>>();
         foreach (var t in targets)
         {
-            if (t.Finish(compiles[t], testDir, plan.Tf) is not { } catalog)
+            if (t.Finish(compiles[t], testDir, plan.Tf, plan.Bt.RecoverySaid) is not { } catalog)
             {
                 return null;
             }
@@ -2580,15 +2702,26 @@ public static partial class Orchestrator
         targetFileNames.Count == 1 ? targetFileNames[0] : $"{targetFileNames[0]} + {targetFileNames.Count - 1}";
 
     /// <summary>Why a single-pass build left no catalog for <paramref name="project"/> (no bail, nothing competing): a
-    /// suite that doesn't reference it as a project never compiles it, as a package consumer doesn't (#824:
-    /// timewarp-state's packaging suite); one that does had the compile skipped as up to date.</summary>
-    internal static string NoCatalogReason(string targetFileName, string project, string testsProject) =>
-        ProjectDiscovery.ReferenceClosure([testsProject], built: true).Contains(Path.GetFullPath(project))
-            ? $"single-pass build produced no mutant catalog for {targetFileName} — the target's compile was skipped "
-                + "as up-to-date (obj assembly not deletable?); rerun or use --test-assembly <dll>"
-            : $"single-pass build produced no mutant catalog for {targetFileName}: {Path.GetFileName(testsProject)} "
-                + $"doesn't reference {Path.GetFileName(project)} as a project, so its build never compiles it (a package "
-                + "reference builds nothing to instrument); pass --test-project for a test project that references it";
+    /// build that couldn't route its compile through the wrapper (<paramref name="notWrapped"/>, why) compiled it plain;
+    /// a build that compiled it (<paramref name="compiled"/>, its assembly) had the wrapper die before it wrote one, or
+    /// say nothing (#853: SageTUI's fsc-mutato ran out of memory), so the line names the <paramref name="catalog"/> it
+    /// looked for; a suite that doesn't reference it as a project never compiles it, as a package consumer doesn't
+    /// (#824: timewarp-state's packaging suite); one that does had the compile skipped as up to date.</summary>
+    internal static string NoCatalogReason(string targetFileName, string project, string testsProject,
+        string? compiled = null, string? catalog = null, string? notWrapped = null) =>
+        notWrapped is not null
+            ? $"single-pass build produced no mutant catalog for {targetFileName} at {catalog}: the build couldn't route "
+                + $"its compile through {BuildTooling.WrapperNameFor(project)}, so it compiled plain — {notWrapped}"
+            : compiled is not null
+                ? $"single-pass build compiled {targetFileName} ({compiled}) but no mutant catalog appeared at {catalog}: "
+                    + $"{BuildTooling.WrapperNameFor(project)} failed without saying why. Set MUTATO_LOG=<file> and rerun to "
+                    + "keep its log, and please report it"
+                : ProjectDiscovery.ReferenceClosure([testsProject], built: true).Contains(Path.GetFullPath(project))
+                    ? $"single-pass build produced no mutant catalog for {targetFileName} — the target's compile was skipped "
+                        + "as up-to-date (obj assembly not deletable?); rerun or use --test-assembly <dll>"
+                    : $"single-pass build produced no mutant catalog for {targetFileName}: {Path.GetFileName(testsProject)} "
+                        + $"doesn't reference {Path.GetFileName(project)} as a project, so its build never compiles it (a package "
+                        + "reference builds nothing to instrument); pass --test-project for a test project that references it";
 
     /// <summary>One target of a single-pass build: what its instrument cache and compile need before the build, and the
     /// checks its catalog must pass after it.</summary>
@@ -2629,6 +2762,16 @@ public static partial class Orchestrator
         public DateTime CatalogBefore
         {
             get; set;
+        }
+        /// <summary>When the build that compiles this target began: an obj assembly written since is this build's.</summary>
+        public DateTime BuildStarted
+        {
+            get; set;
+        }
+        /// <summary>Why the build can't route this target's compile through its wrapper, or null when it can.</summary>
+        public string? NotWrapped
+        {
+            get; init;
         }
         public InstrumentationRecovery? Recovery
         {
@@ -2688,6 +2831,7 @@ public static partial class Orchestrator
                 ObjDll = objDll,
                 Cache = cache,
                 Request = request with { CatalogPath = cache.CatalogPath },
+                NotWrapped = bt.NotWrappedWhy(project),
             };
         }
 
@@ -2712,10 +2856,13 @@ public static partial class Orchestrator
         bool skipSuspected;
 
         /// <summary>The target's catalog once the build is done, or null after saying why it can't be trusted.</summary>
-        public IReadOnlyList<Mutant>? Finish(IReadOnlyList<TargetCompile> compiles, string testDir, string? explicitTf)
+        /// <param name="said">The instrumentation records the run has said (<see cref="BuildTooling.RecoverySaid"/>).
+        /// </param>
+        public IReadOnlyList<Mutant>? Finish(IReadOnlyList<TargetCompile> compiles, string testDir, string? explicitTf,
+            ISet<string> said)
         {
             var catFile = CatalogPath;
-            var compiled = compiles.Count > 0 || RewrittenSince(catFile, CatalogBefore);
+            var compiled = compiles.Count > 0 || WrapperRanSince(catFile, CatalogBefore, BuildStarted);
             if (ObjMissingWarning(ObjDll, skipSuspected, compiled) is { } warning)
             {
                 SetupLog.Line(warning);
@@ -2740,7 +2887,7 @@ public static partial class Orchestrator
                 return null;
             }
             Generated = BuildTooling.ReportSkippedSources(catFile, TargetFileName, Cache.Persisted);
-            Recovery = BuildTooling.ReportRecovery(catFile, Cache.Persisted);
+            Recovery = BuildTooling.ReportRecovery(catFile, Cache.Persisted, said, (Project, Tf));
             if (Recovery is { Bailed: true } bailed)
             {
                 // A bail leaves no catalog, which used to be indistinguishable from a compile
@@ -2751,7 +2898,8 @@ public static partial class Orchestrator
             }
             if (!HasCatalog(catFile))
             {
-                SetupLog.Refuse(NoCatalogReason(TargetFileName, Project, TestsProject));
+                SetupLog.Refuse(NoCatalogReason(TargetFileName, Project, TestsProject,
+                    CompiledSince(ObjDll, BuildStarted), catFile, NotWrapped));
                 return null;
             }
             // The last word on #605, reused catalogs included: the catalog must describe the build the tests load.
@@ -2815,6 +2963,21 @@ public static partial class Orchestrator
 
     /// <summary>Whether the build wrote <paramref name="catFile"/>, last written at <paramref name="before"/> when it
     /// started (default: absent).</summary>
+    /// <summary><paramref name="objDll"/> when it was written at or after <paramref name="started"/>: the build compiled
+    /// it. Only the framework the wrapper was asked to instrument: another framework's compile passes through plain on
+    /// purpose. Null when it wasn't compiled.</summary>
+    internal static string? CompiledSince(string objDll, DateTime started) =>
+        File.Exists(objDll) && File.GetLastWriteTimeUtc(objDll) >= started ? objDll : null;
+
+    /// <summary>Whether the wrapper instrumented the target in the build that started at <paramref name="started"/>,
+    /// where no compile ledger says so (fsc-mutato keeps none): it rewrote the catalog, or wrote a recovery record. A
+    /// bail deletes the catalog and leaves only the record (#865 review), which must reach its reason, not read as a
+    /// compile the wrapper passed through.</summary>
+    internal static bool WrapperRanSince(string catFile, DateTime catalogBefore, DateTime started) =>
+        RewrittenSince(catFile, catalogBefore)
+        || File.Exists(InstrumentationRecovery.PathFor(catFile))
+        && File.GetLastWriteTimeUtc(InstrumentationRecovery.PathFor(catFile)) >= started;
+
     static bool RewrittenSince(string catFile, DateTime before) =>
         File.Exists(catFile) && File.GetLastWriteTimeUtc(catFile) != before;
 
@@ -5424,22 +5587,21 @@ public static partial class Orchestrator
                     {
                         // truly stuck past cancellation -> killed; hard-kill + respawn.
                         var exitCode = worker.ExitCodeWithin(CrashExitWaitMs);
+                        var ranMs = worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs;
                         // A run killed with no test running is measured by nothing (#820): it was stuck in the suite's
                         // set-up or teardown, which no budget counts, so the history can't reuse it as a hang. One
                         // killed in a test is measured by the time its tests ran, as the worker's budget is.
                         var overrun = worker.Prg && worker.LastRunEndedIdle && exitCode is null
                             ? 0
-                            : HardKillOverrun(exitCode, worker.Prg,
-                                worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs, tmo, inact,
+                            : HardKillOverrun(exitCode, worker.Prg, ranMs, tmo, inact,
                                 expectedMs, budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null,
                                 OverstayOverrun());
                         var noTest = worker.Prg && !worker.LastRunStarted;
                         var killed = new Verdict(MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
-                            // No RES at all: the worker crashed, closed its pipe, went silent past the
-                            // inactivity window, or overran the total budget. Which one is not knowable
-                            // here, so the reason names the limits without claiming one expired.
-                            Reason: $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
-                                + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)",
+                            // No RES at all: which of crash, silence or budget ended it, as the overrun reads it (#857).
+                            Reason: $"{path}: hard-killed — the worker returned no verdict: "
+                                + HardKillCause(exitCode, worker.Prg, worker.LastRunEndedIdle, ranMs, tmo, inact,
+                                    ResGraceMs),
                             Overrun: overrun);
                         // What a busy machine had to slow the run by to end it so (#858): the overstaying test's own
                         // margin when the worker named it, the run's otherwise.
@@ -6714,7 +6876,7 @@ public static partial class Orchestrator
         {
             WriteArtifact(jf, ReportSchema.BuildReport(
                 outcome, plan.Config.Thresholds?.High, plan.ThresholdBreak, reportedCoverage ??= ctx.ReportedCoverage(),
-                ctx.Tests));
+                ctx.Tests, ctx.TargetOf));
             ui.Report($"  Stryker JSON: {jf}");
         }
         if (htmlPath is { } hf)
