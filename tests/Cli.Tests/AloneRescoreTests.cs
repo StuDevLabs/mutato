@@ -66,6 +66,69 @@ public class AloneRescoreTests
     }
 
     [Test]
+    public async Task Alone_a_run_that_starts_no_test_is_no_verdict_unless_the_worker_crashed()
+    {
+        // Hard-killed alone before any test of its own started: nothing ran that could decide it.
+        await Assert.That(AloneRescore.NoTestAlone(null, prg: true, started: false)).IsTrue();
+        await Assert.That(AloneRescore.NoTestAlone(WarmHostLoop.OverstayExitCode, true, false)).IsTrue();
+        await Assert.That(AloneRescore.NoTestAlone(137, true, false)).IsTrue();
+        // A stack overflow aborts the worker before its first test (134): the mutant's doing, as in the sweep.
+        await Assert.That(AloneRescore.NoTestAlone(134, true, started: false)).IsFalse();
+        // A test started: the hard kill is a verdict.
+        await Assert.That(AloneRescore.NoTestAlone(null, true, started: true)).IsFalse();
+    }
+
+    [Test]
+    public async Task An_answered_run_alone_with_no_test_run_is_no_verdict()
+    {
+        // Answered, nothing run, nothing failed: the under-run the sweep scores Killed.
+        await Assert.That(AloneRescore.AnsweredNoTest(new RunResult(1, 0, 0, Cancelled: false), true, false)).IsTrue();
+        // Timed out cooperatively before a test of its own started.
+        await Assert.That(AloneRescore.AnsweredNoTest(new RunResult(1, 0, 0, Cancelled: true), true, started: false))
+            .IsTrue();
+        // Timed out in a test: a hang alone.
+        await Assert.That(AloneRescore.AnsweredNoTest(new RunResult(1, 0, 0, Cancelled: true), true, started: true))
+            .IsFalse();
+        // A worker without progress lines can't say whether a test started.
+        await Assert.That(AloneRescore.AnsweredNoTest(new RunResult(1, 0, 0, Cancelled: true), false, false)).IsFalse();
+        // A failing test, or some of its tests run: a verdict.
+        await Assert.That(AloneRescore.AnsweredNoTest(new RunResult(1, 0, 1, Cancelled: false), true, false)).IsFalse();
+        await Assert.That(AloneRescore.AnsweredNoTest(new RunResult(1, 1, 0, Cancelled: false), true, true)).IsFalse();
+    }
+
+    [Test]
+    public async Task Only_a_hang_alone_counts_toward_the_streak_stop()
+    {
+        // Silent past its window, ended by the watchdog, or killed from outside: hung again.
+        await Assert.That(AloneRescore.IsHang(null)).IsTrue();
+        await Assert.That(AloneRescore.IsHang(WarmHostLoop.OverstayExitCode)).IsTrue();
+        await Assert.That(AloneRescore.IsHang(137)).IsTrue();
+        // The worker crashed on its own: the mutant's verdict, but no sign the suite's hangs are real.
+        await Assert.That(AloneRescore.IsHang(134)).IsFalse();
+        await Assert.That(AloneRescore.IsHang(1)).IsFalse();
+    }
+
+    [Test]
+    public async Task Held_kills_not_read_keep_their_kill_only_after_the_streak_stop()
+    {
+        await Assert.That(AloneRescore.KeepsUnread(stoppedOnHangs: true, aborted: false)).IsTrue();
+        // No worker started for the re-score, or a replacement didn't: nothing confirmed those kills.
+        await Assert.That(AloneRescore.KeepsUnread(stoppedOnHangs: false, aborted: false)).IsFalse();
+        // Stopped by the user: unscored, as any mutant the run didn't get to.
+        await Assert.That(AloneRescore.KeepsUnread(stoppedOnHangs: true, aborted: true)).IsFalse();
+    }
+
+    [Test]
+    public async Task Each_held_kill_is_read_in_a_worker_no_other_mutant_ran_in()
+    {
+        // An earlier held mutant's cached failure (or cached value) would decide the next one's verdict, and the
+        // alone pass has no clean replay or unreached re-read to catch it, as the shared-failure recheck hasn't.
+        await Assert.That(Orchestrator.FreshWorkerEach(Orchestrator.SweepKind.AloneRescore)).IsTrue();
+        await Assert.That(Orchestrator.FreshWorkerEach(Orchestrator.SweepKind.SharedFailureRecheck)).IsTrue();
+        await Assert.That(Orchestrator.FreshWorkerEach(Orchestrator.SweepKind.Scoring)).IsFalse();
+    }
+
+    [Test]
     public async Task The_re_score_reads_the_most_doubtful_first()
     {
         (int Id, bool NoTest, int Margin)[] held = [
@@ -98,7 +161,7 @@ public class AloneRescoreTests
 
         // #854: timeouts and kills beside a spin add up too, and the lead says how many flipped.
         var c = new AloneRescoreTally(4, 0, 3, 0, 1, 0, 0, TimedOut: 3, Spun: 2);
-        await Assert.That(a.Plus(c)).IsEqualTo(new AloneRescoreTally(30, 0, 14, 15, 1, 0, 0, 3, 2));
+        await Assert.That(a.Plus(c)).IsEqualTo(new AloneRescoreTally(30, 0, 14, 15, 1, 0, 0, TimedOut: 3, Spun: 2));
         await Assert.That(c.Lead).IsEqualTo("4 timeout kill(s) re-scored alone, 3 flipped to survived");
         await Assert.That(c.Row).StartsWith("1 hard-killed, 3 timed out or ended by a deadline "
             + "guard (2 of them while another lane's mutant spun the CPU), beside other lanes");
@@ -106,6 +169,34 @@ public class AloneRescoreTests
         var guard = new AloneRescoreTally(1, 0, 0, 0, 1, 0, 0, TimedOut: 1);
         await Assert.That(guard.Row).StartsWith("1 timed out or ended by a deadline guard, beside other lanes");
         await Assert.That(guard.Note).DoesNotContain("hard-killed");
+        // Held but never run alone (no worker started): unscored, and said apart from those read.
+        var e = new AloneRescoreTally(7, 0, 2, 0, 0, 0, 0, NotRead: 5);
+        await Assert.That(e.Read).IsEqualTo(2);
+        await Assert.That(e.Outcome).Contains("5 not read alone");
+        // A crash of the worker's own, and an under-run of some tests, are neither a failing test nor a hang.
+        var d = new AloneRescoreTally(4, 0, 0, 1, 1, 0, 0, Crashed: 1, UnderRan: 1);
+        await Assert.That(d.Outcome).IsEqualTo(
+            "0 survived, 1 killed by a failing test, 1 hung again, 1 crashed the worker, "
+            + "1 killed as some of its tests didn't run");
+        await Assert.That(d.Plus(d)).IsEqualTo(new AloneRescoreTally(8, 0, 0, 2, 2, 0, 0, Crashed: 2, UnderRan: 2));
+    }
+
+    [Test]
+    public async Task Only_kills_that_ran_again_are_said_to_have()
+    {
+        // Seven held, five in a row hung again alone, two kept their first reading.
+        var stopped = new AloneRescoreTally(7, 0, 0, 0, 5, 0, 2);
+        await Assert.That(stopped.Read).IsEqualTo(5);
+        await Assert.That(stopped.Lead).IsEqualTo("7 timeout kill(s) held, 5 re-scored alone, 0 flipped to survived");
+        await Assert.That(stopped.Row).Contains("5 of them were read again on one lane");
+        await Assert.That(stopped.Row).DoesNotContain("each was read again");
+        await Assert.That(stopped.Note).DoesNotContain("None was scored from that run");
+        await Assert.That(stopped.Note).Contains("5 of them were run again on one lane");
+        // All read: the wording stays.
+        var all = new AloneRescoreTally(26, 0, 11, 15, 0, 0, 0);
+        await Assert.That(all.Lead).IsEqualTo("26 timeout kill(s) re-scored alone, 11 flipped to survived");
+        await Assert.That(all.Row).Contains("each was read again on one lane");
+        await Assert.That(all.Note).Contains("None was scored from that run");
     }
 
     [Test]

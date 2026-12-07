@@ -426,7 +426,10 @@ internal static class NUnit3TraceLatch
 /// by ExtensionUri (a multi-adapter dir routes each TestCase back to its owner).</summary>
 internal sealed class AdapterSet
 {
-    private readonly Dictionary<string, Type> executorsByUri = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Keyed by <see cref="Uri"/>, compared as URIs: a case carries its executor's URI as a
+    /// <see cref="Uri"/>, which prints <c>executor://NUnit3TestExecutor</c> as <c>executor://nunit3testexecutor/</c>,
+    /// so a lookup by that string missed the attribute's spelling (#851).</summary>
+    private readonly Dictionary<Uri, Type> executorsByUri = new();
     private readonly List<string> names = new();
 
     public List<ITestDiscoverer> Discoverers
@@ -470,7 +473,8 @@ internal sealed class AdapterSet
                 }
 
                 if (typeof(ITestExecutor).IsAssignableFrom(t)
-                    && t.GetCustomAttribute<ExtensionUriAttribute>()?.ExtensionUri is { } uri)
+                    && Uri.TryCreate(t.GetCustomAttribute<ExtensionUriAttribute>()?.ExtensionUri, UriKind.Absolute,
+                        out var uri))
                 {
                     set.executorsByUri.TryAdd(uri, t);
                     any = true;
@@ -491,10 +495,22 @@ internal sealed class AdapterSet
         return set;
     }
 
-    public Type ExecutorTypeFor(TestCase tc) =>
-        tc.ExecutorUri is { } u && executorsByUri.TryGetValue(u.ToString(), out var t)
-            ? t
-            : executorsByUri.Values.First(); // single-adapter dirs (the norm) always land here safely
+    /// <summary>The executor that owns <paramref name="tc"/>. With one adapter, that one runs everything. With
+    /// several, a case no executor claims stops the run: handed to another adapter's executor, it fails there in that
+    /// adapter's own terms (MSTest 1.x threw ArgumentNullException on an NUnit case, #851).</summary>
+    public Type ExecutorTypeFor(TestCase tc)
+    {
+        if (tc.ExecutorUri is { } u && executorsByUri.TryGetValue(u, out var t))
+        {
+            return t;
+        }
+
+        return executorsByUri.Count == 1
+            ? executorsByUri.Values.First()
+            : throw new InvalidOperationException(
+                $"no VSTest adapter here runs {tc.FullyQualifiedName}: its executor is {tc.ExecutorUri}, and the "
+                + $"adapters loaded ({Names}) run {string.Join(", ", executorsByUri.Keys)}");
+    }
 }
 
 /// <summary>Translates the VSTest adapter callbacks into the host's sink. CaseStarting and CaseFinished bracket each

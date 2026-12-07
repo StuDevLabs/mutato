@@ -213,6 +213,13 @@ public class ScoreSummaryTests
         await Assert.That(row!).Contains("26 hard-killed (2 before any test of theirs started)");
         await Assert.That(row!).Contains("11 survived, 15 killed by a failing test, 0 hung again");
         await Assert.That(Row(Lines(Summary(Outcome(18, 25), null)), "trust")).IsNull();
+        // Some held kills never ran again (the streak stop): the row says how many did.
+        var stopped = Row(Lines(Summary(Outcome(18, 25), null) with
+        {
+            Alone = new AloneRescoreTally(7, 0, 0, 0, 5, 0, 2)
+        }),
+            "trust");
+        await Assert.That(stopped!).Contains("7 timeout kill(s) held, 5 re-scored alone, 0 flipped to survived");
     }
 
     [Test]

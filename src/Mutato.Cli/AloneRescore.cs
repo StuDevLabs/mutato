@@ -68,6 +68,32 @@ internal static class AloneRescore
     public static bool HoldsTimeout(bool cancelled, bool requeuedBefore, bool contended, bool besideSpin = false) =>
         besideSpin || contended && (requeuedBefore || !cancelled);
 
+    /// <summary>Whether a hard kill read alone is still no verdict: no test of the mutant's own started, so nothing ran
+    /// that could decide it, and it stays unscored. A worker that crashed on its own (a stack overflow's 134) before
+    /// its first test is the mutant's doing, as in the sweep, and is scored.</summary>
+    public static bool NoTestAlone(int? exitCode, bool prg, bool started) =>
+        HoldsHardKill(exitCode, prg, started, contended: false);
+
+    /// <summary>Whether a run read alone that did answer is no verdict: nothing failed and no test of the mutant's own
+    /// ran (an under-run of all its tests, which the sweep scores Killed), or it timed out cooperatively before any
+    /// started (only known with <paramref name="prg"/>). A test that failed, or a timeout in a test, decides it.</summary>
+    public static bool AnsweredNoTest(RunResult r, bool prg, bool started) =>
+        r.Failed == 0 && (r.Cancelled ? prg && !started : r.Ran == 0);
+
+    /// <summary>Whether a hard kill read alone is a hang again, which counts toward <see cref="StreakToStop"/>: silent
+    /// past its window or ceiling (no exit code yet), ended by the watchdog (87), or killed from outside. A crash of the
+    /// worker's own (a stack overflow's 134) is the mutant's verdict but says nothing of whether the suite's hangs are
+    /// real, so it breaks the run of them instead.</summary>
+    public static bool IsHang(int? exitCode) => exitCode is not { } code
+        || code == WarmHostLoop.OverstayExitCode || Orchestrator.KilledFromOutside(code);
+
+    /// <summary>Whether held kills the re-score never read keep the kill they were first read with: only once
+    /// <see cref="StreakToStop"/> in a row hung again alone, which says the suite's hangs are real. Not when the
+    /// re-score had no worker to run them in, nor on an abort: nothing confirmed those kills, so they stay unscored.
+    /// Held kills beside another lane's spin are read whatever the streak (#854), so they are never among them.
+    /// </summary>
+    public static bool KeepsUnread(bool stoppedOnHangs, bool aborted) => stoppedOnHangs && !aborted;
+
     /// <summary>The order held kills are read alone in: beside another lane's spin first (#854), then no test started,
     /// then the least <paramref name="margin"/> (how many times its tests' own time the limit that ended it allowed, 0
     /// when unknown), so the re-score reaches the kills a busy machine most likely caused before it can stop.</summary>
@@ -79,30 +105,41 @@ internal static class AloneRescore
 /// <summary>What the alone re-score held and how it came out (#858, #854). <paramref name="Held"/>: timeout kills held
 /// back, <paramref name="TimedOut"/> of them timeouts (twice, or a deadline guard's kill) and the rest hard kills,
 /// <paramref name="NoTest"/> of those with no test of their own started; <paramref name="Spun"/> of all of them while
-/// another lane's worker spun the CPU (<see cref="SpinWatch"/>). Read alone: <paramref name="Survived"/>
-/// (flipped), <paramref name="TestKilled"/> (a test failed), <paramref name="HungAgain"/> (hard-killed, timed out or
-/// ended by a deadline guard again), <paramref name="Unscored"/> (no test started there either, or the run stopped
-/// first). <paramref name="Kept"/>: not read alone, once <see cref="AloneRescore.StreakToStop"/> in a row hung again, so
-/// scored as first read.</summary>
+/// another lane's worker spun the CPU (<see cref="SpinWatch"/>). Read alone: <paramref name="Survived"/> (flipped),
+/// <paramref name="TestKilled"/> (a test failed), <paramref name="HungAgain"/> (hard-killed, timed out or ended by a
+/// deadline guard again), <paramref name="Unscored"/> (no test of theirs ran there either). <paramref name="Kept"/>:
+/// not read alone, once <see cref="AloneRescore.StreakToStop"/> in a row hung again, so scored as first read.
+/// <paramref name="NotRead"/>: not read alone because the run stopped or no worker started for them, so left unscored.
+/// Killed alone otherwise: <paramref name="Crashed"/> (the worker crashed on its own), <paramref name="UnderRan"/> (some
+/// of its tests didn't run, the conservative kill).</summary>
 public readonly record struct AloneRescoreTally(int Held, int NoTest, int Survived, int TestKilled, int HungAgain,
-    int Unscored, int Kept, int TimedOut = 0, int Spun = 0)
+    int Unscored, int Kept, int NotRead = 0, int Crashed = 0, int UnderRan = 0, int TimedOut = 0, int Spun = 0)
 {
     public AloneRescoreTally Plus(AloneRescoreTally o) => new(Held + o.Held, NoTest + o.NoTest, Survived + o.Survived,
-        TestKilled + o.TestKilled, HungAgain + o.HungAgain, Unscored + o.Unscored, Kept + o.Kept, TimedOut + o.TimedOut,
-        Spun + o.Spun);
+        TestKilled + o.TestKilled, HungAgain + o.HungAgain, Unscored + o.Unscored, Kept + o.Kept, NotRead + o.NotRead,
+        Crashed + o.Crashed, UnderRan + o.UnderRan, TimedOut + o.TimedOut, Spun + o.Spun);
+
+    /// <summary>The held kills that ran again alone.</summary>
+    public int Read => Held - Kept - NotRead;
+
+    private bool AllRead => Read == Held;
 
     internal string Outcome =>
         $"{Survived} survived, {TestKilled} killed by a failing test, {HungAgain} hung again"
-        + (Unscored > 0
-            ? $", {Unscored} left unscored (no test of theirs started alone either, or the run stopped)"
-            : "")
+        + (Crashed > 0 ? $", {Crashed} crashed the worker" : "")
+        + (UnderRan > 0 ? $", {UnderRan} killed as some of its tests didn't run" : "")
+        + (Unscored > 0 ? $", {Unscored} left unscored (no test of theirs ran alone either)" : "")
+        + (NotRead > 0 ? $"; {NotRead} not read alone (the run stopped, or no worker started), left unscored" : "")
         + (Kept > 0
             ? $"; {Kept} not re-scored, after {AloneRescore.StreakToStop} in a row hung again alone, kept their kill"
             + (Spun > 0 ? " (none of them beside a spin)" : "")
             : "");
 
-    /// <summary>The summary's trust row lead: how many were held, and how many of them flipped.</summary>
-    internal string Lead => $"{Held} timeout kill(s) re-scored alone, {Survived} flipped to survived";
+    /// <summary>The summary's trust row lead: how many were held, how many of them ran again, and how many of those
+    /// flipped.</summary>
+    internal string Lead =>
+        (AllRead ? $"{Held} timeout kill(s) re-scored alone" : $"{Held} timeout kill(s) held, {Read} re-scored alone")
+        + $", {Survived} flipped to survived";
 
     /// <summary>What was held: hard kills, the ones with no test started among them, and timeouts. A kind with none
     /// held isn't named.</summary>
@@ -125,15 +162,21 @@ public readonly record struct AloneRescoreTally(int Held, int NoTest, int Surviv
         }
     }
 
+    private string ReadAgain =>
+        AllRead ? "each was read again on one lane: " : $"{Read} of them were read again on one lane: ";
+
     /// <summary>The summary's trust row, after its lead.</summary>
     internal string Row =>
-        $"{Kinds}, beside other lanes, where a busy machine or a neighbour's mutant can end a run; "
-        + $"each was read again on one lane: {Outcome}";
+        $"{Kinds}, beside other lanes, where a busy machine or a neighbour's mutant can end a run; {ReadAgain}{Outcome}";
 
     /// <summary>The HTML report's trust note.</summary>
     internal string Note =>
         $"{Held:N0} warm run(s) ended in a way a busy machine or a neighbour's mutant can cause: {Kinds}, while other "
         + "lanes ran. A suite whose tests start or call databases or containers, wait on a machine-wide lock, or share "
-        + "cores with a mutant that spins does this when several lanes run them at once. None was scored from that run: "
-        + $"each was run again on one lane once nothing else ran, and its verdict comes from there: {Outcome}.";
+        + "cores with a mutant that spins does this when several lanes run them at once. "
+        + (AllRead
+            ? "None was scored from that run: each was run again on one lane once nothing else ran, and its verdict "
+                + $"comes from there: {Outcome}."
+            : $"{Read:N0} of them were run again on one lane once nothing else ran, and their verdict comes from there: "
+                + $"{Outcome}.");
 }
