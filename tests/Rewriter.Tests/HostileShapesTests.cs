@@ -587,6 +587,98 @@ public class HostileShapesTests
                 || x >= 5 && x <= 6 || x >= 7 && x <= 8 || x >= 9 && x <= 10 || x >= 11 && x <= 12
                 || x >= 13 && x <= 14 || x >= 15 && x <= 16 || x >= 17 && x <= 18;
             """);
+
+        // ---- #849: the second Dec 6 sweep (CompileShapeTests pins the mutants each keeps) ----
+        yield return () => new("CS0019 | -> & on a user type that defines only |", """
+            public readonly struct Style
+            {
+                public readonly int Bits;
+                public Style(int bits) => Bits = bits;
+                public static Style operator |(Style a, Style b) => new(a.Bits | b.Bits);
+                public static Style operator &(Style a, int bits) => new(a.Bits & bits);
+            }
+
+            public readonly struct Vote
+            {
+                public readonly bool Yes;
+                public Vote(bool yes) => Yes = yes;
+                public static Vote operator &(Vote a, Vote b) => new(a.Yes && b.Yes);
+                public static bool operator true(Vote v) => v.Yes;
+                public static bool operator false(Vote v) => !v.Yes;
+            }
+
+            public static Style Merge(Style a, Style b, int n)
+            {
+                a |= b;
+                return (a | b) & n;
+            }
+
+            public static bool Both(Vote a, Vote b) => a && b ? true : false;
+            """);
+        yield return () => new("CS0165 a call whose &local argument is the local's first write", """
+            private static unsafe void Tokenize(int n, int** tokens, uint* size)
+            {
+                *tokens = null;
+                *size = (uint)n;
+            }
+
+            private static unsafe bool Fill(int* v)
+            {
+                *v = 1;
+                return true;
+            }
+
+            public static unsafe int First(int n, bool fill)
+            {
+                int* tokens;
+                uint size;
+                Tokenize(n, &tokens, &size);
+                if (size == 0) return -1;
+                int value;
+                if (fill && Fill(&value)) return value;
+                return tokens == null ? (int)size : tokens[0];
+            }
+            """);
+        yield return () => new("CS0103 global:: injected into an interpolation hole", """
+            public static string Describe(Task<string> content, int code) =>
+                $"Got:\n{code + 1}\nContent:\n{content.Result}";
+
+            public static async Task<string> Await(Task<string> content, int code) =>
+                $"[{await content}] {code - 1:D3} {content.Result,8} {(code > 1 ? 1 : 2)}";
+            """);
+        yield return () => new("CS0150 a mutant in an interpolation alignment", """
+            public static string Width(string name)
+            {
+                const int alignStandard = 13;
+                const int columnWidth = 3 + 4 + 1;
+                return $" {"ASCII printable characters",-(columnWidth * 2 + alignStandard + 1)} {name,alignStandard - 1}";
+            }
+            """);
+        yield return () => new("CS0150/CS9135 is -> is not where a member shadows the type name", """
+            public sealed class OnComplete { }
+
+            public sealed class TryPull { }
+
+            public sealed class Processor<T>
+            {
+                public int Count;
+
+                private void OnComplete() => Count++;
+
+                private void TryPull() => Count--;
+
+                public bool Receive(object message)
+                {
+                    if (message is OnComplete)
+                        OnComplete();
+                    else if (message is TryPull)
+                        TryPull();
+                    else
+                        return false;
+                    return true;
+                }
+            }
+            """);
     }
 
     [Test]
