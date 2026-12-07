@@ -265,4 +265,19 @@ public class SweepBudgetTests
         // → capped at the mutant's own budget.
         await Assert.That(tests).IsEquivalentTo(new[] { (Uid: "fast", BudgetMs: 1000), (Uid: "slow", BudgetMs: 8000) });
     }
+
+    [Test]
+    public async Task A_named_overstay_is_measured_against_that_test_alone()
+    {
+        // #858: the least margin over the covering set is the slow test's 4x, even when the fast one overstayed.
+        var b = Budget(new() { ["fast"] = 50, ["slow"] = 2_000 });
+        await Assert.That(b.TryOverstayOverrun(["fast", "slow"], 30_000, out var least)).IsTrue();
+        await Assert.That(least).IsEqualTo(4);
+        // The fast test's 1 s floor is 20x its 50 ms.
+        await Assert.That(b.TryOverstayOverrunOf("fast", 30_000, out var fast)).IsTrue();
+        await Assert.That(fast).IsEqualTo(20);
+        await Assert.That(b.TryOverstayOverrunOf("slow", 30_000, out var slow)).IsTrue();
+        await Assert.That(slow).IsEqualTo(4);
+        await Assert.That(b.TryOverstayOverrunOf("unmeasured", 30_000, out _)).IsFalse();
+    }
 }

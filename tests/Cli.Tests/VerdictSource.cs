@@ -76,6 +76,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/FirstTouchScan.cs",
         "src/Mutato.Cli/CarriedExceptions.cs",
         "src/Mutato.Cli/SharedFailures.cs",
+        "src/Mutato.Cli/AloneRescore.cs",
         "src/Mutato.Cli/RecheckMemory.cs",
         "src/Mutato.Cli/RunHistory.cs",
         "src/Mutato.Cli/TestCodeFingerprint.cs",

@@ -112,21 +112,23 @@ public class VerdictLedgerTests
     [Test]
     public async Task Audit_compare_diffs_two_ledgers_and_never_touches_the_run()
     {
-        var sample = new[] { M(1), M(2), M(3), M(4) };
+        var sample = new[] { M(1), M(2), M(3), M(4), M(5) };
         var run = new VerdictLedger();
         run.Record(1, MutantStatus.Killed, 5);
         run.Record(2, MutantStatus.Survived, 5);
         run.Record(3, MutantStatus.Killed, 5, "cooperative timeout"); // inferred, not observed
         run.Record(4, MutantStatus.Killed, 5);
+        run.Record(5, MutantStatus.Pending, 5); // a hard kill held for a reading alone after the audit (#858)
 
         var audit = new VerdictLedger();
         audit.Record(1, MutantStatus.Killed); // agrees
         audit.Record(2, MutantStatus.Killed); // observed flip -> isolation evidence
         audit.Record(3, MutantStatus.Survived); // flip on an inferred verdict -> timing note only
         // 4: the audit pass never decided it (abort) -> absence of a verdict is not a disagreement
+        audit.Record(5, MutantStatus.Killed); // nor is the first pass's, not decided yet
 
         var result = IsolationAudit.Compare(sample, run, audit);
-        await Assert.That(result.Sampled).IsEqualTo(4);
+        await Assert.That(result.Sampled).IsEqualTo(5);
         await Assert.That(result.Divergences.Select(d => d.Mutant.Id)).IsEquivalentTo([2]);
         await Assert.That(result.Divergences[0].First).IsEqualTo(MutantStatus.Survived);
         await Assert.That(result.Divergences[0].Second).IsEqualTo(MutantStatus.Killed);

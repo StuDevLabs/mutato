@@ -8,7 +8,7 @@ internal static class TrustNotes
     public static List<string> For(IsolationAudit? audit, FirstTouchScan firstTouch,
         InstrumentationRecovery? recovery = null, WarmRecycles recycles = default,
         BindRecurrence binds = default, ReuseSummary? reuse = null, IReadOnlySet<int>? leftWarm = null,
-        string? linked = null, bool leakSpreads = false, int systemicHardKills = 0)
+        string? linked = null, bool leakSpreads = false, int systemicHardKills = 0, AloneRescoreTally alone = default)
     {
         // The mutants the reports mark (#567): the scan's left-warm set, less any a cold run went on to decide.
         var marked = (leftWarm ?? firstTouch.LeftWarm).Count;
@@ -20,6 +20,10 @@ internal static class TrustNotes
                 + "stuck in the suite's set-up or teardown (its fixtures, or a container that won't start or stop), not on "
                 + "a mutant, so the kills they show are no result and the run gives no score. `dotnet test` on the suite "
                 + "shows whether its fixtures run.");
+        }
+        if (alone.Held > 0)
+        {
+            notes.Add(alone.Note);
         }
         // Not a verdict problem but a reading one (#572): the verdicts on those files are right about the target,
         // and wrong about what the tests check. LinkedSources has the sentence; the console prints the same one.
