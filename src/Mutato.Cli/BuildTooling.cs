@@ -22,6 +22,9 @@ public sealed class BuildTooling
     // toolset or a dev layout without the wrapper — C#-only runs must not care.
     readonly string? fscDll;
     readonly string? fscWrapperDll;
+    // Where each was looked for, so a run that can't route an F# compile can say which was missing.
+    readonly string fscPath;
+    readonly string fscWrapperPath;
     // Only decides whether live build progress is attached at all — see BuildProgress, which is
     // interactive-only. Mirrors RunUi.Create's rule so both halves of a run agree on plainness.
     readonly bool plain;
@@ -93,6 +96,7 @@ public sealed class BuildTooling
             Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(cscDll)!)!)!,
             "FSharp",
             "fsc.dll");
+        fscPath = fsc;
         fscDll = File.Exists(fsc) ? fsc : null;
         // fsc-mutato is a plain managed dll (the Fsc task launches DotnetFscCompilerPath
         // as `dotnet <dll>` — no apphost needed), bundled beside the CLI like csc-mutato.
@@ -101,6 +105,7 @@ public sealed class BuildTooling
                 ? wrapperOverride
                 : AppContext.BaseDirectory,
             "fsc-mutato.dll");
+        fscWrapperPath = fscWrapper;
         fscWrapperDll = File.Exists(fscWrapper) ? fscWrapper : null;
         this.plain = plain;
         isolation = sharedOutput ? [] : IsolationProps(projectDir);
@@ -485,6 +490,17 @@ public sealed class BuildTooling
     public static string WrapperNameFor(string proj) =>
         InstrumentationRequest.FrontEndFor(proj) == InstrumentationFrontEnd.Fsc ? "fsc-mutato" : "csc-mutato";
 
+    /// <summary>Why this build can't route <paramref name="proj"/>'s compile through its wrapper, or null when it can:
+    /// <see cref="BuildViaWrapper"/> redirects the Fsc task only when fsc-mutato and the SDK's fsc.dll are both there,
+    /// and otherwise the plain compiler builds an F# target (#865 review).</summary>
+    public string? NotWrappedWhy(string proj) => NotWrappedWhy(proj, fscWrapperPath, fscPath);
+
+    internal static string? NotWrappedWhy(string proj, string fscWrapper, string fsc) =>
+        InstrumentationRequest.FrontEndFor(proj) != InstrumentationFrontEnd.Fsc ? null
+            : !File.Exists(fscWrapper) ? $"fsc-mutato is missing ({fscWrapper})"
+                : !File.Exists(fsc) ? $"the SDK has no F# compiler for fsc-mutato to hand on to ({fsc})"
+                    : null;
+
     // The wrapper drops generated files by default and records them in a sidecar next to
     // the mutant catalog; surface the count as a run-summary one-liner (the per-file list
     // stays in the verbose [csc-mutato] log). No sidecar = nothing skipped. For a persisted
@@ -592,8 +608,11 @@ public sealed class BuildTooling
     public static void SayBailed(InstrumentationRecovery bail)
     {
         Console.Error.WriteLine($"instrumentation bailed to pass-through — {bail.Reason}");
-        Console.Error.WriteLine($"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; " +
-                                "the target built UNMUTATED, so there is nothing to score.");
+        // A wrapper that failed in itself (#853) records no files: what it collected went with the failure.
+        Console.Error.WriteLine(bail.Collected == 0 && bail.Files.Length == 0
+            ? "  the target built UNMUTATED, so there is nothing to score."
+            : $"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; " +
+              "the target built UNMUTATED, so there is nothing to score.");
         if (ExplainBail(bail.Reason) is { } why)
         {
             Console.Error.WriteLine($"  {why}");
