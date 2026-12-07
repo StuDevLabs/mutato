@@ -994,6 +994,12 @@ public static partial class Orchestrator
             : 0;
     }
 
+    /// <summary>Why a --timeout (flag or config) can't run, or null when it can: a ceiling below the least budget a mutant
+    /// gets leaves the scheduler no budget at all, and used to stop the run after its baseline (#857 review).</summary>
+    internal static string? TimeoutRefusal(int? timeoutSec) => timeoutSec < SweepBudget.MinTimeoutSec
+        ? $"timeout must be at least {SweepBudget.MinTimeoutSec} seconds (the least budget a mutant gets is 1.5 s), got {timeoutSec}"
+        : null;
+
     /// <summary>Which of a warm hard-kill's causes ended it, for its status reason (#857), read from what
     /// <see cref="HardKillOverrun"/> reads: an exit code means the worker ended, by its own crash (named by its signal on
     /// Unix), by a kill from outside, or by itself on a test that overstayed its own budget; a worker still running ran
@@ -1746,6 +1752,12 @@ public static partial class Orchestrator
         if (thresholdBreak is < 0 or > 100)
         {
             SetupLog.Refuse($"threshold break must be a percentage between 0 and 100, got {thresholdBreak}");
+            return null;
+        }
+
+        if (TimeoutRefusal(opts.Timeout ?? config.Timeout) is { } timeoutRefusal)
+        {
+            SetupLog.Refuse(timeoutRefusal);
             return null;
         }
 

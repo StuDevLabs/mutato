@@ -56,6 +56,9 @@ version may change the command line, the config file or the report.
   or overran its budget, instead of naming all three. (#857)
 - **The Stryker JSON names each mutant's target** in a run with several (a `target` field), and a
   source file linked into several targets says which target each of its rows is in. (#857)
+- **`--timeout` below 2 seconds is refused up front** (or `"timeout"` in the config): `--timeout 1`
+  passed the baseline and then stopped the run with an exception, as no mutant's budget goes below
+  1.5 s. (#857)
 - The hint for a build step that reads another project's `bin/<Configuration>/` output now says that
   the plain build it suggests is unmutated: a test that runs that copy runs none of its mutants.
   (#857)

@@ -66,7 +66,7 @@ public static class CliApp
         var workers = new Option<int?>("--workers", "-w")
         { Description = "parallel warm workers (default: physical cores, at most CPUs-1)" };
         var timeout = new Option<int?>("--timeout")
-        { Description = "per-mutant budget ceiling in seconds (default 10)" };
+        { Description = "per-mutant budget ceiling in seconds (default 10, at least 2)" };
         var recheck = new Option<bool>("--recheck")
         {
             Description = "run the unmutated suite a SECOND time at baseline and diff it: reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. Costs one extra serial suite run, plus a cold run per rerouted mutant"
