@@ -53,3 +53,15 @@ h1#_top,
 .sl-markdown-content table:focus-visible {
   outline-offset: 4px;
 }
+
+/* The Sponsor heart in the header's social links, in GitHub Sponsors' pink (the landing page's
+   --sponsor) so it stands out from the GitHub mark beside it. */
+.social-icons a[href^='https://github.com/sponsors/'] {
+  color: #db61a2;
+}
+:root[data-theme='light'] .social-icons a[href^='https://github.com/sponsors/'] {
+  color: #bf3989;
+}
+.social-icons a[href^='https://github.com/sponsors/']:hover {
+  opacity: 0.8;
+}

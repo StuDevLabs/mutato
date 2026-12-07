@@ -37,12 +37,16 @@ public static class ReportSchema
 
     /// <summary>Build the full report JSON for the mutants that mapped to source. Statuses come
     /// from the <paramref name="outcome"/>'s verdicts — the same snapshot every other sink reads. <paramref name="tests"/>
-    /// names the tests <c>killedBy</c> and <c>coveredBy</c> refer to, as the schema's <c>testFiles</c> (#646).</summary>
+    /// names the tests <c>killedBy</c> and <c>coveredBy</c> refer to, as the schema's <c>testFiles</c> (#646).
+    /// <paramref name="targetOf"/> names each mutant's target in a run with several (null with one): the schema keys
+    /// files by path alone, so a source file compiled into several targets (a linked file) lists each target's mutants
+    /// side by side, and each says which it is (#857).</summary>
     public static string BuildReport(
         RunOutcome outcome,
         int? high = null, int? low = null,
         IReadOnlyDictionary<int, string[]>? coveredBy = null,
-        ReportTests? tests = null)
+        ReportTests? tests = null,
+        Func<Mutant, string>? targetOf = null)
     {
         // The run's thresholds.high and break are the schema's high and low; unset, the schema's
         // own defaults (80 / 60), with low clamped so a viewer never reads high below it. An unset
@@ -66,6 +70,7 @@ public static class ReportSchema
             }
 
             var arr = new JsonArray();
+            var linked = targetOf is not null && byFile.Select(targetOf).Distinct(StringComparer.Ordinal).Skip(1).Any();
             foreach (var m in byFile.OrderBy(m => m.Source!.StartLine).ThenBy(m => m.Id))
             {
                 var s = m.Source!;
@@ -87,13 +92,20 @@ public static class ReportSchema
                     ["id"] = m.Id.ToString(),
                     ["mutatorName"] = m.Operator,
                     ["replacement"] = replacement,
-                    ["description"] = m.Symbol,
+                    // A linked file's rows say which target each is in where a viewer shows them; the schema has no
+                    // field for it.
+                    ["description"] = linked ? $"{m.Symbol} (in {targetOf!(m)})" : m.Symbol,
                     // Static-data-table entries (--data-detail) and unverified first-touch survivors (#682) are
                     // reported as Ignored so the Stryker viewer/dashboard leaves them out of the score, exactly as we
                     // do (#769); the real Killed/Survived outcome is preserved in statusReason.
                     ["status"] = m.IsData || unverified ? "Ignored" : Status(verdict.Status),
                     ["location"] = location,
                 };
+                // Beside the schema's own fields, which it allows: the target, for a reader of a run with several.
+                if (targetOf is not null)
+                {
+                    node["target"] = targetOf(m);
+                }
                 // Provenance (#467): the test that scored a kill, in the id space coveredBy uses so
                 // the viewer links the two, and a line on which path decided the verdict and why.
                 if (verdict.KilledBy is { } killer)

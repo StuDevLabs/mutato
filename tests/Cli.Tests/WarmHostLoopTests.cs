@@ -434,7 +434,9 @@ public class WarmHostLoopTests
             OnRunTests = async (uids, _, _, sink, ct) =>
             {
                 sink.CaseStarting(uids[0], uids[0]);
-                var released = new TaskCompletionSource();
+                // Released off the watchdog's thread: run inline from the cancel, the rest of this run (and this test)
+                // finishes inside Poison, before its ArmDeadline(1), which then lands on the next test's deadline.
+                var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var reg = ct.Register(() => released.TrySetResult());
                 await released.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 sink.CaseFinished(uids[0]);
@@ -446,6 +448,31 @@ public class WarmHostLoopTests
 
         await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(9, 0, 0, cancelled: true));
+    }
+
+    [Test]
+    public async Task A_poisoned_run_leaves_no_deadline_armed_after_it()
+    {
+        // The poison cancels the loop's token, and a host's callback on it can finish the whole run inline: release the
+        // test, return, disarm. Its woven deadline is fired first, so nothing re-arms after the run is over, when the
+        // next run's deadline may be the armed one (in this suite, the next test's: it fired at once, #857).
+        var host = new FakeHost
+        {
+            OnRunTests = async (uids, _, _, sink, ct) =>
+            {
+                sink.CaseStarting(uids[0], uids[0]);
+                var released = new TaskCompletionSource();
+                using var reg = ct.Register(() => released.TrySetResult());
+                await released.Task;
+                sink.CaseFinished(uids[0]);
+                return default;
+            },
+        };
+        await Serve(host, RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE");
+        // Let the watchdog's poison return from the cancel it ran the run's end inside.
+        await Task.Delay(100);
+
+        await Assert.That(MutantContext.DeadlineToken.CanBeCanceled).IsFalse();
     }
 
     [Test]

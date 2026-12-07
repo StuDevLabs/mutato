@@ -6,6 +6,12 @@ version may change the command line, the config file or the report.
 
 ## Unreleased
 
+- **A red baseline says what you can do about it.** The run still stops on any failing test, in
+  any test project, but now names the failing tests (`Class.Method`) and ends with your choices:
+  fix them, leave their class out with `--exclude-test-class` (named exactly when every failure
+  is in one class), or, in a run of several test projects, name the ones to run with
+  `--test-project`. Each target's "instrumentation kept …" warning is also printed once, not once
+  per test project that builds it. (#856)
 - **`mutato doctor` checks a repo before you set it up.** It reads each test project's packages
   and test code and reports what makes mutation testing slow or noisy: the test framework and its
   version (and the host mutato runs it on), Verify before 33.9.0 (the first with an assert-only
@@ -47,6 +53,21 @@ version may change the command line, the config file or the report.
   and so does a keyed table whose values are constant collections (`["flex"] = [Id.Grow, Id.Shrink]`).
   Starling's HTML entity table went from 2,231 cold mutants to one. `--data-detail` brings them back.
   (#804)
+- **`--files` repeats**, as `--test-class` does: `--files A.cs --files B.cs` is `--files A.cs,B.cs`
+  (it used to stop with "expects a single argument"). So does `mutato survivors --files`. (#857)
+- **A build that fails on a command it runs shows that command's own error**, not only MSBuild's
+  "exited with code 1": GitVersion's "Please ensure that the repository is an unshallow clone" on a
+  shallow CI clone, for one. (#857)
+- **A hard-killed mutant says why**: the worker crashed (with its signal or exit code), went silent,
+  or overran its budget, instead of naming all three. (#857)
+- **The Stryker JSON names each mutant's target** in a run with several (a `target` field), and a
+  source file linked into several targets says which target each of its rows is in. (#857)
+- **`--timeout` below 2 seconds is refused up front** (or `"timeout"` in the config): `--timeout 1`
+  passed the baseline and then stopped the run with an exception, as no mutant's budget goes below
+  1.5 s. (#857)
+- The hint for a build step that reads another project's `bin/<Configuration>/` output now says that
+  the plain build it suggests is unmutated: a test that runs that copy runs none of its mutants.
+  (#857)
 - The first run after this update reuses no verdicts from earlier runs.
 
 ## 0.9.1 (2026-12)

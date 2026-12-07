@@ -573,8 +573,6 @@ public static partial class Orchestrator
                 {
                     Console.Error.WriteLine(l);
                 }
-                Console.Error.WriteLine(
-                    "fix or exclude the failing tests (--exclude-test-class <class>), then rerun; --baseline-only re-checks without mutating.");
                 if (InjectedCodeHintIn(baseline.CovFile + ".fail") is { } injected)
                 {
                     Console.Error.WriteLine(injected);
@@ -582,6 +580,13 @@ public static partial class Orchestrator
                 if (ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
                 {
                     Console.Error.WriteLine(hint);
+                }
+                // Last, so it is what the user reads: what they can do about it. The run never does it for them (#856).
+                foreach (var l in RedBaselineChoices(Name, baseline.Failed, BaselineFailures.ReadFailed(
+                    baseline.CovFile),
+                             Several))
+                {
+                    Console.Error.WriteLine(l);
                 }
                 return 1;
             }
@@ -1680,7 +1685,8 @@ public static partial class Orchestrator
             var head = $"  suite     {s.Name.PadRight(width)}  ";
             if (s.Skipped is { } why)
             {
-                ui.Report(head + $"skipped: {why}");
+                ui.Report(head + $"skipped: {why}"
+                    + (s.CoverWall > TimeSpan.Zero ? $" · {s.CoverWall.TotalSeconds:F1}s" : ""));
                 continue;
             }
             if (!s.Swept)
