@@ -433,6 +433,8 @@ public static partial class Orchestrator
             }
             if (s.Skipped is not null)
             {
+                // Its pass ran, so it took coverage time all the same: a selection that left it nothing to run.
+                s.CoverWall = sw.Elapsed - coverStart;
                 continue;
             }
             if (!plan.BaselineOnly)
@@ -478,7 +480,8 @@ public static partial class Orchestrator
             }
             return code;
         }
-        var tCoverage = several ? tBuild + Sum(scored.Select(s => s.CoverWall)) : scored[0].TCoverage;
+        // Every coverage pass, a skipped suite's included.
+        var tCoverage = several ? tBuild + Sum(suites.Select(s => s.CoverWall)) : scored[0].TCoverage;
 
         // How the run decides a mutant, for a survivor's history entry: every suite that would run it, as one.
         SuiteDecision SurvivorDecision(Mutant m) =>
@@ -2096,6 +2099,59 @@ public static partial class Orchestrator
         return (kept, Enumerable.Range(0, targets.Count).Where(i => reached.Contains(targets[i])).ToList());
     }
 
+    /// <summary>What a red baseline leaves the user to choose (#856), the last lines of the run's failure: the failing
+    /// tests by Class.Method (a test's cases are one name), then the explicit ways on — fix them, leave their classes out
+    /// with --exclude-test-class, or, in a run of several suites, name the suites to run without this one. A red suite
+    /// always stops the run: on akka.net one timing test in suite 5 of 40 did, and Stu chose that it should, loudly.
+    /// </summary>
+    /// <param name="failed">The failed tests the coverage pass listed (<see cref="BaselineFailures.ReadFailed"/>), which
+    /// can be fewer than <paramref name="failedCount"/>.</param>
+    internal static List<string> RedBaselineChoices(string suite, int failedCount,
+        IReadOnlyList<BaselineFailures.FailedTest> failed, bool several)
+    {
+        const int named = 3;
+        // Class.Method: xUnit's name is qualified, TUnit's is the method's alone.
+        static string Short(BaselineFailures.FailedTest t)
+        {
+            var name = t.Name.IndexOf('(') is > 0 and var paren ? t.Name[..paren] : t.Name;
+            if (t.Class is not { Length: > 0 } cls)
+            {
+                return name;
+            }
+            var simple = cls[(cls.LastIndexOf('.') + 1)..];
+            return name.StartsWith(cls + ".", StringComparison.Ordinal) ? $"{simple}.{name[(cls.Length + 1)..]}"
+                : name.StartsWith(simple + ".", StringComparison.Ordinal) ? name
+                    : $"{simple}.{name}";
+        }
+
+        var lines = new List<string>();
+        var shorts = failed.Select(Short).ToList();
+        var shown = shorts.Distinct(StringComparer.Ordinal).Take(named).ToList();
+        if (shown.Count > 0)
+        {
+            var more = failedCount - shorts.Count(shown.Contains);
+            lines.Add($"failing in {suite}: {string.Join(", ", shown)}{(more > 0 ? $", and {more:N0} more" : "")}");
+        }
+
+        var tests = failedCount == 1 ? "test" : "tests";
+        lines.Add(
+            $"the run stops on a red baseline. To go on, choose one and rerun (--baseline-only re-checks without mutating):");
+        lines.Add($"  - fix the failing {tests}");
+        var classes = failed.Select(t => t.Class).OfType<string>().Where(c => c.Length > 0)
+            .Distinct(StringComparer.Ordinal).ToList();
+        lines.Add(failed.Count == failedCount && failed.All(t => t.Class is { Length: > 0 }) && classes is [var only]
+            ? $"  - leave them out: --exclude-test-class {ProjectPicker.Quote(only)}"
+            : classes.Count > 0
+                ? $"  - leave them out: --exclude-test-class <class> for each class they are in ("
+                    + string.Join(", ", classes.Take(named)) + (classes.Count > named ? ", …" : "") + ")"
+                : $"  - leave them out: --exclude-test-class <class> for each class they are in");
+        if (several)
+        {
+            lines.Add($"  - leave {suite} out: name the suites to run with --test-project");
+        }
+        return lines;
+    }
+
     /// <summary>A run of several suites before any builds (#823): the TFM they share (<see cref="TfmPolicy.SharedTestsTf"/>),
     /// and, where discovery found them, the run without those that can't run with the rest (<see
     /// cref="TfmPolicy.SettleFound"/>), each said in a line, as a failed build leaves one out (#765). Null, with
@@ -2479,7 +2535,7 @@ public static partial class Orchestrator
         var catalogs = new List<IReadOnlyList<Mutant>>();
         foreach (var t in targets)
         {
-            if (t.Finish(compiles[t], testDir, plan.Tf) is not { } catalog)
+            if (t.Finish(compiles[t], testDir, plan.Tf, plan.Bt.RecoverySaid) is not { } catalog)
             {
                 return null;
             }
@@ -2731,7 +2787,10 @@ public static partial class Orchestrator
         bool skipSuspected;
 
         /// <summary>The target's catalog once the build is done, or null after saying why it can't be trusted.</summary>
-        public IReadOnlyList<Mutant>? Finish(IReadOnlyList<TargetCompile> compiles, string testDir, string? explicitTf)
+        /// <param name="said">The instrumentation records the run has said (<see cref="BuildTooling.RecoverySaid"/>).
+        /// </param>
+        public IReadOnlyList<Mutant>? Finish(IReadOnlyList<TargetCompile> compiles, string testDir, string? explicitTf,
+            ISet<string> said)
         {
             var catFile = CatalogPath;
             var compiled = compiles.Count > 0 || WrapperRanSince(catFile, CatalogBefore, BuildStarted);
@@ -2759,7 +2818,7 @@ public static partial class Orchestrator
                 return null;
             }
             Generated = BuildTooling.ReportSkippedSources(catFile, TargetFileName, Cache.Persisted);
-            Recovery = BuildTooling.ReportRecovery(catFile, Cache.Persisted);
+            Recovery = BuildTooling.ReportRecovery(catFile, Cache.Persisted, said, (Project, Tf));
             if (Recovery is { Bailed: true } bailed)
             {
                 // A bail leaves no catalog, which used to be indistinguishable from a compile

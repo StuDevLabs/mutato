@@ -6,6 +6,12 @@ version may change the command line, the config file or the report.
 
 ## Unreleased
 
+- **A red baseline says what you can do about it.** The run still stops on any failing test, in
+  any test project, but now names the failing tests (`Class.Method`) and ends with your choices:
+  fix them, leave their class out with `--exclude-test-class` (named exactly when every failure
+  is in one class), or, in a run of several test projects, name the ones to run with
+  `--test-project`. Each target's "instrumentation kept …" warning is also printed once, not once
+  per test project that builds it. (#856)
 - **`mutato doctor` checks a repo before you set it up.** It reads each test project's packages
   and test code and reports what makes mutation testing slow or noisy: the test framework and its
   version (and the host mutato runs it on), Verify before 33.9.0 (the first with an assert-only
