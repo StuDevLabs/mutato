@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 
 /// <summary>
 /// The compile-error backstop — the source-level analog of the engine's ILVerify
@@ -37,6 +38,12 @@ static class Backstop
         var generatedPaths = generatedBefore.Select(t => t.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sourceTrees = baseComp.SyntaxTrees.Where(t => !generatedBefore.Contains(t)).ToList();
         var driver = generators?.Driver;
+        var original = new Dictionary<string, OriginalPositions>(StringComparer.OrdinalIgnoreCase);
+        foreach (var t in sourceTrees)
+        {
+            original.TryAdd(t.FilePath, new OriginalPositions(t));
+        }
+
         var generatorClock = new System.Diagnostics.Stopwatch();
         var generatorPasses = 0;
 
@@ -173,6 +180,15 @@ static class Backstop
                 break;
             }
 
+            // Positions are read against this pass's trees, before Apply rewrites any of them.
+            var passTrees = new Dictionary<string, SyntaxTree>(mutated, mutated.Comparer);
+
+            (string, string) Describe(Diagnostic d) =>
+                d.Location.SourceTree is { } st && passTrees.TryGetValue(st.FilePath, out var rewritten)
+                    && original.TryGetValue(st.FilePath, out var positions)
+                    ? positions.Describe(d, rewritten)
+                    : OriginalPositions.Format(d, d.Location.GetLineSpan().StartLinePosition);
+
             var (badIds, revertFiles, unguardFiles) = Classify(errors, comp, generated, mutated, log);
             if (badIds.Count == 0 && revertFiles.Count == 0 && unguardFiles.Count == 0)
             {
@@ -182,7 +198,7 @@ static class Backstop
                 return startCount - catalog.Count;
             }
 
-            Apply(badIds, revertFiles, unguardFiles, mutated, catalog, ledger, log);
+            Apply(badIds, revertFiles, unguardFiles, mutated, catalog, ledger, log, Describe);
         }
 
         // Out of passes while still pruning: the last pass's drops were never re-checked.
@@ -274,7 +290,7 @@ static class Backstop
     // the ledger.
     private static void Apply(Dictionary<int, Diagnostic> badIds, Dictionary<string, Diagnostic> revertFiles,
         Dictionary<string, Diagnostic> unguardFiles, Dictionary<string, SyntaxTree> mutated, List<Mutant> catalog,
-        RecoveryLedger? ledger, Action<string> log)
+        RecoveryLedger? ledger, Action<string> log, Func<Diagnostic, (string Full, string Where)> describe)
     {
         foreach (var (f, why) in unguardFiles)
         {
@@ -295,9 +311,10 @@ static class Backstop
         {
             mutated.Remove(f);
             var lost = catalog.RemoveAll(m => string.Equals(m.File, f, StringComparison.OrdinalIgnoreCase));
-            ledger?.AddLoss(f, "backstop", lost, reverted: true, first.ToString());
+            var (full, where) = describe(first);
+            ledger?.AddLoss(f, "backstop", lost, reverted: true, full);
             log(
-                $"[csc-mutato] backstop: reverted {Path.GetFileName(f)} (unattributable: {first.Id} {first.GetMessage()} @ {first.Location.GetLineSpan().StartLinePosition})");
+                $"[csc-mutato] backstop: reverted {Path.GetFileName(f)} (unattributable: {first.Id} {first.GetMessage()} @ {where})");
         }
 
         if (badIds.Count > 0)
@@ -306,7 +323,7 @@ static class Backstop
             {
                 if (badIds.TryGetValue(m.Id, out var why))
                 {
-                    ledger?.AddLoss(m.File, "backstop", 1, reverted: false, why.ToString());
+                    ledger?.AddLoss(m.File, "backstop", 1, reverted: false, describe(why).Full);
                 }
             }
 
@@ -480,3 +497,157 @@ static class Backstop
 /// <summary>The source generators' pass over the analysis compilation (Generators.Run): the
 /// driver, kept so the backstop can rerun it incrementally, and the trees it added.</summary>
 sealed record GeneratorRun(GeneratorDriver Driver, IReadOnlyList<SyntaxTree> Trees);
+
+/// <summary>
+/// Maps a backstop error in a rewritten file back to the user's source, so the recovery record
+/// names a line the user can open (#849: TestBase's <c>HttpResponseMessageShoulds.cs(40,110)</c> was
+/// reported in a 39-line file, and kalk's <c>MiscModule.cs(243,273)</c> on a line holding only
+/// <c>{</c>). The rewrite builds new nodes only where it changes something and carries every other
+/// subtree over as it was, so a rewritten token or node that is incrementally identical to exactly
+/// one pristine one is that source, at the same offset. Where the error sits in a new node (a
+/// mutated copy, injected code), the nearest original code before it anchors the answer: the
+/// error's own original node if it is one of several identical ones (an identifier the parser
+/// shared), the first of them after the anchor; otherwise as far past the anchor as the error is
+/// here, when no line break comes between, or else the anchor itself. An error with no original
+/// code before it keeps its rewritten position.
+/// </summary>
+sealed class OriginalPositions(SyntaxTree pristine)
+{
+    // The anchor walk stops here: past it the answer would be too far from the error to help.
+    private const int MaxTokensBack = 5000;
+
+    // The pristine nodes by kind and length, built on the first error in the file.
+    private Dictionary<(int Kind, int Length), List<SyntaxNode>>? _byShape;
+    private Dictionary<(int Kind, int Length), List<SyntaxToken>>? _tokensByShape;
+
+    /// <summary>The diagnostic as csc prints it, and a short <c>File.cs(line,col)</c>, both at the
+    /// original position when there is one.</summary>
+    public (string Full, string Where) Describe(Diagnostic d, SyntaxTree rewritten)
+    {
+        var at = Map(rewritten.GetRoot(), d.Location.SourceSpan.Start) is { } original
+            ? pristine.GetLineSpan(new TextSpan(original, 0)).StartLinePosition
+            : d.Location.GetLineSpan().StartLinePosition;
+        return Format(d, at);
+    }
+
+    /// <summary><paramref name="d"/> as csc prints it, but at <paramref name="at"/>.</summary>
+    public static (string Full, string Where) Format(Diagnostic d, LinePosition at)
+    {
+        var path = d.Location.GetLineSpan().Path;
+        var where = $"({at.Line + 1},{at.Character + 1})";
+        var severity = d.Severity == DiagnosticSeverity.Error ? "error" : d.Severity.ToString().ToLowerInvariant();
+        return ($"{path}{where}: {severity} {d.Id}: {d.GetMessage()}", Path.GetFileName(path) + where);
+    }
+
+    /// <summary>The position in the pristine text that <paramref name="position"/> in the rewritten
+    /// text stands for, or null when nothing before it survived the rewrite.</summary>
+    public int? Map(SyntaxNode rewrittenRoot, int position)
+    {
+        var token = rewrittenRoot.FindToken(position);
+        if (token.Parent is null)
+        {
+            return null;
+        }
+
+        // The error's own token, a node around it, carried over from the source. The parser
+        // shares a token's green node only where its trivia is plain, so one with an indent of
+        // its own (a statement's first keyword) is unique even where its statement was rebuilt.
+        if (SameToken(token) is { Count: 1 } own)
+        {
+            return own[0].FullSpan.Start + (position - token.FullSpan.Start);
+        }
+
+        (SyntaxNode Node, List<SyntaxNode> Same)? shared = null;
+        foreach (var n in token.Parent.AncestorsAndSelf())
+        {
+            var same = Same(n);
+            if (same.Count == 1)
+            {
+                return same[0].FullSpan.Start + (position - n.FullSpan.Start);
+            }
+
+            if (same.Count == 0)
+            {
+                break; // a new node: every node around it is new as well
+            }
+
+            shared ??= (n, same);
+        }
+
+        // The nearest original code before the error: its end, in the pristine text and here.
+        int? anchor = null;
+        var anchorHere = 0;
+        var prev = token.GetPreviousToken();
+        for (var i = 0; anchor is null && i < MaxTokensBack && prev.Parent is not null; i++, prev = prev.GetPreviousToken())
+        {
+            if (SameToken(prev) is { Count: 1 } kept)
+            {
+                anchor = kept[0].FullSpan.End;
+                anchorHere = prev.FullSpan.End;
+                break;
+            }
+
+            foreach (var n in prev.Parent.AncestorsAndSelf())
+            {
+                if (n.FullSpan.End > token.FullSpan.Start)
+                {
+                    break; // it encloses the error, so it was tried above
+                }
+
+                var same = Same(n);
+                if (same.Count == 1)
+                {
+                    anchor = same[0].FullSpan.End;
+                    anchorHere = n.FullSpan.End;
+                    break;
+                }
+
+                if (same.Count == 0)
+                {
+                    break;
+                }
+            }
+        }
+
+        if (shared is { } s)
+        {
+            var pick = s.Same.Where(c => c.FullSpan.Start >= (anchor ?? 0)).MinBy(c => c.FullSpan.Start) ?? s.Same[0];
+            return pick.FullSpan.Start + (position - s.Node.FullSpan.Start);
+        }
+
+        if (anchor is not { } end)
+        {
+            return null;
+        }
+
+        // On the anchor's own line, the error is as far along as it is here, up to that line's end.
+        var gap = rewrittenRoot.SyntaxTree.GetText().ToString(TextSpan.FromBounds(anchorHere, position));
+        if (gap.Contains('\n') || gap.Contains('\r'))
+        {
+            return end;
+        }
+
+        var line = pristine.GetText().Lines.GetLineFromPosition(end);
+        return Math.Min(end + gap.Length, line.End);
+    }
+
+    private List<SyntaxToken> SameToken(SyntaxToken rewritten)
+    {
+        _tokensByShape ??= pristine.GetRoot().DescendantTokens()
+            .GroupBy(t => (t.RawKind, t.FullSpan.Length))
+            .ToDictionary(g => g.Key, g => g.ToList());
+        return _tokensByShape.TryGetValue((rewritten.RawKind, rewritten.FullSpan.Length), out var shaped)
+            ? shaped.Where(rewritten.IsIncrementallyIdenticalTo).ToList()
+            : [];
+    }
+
+    private List<SyntaxNode> Same(SyntaxNode rewritten)
+    {
+        _byShape ??= pristine.GetRoot().DescendantNodesAndSelf()
+            .GroupBy(n => (n.RawKind, n.FullSpan.Length))
+            .ToDictionary(g => g.Key, g => g.ToList());
+        return _byShape.TryGetValue((rewritten.RawKind, rewritten.FullSpan.Length), out var shaped)
+            ? shaped.Where(rewritten.IsIncrementallyIdenticalTo).ToList()
+            : [];
+    }
+}
