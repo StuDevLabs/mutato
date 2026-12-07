@@ -433,6 +433,9 @@ public static partial class Orchestrator
             }
             if (s.Skipped is not null)
             {
+                // Its pass ran, so it took coverage time all the same: a red suite left out (#856) or one the selection
+                // left nothing to run.
+                s.CoverWall = sw.Elapsed - coverStart;
                 continue;
             }
             if (!plan.BaselineOnly)
@@ -514,7 +517,8 @@ public static partial class Orchestrator
             }
             return code;
         }
-        var tCoverage = several ? tBuild + Sum(scored.Select(s => s.CoverWall)) : scored[0].TCoverage;
+        // Every coverage pass, a suite's left out after it included.
+        var tCoverage = several ? tBuild + Sum(suites.Select(s => s.CoverWall)) : scored[0].TCoverage;
 
         // How the run decides a mutant, for a survivor's history entry: every suite that would run it, as one.
         SuiteDecision SurvivorDecision(Mutant m) =>
@@ -2115,7 +2119,8 @@ public static partial class Orchestrator
             ? ProjectPicker.Quote(only)
             : "<class>";
         return $"  ! {suite} left out: its baseline is red, {failedCount:N0} failing test{(failedCount == 1 ? "" : "s")}"
-            + $"{names}; --exclude-test-class {exclude} keeps the suite in the run. Discovery found it; a suite named "
+            + $"{names}; --exclude-test-class {exclude} keeps the suite in the run if it has other tests. Discovery found "
+            + "it; a suite named "
             + "with --test-project stops the run instead";
     }
 

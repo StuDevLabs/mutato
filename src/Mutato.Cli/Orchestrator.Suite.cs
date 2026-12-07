@@ -1704,7 +1704,8 @@ public static partial class Orchestrator
             var head = $"  suite     {s.Name.PadRight(width)}  ";
             if (s.Skipped is { } why)
             {
-                ui.Report(head + (s.LeftRed is null ? "skipped: " : "left out: ") + why);
+                ui.Report(head + (s.LeftRed is null ? "skipped: " : "left out: ") + why
+                    + (s.CoverWall > TimeSpan.Zero ? $" · {s.CoverWall.TotalSeconds:F1}s" : ""));
                 continue;
             }
             if (!s.Swept)

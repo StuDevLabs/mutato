@@ -42,9 +42,13 @@ public class LeftOutSuitesTests
         await Assert.That(r.StdOut).Contains(
                 "! Lib.Red.Tests left out: its baseline is red, 1 failing test (RedTests.Always_fails); ")
             .Because(r.Merged);
-        await Assert.That(r.StdOut).Contains("--exclude-test-class Lib.Red.Tests.RedTests keeps the suite in the run")
+        await Assert.That(r.StdOut).Contains(
+                "--exclude-test-class Lib.Red.Tests.RedTests keeps the suite in the run if it has other tests")
             .Because(r.Merged);
-        await Assert.That(r.StdOut).Contains("left out: its baseline is red, 1 failing test").Because(r.Merged);
+        // Its coverage pass ran, and its time is said with it (and counted in the coverage phase).
+        await Assert.That(System.Text.RegularExpressions.Regex.IsMatch(r.StdOut,
+                @"Lib\.Red\.Tests +left out: its baseline is red, 1 failing test · \d+\.\ds"))
+            .IsTrue().Because(r.Merged);
         await Assert.That(r.Merged).DoesNotContain("baseline NOT green in").Because(r.Merged);
         var mutants = Harness.ParseReport(report);
         await Assert.That(mutants.Count).IsGreaterThan(0).Because(r.Merged);

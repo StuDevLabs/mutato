@@ -35,14 +35,15 @@ public class RedSuiteTests
         await Assert.That(line).Contains(
             "DotNettyTransportShutdownSpec.DotNettyTcpTransport_should_cleanly_terminate_endpoints_upon_failed_outbound_connection");
         await Assert.That(line).Contains(
-            "--exclude-test-class Akka.Remote.Tests.Transport.DotNettyTransportShutdownSpec keeps the suite in the run");
+            "--exclude-test-class Akka.Remote.Tests.Transport.DotNettyTransportShutdownSpec keeps the suite in the run if it has other tests");
         await Assert.That(line).EndsWith(
             "Discovery found it; a suite named with --test-project stops the run instead");
 
         // TUnit names a test by its method alone: the class's own name leads it.
         await Assert.That(Orchestrator.RedLeftOutLine("Lib.Red.Tests", failedCount: 1,
                 [new("Always_fails", "Lib.Red.Tests.RedTests")]))
-            .Contains("1 failing test (RedTests.Always_fails); --exclude-test-class Lib.Red.Tests.RedTests keeps");
+            .Contains(
+                "1 failing test (RedTests.Always_fails); --exclude-test-class Lib.Red.Tests.RedTests keeps the suite in the run if it has other tests");
     }
 
     [Test]
@@ -61,7 +62,8 @@ public class RedSuiteTests
         await Assert.That(line).Contains("11,177 failing tests (OrderFixture.Saves, OrderFixture.Loads, "
             + "CustomerFixture.Loads, and 11,173 more)");
         // Two classes: no one class to name.
-        await Assert.That(line).Contains("--exclude-test-class <class> keeps the suite in the run");
+        await Assert.That(line).Contains(
+            "--exclude-test-class <class> keeps the suite in the run if it has other tests");
 
         // No failure file to read: the count alone.
         await Assert.That(Orchestrator.RedLeftOutLine("Db.Tests", failedCount: 2, []))

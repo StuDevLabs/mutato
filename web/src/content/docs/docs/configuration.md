@@ -517,7 +517,7 @@ run exits 0 whatever its score unless you set a break threshold.
 | Code | Meaning |
 | --- | --- |
 | `0` | The run completed (and the score cleared `thresholds.break`, if one is set). |
-| `1` | No trustworthy result: red or empty baseline, build or instrumentation failure, bad flag or config. (A test project mutato found itself, one of several, is left out instead when its baseline is red or it fails to build, and the run goes on.) |
+| `1` | No trustworthy result: red or empty baseline, build or instrumentation failure, bad flag or config. (A test project mutato found itself, one of several, is left out instead when its baseline is red or it fails to build, and the run goes on, unless it was the only one that tests a project you named with `--project`.) |
 | `2` | The score is below `thresholds.break` / `--threshold-break` (only an empty run with no mutants passes unmeasured). |
 | `130` | Aborted with Ctrl-C; the partial results are still reported. |
 

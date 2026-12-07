@@ -10,8 +10,9 @@ version may change the command line, the config file or the report.
   projects itself and one of them fails its unmutated baseline, that project is left out with a
   line naming its failing tests and the `--exclude-test-class` that keeps it, and the run goes on
   with the rest; the summary and the HTML report say which were left out, and a target only they
-  test leaves the score with them. The run still stops when every suite is red, or when you named
-  the red one with `--test-project`. Each target's "instrumentation kept …" warning is also printed
+  test leaves the score with them. The run still stops when every suite is red, when you named
+  the red one with `--test-project`, or when it was the only one that tests a project you named
+  with `--project`. Each target's "instrumentation kept …" warning is also printed
   once, not once per test project that builds it. (#856)
 - **`mutato doctor` checks a repo before you set it up.** It reads each test project's packages
   and test code and reports what makes mutation testing slow or noisy: the test framework and its
