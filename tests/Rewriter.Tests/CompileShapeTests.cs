@@ -77,6 +77,16 @@ public class CompileShapeTests
             public static Mask operator &(Mask a, Mask b) => new(a.Bits & b.Bits);
         }
 
+        public class MaskHolder
+        {
+            public MaskHolder(Mask mask) => Mask = mask;
+
+            public Mask Mask { get; }
+        }
+
+        // CONTROL: a primary constructor's base argument belongs to no member but the type.
+        public sealed class Merged(Mask a, Mask b) : MaskHolder(a | b);
+
         // && needs & plus operator false; || needs | plus operator true. Only & here.
         public readonly struct Vote
         {
@@ -140,6 +150,9 @@ public class CompileShapeTests
             .Because(r.Dump());
         await Assert.That(r.In("MaskAccumulate")).Contains(
                 m => m.Category == "Assignment" && m.Replacement.Contains("&="))
+            .Because(r.Dump());
+        await Assert.That(r.Catalog).Contains(m => m.DeclaringType == "Probe.Merged" && m.Category == "Logical"
+                && m.Replacement == "a & b")
             .Because(r.Dump());
     }
 

@@ -388,10 +388,15 @@ sealed partial class SchemataRewriter
     // is bound in a copy of the compilation with Target replaced, and refused if it reports
     // an error the original member did not have. Warnings, including ones a project elevates,
     // are not errors here: the mutated build runs with /warn:0 /warnaserror- (Program.cs).
+    // A primary constructor's base argument (`class D(Mask a, Mask b) : B(a | b)`) belongs to
+    // no member, so the type it sits in is bound instead.
     private bool Binds(SyntaxNode target, SyntaxNode replacement)
     {
         var member = target.Ancestors().OfType<MemberDeclarationSyntax>()
-            .FirstOrDefault(m => m is not BaseTypeDeclarationSyntax and not BaseNamespaceDeclarationSyntax);
+                .FirstOrDefault(m => m is not BaseTypeDeclarationSyntax and not BaseNamespaceDeclarationSyntax)
+            ?? (target.Ancestors().Any(a => a is PrimaryConstructorBaseTypeSyntax)
+                ? target.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault()
+                : null);
         if (member is null)
         {
             return false;
