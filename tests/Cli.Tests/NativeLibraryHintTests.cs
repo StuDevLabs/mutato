@@ -103,6 +103,32 @@ public class NativeLibraryHintTests
     }
 
     [Test]
+    public async Task A_bin_folder_above_the_project_does_not_make_a_fetched_copy_a_build_output()
+    {
+        // #864 review: a checkout at ~/bin/repo puts "bin" in every path; only a bin/ below the project counts.
+        Touch("bin/repo/DuckDB.NET.Bindings/Bindings.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
+        var tests = Touch("bin/repo/DuckDB.NET.Test/Test.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <ProjectReference Include="../DuckDB.NET.Bindings/Bindings.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+        Touch("bin/repo/DuckDB.NET.Bindings/obj/runtimes/linux-x64/libduckdb.so");
+        Touch("bin/repo/DuckDB.NET.Bindings/bin/Release/net8.0/libduckdb.so");
+        var root = Path.Combine(dir, "bin", "repo");
+        var output = Path.Combine(root, "DuckDB.NET.Test", "bin", "mutato-Debug", "net8.0");
+        Directory.CreateDirectory(output);
+
+        var hint = BaselineFailures.NativeLibraryHint([DuckDbFailure()], output, root, tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(Path.Combine("DuckDB.NET.Bindings", "obj", "runtimes", "linux-x64",
+            "libduckdb.so"));
+        await Assert.That(hint).Contains("fresh clone");
+    }
+
+    [Test]
     public async Task A_versioned_so_import_matches_its_copy()
     {
         // #864 review: DllImport("libduckdb.so.1") is a valid name, and its copy is libduckdb.so.1.

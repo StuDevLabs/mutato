@@ -122,10 +122,10 @@ internal static class BaselineFailures
 
             lines.Add($"  hint: the failing tests couldn't load the native library '{name}', and the test output ({output})"
                 + " holds no copy of it.");
-            if (testsProject is not null && FetchedCopy(name, testsProject, testOutput) is { } fetched)
+            if (testsProject is not null && FetchedCopy(name, testsProject, testOutput) is var (fetched, inBin))
             {
                 var at = Path.GetRelativePath(relativeTo, fetched);
-                if (InBin(fetched))
+                if (inBin)
                 {
                     // A build output's copy shows no fetch step racing a wildcard, and nothing says a build deploys it.
                     lines.Add($"  a copy is at {at}, but the test build doesn't deploy it; check that `dotnet test` loads"
@@ -229,27 +229,28 @@ internal static class BaselineFailures
     /// test output: what a build step fetched or unpacked there.</summary>
     /// <remarks>A copy under an obj/ or other folder comes before one in a bin/ folder: the build step's own copy
     /// names the cause, where a plain build's output only shows that a second build deployed it. Then the copy for the
-    /// running RID (runtimes/linux-x64/) before those for others.</remarks>
-    static string? FetchedCopy(string name, string testsProject, string testOutput)
+    /// running RID (runtimes/linux-x64/) before those for others. Whether a copy is in a bin/ folder is read below its
+    /// project's folder: a checkout at ~/bin/repo puts "bin" in every path.</remarks>
+    static (string Path, bool InBin)? FetchedCopy(string name, string testsProject, string testOutput)
     {
         var output = Path.GetFullPath(testOutput);
         return ProjectDiscovery.ReferenceClosure([Path.GetFullPath(testsProject)], built: true)
             .Select(p => Path.GetDirectoryName(Path.GetFullPath(p))!)
             .Distinct(PathCanon.Comparer)
-            .SelectMany(folder => CopiesOf(name, folder))
-            .Where(f => !Under(f, output))
-            .OrderBy(InBin)
-            .ThenBy(f => !Segments(f).Contains(RuntimeInformation.RuntimeIdentifier, StringComparer.OrdinalIgnoreCase))
+            .SelectMany(folder => CopiesOf(name, folder)
+                .Select(f => (Path: f, Below: Segments(Path.GetRelativePath(folder, f)))))
+            .Where(f => !Under(f.Path, output))
+            .Select(f => (f.Path, InBin: f.Below.Contains("bin"),
+                ForRid: f.Below.Contains(RuntimeInformation.RuntimeIdentifier, StringComparer.OrdinalIgnoreCase)))
+            .OrderBy(f => f.InBin)
+            .ThenBy(f => !f.ForRid)
+            .Select(f => ((string Path, bool InBin)?)(f.Path, f.InBin))
             .FirstOrDefault();
 
         static bool Under(string path, string folder) =>
             Path.GetRelativePath(folder, path) is var rel && !Path.IsPathRooted(rel) && rel != ".."
             && !rel.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
-
-    /// <summary>Whether a path lies in a bin/ folder: a build's output, not where a build step fetched a library.
-    /// </summary>
-    static bool InBin(string path) => Segments(path).Contains("bin");
 
     static string[] Segments(string path) => path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
