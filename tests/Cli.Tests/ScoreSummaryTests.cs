@@ -209,8 +209,8 @@ public class ScoreSummaryTests
         var row = Row(Lines(s), "trust");
 
         await Assert.That(row).IsNotNull();
-        await Assert.That(row!).Contains("26 hard kill(s) re-scored alone");
-        await Assert.That(row!).Contains("2 with no test of theirs started");
+        await Assert.That(row!).Contains("26 timeout kill(s) re-scored alone, 11 flipped to survived");
+        await Assert.That(row!).Contains("26 hard-killed (2 before any test of theirs started)");
         await Assert.That(row!).Contains("11 survived, 15 killed by a failing test, 0 hung again");
         await Assert.That(Row(Lines(Summary(Outcome(18, 25), null)), "trust")).IsNull();
     }

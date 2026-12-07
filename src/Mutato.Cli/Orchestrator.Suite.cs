@@ -1086,6 +1086,10 @@ public static partial class Orchestrator
                 SharedFailuresOn = SharedFailureRecheck.OnFor(historyHost,
                     EnvKnobs.SharedFailures.Value),
                 FirstTouchLeftWarm = FirstTouch.LeftWarm,
+                // A lane spinning far above the cores the suite keeps busy (#854): 0 when the coverage pass measured none.
+                Spin = new SpinWatch(baseline.SuiteWallMs > 0
+                    ? baseline.SuiteCpu.TotalMilliseconds / baseline.SuiteWallMs
+                    : 0),
             };
             Sweep = sweep;
             // The prediction's second term, said out loud (#326). It is measured per run, so it is
