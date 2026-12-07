@@ -54,7 +54,7 @@ internal record Catalogued(IReadOnlyList<FsMutant> Catalog, IReadOnlyList<string
                 Path.Combine(Dir, "mutants"),
                 "Snippet.fs",
                 SearchOption.AllDirectories)
-            .Single());
+                .Single());
 
     public string Dump() => string.Join("\n",
         Catalog.Select(
