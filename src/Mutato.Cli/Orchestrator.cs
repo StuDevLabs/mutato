@@ -2443,6 +2443,7 @@ public static partial class Orchestrator
         foreach (var t in targets)
         {
             t.CatalogBefore = File.Exists(t.CatalogPath) ? File.GetLastWriteTimeUtc(t.CatalogPath) : default;
+            t.BuildStarted = DateTime.UtcNow;
             TargetCompiles.Reset(t.CatalogPath);
         }
         bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false);
@@ -2576,15 +2577,26 @@ public static partial class Orchestrator
         targetFileNames.Count == 1 ? targetFileNames[0] : $"{targetFileNames[0]} + {targetFileNames.Count - 1}";
 
     /// <summary>Why a single-pass build left no catalog for <paramref name="project"/> (no bail, nothing competing): a
-    /// suite that doesn't reference it as a project never compiles it, as a package consumer doesn't (#824:
-    /// timewarp-state's packaging suite); one that does had the compile skipped as up to date.</summary>
-    internal static string NoCatalogReason(string targetFileName, string project, string testsProject) =>
-        ProjectDiscovery.ReferenceClosure([testsProject], built: true).Contains(Path.GetFullPath(project))
-            ? $"single-pass build produced no mutant catalog for {targetFileName} — the target's compile was skipped "
-                + "as up-to-date (obj assembly not deletable?); rerun or use --test-assembly <dll>"
-            : $"single-pass build produced no mutant catalog for {targetFileName}: {Path.GetFileName(testsProject)} "
-                + $"doesn't reference {Path.GetFileName(project)} as a project, so its build never compiles it (a package "
-                + "reference builds nothing to instrument); pass --test-project for a test project that references it";
+    /// build that couldn't route its compile through the wrapper (<paramref name="notWrapped"/>, why) compiled it plain;
+    /// a build that compiled it (<paramref name="compiled"/>, its assembly) had the wrapper die before it wrote one, or
+    /// say nothing (#853: SageTUI's fsc-mutato ran out of memory), so the line names the <paramref name="catalog"/> it
+    /// looked for; a suite that doesn't reference it as a project never compiles it, as a package consumer doesn't
+    /// (#824: timewarp-state's packaging suite); one that does had the compile skipped as up to date.</summary>
+    internal static string NoCatalogReason(string targetFileName, string project, string testsProject,
+        string? compiled = null, string? catalog = null, string? notWrapped = null) =>
+        notWrapped is not null
+            ? $"single-pass build produced no mutant catalog for {targetFileName} at {catalog}: the build couldn't route "
+                + $"its compile through {BuildTooling.WrapperNameFor(project)}, so it compiled plain — {notWrapped}"
+            : compiled is not null
+                ? $"single-pass build compiled {targetFileName} ({compiled}) but no mutant catalog appeared at {catalog}: "
+                    + $"{BuildTooling.WrapperNameFor(project)} failed without saying why. Set MUTATO_LOG=<file> and rerun to "
+                    + "keep its log, and please report it"
+                : ProjectDiscovery.ReferenceClosure([testsProject], built: true).Contains(Path.GetFullPath(project))
+                    ? $"single-pass build produced no mutant catalog for {targetFileName} — the target's compile was skipped "
+                        + "as up-to-date (obj assembly not deletable?); rerun or use --test-assembly <dll>"
+                    : $"single-pass build produced no mutant catalog for {targetFileName}: {Path.GetFileName(testsProject)} "
+                        + $"doesn't reference {Path.GetFileName(project)} as a project, so its build never compiles it (a package "
+                        + "reference builds nothing to instrument); pass --test-project for a test project that references it";
 
     /// <summary>One target of a single-pass build: what its instrument cache and compile need before the build, and the
     /// checks its catalog must pass after it.</summary>
@@ -2625,6 +2637,16 @@ public static partial class Orchestrator
         public DateTime CatalogBefore
         {
             get; set;
+        }
+        /// <summary>When the build that compiles this target began: an obj assembly written since is this build's.</summary>
+        public DateTime BuildStarted
+        {
+            get; set;
+        }
+        /// <summary>Why the build can't route this target's compile through its wrapper, or null when it can.</summary>
+        public string? NotWrapped
+        {
+            get; init;
         }
         public InstrumentationRecovery? Recovery
         {
@@ -2684,6 +2706,7 @@ public static partial class Orchestrator
                 ObjDll = objDll,
                 Cache = cache,
                 Request = request with { CatalogPath = cache.CatalogPath },
+                NotWrapped = bt.NotWrappedWhy(project),
             };
         }
 
@@ -2711,7 +2734,7 @@ public static partial class Orchestrator
         public IReadOnlyList<Mutant>? Finish(IReadOnlyList<TargetCompile> compiles, string testDir, string? explicitTf)
         {
             var catFile = CatalogPath;
-            var compiled = compiles.Count > 0 || RewrittenSince(catFile, CatalogBefore);
+            var compiled = compiles.Count > 0 || WrapperRanSince(catFile, CatalogBefore, BuildStarted);
             if (ObjMissingWarning(ObjDll, skipSuspected, compiled) is { } warning)
             {
                 SetupLog.Line(warning);
@@ -2747,7 +2770,8 @@ public static partial class Orchestrator
             }
             if (!HasCatalog(catFile))
             {
-                SetupLog.Refuse(NoCatalogReason(TargetFileName, Project, TestsProject));
+                SetupLog.Refuse(NoCatalogReason(TargetFileName, Project, TestsProject,
+                    CompiledSince(ObjDll, BuildStarted), catFile, NotWrapped));
                 return null;
             }
             // The last word on #605, reused catalogs included: the catalog must describe the build the tests load.
@@ -2811,6 +2835,21 @@ public static partial class Orchestrator
 
     /// <summary>Whether the build wrote <paramref name="catFile"/>, last written at <paramref name="before"/> when it
     /// started (default: absent).</summary>
+    /// <summary><paramref name="objDll"/> when it was written at or after <paramref name="started"/>: the build compiled
+    /// it. Only the framework the wrapper was asked to instrument: another framework's compile passes through plain on
+    /// purpose. Null when it wasn't compiled.</summary>
+    internal static string? CompiledSince(string objDll, DateTime started) =>
+        File.Exists(objDll) && File.GetLastWriteTimeUtc(objDll) >= started ? objDll : null;
+
+    /// <summary>Whether the wrapper instrumented the target in the build that started at <paramref name="started"/>,
+    /// where no compile ledger says so (fsc-mutato keeps none): it rewrote the catalog, or wrote a recovery record. A
+    /// bail deletes the catalog and leaves only the record (#865 review), which must reach its reason, not read as a
+    /// compile the wrapper passed through.</summary>
+    internal static bool WrapperRanSince(string catFile, DateTime catalogBefore, DateTime started) =>
+        RewrittenSince(catFile, catalogBefore)
+        || File.Exists(InstrumentationRecovery.PathFor(catFile))
+        && File.GetLastWriteTimeUtc(InstrumentationRecovery.PathFor(catFile)) >= started;
+
     static bool RewrittenSince(string catFile, DateTime before) =>
         File.Exists(catFile) && File.GetLastWriteTimeUtc(catFile) != before;
 

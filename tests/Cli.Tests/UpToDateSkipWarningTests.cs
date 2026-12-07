@@ -29,6 +29,114 @@ public class UpToDateSkipWarningTests
         }
     }
 
+    /// <summary>#853: SageTUI's target compiled (its instrumented obj assembly was there afterwards) but fsc-mutato died
+    /// before writing a catalog, and the run said the compile was skipped as up to date, which a rerun couldn't change.
+    /// An assembly this build wrote rules that guess out; the line names the catalog it looked for instead.</summary>
+    [Test]
+    public async Task A_target_this_build_compiled_is_not_called_up_to_date()
+    {
+        var root = Directory.CreateTempSubdirectory("mutato-skip-").FullName;
+        try
+        {
+            var objDll = Path.Combine(root, "obj", "mutato", "Debug", "net10.0", "SageTUI.Library.dll");
+            Directory.CreateDirectory(Path.GetDirectoryName(objDll)!);
+            var started = DateTime.UtcNow.AddMinutes(-1);
+
+            // Missing, or from before the build: no evidence the build compiled it.
+            await Assert.That(Orchestrator.CompiledSince(objDll, started)).IsNull();
+            File.WriteAllText(objDll, "");
+            File.SetLastWriteTimeUtc(objDll, started.AddHours(-1));
+            await Assert.That(Orchestrator.CompiledSince(objDll, started)).IsNull();
+            File.SetLastWriteTimeUtc(objDll, DateTime.UtcNow);
+            await Assert.That(Orchestrator.CompiledSince(objDll, started)).IsEqualTo(objDll);
+
+            var project = Path.Combine(root, "SageTUI.Library.fsproj");
+            var catalog = Path.Combine(root, "obj", "mutato", "mutants.json");
+            var reason = Orchestrator.NoCatalogReason("SageTUI.Library.dll", project,
+                Path.Combine(root, "SageTUI.Tests", "SageTUI.Tests.fsproj"), objDll, catalog);
+            await Assert.That(reason).IsEqualTo(
+                $"single-pass build compiled SageTUI.Library.dll ({objDll}) but no mutant catalog appeared at {catalog}: "
+                + "fsc-mutato failed without saying why. Set MUTATO_LOG=<file> and rerun to keep its log, and please "
+                + "report it");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>#865 review: the build routes an F# target's compile through fsc-mutato only when both it and the SDK's
+    /// fsc.dll are there. Without either, the plain compiler writes the assembly, and "fsc-mutato failed" would blame a
+    /// wrapper that never ran; the line says which one was missing instead.</summary>
+    [Test]
+    public async Task A_target_the_build_could_not_route_through_its_wrapper_says_why()
+    {
+        var root = Directory.CreateTempSubdirectory("mutato-skip-").FullName;
+        try
+        {
+            var fsproj = Path.Combine(root, "SageTUI.Library.fsproj");
+            var wrapper = Path.Combine(root, "tool", "fsc-mutato.dll");
+            var fsc = Path.Combine(root, "sdk", "FSharp", "fsc.dll");
+            Directory.CreateDirectory(Path.GetDirectoryName(wrapper)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(fsc)!);
+
+            var noWrapper = BuildTooling.NotWrappedWhy(fsproj, wrapper, fsc);
+            await Assert.That(noWrapper).IsEqualTo($"fsc-mutato is missing ({wrapper})");
+            File.WriteAllText(wrapper, "");
+            await Assert.That(BuildTooling.NotWrappedWhy(fsproj, wrapper, fsc))
+                .IsEqualTo($"the SDK has no F# compiler for fsc-mutato to hand on to ({fsc})");
+            File.WriteAllText(fsc, "");
+            await Assert.That(BuildTooling.NotWrappedWhy(fsproj, wrapper, fsc)).IsNull();
+            // csc-mutato is the C# build's compiler itself: nothing to route around.
+            await Assert.That(BuildTooling.NotWrappedWhy(Path.Combine(root, "Lib.csproj"), "/none", "/none")).IsNull();
+
+            var objDll = Path.Combine(root, "obj", "mutato", "Debug", "net10.0", "SageTUI.Library.dll");
+            var catalog = Path.Combine(root, "obj", "mutato", "mutants.json");
+            var reason = Orchestrator.NoCatalogReason("SageTUI.Library.dll", fsproj,
+                Path.Combine(root, "SageTUI.Tests", "SageTUI.Tests.fsproj"), objDll, catalog, noWrapper);
+            await Assert.That(reason).IsEqualTo(
+                $"single-pass build produced no mutant catalog for SageTUI.Library.dll at {catalog}: the build couldn't "
+                + $"route its compile through fsc-mutato, so it compiled plain — fsc-mutato is missing ({wrapper})");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>#865 review: fsc-mutato keeps no compile ledger, and a bail deletes the catalog, so a bail after a source
+    /// edit read as "compiled without being instrumented" (the stale-assembly refusal) instead of its recorded reason.
+    /// A recovery record this build wrote says the wrapper ran on the target, as a rewritten catalog does.</summary>
+    [Test]
+    public async Task A_recovery_record_this_build_wrote_means_the_wrapper_ran()
+    {
+        var root = Directory.CreateTempSubdirectory("mutato-skip-").FullName;
+        try
+        {
+            var catalog = Path.Combine(root, "mutants.json");
+            var record = InstrumentationRecovery.PathFor(catalog);
+            var started = DateTime.UtcNow.AddMinutes(-1);
+
+            await Assert.That(Orchestrator.WrapperRanSince(catalog, default, started)).IsFalse();
+            File.WriteAllText(record, "{}");
+            File.SetLastWriteTimeUtc(record, started.AddHours(-1));
+            await Assert.That(Orchestrator.WrapperRanSince(catalog, default, started)).IsFalse();
+            File.SetLastWriteTimeUtc(record, DateTime.UtcNow);
+            await Assert.That(Orchestrator.WrapperRanSince(catalog, default, started)).IsTrue();
+
+            // A catalog rewritten since its pre-build stamp is the other sign, as before.
+            File.Delete(record);
+            File.WriteAllText(catalog, "[]");
+            await Assert.That(Orchestrator.WrapperRanSince(catalog, File.GetLastWriteTimeUtc(catalog), started))
+                .IsFalse();
+            await Assert.That(Orchestrator.WrapperRanSince(catalog, started.AddHours(-2), started)).IsTrue();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Test]
     [Arguments("Debug/net8.0", "Debug/net10.0")]
     [Arguments("debug_net8.0", "debug_net10.0")]
