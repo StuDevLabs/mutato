@@ -104,8 +104,9 @@ public readonly record struct AloneRescoreTally(int Held, int NoTest, int Surviv
     /// <summary>The summary's trust row lead: how many were held, and how many of them flipped.</summary>
     internal string Lead => $"{Held} timeout kill(s) re-scored alone, {Survived} flipped to survived";
 
-    /// <summary>What was held: hard kills, the ones with no test started among them, and timeouts.</summary>
-    private string Kinds
+    /// <summary>What was held: hard kills, the ones with no test started among them, and timeouts. A kind with none
+    /// held isn't named.</summary>
+    internal string Kinds
     {
         get
         {
@@ -117,7 +118,7 @@ public readonly record struct AloneRescoreTally(int Held, int NoTest, int Surviv
             }
             if (TimedOut > 0)
             {
-                kinds.Add($"{TimedOut} timed out on their second reading or ended by a deadline guard");
+                kinds.Add($"{TimedOut} timed out or ended by a deadline guard");
             }
             var all = string.Join(", ", kinds);
             return Spun > 0 ? $"{all} ({Spun} of them while another lane's mutant spun the CPU)" : all;

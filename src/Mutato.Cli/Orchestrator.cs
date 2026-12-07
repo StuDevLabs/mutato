@@ -1297,9 +1297,10 @@ public static partial class Orchestrator
         using var phase = RunTrace.Phase(run, "alone");
         var noTest = held.Count(h => h.NoTest);
         var timedOut = held.Count(h => !h.Hard);
-        ui.Note($"  alone     : re-scoring {held.Count} timeout kill(s) on one lane with nothing else running — "
-            + $"{held.Count - timedOut} hard-killed ({noTest} before any test of their own started), {timedOut} timed out "
-            + "twice or ended by a deadline guard, beside other lanes …");
+        var spun = held.Count(h => h.Spun);
+        var kinds = new AloneRescoreTally(held.Count, noTest, 0, 0, 0, 0, 0, timedOut, spun).Kinds;
+        ui.Note($"  alone     : re-scoring {held.Count} timeout kill(s) on one lane with nothing else running — {kinds}, "
+            + "beside other lanes …");
         var rescore = new WarmSweep(pool, ui, coverage, held.Select(h => h.M).ToList(), plan.TimeoutSec, suiteWallMs,
             abort, ledger, SweepKind.AloneRescore)
         {
@@ -1333,7 +1334,7 @@ public static partial class Orchestrator
             Unscored: status.Count(x => x == MutantStatus.Pending) + (held.Count - read.Count - kept),
             Kept: kept,
             TimedOut: timedOut,
-            Spun: held.Count(h => h.Spun));
+            Spun: spun);
         ui.Note(
             $"  alone     : {held.Count} timeout kill(s) re-scored alone in {t.Elapsed.TotalSeconds:F1}s: {sweep.AloneTally.Outcome}");
     }
@@ -4359,7 +4360,10 @@ public static partial class Orchestrator
             }
 
             using var stopWatching = new CancellationTokenSource();
-            var watching = Spin is { } spin ? WatchSpinAsync(spin, stopWatching.Token) : Task.CompletedTask;
+            // Only where a lane has neighbours: one lane alone starves no one.
+            var watching = Spin is { } spin && (workers > 1 || measureLanes)
+                ? WatchSpinAsync(spin, stopWatching.Token)
+                : Task.CompletedTask;
             try
             {
                 await Task.WhenAll(lanes);

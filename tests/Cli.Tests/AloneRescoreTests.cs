@@ -100,8 +100,12 @@ public class AloneRescoreTests
         var c = new AloneRescoreTally(4, 0, 3, 0, 1, 0, 0, TimedOut: 3, Spun: 2);
         await Assert.That(a.Plus(c)).IsEqualTo(new AloneRescoreTally(30, 0, 14, 15, 1, 0, 0, 3, 2));
         await Assert.That(c.Lead).IsEqualTo("4 timeout kill(s) re-scored alone, 3 flipped to survived");
-        await Assert.That(c.Row).StartsWith("1 hard-killed, 3 timed out on their second reading or ended by a deadline "
+        await Assert.That(c.Row).StartsWith("1 hard-killed, 3 timed out or ended by a deadline "
             + "guard (2 of them while another lane's mutant spun the CPU), beside other lanes");
+        // A kind with none held isn't named: a guard kill alone says nothing of hard kills.
+        var guard = new AloneRescoreTally(1, 0, 0, 0, 1, 0, 0, TimedOut: 1);
+        await Assert.That(guard.Row).StartsWith("1 timed out or ended by a deadline guard, beside other lanes");
+        await Assert.That(guard.Note).DoesNotContain("hard-killed");
     }
 
     [Test]
