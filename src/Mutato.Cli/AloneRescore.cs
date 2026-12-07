@@ -40,6 +40,11 @@ internal static class AloneRescore
     /// and those left, each with more margin than the last, keep their reading.</summary>
     public const int StreakToStop = 5;
 
+    /// <summary>What came of a requeued timeout's second reading, for the notes that count requeues (#320): kept, or
+    /// held for a reading alone (<see cref="HoldsTimeout"/>).</summary>
+    public const string AfterRequeue = "any that timed out again kept its Killed on that second reading, unless other "
+        + "lanes ran beside it and a test of its own had started: then a reading alone decided it";
+
     /// <summary>Whether a warm hard kill is held for a reading alone. <paramref name="started"/>: a test of the run
     /// started (only known with <paramref name="prg"/>). <paramref name="contended"/>: other warm lanes ran beside
     /// it. <paramref name="besideSpin"/>: another lane's worker spun the CPU while it ran (#854), which can end a run

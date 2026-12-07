@@ -6591,7 +6591,7 @@ public static partial class Orchestrator
         if (rec.Requeued > 0)
         {
             ui.Report($"  note      : {rec.Requeued} timed-out mutant(s) re-scored once later in the sweep; "
-                + "any that timed out again kept its Killed on that second, independent reading. No budget was moved.");
+                + $"{AloneRescore.AfterRequeue}. No budget was moved.");
         }
         // #334: the totals behind the one live note above. The band this covers is the QUIET one —
         // a run can pile up ten thousand failed binds without the drift watch's 500 ms tolerance
