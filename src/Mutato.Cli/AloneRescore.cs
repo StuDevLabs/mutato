@@ -168,15 +168,25 @@ public readonly record struct AloneRescoreTally(int Held, int NoTest, int Surviv
     private string ReadAgain =>
         AllRead ? "each was read again on one lane: " : $"{Read} of them were read again on one lane: ";
 
+    /// <summary>Who of them ran beside other lanes: all of them, the ones a test of theirs started in, or none (one
+    /// lane holds only the kills before any test started).</summary>
+    private string BesideLanes(string beside) => NoTest == 0
+        ? $", {beside}"
+        : NoTest < Held ? $", the rest {beside}" : "";
+
     /// <summary>The summary's trust row, after its lead.</summary>
     internal string Row =>
-        $"{Kinds}, beside other lanes, where a busy machine or a neighbour's mutant can end a run; {ReadAgain}{Outcome}";
+        Kinds + BesideLanes("beside other lanes, where a busy machine or a neighbour's mutant can end a run")
+        + $"; {ReadAgain}{Outcome}";
 
     /// <summary>The HTML report's trust note.</summary>
     internal string Note =>
-        $"{Held:N0} warm run(s) ended in a way a busy machine or a neighbour's mutant can cause: {Kinds}, while other "
-        + "lanes ran. A suite whose tests start or call databases or containers, wait on a machine-wide lock, or share "
-        + "cores with a mutant that spins does this when several lanes run them at once. "
+        $"{Held:N0} warm run(s) ended in a way a busy machine or a neighbour's mutant can cause: {Kinds}"
+        + BesideLanes("while other lanes ran") + ". "
+        + (NoTest < Held
+            ? "A suite whose tests start or call databases or containers, wait on a machine-wide lock, or share cores "
+                + "with a mutant that spins does this when several lanes run them at once. "
+            : "")
         + (AllRead
             ? "None was scored from that run: each was run again on one lane once nothing else ran, and its verdict "
                 + $"comes from there: {Outcome}."

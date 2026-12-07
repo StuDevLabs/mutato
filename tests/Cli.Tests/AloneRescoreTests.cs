@@ -183,6 +183,16 @@ public class AloneRescoreTests
         var guard = new AloneRescoreTally(1, 0, 0, 0, 1, 0, 0, TimedOut: 1);
         await Assert.That(guard.Row).StartsWith("1 timed out or ended by a deadline guard, beside other lanes");
         await Assert.That(guard.Note).DoesNotContain("hard-killed");
+        // With one lane, only kills before any test started are held: nothing says other lanes ran.
+        var oneLane = new AloneRescoreTally(2, 2, 0, 0, 2, 0, 0);
+        await Assert.That(oneLane.Row).StartsWith("2 hard-killed (2 before any test of theirs started); each was read");
+        await Assert.That(oneLane.Row).DoesNotContain("other lanes");
+        await Assert.That(oneLane.Note).DoesNotContain("other lanes");
+        await Assert.That(oneLane.Note).DoesNotContain("several lanes");
+        // Some of each: the lanes are the rest's.
+        var mixed = new AloneRescoreTally(3, 1, 0, 0, 3, 0, 0, TimedOut: 1);
+        await Assert.That(mixed.Row).StartsWith("2 hard-killed (1 before any test of theirs started), 1 timed out or "
+            + "ended by a deadline guard, the rest beside other lanes");
         // Held but never run alone (no worker started): unscored, and said apart from those read.
         var e = new AloneRescoreTally(7, 0, 2, 0, 0, 0, 0, NotRead: 5);
         await Assert.That(e.Read).IsEqualTo(2);
@@ -227,7 +237,7 @@ public class AloneRescoreTests
         await Assert.That(notes).Count().IsEqualTo(1);
         await Assert.That(notes[0]).Contains(
             "26 warm run(s) ended in a way a busy machine or a neighbour's mutant can cause: 26 hard-killed (3 before "
-            + "any test of theirs started), while other lanes ran");
+            + "any test of theirs started), the rest while other lanes ran");
         await Assert.That(notes[0]).Contains("11 survived, 15 killed by a failing test");
     }
 }
