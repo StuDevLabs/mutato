@@ -503,8 +503,8 @@ sealed record GeneratorRun(GeneratorDriver Driver, IReadOnlyList<SyntaxTree> Tre
 /// names a line the user can open (#849: TestBase's <c>HttpResponseMessageShoulds.cs(40,110)</c> was
 /// reported in a 39-line file, and kalk's <c>MiscModule.cs(243,273)</c> on a line holding only
 /// <c>{</c>). The rewrite builds new nodes only where it changes something and carries every other
-/// subtree over as it was, so a rewritten node that is incrementally identical to exactly one
-/// pristine node is that source, at the same offset. Where the error sits in a new node (a
+/// subtree over as it was, so a rewritten token or node that is incrementally identical to exactly
+/// one pristine one is that source, at the same offset. Where the error sits in a new node (a
 /// mutated copy, injected code), the nearest original code before it anchors the answer: the
 /// error's own original node if it is one of several identical ones (an identifier the parser
 /// shared), the first of them after the anchor; otherwise as far past the anchor as the error is
@@ -518,6 +518,7 @@ sealed class OriginalPositions(SyntaxTree pristine)
 
     // The pristine nodes by kind and length, built on the first error in the file.
     private Dictionary<(int Kind, int Length), List<SyntaxNode>>? _byShape;
+    private Dictionary<(int Kind, int Length), List<SyntaxToken>>? _tokensByShape;
 
     /// <summary>The diagnostic as csc prints it, and a short <c>File.cs(line,col)</c>, both at the
     /// original position when there is one.</summary>
@@ -548,7 +549,14 @@ sealed class OriginalPositions(SyntaxTree pristine)
             return null;
         }
 
-        // The error's own node, or the nearest enclosing one, carried over from the source.
+        // The error's own token, a node around it, carried over from the source. The parser
+        // shares a token's green node only where its trivia is plain, so one with an indent of
+        // its own (a statement's first keyword) is unique even where its statement was rebuilt.
+        if (SameToken(token) is { Count: 1 } own)
+        {
+            return own[0].FullSpan.Start + (position - token.FullSpan.Start);
+        }
+
         (SyntaxNode Node, List<SyntaxNode> Same)? shared = null;
         foreach (var n in token.Parent.AncestorsAndSelf())
         {
@@ -572,6 +580,13 @@ sealed class OriginalPositions(SyntaxTree pristine)
         var prev = token.GetPreviousToken();
         for (var i = 0; anchor is null && i < MaxTokensBack && prev.Parent is not null; i++, prev = prev.GetPreviousToken())
         {
+            if (SameToken(prev) is { Count: 1 } kept)
+            {
+                anchor = kept[0].FullSpan.End;
+                anchorHere = prev.FullSpan.End;
+                break;
+            }
+
             foreach (var n in prev.Parent.AncestorsAndSelf())
             {
                 if (n.FullSpan.End > token.FullSpan.Start)
@@ -614,6 +629,16 @@ sealed class OriginalPositions(SyntaxTree pristine)
 
         var line = pristine.GetText().Lines.GetLineFromPosition(end);
         return Math.Min(end + gap.Length, line.End);
+    }
+
+    private List<SyntaxToken> SameToken(SyntaxToken rewritten)
+    {
+        _tokensByShape ??= pristine.GetRoot().DescendantTokens()
+            .GroupBy(t => (t.RawKind, t.FullSpan.Length))
+            .ToDictionary(g => g.Key, g => g.ToList());
+        return _tokensByShape.TryGetValue((rewritten.RawKind, rewritten.FullSpan.Length), out var shaped)
+            ? shaped.Where(rewritten.IsIncrementallyIdenticalTo).ToList()
+            : [];
     }
 
     private List<SyntaxNode> Same(SyntaxNode rewritten)

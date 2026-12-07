@@ -321,6 +321,21 @@ public class CompileShapeTests
                     return logic.Pulls;
                 }
             }
+
+            public sealed class Token { }
+
+            // A constant shadows the type too, and `x is not Token` would bind (to `x is not 0`).
+            public static class Lexer
+            {
+                private const int Token = 0;
+
+                public static int IsToken(object x)
+                {
+                    if (x is Token)
+                        return 1;
+                    return 2;
+                }
+            }
         }
         """;
 
@@ -345,5 +360,13 @@ public class CompileShapeTests
         var run = asm.GetType("Probe.Hub`1")!.MakeGenericType(typeof(int)).GetMethod("Run")!;
         await Assert.That((int)run.Invoke(null, null)!).IsEqualTo(1);
         await Assert.That(Activation.With(onEvent.Id, () => (int)run.Invoke(null, null)!)).IsEqualTo(0);
+
+        // Flipped, it still tests the type, not the constant of the same name.
+        var isToken = r.In("IsToken").Single(m => m.Category == "Pattern");
+        var lexer = asm.GetType("Probe.Lexer")!.GetMethod("IsToken")!;
+        var token = asm.CreateInstance("Probe.Token")!;
+        await Assert.That((int)lexer.Invoke(null, [token])!).IsEqualTo(1);
+        await Assert.That(Activation.With(isToken.Id, () => (int)lexer.Invoke(null, [token])!)).IsEqualTo(2)
+            .Because(isToken.Replacement);
     }
 }

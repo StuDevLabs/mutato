@@ -95,26 +95,35 @@ sealed partial class SchemataRewriter
         // `n is int` for an int n always matches, so `n is not int` never does (CS8518).
         // Bound on the pristine operand, like every other mutant, and on the pattern csc will
         // lex from the text: the binary `is` binds its right side as a type, but a bare name in
-        // a pattern binds as a constant first, so a member of that name shadows the type there
-        // (#849: akka.net's `message is OnComplete` beside an `OnComplete()` method, CS0150, and
-        // `e is TryPull` beside `TryPull()`, CS9135). Then the type is spelled in full.
-        var not = NotPattern(type.WithoutTrivia().ToString());
-        if (not is null || !Binds(node, Flip(not)))
+        // a pattern binds as an expression first, so a member of that name shadows the type
+        // there. A method makes it an error (#849: akka.net's `message is OnComplete` beside
+        // `OnComplete()`, CS0150; `e is TryPull` beside `TryPull()`, CS9135); a constant binds,
+        // and the flip would test the constant. Unless the name, read as an expression, is the
+        // type, the type is spelled in full.
+        if (_model.GetTypeInfo(type).Type is not { TypeKind: not TypeKind.Error } tested)
         {
-            not = _model.GetTypeInfo(type).Type is { TypeKind: not TypeKind.Error } t
-                ? NotPattern(t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
-                : null;
-            if (not is null || !Binds(node, Flip(not)))
-            {
-                return null;
-            }
+            return null;
         }
 
-        var flipped = IsPatternExpression(rw.Left, rw.OperatorToken, not.WithTriviaFrom(type));
-        return PatternSchemata(rw, [(node.Right, "Pattern", "is -> is not", not.ToString(), flipped)]);
+        var spelled = type is NameSyntax && !NamesType(type, tested)
+            ? tested.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+            : type.WithoutTrivia().ToString();
+        if (NotPattern(spelled) is not { } negated || !Binds(node, Flip(negated)))
+        {
+            return null;
+        }
+
+        var flipped = IsPatternExpression(rw.Left, rw.OperatorToken, negated.WithTriviaFrom(type));
+        return PatternSchemata(rw, [(node.Right, "Pattern", "is -> is not", negated.ToString(), flipped)]);
 
         ExpressionSyntax Flip(PatternSyntax p) =>
             IsPatternExpression(node.Left, node.OperatorToken, p.WithTriviaFrom(type)).WithTriviaFrom(node);
+
+        bool NamesType(TypeSyntax name, ITypeSymbol t) =>
+            SymbolEqualityComparer.Default.Equals(
+                _model.GetSpeculativeSymbolInfo(name.SpanStart, ParseExpression(name.ToString()),
+                    SpeculativeBindingOption.BindAsExpression).Symbol,
+                t);
 
         // `not T` as csc parses it from the text (`int?` does not parse as a pattern at all).
         static PatternSyntax? NotPattern(string t) =>
@@ -393,7 +402,7 @@ sealed partial class SchemataRewriter
     private bool Binds(SyntaxNode target, SyntaxNode replacement)
     {
         var member = target.Ancestors().OfType<MemberDeclarationSyntax>()
-                .FirstOrDefault(m => m is not BaseTypeDeclarationSyntax and not BaseNamespaceDeclarationSyntax)
+            .FirstOrDefault(m => m is not BaseTypeDeclarationSyntax and not BaseNamespaceDeclarationSyntax)
             ?? (target.Ancestors().Any(a => a is PrimaryConstructorBaseTypeSyntax)
                 ? target.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault()
                 : null);

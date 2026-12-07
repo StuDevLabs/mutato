@@ -250,6 +250,31 @@ public class RecoveryRecordTests
             .Because(dump);
     }
 
+    private const string Blocks = """
+        namespace Probe
+        {
+            public static class Calc
+            {
+                public static int Add(int a, int b)
+                {
+                    return a + b;
+                }
+            }
+        }
+        """;
+
+    [Test]
+    public async Task An_arm_drop_in_a_rebuilt_statement_names_the_statements_line()
+    {
+        // The return statement is rebuilt around its schema, but its `return` keyword is carried
+        // over, and it, not the parameter list two lines up, is the code just before the arm.
+        var r = Snippets.Rewrite(Blocks, backstop: true, damage: PoisonFirstArmPerMethod);
+        var dump = r.Dump() + "\n" + string.Join("\n", r.Log);
+        var loss = r.Recovery.Files.Single().Losses.Single();
+        await Assert.That(loss.Diagnostic).StartsWith($"/snippets/Snippet.cs({At(Blocks, "return a + b;").Line},")
+            .Because(dump);
+    }
+
     // The outermost schema in each method gets a string-typed mutant arm.
     private static SyntaxTree PoisonFirstArmPerMethod(SyntaxTree tree)
     {
