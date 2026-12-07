@@ -81,7 +81,8 @@ version may change the command line, the config file or the report.
   every lane shares. The re-score a timeout already got ran beside the same neighbours, so it
   timed out again and the kill stood. A kill a deadline guard ended is now re-scored once the same
   way, and either one whose second reading also ends so beside other lanes waits for the alone
-  pass like a hard kill. Mutato also watches each lane: a timeout or hard kill while another
+  pass like a hard kill (not a timeout before any of the mutant's own tests started, which keeps
+  its kill). Mutato also watches each lane: a timeout or hard kill while another
   lane's mutant spun (its worker kept far more cores busy than the suite does by itself, and the
   mutant's own code ran more than 100,000 times a second, for a second) is held whatever the
   worker's exit code, and always read alone. `trust` says how many were re-read and how many

@@ -1361,7 +1361,7 @@ public static partial class Orchestrator
         var timedOut = held.Count(h => !h.Hard);
         var spun = held.Count(h => h.Spun);
         var kinds = new AloneRescoreTally(held.Count, noTest, 0, 0, 0, 0, 0, TimedOut: timedOut, Spun: spun).Kinds;
-        ui.Note($"  alone     : re-scoring {held.Count} timeout kill(s) on one lane with nothing else running — {kinds}, "
+        ui.Note($"  alone     : re-scoring {held.Count} kill(s) on one lane with nothing else running — {kinds}, "
             + "beside other lanes …");
         var rescore = new WarmSweep(pool, ui, coverage, held.Select(h => h.M).ToList(), plan.TimeoutSec, suiteWallMs,
             abort, ledger, SweepKind.AloneRescore)

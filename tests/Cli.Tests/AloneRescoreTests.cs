@@ -1,3 +1,4 @@
+using Mutato;
 using Mutato.Cli;
 
 namespace Cli.Tests;
@@ -55,6 +56,22 @@ public class AloneRescoreTests
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: true, contended: false)).IsFalse();
         await Assert.That(
             AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: false, contended: false)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_kill_held_for_the_alone_pass_is_no_timeout_on_the_live_tally()
+    {
+        // #871 review: the alone pass sends no live updates, so a held kill counted as a timeout or hard kill would stay
+        // on the tile whatever the reading alone decided. Held, it is only finished.
+        await Assert.That(RunUi.Tallied(MutantStatus.Pending, coopTimeout: true, hardKill: false)).IsEqualTo(
+            (false, false));
+        await Assert.That(RunUi.Tallied(MutantStatus.Pending, coopTimeout: false, hardKill: true)).IsEqualTo(
+            (false, false));
+        // A timeout that scored Killed counts as one, as before.
+        await Assert.That(RunUi.Tallied(MutantStatus.Killed, coopTimeout: true, hardKill: false)).IsEqualTo(
+            (true, false));
+        await Assert.That(RunUi.Tallied(MutantStatus.Killed, coopTimeout: false, hardKill: true)).IsEqualTo(
+            (false, true));
     }
 
     [Test]
@@ -228,7 +245,7 @@ public class AloneRescoreTests
         // #854: timeouts and kills beside a spin add up too, and the lead says how many flipped.
         var c = new AloneRescoreTally(4, 0, 3, 0, 1, 0, 0, TimedOut: 3, Spun: 2);
         await Assert.That(a.Plus(c)).IsEqualTo(new AloneRescoreTally(30, 0, 14, 15, 1, 0, 0, TimedOut: 3, Spun: 2));
-        await Assert.That(c.Lead).IsEqualTo("4 timeout kill(s) re-scored alone, 3 flipped to survived");
+        await Assert.That(c.Lead).IsEqualTo("4 kill(s) re-scored alone, 3 flipped to survived");
         await Assert.That(c.Row).StartsWith("1 hard-killed, 3 timed out or ended by a deadline "
             + "guard (2 of them while another lane's mutant spun the CPU), beside other lanes");
         // A kind with none held isn't named: a guard kill alone says nothing of hard kills.
@@ -263,14 +280,14 @@ public class AloneRescoreTests
         // Seven held, five in a row killed again alone, two kept their first reading.
         var stopped = new AloneRescoreTally(7, 0, 0, 0, 5, 0, 2);
         await Assert.That(stopped.Read).IsEqualTo(5);
-        await Assert.That(stopped.Lead).IsEqualTo("7 timeout kill(s) held, 5 re-scored alone, 0 flipped to survived");
+        await Assert.That(stopped.Lead).IsEqualTo("7 kill(s) held, 5 re-scored alone, 0 flipped to survived");
         await Assert.That(stopped.Row).Contains("5 of them were read again on one lane");
         await Assert.That(stopped.Row).DoesNotContain("each was read again");
         await Assert.That(stopped.Note).DoesNotContain("None was scored from that run");
         await Assert.That(stopped.Note).Contains("5 of them were run again on one lane");
         // All read: the wording stays.
         var all = new AloneRescoreTally(26, 0, 11, 15, 0, 0, 0);
-        await Assert.That(all.Lead).IsEqualTo("26 timeout kill(s) re-scored alone, 11 flipped to survived");
+        await Assert.That(all.Lead).IsEqualTo("26 kill(s) re-scored alone, 11 flipped to survived");
         await Assert.That(all.Row).Contains("each was read again on one lane");
         await Assert.That(all.Note).Contains("None was scored from that run");
     }

@@ -129,6 +129,12 @@ public abstract class RunUi : IAsyncDisposable
     /// <param name="status">The verdict the lane just recorded — passed in because the UI reads
     /// the ledger's answer, never the mutant (which carries no verdict state).</param>
     public abstract void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill);
+
+    /// <summary>What a finished warm run adds to the live timeout and hard-kill tallies: nothing when it was held for
+    /// the alone re-score (<see cref="MutantStatus.Pending"/>, #858/#854), which sends no live updates, so a reading
+    /// alone that survives can't leave it on the tile.</summary>
+    internal static (bool Timeout, bool HardKill) Tallied(MutantStatus status, bool coopTimeout, bool hardKill) =>
+        status == MutantStatus.Pending ? (false, false) : (coopTimeout, hardKill);
     /// <summary>A timeout verdict is being WITHDRAWN: the lane recycled its worker on a burst of
     /// timeouts across distinct mutants, and this one goes back in the queue to be re-scored once
     /// in a fresh process (#297). Undoes the <see cref="WarmFinished"/> that already counted it,
@@ -289,6 +295,7 @@ public sealed class PlainRunUi : RunUi
     {
         Interlocked.Increment(ref _done);
         _eta?.WarmFinished(m.Id, lane, _sweepSw.Elapsed.TotalMilliseconds);
+        (coopTimeout, hardKill) = Tallied(status, coopTimeout, hardKill);
         if (coopTimeout)
         {
             Interlocked.Increment(ref _coopTimeouts);

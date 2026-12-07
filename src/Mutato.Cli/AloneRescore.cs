@@ -44,7 +44,7 @@ internal static class AloneRescore
     /// held for a reading alone (<see cref="HoldsTimeout"/>).</summary>
     public const string AfterRequeue = "any that timed out or was ended by a deadline guard again kept its Killed on "
         + "that second reading, unless other lanes ran beside it and a test of its own had started: then a reading alone "
-        + "decided it";
+        + "decided it, or, if the alone pass stopped on a run of confirmed kills before reading it, it kept that Killed";
 
     /// <summary>Whether a warm hard kill is held for a reading alone. <paramref name="started"/>: a test of the run
     /// started (only known with <paramref name="prg"/>). <paramref name="contended"/>: other warm lanes ran beside
@@ -153,7 +153,7 @@ public readonly record struct AloneRescoreTally(int Held, int NoTest, int Surviv
     /// <summary>The summary's trust row lead: how many were held, how many of them ran again, and how many of those
     /// flipped.</summary>
     internal string Lead =>
-        (AllRead ? $"{Held} timeout kill(s) re-scored alone" : $"{Held} timeout kill(s) held, {Read} re-scored alone")
+        (AllRead ? $"{Held} kill(s) re-scored alone" : $"{Held} kill(s) held, {Read} re-scored alone")
         + $", {Survived} flipped to survived";
 
     /// <summary>What was held: hard kills, the ones with no test started among them, and timeouts. A kind with none
