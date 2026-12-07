@@ -578,7 +578,7 @@ internal static class WarmHostLoop
             {
                 try
                 {
-                    long idleLast = 0;
+                    long idleLast = 0, ticksLast = 0;
                     while (true)
                     {
                         await Task.Delay(100, wdStop.Token).ConfigureAwait(false);
@@ -591,6 +591,14 @@ internal static class WarmHostLoop
                             {
                                 WorkerProtocol.Heartbeat(ipc, ref idleLast, $"{cmd.MutantId} {WorkerProtocol.IdleBeat}",
                                     500);
+                            }
+
+                            // How fast the mutant's code is running, for the spin watch (#854). Under the gate too, so
+                            // no line follows the run's result.
+                            if (!stopped && now - ticksLast >= WorkerProtocol.TicksMs)
+                            {
+                                ticksLast = now;
+                                WorkerProtocol.Ticks(ipc, cmd.MutantId, now, MutantContext.MutantTicks);
                             }
                         }
 

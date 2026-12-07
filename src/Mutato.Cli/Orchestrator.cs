@@ -3763,9 +3763,9 @@ public static partial class Orchestrator
         private readonly Stopwatch sweepClock = Stopwatch.StartNew();
         private int spinWarned;
 
-        // The alone re-score's run of hard kills again in a row, and whether it reached AloneRescore.StreakToStop: the
-        // lane then takes no more mutants, and those left keep the kill they were first read with.
-        private int hardAgainStreak;
+        // The alone re-score's run of reads that confirmed their kill, and whether it reached AloneRescore.StreakToStop:
+        // the lane then takes no more mutants, and those left keep the kill they were first read with.
+        private readonly AloneStreak aloneStreak = new();
 
         /// <summary>How the alone re-score's readings ended, as it read them (#858): hung again (hard-killed or timed out
         /// in a test), the worker crashed on its own, or killed as an under-run; and the mutants it took from its queue
@@ -3774,8 +3774,8 @@ public static partial class Orchestrator
         public readonly ConcurrentDictionary<int, byte> AloneNotStarted = new();
         private volatile bool stopAlone;
 
-        /// <summary>Whether the alone re-score stopped on <see cref="AloneRescore.StreakToStop"/> hangs in a row, rather
-        /// than for want of a worker.</summary>
+        /// <summary>Whether the alone re-score stopped on <see cref="AloneRescore.StreakToStop"/> confirmed kills in a
+        /// row, rather than for want of a worker.</summary>
         public bool StoppedOnHangs => stopAlone;
 
         /// <summary>The mutants this sweep never took from its queue: what the alone re-score left once it stopped.</summary>
@@ -4598,14 +4598,26 @@ public static partial class Orchestrator
                 var at = sweepClock.Elapsed;
                 foreach (var (lane, worker) in laneWorkers)
                 {
-                    if (worker.Usage() is { } usage && spin.Sample(lane, worker, usage.Cpu, at) is { } cores
+                    var ticks = worker.MutantRate.Fresh(Environment.TickCount64, SpinWatch.SampleMs);
+                    if (worker.Usage() is { } usage && spin.Sample(lane, worker, usage.Cpu, at, ticks) is { } cores
                         && Interlocked.Exchange(ref spinWarned, 1) == 0 && !auditPass)
                     {
                         ui.Note($"  ! lane {lane}: its worker kept {cores:F1} cores busy, past the {spin.ThresholdCores:F1} "
-                            + "this suite's own share allows — a mutant that spins starves the other lanes, so their "
-                            + "timeouts and hard kills beside it are read again alone.");
+                            + $"this suite's own share allows, while mutant #{ticks!.Value.Mutant}'s own code ran "
+                            + $"{ticks.Value.PerSecond / 1e6:F1} M times a second — a mutant that spins starves the other "
+                            + "lanes, so their timeouts and hard kills beside it are read again alone.");
                     }
                 }
+            }
+        }
+
+        /// <summary>Counts <paramref name="m"/>'s read alone toward the re-score's stop (<see cref="AloneStreak"/>): a kill
+        /// beside another lane's spin neither counts nor breaks the run.</summary>
+        private void ReadAlone(Mutant m, bool confirmed)
+        {
+            if (aloneStreak.Read(confirmed, StreakExempt.Contains(m.Id)))
+            {
+                stopAlone = true;
             }
         }
 
@@ -5525,7 +5537,7 @@ public static partial class Orchestrator
                                                         : seenBefore || replaySkippedTrusted
                                                             ? "warm lane, the kill the run history saw last run, by the same test"
                                                             : requeuedOnce.ContainsKey(m.Id)
-                                                                ? "warm lane, re-scored after a cooperative timeout"
+                                                                ? "warm lane, re-scored after a cooperative timeout or a deadline guard's kill"
                                                                 : sweepKind == SweepKind.SnapshotRecheck
                                                                     ? "warm lane, re-decided alone after failing on a snapshot file"
                                                                     : sweepKind == SweepKind.AloneRescore
@@ -5636,7 +5648,7 @@ public static partial class Orchestrator
                                 reason: $"{path}: hard-killed before any of its tests started, beside other lanes and "
                                 + "again alone; no test ran, so it is unscored");
                             Interlocked.Increment(ref NoTestTwice);
-                            Interlocked.Exchange(ref hardAgainStreak, 0);
+                            ReadAlone(m, confirmed: false);
                             TraceVerdict(MutantStatus.Pending, "no-test-twice", 0, 0);
                         }
                         else
@@ -5645,22 +5657,11 @@ public static partial class Orchestrator
                                 overrun: killed.Overrun);
                             if (sweepKind == SweepKind.AloneRescore)
                             {
-                                // A crash of the worker's own is the mutant's verdict, not a hang: it breaks the run.
-                                if (!AloneRescore.IsHang(exitCode))
-                                {
-                                    Interlocked.Increment(ref AloneCrashed);
-                                    Interlocked.Exchange(ref hardAgainStreak, 0);
-                                }
-                                else
-                                {
-                                    // Beside another lane's spin, a hang says nothing of the suite's own (#854).
-                                    Interlocked.Increment(ref AloneHung);
-                                    if (!StreakExempt.Contains(m.Id)
-                                        && Interlocked.Increment(ref hardAgainStreak) >= AloneRescore.StreakToStop)
-                                    {
-                                        stopAlone = true;
-                                    }
-                                }
+                                // Hung again, or the worker crashed on its own: counted apart, and either confirms the
+                                // kill (#854).
+                                Interlocked.Increment(
+                                    ref AloneRescore.IsHang(exitCode) ? ref AloneHung : ref AloneCrashed);
+                                ReadAlone(m, confirmed: true);
                             }
                             Interlocked.Increment(ref CrashKilled);
                             TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
@@ -5688,24 +5689,11 @@ public static partial class Orchestrator
                 // (#858): left unscored, never the under-run's or the timeout's Killed.
                 bool noTestAlone = sweepKind == SweepKind.AloneRescore
                     && AloneRescore.AnsweredNoTest(r, worker.Prg, worker.LastRunStarted);
-                // Alone, a cooperative timeout in a test or a deadline guard's kill is a hang confirmed as much as a
-                // hard kill is; any other answer breaks the run of them (#858, #854). Beside another lane's spin, a hang
-                // says nothing of the suite's own, so it doesn't count toward the stop.
-                if (sweepKind == SweepKind.AloneRescore)
+                // Alone, a cooperative timeout in a test or a deadline guard's kill is hung again (#858, #854). Whether
+                // the read confirmed the kill is counted once its verdict is known, below.
+                if (sweepKind == SweepKind.AloneRescore && (r.Cancelled || deadlineKill) && !noTestAlone)
                 {
-                    if ((!r.Cancelled && !deadlineKill) || noTestAlone)
-                    {
-                        Interlocked.Exchange(ref hardAgainStreak, 0);
-                    }
-                    else
-                    {
-                        Interlocked.Increment(ref AloneHung);
-                        if (!StreakExempt.Contains(m.Id)
-                            && Interlocked.Increment(ref hardAgainStreak) >= AloneRescore.StreakToStop)
-                        {
-                            stopAlone = true;
-                        }
-                    }
+                    Interlocked.Increment(ref AloneHung);
                 }
                 if (r.Cancelled && !killRecheckToCold && !noTestAlone) // cooperative timeout (worker still alive); a fresh read's goes cold
                 {
@@ -5713,6 +5701,7 @@ public static partial class Orchestrator
                 }
 
                 MutantStatus status;
+                var requeueGuardKill = false;
                 if (confirmCold.Contains(m.Id) && !r.Cancelled && r.Failed == 0)
                 {
                     // Not a survivor yet: the context outside any test hasn't been replayed. Nor
@@ -5776,8 +5765,9 @@ public static partial class Orchestrator
                     && AloneRescore.HoldsTimeout(r.Cancelled, requeuedOnce.ContainsKey(m.Id), LanesMax > 1, spunHere,
                         noTestStarted: worker.Prg && !worker.LastRunStarted))
                 {
-                    // A timeout beside other lanes, on its second reading, or a deadline guard's kill: a neighbour's
-                    // mutant can do that (#854), so no verdict yet. Read again alone once the sweep is over.
+                    // A timeout or a deadline guard's kill beside other lanes, on its second reading, or beside another
+                    // lane's spin: a neighbour's mutant can do that (#854), so no verdict yet. Read again alone once the
+                    // sweep is over.
                     status = MutantStatus.Pending;
                     var overrun = TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun());
                     var killed = new Verdict(MutantStatus.Killed, t.ElapsedMilliseconds,
@@ -5792,6 +5782,19 @@ public static partial class Orchestrator
                     HeldForAlone[m.Id] = new HeldKill(m, envelope, NoTest: false, overrun, killed, Hard: false,
                         spunHere);
                     TraceVerdict(status, "held-for-alone", r.Passed, r.Failed);
+                }
+                else if (sweepKind == SweepKind.Scoring && !confirmCold.Contains(m.Id)
+                    && AloneRescore.RequeuesGuardKill(deadlineKill, requeuedOnce.ContainsKey(m.Id), LanesMax > 1)
+                    && requeuedOnce.TryAdd(m.Id, 0))
+                {
+                    // A deadline guard's kill beside other lanes, on its first reading: withdrawn and read again at the
+                    // tail of the sweep, as a cooperative timeout is (#320), so a squeeze that passes decides it (#854).
+                    // Pending until then, so a Ctrl-C leaves it unscored; enqueued once the lane has finished with it.
+                    status = MutantStatus.Pending;
+                    requeueGuardKill = true;
+                    Interlocked.Increment(ref TimeoutRequeues);
+                    ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
+                    TraceVerdict(status, "guard-kill-requeued", r.Passed, r.Failed, requeued: mutantSpan is not null);
                 }
                 else
                 {
@@ -5813,6 +5816,22 @@ public static partial class Orchestrator
                 if (!auditPass)
                 {
                     ui.WarmFinished(lane, m, status, r.Cancelled && !killRecheckToCold, hardKill: false);
+                }
+
+                if (requeueGuardKill)
+                {
+                    if (!auditPass)
+                    {
+                        ui.WarmRequeued(lane, m, coopTimeout: false);
+                    }
+
+                    queue.Enqueue(m);
+                }
+
+                // Alone, the read confirmed the kill unless it survived or stayed unscored (#854).
+                if (sweepKind == SweepKind.AloneRescore)
+                {
+                    ReadAlone(m, confirmed: status == MutantStatus.Killed);
                 }
 
                 if (ReferenceEquals(worker, sizedWorker))

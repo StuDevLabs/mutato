@@ -46,12 +46,32 @@ public class AloneRescoreTests
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: false, contended: true)).IsFalse();
         // The requeue times out too, beside the neighbour that may still hold the lock.
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: true, contended: true)).IsTrue();
-        // A deadline guard's kill is never requeued: held on its one reading.
-        await Assert.That(AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: false, contended: true)).IsTrue();
+        // A deadline guard's kill too: requeued first (Humanizer's held kills mostly failed a test once read again), and
+        // held when its requeue ends the same way.
+        await Assert.That(
+            AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: false, contended: true)).IsFalse();
+        await Assert.That(AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: true, contended: true)).IsTrue();
         // One lane: nothing else ran, so the timeout stands.
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: true, contended: false)).IsFalse();
         await Assert.That(
             AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: false, contended: false)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_deadline_guards_kill_beside_other_lanes_is_requeued_once()
+    {
+        // #854: as a cooperative timeout is (#320), so a squeeze that passes decides it on the second reading.
+        await Assert.That(AloneRescore.RequeuesGuardKill(deadlineKill: true, requeuedBefore: false, contended: true))
+            .IsTrue();
+        // Once only: the second is held, or kept.
+        await Assert.That(AloneRescore.RequeuesGuardKill(deadlineKill: true, requeuedBefore: true, contended: true))
+            .IsFalse();
+        // One lane: no hold waits on a second reading, so a guard's kill stands on its first, as before.
+        await Assert.That(AloneRescore.RequeuesGuardKill(deadlineKill: true, requeuedBefore: false, contended: false))
+            .IsFalse();
+        // A test's own failure is no guard's kill.
+        await Assert.That(AloneRescore.RequeuesGuardKill(deadlineKill: false, requeuedBefore: false, contended: true))
+            .IsFalse();
     }
 
     [Test]
@@ -64,7 +84,7 @@ public class AloneRescoreTests
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: false, contended: true,
             besideSpin: true, noTestStarted: true)).IsFalse();
         // A deadline guard's kill failed a test of its own: a verdict alone too.
-        await Assert.That(AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: false, contended: true,
+        await Assert.That(AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: true, contended: true,
             noTestStarted: true)).IsTrue();
     }
 
@@ -111,15 +131,47 @@ public class AloneRescoreTests
     }
 
     [Test]
-    public async Task Only_a_hang_alone_counts_toward_the_streak_stop()
+    public async Task A_hang_alone_is_told_from_a_crash_of_the_workers_own()
     {
         // Silent past its window, ended by the watchdog, or killed from outside: hung again.
         await Assert.That(AloneRescore.IsHang(null)).IsTrue();
         await Assert.That(AloneRescore.IsHang(WarmHostLoop.OverstayExitCode)).IsTrue();
         await Assert.That(AloneRescore.IsHang(137)).IsTrue();
-        // The worker crashed on its own: the mutant's verdict, but no sign the suite's hangs are real.
+        // The worker crashed on its own: the mutant's verdict, counted apart.
         await Assert.That(AloneRescore.IsHang(134)).IsFalse();
         await Assert.That(AloneRescore.IsHang(1)).IsFalse();
+    }
+
+    [Test]
+    public async Task Every_read_alone_that_confirms_the_kill_counts_toward_the_streak_stop()
+    {
+        // #854: Humanizer's held kills mostly failed a test once read alone. Each of those reset #858's streak, so every
+        // held kill was read (41 reads, 89 s). Hung again, killed by a failing test, crashed the worker, ended by a
+        // deadline guard: each confirms the kill the sweep read.
+        var streak = new AloneStreak();
+        await Assert.That(streak.Read(confirmed: true, exempt: false)).IsFalse();
+        await Assert.That(streak.Read(confirmed: true, exempt: false)).IsFalse();
+        await Assert.That(streak.Read(confirmed: true, exempt: false)).IsFalse();
+        await Assert.That(streak.Read(confirmed: true, exempt: false)).IsFalse();
+        await Assert.That(streak.Read(confirmed: true, exempt: false)).IsTrue();
+
+        // Only a survivor, or a read that stays unscored, breaks the run.
+        var broken = new AloneStreak();
+        for (var i = 0; i < AloneRescore.StreakToStop - 1; i++)
+        {
+            broken.Read(confirmed: true, exempt: false);
+        }
+        await Assert.That(broken.Read(confirmed: false, exempt: false)).IsFalse();
+        await Assert.That(broken.Read(confirmed: true, exempt: false)).IsFalse();
+
+        // A kill beside another lane's spin neither counts nor breaks it: it is read whatever the streak.
+        var spun = new AloneStreak();
+        for (var i = 0; i < AloneRescore.StreakToStop - 1; i++)
+        {
+            spun.Read(confirmed: true, exempt: false);
+        }
+        await Assert.That(spun.Read(confirmed: true, exempt: true)).IsFalse();
+        await Assert.That(spun.Read(confirmed: true, exempt: false)).IsTrue();
     }
 
     [Test]
@@ -208,7 +260,7 @@ public class AloneRescoreTests
     [Test]
     public async Task Only_kills_that_ran_again_are_said_to_have()
     {
-        // Seven held, five in a row hung again alone, two kept their first reading.
+        // Seven held, five in a row killed again alone, two kept their first reading.
         var stopped = new AloneRescoreTally(7, 0, 0, 0, 5, 0, 2);
         await Assert.That(stopped.Read).IsEqualTo(5);
         await Assert.That(stopped.Lead).IsEqualTo("7 timeout kill(s) held, 5 re-scored alone, 0 flipped to survived");

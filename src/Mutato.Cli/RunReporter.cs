@@ -267,10 +267,10 @@ internal sealed class ReportingRunUi(RunUi inner, RunReporter reporter) : RunUi
         inner.WarmFinished(lane, m, status, coopTimeout, hardKill);
     }
 
-    public override void WarmRequeued(int lane, Mutant m)
+    public override void WarmRequeued(int lane, Mutant m, bool coopTimeout = true)
     {
         reporter.WarmRequeued();
-        inner.WarmRequeued(lane, m);
+        inner.WarmRequeued(lane, m, coopTimeout);
     }
 
     public override void Respawn(int lane) => inner.Respawn(lane);

@@ -29,6 +29,36 @@ public class WorkerProtocolTests
     }
 
     [Test]
+    public async Task The_mutants_ticks_round_trip_and_read_as_a_rate()
+    {
+        // #854: the worker reports how often the active mutant's code has run, on its own clock.
+        var w = new StringWriter();
+        WorkerProtocol.Ticks(w, 12, 1_000, 5_000_000);
+        var line = w.ToString().TrimEnd('\r', '\n');
+
+        await Assert.That(line).IsEqualTo("TCK 12 1000 5000000");
+        await Assert.That(WorkerProtocol.ParseTicks(line)).IsEqualTo((12, 1_000L, 5_000_000L));
+        await Assert.That(WorkerProtocol.ParseTicks("PRG 12 idle")).IsNull();
+        await Assert.That(WorkerProtocol.ParseTicks("TCK 12 1000")).IsNull();
+
+        var rate = new TickRate();
+        rate.Read((12, 1_000, 5_000_000), now: 100);
+        // One line is no rate yet.
+        await Assert.That(rate.Fresh(now: 100, maxAgeMs: 500)).IsNull();
+        rate.Read((12, 1_250, 5_500_000), now: 350);
+        await Assert.That(rate.Fresh(now: 400, maxAgeMs: 500)).IsEqualTo(new MutantTicks(12, 2_000_000));
+        // Stale once the worker stops saying: a run that ended ticks no more.
+        await Assert.That(rate.Fresh(now: 900, maxAgeMs: 500)).IsNull();
+        // Another mutant's count isn't this one's: it starts afresh.
+        rate.Read((13, 1_500, 5_600_000), now: 600);
+        await Assert.That(rate.Fresh(now: 600, maxAgeMs: 500)).IsNull();
+        rate.Read((13, 1_750, 5_600_100), now: 850);
+        await Assert.That(rate.Fresh(now: 850, maxAgeMs: 500)).IsEqualTo(new MutantTicks(13, 400));
+        rate.Reset();
+        await Assert.That(rate.Fresh(now: 850, maxAgeMs: 500)).IsNull();
+    }
+
+    [Test]
     public async Task Run_command_round_trips_through_format_and_parse()
     {
         var line = RunCommand.Format(7, 45_000, 1_500, 2.5,

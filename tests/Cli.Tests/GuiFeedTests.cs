@@ -98,7 +98,8 @@ public class GuiFeedTests
         public override void WarmStarted(int lane, Mutant m) => Calls.Add($"warm-start {lane} {m.Id}");
         public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill) =>
             Calls.Add($"warm-done {lane} {m.Id} {status}");
-        public override void WarmRequeued(int lane, Mutant m) => Calls.Add($"requeue {lane} {m.Id}");
+        public override void WarmRequeued(int lane, Mutant m, bool coopTimeout = true) =>
+            Calls.Add($"requeue {lane} {m.Id}");
         public override void Respawn(int lane) => Calls.Add($"respawn {lane}");
         public override void ColdQueued(Mutant m) => Calls.Add($"cold-queue {m.Id}");
         public override void ColdStarted(Mutant m) => Calls.Add($"cold-start {m.Id}");
