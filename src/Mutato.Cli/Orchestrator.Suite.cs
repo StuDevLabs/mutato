@@ -55,6 +55,12 @@ public static partial class Orchestrator
         {
             get; private set;
         }
+        /// <summary>The suite and its failing count, when it was left out for a red baseline (#856); null otherwise.
+        /// </summary>
+        public string? LeftRed
+        {
+            get; private set;
+        }
         /// <summary>The mutants an earlier suite killed, which this one doesn't run.</summary>
         public HashSet<int> KilledBefore
         {
@@ -558,34 +564,52 @@ public static partial class Orchestrator
             // fails anyway proves nothing) — stop here instead of reporting unreliable numbers.
             if (baseline.Failed != 0 && !Plan.BaselineOnly)
             {
+                // One found suite of several is left out instead, and the run goes on with the rest (#856): on akka.net
+                // one timing test in suite 5 of 40 threw away 45 minutes. The run stops once no suite is left.
+                if (LeavesOutRed(Count, Plan.SuitesFound))
+                {
+                    var failing = $"{baseline.Failed:N0} failing test{(baseline.Failed == 1 ? "" : "s")}";
+                    LeftRed = $"{Name} ({failing})";
+                    Skipped = $"its baseline is red, {failing}";
+                    ui.Note(RedLeftOutLine(Name, baseline.Failed, BaselineFailures.ReadFailed(baseline.CovFile)));
+                    return null;
+                }
                 await ui.StopAsync();
-                Console.Error.WriteLine(
-                    $"baseline NOT green{(Several ? $" in {Name}" : "")}: {baseline.Passed} passed, {baseline.Failed} failed — aborting, mutation verdicts against a failing suite are meaningless.");
-                if (File.Exists(baseline.CovFile + ".fail"))
-                {
-                    Console.Error.WriteLine("first failures:");
-                    foreach (var l in File.ReadLines(baseline.CovFile + ".fail").Take(10))
-                    {
-                        Console.Error.WriteLine("  " + l);
-                    }
-                }
-                foreach (var l in ExplainFailures(baseline, named: 10))
-                {
-                    Console.Error.WriteLine(l);
-                }
-                Console.Error.WriteLine(
-                    "fix or exclude the failing tests (--exclude-test-class <class>), then rerun; --baseline-only re-checks without mutating.");
-                if (InjectedCodeHintIn(baseline.CovFile + ".fail") is { } injected)
-                {
-                    Console.Error.WriteLine(injected);
-                }
-                if (ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
-                {
-                    Console.Error.WriteLine(hint);
-                }
+                SayRed();
                 return 1;
             }
             return null;
+        }
+
+        /// <summary>Why a red baseline stops the run, on stderr once the UI has stopped: the failures, what they share,
+        /// and what to try.</summary>
+        public void SayRed()
+        {
+            var baseline = Baseline;
+            Console.Error.WriteLine(
+                $"baseline NOT green{(Several ? $" in {Name}" : "")}: {baseline.Passed} passed, {baseline.Failed} failed — aborting, mutation verdicts against a failing suite are meaningless.");
+            if (File.Exists(baseline.CovFile + ".fail"))
+            {
+                Console.Error.WriteLine("first failures:");
+                foreach (var l in File.ReadLines(baseline.CovFile + ".fail").Take(10))
+                {
+                    Console.Error.WriteLine("  " + l);
+                }
+            }
+            foreach (var l in ExplainFailures(baseline, named: 10))
+            {
+                Console.Error.WriteLine(l);
+            }
+            Console.Error.WriteLine(
+                "fix or exclude the failing tests (--exclude-test-class <class>), then rerun; --baseline-only re-checks without mutating.");
+            if (InjectedCodeHintIn(baseline.CovFile + ".fail") is { } injected)
+            {
+                Console.Error.WriteLine(injected);
+            }
+            if (ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
+            {
+                Console.Error.WriteLine(hint);
+            }
         }
 
         private static string? InjectedCodeHintIn(string failFile) =>
@@ -1680,7 +1704,7 @@ public static partial class Orchestrator
             var head = $"  suite     {s.Name.PadRight(width)}  ";
             if (s.Skipped is { } why)
             {
-                ui.Report(head + $"skipped: {why}");
+                ui.Report(head + (s.LeftRed is null ? "skipped: " : "left out: ") + why);
                 continue;
             }
             if (!s.Swept)

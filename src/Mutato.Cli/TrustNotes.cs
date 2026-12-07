@@ -8,7 +8,7 @@ internal static class TrustNotes
     public static List<string> For(IsolationAudit? audit, FirstTouchScan firstTouch,
         InstrumentationRecovery? recovery = null, WarmRecycles recycles = default,
         BindRecurrence binds = default, ReuseSummary? reuse = null, IReadOnlySet<int>? leftWarm = null,
-        string? linked = null, bool leakSpreads = false, int systemicHardKills = 0)
+        string? linked = null, bool leakSpreads = false, int systemicHardKills = 0, IReadOnlyList<string>? leftOut = null)
     {
         // The mutants the reports mark (#567): the scan's left-warm set, less any a cold run went on to decide.
         var marked = (leftWarm ?? firstTouch.LeftWarm).Count;
@@ -20,6 +20,17 @@ internal static class TrustNotes
                 + "stuck in the suite's set-up or teardown (its fixtures, or a container that won't start or stop), not on "
                 + "a mutant, so the kills they show are no result and the run gives no score. `dotnet test` on the suite "
                 + "shows whether its fixtures run.");
+        }
+        // Not a verdict problem but a coverage one (#856): the score leaves out what only those suites test.
+        if (leftOut is { Count: > 0 })
+        {
+            notes.Add(leftOut.Count == 1
+                ? $"1 suite was left out of this run, its baseline red: {leftOut[0]}. "
+                : $"{leftOut.Count} suites were left out of this run, their baselines red: {string.Join(", ", leftOut)}. ");
+            var (they, hold) = leftOut.Count == 1 ? ("it", "holds") : ("they", "hold");
+            notes[^1] += $"A mutant {they} reach{(they == "it" ? "es" : "")} was scored by the other suites that reach "
+                + $"it, so a test only {they} {hold} didn't get a say; a target no other suite reaches is not in the score. "
+                + "Fix or exclude the failing tests (--exclude-test-class) to keep a suite in the run.";
         }
         // Not a verdict problem but a reading one (#572): the verdicts on those files are right about the target,
         // and wrong about what the tests check. LinkedSources has the sentence; the console prints the same one.

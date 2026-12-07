@@ -1,0 +1,17 @@
+using Lib;
+using TUnit.Assertions;
+using TUnit.Assertions.Extensions;
+using TUnit.Core;
+
+namespace Lib.Red.Tests;
+
+// A suite whose baseline is red, as akka.net's Akka.Remote.Tests was on a timing test (#856): found, it is left out and
+// the run goes on; named with --test-project, it stops the run.
+public class RedTests
+{
+    [Test]
+    public async Task Scale_passes() => await Assert.That(Calc.Scale(1, 1)).IsEqualTo(1);
+
+    [Test]
+    public async Task Always_fails() => await Assert.That(Calc.Scale(2, 2)).IsEqualTo(5);
+}
