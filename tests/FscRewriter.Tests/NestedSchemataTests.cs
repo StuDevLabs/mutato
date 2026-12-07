@@ -13,7 +13,8 @@ namespace FscRewriter.Tests;
 /// <para>Those copies were dead code. Only one mutant is active at a time, so inside a parent's
 /// arm every child is dormant and takes its <c>else</c> branch, the original text; and coverage
 /// is recorded only in the baseline pass, when no arm is taken at all. A child's schema keeps
-/// the one place it can run: the parent's <c>else</c> arm.</para>
+/// the one place it can run: the parent's <c>else</c> arm. Deferred code is the exception, as
+/// in csc-mutato: a closure an arm builds can outlive the arm.</para>
 /// </summary>
 public class NestedSchemataTests
 {
@@ -79,6 +80,39 @@ public class NestedSchemataTests
             var flipped = grid.Any(v => !Equals(Wide(mutated, v), Wide(pristine, v)));
             await Assert.That(flipped).IsTrue().Because(
                 $"mutant #{m.Id} (`{m.Symbol}` at {m.StartLine},{m.StartColumn}) never diverged:\n{r.Dump()}");
+        }
+    }
+
+    [Test]
+    public async Task A_closure_built_in_a_parents_arm_keeps_its_childrens_schemata()
+    {
+        // The exception csc-mutato's Deschema makes too: a closure built while the parent's
+        // mutant is active can be kept and called after it, under another mutant. `make` saves
+        // one from inside the `+` site's slice; called under the `*` mutant later, the copy the
+        // `-` arm built must still run that mutant.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Deferred =
+                let mutable saved: int -> int = id
+                let make (k: int) = k + (saved <- (fun (x: int) -> x * 2); 0)
+                let callSaved (x: int) = saved x
+            """);
+        var plus = r.Catalog.Single(m => m.Op == "+");
+        var times = r.Catalog.Where(m => m.Op == "*").ToList();
+        await Assert.That(times).IsNotEmpty().Because(r.Dump());
+
+        var mutated = r.LoadMutated();
+        using (new Activation(plus.Id))
+        {
+            await Assert.That(Snippets.Call(mutated, "Probe.Deferred", "make", [1])).IsEqualTo(1).Because(r.Dump());
+        }
+
+        foreach (var m in times)
+        {
+            using var _ = new Activation(m.Id);
+            await Assert.That(Snippets.Call(mutated, "Probe.Deferred", "callSaved", [6])).IsNotEqualTo(12).Because(
+                $"mutant #{m.Id} `{m.Symbol}` is dead in the closure the `+` arm built:\n{r.Dump()}");
         }
     }
 }
