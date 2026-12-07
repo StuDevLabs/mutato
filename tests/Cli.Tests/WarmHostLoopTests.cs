@@ -434,7 +434,9 @@ public class WarmHostLoopTests
             OnRunTests = async (uids, _, _, sink, ct) =>
             {
                 sink.CaseStarting(uids[0], uids[0]);
-                var released = new TaskCompletionSource();
+                // Released off the watchdog's thread: run inline from the cancel, the rest of this run (and this test)
+                // finishes inside Poison, before its ArmDeadline(1), which then lands on the next test's deadline.
+                var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var reg = ct.Register(() => released.TrySetResult());
                 await released.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 sink.CaseFinished(uids[0]);
