@@ -683,6 +683,91 @@ public class InitSelectionTests : IDisposable
         await Assert.That(ProjectDiscovery.Analyze(_root).Auto).IsEqualTo(new ProjectDiscovery.Pair(library, smoke));
     }
 
+    /// <summary>#861 review: a suite that references no project, in a repo with more targets than the name-blind
+    /// fallback offers, has no pair at all; the run still says why rather than listing paths.</summary>
+    [Test]
+    public async Task A_package_suite_with_no_pair_to_offer_still_gets_its_reason()
+    {
+        for (var i = 0; i < 9; i++)
+        {
+            Project($"src/Part{i}", $"Part{i}");
+        }
+        Project("test/Checks.Tests", "Checks.Tests");
+        var err = new StringWriter();
+
+        await Assert.That(ProjectDiscovery.Analyze(_root).Candidates).IsEmpty();
+        await Assert.That(ProjectPicker.ForRun(_root, err)).IsNull();
+        await Assert.That(err.ToString()).StartsWith(
+            "no test project references a target project here: Checks.Tests takes what it tests as a package");
+    }
+
+    /// <summary>#861 review: a Stryker config naming the library settles nothing on a suite that takes it as a package;
+    /// the run refuses as it does without the config.</summary>
+    [Test]
+    public async Task A_stryker_config_never_settles_a_suite_that_references_no_project()
+    {
+        Project("src/Lib", "Lib");
+        Project("test/Lib.Tests", "Lib.Tests");
+        File.WriteAllText(Path.Combine(_root, "stryker-config.json"),
+            """{ "stryker-config": { "project": "Lib.csproj", "test-projects": [ "test/Lib.Tests/Lib.Tests.csproj" ] } }""");
+        var err = new StringWriter();
+
+        await Assert.That(ProjectPicker.ForRun(_root, err)).IsNull();
+        await Assert.That(err.ToString()).StartsWith("no test project references a target project here: Lib.Tests");
+    }
+
+    /// <summary>#861 review: a test project named with --test-project breaks a tie between its references as a no-flag
+    /// run does, by what the whole repo builds on, not only what the suite reaches.</summary>
+    [Test]
+    public async Task A_named_suite_breaks_a_tie_by_what_the_whole_repo_builds_on()
+    {
+        var core = Source(Project("src/Core", "Core"), 1_000);
+        var provider = Source(Project("src/Provider", "Provider"), 9_000);
+        Project("src/App", "App", core);
+        Suite("test/Checks", "Checks", core, provider);
+
+        var found = ProjectPicker.ResolveSets(_root, null, null, plain: true, new StringWriter(), yes: true);
+        var named = ProjectPicker.ResolveSets(_root, null, ["test/Checks/Checks.csproj"], plain: true,
+            new StringWriter(), yes: true);
+
+        await Assert.That(found!.Targets).IsEquivalentTo([core]);
+        await Assert.That(named!.Targets).IsEquivalentTo([core]);
+    }
+
+    /// <summary>#861 review: a suite's stem-named target is brought even when a bigger reference it isn't named for wins
+    /// the tie between them.</summary>
+    [Test]
+    public async Task A_stem_named_target_is_brought_beside_a_bigger_unrelated_reference()
+    {
+        var core = Source(Project("src/Kalk.Core", "Kalk.Core"), 1_000);
+        var maths = Source(Project("src/MathLib", "MathLib"), 90_000);
+        Project("src/Kalk.Tests", "Kalk.Tests", core, maths);
+
+        await Assert.That(ProjectDiscovery.InitLists(_root).DefaultTargets).Contains(core);
+    }
+
+    /// <summary>#861 review: a pin is a path as the platform compares paths. On a case-sensitive filesystem a pin on
+    /// test/lib.tests (no suite) doesn't settle test/Lib.Tests's pair.</summary>
+    [Test]
+    public async Task A_pin_settles_only_the_project_it_names_where_paths_are_case_sensitive()
+    {
+        if (PathCanon.Comparer.Equals("a", "A"))
+        {
+            return; // Windows and macOS: one file.
+        }
+
+        Project("src/Lib", "Lib");
+        Project("test/Lib.Tests", "Lib.Tests");
+        var lower = Path.Combine(_root, "test", "lib.tests", "lib.tests.csproj");
+        Directory.CreateDirectory(Path.GetDirectoryName(lower)!);
+        File.WriteAllText(lower, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+
+        var choice = ProjectPicker.Resolve(_root, null, lower, plain: true, new StringWriter());
+
+        await Assert.That(choice?.Pair.TestsProject).IsNotEqualTo(
+            Path.Combine(_root, "test", "Lib.Tests", "Lib.Tests.csproj"));
+    }
+
     [Test]
     public async Task With_no_suite_named_for_a_target_the_top_ranked_pairs_target_is_checked()
     {

@@ -100,6 +100,21 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(ProjectDiscovery.InitLists(_root).Suites.Select(s => s.Path)).IsEquivalentTo(new[] { suite });
     }
 
+    /// <summary>#861 review: MSBuild splits a literal Include on ';', so each package of the list counts on its own: an
+    /// assertion package listed beside another is still no framework, and a framework anywhere in the list still is.</summary>
+    [Test]
+    public async Task Each_package_of_a_literal_include_list_counts_on_its_own()
+    {
+        var lib = Project("src/Lib", "Lib");
+        var snippets = Project("src/Snippets", "Snippets", ["xunit.assert;Shouldly"], [lib]);
+        var suite = Project("test/Lib.Specs", "Lib.Specs", ["xunit.assert; xunit.v3"], [lib]);
+
+        await Assert.That(ProjectDiscovery.IsTestProject(snippets)).IsFalse();
+        await Assert.That(ProjectDiscovery.HasTestFramework(snippets)).IsFalse();
+        await Assert.That(ProjectDiscovery.IsTestProject(suite)).IsTrue();
+        await Assert.That(ProjectDiscovery.HasTestFramework(suite)).IsTrue();
+    }
+
     /// <summary>#852 (Fences' docs snippets): an assertion library or a framework's analyzers run no test, so alone they
     /// make no suite; beside the framework they change nothing.</summary>
     [Test]

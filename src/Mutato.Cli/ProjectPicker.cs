@@ -73,9 +73,10 @@ public static class ProjectPicker
         var pinnedProject = project is null ? null : Path.GetFullPath(project);
         var pinnedTests = testsProject is null ? null : Path.GetFullPath(testsProject);
 
+        // As the platform compares paths: on Linux a pin on test/lib.tests names no other project than that one.
         bool Honours(ProjectDiscovery.Pair pair) =>
-            (pinnedProject is null || SamePath(pair.Project, pinnedProject))
-            && (pinnedTests is null || SamePath(pair.TestsProject, pinnedTests));
+            (pinnedProject is null || PathCanon.Comparer.Equals(Path.GetFullPath(pair.Project), pinnedProject))
+            && (pinnedTests is null || PathCanon.Comparer.Equals(Path.GetFullPath(pair.TestsProject), pinnedTests));
 
         if (analysis.Auto is { } auto)
         {
@@ -103,7 +104,11 @@ public static class ProjectPicker
                 : null;
         }
 
-        if (hint is not null && candidates.Where(c => hint(c.Pair)).ToList() is { Count: > 0 } hinted)
+        // With nothing pinned, a hint never settles a pair whose suite references no project, as --yes never takes one
+        // (#852): a Stryker config naming the library doesn't make a package suite's build compile it.
+        var unpinned = (pinnedProject ?? pinnedTests) is null;
+        if (hint is not null
+            && candidates.Where(c => hint(c.Pair) && !(unpinned && c.NoReference)).ToList() is { Count: > 0 } hinted)
         {
             if (hinted.Count == 1)
             {
@@ -124,7 +129,7 @@ public static class ProjectPicker
         {
             // With nothing pinned, never a pair whose suite references no project: its build compiles nothing to
             // mutate (#852). Say so, rather than take one that fails after building.
-            var top = (pinnedProject ?? pinnedTests) is null
+            var top = unpinned
                 ? candidates.FirstOrDefault(c => !c.NoReference)
                 : candidates[0];
             if (top is null)
@@ -371,7 +376,7 @@ public static class ProjectPicker
                 : defaults with { ShapedBy = Path.GetRelativePath(root, stryker!) };
         }
         // Every suite takes what it tests as a package: say that, not the candidates a run can't build (#852).
-        if (ProjectDiscovery.NoReferenceReason(analysis.Candidates) is { } noReference)
+        if (ProjectDiscovery.NoReferenceReason(analysis) is { } noReference)
         {
             err.WriteLine(noReference);
             return null;
