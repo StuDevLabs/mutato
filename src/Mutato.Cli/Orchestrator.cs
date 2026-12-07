@@ -2818,7 +2818,7 @@ public static partial class Orchestrator
                 return null;
             }
             Generated = BuildTooling.ReportSkippedSources(catFile, TargetFileName, Cache.Persisted);
-            Recovery = BuildTooling.ReportRecovery(catFile, Cache.Persisted, said);
+            Recovery = BuildTooling.ReportRecovery(catFile, Cache.Persisted, said, (Project, Tf));
             if (Recovery is { Bailed: true } bailed)
             {
                 // A bail leaves no catalog, which used to be indistinguishable from a compile

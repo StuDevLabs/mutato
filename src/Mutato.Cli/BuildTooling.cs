@@ -557,11 +557,12 @@ public sealed class BuildTooling
     /// whose catalog is a per-run temp with no reusing run to serve: the sidecar is deleted
     /// once read, exactly like <see cref="ReportSkippedSources"/>'s. Both wrappers write a
     /// record on every run, clean ones included, so without this each such invocation would
-    /// leave another <c>&lt;temp catalog&gt;.recovery</c> behind.</para></summary>
-    /// <para><paramref name="said"/>: the records already said this run, by catalog (<see cref="RecoverySaid"/>), so
-    /// each target's is said once however many suite builds read it; null says it every time.</para>
+    /// leave another <c>&lt;temp catalog&gt;.recovery</c> behind.</para>
+    /// <para><paramref name="said"/>: the records already said this run, by <paramref name="target"/> (<see
+    /// cref="RecoverySaid"/>), so each target's is said once however many suite builds read it; null says it every
+    /// time.</para></summary>
     public static InstrumentationRecovery? ReportRecovery(string catFile, bool persisted = true,
-        ISet<string>? said = null)
+        ISet<string>? said = null, (string Project, string Tf)? target = null)
     {
         var recovery = InstrumentationRecovery.Load(catFile);
         if (!persisted)
@@ -574,7 +575,9 @@ public sealed class BuildTooling
             return recovery;
         }
 
-        foreach (var line in UnsaidRecoveryLines(recovery, catFile, said))
+        foreach (var line in target is var (project, tf)
+            ? UnsaidRecoveryLines(recovery, project, tf, said)
+            : recovery.BuildLines())
         {
             Say(line);
         }
@@ -583,12 +586,14 @@ public sealed class BuildTooling
     }
 
     /// <summary><paramref name="recovery"/>'s build lines, unless <paramref name="said"/> holds the same lines for the
-    /// same catalog: then none. A record that changed is said again.</summary>
-    internal static IReadOnlyList<string> UnsaidRecoveryLines(InstrumentationRecovery recovery, string catFile,
-        ISet<string>? said)
+    /// same target project and framework: then none. A record that changed is said again. Keyed by the target, not its
+    /// catalog: a --shared-output build writes a temp catalog of its own.</summary>
+    internal static IReadOnlyList<string> UnsaidRecoveryLines(InstrumentationRecovery recovery, string project,
+        string tf, ISet<string>? said)
     {
         var lines = recovery.BuildLines().ToList();
-        return lines.Count == 0 || said?.Add(PathCanon.Full(catFile) + "\n" + string.Join("\n", lines)) == false
+        return lines.Count == 0
+            || said?.Add(PathCanon.Full(project) + "\n" + tf + "\n" + string.Join("\n", lines)) == false
             ? []
             : lines;
     }
@@ -727,7 +732,7 @@ public sealed class BuildTooling
             return null;
         }
         var generated = ReportSkippedSources(catFile, request.OnlyAssembly ?? Path.GetFileName(proj), cache.Persisted);
-        var recovery = ReportRecovery(catFile, cache.Persisted, RecoverySaid);
+        var recovery = ReportRecovery(catFile, cache.Persisted, RecoverySaid, (proj, projTf));
         if (recovery is { Bailed: true } bailed)
         {
             // The build SUCCEEDED — it just built an unmutated assembly. Without the

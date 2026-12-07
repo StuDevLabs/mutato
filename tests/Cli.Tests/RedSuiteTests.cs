@@ -89,20 +89,22 @@ public class RedSuiteTests
                 [new RecoveryLoss("backstop", 79, false, "Hub.cs(1809,81): error CS9135: …")]),
         ]);
         var said = new HashSet<string>();
+        const string streams = "/akka/src/core/Akka.Streams/Akka.Streams.csproj";
 
-        var first = BuildTooling.UnsaidRecoveryLines(rec, "/akka/obj/Akka.Streams/mutants.json", said);
+        // Keyed by the target, not its catalog: --shared-output gives each build its own temp catalog (#856 review).
+        var first = BuildTooling.UnsaidRecoveryLines(rec, streams, "net8.0", said);
         await Assert.That(first).IsNotEmpty();
         await Assert.That(first[0]).Contains("instrumentation kept 9,464 of 9,632");
         // The next suite's build reads the same record for the same target: nothing to say again.
-        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec, "/akka/obj/Akka.Streams/mutants.json", said)).IsEmpty();
-        // Another target's record is its own.
-        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec, "/akka/obj/Akka.Remote/mutants.json", said))
-            .IsNotEmpty();
+        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec, streams, "net8.0", said)).IsEmpty();
+        // Another target, or the same one for another framework, has its own record.
+        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec, "/akka/src/core/Akka.Remote/Akka.Remote.csproj",
+            "net8.0", said)).IsNotEmpty();
+        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec, streams, "net48", said)).IsNotEmpty();
         // A record that changed (the target recompiled differently) is said again.
-        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec with { Kept = 9_463 },
-            "/akka/obj/Akka.Streams/mutants.json", said)).IsNotEmpty();
-        // No set (a lone build): said every time, as before.
-        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec, "/akka/obj/Akka.Streams/mutants.json", null))
+        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec with { Kept = 9_463 }, streams, "net8.0", said))
             .IsNotEmpty();
+        // No set (a lone build): said every time, as before.
+        await Assert.That(BuildTooling.UnsaidRecoveryLines(rec, streams, "net8.0", null)).IsNotEmpty();
     }
 }
