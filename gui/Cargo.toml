@@ -13,7 +13,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Rune is pre-release and git-only: every Rune line below must share this one rev (its README, "Depending on
 # Rune"). To bump, read `git show <rev>:Cargo.toml` upstream and align the [patch.crates-io] list with it.
-rune = { git = "https://github.com/anomalyco/rune", rev = "888cd328d92e44de06ba3dcda369ac1e4743d973" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "0e096b5e033032d2610f08aefb29fd4ab0365422" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "888cd328d92e44de06ba3dcda369ac1e4743d973" }
 
 # Cargo doesn't inherit a git dependency's patches: Rune's vendored forks, at the same rev.
