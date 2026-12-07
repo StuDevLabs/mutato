@@ -1268,9 +1268,9 @@ public static partial class Orchestrator
     }
 
     /// <summary>The timeout kills the scoring sweep held back as no verdict (<see cref="AloneRescore"/>, #858, #854),
-    /// each read again on one lane now that every lane and cold run is done, which decides it. Not when every warm run of the sweep
-    /// was stuck in the suite's set-up (#820): that run gives no score, and reading each again alone would only spend
-    /// another set-up allowance apiece, so the held kills are scored as they were read.</summary>
+    /// each read again on one lane now that every lane and cold run is done, which decides it. Not when every warm run
+    /// of the sweep was stuck in the suite's set-up (#820): that run gives no score, and reading each again alone would
+    /// only spend another set-up allowance apiece, so the held kills are scored as they were read.</summary>
     private static async Task RescoreHeldAloneAsync(WarmSweep sweep, WorkerPool pool, RunUi ui, CoverageData coverage,
         RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort, Activity? run)
     {
@@ -3583,7 +3583,7 @@ public static partial class Orchestrator
             get; init;
         } = new HashSet<int>();
 
-        // The worker each lane last ran in, and the mutant it ran, for the spin watch; the sweep's own clock it reads.
+        // The worker each lane last ran in, for the spin watch, and the sweep's own clock it samples on.
         private readonly ConcurrentDictionary<int, Worker> laneWorkers = new();
         private readonly Stopwatch sweepClock = Stopwatch.StartNew();
         private int spinWarned;
@@ -5543,8 +5543,8 @@ public static partial class Orchestrator
                     TraceVerdict(status, "under-ran", r.Passed, r.Failed);
                 }
                 else if (sweepKind == SweepKind.Scoring && !confirmCold.Contains(m.Id) && (r.Cancelled || deadlineKill)
-                    && AloneRescore.HoldsTimeout(r.Cancelled, requeuedOnce.ContainsKey(m.Id), LanesMax > 1,
-                        BesideSpin(lane, t.Elapsed)))
+                    && BesideSpin(lane, t.Elapsed) is var spunHere
+                    && AloneRescore.HoldsTimeout(r.Cancelled, requeuedOnce.ContainsKey(m.Id), LanesMax > 1, spunHere))
                 {
                     // A timeout beside other lanes, on its second reading, or a deadline guard's kill: a neighbour's
                     // mutant can do that (#854), so no verdict yet. Read again alone once the sweep is over.
@@ -5560,7 +5560,7 @@ public static partial class Orchestrator
                     }
                     ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
                     HeldForAlone[m.Id] = new HeldKill(m, envelope, NoTest: false, overrun, killed, Hard: false,
-                        BesideSpin(lane, t.Elapsed));
+                        spunHere);
                     TraceVerdict(status, "held-for-alone", r.Passed, r.Failed);
                 }
                 else

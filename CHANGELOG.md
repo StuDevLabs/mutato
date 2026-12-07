@@ -54,6 +54,14 @@ version may change the command line, the config file or the report.
   tests started, is now held unscored and re-run on one lane once everything else is done, and
   that run decides it. The summary's `trust` line says how many were held and what came of them.
   A suite of real hangs stops paying after 5 in a row hang again alone. (#858)
+- **A timeout beside other lanes is read again alone too.** Another lane's mutant can make one:
+  it can keep a machine-wide lock a test waits on (a `Global\` named mutex), or spin the cores
+  every lane shares. The re-score a timeout already got ran beside the same neighbours, so it
+  timed out again and the kill stood. Now a timeout whose second reading also runs out beside
+  other lanes, and a kill a deadline guard ended there, waits for the alone pass like a hard kill.
+  Mutato also watches each lane's CPU: a timeout or hard kill while another lane's worker kept
+  far more cores busy than the suite does by itself is held whatever the worker's exit code, and
+  always read alone. `trust` says how many were re-read and how many flipped to survived. (#854)
 - The first run after this update reuses no verdicts from earlier runs.
 
 ## 0.9.1 (2026-12)
