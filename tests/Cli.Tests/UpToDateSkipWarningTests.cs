@@ -65,6 +65,39 @@ public class UpToDateSkipWarningTests
         }
     }
 
+    /// <summary>#865 review: fsc-mutato keeps no compile ledger, and a bail deletes the catalog, so a bail after a source
+    /// edit read as "compiled without being instrumented" (the stale-assembly refusal) instead of its recorded reason.
+    /// A recovery record this build wrote says the wrapper ran on the target, as a rewritten catalog does.</summary>
+    [Test]
+    public async Task A_recovery_record_this_build_wrote_means_the_wrapper_ran()
+    {
+        var root = Directory.CreateTempSubdirectory("mutato-skip-").FullName;
+        try
+        {
+            var catalog = Path.Combine(root, "mutants.json");
+            var record = InstrumentationRecovery.PathFor(catalog);
+            var started = DateTime.UtcNow.AddMinutes(-1);
+
+            await Assert.That(Orchestrator.WrapperRanSince(catalog, default, started)).IsFalse();
+            File.WriteAllText(record, "{}");
+            File.SetLastWriteTimeUtc(record, started.AddHours(-1));
+            await Assert.That(Orchestrator.WrapperRanSince(catalog, default, started)).IsFalse();
+            File.SetLastWriteTimeUtc(record, DateTime.UtcNow);
+            await Assert.That(Orchestrator.WrapperRanSince(catalog, default, started)).IsTrue();
+
+            // A catalog rewritten since its pre-build stamp is the other sign, as before.
+            File.Delete(record);
+            File.WriteAllText(catalog, "[]");
+            await Assert.That(Orchestrator.WrapperRanSince(catalog, File.GetLastWriteTimeUtc(catalog), started))
+                .IsFalse();
+            await Assert.That(Orchestrator.WrapperRanSince(catalog, started.AddHours(-2), started)).IsTrue();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Test]
     [Arguments("Debug/net8.0", "Debug/net10.0")]
     [Arguments("debug_net8.0", "debug_net10.0")]

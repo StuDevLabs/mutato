@@ -2659,7 +2659,7 @@ public static partial class Orchestrator
         public IReadOnlyList<Mutant>? Finish(IReadOnlyList<TargetCompile> compiles, string testDir, string? explicitTf)
         {
             var catFile = CatalogPath;
-            var compiled = compiles.Count > 0 || RewrittenSince(catFile, CatalogBefore);
+            var compiled = compiles.Count > 0 || WrapperRanSince(catFile, CatalogBefore, BuildStarted);
             if (ObjMissingWarning(ObjDll, skipSuspected, compiled) is { } warning)
             {
                 SetupLog.Line(warning);
@@ -2765,6 +2765,15 @@ public static partial class Orchestrator
     /// purpose. Null when it wasn't compiled.</summary>
     internal static string? CompiledSince(string objDll, DateTime started) =>
         File.Exists(objDll) && File.GetLastWriteTimeUtc(objDll) >= started ? objDll : null;
+
+    /// <summary>Whether the wrapper instrumented the target in the build that started at <paramref name="started"/>,
+    /// where no compile ledger says so (fsc-mutato keeps none): it rewrote the catalog, or wrote a recovery record. A
+    /// bail deletes the catalog and leaves only the record (#865 review), which must reach its reason, not read as a
+    /// compile the wrapper passed through.</summary>
+    internal static bool WrapperRanSince(string catFile, DateTime catalogBefore, DateTime started) =>
+        RewrittenSince(catFile, catalogBefore)
+        || File.Exists(InstrumentationRecovery.PathFor(catFile))
+        && File.GetLastWriteTimeUtc(InstrumentationRecovery.PathFor(catFile)) >= started;
 
     static bool RewrittenSince(string catFile, DateTime before) =>
         File.Exists(catFile) && File.GetLastWriteTimeUtc(catFile) != before;
