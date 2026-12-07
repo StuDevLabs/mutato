@@ -70,6 +70,18 @@ public class AloneRescoreTests
     }
 
     [Test]
+    public async Task Only_a_hang_alone_counts_toward_the_streak_stop()
+    {
+        // Silent past its window, ended by the watchdog, or killed from outside: hung again.
+        await Assert.That(AloneRescore.IsHang(null)).IsTrue();
+        await Assert.That(AloneRescore.IsHang(WarmHostLoop.OverstayExitCode)).IsTrue();
+        await Assert.That(AloneRescore.IsHang(137)).IsTrue();
+        // The worker crashed on its own: the mutant's verdict, but no sign the suite's hangs are real.
+        await Assert.That(AloneRescore.IsHang(134)).IsFalse();
+        await Assert.That(AloneRescore.IsHang(1)).IsFalse();
+    }
+
+    [Test]
     public async Task Held_kills_not_read_keep_their_kill_only_after_the_streak_stop()
     {
         await Assert.That(AloneRescore.KeepsUnread(stoppedOnHangs: true, aborted: false)).IsTrue();
@@ -117,6 +129,12 @@ public class AloneRescoreTests
         var c = new AloneRescoreTally(7, 0, 2, 0, 0, 0, 0, NotRead: 5);
         await Assert.That(c.Read).IsEqualTo(2);
         await Assert.That(c.Outcome).Contains("5 not read alone");
+        // A crash of the worker's own, and an under-run of some tests, are neither a failing test nor a hang.
+        var d = new AloneRescoreTally(4, 0, 0, 1, 1, 0, 0, Crashed: 1, UnderRan: 1);
+        await Assert.That(d.Outcome).IsEqualTo(
+            "0 survived, 1 killed by a failing test, 1 hung again, 1 crashed the worker, "
+            + "1 killed as some of its tests didn't run");
+        await Assert.That(d.Plus(d)).IsEqualTo(new AloneRescoreTally(8, 0, 0, 2, 2, 0, 0, Crashed: 2, UnderRan: 2));
     }
 
     [Test]

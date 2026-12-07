@@ -51,6 +51,13 @@ internal static class AloneRescore
     public static bool AnsweredNoTest(RunResult r, bool prg, bool started) =>
         r.Failed == 0 && (r.Cancelled ? prg && !started : r.Ran == 0);
 
+    /// <summary>Whether a hard kill read alone is a hang again, which counts toward <see cref="StreakToStop"/>: silent
+    /// past its window or ceiling (no exit code yet), ended by the watchdog (87), or killed from outside. A crash of the
+    /// worker's own (a stack overflow's 134) is the mutant's verdict but says nothing of whether the suite's hangs are
+    /// real, so it breaks the run of them instead.</summary>
+    public static bool IsHang(int? exitCode) => exitCode is not { } code
+        || code == WarmHostLoop.OverstayExitCode || Orchestrator.KilledFromOutside(code);
+
     /// <summary>Whether held kills the re-score never read keep the kill they were first read with: only once
     /// <see cref="StreakToStop"/> in a row hung again alone, which says the suite's hangs are real. Not when the
     /// re-score had no worker to run them in, nor on an abort: nothing confirmed those kills, so they stay unscored.
@@ -70,12 +77,15 @@ internal static class AloneRescore
 /// <paramref name="TestKilled"/> (a test failed), <paramref name="HungAgain"/> (hard-killed or timed out again),
 /// <paramref name="Unscored"/> (no test of theirs ran there either). <paramref name="Kept"/>: not read alone, once
 /// <see cref="AloneRescore.StreakToStop"/> in a row hung again, so scored as first read. <paramref name="NotRead"/>:
-/// not read alone because the run stopped or no worker started for them, so left unscored.</summary>
+/// not read alone because the run stopped or no worker started for them, so left unscored. Killed alone otherwise:
+/// <paramref name="Crashed"/> (the worker crashed on its own), <paramref name="UnderRan"/> (some of its tests didn't
+/// run, the conservative kill).</summary>
 public readonly record struct AloneRescoreTally(int Held, int NoTest, int Survived, int TestKilled, int HungAgain,
-    int Unscored, int Kept, int NotRead = 0)
+    int Unscored, int Kept, int NotRead = 0, int Crashed = 0, int UnderRan = 0)
 {
     public AloneRescoreTally Plus(AloneRescoreTally o) => new(Held + o.Held, NoTest + o.NoTest, Survived + o.Survived,
-        TestKilled + o.TestKilled, HungAgain + o.HungAgain, Unscored + o.Unscored, Kept + o.Kept, NotRead + o.NotRead);
+        TestKilled + o.TestKilled, HungAgain + o.HungAgain, Unscored + o.Unscored, Kept + o.Kept, NotRead + o.NotRead,
+        Crashed + o.Crashed, UnderRan + o.UnderRan);
 
     /// <summary>The held kills that ran again alone.</summary>
     public int Read => Held - Kept - NotRead;
@@ -84,6 +94,8 @@ public readonly record struct AloneRescoreTally(int Held, int NoTest, int Surviv
 
     internal string Outcome =>
         $"{Survived} survived, {TestKilled} killed by a failing test, {HungAgain} hung again"
+        + (Crashed > 0 ? $", {Crashed} crashed the worker" : "")
+        + (UnderRan > 0 ? $", {UnderRan} killed as some of its tests didn't run" : "")
         + (Unscored > 0 ? $", {Unscored} left unscored (no test of theirs ran alone either)" : "")
         + (NotRead > 0 ? $"; {NotRead} not read alone (the run stopped, or no worker started), left unscored" : "")
         + (Kept > 0

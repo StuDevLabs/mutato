@@ -1316,17 +1316,21 @@ public static partial class Orchestrator
             }
         }
 
-        var read = held.Where(h => !untaken.Contains(h.M.Id)).ToList();
+        // Read: run alone. Not a mutant taken from the queue whose fresh worker didn't start, which never ran.
+        var read = held.Where(h => !untaken.Contains(h.M.Id) && !rescore.AloneNotStarted.ContainsKey(h.M.Id)).ToList();
         var status = read.Select(h => ledger.StatusOf(h.M.Id)).ToList();
-        // Killed alone on a budget (hard-killed or timed out), not by a failing test.
-        var hung = read.Count(h => ledger[h.M.Id] is { Status: MutantStatus.Killed, Inferred: true });
+        // Killed alone by a failing test: not a hang, a crash of the worker's own, or an under-run, as the sweep counted
+        // them when it read them.
+        var killed = status.Count(x => x == MutantStatus.Killed);
         sweep.AloneTally = new AloneRescoreTally(held.Count, noTest,
             Survived: status.Count(x => x == MutantStatus.Survived),
-            TestKilled: status.Count(x => x == MutantStatus.Killed) - hung,
-            HungAgain: hung,
+            TestKilled: killed - rescore.AloneHung - rescore.AloneCrashed - rescore.AloneUnderRan,
+            HungAgain: rescore.AloneHung,
             Unscored: status.Count(x => x == MutantStatus.Pending),
             Kept: kept,
-            NotRead: held.Count - read.Count - kept);
+            NotRead: held.Count - read.Count - kept,
+            Crashed: rescore.AloneCrashed,
+            UnderRan: rescore.AloneUnderRan);
         ui.Note(
             $"  alone     : {sweep.AloneTally.Lead} in {t.Elapsed.TotalSeconds:F1}s: {sweep.AloneTally.Outcome}");
     }
@@ -3568,6 +3572,12 @@ public static partial class Orchestrator
         // The alone re-score's run of hard kills again in a row, and whether it reached AloneRescore.StreakToStop: the
         // lane then takes no more mutants, and those left keep the kill they were first read with.
         private int hardAgainStreak;
+
+        /// <summary>How the alone re-score's readings ended, as it read them (#858): hung again (hard-killed or timed out
+        /// in a test), the worker crashed on its own, or killed as an under-run; and the mutants it took from its queue
+        /// but never ran, for want of a fresh worker.</summary>
+        public int AloneHung, AloneCrashed, AloneUnderRan;
+        public readonly ConcurrentDictionary<int, byte> AloneNotStarted = new();
         private volatile bool stopAlone;
 
         /// <summary>Whether the alone re-score stopped on <see cref="AloneRescore.StreakToStop"/> hangs in a row, rather
@@ -4724,6 +4734,11 @@ public static partial class Orchestrator
                 if (FreshWorkerEach(sweepKind) && ReferenceEquals(worker, lastSized)
                     && !await MoveToFreshWorkerAsync(SweepTag))
                 {
+                    if (sweepKind == SweepKind.AloneRescore)
+                    {
+                        AloneNotStarted.TryAdd(m.Id, 0);
+                    }
+
                     return;
                 }
 
@@ -5359,10 +5374,22 @@ public static partial class Orchestrator
                         {
                             ledger.Record(m.Id, killed.Status, killed.Millis, killed.InferredReason, reason: killed.Reason,
                                 overrun: killed.Overrun);
-                            if (sweepKind == SweepKind.AloneRescore
-                                && Interlocked.Increment(ref hardAgainStreak) >= AloneRescore.StreakToStop)
+                            if (sweepKind == SweepKind.AloneRescore)
                             {
-                                stopAlone = true;
+                                // A crash of the worker's own is the mutant's verdict, not a hang: it breaks the run.
+                                if (!AloneRescore.IsHang(exitCode))
+                                {
+                                    Interlocked.Increment(ref AloneCrashed);
+                                    Interlocked.Exchange(ref hardAgainStreak, 0);
+                                }
+                                else
+                                {
+                                    Interlocked.Increment(ref AloneHung);
+                                    if (Interlocked.Increment(ref hardAgainStreak) >= AloneRescore.StreakToStop)
+                                    {
+                                        stopAlone = true;
+                                    }
+                                }
                             }
                             Interlocked.Increment(ref CrashKilled);
                             TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
@@ -5395,9 +5422,13 @@ public static partial class Orchestrator
                     {
                         Interlocked.Exchange(ref hardAgainStreak, 0);
                     }
-                    else if (Interlocked.Increment(ref hardAgainStreak) >= AloneRescore.StreakToStop)
+                    else
                     {
-                        stopAlone = true;
+                        Interlocked.Increment(ref AloneHung);
+                        if (Interlocked.Increment(ref hardAgainStreak) >= AloneRescore.StreakToStop)
+                        {
+                            stopAlone = true;
+                        }
                     }
                 }
                 if (r.Cancelled && !killRecheckToCold && !noTestAlone) // cooperative timeout (worker still alive); a fresh read's goes cold
@@ -5455,6 +5486,11 @@ public static partial class Orchestrator
                     // nothing ("run nothing -> exit 0 -> false Survived"). Never a clean survivor.
                     Interlocked.Increment(ref UnderRanKilled);
                     status = MutantStatus.Killed;
+                    if (sweepKind == SweepKind.AloneRescore)
+                    {
+                        Interlocked.Increment(ref AloneUnderRan);
+                    }
+
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds, "covering tests under-ran",
                         reason: $"{path}: covering tests under-ran — {r.Ran} of {tests.Length} ran, twice");
                     TraceVerdict(status, "under-ran", r.Passed, r.Failed);
