@@ -68,6 +68,12 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
     // test then reruns another and scores a false Survived. CollectDataForEachTestSeparately is
     // the standard VSTest switch for per-test data collection (Live Unit Testing sets it); the
     // NUnit adapter (3.15+) answers it with synchronous events, which is exactly that contract.
+    // Adapters before 3.15 (3.9-3.14) don't know that switch: they turn synchronous events on only when the
+    // settings list an in-process data collector, Live Unit Testing's original contract. Mutato is one (it
+    // collects each test's coverage in the test process), so it names itself there. Without it NUnit3TestAdapter
+    // 3.10 credited a test's hits to the test before it, and its mutants survived (#855, MailMerge). Nothing loads
+    // the collector: that is testhost's job, and this host is the platform. The xUnit and MSTest adapters don't
+    // read the section.
     // AssemblySelectLimit: NUnit3TestAdapter runs the WHOLE assembly when it is handed more than
     // 2,000 cases (its default), dropping the selection. A warm rerun of a mutant covered by
     // 2,001 of NodaTime's 25,000 tests then ran all 25,000, and --exclude-test-class stopped
@@ -79,6 +85,11 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
             <DisableParallelization>true</DisableParallelization>
             <CollectDataForEachTestSeparately>true</CollectDataForEachTestSeparately>
           </RunConfiguration>
+          <InProcDataCollectionRunSettings>
+            <InProcDataCollectors>
+              <InProcDataCollector uri="InProcDataCollector://Mutato/Coverage/1.0" friendlyName="mutato coverage" />
+            </InProcDataCollectors>
+          </InProcDataCollectionRunSettings>
           <NUnit>
             <NumberOfTestWorkers>0</NumberOfTestWorkers>
             <AssemblySelectLimit>2147483647</AssemblySelectLimit>

@@ -516,7 +516,9 @@ public static partial class Orchestrator
         var stats = swept.Select(s => s.Sweep.Stats()).Aggregate(SweepStats.Plus);
         var coldOutcome = ColdPhaseOutcome.Combine(swept.Select(s => s.ColdOutcome).ToList());
         var coldRuns = swept.Sum(s => s.Cold.Count + s.Sweep.ColdConfirmations + s.Sweep.KillRechecksToCold
-            + s.Sweep.UnreachedToCold + s.Sweep.FirstTouchReadToCold + s.Sweep.CleanReplaysToCold);
+            + s.Sweep.UnreachedToCold + s.Sweep.UnreachedFreshNeverToCold + s.Sweep.UnreachedFirstFreshToCold
+            + s.Sweep.FirstTouchReadToCold
+            + s.Sweep.CleanReplaysToCold);
         if (run is not null)
         {
             run.SetTag("scored", outcome.Scored);
@@ -546,6 +548,8 @@ public static partial class Orchestrator
             run.SetTag("untrusted_killers", swept.Sum(s => s.Sweep.KnownKillersUntrusted));
             run.SetTag("unreached_rechecks", swept.Sum(s => s.Sweep.UnreachedRechecks));
             run.SetTag("unreached_killed", swept.Sum(s => s.Sweep.UnreachedOverturned));
+            run.SetTag("unreached_fresh_never_cold",
+                swept.Sum(s => s.Sweep.UnreachedFreshNeverToCold + s.Sweep.UnreachedFirstFreshToCold));
             run.SetTag("first_touch_reads", swept.Sum(s => s.Sweep.FirstTouchReads));
             run.SetTag("first_touch_read_killed", swept.Sum(s => s.Sweep.FirstTouchReadKills));
             if (several)
@@ -3330,8 +3334,11 @@ public static partial class Orchestrator
 
         /// <summary>Warm survivors read again in a fresh worker because their own point didn't run in some or all of their
         /// passing tests (#569), how many of them never ran it at all, and how many still didn't in the fresh worker; how
-        /// many were killed there, and how many of those kills nothing vouched for, so a cold run decides.</summary>
-        public int UnreachedRechecks, UnreachedNever, UnreachedFreshNever, UnreachedOverturned, UnreachedToCold;
+        /// many were killed there, and how many of those kills nothing vouched for, so a cold run decides; and how many of
+        /// those that didn't run it in the fresh worker either passed there, so a cold run decides them too (#855); and the
+        /// survivors that never ran their point in their first run, already in a fresh worker, sent to a cold run (#855).
+        /// </summary>
+        public int UnreachedRechecks, UnreachedNever, UnreachedFreshNever, UnreachedOverturned, UnreachedToCold, UnreachedFreshNeverToCold, UnreachedFirstFreshToCold;
 
         /// <summary>The unreached recheck (#569) is on unless MUTATO_UNREACHED_RECHECK=0.</summary>
         public static readonly bool UnreachedRecheckOn = EnvKnobs.UnreachedRecheck.Value != "0";
@@ -4697,6 +4704,12 @@ public static partial class Orchestrator
                     && res is { Failed: 0, Cancelled: false } untested && !untested.UnderRan(tests.Length)
                     && untested.Reach.UnreachedTests != 0;
                 bool unreachedRecheck = unreachedSurvivor && UnreachedRecheckOn;
+                // The same survivor, its point not run in any of its tests, read first in a fresh worker (#855): that was
+                // the fresh read, and nothing was cached to answer for the point, so a cold full-suite run decides it.
+                bool unreachedFirstFresh = !killRecheck && UnreachedRecheckOn && sweepKind == SweepKind.Scoring
+                    && !FirstTouchLeftWarm.Contains(m.Id) && carriedFrom == 0 && !confirmCold.Contains(m.Id) && ranFresh
+                    && !abort.IsCancellationRequested && res is { Failed: 0, Cancelled: false } firstRead
+                    && !firstRead.UnderRan(tests.Length) && firstRead.Reach.NeverRan;
                 if (unreachedSurvivor && !UnreachedRecheckOn)
                 {
                     Unread.TryAdd(m.Id, 0);
@@ -4992,6 +5005,15 @@ public static partial class Orchestrator
                     : FreshReadEnd.Passed;
                 bool killRecheckToCold = killRecheck && coldQueue is not null && !abort.IsCancellationRequested
                     && freshEnd == FreshReadEnd.Unvouched;
+                // An unreached survivor (#569) whose point didn't run in the fresh worker either (#855): no cache explains
+                // that, so its covering tests are the wrong ones, and passing them again tested nothing. The coverage
+                // pass credited the point to them, but it ran under another test, or only after one: a host that
+                // reported test boundaries late (NUnit3TestAdapter 3.10 charged a test's hits to the one before it), or
+                // a test that reaches the code only when another ran first. Only the whole suite runs what reached it.
+                bool unreachedFreshToCold = coldQueue is not null && !abort.IsCancellationRequested
+                    && (unreachedFirstFresh
+                        || (unreachedRecheck && freshEnd == FreshReadEnd.Passed && res is { Reach.NeverRan: true }));
+                killRecheckToCold |= unreachedFreshToCold;
                 if (killRecheck && coldQueue is not null && !abort.IsCancellationRequested
                     && freshEnd == FreshReadEnd.NamedKill && res is { KilledBy: { } recheckKiller }
                     && (!replayPassed || KillRecheckControlFails))
@@ -5235,12 +5257,16 @@ public static partial class Orchestrator
                 {
                     // Killed in the fresh read with nothing to vouch for the kill (its test fails alone with no mutant
                     // active, or no test is named, or it timed out or under-ran): no evidence either way, so the cold
-                    // full-suite run decides, as it does a warm-first survivor's.
+                    // full-suite run decides, as it does a warm-first survivor's. So does an unreached survivor whose
+                    // point the fresh read didn't run either (#855).
                     status = MutantStatus.Pending;
-                    TraceVerdict(status, "kill-recheck-control", r.Passed, r.Failed);
+                    TraceVerdict(status, unreachedFreshToCold ? "unreached-fresh-never" : "kill-recheck-control",
+                        r.Passed, r.Failed);
                     DeferToCold(m, t.ElapsedMilliseconds,
-                        ref firstTouchRead ? ref FirstTouchReadToCold
-                            : ref unreachedRecheck ? ref UnreachedToCold : ref KillRechecksToCold,
+                        ref unreachedFirstFresh ? ref UnreachedFirstFreshToCold
+                            : ref unreachedFreshToCold ? ref UnreachedFreshNeverToCold
+                            : ref firstTouchRead ? ref FirstTouchReadToCold
+                                : ref unreachedRecheck ? ref UnreachedToCold : ref KillRechecksToCold,
                             coldVerdict: true);
                 }
                 else if (cleanReplayToCold)

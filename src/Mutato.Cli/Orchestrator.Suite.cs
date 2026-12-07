@@ -1358,7 +1358,17 @@ public static partial class Orchestrator
                     + (sweep.UnreachedToCold > 0
                         ? $", {sweep.UnreachedToCold} with nothing to vouch for the kill, so a cold full-suite run decides them"
                         : "")
-                    + (sweep.UnreachedFreshNever > 0 ? $"; {sweep.UnreachedFreshNever} didn't run it there either" : ""));
+                    + (sweep.UnreachedFreshNever > 0 ? $"; {sweep.UnreachedFreshNever} didn't run it there either" : "")
+                    + (sweep.UnreachedFreshNeverToCold > 0
+                        ? $", {sweep.UnreachedFreshNeverToCold} of them passing, so a cold full-suite run decides them "
+                        + "(their covering tests aren't the ones that reach it)"
+                        : ""));
+            }
+            if (sweep.UnreachedFirstFreshToCold > 0)
+            {
+                ui.Note($"  unreached : {sweep.UnreachedFirstFreshToCold} survivor(s) whose own code didn't run in any of "
+                    + "their tests in a fresh worker, so a cold full-suite run decides them (their covering tests aren't the "
+                    + "ones that reach it)");
             }
             if (sweep.CleanReplays > 0)
             {

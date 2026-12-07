@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- NUnit 3.10.1 with NUnit3TestAdapter 3.10.0, pinned (#855; Renovate leaves this fixture alone): the versions
+         chrisfcarroll/MailMerge ships. An adapter before 3.15 doesn't know CollectDataForEachTestSeparately, so unless
+         the run settings name an in-process data collector it reports test start and end through NUnit's asynchronous
+         event pump, and each test's coverage was credited to the test before it. -->
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.6.2" />
+    <PackageReference Include="NUnit" Version="3.10.1" />
+    <PackageReference Include="NUnit3TestAdapter" Version="3.10.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NUnitOldAdapter\NUnitOldAdapter.csproj" />
+  </ItemGroup>
+
+</Project>
