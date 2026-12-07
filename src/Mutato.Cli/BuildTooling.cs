@@ -22,6 +22,9 @@ public sealed class BuildTooling
     // toolset or a dev layout without the wrapper — C#-only runs must not care.
     readonly string? fscDll;
     readonly string? fscWrapperDll;
+    // Where each was looked for, so a run that can't route an F# compile can say which was missing.
+    readonly string fscPath;
+    readonly string fscWrapperPath;
     // Only decides whether live build progress is attached at all — see BuildProgress, which is
     // interactive-only. Mirrors RunUi.Create's rule so both halves of a run agree on plainness.
     readonly bool plain;
@@ -100,6 +103,7 @@ public sealed class BuildTooling
             Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(cscDll)!)!)!,
             "FSharp",
             "fsc.dll");
+        fscPath = fsc;
         fscDll = File.Exists(fsc) ? fsc : null;
         // fsc-mutato is a plain managed dll (the Fsc task launches DotnetFscCompilerPath
         // as `dotnet <dll>` — no apphost needed), bundled beside the CLI like csc-mutato.
@@ -108,6 +112,7 @@ public sealed class BuildTooling
                 ? wrapperOverride
                 : AppContext.BaseDirectory,
             "fsc-mutato.dll");
+        fscWrapperPath = fscWrapper;
         fscWrapperDll = File.Exists(fscWrapper) ? fscWrapper : null;
         this.plain = plain;
         isolation = sharedOutput ? [] : IsolationProps(projectDir);
@@ -258,6 +263,10 @@ public sealed class BuildTooling
                     : $"  Build {Path.GetFileName(builtProject)} normally once, which writes the bin/{configuration}/ output of"
                     + " every project it references, then rerun mutato:",
             .. builds.Select(b => "    " + b),
+            // A build-time input (#857): lunet copies its extractor's bin/$(Configuration) output as Content, which the
+            // tests then run. The plain build makes the copy, so what the tests run from it is never mutated.
+            $"  What the build takes from bin/{configuration}/ is then your own, unmutated build: a test that runs that copy",
+            "  runs none of that project's mutants.",
         ]);
     }
 
@@ -492,6 +501,17 @@ public sealed class BuildTooling
     public static string WrapperNameFor(string proj) =>
         InstrumentationRequest.FrontEndFor(proj) == InstrumentationFrontEnd.Fsc ? "fsc-mutato" : "csc-mutato";
 
+    /// <summary>Why this build can't route <paramref name="proj"/>'s compile through its wrapper, or null when it can:
+    /// <see cref="BuildViaWrapper"/> redirects the Fsc task only when fsc-mutato and the SDK's fsc.dll are both there,
+    /// and otherwise the plain compiler builds an F# target (#865 review).</summary>
+    public string? NotWrappedWhy(string proj) => NotWrappedWhy(proj, fscWrapperPath, fscPath);
+
+    internal static string? NotWrappedWhy(string proj, string fscWrapper, string fsc) =>
+        InstrumentationRequest.FrontEndFor(proj) != InstrumentationFrontEnd.Fsc ? null
+            : !File.Exists(fscWrapper) ? $"fsc-mutato is missing ({fscWrapper})"
+                : !File.Exists(fsc) ? $"the SDK has no F# compiler for fsc-mutato to hand on to ({fsc})"
+                    : null;
+
     // The wrapper drops generated files by default and records them in a sidecar next to
     // the mutant catalog; surface the count as a run-summary one-liner (the per-file list
     // stays in the verbose [csc-mutato] log). No sidecar = nothing skipped. For a persisted
@@ -613,8 +633,11 @@ public sealed class BuildTooling
     public static void SayBailed(InstrumentationRecovery bail)
     {
         Console.Error.WriteLine($"instrumentation bailed to pass-through — {bail.Reason}");
-        Console.Error.WriteLine($"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; " +
-                                "the target built UNMUTATED, so there is nothing to score.");
+        // A wrapper that failed in itself (#853) records no files: what it collected went with the failure.
+        Console.Error.WriteLine(bail.Collected == 0 && bail.Files.Length == 0
+            ? "  the target built UNMUTATED, so there is nothing to score."
+            : $"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; " +
+              "the target built UNMUTATED, so there is nothing to score.");
         if (ExplainBail(bail.Reason) is { } why)
         {
             Console.Error.WriteLine($"  {why}");
@@ -1013,6 +1036,11 @@ public sealed class BuildTooling
         Console.Error.WriteLine($"── BUILD FAILED ──  {Path.GetFileName(proj)}  (exit {exitCode})");
         Console.Error.WriteLine();
         Console.Error.WriteLine(shown);
+        if (ExecToolErrors(errors, full) is { } toolErrors)
+        {
+            Console.Error.WriteLine();
+            Console.Error.WriteLine(toolErrors);
+        }
         // The hint reads MSBuild's error diagnostics only: raw output can name a bin/<config>/
         // path in an informational line, and a build that failed without an error diagnostic
         // didn't fail on a missing file.
@@ -1031,6 +1059,73 @@ public sealed class BuildTooling
 
         Environment.Exit(1);
     }
+
+    /// <summary>The lines a command MSBuild ran printed as its own errors, when the build failed on that command (#857):
+    /// MSB3073 (an <c>Exec</c>), MSB3075 or MSB6006 (a tool task) say only that it exited with a code, and its reason is
+    /// in the full output (GitVersion's "Please ensure that the repository is an unshallow clone" on a shallow CI clone).
+    /// A line that says <c>error</c>, <c>fatal</c> or <c>Unhandled exception</c>, not MSBuild's own diagnostics or
+    /// summary nor a stack frame, with the line after one that ends in a colon; null when the failure is no such
+    /// command's, or it printed none.</summary>
+    internal static string? ExecToolErrors(string errors, string fullOutput)
+    {
+        if (!CommandExited.IsMatch(errors))
+        {
+            return null;
+        }
+
+        var lines = fullOutput.Split('\n').Select(l => l.Trim()).ToList();
+        var picked = new List<string>();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            if (!IsToolError(line))
+            {
+                continue;
+            }
+
+            // A heading repeated ("error:") is shown once, but what follows each one is its own reason.
+            if (!picked.Contains(line))
+            {
+                picked.Add(line);
+            }
+            // "An unexpected error occurred:" says what follows: the reason itself.
+            if (line.EndsWith(':') && lines.Skip(i + 1).FirstOrDefault(l => l.Length > 0) is { } next
+                && !IsMsBuildLine(next) && !next.StartsWith("at ", StringComparison.Ordinal) && !picked.Contains(next))
+            {
+                picked.Add(next);
+            }
+        }
+
+        if (picked.Count == 0)
+        {
+            return null;
+        }
+
+        return string.Join(Environment.NewLine,
+        [
+            "  the command's own errors, from the full build log:",
+            .. picked.Take(MaxToolErrorLines).Select(l => "    " + l),
+            .. picked.Count > MaxToolErrorLines
+                ? [$"    … {picked.Count - MaxToolErrorLines} more in the full build log"]
+                : Array.Empty<string>(),
+        ]);
+
+        static bool IsToolError(string line) =>
+            line.Length > 0 && ToolErrorWord.IsMatch(line) && !IsMsBuildLine(line)
+            && !line.StartsWith("at ", StringComparison.Ordinal);
+
+        static bool IsMsBuildLine(string line) => MsBuildDiagnostic.IsMatch(line) || MsBuildSummary.IsMatch(line);
+    }
+
+    const int MaxToolErrorLines = 8;
+
+    // The MSBuild errors that say only that a command it ran exited with a code.
+    static readonly Regex CommandExited = new(@"\berror (?:MSB3073|MSB3075|MSB6006):");
+    static readonly Regex ToolErrorWord = new(@"\b(?:error|fatal)\b|\bunhandled exception\b", RegexOptions.IgnoreCase);
+    // "file(1,2): error MSB3073: …", "error CS1002: …", "warning NU1903: …": MSBuild's diagnostics, not the tool's.
+    static readonly Regex MsBuildDiagnostic = new(@"(?:^|[\s:>])(?:error|warning) [A-Z]+\d+\s*:");
+    // "Build FAILED.", "1 Error(s)", "0 Warning(s)".
+    static readonly Regex MsBuildSummary = new(@"^(?:Build FAILED\.|\d+ (?:Error|Warning)\(s\))$");
 
     /// <summary>The first line of a failed build's errors, without the node MSBuild prefixes it with (<c>"1>"</c>) or
     /// the project it appends to it (<c>" [/src/Foo.csproj::TargetFramework=net10.0]"</c>).</summary>

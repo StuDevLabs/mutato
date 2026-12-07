@@ -77,8 +77,8 @@ public class ActivationTests
         // diverges as the WRONG replacement, so the report names an operator the code never
         // ran. So pin each arm against an independently-computed oracle rather than against
         // "something changed". `sumLt` also puts a one-arm site INSIDE a three-arm chain:
-        // the inner schema is copied into all four arms, and must stay selectable from
-        // whichever one is live.
+        // the inner schema sits in the outer one's else arm (the outer arms copy it as
+        // written, #853), and must stay selectable from there.
         var r = Snippets.Rewrite("""
             namespace Probe
 
