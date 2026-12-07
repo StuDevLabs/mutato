@@ -59,6 +59,19 @@ public class ExecToolErrorsTests
     }
 
     [Test]
+    public async Task A_repeated_heading_keeps_each_reason_after_it()
+    {
+        // The second "error:" is shown once, but what follows it is a reason of its own (CodeRabbit, #857).
+        var shown = BuildTooling.ExecToolErrors(Msb3073,
+            $"error:\nCannot find config.json\nerror:\nCannot open version.json\n{Msb3073}");
+
+        await Assert.That(shown).IsNotNull();
+        await Assert.That(shown!.Split(Environment.NewLine).Skip(1).Select(l => l.Trim())).IsEquivalentTo(
+            new[] { "error:", "Cannot find config.json", "Cannot open version.json" },
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task Nothing_extra_for_a_failure_that_is_no_exec()
     {
         // A compile error already says why; the output's "error" lines are MSBuild's own.

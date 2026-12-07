@@ -1038,12 +1038,16 @@ public sealed class BuildTooling
         for (var i = 0; i < lines.Count; i++)
         {
             var line = lines[i];
-            if (!IsToolError(line) || picked.Contains(line))
+            if (!IsToolError(line))
             {
                 continue;
             }
 
-            picked.Add(line);
+            // A heading repeated ("error:") is shown once, but what follows each one is its own reason.
+            if (!picked.Contains(line))
+            {
+                picked.Add(line);
+            }
             // "An unexpected error occurred:" says what follows: the reason itself.
             if (line.EndsWith(':') && lines.Skip(i + 1).FirstOrDefault(l => l.Length > 0) is { } next
                 && !IsMsBuildLine(next) && !next.StartsWith("at ", StringComparison.Ordinal) && !picked.Contains(next))

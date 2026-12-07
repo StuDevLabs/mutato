@@ -1023,26 +1023,29 @@ public static partial class Orchestrator
                     : "the worker closed its output before any limit ran out, and hadn't exited yet";
 
         static string ExitText(int code) =>
-            !OperatingSystem.IsWindows() && code is > 128 and < 160 && SignalName(code - 128) is { } signal
+            !OperatingSystem.IsWindows() && code is > 128 and < 160
+            && SignalName(code - 128, OperatingSystem.IsMacOS()) is { } signal
                 ? $"{signal}, exit code {code}"
                 : code < 0
                     ? $"exit code 0x{code:X8}"
                     : $"exit code {code}";
-
-        static string? SignalName(int signal) => signal switch
-        {
-            1 => "SIGHUP",
-            2 => "SIGINT",
-            4 => "SIGILL",
-            6 => "SIGABRT",
-            7 => "SIGBUS",
-            8 => "SIGFPE",
-            9 => "SIGKILL",
-            11 => "SIGSEGV",
-            15 => "SIGTERM",
-            _ => null,
-        };
     }
+
+    /// <summary>A Unix signal's name by its number, which Linux and macOS agree on except for 7 and 10.</summary>
+    internal static string? SignalName(int signal, bool macOS) => signal switch
+    {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        4 => "SIGILL",
+        6 => "SIGABRT",
+        7 => macOS ? "SIGEMT" : "SIGBUS",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        10 => macOS ? "SIGBUS" : "SIGUSR1",
+        11 => "SIGSEGV",
+        15 => "SIGTERM",
+        _ => null,
+    };
 
     /// <summary>Whether a worker's exit code says something outside it ended it: a signal another process sends
     /// (SIGKILL, as a memory cap does, SIGTERM, SIGINT, SIGHUP: 128 + the signal on Unix), a kill on Windows (-1), or a

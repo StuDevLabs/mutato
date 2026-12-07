@@ -29,6 +29,22 @@ public class HardKillCauseTests
     }
 
     [Test]
+    public async Task Signals_are_named_by_the_platforms_own_numbers()
+    {
+        // Linux and macOS agree on the common ones, but not on 7 and 10 (CodeRabbit, #857).
+        await Assert.That(Orchestrator.SignalName(7, macOS: false)).IsEqualTo("SIGBUS");
+        await Assert.That(Orchestrator.SignalName(7, macOS: true)).IsEqualTo("SIGEMT");
+        await Assert.That(Orchestrator.SignalName(10, macOS: true)).IsEqualTo("SIGBUS");
+        await Assert.That(Orchestrator.SignalName(10, macOS: false)).IsEqualTo("SIGUSR1");
+        foreach (var macOS in new[] { false, true })
+        {
+            await Assert.That(Orchestrator.SignalName(6, macOS)).IsEqualTo("SIGABRT");
+            await Assert.That(Orchestrator.SignalName(11, macOS)).IsEqualTo("SIGSEGV");
+            await Assert.That(Orchestrator.SignalName(9, macOS)).IsEqualTo("SIGKILL");
+        }
+    }
+
+    [Test]
     public async Task A_kill_from_outside_and_an_unreadable_exit_say_so()
     {
         await Assert.That(Cause(137, 400)).IsEqualTo(
