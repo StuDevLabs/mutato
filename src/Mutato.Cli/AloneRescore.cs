@@ -64,9 +64,12 @@ internal static class AloneRescore
     /// a deadline guard ended. Only when <paramref name="contended"/>: other warm lanes ran beside it. With one lane,
     /// nothing but the mutant and the suite ran, so the timeout stands as it did. <paramref name="besideSpin"/>: another
     /// lane's worker spun the CPU while it ran, so it is held on its first reading, since a requeue can land beside the
-    /// same spin.</summary>
-    public static bool HoldsTimeout(bool cancelled, bool requeuedBefore, bool contended, bool besideSpin = false) =>
-        besideSpin || contended && (requeuedBefore || !cancelled);
+    /// same spin. Never a cooperative timeout before any test of its own started (<paramref name="noTestStarted"/>, only
+    /// known with progress lines): read alone, that is no verdict (<see cref="AnsweredNoTest"/>), where its requeue's
+    /// reading scores the hang Killed, as before #854.</summary>
+    public static bool HoldsTimeout(bool cancelled, bool requeuedBefore, bool contended, bool besideSpin = false,
+        bool noTestStarted = false) =>
+        !(cancelled && noTestStarted) && (besideSpin || contended && (requeuedBefore || !cancelled));
 
     /// <summary>Whether a hard kill read alone is still no verdict: no test of the mutant's own started, so nothing ran
     /// that could decide it, and it stays unscored. A worker that crashed on its own (a stack overflow's 134) before

@@ -1298,7 +1298,7 @@ public static partial class Orchestrator
         var noTest = held.Count(h => h.NoTest);
         var timedOut = held.Count(h => !h.Hard);
         var spun = held.Count(h => h.Spun);
-        var kinds = new AloneRescoreTally(held.Count, noTest, 0, 0, 0, 0, 0, timedOut, spun).Kinds;
+        var kinds = new AloneRescoreTally(held.Count, noTest, 0, 0, 0, 0, 0, TimedOut: timedOut, Spun: spun).Kinds;
         ui.Note($"  alone     : re-scoring {held.Count} timeout kill(s) on one lane with nothing else running — {kinds}, "
             + "beside other lanes …");
         var rescore = new WarmSweep(pool, ui, coverage, held.Select(h => h.M).ToList(), plan.TimeoutSec, suiteWallMs,
@@ -5611,7 +5611,8 @@ public static partial class Orchestrator
                 }
                 else if (sweepKind == SweepKind.Scoring && !confirmCold.Contains(m.Id) && (r.Cancelled || deadlineKill)
                     && BesideSpin(lane, t.Elapsed) is var spunHere
-                    && AloneRescore.HoldsTimeout(r.Cancelled, requeuedOnce.ContainsKey(m.Id), LanesMax > 1, spunHere))
+                    && AloneRescore.HoldsTimeout(r.Cancelled, requeuedOnce.ContainsKey(m.Id), LanesMax > 1, spunHere,
+                        noTestStarted: worker.Prg && !worker.LastRunStarted))
                 {
                     // A timeout beside other lanes, on its second reading, or a deadline guard's kill: a neighbour's
                     // mutant can do that (#854), so no verdict yet. Read again alone once the sweep is over.

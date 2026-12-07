@@ -55,6 +55,20 @@ public class AloneRescoreTests
     }
 
     [Test]
+    public async Task A_cooperative_timeout_before_any_test_of_its_own_started_is_never_held()
+    {
+        // Alone it would come out no verdict (#858's no-test rule), where its requeue's reading scores the hang Killed:
+        // a run that hangs before its first test (RerunDrift's injected hang) must not go unscored for being held.
+        await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: true, contended: true,
+            noTestStarted: true)).IsFalse();
+        await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: false, contended: true,
+            besideSpin: true, noTestStarted: true)).IsFalse();
+        // A deadline guard's kill failed a test of its own: a verdict alone too.
+        await Assert.That(AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: false, contended: true,
+            noTestStarted: true)).IsTrue();
+    }
+
+    [Test]
     public async Task A_kill_beside_another_lanes_spin_is_held_at_once_whatever_its_exit()
     {
         // #854: DedicatedThreadPool's spinning mutants aborted (134) on a starved pool's assertion, beside each other.
