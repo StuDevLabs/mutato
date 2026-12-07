@@ -449,6 +449,31 @@ public class WarmHostLoopTests
     }
 
     [Test]
+    public async Task A_poisoned_run_leaves_no_deadline_armed_after_it()
+    {
+        // The poison cancels the loop's token, and a host's callback on it can finish the whole run inline: release the
+        // test, return, disarm. Its woven deadline is fired first, so nothing re-arms after the run is over, when the
+        // next run's deadline may be the armed one (in this suite, the next test's: it fired at once, #857).
+        var host = new FakeHost
+        {
+            OnRunTests = async (uids, _, _, sink, ct) =>
+            {
+                sink.CaseStarting(uids[0], uids[0]);
+                var released = new TaskCompletionSource();
+                using var reg = ct.Register(() => released.TrySetResult());
+                await released.Task;
+                sink.CaseFinished(uids[0]);
+                return default;
+            },
+        };
+        await Serve(host, RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE");
+        // Let the watchdog's poison return from the cancel it ran the run's end inside.
+        await Task.Delay(100);
+
+        await Assert.That(MutantContext.DeadlineToken.CanBeCanceled).IsFalse();
+    }
+
+    [Test]
     public async Task A_wait_entered_before_the_host_reports_its_first_case_is_still_guarded()
     {
         // xUnit reports a case starting from its own message thread, so a test can be in its body, and in a guarded wait,
