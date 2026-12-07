@@ -42,6 +42,13 @@ public sealed class WorkerPool : IDisposable
         this.selection = selection;
         RuntimeSetup = RuntimeSetupOf(tests, out rollsForward);
         hooksOnConfig = HooksOnCopy(tests);
+        Folder = new OutputFolder(tests, spawnHost is not { } sh || TestHostRegistry.Info(sh).StartsInCopies);
+    }
+
+    /// <summary>The tests' output folder and the copies each test process starts in (#880).</summary>
+    internal OutputFolder Folder
+    {
+        get;
     }
 
     /// <summary>The oldest .NET the agent runs on: its own TargetFramework (src/Mutato.Agent).</summary>
@@ -253,6 +260,7 @@ public sealed class WorkerPool : IDisposable
 
     public void Dispose()
     {
+        Folder.Dispose();
         if (hooksOnConfig is not null)
         {
             try
@@ -331,12 +339,14 @@ public sealed class WorkerPool : IDisposable
     /// <param name="freshTry">A fresh worker's try ahead of a cold run, which cold admission counts apart (#626).
     /// </param>
     public async Task<Worker?> SpawnAsync(int? activeMutant = null, string why = "lane", int readyTimeoutMs = 120000,
-        int deadlineMs = 0, bool freshTry = false)
+        int deadlineMs = 0, bool freshTry = false, bool lane = false, Action<string>? beforeStart = null)
     {
         var traceId = Interlocked.Increment(ref workerIds);
         var span = RunTrace.Worker(TraceRun, traceId, why, activeMutant, host);
         var spawned = Stopwatch.GetTimestamp();
-        var psi = WorkerPsi();
+        var folder = Folder.For(lane);
+        beforeStart?.Invoke(folder.Dir);
+        var psi = WorkerPsi(folder.Tests);
         if (activeMutant is { } id)
         {
             psi.Environment["MUTANT_ACTIVE_ID"] = id.ToString();
@@ -346,7 +356,18 @@ public sealed class WorkerPool : IDisposable
             }
         }
 
-        var wp = Process.Start(psi)!;
+        // The worker's copy goes once it has exited, however it ends.
+        var wp = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        wp.Exited += (_, _) => folder.Dispose();
+        try
+        {
+            wp.Start();
+        }
+        catch
+        {
+            folder.Dispose();
+            throw;
+        }
         span?.SetTag("pid", wp.Id);
         Cpu.Track(wp, freshTry: freshTry);
         var errTask = Task.Run(() => wp.StandardError.ReadToEnd());
@@ -421,14 +442,15 @@ public sealed class WorkerPool : IDisposable
     /// <summary>The cold-phase one-shot recipe, for the hosts whose <see cref="TestHostInfo.ColdViaWorker"/> is set:
     /// the normal worker spawn plus --cold-run, which runs the (class-scoped) suite once and exits with the verdict.
     /// Caller sets MUTANT_ACTIVE_ID.</summary>
-    public ProcessStartInfo ColdRunPsi()
+    internal ProcessStartInfo ColdRunPsi(OutputFolderCopy folder)
     {
-        var psi = WorkerPsi(cold: true);
+        var psi = WorkerPsi(folder.Tests, cold: true);
         psi.RedirectStandardInput = false; // the one-shot reads no commands
         return psi;
     }
 
-    ProcessStartInfo WorkerPsi(bool cold = false)
+    /// <param name="tests">The tests' assembly in the folder the process starts in (<see cref="OutputFolder"/>).</param>
+    ProcessStartInfo WorkerPsi(string tests, bool cold = false)
     {
         var psi = new ProcessStartInfo("dotnet")
         {

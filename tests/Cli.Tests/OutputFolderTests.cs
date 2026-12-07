@@ -1,0 +1,196 @@
+using System.Diagnostics;
+using Microsoft.VisualStudio.TestPlatform.ObjectModel;
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// The copies of the tests' output folder the run's test processes start in, and how the coverage pass tells a suite
+/// that writes into its folder from one that doesn't (#880).
+/// </summary>
+public class OutputFolderTests
+{
+    /// <summary>A build output to copy: <c>&lt;root&gt;/bin/mutato-Debug/net8.0/Tests.dll</c> and a subfolder.</summary>
+    private static string Output()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "output-folder", Guid.NewGuid().ToString("N"), "bin",
+            "mutato-Debug", "net8.0");
+        Directory.CreateDirectory(Path.Combine(dir, "TestData"));
+        File.WriteAllText(Path.Combine(dir, "Tests.dll"), "tests");
+        File.WriteAllText(Path.Combine(dir, "TestData", "input.txt"), "input");
+        return dir;
+    }
+
+    [Test]
+    public async Task A_fresh_copy_sits_beside_the_folder_holds_what_it_holds_and_goes_when_disposed()
+    {
+        var dir = Output();
+        File.CreateSymbolicLink(Path.Combine(dir, "link.txt"), "TestData/input.txt");
+        using var folder = new OutputFolder(Path.Combine(dir, "Tests.dll"));
+
+        var copy = folder.Fresh();
+        await Assert.That(Path.GetDirectoryName(copy.Dir)).IsEqualTo(Path.GetDirectoryName(dir));
+        await Assert.That(copy.Dir).IsNotEqualTo(dir);
+        await Assert.That(copy.Tests).IsEqualTo(Path.Combine(copy.Dir, "Tests.dll"));
+        await Assert.That(File.ReadAllText(Path.Combine(copy.Dir, "TestData", "input.txt"))).IsEqualTo("input");
+        // A link stays a link, to the same target.
+        await Assert.That(new FileInfo(Path.Combine(copy.Dir, "link.txt")).LinkTarget).IsEqualTo("TestData/input.txt");
+
+        // What a process writes into its copy stays there.
+        File.WriteAllText(Path.Combine(copy.Dir, "written.txt"), "x");
+        await Assert.That(File.Exists(Path.Combine(dir, "written.txt"))).IsFalse();
+
+        copy.Dispose();
+        await Assert.That(Directory.Exists(copy.Dir)).IsFalse();
+        await Assert.That(Directory.Exists(dir)).IsTrue();
+    }
+
+    [Test]
+    public async Task Lanes_share_one_copy_until_the_suite_is_seen_writing_then_each_gets_its_own()
+    {
+        var dir = Output();
+        using var folder = new OutputFolder(Path.Combine(dir, "Tests.dll"));
+
+        var a = folder.For(lane: true);
+        var b = folder.For(lane: true);
+        var fresh = folder.For(lane: false);
+        await Assert.That(b.Dir).IsEqualTo(a.Dir);
+        await Assert.That(fresh.Dir).IsNotEqualTo(a.Dir);
+        // The shared copy outlives a lane worker's handle.
+        a.Dispose();
+        await Assert.That(Directory.Exists(b.Dir)).IsTrue();
+
+        folder.Writes = new OutputFolderWrites([('+', "out.txt")]);
+        var c = folder.For(lane: true);
+        var d = folder.For(lane: true);
+        await Assert.That(c.Dir).IsNotEqualTo(d.Dir);
+        await Assert.That(c.Dir).IsNotEqualTo(b.Dir);
+
+        // The run's end removes every copy it made.
+        folder.Dispose();
+        await Assert.That(Directory.EnumerateDirectories(Path.GetDirectoryName(dir)!).ToList())
+            .IsEquivalentTo([dir]);
+    }
+
+    [Test]
+    public async Task A_run_removes_copies_a_run_that_has_ended_left_and_keeps_a_running_ones()
+    {
+        var dir = Output();
+        var parent = Path.GetDirectoryName(dir)!;
+        var ended = Path.Combine(parent, $"net8.0~mutato{EndedPid()}.1");
+        var running = Path.Combine(parent, $"net8.0~mutato{Process.GetCurrentProcess().Id}.99");
+        var unrelated = Path.Combine(parent, "net8.0~other");
+        foreach (var d in new[] { ended, running, unrelated })
+        {
+            Directory.CreateDirectory(d);
+        }
+
+        using var _ = new OutputFolder(Path.Combine(dir, "Tests.dll"));
+
+        await Assert.That(Directory.Exists(ended)).IsFalse();
+        await Assert.That(Directory.Exists(running)).IsTrue();
+        await Assert.That(Directory.Exists(unrelated)).IsTrue();
+    }
+
+    // A pid no process has: one that has just exited.
+    private static int EndedPid()
+    {
+        using var p = Process.Start(new ProcessStartInfo("dotnet", "--version") { RedirectStandardOutput = true })!;
+        p.WaitForExit();
+        return p.Id;
+    }
+
+    [Test]
+    public async Task A_folder_nothing_touched_reads_clean()
+    {
+        var dir = Output();
+        var before = OutputFolderPrint.Take(dir);
+        File.ReadAllText(Path.Combine(dir, "TestData", "input.txt"));
+
+        await Assert.That(OutputFolderPrint.Diff(before, OutputFolderPrint.Take(dir))).IsNull();
+    }
+
+    [Test]
+    public async Task Files_added_removed_and_rewritten_each_show()
+    {
+        var dir = Output();
+        var before = OutputFolderPrint.Take(dir);
+        File.WriteAllText(Path.Combine(dir, "TestData", "out.txt"), "new");
+        File.Delete(Path.Combine(dir, "TestData", "input.txt"));
+        File.SetLastWriteTimeUtc(Path.Combine(dir, "Tests.dll"), DateTime.UtcNow.AddMinutes(1));
+
+        var writes = OutputFolderPrint.Diff(before, OutputFolderPrint.Take(dir));
+
+        await Assert.That(writes).IsNotNull();
+        await Assert.That(writes!.Changes).Contains(('+', "TestData/out.txt"));
+        await Assert.That(writes.Changes).Contains(('-', "TestData/input.txt"));
+        await Assert.That(writes.Changes).Contains(('~', "Tests.dll"));
+        await Assert.That(writes.Describe()).IsEqualTo(
+            "1 added, 1 removed, 1 rewritten: TestData/input.txt, TestData/out.txt, Tests.dll");
+    }
+
+    [Test]
+    public async Task A_file_made_and_deleted_again_shows_as_its_folder()
+    {
+        var dir = Output();
+        // A directory's time has the file system's resolution, which can be coarse: step past it.
+        Directory.SetLastWriteTimeUtc(dir, DateTime.UtcNow.AddMinutes(-5));
+        var before = OutputFolderPrint.Take(dir);
+        File.WriteAllText(Path.Combine(dir, "scratch.tmp"), "x");
+        File.Delete(Path.Combine(dir, "scratch.tmp"));
+
+        var writes = OutputFolderPrint.Diff(before, OutputFolderPrint.Take(dir));
+
+        await Assert.That(writes?.Changes).IsEquivalentTo([('d', "./")]);
+        await Assert.That(writes!.Describe()).IsEqualTo("files made and removed again in the top folder");
+    }
+
+    [Test]
+    public async Task What_the_test_platforms_write_themselves_is_left_out()
+    {
+        var dir = Output();
+        Directory.SetLastWriteTimeUtc(dir, DateTime.UtcNow.AddMinutes(-5));
+        var before = OutputFolderPrint.Take(dir);
+        // The NUnit VSTest adapter's seed file, and the MTP host's results folder.
+        File.WriteAllText(Path.Combine(dir, "nunit_random_seed.tmp"), "1234");
+        Directory.CreateDirectory(Path.Combine(dir, "TestResults", "run"));
+        File.WriteAllText(Path.Combine(dir, "TestResults", "run", "log.txt"), "log");
+
+        await Assert.That(OutputFolderPrint.Diff(before, OutputFolderPrint.Take(dir))).IsNull();
+
+        // A file of the suite's own beside them still counts.
+        File.WriteAllText(Path.Combine(dir, "mine.txt"), "x");
+        await Assert.That(OutputFolderPrint.Diff(before, OutputFolderPrint.Take(dir))?.Changes)
+            .IsEquivalentTo([('+', "mine.txt")]);
+    }
+
+    [Test]
+    public async Task A_vstest_uid_names_the_same_case_from_any_copy_of_the_folder()
+    {
+        var executor = new Uri("executor://xunit/VsTestRunner2/netcoreapp");
+        // An adapter that sets its own ids, from ids that hash the assembly's path (xUnit's), and can name two cases
+        // alike.
+        static Guid IdOf(string s) =>
+            new(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(s)));
+
+        List<TestCase> Found(string source) =>
+        [
+            new("Ns.C.Adds", executor, source) { DisplayName = "Adds(a: 1, b: 2)", Id = IdOf(source + "#0") },
+            new("Ns.C.Twice", executor, source) { DisplayName = "Twice", Id = IdOf(source + "#1") },
+            new("Ns.C.Twice", executor, source) { DisplayName = "Twice", Id = IdOf(source + "#2") },
+        ];
+
+        var here = Found("/repo/bin/mutato-Debug/net8.0/Tests.dll");
+        var there = Found("/repo/bin/mutato-Debug/net8.0~mutato42.3/Tests.dll");
+
+        var uidsHere = Mutato.VsTestDriver.VsTestDriver.UidsOf(here);
+        var uidsThere = Mutato.VsTestDriver.VsTestDriver.UidsOf(there);
+
+        await Assert.That(here.Select(c => uidsHere[c.Id]).ToList())
+            .IsEquivalentTo(
+                there.Select(c => uidsThere[c.Id]).ToList(),
+                TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        // Two cases with the same name apart by their order.
+        await Assert.That(uidsHere.Values.Distinct().Count()).IsEqualTo(3);
+    }
+}

@@ -1106,6 +1106,22 @@ public static partial class Orchestrator
                     : " — clamped: the measured cases already sum past the wall (a suite running them in parallel)";
             ui.Note($"  budget    : + {sweep.PerTestMs:F2} ms/test of dispatch in the prediction "
                 + $"(coverage pass: {baseline.SuiteWallMs:F0} ms wall over {coverage.CaseMs.Count} measured cases){perTestWhy}");
+            // A suite that writes into its own output folder (#880): each warm worker gets a copy of its own, as every
+            // cold one-shot and fresh worker always does, so what one process leaves there fails no other.
+            if (Pool.Folder.Writes is { } writes)
+            {
+                ui.Note(Pool.Folder.Copies
+                    ? $"  folder    : the tests write into their output folder ({writes.Describe()}) → every worker "
+                        + "runs in a copy of its own"
+                    : $"  ! folder  : the tests write into their output folder ({writes.Describe()}), and the {EffHost} "
+                        + "host runs every process there: what one leaves can fail another's tests, and score a mutant "
+                        + "Killed for it");
+            }
+            if (Pool.Folder.CopyFailure is { } copyFailure)
+            {
+                ui.Note($"  ! folder  : a copy of the tests' output folder couldn't be made ({copyFailure}); a process "
+                    + "without one ran in the build output itself");
+            }
             if (sweep.OverCeiling is { Count: > 0 } slow)
             {
                 ui.Note($"  budget    : {slow.Count} test(s) measured too slow for the {plan.TimeoutSec}s --timeout ceiling "
