@@ -13,6 +13,8 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
 - **Features page** — `src/pages/features.astro` (dedicated marketing overview at `/features`).
 - **vs Stryker page** — `src/pages/vs-stryker.astro` (side-by-side comparison with Stryker.NET at `/vs-stryker`).
 - **Docs** — `src/content/docs/docs/*` (Starlight, served under `/docs`).
+- **Sponsor links** — the GitHub Sponsors URL lives once in `src/sponsor.mjs` (match it to the
+  repo's `.github/FUNDING.yml`); the nav pill, footer, landing CTA and docs header read it.
 - **Brand skin for docs** — `src/styles/theme.css`.
 - **Light and dark** — the hand-built pages follow the system setting, or the docs' theme menu
   when a visitor picked light or dark there (`src/components/PageHead.astro` reads Starlight's
