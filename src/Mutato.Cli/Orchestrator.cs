@@ -5537,7 +5537,7 @@ public static partial class Orchestrator
                                                         : seenBefore || replaySkippedTrusted
                                                             ? "warm lane, the kill the run history saw last run, by the same test"
                                                             : requeuedOnce.ContainsKey(m.Id)
-                                                                ? "warm lane, re-scored after a cooperative timeout or a deadline guard's kill"
+                                                                ? "warm lane, re-scored after a cooperative timeout"
                                                                 : sweepKind == SweepKind.SnapshotRecheck
                                                                     ? "warm lane, re-decided alone after failing on a snapshot file"
                                                                     : sweepKind == SweepKind.AloneRescore
@@ -5701,7 +5701,6 @@ public static partial class Orchestrator
                 }
 
                 MutantStatus status;
-                var requeueGuardKill = false;
                 if (confirmCold.Contains(m.Id) && !r.Cancelled && r.Failed == 0)
                 {
                     // Not a survivor yet: the context outside any test hasn't been replayed. Nor
@@ -5765,9 +5764,9 @@ public static partial class Orchestrator
                     && AloneRescore.HoldsTimeout(r.Cancelled, requeuedOnce.ContainsKey(m.Id), LanesMax > 1, spunHere,
                         noTestStarted: worker.Prg && !worker.LastRunStarted))
                 {
-                    // A timeout or a deadline guard's kill beside other lanes, on its second reading, or beside another
-                    // lane's spin: a neighbour's mutant can do that (#854), so no verdict yet. Read again alone once the
-                    // sweep is over.
+                    // A cooperative timeout beside other lanes on its second reading, a deadline guard's kill beside
+                    // other lanes on its first, or either beside another lane's spin: a neighbour's mutant can do that
+                    // (#854), so no verdict yet. Read again alone once the sweep is over.
                     status = MutantStatus.Pending;
                     var overrun = TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun());
                     var killed = new Verdict(MutantStatus.Killed, t.ElapsedMilliseconds,
@@ -5782,19 +5781,6 @@ public static partial class Orchestrator
                     HeldForAlone[m.Id] = new HeldKill(m, envelope, NoTest: false, overrun, killed, Hard: false,
                         spunHere);
                     TraceVerdict(status, "held-for-alone", r.Passed, r.Failed);
-                }
-                else if (sweepKind == SweepKind.Scoring && !confirmCold.Contains(m.Id)
-                    && AloneRescore.RequeuesGuardKill(deadlineKill, requeuedOnce.ContainsKey(m.Id), LanesMax > 1)
-                    && requeuedOnce.TryAdd(m.Id, 0))
-                {
-                    // A deadline guard's kill beside other lanes, on its first reading: withdrawn and read again at the
-                    // tail of the sweep, as a cooperative timeout is (#320), so a squeeze that passes decides it (#854).
-                    // Pending until then, so a Ctrl-C leaves it unscored; enqueued once the lane has finished with it.
-                    status = MutantStatus.Pending;
-                    requeueGuardKill = true;
-                    Interlocked.Increment(ref TimeoutRequeues);
-                    ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
-                    TraceVerdict(status, "guard-kill-requeued", r.Passed, r.Failed, requeued: mutantSpan is not null);
                 }
                 else
                 {
@@ -5816,16 +5802,6 @@ public static partial class Orchestrator
                 if (!auditPass)
                 {
                     ui.WarmFinished(lane, m, status, r.Cancelled && !killRecheckToCold, hardKill: false);
-                }
-
-                if (requeueGuardKill)
-                {
-                    if (!auditPass)
-                    {
-                        ui.WarmRequeued(lane, m, coopTimeout: false);
-                    }
-
-                    queue.Enqueue(m);
                 }
 
                 // Alone, the read confirmed the kill unless it survived or stayed unscored (#854).

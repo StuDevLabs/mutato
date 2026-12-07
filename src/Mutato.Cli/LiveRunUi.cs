@@ -595,16 +595,13 @@ public sealed class LiveRunUi : RunUi
 
     // The inverse of CountOutcome for a withdrawn timeout: the mutant is going back in the queue, so the
     // progress line and the timeout tile must give it back.
-    public override void WarmRequeued(int lane, Mutant m, bool coopTimeout = true)
+    public override void WarmRequeued(int lane, Mutant m)
     {
         _eta?.WarmRequeued(m.Id);
         Post(() =>
         {
             _finished--;
-            if (coopTimeout)
-            {
-                _timeoutCount--;
-            }
+            _timeoutCount--;
         });
     }
 

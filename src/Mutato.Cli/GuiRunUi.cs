@@ -214,9 +214,9 @@ internal sealed class GuiRunUi : RunUi
         });
     }
 
-    public override void WarmRequeued(int lane, Mutant m, bool coopTimeout = true)
+    public override void WarmRequeued(int lane, Mutant m)
     {
-        inner.WarmRequeued(lane, m, coopTimeout);
+        inner.WarmRequeued(lane, m);
         Warm(lane, m.Id, "requeue");
     }
 

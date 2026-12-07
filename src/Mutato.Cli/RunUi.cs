@@ -138,10 +138,8 @@ public abstract class RunUi : IAsyncDisposable
     /// <summary>A timeout verdict is being WITHDRAWN: the lane recycled its worker on a burst of
     /// timeouts across distinct mutants, and this one goes back in the queue to be re-scored once
     /// in a fresh process (#297). Undoes the <see cref="WarmFinished"/> that already counted it,
-    /// so a requeued mutant is tallied once — not twice, and never past the denominator.
-    /// <paramref name="coopTimeout"/>: it was counted as a cooperative timeout; a deadline guard's kill beside other
-    /// lanes (#854) is requeued too, counted Pending.</summary>
-    public abstract void WarmRequeued(int lane, Mutant m, bool coopTimeout = true);
+    /// so a requeued mutant is tallied once — not twice, and never past the denominator.</summary>
+    public abstract void WarmRequeued(int lane, Mutant m);
     public abstract void Respawn(int lane);
     /// <summary>A warm-first mutant got through its named tests and joins the cold phase mid-sweep
     /// (#387), so the cold total grows. Its <see cref="WarmFinished"/> counted the warm half.</summary>
@@ -307,15 +305,11 @@ public sealed class PlainRunUi : RunUi
         }
     }
 
-    // A coop-timeout's requeue unwinds both counters; a deadline guard's kill was counted Pending, so only one.
-    public override void WarmRequeued(int lane, Mutant m, bool coopTimeout = true)
+    // Every requeue was a coop-timeout when it was counted, so both counters unwind.
+    public override void WarmRequeued(int lane, Mutant m)
     {
         Interlocked.Decrement(ref _done);
-        if (coopTimeout)
-        {
-            Interlocked.Decrement(ref _coopTimeouts);
-        }
-
+        Interlocked.Decrement(ref _coopTimeouts);
         _eta?.WarmRequeued(m.Id);
     }
 

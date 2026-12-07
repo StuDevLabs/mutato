@@ -287,14 +287,15 @@ re-times-out and keeps its Killed; the single retry is what keeps a squeeze or a
 from fabricating and a hang from looping. Placement at the tail is the work — it is also
 what rescues a target with seconds of one-time cost, where the first mutant in every
 lane can time out on the opening rerun alone and the retry lands in a now-warm worker.
-A deadline guard's kill gets the same retry when other lanes run (#854). With other lanes
-running, a retry that ends the same way again doesn't keep its Killed: it goes to the
-**alone re-score**, since a neighbour's mutant can still be there.
+With other lanes running, a retry that times out again doesn't keep its Killed: it goes
+to the **alone re-score**, since a neighbour's mutant can still be there (#854). A
+deadline guard's kill gets no retry: beside other lanes it goes to the alone re-score
+on its first reading.
 
 **Alone re-score**:
 The pass after every warm lane and cold run is done that reads each held timeout kill
 again on one lane (#858, #854): a hard kill beside other lanes or before any test of its
-own started, a coop-timeout or deadline guard's kill whose requeue ended the same way, and
+own started, a coop-timeout whose requeue timed out again, a deadline guard's kill, and
 any of these while another lane's mutant spun (**spin**). The reading alone decides the
 verdict. It goes most doubtful first and stops after 5 in a row are killed again (hung,
 failed a test, crashed), except for kills beside a spin, which it always reads and which

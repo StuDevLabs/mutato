@@ -47,11 +47,10 @@ public class AloneRescoreTests
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: false, contended: true)).IsFalse();
         // The requeue times out too, beside the neighbour that may still hold the lock.
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: true, contended: true)).IsTrue();
-        // A deadline guard's kill too: requeued first (Humanizer's held kills mostly failed a test once read again), and
-        // held when its requeue ends the same way.
-        await Assert.That(
-            AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: false, contended: true)).IsFalse();
-        await Assert.That(AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: true, contended: true)).IsTrue();
+        // A deadline guard's kill is held on its first reading: a requeue would run each of Kevlar's ~130 genuine guard
+        // hangs to its full budget again (warm phase 334-354 s on main, 408-521 s with it), and the alone pass stops on
+        // a run of confirmed kills anyway.
+        await Assert.That(AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: false, contended: true)).IsTrue();
         // One lane: nothing else ran, so the timeout stands.
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: true, contended: false)).IsFalse();
         await Assert.That(
@@ -75,23 +74,6 @@ public class AloneRescoreTests
     }
 
     [Test]
-    public async Task A_deadline_guards_kill_beside_other_lanes_is_requeued_once()
-    {
-        // #854: as a cooperative timeout is (#320), so a squeeze that passes decides it on the second reading.
-        await Assert.That(AloneRescore.RequeuesGuardKill(deadlineKill: true, requeuedBefore: false, contended: true))
-            .IsTrue();
-        // Once only: the second is held, or kept.
-        await Assert.That(AloneRescore.RequeuesGuardKill(deadlineKill: true, requeuedBefore: true, contended: true))
-            .IsFalse();
-        // One lane: no hold waits on a second reading, so a guard's kill stands on its first, as before.
-        await Assert.That(AloneRescore.RequeuesGuardKill(deadlineKill: true, requeuedBefore: false, contended: false))
-            .IsFalse();
-        // A test's own failure is no guard's kill.
-        await Assert.That(AloneRescore.RequeuesGuardKill(deadlineKill: false, requeuedBefore: false, contended: true))
-            .IsFalse();
-    }
-
-    [Test]
     public async Task A_cooperative_timeout_before_any_test_of_its_own_started_is_never_held()
     {
         // Alone it would come out no verdict (#858's no-test rule), where its requeue's reading scores the hang Killed:
@@ -101,7 +83,7 @@ public class AloneRescoreTests
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: false, contended: true,
             besideSpin: true, noTestStarted: true)).IsFalse();
         // A deadline guard's kill failed a test of its own: a verdict alone too.
-        await Assert.That(AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: true, contended: true,
+        await Assert.That(AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: false, contended: true,
             noTestStarted: true)).IsTrue();
     }
 
