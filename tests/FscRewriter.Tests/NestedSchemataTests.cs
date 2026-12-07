@@ -84,18 +84,27 @@ public class NestedSchemataTests
     }
 
     [Test]
-    public async Task A_closure_built_in_a_parents_arm_keeps_its_childrens_schemata()
+    // The lambda as the `+` site's own child, and below an eager site of its own (the `- 0`),
+    // which a parent's arm copies as plain text everywhere but inside the lambda.
+    [Arguments("k + keep (fun (x: int) -> x * 2)")]
+    [Arguments("k + (keep (fun (x: int) -> x * 2) - 0)")]
+    public async Task A_closure_built_in_a_parents_arm_keeps_its_childrens_schemata(string make)
     {
         // The exception csc-mutato's Deschema makes too: a closure built while the parent's
         // mutant is active can be kept and called after it, under another mutant. `make` saves
         // one from inside the `+` site's slice; called under the `*` mutant later, the copy the
         // `-` arm built must still run that mutant.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Rewrite($$"""
             namespace Probe
 
             module Deferred =
                 let mutable saved: int -> int = id
-                let make (k: int) = k + (saved <- (fun (x: int) -> x * 2); 0)
+
+                let keep (f: int -> int) =
+                    saved <- f
+                    0
+
+                let make (k: int) = {{make}}
                 let callSaved (x: int) = saved x
             """);
         var plus = r.Catalog.Single(m => m.Op == "+");

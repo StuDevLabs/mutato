@@ -3145,10 +3145,10 @@ let private statementRemovalRows (cx: FileScan) (head: SynExpr) =
                      }))
     ]
 
-/// Code that can run after the expression that builds it has returned (#853): a lambda or a
-/// `function`, an object expression's members, `lazy`, a computation expression (any builder,
-/// `seq` and `async` among them), and every binding (a local function's body is a closure; a
-/// value binding comes along on the same safe side). An arm that builds a closure can see it
+/// Code that can run after the expression that builds it has returned (#853): a lambda, a
+/// `function` or an `_.Member` shorthand, an object expression's members, `lazy`, a
+/// computation expression (any builder, `seq` and `async` among them), and every binding (a
+/// local function's body is a closure; a value binding comes along on the same safe side). An arm that builds a closure can see it
 /// kept and called later, under another mutant, so `render` keeps the schemata inside it live
 /// there, as csc-mutato's `Deschema` keeps lambdas and query clauses.
 let private deferredSpans
@@ -3162,6 +3162,7 @@ let private deferredSpans
         match e with
         | SynExpr.Lambda _
         | SynExpr.MatchLambda _
+        | SynExpr.DotLambda _
         | SynExpr.ObjExpr _
         | SynExpr.Lazy _
         | SynExpr.ComputationExpr _ ->
@@ -3542,19 +3543,28 @@ let rec private render
         // `||` chain rendered past the wrapper's memory. A child's schema lives on in the
         // parent's `else` arm, the only place it can run, and its blame spans with it.
         // Deferred code is the exception, as in csc-mutato's `Deschema`: a closure the arm
-        // builds can be kept and called after this mutant, under another, so a child inside
-        // one keeps its schema.
+        // builds can be kept and called after this mutant, under another, so a descendant
+        // inside one keeps its schema, however many eager sites lie between it and the arm.
+        let inside = deferred |> List.filter (fun (ds, de) -> ds >= s0 && de <= s1)
+
+        let rec plain (n: Node) =
+            if inside |> List.exists (fun (ds, de) -> ds <= n.C.Start && n.C.End <= de) then
+                schema n
+            elif inside |> List.exists (fun (ds, de) -> ds < n.C.End && de > n.C.Start) then
+                // A deferred span lies within this child: copy it as written, down to there.
+                for g in n.Children do
+                    if g.C.Start >= cur then
+                        appendOriginal g.C.Start
+                        plain g
+
+                appendOriginal n.C.End
+            else
+                appendOriginal n.C.End
+
         for n in nodes do
             if n.C.Start >= cur then
                 appendGap n.C.Start
-
-                if
-                    deferred
-                    |> List.exists (fun (ds, de) -> ds >= s0 && de <= s1 && ds <= n.C.Start && n.C.End <= de)
-                then
-                    schema n
-                else
-                    appendOriginal n.C.End
+                plain n
 
         appendGap s1
         sb.ToString(), spans
