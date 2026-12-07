@@ -181,7 +181,7 @@ public static class SummaryRenderer
         // #858: verdicts this run took from a second reading, alone, rather than from a hard kill.
         if (s.Alone.Held > 0)
         {
-            yield return ("trust", $"{C(color, Gold, $"{s.Alone.Held} hard kill(s) re-scored alone")} "
+            yield return ("trust", $"{C(color, Gold, s.Alone.Lead)} "
                 + C(color, "dim", $"— {s.Alone.Row}"));
         }
         // Both #170 rows can invalidate everything above them, so they sit directly under the

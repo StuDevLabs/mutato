@@ -1302,11 +1302,12 @@ public static partial class Orchestrator
         { TracePhase = phase };
         await rescore.RunAsync(1);
         sweep.TakeTimeouts(rescore);
-        // Left once the re-score stopped on a run of real hangs: scored as first read. Not on an abort, which leaves
-        // them unscored as it leaves any mutant the run didn't get to.
+        // Left once the re-score stopped on a run of real hangs: scored as first read. Not on an abort, nor when no
+        // worker started to read them: nothing confirmed those kills, so they stay unscored, as any mutant the run
+        // didn't get to.
         var untaken = rescore.Untaken.Select(m => m.Id).ToHashSet();
         var kept = 0;
-        if (!abort.IsCancellationRequested)
+        if (AloneRescore.KeepsUnread(rescore.StoppedOnHangs, abort.IsCancellationRequested))
         {
             foreach (var h in held.Where(h => untaken.Contains(h.M.Id)))
             {
@@ -1323,10 +1324,11 @@ public static partial class Orchestrator
             Survived: status.Count(x => x == MutantStatus.Survived),
             TestKilled: status.Count(x => x == MutantStatus.Killed) - hung,
             HungAgain: hung,
-            Unscored: status.Count(x => x == MutantStatus.Pending) + (held.Count - read.Count - kept),
-            Kept: kept);
+            Unscored: status.Count(x => x == MutantStatus.Pending),
+            Kept: kept,
+            NotRead: held.Count - read.Count - kept);
         ui.Note(
-            $"  alone     : {held.Count} hard kill(s) re-scored alone in {t.Elapsed.TotalSeconds:F1}s: {sweep.AloneTally.Outcome}");
+            $"  alone     : {sweep.AloneTally.Lead} in {t.Elapsed.TotalSeconds:F1}s: {sweep.AloneTally.Outcome}");
     }
 
     private static async Task RecheckSnapshotKillsAsync(WarmSweep sweep, ColdPhaseOutcome coldOutcome, WorkerPool pool,
@@ -3297,7 +3299,13 @@ public static partial class Orchestrator
         public readonly ConcurrentDictionary<int, (string Uid, string? Detail)> Killers = new();
     }
 
-    private enum SweepKind
+    /// <summary>Whether a sweep reads each mutant in a worker no other mutant ran in: the rechecks that re-decide a
+    /// reading, and have no clean replay or unreached re-read of their own to catch what an earlier mutant left cached
+    /// (#858).</summary>
+    internal static bool FreshWorkerEach(SweepKind kind) =>
+        kind is SweepKind.SharedFailureRecheck or SweepKind.AloneRescore;
+
+    internal enum SweepKind
     {
         /// <summary>The pass that scores the run.</summary>
         Scoring,
@@ -3561,6 +3569,10 @@ public static partial class Orchestrator
         // lane then takes no more mutants, and those left keep the kill they were first read with.
         private int hardAgainStreak;
         private volatile bool stopAlone;
+
+        /// <summary>Whether the alone re-score stopped on <see cref="AloneRescore.StreakToStop"/> hangs in a row, rather
+        /// than for want of a worker.</summary>
+        public bool StoppedOnHangs => stopAlone;
 
         /// <summary>The mutants this sweep never took from its queue: what the alone re-score left once it stopped.</summary>
         public IReadOnlyCollection<Mutant> Untaken => queue.ToArray();
@@ -4707,10 +4719,10 @@ public static partial class Orchestrator
                     return true;
                 }
 
-                // A shared-failure recheck decides each mutant where nothing has run before it: a lane's first worker
-                // is, any later one is replaced first.
-                if (sweepKind == SweepKind.SharedFailureRecheck && ReferenceEquals(worker, lastSized)
-                    && !await MoveToFreshWorkerAsync("shared-failure"))
+                // A shared-failure recheck, and the alone re-score (#858), decide each mutant where nothing has run
+                // before it: a lane's first worker is, any later one is replaced first.
+                if (FreshWorkerEach(sweepKind) && ReferenceEquals(worker, lastSized)
+                    && !await MoveToFreshWorkerAsync(SweepTag))
                 {
                     return;
                 }
@@ -5331,10 +5343,11 @@ public static partial class Orchestrator
                                 ui.WarmFinished(lane, m, MutantStatus.Pending, coopTimeout: false, hardKill: true);
                             }
                         }
-                        else if (sweepKind == SweepKind.AloneRescore && noTest)
+                        else if (sweepKind == SweepKind.AloneRescore
+                            && AloneRescore.NoTestAlone(exitCode, worker.Prg, worker.LastRunStarted))
                         {
                             // Alone too, no test of its own started: nothing ran that could decide it, so it stays
-                            // unscored (#858).
+                            // unscored (#858). Not a crash of the worker's own, which is the mutant's doing.
                             ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds,
                                 reason: $"{path}: hard-killed before any of its tests started, beside other lanes and "
                                 + "again alone; no test ran, so it is unscored");
@@ -5370,11 +5383,15 @@ public static partial class Orchestrator
                     continue;
                 }
                 Interlocked.Add(ref WarmMs, t.ElapsedMilliseconds);
-                // Alone, a cooperative timeout is a hang confirmed as much as a hard kill is; any other answer breaks
-                // the run of them (#858).
+                // Alone, an answer with no test of the mutant's own run is no verdict, as a hard kill before one is
+                // (#858): left unscored, never the under-run's or the timeout's Killed.
+                bool noTestAlone = sweepKind == SweepKind.AloneRescore
+                    && AloneRescore.AnsweredNoTest(r, worker.Prg, worker.LastRunStarted);
+                // Alone, a cooperative timeout in a test is a hang confirmed as much as a hard kill is; any other answer
+                // breaks the run of them (#858).
                 if (sweepKind == SweepKind.AloneRescore)
                 {
-                    if (!r.Cancelled)
+                    if (!r.Cancelled || noTestAlone)
                     {
                         Interlocked.Exchange(ref hardAgainStreak, 0);
                     }
@@ -5383,7 +5400,7 @@ public static partial class Orchestrator
                         stopAlone = true;
                     }
                 }
-                if (r.Cancelled && !killRecheckToCold) // cooperative timeout (worker still alive); a fresh read's goes cold
+                if (r.Cancelled && !killRecheckToCold && !noTestAlone) // cooperative timeout (worker still alive); a fresh read's goes cold
                 {
                     Interlocked.Increment(ref TimeoutKilled);
                 }
@@ -5420,6 +5437,14 @@ public static partial class Orchestrator
                     TraceVerdict(status, "clean-replay-cold", r.Passed, r.Failed);
                     CleanReplayCold.TryAdd(m.Id, 0);
                     DeferToCold(m, t.ElapsedMilliseconds, ref CleanReplaysToCold, coldVerdict: true);
+                }
+                else if (noTestAlone)
+                {
+                    status = MutantStatus.Pending;
+                    ledger.Record(m.Id, status, t.ElapsedMilliseconds,
+                        reason: $"{path}: no test of its own ran, beside other lanes and again alone, so it is unscored");
+                    Interlocked.Increment(ref NoTestTwice);
+                    TraceVerdict(status, "no-test-twice", r.Passed, r.Failed);
                 }
                 else if (r.UnderRan(tests.Length))
                 {
