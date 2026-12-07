@@ -95,6 +95,40 @@ public class VsTestHostTests
         await NUnitSuiteRunsWithExactVerdicts("NUnit3VsTest", "vstest");
     }
 
+    [Test, NotInParallel("fixture:MixedAdapterVsTest")]
+    public async Task Each_case_of_a_two_adapter_suite_runs_on_its_own_adapter()
+    {
+        // #851: TestBase.Tests has MSTest 1.1.18 and NUnit3TestAdapter beside it. NUnit stamps its cases
+        // executor://NUnit3TestExecutor, which System.Uri prints as executor://nunit3testexecutor/, so the executor
+        // lookup missed and every NUnit case went to the first adapter loaded, MSTest. Its 1.x executor threw
+        // ArgumentNullException on a case without an MSTest class name, and the coverage pass crashed.
+        const string fixture = "MixedAdapterVsTest";
+        Harness.CleanFixture(fixture);
+        var fx = Harness.Fixture(fixture);
+        var report = Path.Combine(Harness.ScratchDir("mixed-adapter-vstest"), "report.json");
+
+        var r = Harness.Mutate(fixture,
+            "--project", Path.Combine(fx, fixture, fixture + ".csproj"),
+            "--test-project", Path.Combine(fx, fixture + ".Tests", fixture + ".Tests.csproj"),
+            "--json", report,
+            "--workers", "2");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0, got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("host: vstest");
+        await Assert.That(r.StdOut).Contains("MSTest.TestAdapter.dll");
+        await Assert.That(r.StdOut).Contains("NUnit3.TestAdapter.dll");
+        await Assert.That(r.StdOut).Contains("baseline green");
+
+        var rows = Harness.ParseReport(report);
+
+        string StatusOf(string replacement) =>
+            rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // only the NUnit test reaches Add
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Killed"); // only the MSTest test reaches Twice
+    }
+
     [Test, NotInParallel("fixture:NUnitStderrVsTest")]
     public async Task NUnit_3_13_suite_that_writes_to_stderr_survives_the_coverage_pass()
     {
