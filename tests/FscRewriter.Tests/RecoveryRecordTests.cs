@@ -121,6 +121,25 @@ public class RecoveryRecordTests
         await Assert.That(rec.Collected).IsGreaterThan(0).Because(dump);
     }
 
+    /// <summary>#853: the wrapper failing in itself (SageTUI: out of memory while rendering) compiled the original
+    /// sources and left no catalog and no record, so the CLI could only guess, and guessed "skipped as up to date". It
+    /// is a bail like any other, said in the record, as csc-mutato already does; the catalog an earlier step wrote goes
+    /// with it, since the assembly built is the original.</summary>
+    [Test]
+    public async Task A_wrapper_failure_is_a_bail_with_its_reason()
+    {
+        var r = Snippets.RunWrapper(Clean,
+            extraEnv: new Dictionary<string, string> { ["MUTATO_FAULT_BAIL"] = "throw" });
+        var dump = string.Join("\n", r.Log) + "\n" + r.Output;
+        var rec = r.Recovery ?? throw new InvalidOperationException(dump);
+
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because(dump);
+        await Assert.That(r.Catalog).IsEmpty().Because(dump);
+        await Assert.That(rec.Outcome).IsEqualTo("bail").Because(dump);
+        await Assert.That(rec.Reason).StartsWith("wrapper error: ").Because(dump);
+        await Assert.That(rec.Kept).IsEqualTo(0).Because(dump);
+    }
+
     [Test]
     public async Task A_clean_run_still_writes_a_record_and_it_accounts_for_every_candidate()
     {

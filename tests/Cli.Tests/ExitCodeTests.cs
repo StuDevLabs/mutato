@@ -145,6 +145,22 @@ public class ExitCodeTests
             .IsEqualTo(1);
     }
 
+    [Test]
+    public async Task A_timeout_below_the_budget_floor_is_refused()
+    {
+        // A 1 s ceiling under the 1.5 s per-mutant floor crashed the scheduler after the baseline (#857 review): refused
+        // before anything is built, from the flag or the config alike.
+        await Assert.That(SweepBudget.MinTimeoutSec).IsEqualTo(2);
+        foreach (var seconds in new[] { 1, 0, -3 })
+        {
+            await Assert.That(Orchestrator.TimeoutRefusal(seconds))
+                .IsEqualTo(
+                    $"timeout must be at least 2 seconds (the least budget a mutant gets is 1.5 s), got {seconds}");
+        }
+        await Assert.That(Orchestrator.TimeoutRefusal(2)).IsNull();
+        await Assert.That(Orchestrator.TimeoutRefusal(null)).IsNull();
+    }
+
     string WriteConfig(string json)
     {
         var path = Path.Combine(dir, "config.json");
