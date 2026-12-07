@@ -137,7 +137,10 @@ in some of them. Those tests reached the point in the coverage pass, but the wor
 pattern cache, a table filled on first use, a memo) from an earlier mutant's run, so they passed without running it:
 passes that tested nothing. The runtime notes when, and in which test, the active mutant's `IsActive` call runs, and such a
 survivor is read again in a fresh worker, where the mutant is active before anything is cached; a kill there is vetted
-as the survivor read of last run's kill is (see Reused verdict). It catches what the first-touch scan can't: a cache
+as the survivor read of last run's kill is (see Reused verdict). One whose point ran in none of its tests in a fresh
+worker either (that read, or its first run when that was already in a fresh worker) has the wrong covering tests, since
+no cache answered there: a host that credited the point to a neighbouring test (#855), or a test that reaches it only
+after another ran. A cold full-suite run decides it. It catches what the first-touch scan can't: a cache
 keyed on input, which other tests keep reaching, and a suite the scan stands down on. First-touch mutants left warm
 over the reroute budget have their own read (see First-touch read). Not caught: a point that runs on every call while
 only its effect is cached (#599). `MUTATO_UNREACHED_RECHECK=0` turns it off.
