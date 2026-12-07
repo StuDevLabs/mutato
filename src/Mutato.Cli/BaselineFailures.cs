@@ -124,11 +124,20 @@ internal static class BaselineFailures
                 + " holds no copy of it.");
             if (testsProject is not null && FetchedCopy(name, testsProject, testOutput) is { } fetched)
             {
-                lines.Add($"  a copy is at {Path.GetRelativePath(relativeTo, fetched)}: a build step that fetches a library"
-                    + " and a wildcard item that copies it into the output");
+                var at = Path.GetRelativePath(relativeTo, fetched);
+                if (InBin(fetched))
+                {
+                    // A build output's copy shows no fetch step racing a wildcard, and nothing says a build deploys it.
+                    lines.Add($"  a copy is at {at}, but the test build doesn't deploy it; check that `dotnet test` loads"
+                        + " it.");
+                    continue;
+                }
+
+                lines.Add($"  a copy is at {at}. If a build step fetches it there and a wildcard item copies it into the"
+                    + " output, the two");
                 lines.Add("  miss each other on the first build of a fresh clone (MSBuild reads the wildcard before the step"
-                    + " runs; `dotnet test` fails the same way).");
-                lines.Add("  rerun mutato: the next build copies it.");
+                    + " runs; `dotnet test` fails the same way):");
+                lines.Add("  rerun mutato, and the next build may copy it.");
             }
             else
             {
@@ -146,10 +155,10 @@ internal static class BaselineFailures
     static readonly Regex NativeLoadFailure = new(@"Unable to load (?:shared library|DLL) '(?<name>[^']+)'");
 
     /// <summary>The library a <c>DllImport</c> names, without a folder or a native extension: "duckdb" of
-    /// "runtimes/linux-x64/native/libduckdb.so".</summary>
+    /// "runtimes/linux-x64/native/libduckdb.so" and of "libduckdb.so.1".</summary>
     static string LibraryName(string imported)
     {
-        var file = Path.GetFileName(imported.Replace('\\', '/'));
+        var file = VersionedSo.Replace(Path.GetFileName(imported.Replace('\\', '/')), ".so");
         foreach (var ext in NativeExtensions)
         {
             if (file.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
@@ -163,6 +172,9 @@ internal static class BaselineFailures
     }
 
     static readonly string[] NativeExtensions = [".so", ".dll", ".dylib"];
+
+    /// <summary>A versioned shared object's suffix: ".so.1", ".so.1.2.3".</summary>
+    static readonly Regex VersionedSo = new(@"\.so(?:\.\d+)+$", RegexOptions.IgnoreCase);
 
     /// <summary>Whether <paramref name="file"/> is a build of the native library <paramref name="name"/>: duckdb.dll,
     /// libduckdb.so, libduckdb.so.1, libduckdb.dylib.</summary>
@@ -226,16 +238,20 @@ internal static class BaselineFailures
             .Distinct(PathCanon.Comparer)
             .SelectMany(folder => CopiesOf(name, folder))
             .Where(f => !Under(f, output))
-            .Select(f => (Path: f, Segments: f.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)))
-            .OrderBy(f => f.Segments.Contains("bin"))
-            .ThenBy(f => !f.Segments.Contains(RuntimeInformation.RuntimeIdentifier, StringComparer.OrdinalIgnoreCase))
-            .Select(f => f.Path)
+            .OrderBy(InBin)
+            .ThenBy(f => !Segments(f).Contains(RuntimeInformation.RuntimeIdentifier, StringComparer.OrdinalIgnoreCase))
             .FirstOrDefault();
 
         static bool Under(string path, string folder) =>
             Path.GetRelativePath(folder, path) is var rel && !Path.IsPathRooted(rel) && rel != ".."
             && !rel.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
+
+    /// <summary>Whether a path lies in a bin/ folder: a build's output, not where a build step fetched a library.
+    /// </summary>
+    static bool InBin(string path) => Segments(path).Contains("bin");
+
+    static string[] Segments(string path) => path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
     /// <summary>"  499 of 501 failures are [Integration] tests": a leading [tag] or a class that at least four in five
     /// of the listed failures share. Null when none does, or when the report already names every failure.</summary>

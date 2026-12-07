@@ -85,6 +85,39 @@ public class NativeLibraryHintTests
     }
 
     [Test]
+    public async Task A_copy_in_a_build_output_is_named_without_the_first_build_explanation()
+    {
+        // #864 review: a referenced project's bin/Release/ copy shows no fetch step racing a wildcard, and nothing says
+        // another build deploys it.
+        var tests = DuckDbLayout();
+        Touch("DuckDB.NET.Bindings/bin/Release/net8.0/libduckdb.so");
+
+        var hint = BaselineFailures.NativeLibraryHint([DuckDbFailure()], TestOutput, dir, tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(Path.Combine("DuckDB.NET.Bindings", "bin", "Release", "net8.0",
+            "libduckdb.so"));
+        await Assert.That(hint).DoesNotContain("fresh clone");
+        await Assert.That(hint).DoesNotContain("next build");
+        await Assert.That(hint).Contains("dotnet test");
+    }
+
+    [Test]
+    public async Task A_versioned_so_import_matches_its_copy()
+    {
+        // #864 review: DllImport("libduckdb.so.1") is a valid name, and its copy is libduckdb.so.1.
+        var tests = DuckDbLayout();
+        Touch("DuckDB.NET.Test/bin/mutato-Debug/net8.0/libduckdb.so.1");
+        var failure = DuckDbFailure().Replace("'duckdb'", "'libduckdb.so.1'");
+
+        var hint = BaselineFailures.NativeLibraryHint([failure], TestOutput, dir, tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains("'duckdb'");
+        await Assert.That(hint).Contains("though the test output has libduckdb.so.1");
+    }
+
+    [Test]
     public async Task No_copy_anywhere_still_names_the_library_and_the_empty_output()
     {
         var tests = DuckDbLayout();
