@@ -159,7 +159,7 @@ public class TargetCompilesTests
     public async Task A_catalog_for_another_framework_than_the_loaded_one_is_named(string catalog, string loaded,
         bool named)
     {
-        await Assert.That(Mutato.Cli.Orchestrator.CatalogFrameworkMismatch(catalog, loaded) is not null).IsEqualTo(
+        await Assert.That(Mutato.Cli.Run.Orchestrator.CatalogFrameworkMismatch(catalog, loaded) is not null).IsEqualTo(
             named);
     }
 }

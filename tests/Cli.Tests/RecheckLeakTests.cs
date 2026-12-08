@@ -138,6 +138,6 @@ public class RecheckLeakTests
             .Contains("NO verdict here is reproducible");
     }
 
-    private static string? TrustRow(Mutato.Cli.RunSummary s) =>
+    private static string? TrustRow(Mutato.Cli.Presentation.RunSummary s) =>
         SummaryRenderer.Render(s, color: false).SingleOrDefault(l => l.StartsWith("  trust ", StringComparison.Ordinal));
 }

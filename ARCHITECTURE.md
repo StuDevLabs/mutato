@@ -29,13 +29,13 @@ reference to the agent, and the agent carries nothing extra into the suite's pro
 
 ## The CLI process today
 
-`Mutato.Cli` holds 46,139 of the 66,305 lines in `src/`: 112 files, one folder, one namespace, every type in one
-assembly. 61 of its types are `public` in an executable. `Orchestrator.cs` and `Orchestrator.Suite.cs` are 8,930
-lines of that, with `DriveLaneAsync` at about 1,160 lines. Every module below has some code inside them.
+`Mutato.Cli` holds 42,467 of the 66,485 lines in `src/`, in one folder and namespace per module below. `Run/`'s
+`Orchestrator.cs` and `Orchestrator.Suite.cs` are 8,932 lines of that, with `DriveLaneAsync` at about 1,160 lines.
+Every other module has some code inside them.
 
 ## Modules in the CLI process
 
-Each module gets a folder and a namespace (`Mutato.Cli.<Module>`). Lines are today's files only, not counting
+Each module has a folder and a namespace (`Mutato.Cli.<Module>`). Lines are today's files only, not counting
 what moves out of `Orchestrator`.
 
 | Module | Owns | Interface (sketch) | Today | Lines |
@@ -48,13 +48,13 @@ what moves out of `Orchestrator`.
 | **Coverage** | The baseline and coverage passes, and routing each mutant (warm, cold, first-touch, uncovered). | `CoverAsync(Suite, RunBuild) → SuiteCoverage` | `CoverageMap` `FirstTouchScan` `BaselineFailures` `RecheckLeak` `SharedFailures` `IsolationAudit` + `RunBaselineAsync`, `SuiteRun.CoverAsync`/`Mine`/`Route`, snapshot rechecks | 1,428 |
 | **History** | Remembering verdicts between runs, and saying when one may be reused. | `Priors For(MutantKey)`, `Reuse(...)`, `Save(...)` | `RunHistory` `HistoryStore` `TestCodeFingerprint` `VerdictEpoch` `IdBases` `RecheckMemory` + `ReuseFromHistory` `ObserveVerdicts` `MergeObserved` | 3,676 |
 | **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `SweepAsync(SuiteCoverage, Priors) → readings` | `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` + `WarmSweep`, `DriveLaneAsync`, `RunOneMutantAsync` | 3,927 |
-| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle() → Outcome`, `SuiteVerdicts.Merge` | `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `Mutato/VerdictLedger` + the policy now inside `DriveLaneAsync` | 513 |
-| **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `Mutato/ReportSchema` `Mutato/ReportTests` `Mutato/MutantPresenter` + `Orchestrator.Report` | 4,001 |
+| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle() → Outcome`, `SuiteVerdicts.Merge` | `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `VerdictLedger` + the policy now inside `DriveLaneAsync` | 513 |
+| **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `ReportSchema` `ReportTests` `MutantPresenter` + `Orchestrator.Report` | 4,001 |
 | **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. The only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `BuildProgress` | 5,310 |
 | **Tracing** | The opt-in run trace. | `RunTrace` | `RunTrace` `RunTraceListener` | 784 |
-| **Model** | The in-memory mutant: identity, source span, status. Everything may reference it. | `Mutant`, `MutantStatus`, `SourceInfo` | `Mutato/Mutant` | 164 |
+| **Model** | The in-memory mutant: identity, source span, status. Everything may reference it. | `Mutant`, `MutantStatus`, `SourceInfo` | `Mutant` | 164 |
 | **Worker contract** | What both sides of the worker seam must agree on. Lives in `src/Mutato.Agent/Contract/`. | protocol records, exit codes, host registry | `WorkerProtocol` `TestSelection` `TestHostRegistry` `ColdBudget` `SuitePass` `SnapshotFiles` `AssemblyAttributes` `QuirkSwitches` | 1,813 |
-| **Infra** | Small file and process helpers. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` | 496 |
+| **Infra** | Small file and process helpers. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` `Posix` | 525 |
 
 **Worker side** (`src/Mutato.Agent/`, outside the CLI): `AgentEntry` `HostFactory` `WarmHostLoop` `RunSink`
 `CarriedExceptions` `SuiteQuirks` `BindMissOdometer` `IsolatedMtpHost` and the five hosts. Its tests are
@@ -75,6 +75,16 @@ Presentation: reached only through IRunUi, passed in by Commands.
 - `Verdicts` references nothing but `Model`. That keeps verdict policy unit-testable without a worker.
 - `Sweep` asks `Verdicts` what to do next. It doesn't decide.
 - The worker side references `Worker contract` and `HostContract` only.
+
+Where today's `using` lines break these rules, which is what steps 6 to 8 untangle:
+
+- `Run` is reached from `Commands` (allowed) and from `History` (`RunHistory`), `Sweep` (`WorkerPool`), `Verdicts`
+  (`AloneRescore`) and `Records` (`RunQueries`).
+- `Commands` is reached from `Run`, `Records`, `Setup` and `Presentation`.
+- `Verdicts` reaches `Build`, `Coverage`, `History`, `Run` and `Sweep`: `TrustNotes` reads every module's counters,
+  and `AloneRescore` drives a lane.
+- `Presentation` is reached directly from `Build`, `Coverage`, `Setup`, `Records` and `Infra` (`AbortSignal`).
+- `Tracing` reaches `Build` and `Sweep`.
 
 ## Conventions
 

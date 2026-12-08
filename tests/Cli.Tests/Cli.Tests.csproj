@@ -19,6 +19,24 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The CLI's module namespaces: a test reaches into whichever modules it pins. -->
+    <Using Include="Mutato.Cli.Build" />
+    <Using Include="Mutato.Cli.Commands" />
+    <Using Include="Mutato.Cli.Coverage" />
+    <Using Include="Mutato.Cli.History" />
+    <Using Include="Mutato.Cli.Infra" />
+    <Using Include="Mutato.Cli.Model" />
+    <Using Include="Mutato.Cli.Presentation" />
+    <Using Include="Mutato.Cli.Records" />
+    <Using Include="Mutato.Cli.Run" />
+    <Using Include="Mutato.Cli.Scope" />
+    <Using Include="Mutato.Cli.Setup" />
+    <Using Include="Mutato.Cli.Sweep" />
+    <Using Include="Mutato.Cli.Tracing" />
+    <Using Include="Mutato.Cli.Verdicts" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The xUnit drivers' settings reader, compiled here against the 3.x types as the 3.x driver compiles it. -->
     <Compile Include="..\..\src\Shared\XunitTestConfig.cs" Link="Shared\XunitTestConfig.cs" />
   </ItemGroup>

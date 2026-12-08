@@ -1,0 +1,120 @@
+using Mutato;
+using Mutato.Cli.Model;
+using Mutato.Cli.Verdicts;
+
+namespace Mutato.Cli.Coverage;
+
+/// <summary>
+/// The isolation audit: proof that a run's verdicts do — or don't — depend on the order
+/// mutants happened to be dequeued in.
+/// <para>
+/// A warm lane is one process and one worker-lifetime ALC draining many mutants with no state
+/// reset between them, so any state the code under test (or a dependency) caches at first touch
+/// is frozen by whichever mutant reaches that code FIRST in that lane. Every later mutant in the
+/// lane then runs against the first one's leftovers, which fabricates verdicts in both directions:
+/// an equivalent mutant inheriting a broken cache is reported Killed, and a killable mutant whose
+/// mutation sits in already-cached code is reported Survived. See
+/// <c>docs/REALWORLD-CSLA-ISOLATION.md</c>.
+/// </para>
+/// <para>
+/// mutato cannot detect the hazard by inspection — the state usually lives in a dependency, out of
+/// reach of both source analysis and coverage (which is why the <c>.cctor</c> and <c>*</c>-coverage
+/// cold reroutes miss it). So the audit
+/// measures the <em>symptom</em> instead: re-decide a sample of mutants in a second pass whose lane
+/// composition differs, and diff the verdicts. Agreement is weak evidence — the second pass shares
+/// the warm model, so it can miss contamination both passes reproduce identically — but a
+/// disagreement on an <em>observed</em> verdict proves the verdict is not reproducible.
+/// </para>
+/// <para>
+/// Note the limit of that claim: a divergence proves non-reproducibility, NOT its cause. Leaked
+/// state, genuinely concurrent code whose outcome races, and a randomized test input all produce
+/// one, and only the first is mutato's to fix. So the audit reports the fact and lists the
+/// candidates rather than asserting a mechanism it cannot see.
+/// </para>
+/// <para>
+/// "Observed" is the load-bearing qualifier. Some verdicts are
+/// <em>inferred</em> rather than observed: a mutant that hangs past its budget, trips the
+/// cooperative timeout, or whose covering tests under-ran is scored Killed on the conservative
+/// principle that an untrusted run is not a survivor. Those verdicts are timing-dependent by
+/// construction — a mutant sitting near its budget boundary flips between any two runs — so
+/// counting them as contamination reports a leak that isn't there. So the audit splits the two:
+/// <see cref="Divergences"/> is evidence, <see cref="Flaky"/> is a timing note.
+/// </para>
+/// </summary>
+internal sealed record IsolationAudit(
+    int Sampled,
+    IReadOnlyList<IsolationAudit.Divergence> Divergences,
+    IReadOnlyList<IsolationAudit.Divergence> Flaky)
+{
+    internal sealed record Divergence(Mutant Mutant, MutantStatus First, MutantStatus Second, string? InferredReason);
+
+    public bool Clean => Divergences.Count == 0;
+
+    /// <summary>
+    /// A deterministic, evenly-spread <paramref name="percent"/>% of the warm mutants: ordered by id,
+    /// so the sample covers every file and type rather than clustering in whichever one happened to
+    /// sort first — and so two runs of the same catalog audit the same mutants.
+    /// </summary>
+    public static List<Mutant> Sample(IReadOnlyList<Mutant> warmCovered, int percent)
+    {
+        if (percent >= 100)
+        {
+            return warmCovered.ToList();
+        }
+
+        var ordered = warmCovered.OrderBy(m => m.Id).ToList();
+        // Pick by target COUNT, not by integer stride: a stride of ceil(100/percent) quantises the
+        // request to 1/n of the catalog (--audit 51..99 would all sample 50%). Round up so a small
+        // percent of a small catalog still audits something rather than nothing.
+        int want = Math.Min(ordered.Count, Math.Max(1, (int)Math.Ceiling(ordered.Count * percent / 100.0)));
+        var sample = new List<Mutant>(want);
+        for (int i = 0; i < want; i++)
+        {
+            // Even spread across the id range rather than a prefix, so the sample still covers every
+            // file and type instead of clustering in whichever one sorts first.
+            sample.Add(ordered[(int)((long)i * ordered.Count / want)]);
+        }
+
+        return sample;
+    }
+
+    /// <summary>
+    /// Compare the audit pass's verdicts against the run's. <paramref name="first"/> is the run's
+    /// authoritative ledger, <paramref name="second"/> the ledger the audit sweep recorded into —
+    /// two independent ledgers, so the audit never touches (and never has to restore) a reported
+    /// verdict; it only reports that one is untrustworthy.
+    /// <para>
+    /// Either pass INFERRING its verdict rather than observing it (hard-kill, cooperative timeout,
+    /// under-run covering set) disqualifies the flip as isolation evidence — those verdicts are
+    /// timing-dependent by construction; otherwise a mutant parked on its budget boundary is
+    /// reported as leaked state.
+    /// </para>
+    /// </summary>
+    public static IsolationAudit Compare(IReadOnlyList<Mutant> sample, VerdictLedger first, VerdictLedger second)
+    {
+        var diverged = new List<Divergence>();
+        var flaky = new List<Divergence>();
+        foreach (var m in sample)
+        {
+            var before = first[m.Id];
+            var after = second[m.Id];
+
+            // Pending means the audit pass was aborted (Ctrl-C) before deciding this mutant, or
+            // the first pass held its hard kill for a reading alone after the audit —
+            // absence of a verdict is not a disagreement.
+            if (after.Status == MutantStatus.Pending || before.Status == MutantStatus.Pending
+                || after.Status == before.Status)
+            {
+                continue;
+            }
+
+            // Either pass inferring its verdict is enough to disqualify the flip as evidence:
+            // the comparison is only sound when both sides actually watched a test pass or fail.
+            var reason = before.InferredReason ?? after.InferredReason;
+            var d = new Divergence(m, before.Status, after.Status, reason);
+            (reason is null ? diverged : flaky).Add(d);
+        }
+
+        return new IsolationAudit(sample.Count, diverged, flaky);
+    }
+}

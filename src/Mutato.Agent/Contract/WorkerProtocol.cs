@@ -536,7 +536,7 @@ internal static class WorkerProtocol
     }
 
     /// <summary>The second pass's files: which mutants ran, the failures' details (<c>.fail</c>), and each failed
-    /// test with the class its host gave it, if any (<c>.failed</c>, <see cref="RecheckLeak"/>).</summary>
+    /// test with the class its host gave it, if any (<c>.failed</c>, <c>RecheckLeak</c>).</summary>
     public static void WriteRecheck(string file, IReadOnlyCollection<string> failures,
         IReadOnlyCollection<string> failedUids, IReadOnlyDictionary<string, string>? classes)
     {
@@ -559,8 +559,8 @@ internal static class WorkerProtocol
     }
 
     /// <summary>Each failed test with the class its host gave it, if any (<c>.failed</c>): the second pass's for
-    /// <see cref="RecheckLeak"/>, the coverage pass's for what a red baseline's failures share
-    /// (<see cref="BaselineFailures"/>). Best-effort: a file it can't write is left out, never half written.</summary>
+    /// <c>RecheckLeak</c>, the coverage pass's for what a red baseline's failures share
+    /// (<c>BaselineFailures</c>). Best-effort: a file it can't write is left out, never half written.</summary>
     public static void WriteFailed(string file, IReadOnlyCollection<string> failedUids,
         IReadOnlyDictionary<string, string>? classes)
     {
