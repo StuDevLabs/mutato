@@ -165,6 +165,45 @@ public class OutputFolderTests
     }
 
     [Test]
+    public async Task A_platform_file_deeper_down_doesnt_hide_a_file_the_suite_made_and_removed_at_the_top()
+    {
+        var dir = Output();
+        Directory.CreateDirectory(Path.Combine(dir, "TestResults", "run"));
+        Directory.SetLastWriteTimeUtc(dir, DateTime.UtcNow.AddMinutes(-5));
+        var before = OutputFolderPrint.Take(dir);
+        // The platform logs under the results folder that was already there; the suite makes and removes a file.
+        File.WriteAllText(Path.Combine(dir, "TestResults", "run", "log.txt"), "log");
+        File.WriteAllText(Path.Combine(dir, "scratch.tmp"), "x");
+        File.Delete(Path.Combine(dir, "scratch.tmp"));
+
+        await Assert.That(OutputFolderPrint.Diff(before, OutputFolderPrint.Take(dir))?.Changes)
+            .IsEquivalentTo([('d', "./")]);
+    }
+
+    [Test]
+    public async Task A_copy_holding_a_read_only_file_is_still_removed()
+    {
+        var dir = Output();
+        var file = Path.Combine(dir, "TestData", "input.txt");
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        File.SetAttributes(Path.Combine(dir, "TestData"), FileAttributes.Directory | FileAttributes.ReadOnly);
+
+        await Assert.That(OutputFolder.DeleteTree(dir)).IsTrue();
+        await Assert.That(Directory.Exists(dir)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_key_that_ends_like_an_ordinal_gets_a_uid_of_its_own()
+    {
+        var uids = new Mutato.HostContract.StableUids();
+        // A display name can end in what a second case's suffix would look like.
+        List<string> found = [uids.Next("K"), uids.Next("K"), uids.Next("K\n#2"), uids.Next("2\nK")];
+
+        await Assert.That(found.Distinct().Count()).IsEqualTo(4);
+        await Assert.That(found[0]).IsEqualTo(Mutato.HostContract.StableUids.Of("K"));
+    }
+
+    [Test]
     public async Task A_vstest_uid_names_the_same_case_from_any_copy_of_the_folder()
     {
         var executor = new Uri("executor://xunit/VsTestRunner2/netcoreapp");

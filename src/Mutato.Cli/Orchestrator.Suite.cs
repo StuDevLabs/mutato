@@ -990,6 +990,18 @@ public static partial class Orchestrator
         /// <param name="survivorDecision">How the run decides a mutant, for a survivor's entry to be checked against:
         /// every suite's decision that would run it, as one (<see cref="RunHistory.Decided"/>). A kill's is its own
         /// suite's alone.</param>
+        /// <summary>Says the first copy of the tests' folder that couldn't be made (#880), if one has failed.</summary>
+        private bool NoteCopyFailure(RunUi ui)
+        {
+            if (Pool.Folder.CopyFailure is not { } copyFailure)
+            {
+                return false;
+            }
+            ui.Note($"  ! folder  : a copy of the tests' output folder couldn't be made ({copyFailure}); a process "
+                + "without one ran in the build output itself");
+            return true;
+        }
+
         public async Task SweepAsync(RunUi ui, Activity? run, AbortSignal abort, Stopwatch sw, bool last,
             Func<Mutant, SuiteDecision> survivorDecision)
         {
@@ -1117,11 +1129,7 @@ public static partial class Orchestrator
                         + "host runs every process there: what one leaves can fail another's tests, and score a mutant "
                         + "Killed for it");
             }
-            if (Pool.Folder.CopyFailure is { } copyFailure)
-            {
-                ui.Note($"  ! folder  : a copy of the tests' output folder couldn't be made ({copyFailure}); a process "
-                    + "without one ran in the build output itself");
-            }
+            var copyFailureSaid = NoteCopyFailure(ui);
             if (sweep.OverCeiling is { Count: > 0 } slow)
             {
                 ui.Note($"  budget    : {slow.Count} test(s) measured too slow for the {plan.TimeoutSec}s --timeout ceiling "
@@ -1467,6 +1475,11 @@ public static partial class Orchestrator
                     SnapshotsBefore) is > 0 and var removed)
             {
                 ui.Note($"  snapshots : removed {removed} .received. file(s) this run left beside the tests");
+            }
+            // A copy that first failed during the sweep (a cold one-shot's, a fresh worker's) is said once it is over.
+            if (!copyFailureSaid)
+            {
+                NoteCopyFailure(ui);
             }
             if (last)
             {

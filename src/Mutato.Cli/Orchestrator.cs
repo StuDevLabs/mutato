@@ -3305,10 +3305,11 @@ public static partial class Orchestrator
         ui.BaselineStarted();
         var firstPhase = RunTrace.Phase(run, "coverage.first", attempt: attempt);
         // What the coverage worker's own copy of the tests' folder holds before it starts: read again after the
-        // pass, it says whether the suite writes there (#880).
-        (string Dir, OutputFolderPrint Print)? folderBefore = null;
-        var covWorker = await pool.SpawnAsync(why: "coverage",
-            beforeStart: dir => folderBefore = (dir, OutputFolderPrint.Take(dir)));
+        // pass, it says whether the suite writes there (#880). The copy is held here, not by the worker, so a worker
+        // killed mid-pass doesn't take it before it is read.
+        using var covFolder = pool.Folder.Fresh();
+        var folderBefore = OutputFolderPrint.Take(covFolder.Dir);
+        var covWorker = await pool.SpawnAsync(why: "coverage", folder: covFolder);
         if (covWorker is null)
         {
             firstPhase?.Stop();
@@ -3408,9 +3409,9 @@ public static partial class Orchestrator
         }
 
         // Both passes have run in the worker's copy, so what they wrote is there to see.
-        if (folderBefore is { } fb && cov is not null && Directory.Exists(fb.Dir))
+        if (cov is not null)
         {
-            pool.Folder.Writes = OutputFolderPrint.Diff(fb.Print, OutputFolderPrint.Take(fb.Dir));
+            pool.Folder.Writes = OutputFolderPrint.Diff(folderBefore, OutputFolderPrint.Take(covFolder.Dir));
         }
 
         // Read after the first pass too: a second pass that hangs kills the worker, and its peak with it.
@@ -4672,7 +4673,8 @@ public static partial class Orchestrator
         /// worker start, the other lanes idle. The gap closes whether or not the replacement started, since a lane
         /// without one ends.</summary>
         /// <param name="ownFolder">The replacement decides something alone (a vet), so it gets a copy of the tests'
-        /// folder no other process has run in even where lane workers share one (#880). A swap mid-mutant always does.
+        /// folder no other process has run in even where lane workers share one (#880). A swap mid-mutant always does,
+        /// as does every swap on a sweep that gives each mutant a fresh worker (<see cref="FreshWorkerEach"/>).
         /// </param>
         private async Task<Worker?> SwapWorkerAsync(Worker worker, string why, LaneGap gap, int lane, bool midMutant,
             bool ownFolder = false)
@@ -4692,7 +4694,8 @@ public static partial class Orchestrator
 
             try
             {
-                var next = await pool.SpawnAsync(why: why, lane: !midMutant && !ownFolder);
+                var next = await pool.SpawnAsync(why: why,
+                    lane: !midMutant && !ownFolder && !FreshWorkerEach(sweepKind));
                 if (next is not null)
                 {
                     Interlocked.Increment(ref Respawns);

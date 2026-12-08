@@ -121,12 +121,7 @@ internal sealed class OutputFolder : IDisposable
         {
             return;
         }
-        try
-        {
-            Directory.Delete(path, recursive: true);
-        }
-        catch (DirectoryNotFoundException) { }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        if (!DeleteTree(path))
         {
             // Still in use (Windows holds a running process's files): the run's end or the next run tries again.
             live[path] = 0;
@@ -161,11 +156,53 @@ internal sealed class OutputFolder : IDisposable
                 {
                     continue;
                 }
-                try
+                DeleteTree(d);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Deletes a copy, false when it couldn't be. A read-only file (copied with its attributes from a
+    /// fixture) stops <see cref="Directory.Delete(string, bool)"/> on Windows, so a first failure clears read-only on
+    /// everything in the copy, not entering links, and tries again.</summary>
+    internal static bool DeleteTree(string path)
+    {
+        for (var tries = 0; ; tries++)
+        {
+            try
+            {
+                Directory.Delete(path, recursive: true);
+                return true;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (tries > 0)
                 {
-                    Directory.Delete(d, recursive: true);
+                    return false;
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                ClearReadOnly(new DirectoryInfo(path));
+            }
+        }
+    }
+
+    static void ClearReadOnly(DirectoryInfo dir)
+    {
+        try
+        {
+            foreach (var e in dir.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0 }))
+            {
+                if (e.Attributes.HasFlag(FileAttributes.ReadOnly))
+                {
+                    e.Attributes &= ~FileAttributes.ReadOnly;
+                }
+                if (e is DirectoryInfo sub && e.LinkTarget is null)
+                {
+                    ClearReadOnly(sub);
+                }
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

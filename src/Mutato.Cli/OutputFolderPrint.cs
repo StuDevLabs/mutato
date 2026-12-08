@@ -71,7 +71,9 @@ internal sealed class OutputFolderPrint
             .Select(kv => kv.Key)
             .ToList();
         // A platform file added or removed at the top moves the top folder's time too, which then says nothing more.
-        var platformAtTop = added.Concat(removed).Any(IsPlatform);
+        // One added deeper (TestResults/run/log.txt) leaves the top folder's entries as they were, so its time
+        // still counts.
+        var platformAtTop = added.Concat(removed).Any(p => IsPlatform(p) && AtTop(p));
 
         bool Counts(string path) => !IsPlatform(path) && !(path == "./" && platformAtTop);
 
@@ -82,6 +84,8 @@ internal sealed class OutputFolderPrint
             .ToList();
         return files.Count == 0 ? null : new OutputFolderWrites(files);
     }
+
+    static bool AtTop(string path) => path.TrimEnd('/').IndexOf('/') < 0;
 
     static bool IsPlatform(string path) =>
         PlatformFiles.Contains(path, StringComparer.Ordinal)
