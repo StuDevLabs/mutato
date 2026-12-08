@@ -1,7 +1,7 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// The return-value family (#412) — category <c>Return</c>, default-on. A returned value is replaced by its type's default, or negated
+/// The return-value family — category <c>Return</c>, default-on. A returned value is replaced by its type's default, or negated
 /// for <c>bool</c>:
 ///
 /// <list type="bullet">

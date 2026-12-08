@@ -5,7 +5,7 @@ using Mutato;
 namespace Cli.Tests;
 
 /// <summary>
-/// The <c>MUTATO_*</c> registry (#733): every variable <c>src/</c> reads or sets is declared once in
+/// The <c>MUTATO_*</c> registry: every variable <c>src/</c> reads or sets is declared once in
 /// <see cref="EnvKnobs"/> with what it is for, and the temporary ones carry a date to be decided by.
 /// </summary>
 public class EnvKnobsTests

@@ -4,8 +4,8 @@ namespace Cli.Tests;
 
 /// <summary>
 /// Zero-config discovery's auto-pick: a lone sole-reference test project is committed to only
-/// when nothing better-named is in the tree (#390: Kevlar's console stress harness, named
-/// Kevlar.StressTests, was paired with the library over Kevlar.Tests).
+/// when nothing better-named is in the tree (a console stress harness named Foo.StressTests
+/// must not be paired with the library over Foo.Tests).
 /// </summary>
 public class ProjectDiscoveryTests : IDisposable
 {
@@ -46,8 +46,8 @@ public class ProjectDiscoveryTests : IDisposable
         return p;
     }
 
-    /// <summary>Tomlyn a7bb7a0's shape (#765): the suite takes the source generator as an analyzer that it also
-    /// references, and Tomlyn.AotTests is a console app that AOT-publishes the library, named like a suite.</summary>
+    /// <summary>The suite takes the source generator as an analyzer that it also
+    /// references, and an *.AotTests project is a console app that AOT-publishes the library, named like a suite.</summary>
     private (string Lib, string Gen, string Suite, string Aot) TomlynRepo()
     {
         var lib = Project("src/Tomlyn", "Tomlyn");
@@ -100,7 +100,7 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(ProjectDiscovery.InitLists(_root).Suites.Select(s => s.Path)).IsEquivalentTo(new[] { suite });
     }
 
-    /// <summary>#861 review: MSBuild splits a literal Include on ';', so each package of the list counts on its own: an
+    /// <summary>MSBuild splits a literal Include on ';', so each package of the list counts on its own: an
     /// assertion package listed beside another is still no framework, and a framework anywhere in the list still is.</summary>
     [Test]
     public async Task Each_package_of_a_literal_include_list_counts_on_its_own()
@@ -115,7 +115,7 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(ProjectDiscovery.HasTestFramework(suite)).IsTrue();
     }
 
-    /// <summary>#852 (Fences' docs snippets): an assertion library or a framework's analyzers run no test, so alone they
+    /// <summary>An assertion library or a framework's analyzers run no test, so alone they
     /// make no suite; beside the framework they change nothing.</summary>
     [Test]
     [Arguments("xunit.assert")]
@@ -140,7 +140,7 @@ public class ProjectDiscoveryTests : IDisposable
     [Test]
     public async Task A_suite_whose_framework_comes_from_elsewhere_in_its_build_is_still_a_suite()
     {
-        // Cronos' shape: the test framework comes in through a Directory.Build.props above the suite.
+        // The test framework comes in through a Directory.Build.props above the suite.
         var lib = Project("src/Cronos", "Cronos");
         Write("tests/Directory.Build.props",
             """<Project><ItemGroup><PackageReference Include="xunit" /></ItemGroup></Project>""");
@@ -183,7 +183,7 @@ public class ProjectDiscoveryTests : IDisposable
             </Project>
             """);
 
-        // The helper is no suite itself, framework or not: a *.Testing project is a library for writing tests (#824).
+        // The helper is no suite itself, framework or not: a *.Testing project is a library for writing tests.
         await Assert.That(ProjectDiscovery.SuitesFor([lib], _root)).IsEquivalentTo(
             new[] { props, import, sdk, shared, viaHelper, nested }.Select(PathCanon.Full));
     }
@@ -208,7 +208,7 @@ public class ProjectDiscoveryTests : IDisposable
     [Test]
     public async Task A_suite_alone_derives_its_target_past_a_generator_it_takes_as_an_analyzer()
     {
-        // --test-project src/Tomlyn.Tests with no --project (#765): the generator is no candidate target.
+        // --test-project with no --project: the generator is no candidate target.
         var (lib, gen, suite, _) = TomlynRepo();
 
         await Assert.That(ProjectDiscovery.TargetForTests(suite)).IsEqualTo(lib);
@@ -246,14 +246,14 @@ public class ProjectDiscoveryTests : IDisposable
     [Test]
     public async Task Benchmark_and_sample_projects_rank_after_every_other_pair()
     {
-        // #614, YamlDotNet's shape: a samples app that references xunit and the library alone
+        // A samples app that references xunit and the library alone
         // outscored a real suite that references the library among others.
         var lib = Project("YamlDotNet", "YamlDotNet");
         var gen = Project("YamlDotNet.Generator", "YamlDotNet.Generator");
         var suite = Project("YamlDotNet.Test", "YamlDotNet.Test", ["xunit"], [lib, gen]);
         var fsharp = Project("YamlDotNet.Fsharp.Test", "YamlDotNet.Fsharp.Test", ["xunit"], [lib, gen]);
         var samples = Project("YamlDotNet.Samples", "YamlDotNet.Samples", ["xunit"], [lib, suite]);
-        // Parlot's shape: the suite references a benchmarks console app, which is no test project.
+        // The suite references a benchmarks console app, which is no test project.
         var bench = Project("YamlDotNet.Benchmarks", "YamlDotNet.Benchmarks", ["BenchmarkDotNet"], [lib]);
         File.WriteAllText(suite, File.ReadAllText(suite).Replace(
             "</ItemGroup>", $"<ProjectReference Include=\"../YamlDotNet.Benchmarks/YamlDotNet.Benchmarks.csproj\" /></ItemGroup>"));
@@ -279,7 +279,7 @@ public class ProjectDiscoveryTests : IDisposable
     [Test]
     public async Task A_sole_reference_benchmarks_suite_does_not_block_the_auto_pick()
     {
-        // #614, Superpower's shape: the benchmarks reference xunit and the library alone, as the suite does.
+        // The benchmarks reference xunit and the library alone, as the suite does.
         var lib = Project("src/Superpower", "Superpower");
         var suite = Project("test/Superpower.Tests", "Superpower.Tests", ["xunit"], [lib]);
         Project("test/Superpower.Benchmarks", "Superpower.Benchmarks", ["xunit", "BenchmarkDotNet"], [lib]);
@@ -313,7 +313,7 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(ProjectDiscovery.Analyze(_root).Auto).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
     }
 
-    /// <summary>#852: the same shape with a suite that references no project takes the library as a package, and its
+    /// <summary>The same shape with a suite that references no project takes the library as a package, and its
     /// build compiles nothing to mutate: offered, never auto-picked.</summary>
     [Test]
     public async Task A_lone_suite_that_references_no_project_is_offered_but_not_auto_picked()
@@ -328,7 +328,7 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(a.Candidates.Single().NoReference).IsTrue();
     }
 
-    /// <summary>#861 review: a suite that reaches its library only through a framework-free project named like a suite
+    /// <summary>A suite that reaches its library only through a framework-free project named like a suite
     /// references a project all the same, so the one-suite, one-library repo still settles on it.</summary>
     [Test]
     public async Task A_suite_that_reaches_its_library_through_a_shared_test_project_is_no_package_suite()
@@ -343,7 +343,7 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(ProjectDiscovery.NoReferenceReason(a)).IsNull();
     }
 
-    /// <summary>#861 review: a reference that only orders the build (ReferenceOutputAssembly="false") reaches nothing.
+    /// <summary>A reference that only orders the build (ReferenceOutputAssembly="false") reaches nothing.
     /// </summary>
     [Test]
     public async Task A_build_order_reference_is_no_reach()
@@ -388,12 +388,12 @@ public class ProjectDiscoveryTests : IDisposable
     [Test]
     public async Task A_suite_named_for_its_target_outranks_a_sole_reference_harness()
     {
-        // #390: the harness has the sole reference and a name prefix, which together must not
+        // The harness has the sole reference and a name prefix, which together must not
         // outrank the exact name.
         var lib = Project("src/Foo", "Foo");
         var other = Project("src/Foo.Io", "Foo.Io");
         var suite = Project("tests/Foo.Tests", "Foo.Tests", ["xunit.v3"], [lib, other]);
-        // A harness with a test framework in it: one without is no suite at all (#765).
+        // A harness with a test framework in it: one without is no suite at all.
         var stress = Project("bench/Foo.StressTests", "Foo.StressTests", ["Polly", "xunit"], [lib]);
 
         var a = ProjectDiscovery.Analyze(_root);
@@ -402,7 +402,7 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(a.Candidates[0].Pair).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
 
         // Taking Foo as a package instead, Foo.Tests can't be run against an instrumented build of it, as its build
-        // never compiles Foo: it ranks after the harness that references Foo (#824).
+        // never compiles Foo: it ranks after the harness that references Foo.
         File.WriteAllText(suite, File.ReadAllText(suite).Replace("<ProjectReference", "<PackageReference"));
 
         var package = ProjectDiscovery.Analyze(_root);
@@ -415,9 +415,8 @@ public class ProjectDiscoveryTests : IDisposable
     [Test]
     public async Task A_suite_named_for_a_target_it_reaches_through_a_sibling_picks_that_target()
     {
-        // FluentValidation 5903fa6 (#570): the suite references only the DI extensions, which
-        // reference the core library. The sole direct reference used to win and the extensions
-        // were mutated; the suite's name, and what it compiles against, both say the core.
+        // The suite references only the DI extensions, which reference the core library. The
+        // sole direct reference must not win: the suite's name, and what it compiles against, say the core.
         var core = Project("src/FluentValidation", "FluentValidation");
         var di = Project(
             "src/FluentValidation.DependencyInjectionExtensions", "FluentValidation.DependencyInjectionExtensions",
@@ -506,7 +505,7 @@ public class ProjectDiscoveryTests : IDisposable
             .Contains(hiddenLib);
     }
 
-    /// <summary>#821: a suite on an adapter that runs its tests in a child process (Fixie) is named before anything
+    /// <summary>A suite on an adapter that runs its tests in a child process (Fixie) is named before anything
     /// builds, from its own project file or one its build imports.</summary>
     [Test]
     public async Task An_out_of_process_adapter_is_found_in_the_suite_project()

@@ -5,17 +5,16 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// #430's acceptance surface: a C# run leaves a trace of the candidates the backstop took.
+/// A C# run leaves a trace of the candidates the backstop took.
 ///
-/// <para>The incident: on Dekaf the backstop reverted RecordAccumulator.cs whole and
-/// 2,559 of ~5,600 candidates went with it, and nothing but MUTATO_LOG said so. The record
-/// is the same one fsc-mutato writes (#238), so the CLI reads both unchanged; these tests
+/// <para>A backstop that reverts a large file whole can drop half a project's candidates, and
+/// without the record only MUTATO_LOG says so. The record
+/// is the same one fsc-mutato writes, so the CLI reads both unchanged; these tests
 /// assert on the record, never the log, and check every row against the catalog it claims
 /// to explain — collected minus lost has to BE what shipped.</para>
 ///
 /// <para>The errors are planted with the harness's <c>damage</c> hook rather than borrowed
-/// from a live rewriter bug: Dekaf's CS1028 is being fixed (#429), and the record still has
-/// to be exercised once it is.</para>
+/// from a live rewriter bug, so the record is exercised whether or not such a bug exists.</para>
 /// </summary>
 public class RecoveryRecordTests
 {
@@ -94,7 +93,7 @@ public class RecoveryRecordTests
         var other = rec.Files.Single(f => f.File.EndsWith("Other.cs"));
 
         // The reverted file: everything collected, nothing kept, and the loss says WHY with
-        // the diagnostic nothing could attribute — the one line Dekaf never got.
+        // the diagnostic nothing could attribute.
         await Assert.That(calc.Collected).IsGreaterThan(0).Because(dump);
         await Assert.That(calc.Kept).IsEqualTo(0).Because(dump);
         var revert = calc.Losses.Single();
@@ -214,8 +213,8 @@ public class RecoveryRecordTests
     [Test]
     public async Task A_loss_names_its_error_where_it_sits_in_the_original_source()
     {
-        // The guards add lines above the read (#849: TestBase's HttpResponseMessageShoulds.cs(40,110)
-        // was reported in a 39-line file), so a position in the instrumented text points nowhere.
+        // The guards add lines above the read, so a position in the instrumented text can lie past
+        // the end of the original file.
         var clean = Snippets.Rewrite(Shifted, backstop: true);
         var rewritten = clean.Mutated.SyntaxTrees.Single(t => t.FilePath == "/snippets/Snippet.cs").ToString();
         var (line, column) = At(Shifted, "Marker;");

@@ -1,7 +1,7 @@
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// Tranche 1 of <c>docs/ROADMAP-MUTATORS-FSHARP.md</c> (#187), rows 2–9 — everything the
+/// Tranche 1 of <c>docs/ROADMAP-MUTATORS-FSHARP.md</c>, rows 2–9 — everything the
 /// untyped AST can carry once M2/M3/M5 are in. Row 1 (String literal) shipped with M5 and
 /// lives in <see cref="CarveOutTests"/>; row 4 (the relational boundary set) shipped with
 /// M2 and lives in <see cref="ActivationTests"/>.
@@ -125,14 +125,12 @@ public class Tranche1Tests
     [Test]
     public async Task ValueOption_is_row_8_in_its_struct_spelling()
     {
-        // #281 — the whole operator set was ranked on Giraffe, which holds zero `ValueSome`,
-        // so row 8 shipped keyed on the identifier `Some` alone while `voption`-first
-        // libraries went unmutated (FSharp.SystemTextJson: 62 `ValueSome` against 8 `Some`,
-        // and 3 Option mutants in a 644-mutant catalog). The law is row 8's exactly —
+        // Row 8 keyed on the identifier `Some` alone would leave `voption`-first libraries
+        // unmutated. The law is row 8's exactly —
         // `ValueSome : 'a -> 'a voption` against `ValueNone : 'a voption`, so the arm is
         // type-identical to the slice it replaces and the row stays type-total.
         //
-        // The pattern half is pinned as an ABSENCE for the same reason `Some`'s is (#191's
+        // The pattern half is pinned as an ABSENCE for the same reason `Some`'s is (the gate
         // law: a schema is an expression, so no pattern position is spliceable), and the two
         // option types must never cross — a `ValueSome` mutated to a bare `None` is an
         // FS0001 the backstop would pay for a whole file, so the replacement is read off the

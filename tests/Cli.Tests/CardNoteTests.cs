@@ -38,7 +38,7 @@ public class CardNoteTests
     [Test]
     public async Task A_comma_decimal_score_keeps_its_separator_in_block_digits()
     {
-        // de-DE formats 87.5 as "87,5": the block font has no ',' and used to drop it, reading "875%".
+        // de-DE formats 87.5 as "87,5": the block font has no ',', so it must not read "875%".
         await Assert.That(RunCards.BigDigits("87,5%", "#fff")).IsEquivalentTo(RunCards.BigDigits("87.5%", "#fff"));
     }
 

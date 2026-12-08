@@ -1,11 +1,10 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// A mutant's arm holds no other mutant's schema outside its lambdas (E537). An arm's eager
+/// A mutant's arm holds no other mutant's schema outside its lambdas. An arm's eager
 /// code runs only while its own mutant is active, so the schemata nested in its operands
-/// would take their original branch there anyway; copying them made a chain of n mutated
-/// operators double n times (Shouldly's IsRtlChar: 1.9 MB of IL, 0.8 s to JIT, a hard kill
-/// in every fresh worker that reached it).
+/// would take their original branch there anyway; copying them would make a chain of n mutated
+/// operators double n times, enough IL to hard-kill every fresh worker that reached it.
 /// Pinned: the woven size grows polynomially with the chain, and every mutant still behaves
 /// exactly as the pristine source with only its own replacement applied.
 /// </summary>

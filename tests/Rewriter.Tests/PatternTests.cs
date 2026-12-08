@@ -3,9 +3,9 @@ using Mutato;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// The pattern rows: pattern operators (#416, category <c>Pattern</c>, default-on) flip
-/// <c>is</c> ↔ <c>is not</c> and <c>and</c> ↔ <c>or</c>; <c>--pattern-constants</c> (#454,
-/// category <c>PatternConstant</c>, gated, the C# half of the F# row) blanks a string or char
+/// The pattern rows: pattern operators (category <c>Pattern</c>, default-on) flip
+/// <c>is</c> ↔ <c>is not</c> and <c>and</c> ↔ <c>or</c>; <c>--pattern-constants</c>
+/// (category <c>PatternConstant</c>, gated, the C# half of the F# row) blanks a string or char
 /// constant inside a pattern.
 ///
 /// A switch is the site for its arms' mutants and each mutant carries a copy of it, so a
@@ -155,7 +155,7 @@ public class PatternTests
             1);
     }
 
-    // The Html2Markdown shapes Stryker found and mutato could not (docs/REALWORLD-HTML2MARKDOWN.md):
+    // Shapes Stryker mutates (docs/REALWORLD-HTML2MARKDOWN.md):
     // string constants inside property patterns, in switch arms that declare a variable.
     private const string Switches = """
         namespace Probe;

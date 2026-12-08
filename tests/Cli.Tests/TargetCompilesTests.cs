@@ -3,7 +3,7 @@ using Mutato;
 namespace Cli.Tests;
 
 /// <summary>
-/// The ledger of the target's compiles in one build (#605): how csc-mutato tells which framework a compile
+/// The ledger of the target's compiles in one build: how csc-mutato tells which framework a compile
 /// builds for, and what the CLI concludes from the compiles it recorded.
 /// </summary>
 public class TargetCompilesTests
@@ -102,7 +102,7 @@ public class TargetCompilesTests
     [Test]
     public async Task A_loaded_compile_that_was_instrumented_needs_no_rebuild()
     {
-        // Parlot's shape: the tests load net10.0, which was instrumented; netstandard2.0 passed through.
+        // The tests load net10.0, which was instrumented; netstandard2.0 passed through.
         TargetCompile[] compiles =
         [
             new(false, ".NETStandard,Version=v2.0", "/r/obj/netstandard2.0/Lib.dll"),
@@ -119,7 +119,7 @@ public class TargetCompilesTests
     public async Task A_loaded_compile_that_passed_through_is_rebuilt_catalog_or_not(bool hasCatalog)
     {
         // --tf net8.0 while the tests load net10.0: net8.0 (reached through a helper) was instrumented and wrote a
-        // catalog, or (#522's shape, or a source edit after such a run) net10.0 alone compiled, passed through.
+        // catalog, or (on a source edit after such a run) net10.0 alone compiled, passed through.
         TargetCompile[] compiles =
         [
             new(true, ".NETCoreApp,Version=v8.0", "/r/obj/net8.0/Lib.dll"),

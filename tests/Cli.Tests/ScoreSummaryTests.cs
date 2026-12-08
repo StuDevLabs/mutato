@@ -7,10 +7,10 @@ using static Cli.Tests.ExitCodeTests;
 namespace Cli.Tests;
 
 /// <summary>
-/// #575: past a 10% NoCoverage share the summary names the files holding the untested mutants.
+/// Past a 10% NoCoverage share the summary names the files holding the untested mutants.
 /// The single mutation score counts NoCoverage as survived (matching Stryker / mutation-testing-elements).
 /// Fluent <c>return this → null</c> survivors fold into one row per file.
-/// The numbers are the Nov 2026 sweep's (docs/REALWORLD-OSS-SWEEP-2026-11.md).
+/// The numbers are a real sweep's (docs/REALWORLD-OSS-SWEEP-2026-11.md).
 /// </summary>
 public class ScoreSummaryTests
 {
@@ -50,8 +50,8 @@ public class ScoreSummaryTests
     [Test]
     public async Task A_skipped_default_recheck_is_named_beside_the_score_with_its_flag()
     {
-        // #614, Parlot: "recheck: skipped — the coverage pass took 73s" scrolled away mid-run, on the slow suites
-        // where first-touch survivors (#611) are likeliest.
+        // "recheck: skipped — the coverage pass took 73s" must not scroll away mid-run, on the slow suites
+        // where first-touch survivors are likeliest.
         var lines = Lines(Summary(Outcome(900, 40), null) with { RecheckSkippedS = 73.4 });
 
         await Assert.That(lines[1]).IsEqualTo(
@@ -93,7 +93,7 @@ public class ScoreSummaryTests
     [Test]
     public async Task A_small_untested_share_names_nothing()
     {
-        // FluentValidation: 98 of 3,037 (3%).
+        // 98 of 3,037 (3%).
         var lines = Lines(Summary(Outcome(2775, 164, noCoverage: 98), null));
 
         await Assert.That(lines[0]).IsEqualTo("  score     91.4%");
@@ -191,7 +191,7 @@ public class ScoreSummaryTests
     [Test]
     public async Task A_systemic_run_shows_no_score_and_says_why()
     {
-        // #820: every warm run hard-killed with no test running, all of them Killed. 100.0% would be a lie.
+        // Every warm run hard-killed with no test running, all of them Killed. 100.0% would be a lie.
         var s = Summary(Outcome(23, 0), null) with { SystemicHardKills = 23 };
         var lines = Lines(s);
 
@@ -204,7 +204,7 @@ public class ScoreSummaryTests
     [Test]
     public async Task Hard_kills_re_scored_alone_are_a_trust_row()
     {
-        // #858: memorizer's eight lanes, read again alone.
+        // Eight lanes' hard kills, read again alone.
         var s = Summary(Outcome(18, 25), null) with { Alone = new AloneRescoreTally(26, 2, 11, 15, 0, 0, 0) };
         var row = Row(Lines(s), "trust");
 
@@ -259,7 +259,7 @@ public class ScoreSummaryTests
     public async Task The_html_header_counts_come_from_the_run_not_the_listed_mutants()
     {
         // A scored mutant with no source location isn't listed in the report, but the gate counts it, so the
-        // header has to (CodeRabbit): here 1 killed and 1 uncovered, of which only the killed one is listed.
+        // header has to: here 1 killed and 1 uncovered, of which only the killed one is listed.
         var src = Path.Combine(dir, "Builder.cs");
         File.WriteAllLines(src, [.. Enumerable.Range(1, 5).Select(_ => "        return this;")]);
         var listed = Sourced(1, src, 2);
@@ -318,9 +318,8 @@ public class ScoreSummaryTests
     [Test]
     public async Task First_touch_survivors_left_warm_leave_the_score_and_get_their_own_line()
     {
-        // #682, Humanizer: 501 of its 2,124 survivors were first touch, left warm past the reroute budget, and 5 of 6
-        // checked by hand were really killed. They leave the survivor count and the score, and are named apart; a
-        // first-touch kill (#1) is still a kill.
+        // First-touch survivors left warm past the reroute budget are often really killed. They leave the survivor
+        // count and the score, and are named apart; a first-touch kill (mutant 1) is still a kill.
         var ledger = new VerdictLedger();
         var catalog = Enumerable.Range(1, 12).Select(id => ExitCodeTests.M(id)).ToList();
         foreach (var m in catalog)
@@ -345,12 +344,12 @@ public class ScoreSummaryTests
         await Assert.That(Row(lines, "report")).EndsWith(" · 2 survivors inside · 2 unverified");
 
         // They are reached by the tests, so they count in the untested share's population: 1 no-cover of 100 is no
-        // untested share, not 1 of 2 (CodeRabbit).
+        // untested share, not 1 of 2.
         var reached = Lines(Summary(Outcome(1, 0, noCoverage: 1), null) with { Unverified = 98 });
         await Assert.That(Row(reached, "untested")).IsNull();
 
-        // Only unverified survivors left: no verified score, and no pass of a positive break either, as when they
-        // counted (0%). The line says why; a zero break still passes (coordinator, CodeRabbit).
+        // Only unverified survivors left: no verified score, and no pass of a positive break either. The line says
+        // why; a zero break still passes.
         var onlyUnverified = ledger.Snapshot(catalog.Skip(8).ToList(), new HashSet<int> { 9, 10, 11, 12 });
         await Assert.That((onlyUnverified.Killed, onlyUnverified.Survived, onlyUnverified.Unverified)).IsEqualTo(
             (0, 0, 4));

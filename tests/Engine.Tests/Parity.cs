@@ -10,8 +10,8 @@ namespace Engine.Tests;
 ///   2. rebuild through csc-mutato (a mutato run does this single-pass) and re-run the
 ///      SAME tests standalone — the outcome set must be identical, not "same count";
 ///   3. the mutato run itself must report a green baseline (that covers the warm-host
-///      path: in-process runner, config honoring, ordering, coverage recording — where
-///      Brighter diverged even after standalone parity held).
+///      path: in-process runner, config honoring, ordering, coverage recording, which can
+///      diverge even when standalone parity holds).
 /// Standalone catches rewrite bugs (dangling else, guards firing); the host run catches
 /// runner-fidelity bugs. Both nets stay up.
 /// </summary>

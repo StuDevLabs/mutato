@@ -1,11 +1,10 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// A lambda stored in a static property (Superpower's <c>Numerics.IntegerInt64</c>, #608) runs at
-/// call time, not in the type initializer. Named <c>.cctor</c>, each of its mutants cost a
-/// full-suite cold one-shot, and one that no test calls came back Survived from a green cold run
-/// instead of NoCoverage. It is scored warm now, with ordinary coverage. A lambda invoked inside
-/// the initializer itself still runs during type initialization and stays cold.
+/// A lambda stored in a static property runs at call time, not in the type initializer. Named
+/// <c>.cctor</c>, each of its mutants would cost a full-suite cold one-shot, and one that no test
+/// calls would read Survived instead of NoCoverage, so it is scored warm, with ordinary coverage. A lambda invoked
+/// inside the initializer itself still runs during type initialization and stays cold.
 /// </summary>
 [NotInParallel("fixture:StaticLambda")]
 public class StaticLambdaRoutingTests

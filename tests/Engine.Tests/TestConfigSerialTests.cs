@@ -3,12 +3,12 @@ using System.Text.RegularExpressions;
 namespace Engine.Tests;
 
 /// <summary>
-/// #679: an xUnit v3 suite on Microsoft.Testing.Platform keeps its runner settings in testconfig.json's "xUnit"
-/// section, and the in-process xUnit hosts read only xunit.runner.json, so Humanizer's collections ran in parallel and
-/// its baseline went red. The fixture turns collection parallelism off only in testconfig.json and races two
-/// collections on a static: a host that ignores it fails the baseline warm, and kills the cold survivor spuriously.
-/// Each case runs on a copy, so the 4.x case can move the suite to xUnit 4 (the in-process driver) in place.
-/// Revert check: loading xunit.runner.json alone again (ConfigReader_Json.Load) turns both xunit-host cases red.
+/// An xUnit v3 suite on Microsoft.Testing.Platform keeps its runner settings in testconfig.json's "xUnit" section; a
+/// host that reads only xunit.runner.json runs its collections in parallel and turns its baseline red. The fixture
+/// turns collection parallelism off only in testconfig.json and races two collections on a static: a host that ignores
+/// it fails the baseline warm, and kills the cold survivor spuriously. Each case runs on a copy, so the 4.x case can
+/// move the suite to xUnit 4 (the in-process driver) in place. Revert check: loading xunit.runner.json alone again
+/// (ConfigReader_Json.Load) turns both xunit-host cases red.
 /// </summary>
 [NotInParallel("fixture:TestConfigSerial")]
 public class TestConfigSerialTests

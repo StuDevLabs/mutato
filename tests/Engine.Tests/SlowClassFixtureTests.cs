@@ -1,10 +1,10 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// #820: a test class whose fixture takes seconds to start (Testcontainers, in the corpus). Each warm run builds the
-/// fixture again, with no test started and so no progress, and the warm lane's inactivity window (1.5 s + grace) used to
-/// hard-kill every run in that set-up: every mutant Killed, a false 100%. A run's budget now counts only the time a test
-/// runs, and a sweep whose every warm run was hard-killed with no test running gives no score.
+/// A test class whose fixture takes seconds to start (Testcontainers). Each warm run builds the fixture again, with no
+/// test started and so no progress, so the warm lane's inactivity window (1.5 s + grace) would hard-kill every run in
+/// that set-up: every mutant Killed, a false 100%. A run's budget counts only the time a test runs, and a sweep whose
+/// every warm run was hard-killed with no test running gives no score.
 /// </summary>
 public class SlowClassFixtureTests
 {

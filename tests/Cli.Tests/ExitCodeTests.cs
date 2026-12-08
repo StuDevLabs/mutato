@@ -4,9 +4,8 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The exit-code table (#394), one case per row. Survivors used to exit 2, so every real
-/// codebase failed CI on a healthy score while the thresholds the user wrote gated nothing.
-/// Now 0 = completed, 1 = no trustworthy result, 2 = below break, 130 = Ctrl-C. The red/empty
+/// The exit-code table, one case per row. Survivors alone don't fail CI; the user's thresholds
+/// do. 0 = completed, 1 = no trustworthy result, 2 = below break, 130 = Ctrl-C. The red/empty
 /// baseline rows of 1 need a real suite and live in Engine.Tests (ReleaseOnlyGreenTests,
 /// ZeroTestBaselineTests); the rest are decided here, in-process.
 /// </summary>
@@ -45,7 +44,7 @@ public class ExitCodeTests
     [Test]
     public async Task Survivors_without_a_break_threshold_exit_0()
     {
-        // Kevlar's shape: hundreds of survivors at a healthy score, no thresholds set.
+        // Hundreds of survivors at a healthy score, no thresholds set.
         await Assert.That(
                 ExitCodes.ForReport(Outcome(killed: 1474, survived: 573), aborted: false, thresholdBreak: null))
             .IsEqualTo(0);
@@ -54,7 +53,7 @@ public class ExitCodeTests
     [Test]
     public async Task A_score_at_or_above_break_exits_0()
     {
-        // 94% against Stryker's common break: 80 — the run the old rule failed.
+        // 94% against Stryker's common break: 80.
         await Assert.That(ExitCodes.ForReport(Outcome(94, 6), aborted: false, thresholdBreak: 80)).IsEqualTo(0);
         // Exactly on the line clears it: break is "below this fails", as in Stryker.
         await Assert.That(ExitCodes.ForReport(Outcome(80, 20), aborted: false, thresholdBreak: 80)).IsEqualTo(0);
@@ -64,7 +63,7 @@ public class ExitCodeTests
     public async Task A_score_below_break_exits_2()
     {
         await Assert.That(ExitCodes.ForReport(Outcome(79, 21), aborted: false, thresholdBreak: 80)).IsEqualTo(2);
-        // A 100% gate is "no survivors allowed" — the old behaviour, now opt-in.
+        // A 100% gate is "no survivors allowed", opt-in.
         await Assert.That(ExitCodes.ForReport(Outcome(99, 1), aborted: false, thresholdBreak: 100)).IsEqualTo(2);
     }
 
@@ -110,7 +109,7 @@ public class ExitCodeTests
     [Test]
     public async Task The_hang_line_names_the_envelope_guard_not_a_missing_timing_baseline()
     {
-        // #436: "no budget baseline" read as if the timing itself was unmeasured. The line names
+        // "no budget baseline" would read as if the timing itself was unmeasured. The line names
         // the envelope guard and nothing else: a hard-kill may be a timeout or a crashed worker.
         static string HangLine(int unguarded, int guarded) => SummaryRenderer.Render(
                 Summary(Outcome(90, 10), null) with
@@ -148,7 +147,7 @@ public class ExitCodeTests
     [Test]
     public async Task A_timeout_below_the_budget_floor_is_refused()
     {
-        // A 1 s ceiling under the 1.5 s per-mutant floor crashed the scheduler after the baseline (#857 review): refused
+        // A 1 s ceiling under the 1.5 s per-mutant floor would crash the scheduler after the baseline: refused
         // before anything is built, from the flag or the config alike.
         await Assert.That(SweepBudget.MinTimeoutSec).IsEqualTo(2);
         foreach (var seconds in new[] { 1, 0, -3 })

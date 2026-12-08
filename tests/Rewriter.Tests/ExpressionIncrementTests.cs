@@ -4,8 +4,7 @@ using Mutato;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// ++/-- outside statement position (#527). The Update row mutated <c>x++;</c> only as a
-/// statement; now every slot is mutated, by default except the for incrementor, which is behind
+/// ++/-- outside statement position. Every slot is mutated, by default except the for incrementor, which is behind
 /// <c>--for-increments</c> (its kills say the loop ran: docs/wayfinder/EXPRESSION-INCREMENTS.md).
 /// What is pinned:
 ///
@@ -179,7 +178,7 @@ public class ExpressionIncrementTests
         await Expect("Run", "++ -> -- (value) => n--", "x++ -> ++x (value) => ++n");
         await Expect(".ctor", "++ -> -- (stmt) => _made--");
         // A lambda a static field initializer stores runs at call time: named by its field, not
-        // the static constructor (#608).
+        // the static constructor.
         await Expect("Ticker", "-- -> ++ (stmt) => _ticks++");
         await Expect(".cctor");
     }

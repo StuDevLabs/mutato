@@ -3,9 +3,8 @@ namespace Rewriter.Tests;
 /// <summary>
 /// A static lookup table written with Add-style entries (<c>{ { "k", "v" }, … }</c>) is data,
 /// like the <c>[k] = v</c> form: one collapsed DataTable mutant, not a String mutant per key and
-/// value. Markdig's HTML entity table (2,125 pairs in a custom prefix-tree collection) produced
-/// 4,264 per-element String mutants, each a cold full-suite run because the table lives in the
-/// .cctor.
+/// value. A large entity table in a custom collection would otherwise give a String mutant per
+/// element, each a cold full-suite run because the table lives in the .cctor.
 /// </summary>
 public class DataTableEntryTests
 {
@@ -94,8 +93,8 @@ public class DataTableEntryTests
 }
 
 /// <summary>
-/// #684: a table whose VALUES are plain references to static members (SmartFormat's PluralRules,
-/// <c>{ "az", Singular }</c> ×149) is data too. The entry holds no logic; the referenced member
+/// A table whose VALUES are plain references to static members (<c>{ "az", Singular }</c>, one row
+/// per language) is data too. The entry holds no logic; the referenced member
 /// keeps its own mutants. Locals and parameters are runtime values, not data, so a table of them
 /// keeps its per-key mutants.
 /// </summary>
@@ -343,8 +342,8 @@ public class MemberReferenceTableTests
 }
 
 /// <summary>
-/// #804: two table shapes from Starling. A tuple of data (<c>("AElig", 0xC6, null)</c>, the WHATWG
-/// entity table's 2,231 entries) is the same record as <c>new Entry("AElig", 0xC6, null)</c>, and a keyed
+/// Two more table shapes. A tuple of data (<c>("AElig", 0xC6, null)</c>, as in the WHATWG
+/// entity table) is the same record as <c>new Entry("AElig", 0xC6, null)</c>, and a keyed
 /// entry whose value is a constant collection (<c>["flex"] = [PropertyId.FlexGrow, …]</c>) holds no
 /// logic. Both collapse; the guards for computed keys, runtime values, directives and keys that declare or
 /// assign a variable still keep the per-entry mutants, and a switch expression's arms are not a table.

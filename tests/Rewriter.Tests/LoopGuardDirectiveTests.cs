@@ -6,8 +6,7 @@ namespace Rewriter.Tests;
 /// (<c>#endif</c>) is leading trivia of the loop's first token, so the loop must hand that
 /// trivia over rather than keep a copy: emitted twice, the second <c>#endif</c> has no
 /// <c>#if</c> to close (CS1028), the backstop cannot pin it on any mutant, and the whole file
-/// reverts. Real-world: Dekaf's RecordAccumulator.cs, 2559 mutants lost to one
-/// <c>#if DEBUG</c> counter declared above a <c>for</c>.
+/// reverts, for example over one <c>#if DEBUG</c> counter declared above a <c>for</c>.
 /// </summary>
 public class LoopGuardDirectiveTests
 {

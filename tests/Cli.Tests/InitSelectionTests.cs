@@ -4,7 +4,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// `mutato init` asks for targets, then suites (ADR 0002, #633): the two lists and what they check by default, the
+/// `mutato init` asks for targets, then suites (ADR 0002): the two lists and what they check by default, the
 /// non-terminal and <c>--yes</c> answers, a Stryker config's test-projects as the second list's default, and the
 /// config init writes (a plain string for one value, an array for several). The checklist itself is driven through
 /// its state (<see cref="MultiSelect"/>), not a terminal.
@@ -24,7 +24,7 @@ public class InitSelectionTests : IDisposable
 
     /// <summary>A project at <c>relDir/name.csproj</c> (or <c>relDir/name</c> for a name ending in .fsproj); a name ending
     /// in Tests makes it a test project, with a test
-    /// framework in it, as discovery offers no suite without one (#765).</summary>
+    /// framework in it, as discovery offers no suite without one.</summary>
     private string Project(string relDir, string name, params string[] refs)
     {
         var p = Path.Combine(
@@ -104,7 +104,7 @@ public class InitSelectionTests : IDisposable
         await Assert.That(Names(lists.DefaultSuites([abstractions]))).IsEqualTo("Foo.Tests");
     }
 
-    /// <summary>#570's FluentValidation shape: the suite named for the library reaches it only through the DI
+    /// <summary>The suite named for the library reaches it only through the DI
     /// extensions. Named for it, so checked; a suite that reaches it through the same sibling without the name is
     /// listed unchecked.</summary>
     [Test]
@@ -138,7 +138,7 @@ public class InitSelectionTests : IDisposable
         var lists = ProjectDiscovery.InitLists(_root);
 
         await Assert.That(Names(lists.Targets)).IsEqualTo("Foo");
-        // The benchmark is offered, never checked (#614).
+        // The benchmark is offered, never checked.
         await Assert.That(Names(lists.SuitesFor([foo]))).IsEqualTo(
             "Foo.Benchmarks.Tests, Foo.IntegrationTests, Foo.Tests");
         await Assert.That(Names(lists.DefaultSuites([foo]))).IsEqualTo("Foo.Tests, Foo.IntegrationTests");
@@ -154,7 +154,7 @@ public class InitSelectionTests : IDisposable
         return p;
     }
 
-    /// <summary>dadhi/DryIoc 9d48389 (#823): suites under samples/, playground/ and docs/ are offered, never checked,
+    /// <summary>Suites under samples/, playground/ and docs/ are offered, never checked,
     /// nor are the targets only they are named for; the folder counts from the repo root down, so a repo checked out
     /// under a docs folder still has its defaults.</summary>
     [Test]
@@ -185,9 +185,8 @@ public class InitSelectionTests : IDisposable
         await Assert.That(picked.Suites).IsEquivalentTo([fooTests]);
     }
 
-    /// <summary>WillEhrendreich/SageFs dd09e94 (#824): a fixture deep under scripts/ was the only suite with one
-    /// reference and a name match, so a run took it over SageFs.Tests (seven references), and failed: the fixture builds
-    /// only inside the outer folder's CPM. Either signal leaves it out: its folder (fixtures/, scripts/, testdata/), or
+    /// <summary>A fixture deep under scripts/ is the only suite with one reference and a name match, but it builds only
+    /// inside the outer folder's CPM, so the real suite with seven references must win. Either signal leaves it out: its folder (fixtures/, scripts/, testdata/), or
     /// the root solution, which lists the real suite and not the fixture.</summary>
     [Test]
     [Arguments("fixture folder", "scripts/lemmings/fixtures/demoenv")]
@@ -348,13 +347,13 @@ public class InitSelectionTests : IDisposable
         await Assert.That(picked.Suites).IsEquivalentTo([fooTests]);
     }
 
-    /// <summary>Kaliumhexacyanoferrat/GenHTTP dd1aafe (#824): the one suite, GenHTTP.Testing.Acceptance, is named for
-    /// no target, and the top-ranked pair's target was GenHTTP.Testing, a helper for writing tests, by its name prefix.
+    /// <summary>The one suite, GenHTTP.Testing.Acceptance, is named for no target, and the top-ranked pair's target by
+    /// its name prefix would be GenHTTP.Testing, a helper for writing tests.
     /// A *.Testing project is a harness: offered, never checked.</summary>
     [Test]
     public async Task A_testing_helper_library_is_never_the_default_target()
     {
-        // Sizes as in dd1aafe: of the equal pairs, GenHTTP.Api has the most source (#852), not the first by name.
+        // Real sizes: of the equal pairs, GenHTTP.Api has the most source, not the first by name.
         var api = Source(Project("API/General", "GenHTTP.Api"), 120_352);
         var shared = Source(Project("Engine/Shared", "GenHTTP.Engine.Shared", api), 83_117);
         var io = Source(Project("Modules/IO", "GenHTTP.Modules.IO", api), 108_202);
@@ -381,9 +380,8 @@ public class InitSelectionTests : IDisposable
         await Assert.That(picked.Suites).IsEquivalentTo([acceptance]);
     }
 
-    /// <summary>TimeWarpEngineering/timewarp-state b042bba (#824): a suite that takes the library as a package, named
-    /// for it, outranked one that references it, and the run failed with no catalog: its build never compiles the
-    /// target. A pair whose suite references no project ranks after every pair whose suite does.</summary>
+    /// <summary>A suite that takes the library as a package, named for it, must not outrank one that references it:
+    /// its build never compiles the target. A pair whose suite references no project ranks after every pair whose suite does.</summary>
     [Test]
     public async Task A_suite_that_references_the_target_outranks_one_that_takes_it_as_a_package()
     {
@@ -399,9 +397,9 @@ public class InitSelectionTests : IDisposable
         await Assert.That(picked.Suites).IsEquivalentTo([behaviour]);
     }
 
-    /// <summary>timewarp-state's own shape: the suites that reference the library run on Fixie, which discovery doesn't
+    /// <summary>The suites that reference the library run on Fixie, which discovery doesn't
     /// count as a test framework, so the packaging suite is the only one it finds. A run takes no default it can't build
-    /// a catalog from (#852) and says why; named with flags, the build says the suite doesn't reference the target as a
+    /// a catalog from and says why; named with flags, the build says the suite doesn't reference the target as a
     /// project, not that its compile was skipped.</summary>
     [Test]
     public async Task A_suite_that_takes_the_target_as_a_package_gets_its_own_no_catalog_reason()
@@ -427,10 +425,9 @@ public class InitSelectionTests : IDisposable
             "single-pass build produced no mutant catalog for TimeWarp.State.dll — the target's compile was skipped");
     }
 
-    /// <summary>BrighterCommand/Darker 7263a7b (#824): the core library's suite is Paramore.Darker.Core.Tests, named for
-    /// no target, so only the extension libraries were checked and the core (553 mutants) was silently left out. A suite
-    /// named for no target brings the one it derives, or its top-ranked pair's, when the suite's name starts with that
-    /// target's, or that target's name with the suite's stem (#852): Extensions.Tests brings the DI extensions it
+    /// <summary>The core library's suite is Paramore.Darker.Core.Tests, named for no target, and the core must not be
+    /// silently left out. A suite named for no target brings the one it derives, or its top-ranked pair's, when the
+    /// suite's name starts with that target's, or that target's name with the suite's stem: Extensions.Tests brings the DI extensions it
     /// derives; SampleMinimalApi.Tests derives a sample, and All.Tests names neither of its targets, so they bring
     /// none.</summary>
     [Test]
@@ -466,7 +463,7 @@ public class InitSelectionTests : IDisposable
     }
 
     /// <summary>Gives <paramref name="project"/> <paramref name="bytes"/> of source beside it, in the project's own
-    /// language, the measure a tie between targets or between suites goes by (#852).</summary>
+    /// language, the measure a tie between targets or between suites goes by.</summary>
     private string Source(string project, int bytes)
     {
         var file = Path.Combine(
@@ -479,9 +476,8 @@ public class InitSelectionTests : IDisposable
         return project;
     }
 
-    /// <summary>xoofx/kalk ff685d2 (#852): Kalk.Tests is named for no project (there is no Kalk), and so brought nothing:
-    /// the run mutated the console helper Consolus (766 mutants, 1 test) and left out Kalk.Core (4,967 mutants, 254
-    /// tests). A suite's stem that its derived target's name extends (Kalk → Kalk.Core) names it as plainly as a target
+    /// <summary>Kalk.Tests is named for no project (there is no Kalk), and must still bring Kalk.Core over the console
+    /// helper Consolus. A suite's stem that its derived target's name extends (Kalk → Kalk.Core) names it as plainly as a target
     /// that the suite's name extends (Paramore.Darker → Paramore.Darker.Core.Tests).</summary>
     [Test]
     public async Task A_suite_whose_stem_its_target_extends_brings_that_target()
@@ -502,9 +498,8 @@ public class InitSelectionTests : IDisposable
         await Assert.That(picked.Suites).IsEquivalentTo([consolusTests, kalkTests]);
     }
 
-    /// <summary>Giorgi/SharpPostgres d2fd8d5 (#852): the one suite references no project (it takes the library as a
-    /// package), so every pair is offered by name alone, and the run took one, built for 25 s and found no catalog. A
-    /// pair whose suite references no project is never a default: the run says why before building.</summary>
+    /// <summary>The one suite references no project (it takes the library as a package), so every pair is offered by
+    /// name alone, and a build of any of them finds no catalog. A pair whose suite references no project is never a default: the run says why before building.</summary>
     [Test]
     public async Task A_suite_that_references_no_project_is_never_a_default()
     {
@@ -534,8 +529,8 @@ public class InitSelectionTests : IDisposable
         await Assert.That(ProjectDiscovery.Analyze(_root).Candidates.Count).IsGreaterThan(0);
     }
 
-    /// <summary>Giorgi/DuckDB.ExtensionKit 409da36 (#852): two suites, each named for its library and each taking it as
-    /// a package, and a one-library repo with one such suite, which discovery used to pair on its own. Neither is a
+    /// <summary>Two suites, each named for its library and each taking it as a package, and a one-library repo with
+    /// one such suite. Neither is a
     /// default; a suite the user names still gets its pair by name.</summary>
     [Test]
     public async Task Suites_named_for_targets_they_take_as_packages_are_never_a_default()
@@ -568,8 +563,8 @@ public class InitSelectionTests : IDisposable
         await Assert.That((named!.Targets.Single(), named.Suites.Single())).IsEqualTo((lib, libTests));
     }
 
-    /// <summary>BrighterCommand/Fences ee4a5bb (#852): docs snippets that reference xunit.v3.assert (and set
-    /// IsTestProject false) were the only "suite", so the run built them and stopped: no test runner. The real suites take
+    /// <summary>Docs snippets that reference xunit.v3.assert (and set IsTestProject false) must not be the only
+    /// "suite": they have no test runner. The real suites take
     /// xunit through eng/$(ProjectType).targets, which discovery can't follow. An assertion package alone is no test
     /// framework.</summary>
     [Test]
@@ -593,8 +588,8 @@ public class InitSelectionTests : IDisposable
         await Assert.That(ProjectDiscovery.InitLists(_root).Suites).IsEmpty();
     }
 
-    /// <summary>lunet-io/lunet b828d95 (#852): Lunet.Tests references four projects, none it is named for, and the run
-    /// took the first by name, Lunet.Api.DotNet.Extractor, an extractor tool whose build then failed. It has the most
+    /// <summary>Lunet.Tests references four projects, none it is named for; the first by name,
+    /// Lunet.Api.DotNet.Extractor, is an extractor tool whose build fails. It has the most
     /// source too (vendored DocFX code it compiles); a tie between targets goes first to the one the rest of the repo
     /// builds on most: Lunet.Core, under every plugin.</summary>
     [Test]
@@ -626,9 +621,8 @@ public class InitSelectionTests : IDisposable
         await Assert.That(picked!.Targets).IsEquivalentTo([core]);
     }
 
-    /// <summary>Giorgi/DuckDB.NET 294cba3 (#852): the one suite, Test, references the ADO.NET provider and the
-    /// P/Invoke bindings under it; the bindings won by name (158 mutants, not 2,217). The provider has the most
-    /// source.</summary>
+    /// <summary>The one suite, Test, references the ADO.NET provider and the P/Invoke bindings under it; the bindings
+    /// must not win by name. The provider has the most source.</summary>
     [Test]
     public async Task A_suite_named_for_nothing_tests_the_referenced_target_with_the_most_source()
     {
@@ -644,9 +638,9 @@ public class InitSelectionTests : IDisposable
         await Assert.That(picked.Suites).IsEquivalentTo([test]);
     }
 
-    /// <summary>WillEhrendreich/SageTUI 2330480 (#852): the container smoke suite (two tests that start Docker) is the
-    /// one suite with a sole reference, so discovery paired it with the library on its own, over SageTUI.Tests (1,500+
-    /// tests), which references the library beside its samples. A sole reference settles no pair when a suite with more
+    /// <summary>The container smoke suite (two tests that start Docker) is the one suite with a sole reference, and
+    /// must not be paired with the library on its own over SageTUI.Tests, which references the library beside its
+    /// samples. A sole reference settles no pair when a suite with more
     /// source references the target too: the run takes init's defaults, every suite that references the library, the
     /// bigger first.</summary>
     [Test]
@@ -677,13 +671,13 @@ public class InitSelectionTests : IDisposable
         await Assert.That(picked.Suites).IsEquivalentTo([tests, smoke]);
         await Assert.That(picked.Suites[0]).IsEqualTo(tests);
 
-        // The same suites with no more source than the sole reference's: it still settles, as before (#390's rule).
+        // The same suites with no more source than the sole reference's: it still settles.
         Source(tests, 4_822);
 
         await Assert.That(ProjectDiscovery.Analyze(_root).Auto).IsEqualTo(new ProjectDiscovery.Pair(library, smoke));
     }
 
-    /// <summary>#861 review: a suite that references no project, in a repo with more targets than the name-blind
+    /// <summary>A suite that references no project, in a repo with more targets than the name-blind
     /// fallback offers, has no pair at all; the run still says why rather than listing paths.</summary>
     [Test]
     public async Task A_package_suite_with_no_pair_to_offer_still_gets_its_reason()
@@ -701,7 +695,7 @@ public class InitSelectionTests : IDisposable
             "found no project reference from Checks.Tests to a target project here: it may take what it tests as a package");
     }
 
-    /// <summary>#861 review: a Stryker config naming the library settles nothing on a suite that takes it as a package;
+    /// <summary>A Stryker config naming the library settles nothing on a suite that takes it as a package;
     /// the run refuses as it does without the config.</summary>
     [Test]
     public async Task A_stryker_config_never_settles_a_suite_that_references_no_project()
@@ -716,7 +710,7 @@ public class InitSelectionTests : IDisposable
         await Assert.That(err.ToString()).StartsWith("found no project reference from Lib.Tests ");
     }
 
-    /// <summary>#861 review: a test project named with --test-project breaks a tie between its references as a no-flag
+    /// <summary>A test project named with --test-project breaks a tie between its references as a no-flag
     /// run does, by what the whole repo builds on, not only what the suite reaches.</summary>
     [Test]
     public async Task A_named_suite_breaks_a_tie_by_what_the_whole_repo_builds_on()
@@ -734,7 +728,7 @@ public class InitSelectionTests : IDisposable
         await Assert.That(named!.Targets).IsEquivalentTo([core]);
     }
 
-    /// <summary>#861 review: a suite's stem-named target is brought even when a bigger reference it isn't named for wins
+    /// <summary>A suite's stem-named target is brought even when a bigger reference it isn't named for wins
     /// the tie between them.</summary>
     [Test]
     public async Task A_stem_named_target_is_brought_beside_a_bigger_unrelated_reference()
@@ -746,7 +740,7 @@ public class InitSelectionTests : IDisposable
         await Assert.That(ProjectDiscovery.InitLists(_root).DefaultTargets).Contains(core);
     }
 
-    /// <summary>#861 review: a pin is a path as the platform compares paths. On a case-sensitive filesystem a pin on
+    /// <summary>A pin is a path as the platform compares paths. On a case-sensitive filesystem a pin on
     /// test/lib.tests (no suite) doesn't settle test/Lib.Tests's pair.</summary>
     [Test]
     public async Task A_pin_settles_only_the_project_it_names_where_paths_are_case_sensitive()
@@ -875,7 +869,7 @@ public class InitSelectionTests : IDisposable
         await Assert.That(string.Join(", ", picked.Suites)).IsEqualTo($"{fooTests}, {integration}");
     }
 
-    // --- A run with nothing pinned (#647) ----------------------------------------------------------------
+    // --- A run with nothing pinned ----------------------------------------------------------------
 
     /// <summary>A run with no --project, --test-project or config, where discovery pairs nothing on its own (two
     /// libraries, each with its suite, as Ulid has): it takes what <c>mutato init --yes</c> would set up and says how to
@@ -899,7 +893,7 @@ public class InitSelectionTests : IDisposable
             + $"--test-project {Native("test/Bar.Tests/Bar.Tests.csproj")} --test-project {Native("test/Foo.Tests/Foo.Tests.csproj")}");
     }
 
-    /// <summary>`mutato setup` (#641) says what such a run would take, not that it would refuse.</summary>
+    /// <summary>`mutato setup` says what such a run would take, not that it would refuse.</summary>
     [Test]
     public async Task Setup_describes_inits_defaults_where_a_run_takes_them()
     {

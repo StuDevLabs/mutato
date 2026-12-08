@@ -6,7 +6,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The reports name their tests (#646). <c>killedBy</c> and <c>coveredBy</c> hold test ids, which on most hosts are opaque
+/// The reports name their tests. <c>killedBy</c> and <c>coveredBy</c> hold test ids, which on most hosts are opaque
 /// hashes, so the Stryker JSON carries a <c>testFiles</c> section naming each test once, and the HTML payload a name table
 /// the mutants index into. A name comes from what the host said in the coverage pass, never from parsing an id.
 /// </summary>
@@ -167,8 +167,8 @@ public class ReportTestNamesTests
     [Test]
     public async Task A_killer_name_two_tests_share_resolves_to_the_one_covering_the_mutant()
     {
-        // NCalc run 3 (#646): TUnit's display name is the bare method, and AsyncTests and EvaluationTests both have a
-        // ShouldEvaluateArrayParameters, so the history's killer meant two uids and 50 reused kills named no test.
+        // TUnit's display name is the bare method, and two classes both have a ShouldEvaluateArrayParameters, so the
+        // history's killer means two uids; a reused kill must still name its test.
         var names = new TestNames(new Dictionary<string, string>
         {
             ["NCalc.Tests.AsyncTests.1.1.ShouldEvaluateArrayParameters.1.1.0"] = "ShouldEvaluateArrayParameters",

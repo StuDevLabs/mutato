@@ -1,10 +1,10 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// Several targets, one suite (ADR 0002, #630). TwoTargets.Tests reaches Core only through Extras, and both are
+/// Several targets, one suite (ADR 0002). TwoTargets.Tests reaches Core only through Extras, and both are
 /// targets of one run: one build instruments both, each target's ids follow the one before's, and the report covers
 /// both under one score with a line for each. Then a run of Extras alone finds Core still woven from the run before and
-/// compiles it plain, so its mutants can't answer to Extras' ids (#628).
+/// compiles it plain, so its mutants can't answer to Extras' ids.
 /// </summary>
 [NotInParallel("fixture:TwoTargets")]
 public class TwoTargetsTests

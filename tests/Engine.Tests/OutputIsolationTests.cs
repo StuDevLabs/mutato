@@ -3,17 +3,14 @@ using System.Security.Cryptography;
 namespace Engine.Tests;
 
 /// <summary>
-/// Incident (#160): mutato passed the compiler's <c>/out:</c> through byte-identical, so
-/// mutants were emitted into the target's REAL <c>obj/Debug</c> and <c>bin/Debug</c> — and
-/// nothing downstream could tell them apart. mutato rewrites sources into a scratch copy, so
-/// the original .cs timestamps never move, and CscToolPath/CscToolExe are not tracked compile
-/// inputs; from MSBuild's view nothing changed, the mutated dll was simply newer than every
-/// input, and the next <c>dotnet build</c> was a legitimate no-op. A later Debug
-/// <c>pack</c>/<c>publish</c> then shipped the mutants — reproduced end to end, the nupkg
-/// carried the mutated assembly byte-for-byte.
+/// Mutants must never land in the target's REAL <c>obj/Debug</c> and <c>bin/Debug</c>. mutato
+/// rewrites sources into a scratch copy, so the original .cs timestamps never move, and
+/// CscToolPath/CscToolExe are not tracked compile inputs; from MSBuild's view nothing changes,
+/// a mutated dll there is simply newer than every input, the next <c>dotnet build</c> is a
+/// legitimate no-op, and a later Debug <c>pack</c>/<c>publish</c> ships the mutants.
 ///
-/// There is no cache-busting lever that fixes this, because the incremental check is CORRECT:
-/// the inputs really are identical. The fix is not to share the directory — every mutato build
+/// No cache-busting lever helps, because the incremental check is CORRECT: the inputs really
+/// are identical. So the directory is not shared — every mutato build
 /// and every property READ is redirected into a private bin/mutato-<config> + obj/mutato tree.
 ///
 /// This pins both halves: the user's real output is untouched, AND the instrumented assembly
@@ -23,13 +20,11 @@ namespace Engine.Tests;
 /// compiled sit in <c>obj/mutato/&lt;config&gt;/&lt;tfm&gt;/mutants/</c>, mirroring each file's
 /// project-relative path, rather than in a system temp directory — so the run is self-contained,
 /// the compile inputs live under the repository root where SourceLink expects them, and "what
-/// exactly did mutato compile?" is answerable with <c>ls</c>. The one behaviour that must NOT
-/// change with that move: the mutated sources are now inside the project tree, so the repo's
-/// path-scoped .editorconfig would start applying to them — and a <c>severity = error</c> entry
-/// beats the wrapper's global "all analyzers off" config, which is exactly the SuperLinq MA0037
-/// failure (an analyzer failing the instrument build on machine-rewritten code the real build
-/// never sees). A <c>root = true</c> .editorconfig in the mutant directory cuts the lookup chain,
-/// so the effective severity set matches the old out-of-tree location.
+/// exactly did mutato compile?" is answerable with <c>ls</c>. Inside the project tree,
+/// the repo's path-scoped .editorconfig would apply to the mutated sources — and a
+/// <c>severity = error</c> entry beats the wrapper's global "all analyzers off" config, failing
+/// the instrument build on machine-rewritten code the real build never sees. A
+/// <c>root = true</c> .editorconfig in the mutant directory cuts the lookup chain.
 ///
 /// Both halves ride ONE build+mutate: they assert on different corners of the same isolated tree,
 /// and a second fixture copy would buy nothing but another parallel pipeline on CI's cores.
@@ -50,7 +45,7 @@ public class OutputIsolationTests
         await Assert.That(build.ExitCode == 0).IsTrue().Because("pristine build failed:\n" + build.Merged);
 
         // Every place a normal build deposits the target — the library's own obj and bin, and
-        // the copy-local drop next to the tests. All three were contaminated before the fix.
+        // the copy-local drop next to the tests.
         var pristine = new[]
         {
             Path.Combine(fx, "KnownVerdicts", "obj", "Debug", "net10.0", "KnownVerdicts.dll"),

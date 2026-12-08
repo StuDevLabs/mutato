@@ -1,7 +1,7 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Local initializer value (#553), category <c>InitializerValue</c>, default-on. A local's computed initializer gets the value the Return family
+/// Local initializer value, category <c>InitializerValue</c>, default-on. A local's computed initializer gets the value the Return family
 /// would give a <c>return</c> of the local's type:
 ///
 /// <list type="bullet">

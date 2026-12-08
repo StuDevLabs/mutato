@@ -3,7 +3,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The report's statusReason line (#467): which path decided a verdict and on what evidence, so a
+/// The report's statusReason line: which path decided a verdict and on what evidence, so a
 /// disputed kill reads off the report instead of needing scoped re-runs to diagnose.
 /// </summary>
 public class VerdictReasonTests

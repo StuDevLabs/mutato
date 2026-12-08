@@ -1,7 +1,7 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// One target, several suites (ADR 0002, #631). Lib.Tests and Lib.Integration.Tests both test Lib: every suite's
+/// One target, several suites (ADR 0002). Lib.Tests and Lib.Integration.Tests both test Lib: every suite's
 /// coverage pass runs first, then each sweeps in turn over what the ones before it didn't kill, and the run's verdict is
 /// a merge of theirs. Scale survives the first suite and dies in the second; IsPositive only the second covers; Half
 /// survives both, and its history entry names both, so a later run of both reuses it and a run of one alone doesn't.

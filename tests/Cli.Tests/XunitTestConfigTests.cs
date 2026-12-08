@@ -5,7 +5,7 @@ using Xunit.Sdk;
 namespace Cli.Tests;
 
 /// <summary>
-/// #679: on Microsoft.Testing.Platform an xUnit v3 suite keeps its runner settings in the <c>"xUnit"</c> section of
+/// On Microsoft.Testing.Platform an xUnit v3 suite keeps its runner settings in the <c>"xUnit"</c> section of
 /// <c>testconfig.json</c>, which the build copies beside the test assembly as <c>&lt;assembly&gt;.testconfig.json</c>.
 /// The in-process xUnit hosts load it as xUnit's own MTP entry point does: xunit.runner.json first, then each key the
 /// section sets on top of it.
@@ -31,7 +31,7 @@ public class XunitTestConfigTests
     [Test]
     public async Task The_xunit_section_of_the_suites_testconfig_is_read()
     {
-        // As Humanizer has it: a byte order mark, and settings only here.
+        // A byte order mark, and settings only here.
         Write("Suite.Tests.testconfig.json", "﻿" + """
             {
               "xUnit": {

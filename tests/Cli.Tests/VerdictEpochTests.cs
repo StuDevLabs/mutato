@@ -4,7 +4,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The verdict epoch (#668): the history's reuse gates compare it instead of the build version, so a new build of
+/// The verdict epoch: the history's reuse gates compare it instead of the build version, so a new build of
 /// mutato keeps what the last one learned unless a change that can move a verdict bumped it; and the guard that makes
 /// such a change say so.
 /// </summary>

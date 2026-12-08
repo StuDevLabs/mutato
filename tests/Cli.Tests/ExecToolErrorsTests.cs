@@ -3,9 +3,8 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// #857: a build that fails on an MSBuild <c>Exec</c> (MSB3073) shows only "The command … exited with code 1"; the
-/// tool's own reason is in the full output. iesi.collections uses GitVersion.MsBuild, which on a shallow clone (as CI
-/// clones often are) fails with "Please ensure that the repository is an unshallow clone".
+/// A build that fails on an MSBuild <c>Exec</c> (MSB3073) shows only "The command … exited with code 1"; the
+/// tool's own reason is in the full output. GitVersion.MsBuild on a shallow clone, for one, fails with "Please ensure that the repository is an unshallow clone".
 /// </summary>
 public class ExecToolErrorsTests
 {
@@ -16,7 +15,7 @@ public class ExecToolErrorsTests
         + "obj/mutato/gitversion.json\" exited with code 1. "
         + "[/src/iesi.collections/src/Iesi.Collections/Iesi.Collections.csproj::TargetFramework=net8.0]";
 
-    // iesi.collections 617df39's build output, trimmed: the restore, GitVersion's log, its stack trace.
+    // A real build's output, trimmed: the restore, GitVersion's log, its stack trace.
     const string IesiOutput = $"""
           Determining projects to restore...
           Restored /src/iesi.collections/src/Iesi.Collections/Iesi.Collections.csproj (in 2.11 sec).
@@ -61,7 +60,7 @@ public class ExecToolErrorsTests
     [Test]
     public async Task A_repeated_heading_keeps_each_reason_after_it()
     {
-        // The second "error:" is shown once, but what follows it is a reason of its own (CodeRabbit, #857).
+        // The second "error:" is shown once, but what follows it is a reason of its own.
         var shown = BuildTooling.ExecToolErrors(Msb3073,
             $"error:\nCannot find config.json\nerror:\nCannot open version.json\n{Msb3073}");
 

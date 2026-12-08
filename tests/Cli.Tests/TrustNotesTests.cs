@@ -4,7 +4,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The trust banner's sentences, built from the run's #170 findings. The invariant that
+/// The trust banner's sentences, built from the run's findings. The invariant that
 /// matters most is the empty list: a clean run renders NO banner, so any note appearing
 /// unprompted would stamp every clean report with a false warning.
 /// </summary>
@@ -60,7 +60,7 @@ public class TrustNotesTests
     [Test]
     public async Task First_touch_mutants_past_the_reroute_budget_are_named_by_id()
     {
-        // #567: the count alone left the reader unable to tell WHICH verdicts to distrust. Four
+        // The count alone would leave the reader unable to tell WHICH verdicts to distrust. Four
         // first-touch mutants against a 30 s cold run and a 60 s budget: two go cold (the lowest
         // ids, so two runs of one catalog agree), and the other two are the ones left warm.
         var pass2File = Path.GetTempFileName();
@@ -127,11 +127,11 @@ public class TrustNotesTests
         await Assert.That(drifted).Count().IsEqualTo(1);
         await Assert.That(drifted[0]).Contains("drifted");
         // The point of the note: verdicts STAND. Absorbing drift into a budget is what this
-        // design refused to do, and the banner must not imply the numbers were massaged.
+        // design refuses to do, and the banner must not imply the numbers were massaged.
         await Assert.That(drifted[0]).Contains("stand");
 
         // The three causes read differently and get their own sentences — and requeue-once is
-        // its OWN sentence, not a clause of the burst one, because since #320 it fires on every
+        // its OWN sentence, not a clause of the burst one, because it fires on every
         // coop-timeout with no burst precondition. A squeezed run requeues and never recycles.
         var burst = TrustNotes.For(null, scan, null, new WarmRecycles(Drift: 0, Burst: 1, Requeued: 3));
         await Assert.That(burst).Count().IsEqualTo(2);
@@ -141,7 +141,7 @@ public class TrustNotesTests
         var squeezed = TrustNotes.For(null, scan, null, new WarmRecycles(Drift: 0, Burst: 0, Requeued: 8));
         await Assert.That(squeezed).Count().IsEqualTo(1);
         await Assert.That(squeezed[0]).Contains("8 mutant(s) timed out and were re-scored once");
-        // #854: a second timeout beside other lanes isn't a kept kill; a reading alone decides it.
+        // A second timeout beside other lanes isn't a kept kill; a reading alone decides it.
         await Assert.That(squeezed[0]).Contains(AloneRescore.AfterRequeue);
         await Assert.That(squeezed[0]).DoesNotContain("any that timed out again kept its Killed.");
     }
@@ -155,9 +155,9 @@ public class TrustNotesTests
         // threshold, so nothing below it reaches here and nothing is said.
         await Assert.That(TrustNotes.For(null, scan, null, default, new BindRecurrence(0, null, 0))).IsEmpty();
 
-        // The band this note exists for (#334): binds piling up with the drift watch silent. The
-        // 500 ms tolerance never cleared, no worker was recycled, and before this nothing said a
-        // word — so the sentence has to name that combination rather than leave it inferred.
+        // The band this note exists for: binds piling up with the drift watch silent. The
+        // 500 ms tolerance never cleared and no worker was recycled, so the sentence has to name
+        // that combination rather than leave it inferred.
         var quiet = TrustNotes.For(null, scan, null, default,
             new BindRecurrence(Workers: 2, WorstName: "FSharp.Core, Version=11.0.0.0", WorstCount: 10_000));
         await Assert.That(quiet).Count().IsEqualTo(1);

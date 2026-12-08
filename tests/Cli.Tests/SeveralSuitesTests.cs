@@ -5,7 +5,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// Several suites in one run (ADR 0002, #631, #632), the config, plan, verdict and history side. <c>test-project</c>
+/// Several suites in one run (ADR 0002), the config, plan, verdict and history side. <c>test-project</c>
 /// takes a string or an array; each suite must reach the run's one target; the run's verdict is a pure merge of the
 /// suites' own (Killed &gt; Pending &gt; Survived &gt; NoCoverage); and a survivor several suites ran is recorded under
 /// every one of their setups, so it is reused only under the same set.
@@ -31,7 +31,7 @@ public class SeveralSuitesTests : IDisposable
         return p;
     }
 
-    // A project named like a suite gets a test framework, as discovery finds no suite without one (#765).
+    // A project named like a suite gets a test framework, as discovery finds no suite without one.
     private string Project(string relPath, params string[] references) => Write(relPath,
         "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup>"
         + string.Concat(references.Select(r => $"<ProjectReference Include=\"{r}\" />"))
@@ -115,7 +115,7 @@ public class SeveralSuitesTests : IDisposable
         await Assert.That(Orchestrator.SeveralSuitesProblem("tests.dll")).Contains("--test-assembly");
     }
 
-    // ---- several targets and several suites (#632) -------------------------------------------------------------------
+    // ---- several targets and several suites -------------------------------------------------------------------
 
     /// <summary>A suite tests the targets it reaches, through any number of projects, and only those: one reaching both
     /// targets tests both, one reaching one tests that one.</summary>
@@ -151,7 +151,7 @@ public class SeveralSuitesTests : IDisposable
             .Contains("Idle.Tests.csproj doesn't reference any of Core.csproj, Extras.csproj");
     }
 
-    /// <summary>A found suite that doesn't build, or that no host can run, is left out of a run of several (#765): the
+    /// <summary>A found suite that doesn't build, or that no host can run, is left out of a run of several: the
     /// others are kept, and a target only it reaches goes with it when discovery found the targets too. A target the
     /// user named and no suite left reaches stops the run, as does a run with no suite left.</summary>
     [Test]
@@ -200,7 +200,7 @@ public class SeveralSuitesTests : IDisposable
     }
 
     /// <summary>A suite left out by its host gate was built: one that built into a kept suite's output directory stops
-    /// the run, as two kept suites sharing one does (#765). One whose build failed has no directory to compare.</summary>
+    /// the run, as two kept suites sharing one does. One whose build failed has no directory to compare.</summary>
     [Test]
     public async Task A_left_out_suite_that_built_into_a_kept_suites_directory_stops_the_run()
     {
@@ -214,8 +214,8 @@ public class SeveralSuitesTests : IDisposable
         await Assert.That(Orchestrator.LeftOutOverlap(suites, dirs, new HashSet<int> { 0, 1 })).IsNull();
     }
 
-    /// <summary>A found suite left out for its build says why in one line: MSBuild's first error, as Mapster's read
-    /// (#765), without the node and project MSBuild wraps it in.</summary>
+    /// <summary>A found suite left out for its build says why in one line: MSBuild's first error, without the node
+    /// and project MSBuild wraps it in.</summary>
     [Test]
     public async Task A_left_out_build_is_said_by_its_first_error()
     {
@@ -449,7 +449,7 @@ public class SeveralSuitesTests : IDisposable
         await Assert.That(next.Memory.Select(r => r.Setup).Order().ToList()).IsEquivalentTo(["tests=A", "tests=B"]);
     }
 
-    // ---- first touch left warm (#682) --------------------------------------------------------------------------------
+    // ---- first touch left warm --------------------------------------------------------------------------------
 
     [Test]
     public async Task A_survivor_one_suite_left_warm_and_another_verified_cold_counts_as_verified()
@@ -487,7 +487,7 @@ public class SeveralSuitesTests : IDisposable
     [Test]
     public async Task A_warm_kill_keeps_its_first_touch_mark_when_another_suite_verified_a_survival_cold()
     {
-        // CodeRabbit: suite A verified #1's survival cold; suite B left #1 warm and killed it there. The run's verdict is
+        // Suite A verified mutant 1's survival cold; suite B left it warm and killed it there. The run's verdict is
         // B's warm kill, so its first-touch mark (and the report's trust note) stays.
         IReadOnlySet<int> aWarm = new HashSet<int>(), aSurvived = new HashSet<int> { 1 };
         IReadOnlySet<int> bWarm = new HashSet<int> { 1 }, bSurvived = new HashSet<int>(), bKilled = new HashSet<int>
@@ -498,8 +498,8 @@ public class SeveralSuitesTests : IDisposable
         await Assert.That(SuiteVerdicts.LeftWarm([(aWarm, aSurvived, new HashSet<int>()), (bWarm, bSurvived, bKilled)])
             .Order()).IsEquivalentTo([1]);
 
-        // CodeRabbit: anything else suite B read warm (no coverage, never scored) is no kill, so A's cold verification
-        // stands and #1 is not marked.
+        // Anything else suite B read warm (no coverage, never scored) is no kill, so A's cold verification
+        // stands and mutant 1 is not marked.
         await Assert.That(SuiteVerdicts.LeftWarm([(aWarm, aSurvived, new HashSet<int>()),
             (bWarm, bSurvived, new HashSet<int>())])).IsEmpty();
     }

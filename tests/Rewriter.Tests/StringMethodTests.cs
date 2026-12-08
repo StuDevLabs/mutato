@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// String-method swap (#410): <c>StartsWith↔EndsWith</c>, <c>ToUpper↔ToLower</c> (and the
+/// String-method swap: <c>StartsWith↔EndsWith</c>, <c>ToUpper↔ToLower</c> (and the
 /// <c>Invariant</c> pair), <c>TrimStart↔TrimEnd</c>, <c>PadLeft↔PadRight</c>,
 /// <c>IndexOf↔LastIndexOf</c>, on real <c>System.String</c> instance calls only. It rides the
 /// generalised sibling swap (<see cref="SiblingSwap"/>). Default-on since its corpus
@@ -278,9 +278,9 @@ public class StringMethodTests
 }
 
 /// <summary>
-/// The generalised sibling swap's lookup, driven with ad-hoc tables. The string row (#410)
+/// The generalised sibling swap's lookup, driven with ad-hoc tables. The string row
 /// exercises instance methods end to end, and the static pairs keyed by containing type
-/// (<c>Math</c> #419, <c>DateTime</c>/<c>TimeSpan</c> #420) are table rows and nothing more
+/// (<c>Math</c>, <c>DateTime</c>/<c>TimeSpan</c>) are table rows and nothing more
 /// (<see cref="MathMethodTests"/>, <see cref="DateTimeUnitTests"/>), so the rule they rely
 /// on — kind, exact parameter list, unchanged result type — is pinned here against the real
 /// BCL symbols.

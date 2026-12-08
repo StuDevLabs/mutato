@@ -3,9 +3,8 @@ namespace Rewriter.Tests;
 /// <summary>
 /// Static-init-only routing (StaticInitReach). A function reached only from a static
 /// initializer or static constructor runs once per process, before any warm mutant is active,
-/// so its mutants must go cold like the <c>.cctor</c> mutants do. Html2Markdown's
-/// <c>MarkdownRenderer.BuildDefaults</c> is the motivating case: a private helper called only
-/// from two <c>static readonly</c> initializers, whose mutants falsely survived warm.
+/// so its mutants must go cold like the <c>.cctor</c> mutants do; for example a
+/// private helper called only from two <c>static readonly</c> initializers survives warm.
 /// <para>
 /// The must-not-route half matters as much: a false hit costs a full-suite cold run per mutant,
 /// while a miss is still caught by recheck. So anything with a caller we cannot vouch for stays

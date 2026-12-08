@@ -17,7 +17,7 @@ public class WorkerProtocolTests
     [Test]
     public async Task The_overstaying_test_round_trips()
     {
-        // #858: the watchdog names the test it ends a run on, uids with spaces included.
+        // The watchdog names the test it ends a run on, uids with spaces included.
         var w = new StringWriter();
         WorkerProtocol.Overstay(w, 12, "a uid with spaces");
         var line = w.ToString().TrimEnd('\r', '\n');
@@ -31,7 +31,7 @@ public class WorkerProtocolTests
     [Test]
     public async Task The_mutants_ticks_round_trip_and_read_as_a_rate()
     {
-        // #854: the worker reports how often the active mutant's code has run, on its own clock.
+        // The worker reports how often the active mutant's code has run, on its own clock.
         var w = new StringWriter();
         WorkerProtocol.Ticks(w, 12, 1_000, 5_000_000);
         var line = w.ToString().TrimEnd('\r', '\n');
@@ -80,8 +80,7 @@ public class WorkerProtocolTests
     [Test]
     public async Task Run_command_wire_shape_is_pinned()
     {
-        // The exact bytes, not just the round trip: four hosts used to parse this by hand,
-        // and the orchestrator's producer comment was the only spec.
+        // The exact bytes, not just the round trip: this test is the line's spec.
         var line = RunCommand.Format(3, 30_000, 500, 0, new[] { ("A", 100) });
         await Assert.That(line).IsEqualTo($"RUN 3 30000 500 0\tA{Us}100");
     }
@@ -165,7 +164,7 @@ public class WorkerProtocolTests
     public async Task Res_carries_the_first_failing_test_and_its_message()
     {
         // A uid may contain spaces (TUnit tree-node ids) and a message may contain anything —
-        // the kill's provenance must survive the line intact, minus the separators (#467).
+        // the kill's provenance must survive the line intact, minus the separators.
         var line = WorkerProtocol.FormatRes(9, 3, 1, cancelled: false,
             killedBy: "Ns.Class.Test(a: 1)", detail: "Assert failed\tat line\r\nnext");
         var r = RunResult.Parse(line);
@@ -239,7 +238,7 @@ public class WorkerProtocolTests
     [Test]
     public async Task Underran_flags_only_a_completed_zero_failure_shortfall()
     {
-        // The load-bearing gate (#110/G-100): a zero-failure run that matched fewer tests
+        // The load-bearing gate: a zero-failure run that matched fewer tests
         // than covered the mutant is the exact shape of a false Survived.
         await Assert.That(new RunResult(1, 2, 0, false).UnderRan(3)).IsTrue();
         await Assert.That(new RunResult(1, 3, 0, false).UnderRan(3)).IsFalse(); // all ran
@@ -250,11 +249,11 @@ public class WorkerProtocolTests
     [Test]
     public async Task A_credited_skip_counts_as_ran()
     {
-        // #606: Scriban's ScriptRewriterTests exercise the parser, then Assert.Ignore. They cover the mutant and can
+        // Tests that run the code, then Assert.Ignore, cover the mutant and can
         // never pass. The worker reports only the skips of tests the baseline skipped too, each once.
         await Assert.That(new RunResult(1, 1119, 0, false, Skipped: 84).UnderRan(1203)).IsFalse();
         await Assert.That(new RunResult(1, 0, 0, false, Skipped: 1).UnderRan(1)).IsFalse(); // covered by a skip alone
-        // A worker that ran nothing (#585) has no skips to credit either.
+        // A worker that ran nothing has no skips to credit either.
         await Assert.That(new RunResult(1, 0, 0, false).UnderRan(3)).IsTrue();
         await Assert.That(new RunResult(1, 1119, 0, false, Skipped: 84).Ran).IsEqualTo(1203);
     }
@@ -302,7 +301,7 @@ public class WorkerProtocolTests
         await Assert.That(RunResult.Parse("RES 9 5 0 0 0 1.0 2.0 - 1")!.Value.Ran).IsEqualTo(6);
     }
 
-    /// <summary>The reach of the active mutant's own point (#569) rides last: U when it never ran, P&lt;n&gt; when n passing
+    /// <summary>The reach of the active mutant's own point rides last: U when it never ran, P&lt;n&gt; when n passing
     /// tests ran without it. A line without it, from a worker that doesn't track it, reads as reached, so an unknown
     /// reach never sends a survivor to a second reading.</summary>
     [Test]
@@ -319,7 +318,7 @@ public class WorkerProtocolTests
         await Assert.That(partial).IsEqualTo("RES 9 3 0 0 0 1.0 2.0 - - 3 P2");
         await Assert.That(RunResult.Parse(partial)!.Value.Reach).IsEqualTo(new Reach(2));
 
-        // Reached: nothing is written, and the line is what it was before.
+        // Reached: nothing is written.
         await Assert.That(WorkerProtocol.FormatRes(9, 3, 0, cancelled: false, runMs: 1, testMs: 2, passedTests: 3,
             reach: Reach.Ran)).IsEqualTo("RES 9 3 0 0 0 1.0 2.0 - - 3");
         await Assert.That(RunResult.Parse("RES 9 3 0 0 0 1.0 2.0 - - 3")!.Value.Reach).IsEqualTo(Reach.Ran);
@@ -327,7 +326,7 @@ public class WorkerProtocolTests
         await Assert.That(RunResult.Parse("RES 9 3 0 0 0 1.0 2.0 - - 3 Px")!.Value.Reach).IsEqualTo(Reach.Ran);
     }
 
-    /// <summary>How a worker reads its run's reach (#569). A split where no passed test is in the set reads as reached
+    /// <summary>How a worker reads its run's reach. A split where no passed test is in the set reads as reached
     /// (the host names tests differently in the two places), unless the hit cap bound: then the set is only what the
     /// first hits ran in, and hits outside any test can fill it, so the passed tests outside it may not have run the
     /// point. Revert check: without the cap term, the capped zero-match case reads Ran.</summary>

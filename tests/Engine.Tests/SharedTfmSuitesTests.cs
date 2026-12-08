@@ -1,7 +1,7 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// A run with no flags takes the suites discovery finds (#823). Here Lib.Tests lists net8.0;net10.0 and
+/// A run with no flags takes the suites discovery finds. Here Lib.Tests lists net8.0;net10.0 and
 /// Lib.IntegrationTests net8.0 alone, so each one's newest would load another build of Lib: the run takes net8.0, the
 /// TFM both list. Lib.Legacy.Tests targets only net472, so it is left out before any suite builds;
 /// broken/Lib.Unreadable.Tests can't be evaluated, so it is left out when its build comes, and the run goes on;

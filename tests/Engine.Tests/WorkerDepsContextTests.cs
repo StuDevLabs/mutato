@@ -4,9 +4,7 @@ namespace Engine.Tests;
 /// Microsoft.Extensions.DependencyModel resolves DependencyContext.Load(GetEntryAssembly()) from APP_CONTEXT_DEPS_FILES,
 /// so the warm worker must present the TEST project's deps.json as the application deps, as `dotnet test` does: a suite
 /// that scans the application's dependency graph for its own assemblies otherwise finds nothing, failing with NO mutant
-/// active (baseline red). Real-world trigger: CarterCommunity/Carter's DependencyContextAssemblyCatalog, streak run 3
-/// (wayfinder #92), back when the worker was `dotnet exec Mutato.Cli.dll` and the dotnet host recorded mutato's deps.json
-/// there. The worker is now the suite's own app, so its deps.json is the application deps by construction.
+/// active (baseline red). The worker is the suite's own app, so its deps.json is the application deps by construction.
 /// </summary>
 [NotInParallel("fixture:DepsContextScan")]
 public class WorkerDepsContextTests
@@ -30,7 +28,7 @@ public class WorkerDepsContextTests
         // passes only when the worker presents the test project's deps.json as the
         // application deps. With the fix reverted this line fails (baseline NOT green).
         await Assert.That(r.StdOut).Contains("baseline green");
-        // Survivors exist by design (Scale is unpinned) and still exit 0 (#394).
+        // Survivors exist by design (Scale is unpinned) and still exit 0.
         await Assert
             .That(r.ExitCode == 0)
             .IsTrue()

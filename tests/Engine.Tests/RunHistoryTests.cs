@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 namespace Engine.Tests;
 
 /// <summary>
-/// The run history end to end (#501), on a suite whose two <c>.cctor</c> mutants run cold through a bare
+/// The run history end to end, on a suite whose two <c>.cctor</c> mutants run cold through a bare
 /// <c>dotnet exec</c> of TUnit's runner. The first run names the cold kill's test from what the runner prints
 /// and writes it down; the second decides that kill on the test alone, in a fresh worker, and reaches the same
 /// verdicts.
@@ -53,7 +53,7 @@ public class RunHistoryTests
 }
 
 /// <summary>
-/// Survivor reuse end to end (#502), on a scratch copy of KnownVerdicts, whose survivors are deliberate gaps. The
+/// Survivor reuse end to end, on a scratch copy of KnownVerdicts, whose survivors are deliberate gaps. The
 /// second run takes them from the history and reaches the same verdicts as the first; a new test that covers one
 /// of them changes its covering tests, so it is re-run and killed while the rest are still reused.
 ///
@@ -77,7 +77,7 @@ public class SurvivorReuseTests
     }
 
     /// <summary>
-    /// #548: a run under a test selection records its survivors against that selection. Repeating it reuses them; a
+    /// A run under a test selection records its survivors against that selection. Repeating it reuses them; a
     /// run of the whole suite decides everything again, and the test class the selection left out kills what it
     /// covers.
     /// Revert check: leaving the selection out of the history's setup lets the whole-suite run reuse the selected

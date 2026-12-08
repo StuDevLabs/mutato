@@ -4,10 +4,9 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// #858: which warm hard kills are no verdict until read again alone, in what order the re-score reads them, and what
-/// the run says about them. Memorizer's eight lanes, each calling its own containers, hard-killed 26 of 43 runs past a
-/// 1 s floor at 8x or more their tests' baseline; one lane hard-killed none. #854: timeouts too, since a neighbour's
-/// mutant can make them (Aspire's machine-wide mutex, DedicatedThreadPool's spinning workers).
+/// Which warm hard kills are no verdict until read again alone, in what order the re-score reads them, and what
+/// the run says about them. Lanes that each call their own containers can hard-kill runs that one lane passes; timeouts
+/// too, since a neighbour's mutant can make them (a machine-wide mutex, spinning workers).
 /// </summary>
 public class AloneRescoreTests
 {
@@ -43,13 +42,12 @@ public class AloneRescoreTests
     [Test]
     public async Task A_timeout_beside_other_lanes_is_held_on_its_second_reading()
     {
-        // #854: the first is requeued to the tail of the sweep, past a squeeze that passes.
+        // The first is requeued to the tail of the sweep, past a squeeze that passes.
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: false, contended: true)).IsFalse();
         // The requeue times out too, beside the neighbour that may still hold the lock.
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: true, contended: true)).IsTrue();
-        // A deadline guard's kill is held on its first reading: a requeue would run each of Kevlar's ~130 genuine guard
-        // hangs to its full budget again (warm phase 334-354 s on main, 408-521 s with it), and the alone pass stops on
-        // a run of confirmed kills anyway.
+        // A deadline guard's kill is held on its first reading: a requeue would run each genuine guard hang to its
+        // full budget again, and the alone pass stops on a run of confirmed kills anyway.
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: false, requeuedBefore: false, contended: true)).IsTrue();
         // One lane: nothing else ran, so the timeout stands.
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: true, contended: false)).IsFalse();
@@ -60,7 +58,7 @@ public class AloneRescoreTests
     [Test]
     public async Task A_kill_held_for_the_alone_pass_is_no_timeout_on_the_live_tally()
     {
-        // #871 review: the alone pass sends no live updates, so a held kill counted as a timeout or hard kill would stay
+        // The alone pass sends no live updates, so a held kill counted as a timeout or hard kill would stay
         // on the tile whatever the reading alone decided. Held, it is only finished.
         await Assert.That(RunUi.Tallied(MutantStatus.Pending, coopTimeout: true, hardKill: false)).IsEqualTo(
             (false, false));
@@ -76,7 +74,7 @@ public class AloneRescoreTests
     [Test]
     public async Task A_cooperative_timeout_before_any_test_of_its_own_started_is_never_held()
     {
-        // Alone it would come out no verdict (#858's no-test rule), where its requeue's reading scores the hang Killed:
+        // Alone it would come out no verdict (the no-test rule), where its requeue's reading scores the hang Killed:
         // a run that hangs before its first test (RerunDrift's injected hang) must not go unscored for being held.
         await Assert.That(AloneRescore.HoldsTimeout(cancelled: true, requeuedBefore: true, contended: true,
             noTestStarted: true)).IsFalse();
@@ -90,7 +88,7 @@ public class AloneRescoreTests
     [Test]
     public async Task A_kill_beside_another_lanes_spin_is_held_at_once_whatever_its_exit()
     {
-        // #854: DedicatedThreadPool's spinning mutants aborted (134) on a starved pool's assertion, beside each other.
+        // Spinning mutants abort (134) on a starved pool's assertion, beside each other.
         await Assert.That(AloneRescore.HoldsHardKill(134, true, true, contended: true, besideSpin: true)).IsTrue();
         await Assert.That(AloneRescore.HoldsHardKill(1, true, true, contended: true, besideSpin: true)).IsTrue();
         // A timeout's first reading too: a requeue can land beside the same spin.
@@ -144,9 +142,8 @@ public class AloneRescoreTests
     [Test]
     public async Task Every_read_alone_that_confirms_the_kill_counts_toward_the_streak_stop()
     {
-        // #854: Humanizer's held kills mostly failed a test once read alone. Each of those reset #858's streak, so every
-        // held kill was read (41 reads, 89 s). Hung again, killed by a failing test, crashed the worker, ended by a
-        // deadline guard: each confirms the kill the sweep read.
+        // Held kills mostly fail a test once read alone, and resetting the streak on those would read every one. Hung
+        // again, killed by a failing test, crashed the worker, ended by a deadline guard: each confirms the kill.
         var streak = new AloneStreak();
         await Assert.That(streak.Read(confirmed: true, exempt: false)).IsFalse();
         await Assert.That(streak.Read(confirmed: true, exempt: false)).IsFalse();
@@ -207,7 +204,7 @@ public class AloneRescoreTests
             h => h.Id);
         await Assert.That(string.Join(",", order)).IsEqualTo("3,4,2,5,1");
 
-        // Beside another lane's spin first (#854), whatever its margin.
+        // Beside another lane's spin first, whatever its margin.
         var spun = AloneRescore.MostDoubtfulFirst(held, h => h.Id == 1, h => h.NoTest, h => h.Margin, h => h.Id)
             .Select(h => h.Id);
         await Assert.That(string.Join(",", spun)).IsEqualTo("1,3,4,2,5");
@@ -224,7 +221,7 @@ public class AloneRescoreTests
         await Assert.That(b.Outcome).Contains("1 left unscored");
         await Assert.That(b.Outcome).Contains($"2 not re-scored, after {AloneRescore.StreakToStop} in a row");
 
-        // #854: timeouts and kills beside a spin add up too, and the lead says how many flipped.
+        // Timeouts and kills beside a spin add up too, and the lead says how many flipped.
         var c = new AloneRescoreTally(4, 0, 3, 0, 1, 0, 0, TimedOut: 3, Spun: 2);
         await Assert.That(a.Plus(c)).IsEqualTo(new AloneRescoreTally(30, 0, 14, 15, 1, 0, 0, TimedOut: 3, Spun: 2));
         await Assert.That(c.Lead).IsEqualTo("4 kill(s) re-scored alone, 3 flipped to survived");

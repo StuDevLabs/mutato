@@ -235,10 +235,9 @@ public class CarveOutTests
     [Test]
     public async Task Printf_wrappers_are_carved_out_by_specifier_not_by_name()
     {
-        // #214 — the registry's name list knows the BCL's thirteen printf functions and
-        // nothing else, so a user-defined wrapper leaked its format literal to the
-        // backstop: 71 of Fantomas.FCS's 90 attributable drops were one `dprintf`. The
-        // rule is now the literal's SHAPE, so the name is irrelevant. Each wrapper is
+        // The registry's name list knows only the BCL's printf functions, so a user-defined
+        // wrapper (a `dprintf`) would leak its format literal to the backstop. The rule is
+        // the literal's SHAPE, so the name is irrelevant. Each wrapper is
         // paired with a plain argument in the same call, as the BCL fixture is.
         var r = Snippets.Rewrite("""
             namespace Probe

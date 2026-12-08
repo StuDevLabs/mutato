@@ -5,8 +5,7 @@ namespace Cli.Tests;
 /// <summary>
 /// ColdBudget.For sizes every cold-phase timeout off the measured SUITE WALL — the
 /// one number that bounds every legitimate quiet stretch — never off summed per-test
-/// time (#172: 12 × 1s parallel tests must budget off their ~1s wall, not 12s; Polly
-/// shipped a 110s deadline + 120s hard kill on a 4s suite). The boundary cases here
+/// time (12 × 1s parallel tests must budget off their ~1s wall, not 12s). The boundary cases here
 /// are the fine-grained tier; ColdBudgetTests in Engine.Tests keeps one E2E run
 /// pinning that the orchestrator actually FEEDS the wall into this function.
 /// </summary>
@@ -17,7 +16,7 @@ public class ColdBudgetTests
     {
         // A ~1s suite: 4×1s + 5s slack = 9s, below the 10s floor — the guard must
         // never fire on ordinary variance, so the floor wins. These are the exact
-        // "10 s deadline / 15 s hard kill" numbers the #172 fixture pins end-to-end.
+        // "10 s deadline / 15 s hard kill" numbers the Engine.Tests fixture pins end-to-end.
         var b = ColdBudget.For(1_000);
         await Assert.That(b.DeadlineMs).IsEqualTo(10_000);
         await Assert.That(b.HardKillMs).IsEqualTo(15_000);
@@ -26,14 +25,13 @@ public class ColdBudgetTests
     [Test]
     public async Task A_hung_cold_run_on_a_small_suite_waits_out_the_wall_based_budget_not_a_fixed_twenty_seconds()
     {
-        // Stateless (#566): a 1.2 s coverage pass, and one cold mutant that hangs every async test. It
-        // waited out a 20 s floor, half the run. 4 × wall + 5 s is under 10 s, so the floor decides it.
+        // A 1.2 s coverage pass, and one cold mutant that hangs every async test. 4 × wall + 5 s is
+        // under 10 s, so the floor decides it.
         var b = ColdBudget.For(1_189);
         await Assert.That(b.DeadlineMs).IsEqualTo(10_000);
         await Assert.That(b.HardKillMs).IsEqualTo(15_000);
 
-        // Past the floor the wall decides: a 3.7 s suite (Kevlar's TUnit runs, whose slowest green cold run
-        // took 11 s) keeps the ~20 s it always had.
+        // Past the floor the wall decides: a 3.7 s suite, whose slowest green cold run takes 11 s, gets ~20 s.
         await Assert.That(ColdBudget.For(3_740).DeadlineMs).IsEqualTo(19_960);
     }
 
@@ -60,10 +58,9 @@ public class ColdBudgetTests
     [Test]
     public async Task A_suite_whose_clean_cold_run_nears_the_cap_gets_three_times_its_estimate()
     {
-        // NodaTime (#566): a 163 s coverage pass. A fixed 110 s cap sat BELOW one clean cold run, so
-        // 38 of its first 40 cold mutants were hard-killed and scored timeouts whether they survived or
-        // not. The cap lifts to 3 × the 164.85 s estimate: the slowest green cold run in this box's
-        // traces on suites estimated at 20 s or more took 2.27 × its estimate.
+        // A 163 s coverage pass. A fixed cap below one clean cold run would hard-kill every cold mutant
+        // and score it a timeout. The cap lifts to 3 × the 164.85 s estimate, above the slowest green
+        // cold runs seen relative to their estimates.
         var b = ColdBudget.For(163_350);
         await Assert.That(b.EstimatedRunMs).IsEqualTo(164_850);
         await Assert.That(b.DeadlineMs).IsEqualTo(494_550);
@@ -105,7 +102,7 @@ public class ColdBudgetTests
     [Test]
     public async Task A_cold_killed_by_line_is_found_among_the_test_chatter()
     {
-        // A cold one-shot has no IPC peer, so it names its killer on stderr (#467); the
+        // A cold one-shot has no IPC peer, so it names its killer on stderr; the
         // orchestrator has to find that line in whatever else the suite wrote there.
         var stderr = string.Join("\n",
             "some test logging",

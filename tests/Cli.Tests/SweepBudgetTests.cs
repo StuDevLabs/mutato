@@ -3,8 +3,8 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The warm phase's budget arithmetic, previously observable only as a timing flake in E2E
-/// runs (see the coop-timeout CI flake: a runner stall tripping the 1s per-test floor). The
+/// The warm phase's budget arithmetic, otherwise observable only as a timing flake in E2E
+/// runs (a runner stall tripping the 1s per-test floor). The
 /// invariants pinned here are the ones the sweep's honesty depends on: the total budget sums
 /// covering-test baselines, the inactivity window tracks only the SLOWEST covering test (so a
 /// 200-covering-test mutant keeps a big total budget while a hang inside it still dies fast),
@@ -16,13 +16,13 @@ public class SweepBudgetTests
         Dictionary<string, double>? caseEnvelope = null, int timeoutSec = 10, double suiteWallMs = 0) =>
         new(caseMs ?? new(), caseEnvelope ?? new(), timeoutSec, suiteWallMs);
 
-    /// <summary>Giraffe (`385eeed`, `--host vstest`), measured — every number here came off a
+    /// <summary>A real suite (`--host vstest`), measured — every number here came off a
     /// real run, not off the design's arithmetic. The coverage pass walls at 950ms over 417
     /// measured cases summing 766.5ms, so per-test dispatch reads 0.44ms. The widest mutant is
     /// covered by 287 of those tests, whose baselines sum to 569ms.
     /// <para>
-    /// <c>GiraffeObservedMs</c> is what a SURVIVING one of them RECORDS, and #329 makes the run
-    /// shape part of the number: a DEFAULT run — 11 warm lanes on 12 cores, no external load —
+    /// <c>GiraffeObservedMs</c> is what a SURVIVING one of them RECORDS, and the run shape
+    /// is part of the number: a DEFAULT run — 11 warm lanes on 12 cores, no external load —
     /// in which LPT dispatches the twelve widest mutants first, so eleven of them are their
     /// lane's cold opening `RUN` (the twelfth is dequeued by a lane that has already run one),
     /// and this mutant is one of the eleven. That is `~212ms steady × 3.26 (first RUN in a
@@ -39,7 +39,7 @@ public class SweepBudgetTests
     private const int GiraffeCoveringTests = 287;
     private const double GiraffeSumBaselinesMs = 569;
     private const double GiraffeObservedMs = 1394;
-    /// <summary>#320's model: the engine runs two <c>SemaphoreSlim(ProcessorCount−1)</c> gates at
+    /// <summary>The model: the engine runs two <c>SemaphoreSlim(ProcessorCount−1)</c> gates at
     /// once (warm at <c>Orchestrator.cs:469</c>, cold at <c>:1095</c>), so 22 single-threaded
     /// processes share 12 cores — 1.83×. A mutant fabricates a coop-timeout when its utilisation
     /// × 1.83 crosses 100%, i.e. above ~55%. It predicted the observed victim set: the four rows
@@ -47,7 +47,7 @@ public class SweepBudgetTests
     /// <para>
     /// The 1.83× is MARGINAL over <c>GiraffeObservedMs</c>, not double-counted with it: that
     /// reading comes from a warm-only default run at 11 lanes, and the run that fabricated was
-    /// <c>--recheck</c>, where the cold lane's second gate doubles the process count. #329's
+    /// <c>--recheck</c>, where the cold lane's second gate doubles the process count. The
     /// 2.00× is a different comparison — 11 lanes against 1 — and is already inside the
     /// recorded number. Same order as the model, which it therefore does not refute.
     /// </para></summary>
@@ -74,7 +74,7 @@ public class SweepBudgetTests
     [Test]
     public async Task Predicted_is_the_unscaled_term_the_budget_is_built_from()
     {
-        // What the drift watch (#297) compares a rerun's real cost against. It is the SAME sum
+        // What the drift watch compares a rerun's real cost against. It is the SAME sum
         // AdaptiveMs scales by the headroom — un-clamped, so an instant mutant reads its honest
         // 20ms rather than the 1.5s floor the budget gives it.
         var b = Budget(new() { ["fast"] = 600, ["slow"] = 400, ["instant"] = 20 });
@@ -118,8 +118,8 @@ public class SweepBudgetTests
     [Test]
     public async Task Per_test_dispatch_is_zero_when_the_suite_wall_is_unknown_or_beaten()
     {
-        // No wall measured (the default): the term vanishes and the arithmetic is exactly what
-        // it was before #326 — which is what every other test in this file relies on.
+        // No wall measured (the default): the term vanishes, which is what every other test
+        // in this file relies on.
         await Assert.That(Budget(new() { ["a"] = 25 }).PerTestMs).IsEqualTo(0);
         // A suite that ran its cases in PARALLEL can wall in less than their sum. There is no
         // dispatch cost to attribute, and a negative term would SHRINK budgets — the one
@@ -132,27 +132,24 @@ public class SweepBudgetTests
     [Test]
     public async Task The_widest_Giraffe_mutant_drops_below_the_fabrication_line()
     {
-        // #320's root cause, pinned to a measured run. `Σ(per-test baselines)` has no term for
+        // A fabricated coop-timeout, pinned to a measured run. `Σ(per-test baselines)` has no term for
         // dispatching 287 tests, and against what the mutant actually records the nominal 4×
-        // headroom was really 1394/2276 = 61% utilisation, which the cold lane's extra 1.83×
-        // turned into 112%: a fabricated `Killed (cooperative timeout)` on a healthy mutant.
-        // (What the 1394 is made of is #329's, and it is not per-test cost — see the constants
-        // above. The budget still has to cover it, which is what this pins.)
+        // headroom is really 1394/2276 = 61% utilisation, which the cold lane's extra 1.83×
+        // turns into 112%: a `Killed (cooperative timeout)` on a healthy mutant. (The 1394 is
+        // not per-test cost — see the constants above. The budget still has to cover it.)
         var suite = GiraffeSuite(out var covering);
         // --timeout 30 so the ceiling is not what this measures: both budgets sit under the
         // default 10s ceiling anyway, but a clamp would silently answer the question.
         var b = Budget(suite, timeoutSec: 30, suiteWallMs: GiraffeSuiteWallMs);
         await Assert.That(b.PerTestMs).IsBetween(0.43, 0.45);
 
-        // What main reads, pinned rather than claimed in a comment: with no wall measured the
-        // arithmetic IS main's, and the same mutant gets 4 × 569 = 2276ms.
+        // With no wall measured, the same mutant gets 4 × 569 = 2276ms: over the line.
         var preFix = Budget(suite, timeoutSec: 30);
         await Assert.That(preFix.AdaptiveMs(covering)).IsBetween(2275, 2276);
         await Assert.That(GiraffeObservedMs / preFix.AdaptiveMs(covering)).IsGreaterThan(FabricationLine);
 
-        // THE GUARD, and it fails on main: the same mutant, the same measured cost, now under
-        // the line. 50% × 1.83 = 92%, and the whole victim set of #300's `--recheck` run sat
-        // between 60% and 62%.
+        // THE GUARD: the same mutant, the same measured cost, under the line. 50% × 1.83 = 92%,
+        // and the whole victim set of the measured `--recheck` run sat between 60% and 62%.
         double utilisation = GiraffeObservedMs / b.AdaptiveMs(covering);
         await Assert.That(utilisation).IsLessThan(FabricationLine)
             .Because($"a mutant costing {GiraffeObservedMs}ms quiet got a budget of {b.AdaptiveMs(covering)}ms — "
@@ -181,9 +178,9 @@ public class SweepBudgetTests
         await Assert.That(b.AdaptiveMs(["fast"])).IsEqualTo(1500);
         await Assert.That(b.AdaptiveMs(["never-measured"])).IsEqualTo(1500);
         // 4×60s is over --timeout (10s), and the ceiling does NOT cut it: a budget below the
-        // covering test's own measured cost kills every mutant it covers by timeout (ChebyshevSharp:
-        // 252 deterministic false kills under 44s tests). --timeout bounds hangs among cheap tests.
-        // The ceiling now gives way to 2× the measured 60s, not to the full 4× headroom.
+        // covering test's own measured cost kills every mutant it covers by timeout: deterministic
+        // false kills under slow tests. --timeout bounds hangs among cheap tests.
+        // The ceiling gives way to 2× the measured 60s, not to the full 4× headroom.
         await Assert.That(b.AdaptiveMs(["slow"])).IsEqualTo(120_000);
         await Assert.That(b.OverCeiling().Select(t => t.Uid)).IsEquivalentTo(new[] { "slow" });
     }
@@ -216,9 +213,8 @@ public class SweepBudgetTests
     [Test]
     public async Task Set_up_window_is_a_cold_run_of_the_whole_suite()
     {
-        // #820: the set-up before a warm run's first test rebuilds its class fixtures, which no test's baseline
-        // holds. EntityFramework.Exceptions' coverage pass took 13.5 s: its set-up gets a cold run's 4 × 13.5 + 5 s,
-        // where the inactivity window it used to share was the 1.5 s floor.
+        // The set-up before a warm run's first test rebuilds its class fixtures, which no test's baseline holds.
+        // A 13.5 s coverage pass gives set-up a cold run's 4 × 13.5 + 5 s, not the 1.5 s inactivity floor.
         var b = new SweepBudget(new Dictionary<string, double> { ["a"] = 10 }, new Dictionary<string, double>(),
             timeoutSec: 10, suiteWallMs: 13_500);
         await Assert.That(b.SetupMs).IsEqualTo(ColdBudget.For(13_500).DeadlineMs);
@@ -269,7 +265,7 @@ public class SweepBudgetTests
     [Test]
     public async Task A_named_overstay_is_measured_against_that_test_alone()
     {
-        // #858: the least margin over the covering set is the slow test's 4x, even when the fast one overstayed.
+        // The least margin over the covering set is the slow test's 4x, even when the fast one overstayed.
         var b = Budget(new() { ["fast"] = 50, ["slow"] = 2_000 });
         await Assert.That(b.TryOverstayOverrun(["fast", "slow"], 30_000, out var least)).IsTrue();
         await Assert.That(least).IsEqualTo(4);

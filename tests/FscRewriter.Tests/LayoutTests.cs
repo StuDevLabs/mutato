@@ -1,8 +1,7 @@
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// M3's acceptance surface: the shapes the pre-M3 collapse screen rejected wholesale.
-/// A multi-line branch copy is now re-indented rather than folded onto one line, so a
+/// Multi-line shapes inside a mutated span. A multi-line branch copy is re-indented rather than folded onto one line, so a
 /// lambda body, a match arm, a `|&gt;` chain, a list literal and an interior comment — line
 /// or block — can all sit inside a mutated span. Each shape must clear three bars at
 /// once — CATALOGUED
@@ -77,7 +76,7 @@ public class LayoutTests
         // Sites: 3 in lambdaBody, 4 in matchArm, 4 in pipeline (its `xs |> Array.filter …`
         // stage removal is tranche 2's row 11), 4 in listLiteral, 3 in each comment shape —
         // 21. Mutants: 33, because the six relational sites each carry the {shift, negation}
-        // pair (M2, narrowed by #198), the other fifteen carry one replacement, matchArm's
+        // pair, the other fifteen carry one replacement, matchArm's
         // `when v > 5` carries the guard pair (row 9) and each comment shape's `&&` carries
         // its two operand forcings (row 5).
         //
@@ -133,14 +132,13 @@ public class LayoutTests
         }
     }
 
-    // The seventh shape (#263), and the one the other six could never reach: a replacement
+    // The seventh shape, and the one the other six cannot reach: a replacement
     // that puts text AHEAD of the site's own slice. Row 9's negation wraps the guard in
     // `not (`, and the re-indent's one constant delta is computed from the SITE's start
-    // column — so the copy's first line came out five columns right of the pad its
-    // continuation lines got, and the inner `match` opened an offside context its own arms
-    // fell left of. Faithful to the corpus instance (`CodePrinter.fs:1087`, the only parse
-    // diagnostic left in the F# corpus after #229 and #236): a multi-line `when` guard whose
-    // `->` sits on its own line below.
+    // column — so without care the copy's first line lands five columns right of the pad its
+    // continuation lines get, and the inner `match` opens an offside context its own arms
+    // fall left of. Faithful to the corpus instance in a code printer: a multi-line `when`
+    // guard whose `->` sits on its own line below.
     private const string GuardShape = """
         namespace Probe
 

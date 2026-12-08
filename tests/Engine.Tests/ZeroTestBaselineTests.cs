@@ -1,10 +1,9 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// #362 — a green baseline must prove at least one test ran. The red-baseline gate only
-/// tests for failures, so 0 passed / 0 failed used to sail through as "baseline green
-/// (0 tests)" and publish a score (FusionCache on xunit.v3 4.x: 100%, 51 cold mutants
-/// Killed off the host rejecting its own argv). Any host that discovers nothing —
+/// A green baseline must prove at least one test ran. The red-baseline gate only tests
+/// for failures, so 0 passed / 0 failed would pass as "baseline green (0 tests)" and
+/// publish a score. Any host that discovers nothing —
 /// a filter that matches nothing, an adapter that fails discovery quietly, a version
 /// skew — must land on an abort, not a number.
 ///
@@ -16,7 +15,7 @@ public class ZeroTestBaselineTests
 {
     [Test]
     [Arguments("mtp")]
-    // #548: the in-process xUnit host used to die on an unhandled "test class not found" instead.
+    // The in-process xUnit host must abort too, not die on an unhandled "test class not found".
     [Arguments("xunit")]
     public async Task A_baseline_that_ran_no_tests_aborts_instead_of_scoring(string host)
     {

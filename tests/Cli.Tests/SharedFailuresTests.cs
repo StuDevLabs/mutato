@@ -5,7 +5,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// Kills that fail word for word alike (#647). A repeat is checked in a fresh worker when the earlier kill was in
+/// Kills that fail word for word alike. A repeat is checked in a fresh worker when the earlier kill was in
 /// another file or the same worker. The failure is trusted if the fresh worker agrees. If it doesn't, the failure is
 /// re-decided wherever it turns up, including the kills already taken as read.
 /// </summary>

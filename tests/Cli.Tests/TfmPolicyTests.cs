@@ -25,14 +25,14 @@ public class TfmPolicyTests
 
     [Test]
     [Arguments("net8.0;net9.0", "net9.0", "net9.0")] // target produces it → honoured
-    [Arguments("netstandard2.0;net8.0;net9.0", "net10.0", "net9.0")] // request above target max → nearest (Nerdbank.MessagePack)
+    [Arguments("netstandard2.0;net8.0;net9.0", "net10.0", "net9.0")] // request above target max → nearest
     [Arguments("netstandard2.0;net8.0;net10.0", "net9.0", "net8.0")] // never a newer major than requested
     [Arguments("net11.0", "net10.0", "net11.0")] // nothing <= requested → newest modern (single entry short-circuits nothing: Resolve, not Pick)
     [Arguments("netstandard2.0;net472", "net10.0", "netstandard2.0")] // no modern TFM at all → first entry
-    [Arguments("net10.0", "NET10.0", "net10.0")] // TFMs are case-insensitive: Stryker's target-framework "NET10.0" (fennecs)
+    [Arguments("net10.0", "NET10.0", "net10.0")] // TFMs are case-insensitive: Stryker's target-framework "NET10.0"
     [Arguments("net8.0;net10.0;net11.0", "NET10.0", "net10.0")] // …not misread as unparseable, which falls to the newest
-    [Arguments("netstandard2.0;netcoreapp3.1;net6.0", "net5.0", "netcoreapp3.1")] // netcoreappX.Y is .NET Core X.Y (#681)
-    [Arguments("netstandard2.0;net40;net45;net461", "netcoreapp3.1", "netstandard2.0")] // CommandLineParser's --tf: no .NET Core build → first entry
+    [Arguments("netstandard2.0;netcoreapp3.1;net6.0", "net5.0", "netcoreapp3.1")] // netcoreappX.Y is .NET Core X.Y
+    [Arguments("netstandard2.0;net40;net45;net461", "netcoreapp3.1", "netstandard2.0")] // no .NET Core build → first entry
     [Arguments("net461;netstandard2.0", "netcoreapp3.1", "netstandard2.0")] // …that isn't .NET Framework
     [Arguments("netcoreapp2.0;netcoreapp2.2", "netcoreapp2.1", "netcoreapp2.0")] // full versions: 2.2 is newer than 2.1
     [Arguments("netstandard2.0;netcoreapp3.1", "netcoreapp2.1", "netstandard2.0")] // a .NET Standard the request implements beats a newer Core
@@ -46,13 +46,13 @@ public class TfmPolicyTests
             expected);
     }
 
-    // ---- Resolve without --tf: the pinned TFM (#78) ---------------------------------
+    // ---- Resolve without --tf: the pinned TFM ---------------------------------
 
     [Test]
     public async Task Pinned_tfm_wins_over_the_targets_max()
     {
         // A multi-target lib whose test ProjectReference pins the LOWER TFM must be
-        // instrumented as that TFM, or the derived obj path is a phantom (#78).
+        // instrumented as that TFM, or the derived obj path is a phantom.
         var tf = TfmPolicy.Resolve(
             Tfms("netstandard2.0;net8.0;net9.0"),
             requested: null,
@@ -77,9 +77,9 @@ public class TfmPolicyTests
     [Test]
     [Arguments("netstandard2.0", "netstandard2.0")] // single TFM: returned as-is, even non-modern
     [Arguments("netstandard2.0;net8.0;net9.0", "net9.0")] // newest modern wins
-    [Arguments("net8.0;net9.0;net10.0;net11.0", "net11.0")] // no cap at mutato's runtime: the tests run on their own (#809)
+    [Arguments("net8.0;net9.0;net10.0;net11.0", "net11.0")] // no cap at mutato's runtime: the tests run on their own
     [Arguments("netstandard2.0;net472", "netstandard2.0")] // no modern TFM → first entry
-    [Arguments("net461;netcoreapp3.1", "netcoreapp3.1")] // CommandLineParser's tests: netcoreappX.Y is .NET Core (#681)
+    [Arguments("net461;netcoreapp3.1", "netcoreapp3.1")] // netcoreappX.Y is .NET Core
     [Arguments("netcoreapp3.1;net6.0", "net6.0")] // …ordered below net5+
     [Arguments("netcoreapp2.1;netcoreapp3.1", "netcoreapp3.1")] // …and among themselves
     [Arguments("net461;netstandard2.0", "netstandard2.0")] // never .NET Framework while something else is listed
@@ -95,7 +95,7 @@ public class TfmPolicyTests
     [Test]
     public async Task A_target_newer_than_mutatos_runtime_is_picked_for_tests_on_it()
     {
-        // #809: a net10;net11 library tested by net11 tests is instrumented as the net11 build the tests load.
+        // A net10;net11 library tested by net11 tests is instrumented as the net11 build the tests load.
         var dll = TestsDllWithRuntimeConfig(
             """{"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"11.0.0"}}}""");
         await Assert.That(TfmPolicy.Pick(Tfms("net10.0;net11.0"), dll)).IsEqualTo("net11.0");
@@ -104,7 +104,7 @@ public class TfmPolicyTests
     [Test]
     public async Task Pick_matches_the_test_assemblys_runtime_major()
     {
-        // lunr-core / Shouldly shape: the tests run net8 while the lib maxes higher —
+        // The tests run net8 while the lib maxes higher —
         // the instrumented TFM must match what the tests actually load.
         var dll = TestsDllWithRuntimeConfig(
             """{"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}""");
@@ -122,7 +122,7 @@ public class TfmPolicyTests
     [Test]
     public async Task Pick_reads_a_platform_tests_tfm_as_its_framework()
     {
-        // net8.0-windows tests reference a net8.0;net10.0 target's net8.0 build, as MSBuild picks it (#823 review).
+        // net8.0-windows tests reference a net8.0;net10.0 target's net8.0 build, as MSBuild picks it.
         await Assert.That(TfmPolicy.Pick(Tfms("net8.0;net10.0"), testsDll: null, testsTf: "net8.0-windows"))
             .IsEqualTo("net8.0");
     }
@@ -154,11 +154,11 @@ public class TfmPolicyTests
     // ---- The first single-pass run: no test build yet --------------------------------
 
     [Test]
-    [Arguments("net8.0;net9.0;net10.0", "net8.0", "net8.0")] // Html2Markdown: tests net8, lib maxes net10
+    [Arguments("net8.0;net9.0;net10.0", "net8.0", "net8.0")] // tests net8, lib maxes net10
     [Arguments("netstandard2.0;net8.0;net10.0", "net9.0", "net8.0")] // nearest the tests can consume, never newer
-    [Arguments("net8.0;net9.0", "net7.0", "net9.0")] // nothing the tests can consume → newest, as before
-    [Arguments("net8.0;net9.0", "netstandard2.1", "net9.0")] // a non-modern tests TFM says nothing → newest, as before
-    [Arguments("netstandard2.0;netcoreapp3.1;net6.0", "netcoreapp3.1", "netcoreapp3.1")] // tests on netcoreapp3.1 (#681)
+    [Arguments("net8.0;net9.0", "net7.0", "net9.0")] // nothing the tests can consume → newest
+    [Arguments("net8.0;net9.0", "netstandard2.1", "net9.0")] // a non-modern tests TFM says nothing → newest
+    [Arguments("netstandard2.0;netcoreapp3.1;net6.0", "netcoreapp3.1", "netcoreapp3.1")] // tests on netcoreapp3.1
     [Arguments("netcoreapp2.1;netcoreapp2.2", "netcoreapp2.1", "netcoreapp2.1")] // full versions: never newer than the tests
     [Arguments("netcoreapp2.1;netcoreapp2.2", "netcoreapp2.2", "netcoreapp2.2")]
     [Arguments("netstandard2.0;netcoreapp3.1", "netcoreapp2.1", "netstandard2.0")] // the .NET Standard build they reference
@@ -191,7 +191,7 @@ public class TfmPolicyTests
             TfmPolicy.Pick(Tfms("net8.0;net9.0;net10.0"), dll, testsTf: "net8.0")).IsEqualTo("net9.0");
     }
 
-    // ---- Tests that target only .NET Framework (#681) ---------------------------------
+    // ---- Tests that target only .NET Framework ---------------------------------
 
     [Test]
     [Arguments("net461;net48")]
@@ -205,7 +205,7 @@ public class TfmPolicyTests
     }
 
     [Test]
-    [Arguments("net461;netcoreapp3.1")] // CommandLineParser: a .NET Core TFM to build
+    [Arguments("net461;netcoreapp3.1")] // a .NET Core TFM to build
     [Arguments("net48;net8.0")]
     [Arguments("netstandard2.0")] // not .NET Framework: left to the build
     [Arguments("net8.0-windows")]
@@ -214,11 +214,11 @@ public class TfmPolicyTests
         await Assert.That(TfmPolicy.FrameworkOnlyTests(Tfms(tfms), "Tests.csproj")).IsNull();
     }
 
-    // ---- Several suites: the TFM they share, and what can't run with the rest (#823) --
+    // ---- Several suites: the TFM they share, and what can't run with the rest --
 
     [Test]
-    [Arguments("net10.0;net11.0;net481|net10.0|net10.0|net10.0", "net10.0")] // elastic-transport-net: not each one's newest
-    [Arguments("net472;net10.0;net11.0|net10.0;net11.0|net10.0", "net10.0")] // localstack-dotnet-client
+    [Arguments("net10.0;net11.0;net481|net10.0|net10.0|net10.0", "net10.0")] // not each one's newest
+    [Arguments("net472;net10.0;net11.0|net10.0;net11.0|net10.0", "net10.0")]
     [Arguments("net8.0;net10.0|net10.0;net8.0", "net10.0")] // the newest of those they share, whatever the order
     [Arguments("NET10.0;net11.0|net10.0", "NET10.0")] // TFMs are case-insensitive
     [Arguments("netcoreapp3.1;net6.0|netcoreapp3.1", "netcoreapp3.1")]
@@ -249,7 +249,7 @@ public class TfmPolicyTests
     [Test]
     public async Task Found_suites_that_share_a_tfm_all_run_on_it()
     {
-        // elastic-transport-net 20358bb: the unit suite also lists net11.0, which the integration suites don't.
+        // The unit suite also lists net11.0, which the integration suites don't.
         var settled = Settle(
             [
                 ("Elastic.Transport.Tests", "net10.0;net11.0;net481", [Lib]),
@@ -265,7 +265,7 @@ public class TfmPolicyTests
     [Test]
     public async Task A_found_suite_on_only_dotnet_framework_is_left_out_before_the_build()
     {
-        // dadhi/DryIoc 9d48389: DryIoc.Owin.UnitTests targets net472 alone; the rest share net8.0.
+        // One suite targets net472 alone; the rest share net8.0.
         var settled = Settle(
             [
                 ("DryIoc.UnitTests", "net472;net8.0;net10.0;net11.0", [Lib]),
@@ -355,7 +355,7 @@ public class TfmPolicyTests
     [Test]
     public async Task A_pin_the_target_does_not_list_is_no_load()
     {
-        // elastic-transport-net 20358bb: Elastic.Transport.Tests pins SetTargetFramework="TargetFramework=$(TransportAssetTfm)"
+        // The suite pins SetTargetFramework="TargetFramework=$(TransportAssetTfm)"
         // under a Condition. Read without MSBuild it names no TFM of the target, so the shared net10.0 decides, as Resolve
         // ignores it too.
         var settled = Settle(
@@ -385,7 +385,7 @@ public class TfmPolicyTests
     [Test]
     public async Task A_found_suite_whose_tfms_cannot_be_read_is_left_to_its_build()
     {
-        // An evaluation that fails decides nothing here: the build fails soft and leaves the suite out (#765).
+        // An evaluation that fails decides nothing here: the build fails soft and leaves the suite out.
         var settled = Settle(
             [
                 ("Lib.Tests", "net8.0;net10.0", [Lib]),
@@ -398,10 +398,10 @@ public class TfmPolicyTests
         await Assert.That(settled.Shared).IsEqualTo("net8.0");
     }
 
-    // ---- netstandard1.x targets: no AppDomain for the injected runtime (#767) ---------
+    // ---- netstandard1.x targets: no AppDomain for the injected runtime ---------
 
     [Test]
-    [Arguments("netstandard1.3")] // KaosCombinatorics at a80bd11
+    [Arguments("netstandard1.3")]
     [Arguments("netstandard1.0")]
     [Arguments("NETSTANDARD1.6")]
     public async Task A_netstandard1_target_is_refused_before_the_build(string tf)

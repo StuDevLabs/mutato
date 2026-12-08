@@ -3,7 +3,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// PathCanon.Full — the #23 symlink canonicalization. Scratch dirs live under the system
+/// PathCanon.Full — the symlink canonicalization. Scratch dirs live under the system
 /// temp root, which on macOS is itself symlinked (/tmp → /private/tmp), so every test here
 /// exercises resolution even before the explicit-symlink cases. Symlink creation needs
 /// privilege on Windows, so those cases are Unix-only; the non-symlink invariants run
@@ -87,7 +87,7 @@ public class PathCanonTests
     [Test]
     public async Task The_macos_temp_root_symlink_resolves()
     {
-        // The exact #23 shape: /tmp and $TMPDIR are symlinks into /private on macOS.
+        // The macOS shape: /tmp and $TMPDIR are symlinks into /private on macOS.
         // Elsewhere temp is usually real, in which case this degenerates to "unchanged".
         var raw = Path.Combine(Path.GetTempPath(), "cli-tests", "path-canon", "tmp-root");
         Directory.CreateDirectory(raw);

@@ -3,9 +3,9 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The per-worker drift watch (#297, retuned to a trend by #333), the map's criterion-4 guard.
+/// The per-worker drift watch, the map's criterion-4 guard.
 /// The invariants pinned here are the ones that decide whether it is worth having: it must fire
-/// on the shape #259 measured (the same tests costing steadily MORE in a reused worker), it must
+/// on the same tests costing steadily MORE in a reused worker, it must
 /// NOT fire on the noise a healthy run is full of (one slow mutant, GC jitter, an un-baselined
 /// mutant) nor on a flat multiplier however high it sits, and the burst rule must be able to
 /// tell a hanging MUTANT from a sick WORKER. It never returns a budget — nothing here can
@@ -16,7 +16,7 @@ public class DriftDetectorTests
     [Test]
     public async Task Steady_rerun_drift_fires_once_the_window_is_full()
     {
-        // Giraffe's signature: predicted 500ms, each rerun ~130ms slower than the last.
+        // Predicted 500ms, each rerun ~130ms slower than the last.
         // Band = 500 + 0.10×500 = 550ms, so each rep adds 130/550 = 0.236 bands and the two
         // half-medians land 5 reps apart — a rise of 1.18 bands, over the threshold.
         // Rep 1 is the worker's cold opening run and is not scored, so the window closes on
@@ -39,14 +39,11 @@ public class DriftDetectorTests
     [Test]
     public async Task A_flat_series_never_fires_however_far_over_the_band_it_sits()
     {
-        // THE ASSERTION THIS WHOLE CHANGE EXISTS FOR (#333). Contention is a constant multiplier
-        // on every rerun — measured at a flat 2.0× across 428 Giraffe mutants (#329) — and it
-        // belongs to the MACHINE, not to the worker. The level test that shipped first could not
-        // tell it from drift, and its remedy is the one #320 established is wrong for it:
-        // recycling spends more of the resource that is already short.
+        // The assertion the trend exists for. Contention is a constant multiplier on every rerun,
+        // and it belongs to the MACHINE, not to the worker: recycling would spend more of the
+        // resource that is already short.
         //
-        // Every observation here clears the band on its own, which is exactly what the old test
-        // fired on...
+        // Every observation here clears the band on its own, which a level test would fire on...
         await Assert.That(DriftDetector.Score(4_000, 500)).IsGreaterThan(1);
 
         // ...and the trend reads 0, because a constant cancels under a difference of medians.
@@ -74,7 +71,7 @@ public class DriftDetectorTests
     [Test]
     public async Task An_ORDERED_window_of_mixed_widths_is_still_a_flat_multiplier()
     {
-        // The gap the shuffled series above leaves open (review of PR #338), and the reason the
+        // The gap the shuffled series above leaves open, and the reason the
         // trend is not just a difference of medians. `Score` is NOT flat under a flat multiplier
         // when the predictions differ: it is `overshoot × Leverage(predicted)`, and leverage runs
         // from ~0.04 on a 20ms covering set to 3.75 on a 3s one. So a window ordered by width
@@ -84,7 +81,7 @@ public class DriftDetectorTests
             .IsGreaterThan(1);
 
         // It is not a hypothetical order either: the isolation audit's queue is deliberately
-        // SPT/ascending (#170) so that it cannot reproduce the first pass's lane composition, so
+        // SPT/ascending so that it cannot reproduce the first pass's lane composition, so
         // a lane there dequeues exactly this shape, and a floor-tied primary queue can too.
         double[] byWidth = [20, 40, 60, 75, 120, 200, 500, 900, 1_500, 3_000];
         foreach (double m in new[] { 1.5, 2.0, 3.0, 6.0 })
@@ -106,8 +103,8 @@ public class DriftDetectorTests
         }
 
         // What the correction must NOT cost: the same widths with a real rise on top still fire.
-        // 250ms/rep against predictions that never exceed the 500ms absolute allowance — the fast
-        // suites #259 was found on, where a ratio is dominated by fixed dispatch and prices no
+        // 250ms/rep against predictions that never exceed the 500ms absolute allowance — fast
+        // suites, where a ratio is dominated by fixed dispatch and prices no
         // multiplier at all.
         var drifting = new DriftDetector();
         bool fired = false;
@@ -124,14 +121,12 @@ public class DriftDetectorTests
     [Test]
     public async Task A_workers_cold_opening_run_teaches_the_window_nothing()
     {
-        // #329 measured a freshly-spawned lane's opening RUN at 3.26× steady state on the widest
-        // covering set and 19× on a narrow one, and LPT hands that slot to the widest mutant in
-        // the catalogue. It is a measurement of process startup, not of the thing being watched —
+        // A freshly-spawned lane's opening RUN costs several times steady state, and LPT hands
+        // that slot to the widest mutant in the catalogue. It is a measurement of process startup, not of the thing being watched —
         // the same argument as the null-baseline skip — so it is excluded.
         //
-        // The MAGNITUDE is smaller than the decision argued, and it is written down here rather
-        // than inherited: #333 expected a scored cold run to inflate the first half and SUPPRESS
-        // a real rise, but the median is outlier-immune — an 18-band opening observation moves
+        // A scored cold run would not SUPPRESS a real rise, since the median is outlier-immune:
+        // an 18-band opening observation moves
         // the oldest half's median by exactly one RANK, and it has rolled out of a 10-window by
         // the run after the one where it could matter. What the exclusion actually buys is that
         // the window spans ten REAL reps instead of nine, and that the one observation guaranteed
@@ -176,7 +171,7 @@ public class DriftDetectorTests
         // band. Recorded as a test rather than only a comment because it is the known cost of
         // this window, and the number a future re-tuning has to argue against.
         //
-        // #259's own 150ms/rep clears it by 1.5×.
+        // 150ms/rep clears it by 1.5×.
         var fast = new DriftDetector();
         bool fired = false;
         for (int rep = 1; rep <= 11; rep++)
@@ -261,7 +256,7 @@ public class DriftDetectorTests
         // 0.0 — present and measured, not missing. Folding that into "no baseline" would leave
         // every instant-test target permanently unwatched, and a zero prediction is precisely
         // where the band's absolute half gives pure-excess sensitivity. The series has to GROW
-        // to demonstrate that (a fixed 2s at a zero prediction is a level, and levels no longer
+        // to demonstrate that (a fixed 2s at a zero prediction is a level, and levels don't
         // fire whatever their height) — 130ms/rep at a 500ms band is 0.26 bands/rep, above the
         // 0.2 floor.
         var d = new DriftDetector();
@@ -284,18 +279,14 @@ public class DriftDetectorTests
     [Test]
     public async Task A_cold_lanes_opening_run_reads_over_the_band_and_that_decides_nothing()
     {
-        // CHARACTERISATION of `Score`, not an invariant — re-pointed by #329 at what it actually
-        // measures, and re-named by #333 because the property it pins no longer decides
-        // anything. `Score` survives unchanged as the per-observation quantity, but it is a
-        // LEVEL, and the watch now fires on the GROWTH in it: everything below reads over or
-        // under the band without any of it being a fire decision. The old name asserted "a
-        // healthy wide mutant scores over the band", which the control refuted: what scores over
-        // the band is a COLD LANE'S OPENING RUN UNDER CONTENTION, and width is only how it got
-        // picked. So the pin is a PAIR — the same mutant, the same prediction, read at 11 lanes
+        // CHARACTERISATION of `Score`, not an invariant. `Score` is the per-observation LEVEL,
+        // and the watch fires on the GROWTH in it, so nothing below is a fire decision. What
+        // scores over the band is a COLD LANE'S OPENING RUN UNDER CONTENTION, and width is only
+        // how it got picked. So the pin is a PAIR — the same mutant, the same prediction, read at 11 lanes
         // and at `--workers 1`.
-        const double predicted = 569 + 287 * 0.44; // Σ baselines + the shipped dispatch term
+        const double predicted = 569 + 287 * 0.44; // Σ baselines + the dispatch term
 
-        // 11 lanes: Giraffe's widest mutant (287 covering tests, 569ms of baselines) records
+        // 11 lanes: a wide mutant (287 covering tests, 569ms of baselines) records
         // ~1394ms and scores ~1.23. Not width being under-predicted — `212ms steady × 3.26
         // (first RUN in a freshly-spawned lane) × 2.00 (11 lanes on 12 cores)`. The steady 212
         // is the part that scales with n, and it is the part `predicted` above already carries;
@@ -304,9 +295,8 @@ public class DriftDetectorTests
         // coldest workers on the machine.
         await Assert.That(DriftDetector.Score(1394, predicted)).IsBetween(1.15, 1.30);
 
-        // 1 lane, steady state: the same mutant costs 212ms and is nowhere near the band. This
-        // is the reading a healthy wide mutant actually gets, and across the whole 449-mutant
-        // run at `--workers 1` nothing clears the band at all.
+        // 1 lane, steady state: the same mutant costs 212ms and is nowhere near the band, the
+        // reading a healthy wide mutant gets.
         await Assert.That(DriftDetector.Score(212, predicted)).IsLessThan(-0.7);
 
         // Width cannot explain a spread it is CONSTANT across: twelve mutants, all 287 covering
@@ -318,13 +308,11 @@ public class DriftDetectorTests
         await Assert.That(DriftDetector.Score(elapsedAt11Lanes.Max(), predicted)).IsGreaterThan(1);
         await Assert.That(DriftDetector.Score(elapsedAt11Lanes.Min(), predicted)).IsLessThan(-0.7);
 
-        // The pre-#326 arithmetic on the same reading, kept because it is what #320 acted on:
-        // with no dispatch term at all the score read (1394−569)/557 = 1.48.
+        // With no dispatch term the same reading scores (1394−569)/557 = 1.48.
         await Assert.That(DriftDetector.Score(1394, 569)).IsBetween(1.4, 1.5);
 
-        // What kept the 1.23 from being a live false-failure source under the LEVEL test was
-        // density, not the score: a window is 10 CONSECUTIVE completed runs, and Giraffe has ~12
-        // mutants this wide spread over 11 lanes, so no worker ever saw two in a row.
+        // Sparse wide runs never fill a window: it is 10 CONSECUTIVE completed runs, and ~12
+        // mutants this wide over 11 lanes put no two in a row on one worker.
         var d = new DriftDetector();
         for (int rep = 0; rep < 30; rep++)
         {
@@ -332,9 +320,8 @@ public class DriftDetectorTests
             await Assert.That(d.Completed(wide ? 1394 : 60, wide ? predicted : 55)).IsFalse();
         }
 
-        // #333's answer removes the dependence on that luck. The case the level test could not
-        // survive — a suite where most tests touch most code, so EVERY run in the window sits at
-        // the contended reading — is now a flat series and reads a trend of exactly 0.
+        // Nor do dense ones: where most tests touch most code, EVERY run in the window sits at
+        // the contended reading, a flat series with a trend of exactly 0.
         var sustained = new DriftDetector();
         for (int rep = 0; rep < 30; rep++)
         {

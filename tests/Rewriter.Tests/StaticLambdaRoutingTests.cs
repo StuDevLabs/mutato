@@ -1,12 +1,12 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Lambdas and local functions written in a static initializer (#608). <c>.cctor</c> routes a
+/// Lambdas and local functions written in a static initializer. <c>.cctor</c> routes a
 /// mutant cold, so it is only for code that runs during type initialization. A lambda the
-/// initializer stores, returns or passes on runs at call time, every time (Superpower's
-/// <c>public static TextParser&lt;long&gt; IntegerInt64 { get; } = input =&gt; …</c>): named
-/// <c>.cctor</c>, each of its mutants cost a full-suite cold run, and one no test calls read
-/// Survived instead of NoCoverage. It keeps the member's name and goes warm. A lambda the
+/// initializer stores, returns or passes on runs at call time, every time
+/// (<c>public static TextParser&lt;long&gt; IntegerInt64 { get; } = input =&gt; …</c>): named
+/// <c>.cctor</c>, each of its mutants would cost a full-suite cold run, and one no test calls would
+/// read Survived instead of NoCoverage. It keeps the member's name and goes warm. A lambda the
 /// initializer runs on the spot (invoked, or drained by an eager materializer) is still
 /// initialization code and stays <c>.cctor</c>.
 /// </summary>
@@ -43,7 +43,7 @@ public class StaticLambdaRoutingTests
     [Test]
     public async Task A_lambda_stored_in_a_static_property_or_field_is_warm_and_named_by_its_member()
     {
-        // Superpower's Numerics.IntegerInt64 shape.
+        // A parser combinator library's IntegerInt64 shape.
         var r = await Rewrite("""
             namespace Probe;
             public static class Numerics
@@ -69,7 +69,7 @@ public class StaticLambdaRoutingTests
     [Test]
     public async Task A_lambda_passed_on_to_a_combinator_or_lazy_operator_is_warm()
     {
-        // Superpower builds its parsers from combinators: the lambda runs whenever the parser does.
+        // Parsers built from combinators: the lambda runs whenever the parser does.
         var r = await Rewrite("""
             namespace Probe;
             public static class Parsers
@@ -236,7 +236,7 @@ public class StaticLambdaRoutingTests
     [Test]
     public async Task Lazy_factories_and_drained_callbacks_in_every_spelling_route_by_where_they_run()
     {
-        // Review round on #619: each spelling of a once-per-process factory or a drained callback
+        // Each spelling of a once-per-process factory or a drained callback
         // must route like its plain form, and each look-alike that keeps the lambda must stay warm.
         var r = await Rewrite("""
             namespace Probe;

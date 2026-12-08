@@ -3,11 +3,11 @@ using Mutato;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Numeric unary (#417) — the Unary category's new rows beside <c>!x -> x</c>: a sign flip
+/// Numeric unary — the Unary category's rows beside <c>!x -> x</c>: a sign flip
 /// <c>-x</c> ↔ <c>+x</c> on a numeric operand, and <c>~x -> x</c> on an integral one. What is
 /// pinned here:
 ///
-/// 1. <b>It is closed by default.</b> A gated row must never turn itself on (#191), and
+/// 1. <b>It is closed by default.</b> A gated row must never turn itself on, and
 ///    <c>!x -> x</c> does not move when the gate opens.
 /// 2. <b>Exact rows per method</b> for every shape it mutates.
 /// 3. <b>The refusals compile.</b> Each shape it leaves alone is compiled with the gate open:

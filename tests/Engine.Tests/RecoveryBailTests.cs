@@ -3,12 +3,11 @@ using System.Text.Json;
 namespace Engine.Tests;
 
 /// <summary>
-/// The C# bail (#430): when the real csc rejects the mutated sources, or the wrapper
+/// The C# bail: when the real csc rejects the mutated sources, or the wrapper
 /// throws, csc-mutato compiles the ORIGINAL sources, so any catalog on disk describes an
 /// assembly that was never built. The bail deletes it and records <c>Outcome: "bail"</c>,
-/// and the CLI says so and exits 1. It used to leave a <c>[]</c> catalog and exit 0 with
-/// nothing tested. Both paths are reached through MUTATO_FAULT_BAIL, because the backstop
-/// keeps them out of reach of any honest fixture.
+/// and the CLI says so and exits 1, never exit 0 with nothing tested. Both paths are reached through MUTATO_FAULT_BAIL,
+/// because the backstop keeps them out of reach of any honest fixture.
 ///
 /// Each test runs a clean first pass so a catalog from a previous run is already on disk,
 /// then touches a source so the second pass really recompiles through the wrapper.

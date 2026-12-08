@@ -1,13 +1,11 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// <c>string.Empty</c> (#528): String's <c>""</c> row, extended to the field spelling of the
-/// same value. <c>"" -> "Mutato mutato mutato!"</c> has shipped since the String operator
-/// did; <c>string.Empty</c> got nothing, because it is a member access and not a literal. So
-/// <c>return "";</c> and <c>return string.Empty;</c> were scored differently for the same
-/// code. What is pinned here:
+/// <c>string.Empty</c>: String's <c>""</c> row, extended to the field spelling of the
+/// same value, so <c>return "";</c> and <c>return string.Empty;</c> score the same, though
+/// <c>string.Empty</c> is a member access and not a literal. What is pinned here:
 ///
-/// Measured behind a gate first (<c>docs/wayfinder/STRING-EMPTY.md</c>), then shipped default-on.
+/// Default-on (<c>docs/wayfinder/STRING-EMPTY.md</c>).
 ///
 /// 1. <b>Exact rows per method</b> for every context the corpus holds it in: returns, the
 ///    <c>??</c> default, both arms of <c>?:</c>, switch arms, comparisons, arguments,

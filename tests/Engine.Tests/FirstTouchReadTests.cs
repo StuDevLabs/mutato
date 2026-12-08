@@ -1,7 +1,7 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// The first-touch read (#701), on CachedEffect's <c>Widths</c>: a memo keeps each text's measured width for the life of
+/// The first-touch read, on CachedEffect's <c>Widths</c>: a memo keeps each text's measured width for the life of
 /// the process. In one lane the guard's equivalent <c>&gt;=</c> runs first (Measure's first mutant, and all of them share
 /// the same covering tests), survives, and leaves every text measured, so each Measure mutant after it finds its tests'
 /// answers cached. The second unmutated pass finds Measure's mutants first-touch only and reroutes them cold, unless its
@@ -23,7 +23,8 @@ public class FirstTouchReadTests
             ]);
 
     /// <summary>Widths' Measure mutants, from the report, in a stable order. An unverified survivor is Ignored in the
-    /// JSON (#769); it reads Survived here, the verdict the warm lane gave it, as there are no data mutants in Measure.</summary>
+    /// JSON; it reads Survived here, the verdict the warm lane gave it, as there are no data mutants in
+    /// Measure.</summary>
     private static List<ReportMutant> Measure(string root, string report)
     {
         var source = File.ReadAllLines(Path.Combine(root, "CachedEffect", "Widths.cs"));
@@ -70,7 +71,7 @@ public class FirstTouchReadTests
             + off.Merged);
         await Assert.That(off.StdOut).DoesNotContain("left warm read again").Because(off.Merged);
         // Left warm and unread, they are unverified: Ignored in the JSON, so a Stryker-schema reader leaves them out of
-        // its score as the console does (#769), with the verdict they had leading the statusReason.
+        // its score as the console does, with the verdict they had leading the statusReason.
         var unverified = Harness.ReportMutantNodes(offReport)
             .Where(m => m["statusReason"]?.GetValue<string>().StartsWith(
                 "unverified: Survived",

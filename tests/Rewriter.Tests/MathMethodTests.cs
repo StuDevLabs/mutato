@@ -3,7 +3,7 @@ using Mutato;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// <c>Math.*</c> pairs (#419): <c>Min↔Max</c>, <c>Floor↔Ceiling</c>, <c>Round↔Truncate</c> on
+/// <c>Math.*</c> pairs: <c>Min↔Max</c>, <c>Floor↔Ceiling</c>, <c>Round↔Truncate</c> on
 /// <c>System.Math</c> and <c>System.MathF</c>, category <c>Math</c>. Table rows on the
 /// generalised sibling swap (<see cref="SiblingSwap"/>), entry for entry the F# front-end's
 /// static <c>Math</c> table. Opt-in behind <c>--math-methods</c> after its corpus measurement

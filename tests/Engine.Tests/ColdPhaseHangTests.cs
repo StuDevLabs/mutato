@@ -5,10 +5,9 @@ namespace Engine.Tests;
 /// <summary>
 /// The cold `.cctor` one-shot runs the whole suite as a subprocess and reads its verdict from
 /// the exit code. A mutant can leave a child process that outlives the one-shot still holding
-/// the stdout/stderr pipe open — an ASP.NET in-memory host a mutant kept from disposing did
-/// exactly this on JasperFx/alba (#87). The cold phase then blocked forever on `ReadToEnd`,
-/// hanging the entire run with no watchdog. Fix: tree-kill + BOUND the post-exit drain
-/// (Orchestrator cold phase). This fixture leaks a pipe-holding child only during the cold
+/// the stdout/stderr pipe open, as an ASP.NET in-memory host a mutant kept from disposing does.
+/// An unbounded `ReadToEnd` would then hang the entire run, so the Orchestrator cold phase
+/// tree-kills and BOUNDS the post-exit drain. This fixture leaks a pipe-holding child only during the cold
 /// one-shot (gated on MUTANT_ACTIVE_ID, which only the cold recipe sets); without the fix the
 /// run never returns and the harness times out.
 /// </summary>

@@ -3,7 +3,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// `mutato init`'s report on `// Stryker disable` comments (#466). mutato doesn't read them;
+/// `mutato init`'s report on `// Stryker disable` comments. mutato doesn't read them;
 /// init names the tool-neutral equivalent, [ExcludeFromCodeCoverage], when a region is exactly
 /// whole declarations that can take it, and says why not otherwise.
 /// </summary>
@@ -12,7 +12,6 @@ public class StrykerCommentsTests
     [Test]
     public async Task A_region_around_one_declaration_maps_to_the_attribute_with_its_reason()
     {
-        // fennecs' JobPool (src/fennecs/pools/JobPool.cs)
         var regions = StrykerComments.Scan(
             """
             public static class JobPool<T> where T : new()

@@ -2,7 +2,7 @@ namespace Engine.Tests;
 
 /// <summary>
 /// A library that guards its own recursion with <c>RuntimeHelpers.EnsureSufficientExecutionStack</c>, and a
-/// test that expects its <c>InsufficientExecutionStackException</c> (#644, NCalc). The woven recursion guard
+/// test that expects its <c>InsufficientExecutionStackException</c>. The woven recursion guard
 /// throws its own exception past the runtime's line: the mutant that removes the library's check reads
 /// Killed (without the guard the real suite overflows and dies), and the warm host survives the runaway
 /// recursion; mutants that keep the recursion going still meet the library's own check first and survive.

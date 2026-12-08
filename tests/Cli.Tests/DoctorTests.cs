@@ -16,7 +16,7 @@ public class DoctorTests
     [Test]
     public async Task Xunit_v3_4x_through_its_mtp_package_runs_in_process()
     {
-        // Polly's shape: xunit.v3.mtp-v2 brings xunit.v3.core.mtp-v2 and xunit.v3.extensibility.core, no xunit.v3.core.
+        // xunit.v3.mtp-v2 brings xunit.v3.core.mtp-v2 and xunit.v3.extensibility.core, no xunit.v3.core.
         var found = Doctor.PackageFindings(Packages(
             ("xunit.v3.mtp-v2", "4.0.2"), ("xunit.v3.core.mtp-v2", "4.0.2"), ("xunit.v3.extensibility.core", "4.0.2"),
             ("xunit.analyzers", "2.2.0")));

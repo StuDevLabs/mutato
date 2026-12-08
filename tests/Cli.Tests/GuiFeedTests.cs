@@ -236,8 +236,8 @@ public class GuiFeedTests
     [Test]
     public async Task A_sink_drains_on_a_thread_of_its_own_not_the_pool()
     {
-        // A run that keeps the pool busy once starved the drain until close gave up on it, losing the whole feed
-        // file (#815): the drain writes synchronously from its own thread, so nothing it does waits on the pool.
+        // A run that keeps the pool busy must not starve the drain until close gives up on it, losing the whole feed
+        // file: the drain writes synchronously from its own thread, so nothing it does waits on the pool.
         var sink = new PoolWatchingStream();
         var feed = new GuiFeed(("mem", sink));
         for (var i = 0; i < 20; i++)

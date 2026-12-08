@@ -3,9 +3,9 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// #614: a suite whose discovery comes back empty used to end on the adapter's stack and "worker
-/// failed to start" (semver: xunit.runner.visualstudio has no asset for its TFMs, so NuGet picks
-/// the net462 adapter, which throws TypeLoadException in discovery on .NET). The last line says
+/// A suite whose discovery comes back empty (xunit.runner.visualstudio has no asset for its TFMs,
+/// so NuGet picks the net462 adapter, which throws TypeLoadException in discovery on .NET) must not
+/// end on the adapter's stack and "worker failed to start". The last line says
 /// plainly that the suite discovers no tests and points at plain <c>dotnet test</c>.
 /// </summary>
 public class WorkerStartFailureTests

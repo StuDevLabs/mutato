@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.CSharp;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// The await guard (#540, src/Mutato.CscWrapper/AwaitGuard.cs). Every wait on a task in
+/// The await guard (src/Mutato.CscWrapper/AwaitGuard.cs). Every wait on a task in
 /// target code goes through <c>MutantContext.Guard</c>, which is inert unless a mutant is active
 /// and a deadline armed, and otherwise unwinds a wait the mutant never completes with
 /// MutationTimeoutException once the deadline fires. Pinned: the shapes it wraps, that it adds no
@@ -153,7 +153,7 @@ public class AwaitGuardTests
         await Assert.That(HasAwaitGuard(Woven(r))).IsFalse().Because(Woven(r));
     }
 
-    // #543: a mutant's arm keeps only the original branch of the schemata nested in it, and must
+    // A mutant's arm keeps only the original branch of the schemata nested in it, and must
     // keep the guard, which is not a schema. Every operator mutant here awaits t first, so with t
     // never completing each must unwind when the deadline fires. (The `return 0` mutant drops
     // the await along with the rest of the expression.)

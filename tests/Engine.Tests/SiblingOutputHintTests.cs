@@ -1,8 +1,8 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// #828 end to end: a test that reads a sibling project's build from its conventional bin/&lt;config&gt;/ path (SageFs's
-/// integration tests start the SageFs host from bin/Debug/net11.0/) can't find it, because mutato builds every project
+/// A test that reads a sibling project's build from its conventional bin/&lt;config&gt;/ path (say, an integration
+/// test that starts a host from bin/Debug/net11.0/) can't find it, because mutato builds every project
 /// into bin/mutato-&lt;config&gt;/. The red baseline has to say so, and say once that the failures all share a class,
 /// though the list names only the first few. The worker's failed-test list (<c>.failed</c>) is pinned here, through a
 /// real coverage pass.

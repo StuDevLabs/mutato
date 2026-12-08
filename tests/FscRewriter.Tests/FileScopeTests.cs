@@ -3,10 +3,8 @@ using System.Text.Json;
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// --files on the F# front-end (#230). MUTATO_FILES used to be read by csc-mutato only,
-/// so an F# run scoped to one file instrumented everything while the CLI printed the
-/// scope it never applied — the one debugging tool for a file poisoning a run was a
-/// no-op that reported success. These pin the glob semantics (csc-mutato's
+/// --files on the F# front-end. An F# run scoped to one file must instrument only that
+/// file, not print a scope it never applied. These pin the glob semantics (csc-mutato's
 /// FileGlobMatches, glob-for-glob) and, through the wrapper binary, the whole wire:
 /// env key → wrapper record → RewriteCore scope.
 /// </summary>

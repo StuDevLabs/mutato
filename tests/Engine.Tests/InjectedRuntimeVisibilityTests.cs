@@ -5,13 +5,12 @@ using System.Reflection.PortableExecutable;
 namespace Engine.Tests;
 
 /// <summary>
-/// Incident (found running against Shouldly): the injected runtime — MutantContext plus
-/// the guard exceptions — is compiled INTO the target assembly. When those top-level
-/// types were <c>public</c> they landed on the target's PUBLIC API surface and broke two
-/// of the most common .NET convention-test patterns on a clean baseline: a public-API
-/// approval test (PublicApiGenerator: <c>ApprovePublicApi.ShouldlyApi</c>) saw an extra
+/// The injected runtime — MutantContext plus the guard exceptions — is compiled INTO the
+/// target assembly. Left <c>public</c>, those top-level types land on the target's PUBLIC API
+/// surface and break two of the most common .NET convention-test patterns on a clean
+/// baseline: a public-API approval test (PublicApiGenerator) sees an extra
 /// <c>namespace Mutato { public static class MutantContext … }</c>, and a
-/// reflect-over-types test went red with "All exception types must be covered … Missing:
+/// reflect-over-types test goes red with "All exception types must be covered … Missing:
 /// MutationLoopException, MutationTimeoutException, MutationBudgetException".
 ///
 /// The injected copy is only ever called from within the same assembly, and cross-copy

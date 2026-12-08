@@ -2,7 +2,7 @@ using Mutato.Cli;
 
 namespace Cli.Tests;
 
-/// <summary>The second unmutated pass is on by default (#170), and stands down on its own only when
+/// <summary>The second unmutated pass is on by default, and stands down on its own only when
 /// nobody asked for it and the suite is slow enough that running it again is a real cost.</summary>
 public class RecheckPolicyTests
 {

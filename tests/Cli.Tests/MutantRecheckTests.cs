@@ -3,7 +3,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// One mutant in full, and the recheck by handle (#641): the diff against the source as it is now, the refusals that
+/// One mutant in full, and the recheck by handle: the diff against the source as it is now, the refusals that
 /// name what's wrong, the scope a recheck replaces, and what its status says for each handle it was for.
 /// </summary>
 public class MutantRecheckTests
@@ -104,8 +104,7 @@ public class MutantRecheckTests
         await Assert.That(group.Tests.Single().BaselineMs).IsEqualTo(6.5);
     }
 
-    // #685: every test printed as `<suite>: <fully qualified name>` made one Humanizer survivor ~2 KB, mostly one
-    // namespace repeated. Grouped by suite and class, each test is its short name, and a long list ends "N more".
+    // Every test printed as `<suite>: <fully qualified name>` repeats one namespace over and over. Grouped by suite and class, each test is its short name, and a long list ends "N more".
     [Test]
     public async Task Covering_tests_are_grouped_by_suite_and_class_and_capped()
     {

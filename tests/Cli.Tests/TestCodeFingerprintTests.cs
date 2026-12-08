@@ -5,7 +5,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The test-code hash a reused verdict is checked against (#502): it has to move with an edit to what a test runs,
+/// The test-code hash a reused verdict is checked against: it has to move with an edit to what a test runs,
 /// and stay put for an edit to another test, so a pull request that touches one test still reuses the rest.
 /// </summary>
 public class TestCodeFingerprintTests
@@ -194,7 +194,7 @@ public class TestCodeFingerprintTests
     [Test]
     public async Task Weakening_a_shared_helper_moves_every_test_that_calls_it_and_no_other()
     {
-        // The Html2Markdown case: one private helper does every snapshot test's checking.
+        // One private helper does every snapshot test's checking.
         var after = Suite.Replace("private static void Verify(int v) => Check.Equal(v % 2, 0);",
             "private static void Verify(int v) { }");
         await Assert.That(Moved(Suite, after)).IsEquivalentTo(["ConverterTests.Snapshot1", "ConverterTests.Snapshot2"]);
@@ -301,7 +301,7 @@ public class TestCodeFingerprintTests
     [Test]
     public async Task A_call_through_a_generic_interface_reaches_the_implementation()
     {
-        // An interface has no base type: following one used to read a nil handle and lose every reuse.
+        // An interface has no base type: following one must not read a nil handle and lose every reuse.
         await Assert.That(Moved(Suite, Suite.Replace("Check.Equal(v, v)", "Check.Equal(v, default(T))")))
             .IsEquivalentTo(["ConverterTests.Generic"]);
     }
@@ -325,7 +325,7 @@ public class TestCodeFingerprintTests
 }
 
 /// <summary>
-/// Reach found missing on real repos (#509, #510, #513, #515–#517). Each test edits code that changes what a test checks, and
+/// Reach found missing on real repos. Each test edits code that changes what a test checks, and
 /// expects that test's hash to move; a hash that stays put lets a stale kill or survivor be reused.
 /// </summary>
 public class TestCodeFingerprintGapTests
@@ -894,7 +894,7 @@ public class TestCodeFingerprintGapTests
     public async Task TUnit_registration_positions_and_its_generator_version_move_nothing()
     {
         // TUnit's generated registration holds each test's line, columns and end line, and stamps its own version:
-        // a blank line or a TUnit bump moved All, and every mutant any test can reach re-ran (#520).
+        // a blank line or a TUnit bump must not move All and re-run every mutant any test can reach.
         const string registration = """
 
             [System.CodeDom.Compiler.GeneratedCode("TUnit", "1.66.27.0")]

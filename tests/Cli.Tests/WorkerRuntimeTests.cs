@@ -80,7 +80,7 @@ public class WorkerRuntimeTests
                 runtime: icu));
     }
 
-    /// <summary>Semver's net6.0 tests: their app can't load the net8.0 agent on net6 (System.Runtime 8.0 is not
+    /// <summary>A net6.0 suite's app can't load the net8.0 agent on net6 (System.Runtime 8.0 is not
     /// there), so it starts on the newest .NET installed, and its verdicts key apart from a run as written.</summary>
     [Test]
     [Arguments("6.0.0", true)]

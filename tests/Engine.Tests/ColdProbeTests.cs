@@ -87,8 +87,8 @@ public class ColdProbeTests
     }
 
     /// <summary>
-    /// The probe's kill goes into the run history like any other, so the next run decides it on last run's killer
-    /// (#501). The survivor is reused from the history (#502), so the second run starts no probe worker at all.
+    /// The probe's kill goes into the run history like any other, so the next run decides it on last run's killer.
+    /// The survivor is reused from the history, so the second run starts no probe worker at all.
     ///
     /// Revert check: if the probe recorded its kills without their killer, the second run would have no killer to
     /// try and its note would be missing.

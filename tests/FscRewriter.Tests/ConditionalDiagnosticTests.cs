@@ -1,10 +1,10 @@
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// #277 — the two halves of the diagnostic carve-out that only work together.
+/// The two halves of the diagnostic carve-out that only work together.
 ///
 /// <para><b>Half 1, discovery.</b> The registry's name list knows the BCL's thirteen printf
-/// functions and nothing else, so row 14's N floor never fired on a wrapper. A curried call
+/// functions and nothing else, so row 14's N floor would never fire on a wrapper. A curried call
 /// whose bare string argument carries a conversion specifier names its callee a printf
 /// wrapper <i>in this file</i>, and the wrapper then earns what a BCL name gets: its format
 /// argument carved whether or not that literal carries a specifier, and its statement form
@@ -12,15 +12,15 @@ namespace FscRewriter.Tests;
 ///
 /// <para><b>Half 2, the look-through.</b> Row 14's site is the head of a sequential, and the
 /// head is `if debug then dprintf "…"` — a <c>SynExpr.IfThenElse</c>, which <c>appCall</c>
-/// reads as no call at all, so the name list was never consulted. On Fantomas.FCS's
-/// <c>LexFilter.fs</c> that is 101 mutants, 74 of them manufactured survivors (#243).</para>
+/// reads as no call at all, so without it the name list is never consulted and a lexer's
+/// debug traces become manufactured survivors.</para>
 ///
 /// <para><b>The boundary.</b> The unwrap is sound only for a call that is diagnostic
 /// <i>and effect-free</i>: <c>if c then failwith "…"</c> is control flow and removing it is a
-/// real mutant. FSharp.Stats holds 57 such statements. So the look-through consults the
+/// real mutant. So the look-through consults the
 /// printf half of the registry only — <c>failwithf</c> subtracted from it despite carrying a
 /// format — plus whatever this file discovered, and a discovered name is admitted only if
-/// every maximal use of it in the file discards its result (#274's <c>failf</c>).</para>
+/// every maximal use of it in the file discards its result (unlike a raising <c>failf</c>).</para>
 /// </summary>
 public class ConditionalDiagnosticTests
 {
@@ -33,7 +33,7 @@ public class ConditionalDiagnosticTests
     [Test]
     public async Task A_discovered_wrapper_behind_a_conditional_is_screened()
     {
-        // `Fantomas.FCS`'s shape verbatim in form: a module-level `debug` flag, a wrapper the
+        // A real lexer's shape verbatim in form: a module-level `debug` flag, a wrapper the
         // name list has never heard of, and the call on the line after the `then`. `keeper`
         // is the control — the same statement shape with an ordinary call in it.
         var r = Snippets.Rewrite("""
@@ -68,8 +68,7 @@ public class ConditionalDiagnosticTests
     [Test]
     public async Task A_discovered_wrappers_format_argument_is_carved_whether_or_not_it_carries_a_specifier()
     {
-        // The other half of #243's measurement: 32 of `LexFilter.fs`'s 133 rows were String
-        // mutants on `dprintf` literals with NO specifier, which #214's shape rule cannot
+        // String mutants on `dprintf` literals with NO specifier, which the shape rule cannot
         // see. Once the file has named `dprintf` a wrapper, its format argument is a message
         // literal at every call site — and only its format argument, because the registry is
         // positional and must stay so.
@@ -98,8 +97,8 @@ public class ConditionalDiagnosticTests
     [Test]
     public async Task A_raising_wrapper_used_as_a_value_is_not_discovered()
     {
-        // #274's counter-example, and the reason discovery needs a veto at all.
-        // FSharp.SystemTextJson's `failf` is `Printf.kprintf (JsonException >> raise)` —
+        // The counter-example, and the reason discovery needs a veto at all.
+        // A JSON library's `failf` is `Printf.kprintf (JsonException >> raise)` —
         // shape-identical to `dprintf` and opposite in effect, and a DISCOVERED name is by
         // construction not on the `failwith`/`invalidArg` list that guards the boundary.
         //
@@ -133,9 +132,8 @@ public class ConditionalDiagnosticTests
     {
         // The boundary stated as a list. `failwithf` is the one that has to be subtracted by
         // hand: it carries a format, so it lives in `printfFormatArg` beside `printfn`, and
-        // it raises. FSharp.Stats holds 57 `if <cond> then <failwith*/invalidArg/…>`
-        // statements — argument-validation guards in a statistics library, which is exactly
-        // the code a mutation tester should be asking about.
+        // it raises. `if <cond> then <failwith*/invalidArg/…>` statements are argument-validation
+        // guards, which is exactly the code a mutation tester should be asking about.
         var r = Snippets.Rewrite("""
             namespace Probe
 
@@ -176,9 +174,9 @@ public class ConditionalDiagnosticTests
         // `printfFormatArg` is a format-POSITION registry — it answers where the format
         // argument is, which is a type law, and says nothing about what the call does. Seven
         // of its thirteen names do something a test can see, and deriving the unwrap set from
-        // it admitted all seven (#290).
+        // it would admit all seven.
         //
-        // `bprintf` is the one the corpus actually holds: `Fantomas.FCS`'s `Parse.fs` writes
+        // `bprintf` is the one the corpus actually holds: a parser writes
         // `if not foundInContext then Printf.bprintf os "…"`, where `os` is the StringBuilder
         // that becomes the parse error a user reads. `kprintf`'s continuation may do anything
         // at all, up to and including raising, and `fprintf`'s writer is the caller's.
@@ -216,11 +214,9 @@ public class ConditionalDiagnosticTests
         // the registry already knows is admitted on the whitelist's terms or not at all;
         // discovery exists for names the registry has never heard of.
         //
-        // Both statement forms are here, and they were wrong for different lengths of time:
-        // the guarded one since #277 opened the look-through, the bare `Printf.bprintf sb
-        // "%s" p` for as long as the N floor has read `printfFormatArg` as if it answered
-        // this question. The format literal is still carved at the position the registry
-        // gives it — that half was always a type law and is not what changed.
+        // Both statement forms are here: the guarded one, reached through the look-through,
+        // and the bare `Printf.bprintf sb "%s" p`. The format literal is still carved at the
+        // position the registry gives it — that half is a type law.
         var r = Snippets.Rewrite("""
             namespace Probe
 

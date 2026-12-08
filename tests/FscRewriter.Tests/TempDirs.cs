@@ -10,7 +10,7 @@ namespace FscRewriter.Tests;
 /// 3.6 GB, were found on one box). Set <c>MUTATO_KEEP_TEMP=1</c> to keep them for a
 /// post-mortem; the path is in each failing assertion's message.
 ///
-/// The root is per process, as Engine.Tests' scratch root is (#438), so two runs on one
+/// The root is per process, as Engine.Tests' scratch root is, so two runs on one
 /// machine never delete each other's files. A run that is killed before its hooks fire
 /// leaves its root behind; the next run removes every root whose process is gone.
 /// </summary>

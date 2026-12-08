@@ -1,7 +1,7 @@
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// Tranche 2 of <c>docs/ROADMAP-MUTATORS-FSHARP.md</c> (#188), rows 10, 11 and 14 — the
+/// Tranche 2 of <c>docs/ROADMAP-MUTATORS-FSHARP.md</c>, rows 10, 11 and 14 — the
 /// module-function sibling swap, pipeline-stage removal, and the F# BlockRemoval. All three
 /// key on a MODULE-QUALIFIED name, which is what lets them ship untyped: the qualifier names
 /// the signature, so `List.exists` → `List.forall` is a textual swap between two functions
@@ -109,7 +109,7 @@ public class Tranche2Tests
     {
         // Row 14's site IS a statement, which no other row's is — and a computation
         // expression has opinions about statements that plain code does not. Two of them,
-        // both found on Giraffe, both silent until the compile:
+        // both found in the corpus, both silent until the compile:
         //  * a bare parenthesised expression as a CE statement is FS0792 ("ambiguous as
         //    part of a computation expression"), which is why the schema is spelled
         //    `do (if …)` rather than `(if …)`;

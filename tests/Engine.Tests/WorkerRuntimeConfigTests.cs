@@ -3,8 +3,7 @@ namespace Engine.Tests;
 /// <summary>
 /// Startup-time settings the suite was built for (InvariantGlobalization, GC settings, a user's
 /// RuntimeHostConfigurationOption) must reach the warm worker, or a suite that passes under `dotnet test` goes red under
-/// mutato (#803: Starling's Intl tests under ICU, when the worker was `dotnet exec Mutato.Cli.dll` under a runtimeconfig
-/// mutato wrote). The worker is now the suite's own app, started from the tests' own runtimeconfig; the fixture's guard
+/// mutato. The worker is the suite's own app, started from the tests' own runtimeconfig; the fixture's guard
 /// test reads the settings back, and the baseline goes red if a worker ever starts from another one.
 /// </summary>
 [NotInParallel("fixture:TestRuntimeConfig")]

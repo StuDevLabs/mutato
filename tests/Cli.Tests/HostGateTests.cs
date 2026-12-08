@@ -184,7 +184,7 @@ public class HostGateTests : IDisposable
         await Assert.That(framework).IsEqualTo("this test suite");
     }
 
-    /// <summary>#821: Fixie's VSTest adapter starts the test assembly as a child process of its own and reads the
+    /// <summary>Fixie's VSTest adapter starts the test assembly as a child process of its own and reads the
     /// results back over a pipe, so mutato's in-process coverage never sees a test run: a green baseline, every mutant
     /// NoCoverage, 0.0%. Refused by name, whatever --host asks for, as no host mutato has runs those tests in process.
     /// </summary>

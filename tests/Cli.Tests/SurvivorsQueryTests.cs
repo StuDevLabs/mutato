@@ -4,7 +4,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The survivors query (#641): mutant handles that survive edits to tests and to other code, the results file a
+/// The survivors query: mutant handles that survive edits to tests and to other code, the results file a
 /// detached run writes, and the bounded, grouped page read from it. A survivor is never listed beside a verdict mutato
 /// doesn't stand behind.
 /// </summary>
@@ -86,7 +86,7 @@ public class SurvivorsQueryTests
     [Test]
     public async Task Handles_keys_and_line_hashes_keep_their_persisted_values()
     {
-        // Pinned (#720): handles, history keys and line hashes are persisted, so a change to ShortHash or to what a
+        // Pinned: handles, history keys and line hashes are persisted, so a change to ShortHash or to what a
         // call site hashes would orphan every saved one.
         var file = Source(Calc);
         await Assert.That(MutantKeys.Readable(Catalog(file), dir)[1]).IsEqualTo(
@@ -260,7 +260,7 @@ public class SurvivorsQueryTests
     [Test]
     public async Task First_touch_survivors_left_warm_are_untrusted_and_not_in_the_survived_total()
     {
-        // #682: the survivors page already listed them as untrusted; its totals and score now agree with it.
+        // The survivors page lists them as untrusted; its totals and score agree with it.
         var file = Source(Calc);
         var catalog = Catalog(file);
         var ledger = new VerdictLedger();
@@ -286,7 +286,7 @@ public class SurvivorsQueryTests
     [Test]
     public async Task A_run_left_with_only_unverified_survivors_shows_no_score()
     {
-        // #682 (CodeRabbit): a 0% there would read as measured.
+        // A 0% there would read as measured.
         var file = Source(Calc);
         var catalog = Catalog(file);
         var ledger = new VerdictLedger();

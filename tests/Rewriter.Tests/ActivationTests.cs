@@ -6,7 +6,7 @@ namespace Rewriter.Tests;
 /// identical to pristine — and (b) LIVE when selected: activating its id changes the
 /// observable result somewhere on a boundary-covering input grid. A mutant that is
 /// catalogued but unreachable/unselectable would otherwise sit in every report as a
-/// phantom survivor; a schema active at baseline is the Brighter incident class.
+/// phantom survivor; a schema active at baseline breaks the suite's own tests.
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class ActivationTests
@@ -65,7 +65,7 @@ public class ActivationTests
         }
     }
 
-    /// <summary>The unreached recheck (#569) asks whether the active mutant's own point ran: another mutant's point
+    /// <summary>The unreached recheck asks whether the active mutant's own point ran: another mutant's point
     /// running isn't its reach, and nothing running before BeginReach is either.</summary>
     [Test]
     public async Task A_mutants_reach_is_its_own_point_running_while_it_is_active()
@@ -113,7 +113,7 @@ public class ActivationTests
         await Assert.That(capped).IsEqualTo((false, true, (int?)1)).Because(r.Dump());
     }
 
-    /// <summary>The spin watch (#854) asks how fast the active mutant's own code runs: a tick each time its point runs,
+    /// <summary>The spin watch asks how fast the active mutant's own code runs: a tick each time its point runs,
     /// and one every 64th pass of a woven loop while a mutant is active. Another mutant's point never ticks it.</summary>
     [Test]
     public async Task The_active_mutants_own_point_and_every_64th_loop_pass_tick()

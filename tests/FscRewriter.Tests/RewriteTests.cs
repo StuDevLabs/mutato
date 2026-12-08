@@ -44,8 +44,8 @@ public class RewriteTests
         // replacement, so the catalog carries one row per (site, replacement) — sharing a
         // span, differing in Symbol/Replacement, each with its own id. Comparisons carry
         // {boundary shift, negation}; the single-replacement families stay at one. The
-        // direction flip M2 shipped as a third arm was retired by #198 — with all three
-        // emitted the negation's kill-set is the union of its siblings' — so this also
+        // set has no direction flip — with all three emitted the negation's kill-set
+        // would be the union of its siblings' — so this also
         // pins the F# set to the C# engine's (`Support.cs:601-604`) and to Stryker's.
         var r = Snippets.Collect("""
             namespace Probe
@@ -188,11 +188,11 @@ public class RewriteTests
     [Test]
     public async Task Named_arguments_and_property_setters_are_not_equality()
     {
-        // Regression, Giraffe M5: F# spells three things `=` and the untyped AST reports
+        // F# spells three things `=` and the untyped AST reports
         // all three as `App(op_Equality, …)`. Mutating a named argument or an object
         // initialiser's property setter emits something that is not F#, and because the
-        // unit of failure here is the whole-FILE revert, ONE such site cost four Giraffe
-        // files 45 mutants between them. The log assertion is the real one: without the
+        // unit of failure here is the whole-FILE revert, ONE such site costs
+        // every mutant in its file. The log assertion is the real one: without the
         // screen this snippet reverts entirely and the catalog is empty.
         var r = Snippets.Rewrite("""
             namespace Probe
@@ -261,7 +261,7 @@ public class RewriteTests
         // `+` on a custom type with no `-` defined: the swap is a type error the
         // syntactic screens can't see. The type gate must drop exactly that mutant —
         // the int-typed `+` inside the operator's own body stays and compiles.
-        // Which gate answers is #240's business and not this fixture's: the front-run
+        // Which gate answers is not this fixture's business: the front-run
         // takes it in-process, and with `MUTATO_FSHARP_NO_FRONTRUN=1` the fsc probe does.
         var r = Snippets.Rewrite("""
             namespace Probe
@@ -309,12 +309,11 @@ public class RewriteTests
     [Test]
     public async Task Lambda_bodies_yield_one_candidate_per_site()
     {
-        // Regression, Giraffe 2026-08-03: SynExpr.Lambda keeps `parsedData` (the
+        // SynExpr.Lambda keeps `parsedData` (the
         // pre-desugaring copy of args + body) beside the desugared body, so a generic
-        // field walk collected every in-lambda expression TWICE. The duplicate shares the
+        // field walk collects every in-lambda expression TWICE. The duplicate shares the
         // original's span, nests as its child, and the outer copy then renders unmutated
-        // source — a catalogued mutant nothing can kill. 8 of Giraffe's 79 sites, all
-        // inside lambdas, and each phantom landed in the survivor column.
+        // source — a catalogued mutant nothing can kill, landing in the survivor column.
         var r = Snippets.Collect("""
             namespace Probe
 
@@ -335,7 +334,7 @@ public class RewriteTests
         // reuse the two comparison spans exactly, so the span count is unchanged and only
         // the Symbol separates them — which is what the assertion above checks.
         // Mutants: twelve, because the two comparisons each carry the {shift, negation}
-        // relational set (M2, narrowed by #198) and each is also forced to `true` once.
+        // relational set and each is also forced to `true` once.
         await Assert.That(sites.Distinct().Count()).IsEqualTo(8).Because(r.Dump());
         await Assert.That(r.Catalog.Count).IsEqualTo(12).Because(r.Dump());
     }
@@ -382,10 +381,10 @@ public class RewriteTests
     [Test]
     public async Task String_typed_variables_are_screened_when_the_typed_tier_is_opted_into()
     {
-        // M6a (#211). `+` on two string-typed VARIABLES is the shape the syntactic screen
-        // cannot see — `isStringish` only ever knew literals — so it was emitted, rejected
-        // by fsc, and dropped. That cost 8 of Giraffe's own drops and, because the unit of
-        // failure is the whole-file revert, put every mutant sharing those files at risk.
+        // M6a. `+` on two string-typed VARIABLES is the shape the syntactic screen
+        // cannot see — `isStringish` only knows literals — so it is emitted, rejected
+        // by fsc, and dropped and, because the unit of failure is the whole-file revert,
+        // puts every mutant sharing that file at risk.
         // The typed index answers it exactly.
         // joinProps / joinQuals make the QUALIFIED expression the only string operand on
         // each side, so no plain string Ident can screen the `+` for them — they screen
@@ -425,7 +424,7 @@ public class RewriteTests
     public async Task Typed_tier_is_off_by_default_and_the_untyped_screens_stand_alone()
     {
         // The default, and what the corpus is actually mutated with. The typed tier is
-        // opt-in because it was measured at no change in output across the corpus (#211);
+        // opt-in because it made no change in output across the corpus;
         // this pins what that costs and what it does not.
         var r = Snippets.Rewrite("""
             namespace Probe
@@ -453,7 +452,7 @@ public class RewriteTests
         // And this is the cost of the default, stated rather than hidden: `+` on two
         // string-typed VARIABLES has no syntactic tell, so it is emitted and a type gate
         // rejects it. One diagnostic, no mutant either way — which is exactly why the
-        // typed tier's 0.25% did not pay for itself. Since #240 the gate that catches it
+        // typed tier does not pay for itself. The gate that catches it
         // is the in-process front-run rather than the fsc probe; the arm is the same arm.
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsTrue().Because(
             $"the untyped screen cannot see `joinVars`, so a type gate must catch it:\n{r.Dump()}");
@@ -481,7 +480,7 @@ public class RewriteTests
     [Test]
     public async Task Row_13_swaps_same_typed_variable_arguments_only_under_the_typed_tier()
     {
-        // M6c (#211). Row 13 ships on same-class LITERAL pairs, which cannot see two
+        // M6c. Row 13 ships on same-class LITERAL pairs, which cannot see two
         // string-typed variables at all. `sameTypeByIndex` asks the checker instead.
         var r = Snippets.Rewrite(ArgumentPairs, typedTier: true);
 
@@ -501,8 +500,8 @@ public class RewriteTests
     {
         // The other half, and the one that makes the test above mean something: with the
         // tier off, `same` and `diff` are indistinguishable — neither pair is a literal, so
-        // the syntactic rule declines both. This is what M6c is worth on this snippet, and
-        // on Giraffe it is worth exactly one further mutant (see `argSwaps`).
+        // the syntactic rule declines both. This is what M6c is worth on this snippet
+        // (see `argSwaps`).
         var r = Snippets.Rewrite(ArgumentPairs);
 
         await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsFalse().Because(
@@ -554,7 +553,7 @@ public class RewriteTests
     [Test]
     public async Task Signature_file_travels_with_its_relocated_implementation()
     {
-        // #210. fsc pairs a signature file with its implementation by DIRECTORY +
+        // fsc pairs a signature file with its implementation by DIRECTORY +
         // BASENAME, not by argv adjacency. The rewriter relocates only `.fs` into the
         // mutant tree, so an unmirrored `.fsi` orphans the pair: FS0240 on a file that
         // holds no mutants, which the backstop cannot attribute and answers by bailing the

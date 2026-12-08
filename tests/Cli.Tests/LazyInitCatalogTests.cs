@@ -4,7 +4,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// A mutant the rewriter places in a lazy initialization of a static field (#569) runs once per process in effect:
+/// A mutant the rewriter places in a lazy initialization of a static field runs once per process in effect:
 /// the catalog carries the mark and the engine routes it cold with the <c>.cctor</c> and static-init mutants.
 /// </summary>
 public class LazyInitCatalogTests

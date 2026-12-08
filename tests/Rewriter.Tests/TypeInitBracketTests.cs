@@ -5,7 +5,7 @@ using Mutato;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Type-initialization brackets (#825, <see cref="TypeInitBrackets"/>). A static default instance
+/// Type-initialization brackets (<see cref="TypeInitBrackets"/>). A static default instance
 /// (<c>static readonly Options Default = new()</c>) runs its type's instance initializers once, under whichever test
 /// first reads it, and every later test reads what they built without running them. csc-mutato brackets each static
 /// initializer and static constructor, and the coverage pass marks a mutant hit inside one, so the orchestrator can

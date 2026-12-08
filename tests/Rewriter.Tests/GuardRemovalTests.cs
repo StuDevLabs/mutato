@@ -3,11 +3,11 @@ using Mutato;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Guard-clause removal (#357) — the operator that DELETES an else-less `if` whose whole
+/// Guard-clause removal — the operator that DELETES an else-less `if` whose whole
 /// body is a jump. Three things are pinned here, and the middle one is the reason the row
 /// could ship at all:
 ///
-/// 1. <b>It is closed by default.</b> A gated row must never turn itself on (#191).
+/// 1. <b>It is closed by default.</b> A gated row must never turn itself on.
 /// 2. <b>It cannot produce CS0161.</b> The general jump/`return`/`throw`/`yield` removal
 ///    row is parked behind flow-validity analysis — removal must not create "not all code
 ///    paths return". The constrained guard shape dodges it *by construction*: the schema
@@ -112,7 +112,7 @@ public class GuardRemovalTests
         string[] Symbols(string method) =>
             r.In(method).Where(m => m.Category == "GuardRemoval").Select(m => m.Symbol).Order().ToArray();
 
-        // One mutant per guard, and the symbol carries BOTH splits #354 measured: jump kind
+        // One mutant per guard, and the symbol carries BOTH measured splits: jump kind
         // (throw / return) and position (opening run = a precondition, otherwise a
         // mid-algorithm early exit).
         await Assert.That(Symbols("Length")).IsEquivalentTo(new[] { "remove throw guard" }).Because(r.Dump());

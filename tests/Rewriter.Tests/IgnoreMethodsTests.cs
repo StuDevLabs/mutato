@@ -3,10 +3,10 @@ using Mutato;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// <c>ignore-methods</c> (#466): the project's own carve-outs, in Stryker.NET's glob syntax so
+/// <c>ignore-methods</c>: the project's own carve-outs, in Stryker.NET's glob syntax so
 /// <c>init --from-stryker</c> imports the list as-is. A matched call or constructor gets no
 /// mutant anywhere inside it, and the statement that only makes it is not removed, the
-/// treatment the registry gives <c>Debug.Assert</c>. The motivating case is fennecs' own
+/// treatment the registry gives <c>Debug.Assert</c>. It covers a project's own
 /// throw helpers and exception messages, which no built-in registry can know about.
 /// </summary>
 public class IgnoreMethodsTests

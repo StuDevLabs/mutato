@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// #240's acceptance surface: the in-process blame front-run answers "which arms do not
+/// The in-process blame front-run answers "which arms do not
 /// type-check" before an <c>fsc</c> probe is spent on the question, and exactly one real
 /// probe survives as the final gate.
 ///
@@ -32,15 +32,14 @@ public class BlameFrontRunTests
         new() { ["MUTATO_FSHARP_MUTATE_GENERATED"] = "1" };
 
     /// <summary>
-    /// …and switches off the recovery bisect (#237) on top of it. Both fixtures below are
+    /// …and switches off the recovery bisect on top of it. Both fixtures below are
     /// about the ALL-OR-NOTHING handover, which is the front-run's floor and its
     /// version-skew guarantee: a pinned FCS that cannot check the project at all reports
     /// diagnostics everywhere at once and must leave the probe loop's candidate set
-    /// untouched. #237 put a bisect in front of that floor — on these snippets it narrows
-    /// the same diagnostics to their guilty arm instead (see <c>RecoveryBisectTests</c>) —
-    /// so reaching the floor from a fixture now takes the switch, for exactly the reason
-    /// the line above takes <c>MUTATE_GENERATED</c>: a fail-open backstop has to keep
-    /// working whether or not today's engine can still get to it.
+    /// untouched. The bisect in front of that floor narrows these snippets' diagnostics to
+    /// their guilty arm instead (see <c>RecoveryBisectTests</c>), so reaching the floor from a
+    /// fixture takes the switch, for the reason the line above takes <c>MUTATE_GENERATED</c>:
+    /// a fail-open backstop has to keep working whether or not the engine still gets to it.
     /// </summary>
     private static Dictionary<string, string> NoBisect =>
         new() { ["MUTATO_FSHARP_MUTATE_GENERATED"] = "1", ["MUTATO_FSHARP_NO_BISECT"] = "1" };
@@ -64,7 +63,7 @@ public class BlameFrontRunTests
             let g (n: int) = if n > 0 then n + 1 else n - 1
         """;
 
-    // #244's mechanism in six lines, and the front-run's handover shape: a `#line` directive
+    // The `#line` blame mechanism in six lines, and the front-run's handover shape: a `#line` directive
     // makes the compiler blame a file that is not in the compilation at all, so nothing can
     // attribute the error to an arm. FCS blames it exactly where fsc does — which is the
     // point: the front-run is the one that meets it first, and its answer is to stand down.
@@ -76,9 +75,9 @@ public class BlameFrontRunTests
     //
     // Both fixtures built on this shape run through the wrapper BINARY under
     // `MUTATO_FSHARP_MUTATE_GENERATED=1`: a directive-bearing file is generated code by
-    // default now (#244's screen) and nothing in it is mutated, while the handover it used to
-    // provoke is a fail-open backstop that has to keep working regardless. The switch is the
-    // screen's own A/B, and a subprocess keeps a process-global out of this suite.
+    // default and nothing in it is mutated, while the handover it provokes is a fail-open
+    // backstop that has to keep working regardless. A subprocess keeps a process-global out
+    // of this suite.
     private const string Unattributable = """
         namespace Probe
 
@@ -96,8 +95,8 @@ public class BlameFrontRunTests
     // The file the front-run empties before the unattributable diagnostic arrives. ONE guilty
     // site (`+` between string variables again), and Arithmetic `+` carries a single arm, so
     // the file's whole candidate set falls to the first diagnostic and it is pristine again
-    // while the rest of the check's diagnostics are still unread — which is the state the
-    // front-run used to read as "nothing of ours here". The comment block is padding with a
+    // while the rest of the check's diagnostics are still unread — a state the front-run
+    // must not read as "nothing of ours here". The comment block is padding with a
     // purpose: the redirected diagnostic below
     // carries a COLUMN from the file it was really in, and `offsetAt` does not clamp to the
     // end of a line, so the header has to be wide enough that an early line plus that column
@@ -117,7 +116,7 @@ public class BlameFrontRunTests
                 s.Length
         """;
 
-    // The hole the empty-`Cands` skip used to leave (PR #271 review). The probe loop below
+    // The hole an empty-`Cands` skip would leave. The probe loop below
     // carries the same-looking skip safely because it RE-COMPILES after every revert — a
     // diagnostic it ignores comes back next pass if it was real. The front-run is ONE check,
     // so a diagnostic it ignores is ignored for good.
@@ -265,8 +264,7 @@ public class BlameFrontRunTests
     }
 
     /// <summary>
-    /// The A/B the mechanism has to survive: with the front-run switched off the run falls
-    /// back to today's probe loop, and the catalog is byte-identical. Run through the
+    /// With the front-run switched off the run falls back to the probe loop, and the catalog is byte-identical. Run through the
     /// wrapper BINARY, because that is the only surface where an env switch is a real
     /// switch rather than a variable the harness sets for itself.
     /// </summary>
@@ -274,7 +272,7 @@ public class BlameFrontRunTests
     public async Task The_off_switch_reproduces_the_probe_loop_byte_for_byte()
     {
         // The "on" half states the default rather than inheriting it, so the pair stays an
-        // A/B even when the whole suite is run with the switch flipped.
+        // on/off pair even when the whole suite is run with the switch flipped.
         var on = Snippets.RunWrapper(AttributableArms,
             extraEnv: new Dictionary<string, string> { ["MUTATO_FSHARP_NO_FRONTRUN"] = "0" });
         var off = Snippets.RunWrapper(AttributableArms,

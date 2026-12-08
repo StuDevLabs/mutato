@@ -3,7 +3,7 @@ using Mutato;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Linq unwrap (#415, roadmap tranche 2 row 6, category <c>LinqUnwrap</c>, behind
+/// Linq unwrap (roadmap tranche 2 row 6, category <c>LinqUnwrap</c>, behind
 /// <c>--linq-unwrap</c>): <c>xs.Where(p)</c>, <c>xs.Distinct()</c> and <c>xs.Reverse()</c> become
 /// <c>xs</c>. Only <c>System.Linq.Enumerable</c>'s own extension, and only where the receiver's
 /// static type is the call's result type, so the site keeps its type. What is pinned here:

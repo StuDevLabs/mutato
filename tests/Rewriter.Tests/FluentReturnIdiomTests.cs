@@ -2,9 +2,9 @@ namespace Rewriter.Tests;
 
 /// <summary>
 /// The rewriter tags a Return mutant of a fluent overload, one that hands back what it was called on, with the
-/// <c>fluent-return</c> idiom, so the reports can fold a file's survivors into one row (#575). Stateless's
-/// <c>StateConfiguration</c> (<c>return this;</c>) and FluentValidation's <c>DefaultValidatorOptions</c>
-/// (<c>return rule;</c> from an extension method) yield one near-identical survivor per overload. Any other
+/// <c>fluent-return</c> idiom, so the reports can fold a file's survivors into one row. A builder's
+/// <c>return this;</c> and an extension method's <c>return rule;</c> yield one near-identical survivor per
+/// overload. Any other
 /// returned value, including a parameter that is not the receiver, stays untagged.
 /// </summary>
 public class FluentReturnIdiomTests

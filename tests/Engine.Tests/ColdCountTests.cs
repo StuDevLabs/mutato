@@ -14,7 +14,7 @@ public class ColdCountTests
     [Test, NotInParallel("fixture:TUnitColdCount")]
     [Arguments(null, null)]
     [Arguments("--test-class", "TUnitColdCount.Tests.LimitsTests")]
-    // #548: the same scope as an exclusion; the cold exec's tree filter must still run exactly the baseline's tests.
+    // The same scope as an exclusion; the cold exec's tree filter must still run exactly the baseline's tests.
     [Arguments("--exclude-test-class", "OtherTests")]
     public async Task A_green_fail_fast_run_with_the_full_count_is_not_re_run(string? flag, string? value)
     {

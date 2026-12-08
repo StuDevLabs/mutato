@@ -1,21 +1,21 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// #110 / G-100 — the passed-count gate. A Survived verdict must PROVE its covering tests
+/// The passed-count gate. A Survived verdict must PROVE its covering tests
 /// ran: a warm host silently skips any covering uid it can't match, so a zero-/subset-match
 /// RUN (test-id drift between the coverage pass and the run) reports no failures yet
 /// exercised the mutant with fewer tests than covered it — a false Survived.
 ///
 /// The fixture's Drift test is the sole cover of Calc.Drift and runs for real ONLY in the
-/// coverage pass; every warm RUN skips it, so passed(0) &lt; covering(1). Pre-gate that
-/// scored Survived; the gate re-checks once and, still short, scores it Killed — never a
+/// coverage pass; every warm RUN skips it, so passed(0) &lt; covering(1). Ungated that
+/// scores Survived; the gate re-checks once and, still short, scores it Killed — never a
 /// clean survivor. Two controls prove the gate is surgical: an ordinary failing kill and a
 /// genuinely covered survivor are both unchanged. Revert the gate and the Drift assertion
 /// flips to Survived.
 ///
-/// #606: Calc.Hidden is covered by a test that skips itself in every process, the coverage pass
+/// Calc.Hidden is covered by a test that skips itself in every process, the coverage pass
 /// included. That skip never passes, but it ran, so it must not make the mutant an under-run: it
-/// scores Survived, where it used to score Killed. Drift's skip, from a test that passed in the
+/// scores Survived. Drift's skip, from a test that passed in the
 /// coverage pass, still counts as not run. Both on the native xUnit v3 host and on the MTP host.
 /// </summary>
 [NotInParallel("fixture:PassedCountGate")]
@@ -73,12 +73,12 @@ public class PassedCountGateTests
             await Assert.That(StatusOf("x - y")).IsEqualTo("Killed"); // Kept: '3 - 4 != 7'
             // Control — a genuinely covered survivor is NOT over-killed by the gate.
             await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // Blind: passed == covering, at n=0 survives
-            // #606: a covering test that skips itself in the baseline too ran; it is no under-run.
+            // A covering test that skips itself in the baseline too ran; it is no under-run.
             await Assert.That(StatusOf("p - q")).IsEqualTo("Survived");
 
             // The gate's re-check is surfaced, so a systematic drift is visible, not silent.
             await Assert.That(r.StdOut).Contains("under-ran");
-            // A survivor exists (Blind); with no break threshold the run still exits 0 (#394).
+            // A survivor exists (Blind); with no break threshold the run still exits 0.
             await Assert.That(r.ExitCode).IsEqualTo(0);
         }
         finally

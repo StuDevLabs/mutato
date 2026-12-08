@@ -4,8 +4,8 @@ namespace Engine.Tests;
 /// A suite whose dependency ships a native library only under runtimes/&lt;rid&gt;/native
 /// (Microsoft.Data.Sqlite's e_sqlite3) runs green under `dotnet test`, which starts the runtime
 /// with the test's deps.json. The in-process worker is `dotnet exec Mutato.Cli.dll`, so its native
-/// search path was mutato's, and the suite's DllImport failed on every in-process host
-/// (thomhurst/Kevlar's EF Core tests: baseline NOT green, "The type initializer for
+/// search path is mutato's unless the suite's deps are applied, and then the suite's DllImport fails
+/// on every in-process host (baseline NOT green, "The type initializer for
 /// 'Microsoft.Data.Sqlite.SqliteConnection' threw"). Each host loads the suite in a different
 /// load context, so each one is run: tunit and mtp the test-rooted context, xunit the Default
 /// context, vstest its adapter context.

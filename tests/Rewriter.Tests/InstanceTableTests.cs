@@ -2,9 +2,8 @@ namespace Rewriter.Tests;
 
 /// <summary>
 /// An instance field or auto-property initializer that holds a literal table is data, like a static
-/// one (#770). sqids' <c>SqidsOptions.BlockList</c> is a settable instance
-/// <c>HashSet&lt;string&gt; { get; set; } = [ "0rgasm", … ]</c>: its words were 559 of the run's 575
-/// survivors, and each one ran the library's slow uniqueness tests. The initializer runs once per
+/// one. A settable instance <c>HashSet&lt;string&gt; BlockList { get; set; } = [ … ]</c> of words
+/// gives one survivor per word, each running the library's slow tests. The initializer runs once per
 /// instance rather than once per type, but its entries are the same reference data.
 /// </summary>
 public class InstanceTableTests

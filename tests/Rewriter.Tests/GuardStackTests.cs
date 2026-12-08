@@ -7,10 +7,10 @@ namespace Rewriter.Tests;
 /// (<c>MutantContext.GuardStack</c>). Its stack probe runs on every call, so a mutant that breaks a
 /// recursion base case still throws a catchable exception instead of overflowing the stack and killing
 /// the warm host. It throws its own MutationStackException, past the runtime's
-/// EnsureSufficientExecutionStack line (#644): a library's own stack check fires first in unmutated
-/// code, and a mutant that removes that check no longer hides behind the guard's identical exception.
-/// Its deadline checkpoint is paced to every 64th call on a thread (#563): the clock read was most of
-/// the cost of tiny hot helpers, and a run past its deadline is still stopped within 64 calls.
+/// EnsureSufficientExecutionStack line: a library's own stack check fires first in unmutated
+/// code, and a mutant that removes that check cannot hide behind an identical exception.
+/// Its deadline checkpoint is paced to every 64th call on a thread: a clock read on every call costs
+/// tiny hot helpers dearly, and a run past its deadline is still stopped within 64 calls.
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class GuardStackTests
@@ -26,7 +26,7 @@ public class GuardStackTests
         }
         """;
 
-    // A library with its own stack check, like NCalc's visitors (#644).
+    // A library with its own stack check, like an expression visitor's.
     private const string Guarded = """
         using System.Runtime.CompilerServices;
 
@@ -59,7 +59,7 @@ public class GuardStackTests
         }
         """;
 
-    // A renderer that tidies up in a finally, as Fluid's RenderAsync releases its scope (#683). The tidy-up holds a
+    // A renderer that tidies up in a finally, as a template renderer releases its scope. The tidy-up holds a
     // mutant of its own, so it is woven too, and during the unwind it runs as deep as the exception was thrown.
     private const string Tidied = """
         using System.Runtime.CompilerServices;
@@ -135,8 +135,8 @@ public class GuardStackTests
         var removal = r.In("Visit").Single(m => m.Symbol.Contains("EnsureSufficientExecutionStack"));
 
         // The finally runs past the guard's line, with no watched step leading there. The runtime's exception thrown
-        // from it would replace the guard's, and a test expecting the library's own exception would pass (Fluid's
-        // RecursionDepthTests). Then, back above the line, a call on the same thread must find the guard as before.
+        // from it would replace the guard's, and a test expecting the library's own exception would pass.
+        // Then, back above the line, a call on the same thread must find the guard as before.
         var thrown = OnThread(OneMegabyte, () =>
         {
             var deep = Run(removal.Id, () => Snippets.Call(asm, "Probe.Renderer", "Render", int.MaxValue));

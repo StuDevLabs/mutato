@@ -1,7 +1,7 @@
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// #239 — the two typed-tier screens that replace a syntactic approximation with the question
+/// The two typed-tier screens that replace a syntactic approximation with the question
 /// it approximates: the exact pinned-result-type test for row 12, and row 11's <c>Seq</c> half.
 /// Both are opt-in behind <c>MUTATO_FSHARP_TYPES</c>, both fail CLOSED, and both are pinned
 /// here in BOTH directions — a site the exact test admits and a site it must still decline —
@@ -10,8 +10,8 @@ namespace FscRewriter.Tests;
 public class TypedGuardTests
 {
     /// <summary>
-    /// Giraffe's <c>HttpStatusCodeHandlers</c> in miniature, and the shape that is 21 of the
-    /// 22 sites the syntactic guard screens on that library. <c>fish</c> is monomorphic — both
+    /// A web framework's status-code handlers in miniature, and the shape of nearly every
+    /// site the syntactic guard screens there. <c>fish</c> is monomorphic — both
     /// operands and the result are <c>Handler</c> — so exchanging its operands cannot move the
     /// type of the site, and <c>chained</c>'s inferred signature is the same either way.
     /// <c>compose</c> beside it is the exact opposite and is <c>Middleware.fs</c>'s shape:
@@ -63,7 +63,7 @@ public class TypedGuardTests
     [Test]
     public async Task Without_the_tier_the_syntactic_guard_screens_both_operators()
     {
-        // The fallback, unchanged by #239 and what the corpus is still mutated with by
+        // The fallback, and what the corpus is mutated with by
         // default: with no types in hand the guard cannot tell `>=>` from `>>`, so it declines
         // both — one mutant lost per site, never a file. This is what makes the test above
         // mean something rather than restate the emitter.

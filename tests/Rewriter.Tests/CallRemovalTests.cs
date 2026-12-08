@@ -3,11 +3,11 @@ using Mutato;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Call removal (#418) — BlockRemoval's statement-position rule extended past void calls: a
+/// Call removal — BlockRemoval's statement-position rule extended past void calls: a
 /// call statement whose result is discarded (<c>list.Remove(x);</c>, <c>sb.Append(y);</c>,
 /// <c>dict.TryAdd(k, v);</c>) is deleted. What is pinned here:
 ///
-/// 1. <b>It is closed by default.</b> A gated row must never turn itself on (#191).
+/// 1. <b>It is closed by default.</b> A gated row must never turn itself on.
 /// 2. <b>One mutant per statement.</b> A fluent chain is removed whole, once; a void call is
 ///    still BlockRemoval's and never also CallRemoval's, and BlockRemoval's own rows do not
 ///    move when the gate opens.

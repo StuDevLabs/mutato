@@ -4,7 +4,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The coverage pass's per-hit cost (#562). A schema in a hot loop calls <see cref="MutantContext.Hit"/>
+/// The coverage pass's per-hit cost. A schema in a hot loop calls <see cref="MutantContext.Hit"/>
 /// millions of times per test, so once a (mutant, test) pair is recorded the next hit must cost next
 /// to nothing. A host whose test id is the same on every thread (VSTest runs one test at a time and
 /// keeps its id in a static) says so at each test boundary, and a hit then skips resolving the test
@@ -149,7 +149,7 @@ public class HitMemoTests
     // Past the memo's range: marked without the per-mutant memo.
     private const int Huge = 300_000;
 
-    /// <summary>#825: a hit on a running type initializer's flow (csc-mutato brackets each static initializer and static
+    /// <summary>A hit on a running type initializer's flow (csc-mutato brackets each static initializer and static
     /// constructor of the target), on its own thread or in work it waits for, marks the mutant
     /// <see cref="MutantContext.TypeInit"/> beside its tests, on either path to the map, even when the pair was already
     /// recorded. A thread off that flow isn't marked, nor work that runs after the initializer, nor a mutant hit only

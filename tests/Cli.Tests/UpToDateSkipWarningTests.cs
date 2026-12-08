@@ -29,8 +29,8 @@ public class UpToDateSkipWarningTests
         }
     }
 
-    /// <summary>#853: SageTUI's target compiled (its instrumented obj assembly was there afterwards) but fsc-mutato died
-    /// before writing a catalog, and the run said the compile was skipped as up to date, which a rerun couldn't change.
+    /// <summary>A target that compiled (its instrumented obj assembly is there afterwards) but whose fsc-mutato died
+    /// before writing a catalog must not be called skipped as up to date, which a rerun can't change.
     /// An assembly this build wrote rules that guess out; the line names the catalog it looked for instead.</summary>
     [Test]
     public async Task A_target_this_build_compiled_is_not_called_up_to_date()
@@ -65,7 +65,7 @@ public class UpToDateSkipWarningTests
         }
     }
 
-    /// <summary>#865 review: the build routes an F# target's compile through fsc-mutato only when both it and the SDK's
+    /// <summary>The build routes an F# target's compile through fsc-mutato only when both it and the SDK's
     /// fsc.dll are there. Without either, the plain compiler writes the assembly, and "fsc-mutato failed" would blame a
     /// wrapper that never ran; the line says which one was missing instead.</summary>
     [Test]
@@ -104,8 +104,8 @@ public class UpToDateSkipWarningTests
         }
     }
 
-    /// <summary>#865 review: fsc-mutato keeps no compile ledger, and a bail deletes the catalog, so a bail after a source
-    /// edit read as "compiled without being instrumented" (the stale-assembly refusal) instead of its recorded reason.
+    /// <summary>fsc-mutato keeps no compile ledger, and a bail deletes the catalog, so a bail after a source edit could
+    /// read as "compiled without being instrumented" (the stale-assembly refusal) instead of its recorded reason.
     /// A recovery record this build wrote says the wrapper ran on the target, as a rewritten catalog does.</summary>
     [Test]
     public async Task A_recovery_record_this_build_wrote_means_the_wrapper_ran()
@@ -124,7 +124,7 @@ public class UpToDateSkipWarningTests
             File.SetLastWriteTimeUtc(record, DateTime.UtcNow);
             await Assert.That(Orchestrator.WrapperRanSince(catalog, default, started)).IsTrue();
 
-            // A catalog rewritten since its pre-build stamp is the other sign, as before.
+            // A catalog rewritten since its pre-build stamp is the other sign.
             File.Delete(record);
             File.WriteAllText(catalog, "[]");
             await Assert.That(Orchestrator.WrapperRanSince(catalog, File.GetLastWriteTimeUtc(catalog), started))
@@ -145,7 +145,7 @@ public class UpToDateSkipWarningTests
     [Arguments("debug_net8.0_linux-x64", "debug_net10.0_linux-x64")]
     public async Task Forcing_the_compile_reaches_the_assembly_of_every_tfm(string asked, string built)
     {
-        // #522: the tests' build compiles the target TFM they reference, not necessarily the one --tf names.
+        // The tests' build compiles the target TFM they reference, not necessarily the one --tf names.
         var objDll = Path.Combine("/r", "obj", "mutato", asked, "SampleLib.dll");
         var all = Orchestrator.ObjAssembliesOfEveryTfm(objDll, "net8.0", ["net8.0", "net10.0", "netstandard2.0"])
             .Select(p => p.Replace('\\', '/')).ToList();
@@ -176,8 +176,8 @@ public class UpToDateSkipWarningTests
     }
 
     [Test]
-    [Arguments("debug", "net7.0")] // artifacts output, one TFM: no TFM in the pivot (Pidgin, #574)
-    [Arguments("debug_net10.0", "net10.0")] // artifacts output, several TFMs (Kevlar, #395)
+    [Arguments("debug", "net7.0")] // artifacts output, one TFM: no TFM in the pivot
+    [Arguments("debug_net10.0", "net10.0")] // artifacts output, several TFMs
     public async Task Never_built_artifacts_tree_is_not_suspicious(string pivot, string tf)
     {
         // UseArtifactsOutput puts the configuration and TFM in ONE directory under obj/mutato, so the
@@ -197,7 +197,7 @@ public class UpToDateSkipWarningTests
 
     [Test]
     [Arguments("debug", "net7.0", "debug")] // an earlier build left the pivot, but not the assembly
-    [Arguments("debug_net10.0", "net10.0", "debug_net8.0")] // a sibling TFM built (#78's shape)
+    [Arguments("debug_net10.0", "net10.0", "debug_net8.0")] // a sibling TFM built
     [Arguments("debug_net10.0", "net10.0", "Debug_net9.0")] // pivots compare without case
     public async Task Artifacts_outputs_of_this_configuration_keep_the_warning_armed(
         string pivot,
@@ -239,7 +239,7 @@ public class UpToDateSkipWarningTests
     [Test]
     public async Task Sibling_tfm_outputs_keep_the_warning_armed()
     {
-        // The genuine hazard (#78's shape): a previous build produced net9.0 outputs, the
+        // The genuine hazard: a previous build produced net9.0 outputs, the
         // derived path says net10.0 — the delete misses, the real assembly stays up to
         // date, and the run must warn that instrumentation may be skipped.
         var root = Directory.CreateTempSubdirectory("mutato-skip-").FullName;
@@ -257,7 +257,7 @@ public class UpToDateSkipWarningTests
 
     [Test]
     [Arguments(true, false, true)] // the build left the target alone: its compile may have been skipped
-    [Arguments(true, true, false)] // #772: the first build after a TFM change compiled it, so nothing was skipped
+    [Arguments(true, true, false)] // the first build after a TFM change compiled it, so nothing was skipped
     [Arguments(false, false, false)]
     [Arguments(false, true, false)]
     public async Task The_warning_waits_for_the_build_to_leave_the_target_uncompiled(

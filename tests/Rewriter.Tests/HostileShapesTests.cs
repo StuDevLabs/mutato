@@ -52,7 +52,7 @@ public class HostileShapesTests
     // Add every shape that ever broke an operator here.
     public static IEnumerable<Func<Shape>> Shapes()
     {
-        // ---- declarations inside a mutated node (#460, #462, #464 review findings) ----
+        // ---- declarations inside a mutated node ----
         yield return () => new("CS0128 out var in LINQ argument", """
             public static IEnumerable<int> M(IEnumerable<int> xs)
             {
@@ -328,7 +328,7 @@ public class HostileShapesTests
             public static int Span(ReadOnlySpan<int> s) => s.Slice(1, s.Length - 1).IndexOf(2) + s[^1];
             public static int[] Range(int[] xs) => xs[1..^1];
             """);
-        // ---- string.Empty (#528): a field read, where a literal never sits ----
+        // ---- string.Empty: a field read, where a literal never sits ----
         yield return () => new("CS8156 CS8081 string.Empty by ref, by in and in nameof", """
             private static int Len(in string s) => s.Length;
             public static int ByIn() => Len(in string.Empty) + Len(string.Empty);
@@ -351,7 +351,7 @@ public class HostileShapesTests
             }
             """);
 
-        // ---- ++/-- outside statement position (#527) ----
+        // ---- ++/-- outside statement position ----
         yield return () => new("CS0201 increment in a statement-expression slot", """
             private static int _count;
             public static void Bump() => _count++;
@@ -394,7 +394,7 @@ public class HostileShapesTests
             public static Func<int> Natural(int n) { var f = () => n++; return f; }
             public static Task<int> Run(int n) => Task.Run(() => n++);
             """);
-        // ---- the await guard (#540): every wait on a task goes through Guard(..) ----
+        // ---- the await guard: every wait on a task goes through Guard(..) ----
         yield return () => new("await guard: await in every syntactic home", """
             public static async Task<int> Body(Task<int> t) => await t + 1;
             public static readonly Func<Task<int>, Task<int>> Lambda = async t => await t * 2;
@@ -499,7 +499,7 @@ public class HostileShapesTests
             }
             """);
 
-        // ---- local initializer value (#553): the value is replaced, so the initializer's own
+        // ---- local initializer value: the value is replaced, so the initializer's own
         // writes are skipped, and a local is read after it, which a returned value never is ----
         yield return () => new("CS0165 local initializer that declares or assigns a variable read later", """
             public static int Declares(Dictionary<int, int> d, int k)
@@ -540,7 +540,7 @@ public class HostileShapesTests
             }
             """);
 
-        // ---- range tables (#613): a long || chain of constant ranges, collapsed ----
+        // ---- range tables: a long || chain of constant ranges, collapsed ----
         yield return () => new("range tables in conditions, guards, lambdas, nullable and lifted operands", """
             private static readonly bool Seeded = Probe('x');
             private const int Top = 0x90;
@@ -588,7 +588,7 @@ public class HostileShapesTests
                 || x >= 13 && x <= 14 || x >= 15 && x <= 16 || x >= 17 && x <= 18;
             """);
 
-        // ---- #849: the second Dec 6 sweep (CompileShapeTests pins the mutants each keeps) ----
+        // ---- compile shapes (CompileShapeTests pins the mutants each keeps) ----
         yield return () => new("CS0019 | -> & on a user type that defines only |", """
             public readonly struct Style
             {

@@ -68,8 +68,8 @@ public class ServerModeProbeTests : IDisposable
     }
 
     /// <summary>`--timeout` is an arbitrary int, and CancelAfter rejects a negative delay — so
-    /// `mutato probe app.dll --timeout -1` used to escape the probe as an ArgumentOutOfRangeException
-    /// from the setup, which is exactly the "never throws" promise the method makes.</summary>
+    /// `mutato probe app.dll --timeout -1` must not escape the probe as an ArgumentOutOfRangeException
+    /// from the setup: the method promises it never throws.</summary>
     [Test]
     [Arguments(-1)]
     [Arguments(0)]

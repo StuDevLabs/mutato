@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace Engine.Tests;
 
 /// <summary>
-/// Several targets and several suites in one run (ADR 0002, #632). Core.Tests reaches only Core; All.Tests reaches
+/// Several targets and several suites in one run (ADR 0002). Core.Tests reaches only Core; All.Tests reaches
 /// Extras directly and Core through it. Each suite builds once, instrumenting the targets it reaches, and Core compiles
 /// once, in the first: the second finds it up to date and loads the same build. Each target's ids follow the one
 /// before's in both suites, so a mutant answers to one id whichever suite runs it. Scale survives Core.Tests and

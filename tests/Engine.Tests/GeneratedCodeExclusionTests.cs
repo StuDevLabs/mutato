@@ -1,13 +1,12 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// Generated-code exclusion (#48/#49). Generated source is third-party-like — its
-/// intricacies belong to its generator's own suite, and mutating source-you-own is the
-/// consistent stance (LocalSqsSnsMessaging: 91% of mutants landed in `.g.cs`, drowning
-/// the real score). By default the wrapper skips a file when its name carries a generated
+/// Generated-code exclusion. Generated source is third-party-like — its intricacies belong
+/// to its generator's own suite, and mutating source-you-own is the consistent stance, so
+/// generated mutants don't drown the real score. By default the wrapper skips a file when its name carries a generated
 /// suffix (`.g.cs` here) OR it opens with an &lt;auto-generated&gt; header that names its generator (Legacy.cs);
-/// `--include-generated` brings them back. A bare `// &lt;auto-generated/&gt;` on hand-written source (Bundled.cs, the
-/// source-package idiom of the dadhi libraries, #822) is mutated. A NuGet package's content file (Shortcuts.cs, #645) is compiled but never
+/// `--include-generated` brings them back. A bare `// &lt;auto-generated/&gt;` on hand-written source (Bundled.cs, a
+/// source-package idiom) is mutated. A NuGet package's content file (Shortcuts.cs) is compiled but never
 /// mutated, whatever the flags: the fixture's nuget-packages/ folder stands in for the global packages folder.
 /// </summary>
 [NotInParallel("fixture:GeneratedCodeExclusion")]
@@ -17,8 +16,8 @@ public class GeneratedCodeExclusionTests
     const string Tests = "GeneratedCodeExclusion.Tests/GeneratedCodeExclusion.Tests.csproj";
 
     // These are catalog-membership assertions (which FILES contribute mutants), so a
-    // plain full run suffices — the invariant-A parity wrap the file used to pay
-    // (pristine build + two standalone reruns per test) adds nothing to what they pin.
+    // plain full run suffices; an invariant-A parity wrap (pristine build + two standalone
+    // reruns per test) would add nothing to what they pin.
     private static (ProcResult Mutate, List<ReportMutant> Rows) Run(params string[] extraArgs)
     {
         Harness.CleanFixture("GeneratedCodeExclusion");
@@ -87,7 +86,7 @@ public class GeneratedCodeExclusionTests
     [Test]
     public async Task A_build_left_with_no_mutants_stops_before_the_baseline()
     {
-        // The only file in scope is generated: the run says so, names the flag, and never starts the suite (#822). The
+        // The only file in scope is generated: the run says so, names the flag, and never starts the suite. The
         // count is of the generated files in scope (Widgets.g.cs), not the target's (Legacy.cs is outside --files).
         var (mutate, rows) = Run("--files", "Widgets.g.cs");
 

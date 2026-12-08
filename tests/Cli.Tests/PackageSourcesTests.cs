@@ -3,7 +3,7 @@ using Mutato;
 namespace Cli.Tests;
 
 /// <summary>
-/// Source files that came out of a NuGet package (#645): csc-mutato compiles them but leaves them unmutated. A
+/// Source files that came out of a NuGet package: csc-mutato compiles them but leaves them unmutated. A
 /// source-only package's contentFiles reach the compile as plain paths into the package folder, so a file is known
 /// by the marker NuGet leaves in each extracted package.
 /// </summary>

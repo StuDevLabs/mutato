@@ -2,7 +2,7 @@ using Mutato.Cli;
 
 namespace Cli.Tests;
 
-/// <summary>How the run sizes its processes' memory (#609): the limit it reads, the lanes a heavy test class leaves
+/// <summary>How the run sizes its processes' memory: the limit it reads, the lanes a heavy test class leaves
 /// room for, and what cold admission projects.</summary>
 public class MemoryAdmissionTests
 {
@@ -125,13 +125,13 @@ public class MemoryAdmissionTests
         new("setup", heaviest, laneMb * Mb, coldMb * Mb, 20_000);
 
     [Test]
-    // Kevlar's coverage pass peaks at 0.75 GB, its lanes under 0.5 GB. Nothing changes.
+    // A coverage pass that peaks at 0.75 GB, lanes under 0.5 GB. Nothing changes.
     [Arguments("Kevlar on a 16 GB cap", 16, 750, 8, false)]
     [Arguments("Kevlar on the box", 27, 750, 8, false)]
-    // NodaTime's pass peaks at 1.1 GB: 8 lanes and 8 unchecked cold runs OOM-killed a 12 GB run.
+    // A pass that peaks at 1.1 GB: 8 lanes and 8 unchecked cold runs overflow 12 GB.
     [Arguments("NodaTime on a 12 GB cap", 12, 1080, 7, true)]
     [Arguments("NodaTime on a 13 GB cap", 13, 1080, 8, false)]
-    // Fluid's pass peaks at 3.5 GB, ForLoopUsageTests compiling with Roslyn. 8 lanes OOM-killed a 14 GB run.
+    // A pass that peaks at 3.5 GB, a test class compiling with Roslyn. 8 lanes overflow 14 GB.
     [Arguments("Fluid on a 14 GB cap", 14, 3500, 2, true)]
     [Arguments("Fluid on the box", 27, 3500, 5, true)]
     [Arguments("Fluid on an 8 GB CI runner", 8, 3500, 1, true)]
@@ -160,9 +160,9 @@ public class MemoryAdmissionTests
     }
 
     [Test]
-    // Fluid at 14 GB: two lanes share what one cold run leaves of the budget.
+    // 3.5 GB peaks at 14 GB: two lanes share what one cold run leaves of the budget.
     [Arguments(14, 3500, 8, 2, 3734)]
-    // Kevlar on a 16 GB cap: far above what its lanes hold, so it never fires.
+    // A 16 GB cap: far above what the lanes hold, so it never fires.
     [Arguments(16, 750, 8, 8, 1482)]
     // A lane never has to hold less than a whole-suite run.
     [Arguments(8, 3500, 8, 1, 3500)]
@@ -249,7 +249,7 @@ public class MemoryAdmissionTests
 
     public static IEnumerable<Func<(string Case, (bool, long, long)[] Processes, long WarmFloorMb, long ColdMb, long ExpectedMb)>> Projections()
     {
-        // NodaTime run 2: 8 lanes at 0.7 GB, and 8 cold runs of its suite just started. Each lane counts at what it
+        // 8 lanes at 0.7 GB, and 8 cold runs of the suite just started. Each lane counts at what it
         // holds, each cold run at the most a cold run grows, plus this process and the run to admit.
         yield return () => ("warm lanes count at what they hold",
             [.. Enumerable.Repeat(Lane(700), 8), .. Enumerable.Repeat(ColdRun(100, 100), 8)], 0, 1200,
@@ -257,7 +257,7 @@ public class MemoryAdmissionTests
         // A cold run that has grown past the plan's size counts at its own peak.
         yield return () => ("a cold run past the size counts at its peak", [ColdRun(1500, 2000)], 0, 1200,
             500 + 2000 + 1200);
-        // Fluid: lanes between heavy mutants hold 0.5 GB, and grow to 3.4 GB within seconds of the next.
+        // Lanes between heavy mutants hold 0.5 GB, and grow to 3.4 GB within seconds of the next.
         yield return () => ("a heavy class floors the lanes",
             [Lane(500), Lane(3600)], 3400, 3400, 500 + 3400 + 3600 + 3400);
         yield return () => ("nothing running", [], 0, 1200, 500 + 1200);
@@ -266,7 +266,7 @@ public class MemoryAdmissionTests
     [Test]
     public async Task Lanes_not_yet_started_count_at_their_planned_size()
     {
-        // Fluid at 14 GB: 2 planned lanes at 3.4 GB. The cold phase starts first; before any lane is up, two cold
+        // 14 GB: 2 planned lanes at 3.4 GB. The cold phase starts first; before any lane is up, two cold
         // runs fit the limit, and the lanes would then take the run to 17 GB.
         var none = MemoryProjection.Project(500 * Mb, [ColdRun(300, 300)], 3400 * Mb, 3400 * Mb, unstartedLanes: 2,
             laneBytes: 3400 * Mb);
@@ -282,8 +282,8 @@ public class MemoryAdmissionTests
         await Assert.That(oneUp).IsEqualTo(none);
     }
 
-    /// <summary>The cold runs memory lets run at once once the lanes have drained (#647): what the time-left estimate
-    /// spreads the cold tail over, rather than the CPU's slots alone. NodaTime's 16 GB run fit 7 of 1.6 GB, not 16.
+    /// <summary>The cold runs memory lets run at once once the lanes have drained: what the time-left estimate
+    /// spreads the cold tail over, rather than the CPU's slots alone: 16 GB fits 7 of 1.6 GB, not 16.
     /// </summary>
     [Test]
     public async Task Cold_runs_alone_are_as_many_as_fit_the_budget_and_no_more_than_the_slots()
@@ -522,15 +522,15 @@ public class MemoryAdmissionTests
         await Assert.That(changing - none).IsGreaterThan(7 * Gb);
     }
 
-    // ---- fresh workers' tries at cold mutants (#626) ----------------------------------------------------------------
+    // ---- fresh workers' tries at cold mutants ----------------------------------------------------------------
 
     [Test]
     public async Task Where_the_lanes_do_not_fit_a_fresh_worker_s_try_waits_for_room_for_one_more_lane()
     {
-        // Fluid at 14 GB: one 4.8 GB lane beside one 4.8 GB cold run. Its 4 probe slots let 4 tries start beside them,
+        // 14 GB: one 4.8 GB lane beside one 4.8 GB cold run. Its 4 probe slots let 4 tries start beside them,
         // each able to grow like a lane. One try fits beside the lane; a second, or a cold run beside the first, would
         // take the run past the limit. Scaled ten times: the projection counts the test host's own working set, which
-        // the suites running beside this test grow by gigabytes, and at Fluid's sizes that alone held the last
+        // the suites running beside this test grow by gigabytes, and at these sizes that alone held the last
         // waiter past its deadline in CI.
         var plan = MemoryPlan.Size(8, false, 140 * Gb, 5000 * Mb, 48000 * Mb, null);
         var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan, () => new(0, 0));
@@ -566,8 +566,8 @@ public class MemoryAdmissionTests
     [Test]
     public async Task Where_the_lanes_fit_fresh_workers_tries_go_without_a_reading()
     {
-        // Kevlar: 8 lanes at 0.75 GB fit 16 GB with room to spare. Every probe slot's try goes at once, however many
-        // are running; a reading here only paced the probes (#626's constraint).
+        // 8 lanes at 0.75 GB fit 16 GB with room to spare. Every probe slot's try goes at once, however many
+        // are running; a reading here would only pace the probes.
         var plan = MemoryPlan.Size(8, false, 16 * Gb, 500 * Mb, 750 * Mb, null);
         var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan, () => new(0, 0));
 
@@ -689,7 +689,7 @@ public class MemoryAdmissionTests
     public async Task The_class_whose_runs_grow_a_lane_most_often_is_named()
     {
         var lanes = new LaneMemory();
-        // Fluid: the parser's tests cover nearly every mutant, ForLoopUsageTests a quarter; only its runs grow a lane.
+        // The parser's tests cover nearly every mutant, ForLoopUsageTests a quarter; only its runs grow a lane.
         for (var i = 0; i < 40; i++)
         {
             var heavy = i % 4 == 0;
@@ -728,7 +728,7 @@ public class MemoryAdmissionTests
         await Assert.That(small.Note()).IsNull();
     }
 
-    // ---- what the next run sizes a lane at (#643) ------------------------------------------------------------------
+    // ---- what the next run sizes a lane at ------------------------------------------------------------------
 
     private const string Prefix = "Parlot.Tests.PrefixDispatchTests";
 
@@ -754,8 +754,8 @@ public class MemoryAdmissionTests
     [Test]
     public async Task One_mutant_that_grows_a_lane_far_does_not_size_every_lane()
     {
-        // Parlot run 1: six lanes of ~0.6 GB that grow by tens of MB a mutant, and one mutant that took lane 1 from
-        // 2.2 GB to 8.8 GB (the lane was then replaced, over its share). Every lane at 8.8 GB left one warm lane.
+        // Six lanes of ~0.6 GB that grow by tens of MB a mutant, and one mutant that takes lane 1 from 2.2 GB to
+        // 8.8 GB (the lane is then replaced, over its share). Every lane at 8.8 GB would leave one warm lane.
         var lanes = new LaneMemory();
         for (var lane = 0; lane < 6; lane++)
         {
@@ -768,7 +768,7 @@ public class MemoryAdmissionTests
 
         await Assert.That(lanes.LargestBytes).IsEqualTo(9100 * Mb);
         await Assert.That(record.LaneBytes).IsEqualTo(640 * Mb);
-        // Sized from the coverage pass again, as run 1 was.
+        // Sized from the coverage pass again, as the first run was.
         await Assert.That(next.LaneBytes).IsEqualTo(2300 * Mb);
         await Assert.That(next.Lanes).IsEqualTo(6);
     }
@@ -776,7 +776,7 @@ public class MemoryAdmissionTests
     [Test]
     public async Task What_a_lane_keeps_from_one_mutant_to_the_next_is_not_what_the_next_run_sizes_from()
     {
-        // Parlot run 3: one lane ran every mutant and kept a little of each, to 9.4 GB. The lane ceiling replaces a
+        // One lane ran every mutant and kept a little of each, to 9.4 GB. The lane ceiling replaces a
         // lane that keeps too much, so that is not what a lane grows to beside others: what one mutant adds is.
         var lanes = new LaneMemory();
         Lane(lanes, 600, Enumerable.Repeat(4L, 2200), [Prefix]);
@@ -791,7 +791,7 @@ public class MemoryAdmissionTests
     [Test]
     public async Task A_class_whose_mutants_each_grow_a_lane_still_cuts_the_lanes()
     {
-        // Fluid: each mutant ForLoopUsageTests covers compiles with Roslyn, and grows a fresh lane by 3.4 GB.
+        // Each mutant ForLoopUsageTests covers compiles with Roslyn, and grows a fresh lane by 3.4 GB.
         var lanes = new LaneMemory();
         for (var lane = 0; lane < 8; lane++)
         {
@@ -810,7 +810,7 @@ public class MemoryAdmissionTests
     [Test]
     public async Task A_peak_counts_against_the_mutant_it_rose_in_only()
     {
-        // NodaTime: a lane peaked at 5.5 GB inside a mutant and fell back to 0.9 GB after it. The peak is the
+        // A lane peaked at 5.5 GB inside a mutant and fell back to 0.9 GB after it. The peak is the
         // mutant's growth; the mutants after it, in the same worker, read the same lifetime peak but didn't raise it.
         var lanes = new LaneMemory();
         for (var i = 0; i < 3; i++)
@@ -964,7 +964,7 @@ public class MemoryAdmissionTests
     [Test]
     public async Task The_note_names_a_class_only_where_last_run_s_lanes_set_the_size()
     {
-        // Parlot: the coverage pass cuts the lanes to 6; last run's lanes, at 1 GB, had nothing to do with it.
+        // The coverage pass cuts the lanes to 6; last run's lanes, at 1 GB, had nothing to do with it.
         var note = Plan(22 * Gb, 2300 * Mb, own: 300 * Mb, remembered: Remembered(1000, 2700, Prefix)).Note()!;
 
         await Assert.That(note).Contains("a test process grows to 2.2 GB running the suite; 6 warm lanes, not 8");
@@ -977,7 +977,7 @@ public class MemoryAdmissionTests
     [Test]
     public async Task A_record_written_before_lanes_were_sized_from_one_mutant_s_growth_is_not_read_for_lanes()
     {
-        // The sweep's Parlot history (#643): the worst lane a run saw, kept and all, read as every lane's size.
+        // A history whose lane size is the worst lane a run saw, kept and all.
         var path = Path.GetTempFileName();
         try
         {

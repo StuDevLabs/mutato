@@ -4,7 +4,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The run history's file, keys and rules (#501, #502). A key has to outlive an edit elsewhere in its file and die
+/// The run history's file, keys and rules. A key has to outlive an edit elsewhere in its file and die
 /// with an edit to its own lines; the file has to round-trip, merge without losing what another worktree's run
 /// learned, age out what no run has seen, and never fail a run when it is unreadable.
 /// </summary>
@@ -128,7 +128,7 @@ public class RunHistoryTests
     [Test]
     public async Task A_host_written_under_its_old_spelling_reads_as_the_host_it_names()
     {
-        // History from before the TUnit host was renamed (tunit-runner → tunit) stays reusable.
+        // History written under tunit-runner stays reusable as tunit.
         var dir = Scratch();
         try
         {
@@ -148,7 +148,7 @@ public class RunHistoryTests
         }
     }
 
-    /// <summary>A history with every field set, rechecks and memory included, as the file holds it (#721): pinned
+    /// <summary>A history with every field set, rechecks and memory included, as the file holds it: pinned
     /// so a refactor of the reuse rules can't move the format. Reading these bytes and writing them back gives the
     /// same bytes, so nothing written is lost on the way through.</summary>
     private const string PinnedHistory =
@@ -380,7 +380,7 @@ public class RunHistoryTests
             await Assert.That(inWorktree).IsEqualTo(inClone);
             await Assert.That(otherProject).IsNotEqualTo(inClone);
             await Assert.That(inClone).StartsWith(Path.Combine(cache, "history", "repo-"));
-            // Pinned (#720): the hash of the project's path within the checkout names its file.
+            // Pinned: the hash of the project's path within the checkout names its file.
             await Assert.That(Path.GetFileName(inClone)).IsEqualTo("Lib-937a7fa9d0d8.bin");
 
             // HEAD is the worktree's own; the branch it names is the clone's, loose or packed.
@@ -457,7 +457,7 @@ public class RunHistoryTests
         // A hang and a kill are both kills; a kill by another test is the same verdict.
         await Assert.That(RunHistory.IsFlip(killed, killed with { Verdict = HistoryVerdict.Hung })).IsFalse();
         await Assert.That(RunHistory.IsFlip(killed, killed with { Killer = 2 })).IsFalse();
-        // A verdict that moved with its covering tests, or under another engine, is explained by that change (#568).
+        // A verdict that moved with its covering tests, or under another engine, is explained by that change.
         await Assert.That(RunHistory.IsFlip(killed, survived with { Covering = 8 })).IsFalse();
         await Assert.That(RunHistory.IsFlip(killed, survived with { Source = Reusable with { Engine = "other" } }))
             .IsFalse();
@@ -469,7 +469,7 @@ public class RunHistoryTests
         var byA = new HistoryEntry(HistoryVerdict.Killed, Killer: 1);
         var byB = new HistoryEntry(HistoryVerdict.Killed, Killer: 2);
         await Assert.That(RunHistory.Observe(byA, byA).Streak).IsEqualTo(2);
-        // Which covering test fails first changes between identical runs; the verdict is a kill either way (#518).
+        // Which covering test fails first changes between identical runs; the verdict is a kill either way.
         await Assert.That(RunHistory.Observe(byA, byB).Streak).IsEqualTo(2);
         await Assert.That(RunHistory.Observe(byA, byB).Killer).IsEqualTo(2u);
         // A kill no named test scored restarts it.
@@ -536,7 +536,7 @@ public class RunHistoryTests
             h.CanReuse(killed with { Killer = null, Streak = 15 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
     }
 
-    /// <summary>One hang reading as a run observes it (#612): <paramref name="overrun"/> times its tests' own time.
+    /// <summary>One hang reading as a run observes it: <paramref name="overrun"/> times its tests' own time.
     /// </summary>
     private static HistoryEntry HangRead(int overrun, uint covering = 1) => new(HistoryVerdict.Hung,
         Route: HistoryRoute.Warm, Covering: covering, Source: Reusable, HangOverrun: overrun);
@@ -544,7 +544,7 @@ public class RunHistoryTests
     [Test]
     public async Task An_unambiguous_hang_is_reused_after_its_second_reading()
     {
-        // Stateless's cold hang: 15 s hard kill against a 2.7 s clean cold run, both runs.
+        // A cold hang: 15 s hard kill against a 2.7 s clean cold run, both runs.
         var twice = RunHistory.Observe(HangRead(RunHistory.Overrun(15_000, 2_700)), HangRead(5));
         await Assert.That(twice.Streak).IsEqualTo(RunHistory.UnambiguousHangStreakToReuse);
         await Assert.That(twice.HangOverrun).IsEqualTo(RunHistory.UnambiguousOverrun);
@@ -572,7 +572,7 @@ public class RunHistoryTests
         await Assert.That(RunHistory.Overrun(15_000, 0)).IsEqualTo(0);
         var unknown = RunHistory.Observe(HangRead(40), HangRead(RunHistory.Overrun(15_000, 0)));
         await Assert.That(h.CanReuse(unknown, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
-        // Nor is a history entry written before overruns were kept.
+        // Nor is an entry that kept no overrun.
         var old = HangRead(0) with { Streak = 1 };
         await Assert.That(
             h.CanReuse(RunHistory.Observe(old, HangRead(40)), 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
@@ -607,7 +607,7 @@ public class RunHistoryTests
         // grace read past it.
         await Assert.That(Orchestrator.HardKillOverrun(null, true, 10_400, 10_000, 1_500, 1_000, 50, 8)).IsEqualTo(10);
         await Assert.That(Orchestrator.HardKillOverrun(null, true, 10_500, 10_000, 1_500, 2_100, 50, 8)).IsEqualTo(4);
-        // Went silent past the 1.5 s window long before its 300 s budget (Parlot's thousands of covering tests): what
+        // Went silent past the 1.5 s window long before its 300 s budget (thousands of covering tests): what
         // the window covers is the slowest single test, not the whole set.
         await Assert.That(Orchestrator.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, 5, 8))
             .IsEqualTo(HistoryEntry.MaxOverrun);
@@ -823,7 +823,7 @@ public class RunHistoryTests
     }
 }
 
-/// <summary>A flipped mutant is never reused again, so only a flip under unchanged covering tests counts (#511): one
+/// <summary>A flipped mutant is never reused again, so only a flip under unchanged covering tests counts: one
 /// that came with a change to what decided the verdict is no sign of flakiness.</summary>
 public class RunHistoryFlipTests
 {
@@ -882,7 +882,7 @@ public class RunHistoryFlipTests
     [Test]
     public async Task A_kill_contradicts_last_runs_survivor_only_under_the_same_tests_and_setup()
     {
-        // A survivor's kill this run is read again in a fresh worker (#519): a lane's leftovers can fail the next test.
+        // A survivor's kill this run is read again in a fresh worker: a lane's leftovers can fail the next test.
         var survivor = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1, Flips: 1,
             Source: Source with { Setup = "s" });
         await Assert.That(RunHistory.SurvivedLastRun(survivor, 1, HistoryRoute.Warm, "xunit", "s")).IsTrue();
@@ -1001,7 +1001,7 @@ public class RunHistoryFlipTests
 }
 
 /// <summary>One history file per target project serves every test project, target framework and configuration that
-/// tests it, so a verdict is reused only under its own (#521).</summary>
+/// tests it, so a verdict is reused only under its own.</summary>
 public class RunHistorySetupTests
 {
     private static readonly string Unit = RunHistory.SetupOf(
@@ -1032,7 +1032,7 @@ public class RunHistorySetupTests
     [Test]
     public async Task A_survivor_under_a_test_selection_is_reused_only_under_the_same_selection()
     {
-        // #548: a run that leaves tests out records its survivors against its selection, so repeating it reuses them
+        // A run that leaves tests out records its survivors against its selection, so repeating it reuses them
         // and a run of more (or other) tests doesn't.
         static string Setup(string? include, string? exclude) => RunHistory.SetupOf(
             "../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug", TestSelection.From(include, exclude));
@@ -1048,16 +1048,16 @@ public class RunHistorySetupTests
             await Assert.That(h.CanReuse(Survivor(other), 1, HistoryRoute.Warm, "xunit", 5, setup: selected)).IsFalse();
         }
 
-        // No selection is spelled as before #548, so histories written before it carry over.
+        // No selection leaves the setup's spelling unchanged, so older histories carry over.
         await Assert.That(Setup(null, null)).IsEqualTo(Unit);
     }
 
     [Test]
     public async Task An_optimized_target_is_its_own_setup_and_an_unoptimized_one_reads_as_before()
     {
-        // Optimized code can decide a mutant differently (Parlot: an instrumented Debug recursion that overflows only
-        // unoptimized), so neither build reuses the other's verdicts. --no-optimize spells the setup as runs did before
-        // optimization was the default, so their history carries over to it.
+        // Optimized code can decide a mutant differently (a recursion that overflows only unoptimized), so neither
+        // build reuses the other's verdicts. --no-optimize spells the setup without the flag, so older histories carry
+        // over to it.
         var optimized = RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug",
             optimized: true);
         await Assert.That(optimized).IsEqualTo(Unit + ";optimize");
@@ -1070,7 +1070,7 @@ public class RunHistorySetupTests
     [Test]
     public async Task An_edit_to_the_suites_runner_settings_is_a_new_setup()
     {
-        // #679: testconfig.json's "xUnit" section and xunit.runner.json decide how the tests run (collections in
+        // testconfig.json's "xUnit" section and xunit.runner.json decide how the tests run (collections in
         // parallel or not), so a verdict decided under one version of them is not reused under another.
         var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "runner-settings", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);

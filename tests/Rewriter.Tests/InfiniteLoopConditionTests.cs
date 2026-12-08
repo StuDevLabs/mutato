@@ -7,9 +7,8 @@ namespace Rewriter.Tests;
 /// only because the loop's end is unreachable. Schemata turn it into
 /// <c>IsActive(n) ? false : true</c>, which is not constant, so the method can now fall off its
 /// end (CS0161). The error sits on the method's name rather than on any mutant, the backstop
-/// cannot attribute it, and the whole file reverts. The Boolean operator must not offer it.
-/// Real-world: Dekaf's RecordAccumulator.cs, a CAS-retry <c>while (true)</c> in
-/// <c>ReadyBatch.TryAcquireResourcePin</c>, 2559 mutants lost.
+/// cannot attribute it, and the whole file reverts. The Boolean operator must not offer it,
+/// for example in a CAS-retry <c>while (true)</c>.
 /// </summary>
 public class InfiniteLoopConditionTests
 {

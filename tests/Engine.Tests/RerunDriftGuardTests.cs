@@ -1,19 +1,17 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// #302: the CI guard against a returning rerun slowdown, and criterion 4 of map #293.
+/// The CI guard against a returning rerun slowdown.
 ///
-/// <para><b>The bug it was built for.</b> #298 needed a TRIPLE: per-<c>RunTests</c> DiaSession re-entry x an F#-typed
-/// test assembly x an FSharp.Core the worker's trusted platform assemblies shadowed at a lower version. Each reflection
-/// touch of the unbindable name re-failed and pinned a fresh exception, so every rerun cost more than the one before.
-/// The third leg was mutato's: the worker was `dotnet exec Mutato.Cli.dll`, whose trusted list carried mutato's own
-/// FSharp.Core. The worker is now the suite's own app, whose trusted list is the suite's, so the leg can't be built any
-/// more, and neither can the guard's old proof that it could fail (re-enabling the pre-#311 resolver).</para>
+/// <para><b>The bug it guards.</b> A TRIPLE: per-<c>RunTests</c> DiaSession re-entry x an F#-typed test assembly x an
+/// FSharp.Core the worker's trusted platform assemblies shadow at a lower version. Each reflection touch of the
+/// unbindable name re-fails and pins a fresh exception, so every rerun costs more than the one before. The worker is
+/// the suite's own app, whose trusted list is the suite's, so the third leg can't be built here.</para>
 ///
-/// <para><b>What it still pins.</b> The one pairing in this repo that drifted (an F# xUnit v2 suite on the VSTest host,
+/// <para><b>What it pins.</b> The one pairing in this repo that can drift (an F# xUnit v2 suite on the VSTest host,
 /// with an FSharp.Core newer than any mutato has shipped) runs with no assembly name missing more than a handful of
-/// times, and the field signal (#334) stays silent. It counts binds instead of timing anything: a timing gate in CI is a
-/// failure mode this repo already has a scar from, while a leaking worker adds the same integer to the count every
+/// times, and the field signal stays silent. It counts binds instead of timing anything: a timing gate in CI is flaky,
+/// while a leaking worker adds the same integer to the count every
 /// rerun and a healthy one is flat.</para>
 /// </summary>
 public class RerunDriftGuardTests
@@ -67,9 +65,8 @@ public class RerunDriftGuardTests
             + "FileLoadException per attempt, until GC is scanning a handle table that grows with every rerun. "
             + $"MUTATO_BIND_TRACE:\n{trace}");
 
-        // The field signal's healthy half (#334): the worker pushes the same number to the run once one name crosses
-        // BindMissOdometer.RecurringMissThreshold, and a signal that fires on healthy runs is the cry-wolf failure #302
-        // named.
+        // The field signal's healthy half: the worker pushes the same number to the run once one name crosses
+        // BindMissOdometer.RecurringMissThreshold, and a signal that fires on healthy runs is a cry-wolf failure.
         await Assert.That(clean.Merged).DoesNotContain("repeatedly failed to bind");
         await Assert.That(clean.Merged).DoesNotContain("and never got it");
 

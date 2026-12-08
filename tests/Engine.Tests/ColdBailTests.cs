@@ -5,8 +5,8 @@ namespace Engine.Tests;
 
 /// <summary>
 /// How a cold one-shot ENDS. It replays the whole suite in a fresh process, so anything in that
-/// suite which never returns is time the whole run pays — and on Polly it paid the full hard-kill
-/// backstop, twice, for mutants whose verdict had been decided in the first 200ms.
+/// suite which never returns is time the whole run pays: the full hard-kill backstop, for mutants
+/// whose verdict was decided early.
 ///
 /// Two guards, because one mutant class needs each:
 ///   * a cold run with a failing test EXITS at that failure — the baseline is verified green, so a
@@ -51,7 +51,7 @@ public class ColdBailTests
         // which is the conservative call because a run that never finished is not a survivor.
         await Assert.That(StatusOf("2 - 3")).IsEqualTo("Killed");
 
-        // Piggybacked (#467): the JSON traces each kill. The failing cold run names the test that
+        // Piggybacked: the JSON traces each kill. The failing cold run names the test that
         // killed it (its message names the test class), and the stall names its window, not a test.
         var json = Harness.ReportMutantNodes(report);
         var failed = json.Single(m => m["replacement"]!.GetValue<string>() == "10 - 5");
@@ -63,8 +63,7 @@ public class ColdBailTests
         await Assert.That(stalled["statusReason"]!.GetValue<string>()).Contains("stall window");
 
         // The stall is REPORTED, not silently folded into the kill count: "it hung" and "a test
-        // failed" are different facts and a tail that cannot tell them apart is what made the Polly
-        // one unreadable.
+        // failed" are different facts and a tail that cannot tell them apart is unreadable.
         await Assert.That(r.StdOut).Contains("stalled").Because(
             "the stall guard's verdict should be reported as inferred, not filed under plain kills:\n" + r.Merged);
 

@@ -5,12 +5,11 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// #564: a source generator that copies a method body (Zomp.SyncMethodGenerator, on
-/// FluentValidation) compiles whatever the rewrite left in that body a second time, in a
-/// generated tree. The await guard's <c>await Guard(x)</c> becomes <c>Guard(x)</c> in the sync
-/// twin, a type error there. The backstop judged the program against the generator output of the
-/// UNMUTATED sources, so it never saw the error, the real csc rejected the mutated build, and the
-/// whole project bailed with 0 mutants.
+/// A source generator that copies a method body (such as Zomp.SyncMethodGenerator) compiles
+/// whatever the rewrite left in that body a second time, in a generated tree. The await guard's
+/// <c>await Guard(x)</c> becomes <c>Guard(x)</c> in the sync twin, a type error there. A backstop
+/// that judges against the generator output of the UNMUTATED sources never sees the error, so the
+/// real csc rejects the mutated build and the whole project bails with 0 mutants.
 ///
 /// <para><see cref="SyncTwinGenerator"/> stands in for Zomp: for each <c>[CreateSyncVersion]</c>
 /// async method it emits a partial of the same type holding a sync twin, the body copied with

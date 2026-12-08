@@ -5,7 +5,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// Detached runs' state (#641): the status file, the one-run-per-clone lock, the default scope, and the words a run's
+/// Detached runs' state: the status file, the one-run-per-clone lock, the default scope, and the words a run's
 /// exit code is reported in. Starting a real detached run needs a suite to build, so the supervisor's two halves are
 /// exercised here on their own: the logged child, and the final status it writes.
 /// </summary>
@@ -282,7 +282,7 @@ public class DetachedRunTests
         await Assert.That(status.FinishedAt).IsNotNull();
     }
 
-    // #685: a --since run with nothing in its diff ended "completed" and nothing else; only the log said why.
+    // A --since run with nothing in its diff must not end "completed" and nothing else, leaving only the log to say why.
     [Test, NotInParallel("run-reporter")]
     public async Task A_run_with_nothing_to_mutate_says_why_in_its_outcome()
     {

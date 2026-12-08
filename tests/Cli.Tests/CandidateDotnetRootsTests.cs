@@ -52,9 +52,8 @@ public class CandidateDotnetRootsTests
         await Assert.That(roots).IsEqualTo("/opt/sdk /usr/bin /manual");
     }
 
-    // The regression this search order exists for: a side-by-side install (dotnetup, asdf,
-    // a CI tarball) reachable only through PATH, with DOTNET_ROOT unset. The old probe read
-    // DOTNET_ROOT and two fixed paths, so this case found nothing and the run died.
+    // The case this search order exists for: a side-by-side install (dotnetup, asdf,
+    // a CI tarball) reachable only through PATH, with DOTNET_ROOT unset.
     [Test]
     public async Task Path_alone_is_enough_when_no_env_var_points_at_the_sdk()
     {

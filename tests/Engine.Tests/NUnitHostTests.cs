@@ -1,7 +1,7 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// The in-process NUnit host (#663): NUnit 3.14 and later run through the suite's own framework
+/// The in-process NUnit host: NUnit 3.14 and later run through the suite's own framework
 /// (<c>FrameworkController</c>), not the VSTest adapter, for the coverage pass, every warm rerun and the cold
 /// one-shot. Pins: auto-selection on the adapter fixtures (whose <c>--host vstest</c> runs stay in
 /// VsTestHostTests) with the same forced verdicts, and on an adapterless NUnit 5 suite: the first-failure bail,

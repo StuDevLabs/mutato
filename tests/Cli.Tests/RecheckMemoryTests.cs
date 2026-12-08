@@ -4,7 +4,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The second unmutated pass's answer as the run history keeps it (#549). A run takes it only for a byte-identical
+/// The second unmutated pass's answer as the run history keeps it. A run takes it only for a byte-identical
 /// build of the tests, after enough clean passes in a row, never once one has failed, and not when the pass is due
 /// again; and what it takes reroutes the same first-touch mutants the pass would have.
 /// </summary>

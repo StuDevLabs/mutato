@@ -1,10 +1,10 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Lazy static initialization (#569). A null check on a static field that guards its own
+/// Lazy static initialization. A null check on a static field that guards its own
 /// assignment runs on every call, so the second coverage pass sees it and the first-touch scan
 /// never flags it. But only its FIRST evaluation decides anything: once the field is set, a warm
-/// worker takes the same path whatever the mutant does, so a flipped check (Pidgin's
+/// worker takes the same path whatever the mutant does, so a flipped check (a cached
 /// <c>if (_returnUnit == null)</c> made <c>!=</c>) falsely survives. Its mutants go cold, where
 /// the mutant is active before the field is first filled.
 /// <para>
@@ -33,7 +33,7 @@ public class LazyInitRoutingTests
     [Test]
     public async Task The_null_check_guarding_a_static_fields_assignment_is_cold()
     {
-        // Pidgin's Parser<TToken, T>.ReturnUnit, the confirmed false survivor.
+        // A generic parser's cached ReturnUnit, a confirmed false survivor.
         var r = await Rewrite("""
             namespace Probe;
             public sealed class Parser<T>

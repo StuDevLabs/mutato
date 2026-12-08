@@ -90,9 +90,8 @@ public static class Harness
         Path.Combine(fixtureDir, projectDirName, "bin", "mutato-Debug", "net10.0", fileName);
 
     /// <summary>Delete every bin/obj under the fixture, so each test starts from a known
-    /// cold state. (The stale-catalog poison this historically guarded against — an
-    /// up-to-date target beside a catalog from a previous run with different flags — is
-    /// now busted by the instrument.stamp, but tests still want deterministic cold runs.)</summary>
+    /// cold state. (The instrument.stamp already busts a stale catalog beside an up-to-date
+    /// target, but tests still want deterministic cold runs.)</summary>
     public static void CleanFixture(string name)
     {
         var root = Fixture(name);
@@ -122,7 +121,7 @@ public static class Harness
         {
             argv.Add("--plain");
         }
-        // A run reads the history the last one wrote (#501), and a fixture dir outlives a test run. Off unless a
+        // A run reads the history the last one wrote, and a fixture dir outlives a test run. Off unless a
         // test asks for it with its own --history, so no test depends on which tests ran before it.
         if (!args.Contains("--history") && !args.Contains("--no-history"))
         {
@@ -275,7 +274,7 @@ public static class Harness
         {
             argv.Add("--plain");
         }
-        // A run reads the history the last one wrote (#501), and a fixture dir outlives a test run. Off unless a
+        // A run reads the history the last one wrote, and a fixture dir outlives a test run. Off unless a
         // test asks for it with its own --history, so no test depends on which tests ran before it.
         if (!args.Contains("--history") && !args.Contains("--no-history"))
         {
@@ -286,7 +285,7 @@ public static class Harness
     }
 
     // Per-run root: two runs on one machine (two worktrees, or a local run beside an agent's)
-    // must not share scratch dirs and delete each other's reports mid-test (#438).
+    // must not share scratch dirs and delete each other's reports mid-test.
     static readonly string ScratchRoot =
         Path.Combine(Path.GetTempPath(), "engine-tests", Environment.ProcessId.ToString());
 
@@ -304,7 +303,7 @@ public static class Harness
     }
 
     // Drop this run's scratch when every test passed; a failed run keeps it (path in the
-    // failing test's output) for post-mortem, as the fixed per-test dirs used to.
+    // failing test's output) for post-mortem.
     [After(TestSession)]
     public static void CleanScratchRoot(TestSessionContext session)
     {

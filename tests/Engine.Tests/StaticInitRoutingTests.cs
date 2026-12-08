@@ -2,7 +2,7 @@ namespace Engine.Tests;
 
 /// <summary>
 /// A private helper called only from <c>static readonly</c> initializers runs once per process,
-/// before any warm mutant is active (Html2Markdown's <c>MarkdownRenderer.BuildDefaults</c>).
+/// before any warm mutant is active.
 /// csc-mutato routes its mutants cold at rewrite time, so they are Killed without the second
 /// unmutated pass. <c>--no-recheck</c> is what makes this test mean something: with recheck on,
 /// the first-touch scan would reroute them by measurement and hide a regression in the static

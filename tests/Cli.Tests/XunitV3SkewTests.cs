@@ -4,7 +4,7 @@ using Mutato.Cli;
 
 namespace Cli.Tests;
 
-/// <summary>#363 and #482: the in-process xUnit v3 host has a driver per major (3.x and 4.x), and a suite on any other
+/// <summary>The in-process xUnit v3 host has a driver per major (3.x and 4.x), and a suite on any other
 /// major goes to MTP.</summary>
 public class XunitV3SkewTests
 {

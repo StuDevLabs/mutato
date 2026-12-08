@@ -2,10 +2,9 @@ namespace Rewriter.Tests;
 
 /// <summary>
 /// A member whose whole body returns a literal collection is a table factory: data, like a static
-/// field initializer. Markdig's <c>EmojiMapping.GetDefaultEmojiShortcodeToUnicode()</c> is
-/// <c>return new Dictionary&lt;string, string&gt;(1603) { { ":100:", "💯" }, … };</c>, and its two
-/// factories made 3,348 per-entry String mutants, 32% of the run's catalog, each killed by the one
-/// test that renders that emoji.
+/// field initializer. An emoji map's
+/// <c>return new Dictionary&lt;string, string&gt;(1603) { { ":100:", "💯" }, … };</c> would otherwise
+/// give a String mutant per entry, each killed only by the one test that renders that emoji.
 /// </summary>
 public class TableFactoryTests
 {
