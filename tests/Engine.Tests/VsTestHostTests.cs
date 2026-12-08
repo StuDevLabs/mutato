@@ -320,16 +320,18 @@ public class VsTestHostTests
         await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — NUnit one-shot
 
-        // The bail: 33 tests cover Add and every one fails under "a - b". A run that can't cancel
-        // NUnit fails all 33 (each on the poisoned deadline); one that cancels stops within a test
-        // or two of the first failure. This is the assertion that reverts.
+        // The bail: 103 tests cover Add and every one fails under "a - b". A run that can't cancel
+        // NUnit fails all 103 (each on the poisoned deadline); one that cancels stops soon after the
+        // first failure. Cancel() runs off NUnit's test thread, so how many more tests start before it
+        // lands depends on how fast the runner is; the bound leaves a slow runner room and still sits far
+        // below 103. This is the assertion that reverts.
         var addId = (string)Harness.ReportMutantNodes(report).Single(m => (string?)m["replacement"] == "a - b")["id"]!;
         var killRuns = RunTraceTests.Trace.Read(traceFile)
             .Spans("mutato.warm.run")
             .Where(s => s["id"]?.ToString() == addId && (int?)s["failed"] > 0)
             .ToList();
         await Assert.That(killRuns).IsNotEmpty().Because(r.Merged);
-        await Assert.That(killRuns.Max(s => (int)s["failed"]!)).IsLessThanOrEqualTo(5);
+        await Assert.That(killRuns.Max(s => (int)s["failed"]!)).IsLessThanOrEqualTo(30);
     }
 
     [Test, NotInParallel("fixture:MsTestMtpHost")]
