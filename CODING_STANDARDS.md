@@ -39,4 +39,19 @@ judgement calls a reviewer should hold a diff to.
 - One `Closes #<n>` line per issue the PR resolves. A number in the title closes nothing.
 - User-visible behaviour changes update `web/src/content/docs/` and, when its summary no
   longer holds, the README.
-- Comments explain **why**; the code says what.
+
+## Design
+
+- **New code lands in the module that owns it** (`ARCHITECTURE.md`). If no module owns it, or the only place it fits
+  is `Orchestrator`, restructure first, in its own PR, then fix.
+
+## Comments
+
+The code says what. A comment says why the code is the way it is **now**, in a sentence or two.
+
+- If a comment explains what a block does, rename or extract the block instead.
+- `src/` comments carry no issue, PR or experiment numbers (`#123`, `E56`), dates, benchmark figures, or the names
+  of repos a trial ran on. Those go in the commit message, the issue, or `docs/`.
+- No history: not "used to", "before the fix", "after the A/B". Git has it.
+- A design note longer than a few lines goes in `CONTEXT.md`, an ADR, or `ARCHITECTURE.md`.
+- A review finding is answered in the code or in the review thread, not by adding a comment that defends the code.
