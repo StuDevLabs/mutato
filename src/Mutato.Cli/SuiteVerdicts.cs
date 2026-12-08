@@ -51,7 +51,7 @@ internal static class SuiteVerdicts
 
     /// <summary>Whether a suite's verdict ends the mutant's run: a later suite doesn't run a mutant an earlier one
     /// killed.</summary>
-    /// <summary>The run's first-touch-left-warm mutants from each suite's (#682): a mutant some suite left in a warm lane,
+    /// <summary>The run's first-touch-left-warm mutants from each suite's: a mutant some suite left in a warm lane,
     /// unless another suite that saw it survive decided it outside a warm lane. A cold read that verified the survival
     /// verifies the run's survivor. That override is for survivors only: a suite that left the mutant warm and killed it
     /// there (a warm kill, which decides the run's verdict) keeps it marked. Any other warm reading (no coverage, never

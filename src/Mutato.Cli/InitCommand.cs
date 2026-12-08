@@ -9,7 +9,7 @@ namespace Mutato.Cli;
 //   1. find the targets and their test projects (flags, discovery, or two checklists, ADR 0002),
 //   2. (opt-in, `--hooks`) add the Mutato.Testing hooks package to every test
 //      project (pinned to the tool's own version — the packages ship in lockstep),
-//   3. set up the `.mutato/` home (#224): a starter config.json + the .gitignore
+//   3. set up the `.mutato/` home: a starter config.json + the .gitignore
 //      that keeps reports/ untracked, and — when asked — importing an existing
 //      Stryker.NET config (StrykerImport),
 //   4. hint at a pinned tool manifest if the repo has none (the CI-friendly setup).
@@ -190,7 +190,7 @@ internal static class InitCommand
         }
 
         // Source-level Stryker scoping: report each `// Stryker disable` with its tool-neutral
-        // equivalent (#466). Read-only, so it runs whether or not the config was imported.
+        // equivalent. Read-only, so it runs whether or not the config was imported.
         if (stryker != StrykerMode.Skip)
         {
             foreach (var dir in projects.Select(p => Path.GetDirectoryName(p)!).Distinct(PathCanon.Comparer))
@@ -214,7 +214,7 @@ internal static class InitCommand
             Console.WriteLine("  hooks : skipped (optional; pass --hooks to add the Mutato.Testing package)");
         }
 
-        // 2. The `.mutato/` home (#224): committed config.json + a .gitignore hiding only
+        // 2. The `.mutato/` home: committed config.json + a .gitignore hiding only
         //    reports/. A bare-run-created directory carries the self-hiding .gitignore
         //    (`*`) — upgrade exactly that variant (current or earlier text); anything the
         //    user edited stays theirs.

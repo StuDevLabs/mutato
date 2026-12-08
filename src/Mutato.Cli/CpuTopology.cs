@@ -4,14 +4,13 @@ namespace Mutato.Cli;
 
 /// <summary>
 /// How many warm lanes a run gets by default. Hyper-threads add almost nothing to a CPU-bound test
-/// run and they make every test slower: on Cake.Core (8 cores, 16 threads) 8 lanes finish in 86 s and
-/// 15 in 82 s, at 27% more CPU and twice the hard-kills. So the default follows physical cores, on
-/// the OSes that can say how many there are.
+/// run and they make every test slower, with more CPU spent and more hard-kills. So the default follows
+/// physical cores, on the OSes that can say how many there are.
 /// </summary>
 internal static class CpuTopology
 {
-    /// <summary>Physical cores when known, but never above <c>logical - 1</c>, the default this
-    /// replaced: <paramref name="logical"/> already honours a cgroup limit and CPU affinity, which a
+    /// <summary>Physical cores when known, but never above <c>logical - 1</c>:
+    /// <paramref name="logical"/> already honours a cgroup limit and CPU affinity, which a
     /// count of the machine's cores knows nothing about, and one thread stays free for the
     /// orchestrator.</summary>
     public static int DefaultWorkers(int logical, int? physical)
@@ -41,7 +40,7 @@ internal static class CpuTopology
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException
             or System.ComponentModel.Win32Exception)
         {
-            // A sandbox or a stripped-down container can hide these. The old default still works.
+            // A sandbox or a stripped-down container can hide these; logical-minus-one still works.
         }
 
         return null;

@@ -10,7 +10,7 @@ using XenoAtom.Terminal.UI.Input;
 namespace Mutato.Cli;
 
 /// <summary>
-/// Live feedback for the build phase (#158). mutato redirects and discards the child build's
+/// Live feedback for the build phase. mutato redirects and discards the child build's
 /// stdout, so between "building X …" and "built in 42.3s" the CLI is silent for however long a
 /// cold graph takes — the phase most likely to read as a hang.
 ///
@@ -23,7 +23,7 @@ namespace Mutato.Cli;
 ///
 /// <code>
 ///   ╭  prepare  ─────────────────────────────────────────────────────── 8.4s  ╮
-///   │ ⠹ build     ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  3/7   Paramore.Brighter.Testing │
+///   │ ⠹ build     ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  3/7   MyApp.Testing             │
 ///   ╰─────────────────────────────────────────────────────────────────────────╯
 /// </code>
 ///
@@ -31,15 +31,12 @@ namespace Mutato.Cli;
 /// its build row ticked, so the run reads as one card filling in.
 ///
 /// <para>
-/// <b>The bar has an honest denominator</b>, which #158 concluded it could not. That conclusion
-/// rested on one candidate — started (project, TFM) units — which mixes in restore-pass instances
-/// and TFMs that never compile, so a 4-project graph reports 17 and compiles 8. The candidate that
-/// works is the count of distinct project FILES seen during the <i>restore</i> pass. Restore walks
+/// <b>The bar has an honest denominator</b>: the count of distinct project FILES seen during the
+/// <i>restore</i> pass. Started (project, TFM) units would not do, since they mix in restore-pass
+/// instances and TFMs that never compile. Restore walks
 /// the same graph the build will, once per project rather than once per pass × TFM, and it finishes
 /// before the first compile starts, so the denominator is complete and frozen by the time anything
-/// can be measured against it. Measured (experiments/E35_BuildProgress <c>denom</c>): exact on
-/// Polly.Core.Tests (4 files, settled 0.9s into a 10.4s build) and on Paramore.Brighter.Core.Tests
-/// (7 files, settled 1.7s into 12.4s). The numerator is the matching unit — distinct project files
+/// can be measured against it. The numerator is the matching unit — distinct project files
 /// whose CoreCompile has <i>finished</i> — so the two are the same currency and the bar cannot
 /// overshoot. Restore is a superset of what gets built, so a graph that restores more than it
 /// compiles leaves the bar short of full; it never claims more progress than there is.
@@ -51,8 +48,8 @@ namespace Mutato.Cli;
 /// and the elapsed clock is already in the timestamps. So a plain run (<see cref="RunUi.IsPlain"/> —
 /// piped, CI, NO_COLOR, --plain) attaches no logger at all rather than degrading to a heartbeat: no
 /// named pipe, no extra logger inside the child MSBuild, and none of the ways an always-listening
-/// pipe server can wedge someone's build. Non-interactive runs build exactly as they did before #158,
-/// unless they asked for a run trace (<see cref="BuildTimeline"/>), which reads the same events.
+/// pipe server can wedge someone's build, unless the run asked for a trace (<see cref="BuildTimeline"/>),
+/// which reads the same events.
 /// </para>
 ///
 /// <para>
@@ -70,8 +67,7 @@ namespace Mutato.Cli;
 /// </para>
 ///
 /// <para>
-/// Two things here are load-bearing rather than stylistic, both learned by hanging real builds
-/// (see experiments/E35_BuildProgress). One child `dotnet build` makes <b>several</b> pipe
+/// Two things here are load-bearing rather than stylistic. One child `dotnet build` makes <b>several</b> pipe
 /// connections, not one: the logger connects on Initialize and disposes on Shutdown, once per
 /// MSBuild submission, and `dotnet build -f &lt;tfm&gt;` has two because restore must run
 /// TFM-agnostic. So (a) the server has to keep serving after each client leaves — which is why the
@@ -90,8 +86,8 @@ internal sealed class BuildProgress : IDisposable
     /// and the project name is what gets cut.</summary>
     private readonly int _barWidth = Math.Clamp(RunCards.Width() - 4 - (RunCards.LabelWidth + 2) - 8 - 10, 10, 40);
 
-    // The live host's coarse wait slice. Events arrive in the tens of thousands (a 4-project Polly
-    // build emits ~31k), so the callbacks only bump counters; the loop callback samples them into
+    // The live host's coarse wait slice. Events arrive in the tens of thousands, so the callbacks
+    // only bump counters; the loop callback samples them into
     // the view's State cells once a frame, which decouples redraws from MSBuild's message rate.
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(80);
 
@@ -169,7 +165,7 @@ internal sealed class BuildProgress : IDisposable
         {
             // Let the library mint the name: on Unix a named pipe is a domain socket at
             // $TMPDIR/CoreFxPipe_<name> and the whole path is capped (104 chars), which on macOS
-            // leaves ~40 for the name. A hand-rolled "mutato-build-{guid:N}" was 105 and threw.
+            // leaves ~40 for the name.
             var pipeName = PipeLoggerServer.CreateUniquePipeName("mutato-");
             var spec = PipeLoggerServer.GetLoggerSpecification($"name={pipeName}");
             var server = new NamedPipeLoggerServer(pipeName);
@@ -178,7 +174,7 @@ internal sealed class BuildProgress : IDisposable
         }
         catch (Exception ex)
         {
-            // Opt-in diagnostics: silent degradation is what once hid the socket-path limit above.
+            // Opt-in diagnostics, since the degradation is otherwise silent.
             // Same env-var convention as MUTATO_LOG / MUTATO_VERDICT_LOG.
             Log($"disabled: {ex.Message}");
             return null;
@@ -241,8 +237,7 @@ internal sealed class BuildProgress : IDisposable
         };
 
         // FINISHED, not started, is what fills the bar. A CoreCompile that has merely started is
-        // the one thing on screen that is definitely not done — on a single-project graph, counting
-        // starts pinned the bar full for the whole compile, i.e. exactly backwards.
+        // the one thing on screen that is definitely not done.
         _server.TargetFinished += e =>
         {
             if (e.TargetName != "CoreCompile" || e.ProjectFile is not { Length: > 0 } file)
@@ -349,9 +344,8 @@ internal sealed class BuildProgress : IDisposable
         // somehow compiles more than it restored cannot drive the fraction past 1.
         // A compile that has started but not finished is somewhere between 0 and 1 done and there
         // is no way to see inside it, so it counts as half — the estimate that minimises the error
-        // under a flat prior. It is also what stops a single-project graph (Polly.Core, Dekaf: one
-        // project, one 10s compile) from showing a bar that is empty for the entire build and then
-        // full for the last frame. The count beside it stays discrete and reports only what is
+        // under a flat prior. It is also what stops a single-project graph from showing a bar that is
+        // empty for the entire build and then full for the last frame. The count beside it stays discrete and reports only what is
         // genuinely finished, so the bar leading it by half a step is the visible, honest gap.
         var total = restore > 0 ? Math.Max(restore, compiled) : 0;
         var progress = total > 0 ? Math.Min(1.0, (compiled + 0.5 * inFlight) / total) : 0;

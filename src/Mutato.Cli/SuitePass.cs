@@ -49,7 +49,7 @@ internal static class SuitePassReader
     /// <summary>Read one COVER or RECHECK pass to its reply. Only a <c>PRG</c> line, meaning a test
     /// finished, re-arms the silence limit. Anything else is not evidence of progress: on MTP something
     /// in the test framework writes "running... | active: X" to this same pipe every 30 s for as long
-    /// as a test hangs (#492), and a reader that re-armed on it could wait forever.</summary>
+    /// as a test hangs, and a reader that re-armed on it could wait forever.</summary>
     public static async Task<SuitePassEnd<T>> ReadAsync<T>(
         TextReader stdout,
         Func<string, T?> parseReply,

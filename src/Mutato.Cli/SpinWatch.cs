@@ -1,11 +1,10 @@
 namespace Mutato.Cli;
 
 /// <summary>
-/// The warm lanes whose worker spun the CPU far above the suite's own share, and when (#854). DedicatedThreadPool's
-/// mutants that stop its idle workers parking keep about four cores busy with the suite at rest (its coverage pass kept
-/// 0.16 busy). Alone, each passes in its usual 3 s; two of them beside each other and fourteen other lanes starved the
-/// box, and both were hard-killed, one by an assertion in the pool that only fires when its threads are starved. A
-/// timeout or a hard kill in such a window is a neighbour's doing as likely as the mutant's, whatever the worker's exit
+/// The warm lanes whose worker spun the CPU far above the suite's own share, and when. A mutant that stops a thread
+/// pool's idle workers parking can keep several cores busy while passing alone, and beside other lanes starve the box
+/// into timeouts. A timeout or a hard kill in such a window is a neighbour's doing as likely as the mutant's, whatever
+/// the worker's exit
 /// code, so the scoring sweep holds it for a reading alone, reads it first, and reads it even once the re-score has
 /// stopped on a run of real hangs (<see cref="AloneRescore"/>).
 /// <para>
@@ -15,13 +14,11 @@ namespace Mutato.Cli;
 /// starves nothing on a box with a core per lane, so it never counts.
 /// </para>
 /// <para>
-/// Cores alone also catch a lane busy with the suite's own threads: Polly's ordinary tests kept 2.0-2.3 cores busy,
-/// and Kevlar's 2.0-4.8. So a sample spins only while the active mutant's own code is running fast too: the runtime
-/// counts each run of the active mutant's point and every 64th pass of a woven loop under it
-/// (<c>MutantContext.MutantTicks</c>), and the worker reports the rate. DedicatedThreadPool's spinners ran theirs 0.4-20
-/// million times a second in every sample; the busy lanes that weren't spinning ran theirs at most 205 thousand times
-/// a second, and Polly's lane did so for one half-second only, as its mutant started (the stack-signals spike). A sample
-/// spins when its mutant ran at least <see cref="MinTicksPerSecond"/> in it and in the lane's sample before.
+/// Cores alone also catch a lane busy with the suite's own threads. So a sample spins only while the active mutant's
+/// own code is running fast too: the runtime counts each run of the active mutant's point and every 64th pass of a
+/// woven loop under it (<c>MutantContext.MutantTicks</c>), and the worker reports the rate. A sample spins when its
+/// mutant ran at least <see cref="MinTicksPerSecond"/> in it and in the lane's sample before, so a burst as a mutant
+/// starts doesn't count.
 /// </para>
 /// </summary>
 internal sealed class SpinWatch(double suiteCores)
@@ -87,11 +84,11 @@ internal sealed class SpinWatch(double suiteCores)
 }
 
 /// <summary>How fast a worker's active mutant's own code ran lately: <see cref="PerSecond"/> ticks a second of
-/// <see cref="Mutant"/> (#854).</summary>
+/// <see cref="Mutant"/>.</summary>
 internal readonly record struct MutantTicks(int Mutant, double PerSecond);
 
-/// <summary>How fast a worker's active mutant's code ran, from its <see cref="WorkerProtocol.TicksPrefix"/> lines
-/// (#854): the count between the last two lines of the same mutant, over the worker's own clock. Read by the run's
+/// <summary>How fast a worker's active mutant's code ran, from its <see cref="WorkerProtocol.TicksPrefix"/> lines:
+/// the count between the last two lines of the same mutant, over the worker's own clock. Read by the run's
 /// reader and the spin watch on different threads.</summary>
 internal sealed class TickRate
 {

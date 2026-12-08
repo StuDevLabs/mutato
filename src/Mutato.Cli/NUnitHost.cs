@@ -8,10 +8,10 @@ using Mutato;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The in-process NUnit host (#663): drives the suite's own NUnit framework directly, through
+/// The in-process NUnit host: drives the suite's own NUnit framework directly, through
 /// <c>NUnit.Framework.Api.FrameworkController</c>, instead of through the VSTest adapter and NUnit's
-/// engine. The adapter costs ~50–70 ms per run before a test starts (it builds an engine, a framework
-/// controller and a fresh load of the suite each time); here the suite is loaded ONCE per worker and
+/// engine. The adapter builds an engine, a framework controller and a fresh load of the suite before
+/// every run; here the suite is loaded ONCE per worker and
 /// each run is one <c>RunTests</c> call with an id filter, a few milliseconds for a handful of tests.
 /// <para>
 /// Version independence: <c>FrameworkController</c> is the XML API NUnit's own engine drives, and its
@@ -421,7 +421,7 @@ internal sealed class NUnitEvents(NUnitSuite suite, RunSink sink)
     private static void SetCurrentUid(string? uid)
     {
         Volatile.Write(ref currentUid, uid);
-        MutantContext.TestChanged(); // one id on every thread: each change is a test boundary (#562)
+        MutantContext.TestChanged(); // one id on every thread: each change is a test boundary
     }
 
     public void OnEvent(string xml)

@@ -76,7 +76,7 @@ internal static class DoctorCommand
             output.WriteLine("running each suite once, unmutated, through mutato's own baseline pass…");
             var digests = new List<BaselineDigest>();
             // Without a config or --project, the targets init would check for these suites: a suite that references
-            // several projects (Polly.Core.Tests) derives none on its own.
+            // several projects (Foo.Core.Tests) derives none on its own.
             var checkedSuites = suites.Where(s => !passedBy.Contains(Rel(s))).ToList();
             if (configFrom is null && projects is not { Count: > 0 })
             {
@@ -122,7 +122,7 @@ internal static class DoctorCommand
             return [.. configured.Select(p => Path.GetFullPath(p, cwd)).Distinct(PathCanon.Comparer)];
         }
         // Wider than init's list: a project named like a suite whose framework comes from an import discovery can't
-        // follow (Polly's eng/Test.targets) is still checked; one whose restored packages hold no test framework is
+        // follow (a shared eng/Test.targets) is still checked; one whose restored packages hold no test framework is
         // passed by later (Doctor.HasTestFramework).
         return [.. ProjectDiscovery.FindProjects(cwd)
                 .Select(p => Path.GetFullPath(p))

@@ -8,7 +8,7 @@ namespace Mutato.Cli;
 /// How the hosts load their framework drivers (MTP, TUnit, xUnit v3 3.x and 4.x, VSTest): each driver is compiled
 /// against its framework family's oldest supported version and loads into <see cref="SuiteBoundLoadContext"/>, where
 /// every framework reference binds the suite's own copy. A driver's compiled version is an API floor that rolls
-/// forward onto the suite's, never a ceiling (renovate #64 was the symptom when it was). The host talks to the driver
+/// forward onto the suite's, never a ceiling. The host talks to the driver
 /// purely through the corlib-only Mutato.HostContract interfaces, which resolve to one shared assembly: plain virtual
 /// calls, no framework type crosses.
 /// </summary>
@@ -51,8 +51,8 @@ internal static class IsolatedMtpHost
 /// <summary>
 /// The agent's context for a framework driver. The process is the suite's, so the suite's assemblies are
 /// already the default context's; this context holds the driver alone and answers each of its references with the
-/// default context's copy BY SIMPLE NAME, so a driver compiled against a newer framework than the suite ships (the MTP
-/// driver's 2.3.1 on Pidgin's 2.1.0) binds the suite's copy, and every type stays one identity with the suite's. The
+/// default context's copy BY SIMPLE NAME, so a driver compiled against a newer framework than the suite ships binds
+/// the suite's copy, and every type stays one identity with the suite's. The
 /// default context itself would refuse the older copy. Version floors stay real: an API missing from the suite's copy
 /// still fails at the call.
 /// </summary>

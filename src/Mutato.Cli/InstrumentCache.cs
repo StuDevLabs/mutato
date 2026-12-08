@@ -17,13 +17,12 @@ namespace Mutato.Cli;
 //                     claiming validity — and the caller forces the target's compile.
 //                     Commit() re-stamps only after the fresh catalog loaded.
 //
-// This also retires the historical poison the stamp exists for: an up-to-date obj next
-// to a catalog from a previous run with DIFFERENT flags (e.g. a --filter run) silently
-// reported the wrong mutant set.
+// Without the stamp, an up-to-date obj next to a catalog from a previous run with DIFFERENT
+// flags (e.g. a --filter run) would silently report the wrong mutant set.
 //
 // Disabled under --shared-output: in a shared tree an up-to-date obj may hold a NORMAL
 // build's assembly, so reuse would be wrong by construction — the catalog then lives in
-// a per-run temp file and every run forces the target's compile, exactly as before.
+// a per-run temp file and every run forces the target's compile.
 internal sealed class InstrumentCache
 {
     readonly string? stampPath;
@@ -51,16 +50,16 @@ internal sealed class InstrumentCache
 
     /// <param name="compiled">The assembly the stamp vouches for (the target's obj assembly), when known. Compiled
     /// after the stamp was written means something built it without the wrapper's say: a run for another target of the
-    /// same tests' graph recompiles this one plain whenever that graph's inputs change (#628), and its stamp and catalog
+    /// same tests' graph recompiles this one plain whenever that graph's inputs change, and its stamp and catalog
     /// still read as current.</param>
     internal InstrumentCache(string cacheDir, string stamp, string configuration = BuildTooling.DefaultConfiguration,
         string? compiled = null)
     {
         Directory.CreateDirectory(cacheDir);
-        // One stamp + catalog pair PER configuration (#389): the instrumented assemblies of
+        // One stamp + catalog pair PER configuration: the instrumented assemblies of
         // Debug and Release already coexist in obj/mutato/<cfg>/, and a single shared pair
-        // would make every switch back and forth re-instrument for nothing. Debug keeps the
-        // historical unsuffixed names, so the default layout does not move. Siblings in
+        // would make every switch back and forth re-instrument for nothing. Debug keeps
+        // unsuffixed names. Siblings in
         // obj/mutato rather than a subdirectory: a premature obj/mutato/<cfg>/ would read
         // as "this target has built here before" to the up-to-date-skip warning.
         var suffix = Suffix(configuration);
@@ -119,16 +118,16 @@ internal sealed class InstrumentCache
             // this, flipping to --include-generated (which skips the wrapper's sidecar
             // reset) would re-report a stale skip count.
             File.Delete(CatalogPath + ".generated");
-            // Same reasoning for the recovery record (#238): it describes the losses of the
+            // Same reasoning for the recovery record: it describes the losses of the
             // build being invalidated, and a forced build that dies mid-way must not leave
             // one behind to be read as this run's.
             File.Delete(InstrumentationRecovery.PathFor(CatalogPath));
-            // And the framework the catalog was written for (#605), which goes with the catalog.
+            // And the framework the catalog was written for, which goes with the catalog.
             File.Delete(TargetCompiles.FrameworkPathFor(CatalogPath));
         }
         catch (IOException) { /* best-effort: a leftover catalog without a stamp is inert */ }
 
-        // And the NuGet package files it left unmutated (#645), on its own: the wrapper rewrites this record on every
+        // And the NuGet package files it left unmutated, on its own: the wrapper rewrites this record on every
         // compile anyway, so it must never cost the records above their cleanup, nor stop the forced rebuild.
         try
         {

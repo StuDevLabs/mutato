@@ -1,7 +1,7 @@
 namespace Mutato.Cli;
 
 /// <summary>
-/// What a folder holds, to tell whether a suite writes into its own output folder (#880): each file's size and
+/// What a folder holds, to tell whether a suite writes into its own output folder: each file's size and
 /// last-write time, each link's target, and each directory's last-write time. A directory's time moves when an entry
 /// is added to it or removed, so a file the suite makes and deletes again still shows. Taken before the coverage pass
 /// and again after it, in the copy that pass runs in.

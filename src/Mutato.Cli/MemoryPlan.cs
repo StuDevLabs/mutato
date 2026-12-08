@@ -2,33 +2,24 @@ namespace Mutato.Cli;
 
 /// <summary>
 /// What the run knows of its test processes' memory once the coverage pass has run, and how many warm lanes that
-/// leaves room for (#609).
+/// leaves room for.
 /// <para>
 /// A cold run runs the whole suite in one process, as the coverage pass's first half does, so it is sized from that
 /// pass's peak. A lane is sized from the same peak until a run has measured lanes, because nothing before the sweep
-/// can say better: a lane runs one mutant's covering tests at a time, and a class that grows a process by itself grows
-/// a lane the same way, within seconds. Fluid's <c>ForLoopUsageTests</c> compiles a template with Roslyn per test; its
-/// coverage pass peaked at 3.5 GB, each of 8 lanes grew past 3 GB in the first seconds of the sweep, and a 14 GB run
-/// was OOM-killed before any reading of the lanes could stop them. Which class it was can't be read off the coverage
-/// pass, whose host runs thousands of cases at once (Fluid's xUnit v3 had 4,000 in flight), so the lanes attribute it
-/// (<see cref="LaneMemory"/>) and the run history keeps it, with what a fresh lane grew to running one of its mutants,
-/// for the next run to size from (<see cref="MemoryRecord"/>): a fresh Fluid lane grows by 3.4 GB on each mutant the
-/// class covers, so the next run is cut as the first was.
+/// can say better: a class that grows a process by itself grows a lane the same way, within seconds. Which class it
+/// was can't be read off the coverage pass, whose host runs many cases at once, so the lanes attribute it
+/// (<see cref="LaneMemory"/>) and the run history keeps it for the next run to size from (<see cref="MemoryRecord"/>).
 /// </para>
 /// <para>
-/// The pass's peak overstates a lane where the suite's memory builds up over the whole pass (NodaTime: 1.1 GB, lanes
-/// 0.7 GB; Kevlar: 0.75 GB, lanes 0.45 GB), so lanes are cut only where even that doesn't fit: the lanes at that size
-/// beside one cold run, the one cold admission always lets through, within the budget. Kevlar's 8 lanes fit a 16 GB
-/// limit with room to spare; NodaTime's keep 8 down to a 13 GB limit, and 7 under the 12 GB one that was OOM-killed.
-/// A lane count from <c>-w</c> is kept and the note says it may not fit.
+/// The pass's peak overstates a lane where the suite's memory builds up over the whole pass, so lanes are cut only
+/// where even that doesn't fit: the lanes at that size beside one cold run, the one cold admission always lets
+/// through, within the budget. A lane count from <c>-w</c> is kept and the note says it may not fit.
 /// </para>
 /// <para>
-/// A lane can also keep what its tests leave behind: Fluid's loads every template it compiles into the default load
-/// context, and one lane held 10 GB after a few hundred mutants. So a lane holding more than its share after a mutant
-/// is replaced before the next (<see cref="LaneCeilingBytes"/>), as a drifting one is. What a lane keeps is therefore
-/// not what the next run sizes its lanes from, nor is one mutant that grew its lane far (#643): sized at the most a
-/// lane held, Parlot's runs after the first were cut from 6 lanes to 1, each kept more than the last, and none
-/// recovered.
+/// A lane can also keep what its tests leave behind, so a lane holding more than its share after a mutant is replaced
+/// before the next (<see cref="LaneCeilingBytes"/>), as a drifting one is. What a lane keeps is therefore not what the
+/// next run sizes its lanes from, nor is one mutant that grew its lane far: sizing from those would shrink each run's
+/// lanes further.
 /// </para>
 /// </summary>
 /// <param name="LimitBytes">The memory the run's processes share (<see cref="MemoryLimit"/>).</param>
@@ -112,7 +103,7 @@ internal sealed record MemoryPlan(
             return null;
         }
 
-        // A class is named only where last run's lanes set the size (#643): where the coverage pass does, a run
+        // A class is named only where last run's lanes set the size: where the coverage pass does, a run
         // without the class would be cut the same, and the class is only the one that shared last run's growth.
         var laneFromRecord = Remembered is { LaneBytes: > 0 } r && r.LaneBytes >= LaneBytes;
         var cls = laneFromRecord && Remembered!.Heaviest is { Length: > 0 } c ? c : null;
@@ -138,10 +129,10 @@ internal sealed record MemoryPlan(
     internal static string Gb(long bytes) => $"{bytes / (double)(1L << 30):F1} GB";
 }
 
-/// <summary>What cold admission projects its processes' memory at (#609): each lane at what it holds now, or more
+/// <summary>What cold admission projects its processes' memory at: each lane at what it holds now, or more
 /// where the lanes don't fit at their expected size (<see cref="MemoryPlan.WarmFloor"/>), each cold run at the largest
-/// a cold run grows, the run's own process, and one more cold run, or one more warm process for a fresh worker's try
-/// (#626).</summary>
+/// a cold run grows, the run's own process, and one more cold run, or one more warm process for a fresh worker's
+/// try.</summary>
 internal static class MemoryProjection
 {
     /// <param name="ownBytes">This process.</param>
@@ -173,15 +164,14 @@ internal static class MemoryProjection
 }
 
 /// <summary>
-/// What the warm lanes grow to and which test class grows them (#609), read from the lanes themselves: a lane runs one
+/// What the warm lanes grow to and which test class grows them, read from the lanes themselves: a lane runs one
 /// mutant's covering tests at a time, so what it holds before and after a mutant says what those tests grew it by.
 /// <para>
 /// The next run sizes every lane at what a fresh lane grows to running one mutant (<see cref="ReachBytes"/>), and only
-/// once <see cref="NameAfter"/> mutants have grown a lane that far (#643). Not at the most a lane held: a lane also
+/// once <see cref="NameAfter"/> mutants have grown a lane that far. Not at the most a lane held: a lane also
 /// keeps some of what each mutant leaves, which the lane ceiling deals with in the run (<see
-/// cref="MemoryPlan.LaneCeilingBytes"/>), and one mutant can grow its lane far (Parlot: 2.2 to 8.8 GB, once in 7,612).
-/// Sized at either, every lane of the next run was counted at 9 GB, which left one lane; that lane ran every mutant
-/// and kept more, and the run after was cut the same way.
+/// cref="MemoryPlan.LaneCeilingBytes"/>), and one rare mutant can grow its lane far. Sized at either, the next run
+/// would get too few lanes, each would keep more, and the run after would be cut the same way.
 /// </para>
 /// <para>
 /// A growth of <see cref="GrowthBytes"/> or more counts against each class that covered the mutant, and the class named
@@ -297,7 +287,7 @@ internal sealed class LaneMemory
         : null;
 }
 
-/// <summary>What one run measured of its test processes' memory, as the run history keeps it per setup (#609): what a
+/// <summary>What one run measured of its test processes' memory, as the run history keeps it per setup: what a
 /// lane grows to running one mutant and the class that grew lanes most (<see cref="LaneMemory"/>), and the most a cold
 /// run or the coverage pass held. Each run writes its own measurement over the last one's, so a size that no longer
 /// holds lasts one run.</summary>

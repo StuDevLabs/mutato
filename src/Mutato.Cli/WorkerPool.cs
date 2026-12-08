@@ -45,7 +45,7 @@ internal sealed class WorkerPool : IDisposable
         Folder = new OutputFolder(tests, spawnHost is not { } sh || TestHostRegistry.Info(sh).StartsInCopies);
     }
 
-    /// <summary>The tests' output folder and the copies each test process starts in (#880).</summary>
+    /// <summary>The tests' output folder and the copies each test process starts in.</summary>
     internal OutputFolder Folder
     {
         get;
@@ -55,7 +55,7 @@ internal sealed class WorkerPool : IDisposable
     internal const int AgentFloorMajor = 8;
 
     // The tests ask for a runtime older than the agent's floor (net6.0, netcoreapp3.1), so their app starts with
-    // `--roll-forward LatestMajor`: on the newest .NET installed, as the classic worker ran them on mutato's own.
+    // `--roll-forward LatestMajor`, on the newest .NET installed.
     readonly bool rollsForward;
 
     // A copy of the tests' runtimeconfig with startup hooks turned back on, when theirs turns them off (see
@@ -197,7 +197,7 @@ internal sealed class WorkerPool : IDisposable
         get;
     }
 
-    // The run-wide tally of unsolicited BIND notices (#334). It lives on the POOL rather than on
+    // The run-wide tally of unsolicited BIND notices. It lives on the POOL rather than on
     // the sweep because every worker a run spawns comes from here — the coverage pass, both warm
     // sweeps, every respawn — and a worker that was recycled or crashed is exactly the one whose
     // number must not be lost. Guarded by a plain lock: notices arrive on whichever lane's reader
@@ -281,9 +281,9 @@ internal sealed class WorkerPool : IDisposable
 
     /// <summary>The line that follows a worker's stderr digest when it never started, or stands alone when the host
     /// couldn't find the runtime to start it on (<see cref="MissingFramework"/>). A suite whose
-    /// discovery came back empty is the suite's own problem, not the worker's (#614: semver's xunit
-    /// adapter package has no asset for its TFMs, so NuGet hands it the .NET Framework build, which
-    /// throws in discovery on .NET), and plain <c>dotnet test</c> shows the same thing.</summary>
+    /// discovery came back empty is the suite's own problem, not the worker's (an adapter package with no asset for its
+    /// TFMs gets the .NET Framework build, which throws in discovery on .NET), and plain <c>dotnet test</c> shows the
+    /// same thing.</summary>
     internal static string StartFailure(string? workerStderr, string? testsProject, TestSelection? selection,
         string relativeTo)
     {
@@ -336,7 +336,7 @@ internal sealed class WorkerPool : IDisposable
     /// <param name="deadlineMs">A cooperative deadline armed from process start, as a cold one-shot's is, so a mutant
     /// that hangs static initialization stops at its checkpoints instead of running out the READY wait (0: none).
     /// The first run re-arms it with its own budget.</param>
-    /// <param name="freshTry">A fresh worker's try ahead of a cold run, which cold admission counts apart (#626).
+    /// <param name="freshTry">A fresh worker's try ahead of a cold run, which cold admission counts apart.
     /// </param>
     /// <param name="lane">A warm lane worker, which may share the lanes' copy of the tests' folder
     /// (<see cref="OutputFolder.For"/>); anything else gets a fresh one.</param>
@@ -397,7 +397,7 @@ internal sealed class WorkerPool : IDisposable
         }
         catch
         {
-            // A fault here unwinds past the kill below, and a worker left tagged would stand for another try (#626).
+            // A fault here unwinds past the kill below, and a worker left tagged would stand for another try.
             Cpu.Retire(wp);
             throw;
         }
@@ -678,7 +678,7 @@ internal sealed class Worker
     }
 
     /// <summary>Resets the most memory this worker has held to what it holds now, so the next <see cref="Usage"/>'s peak
-    /// is what it reached since (#643): on Linux, through <c>/proc/&lt;pid&gt;/clear_refs</c>, which resets the
+    /// is what it reached since: on Linux, through <c>/proc/&lt;pid&gt;/clear_refs</c>, which resets the
     /// high-water mark the peak is read from. False where it can't, and the peak stays the worker's over its life.
     /// </summary>
     internal bool ResetPeak()
@@ -749,7 +749,7 @@ internal sealed class Worker
         await process.StandardInput.FlushAsync();
     }
 
-    /// <summary>Where this worker's unsolicited BIND notices go (#334) — set by the pool, which
+    /// <summary>Where this worker's unsolicited BIND notices go — set by the pool, which
     /// owns the run-wide tally. Both readers below sideline them, because they arrive whenever the
     /// resolver happens to cross the threshold and never in reply to anything.</summary>
     internal Action<BindNotice>? OnBindNotice
@@ -822,11 +822,10 @@ internal sealed class Worker
 
     // The .NET host prints a fixed banner when a process dies on an unhandled fault; that
     // banner + the innermost frames right after it are the diagnostic core. But it can sit
-    // ANYWHERE in a large stderr — a crash mid-suite is preceded by the suite's own logging
-    // (FastEndpoints' Debug build stack-overflows in recursive request validation only after
-    // ~9 KB of ASP.NET request logs), so a fixed head/tail window elides the one line that
-    // names the failure. Anchor the digest on the runtime banner when present and keep the
-    // window forward from it. These are HOST markers, not knowledge of any exception type.
+    // ANYWHERE in a large stderr — a crash mid-suite is preceded by the suite's own logging,
+    // so a fixed head/tail window elides the one line that names the failure. Anchor the digest
+    // on the runtime banner when present and keep the window forward from it. These are HOST
+    // markers, not knowledge of any exception type.
     static readonly string[] CrashBanners = {
         "Unhandled exception",
         "Stack overflow",
@@ -866,7 +865,7 @@ internal sealed class Worker
     }
 
     // Non-matching lines are DISCARDED, which is what makes an unsolicited reply safe at all —
-    // PRG has always relied on it, and BIND (#334) joins it. onBind is the one such line a caller
+    // PRG relies on it, and so does BIND. onBind is the one such line a caller
     // wants back rather than dropped.
     internal static Task<string?> ReadUntil(
         Process p,
@@ -926,7 +925,7 @@ internal sealed class Worker
     }
 
     /// <summary>Whether the run <see cref="ReadResRollingAsync"/> last read started a test: sent a <c>PRG</c> that
-    /// isn't an idle one (#820). A run hard-killed without one never got past its set-up, which says nothing about the
+    /// isn't an idle one. A run hard-killed without one never got past its set-up, which says nothing about the
     /// mutant.</summary>
     public bool LastRunStarted
     {
@@ -934,14 +933,14 @@ internal sealed class Worker
     }
 
     /// <summary>Whether the run <see cref="ReadResRollingAsync"/> last read had no test running when the read ended: its
-    /// last word an idle heartbeat, or no heartbeat at all (#820). A run hard-killed so was stuck in the suite's set-up
+    /// last word an idle heartbeat, or no heartbeat at all. A run hard-killed so was stuck in the suite's set-up
     /// or teardown, not in a test.</summary>
     public bool LastRunEndedIdle
     {
         get; private set;
     }
 
-    /// <summary>How long the run <see cref="ReadResRollingAsync"/> last read spent with no test running (#820): the
+    /// <summary>How long the run <see cref="ReadResRollingAsync"/> last read spent with no test running: the
     /// set-up before its first test, every gap between tests after it (a class fixture's set-up or teardown), and the
     /// whole read when no test ever started. The worker's budget counts none of it. Measured from heartbeats, so a gap
     /// reads up to one idle-beat interval short.</summary>
@@ -951,14 +950,14 @@ internal sealed class Worker
     }
 
     /// <summary>The test the run <see cref="ReadResRollingAsync"/> last read was ended on for overstaying its own budget,
-    /// as the worker's watchdog named it (<see cref="WorkerProtocol.OverstayPrefix"/>, #858); null when none was.</summary>
+    /// as the worker's watchdog named it (<see cref="WorkerProtocol.OverstayPrefix"/>); null when none was.</summary>
     public string? LastRunOverstayed
     {
         get; private set;
     }
 
     /// <summary>How fast the active mutant's code is running in this worker, from the run's
-    /// <see cref="WorkerProtocol.TicksPrefix"/> lines, for the spin watch (#854).</summary>
+    /// <see cref="WorkerProtocol.TicksPrefix"/> lines, for the spin watch.</summary>
     internal TickRate MutantRate
     {
         get;
@@ -968,7 +967,7 @@ internal sealed class Worker
     // heartbeats on test start and completion, so a HANG is silence — give up after inactivityMs
     // without a line instead of waiting out the (suite-size-scaled) total budget. totalMs
     // stays the ceiling. While no test runs (the class fixtures' set-up, teardown) the worker
-    // sends idle heartbeats instead (#820): a fixture can take seconds to start with no test to
+    // sends idle heartbeats instead: a fixture can take seconds to start with no test to
     // report (a Testcontainers database), and that is no hang, so they re-arm the window too.
     public async Task<string?> ReadResRollingAsync(string prefix, int totalMs, int inactivityMs)
     {
@@ -1003,7 +1002,7 @@ internal sealed class Worker
                 }
 
                 // A BIND notice is not progress — it must not re-arm the silence timeout, or a worker
-                // stuck in a resolve loop would look alive. Recorded and otherwise read past (#334),
+                // stuck in a resolve loop would look alive. Recorded and otherwise read past,
                 // and tested first for the same reason ReadUntil does it.
                 if (OnBindNotice is { } sink && BindNotice.Parse(l) is { } notice)
                 {

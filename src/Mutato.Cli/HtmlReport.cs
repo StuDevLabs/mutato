@@ -9,7 +9,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The self-contained HTML report (E32 "V4 hybrid"): syntax highlighting happens
+/// The self-contained HTML report: syntax highlighting happens
 /// here at generation time via the Roslyn lexer, emitted as per-line HTML strings
 /// in a JSON payload; a small embedded vanilla-JS app renders the browsing UI
 /// (file tree, summary, and per-mutant "apply this mutation to the code" toggling).
@@ -29,7 +29,7 @@ internal static class HtmlReport
     {
         tests ??= ReportTests.None;
         // CompileError mutants are engine artifacts (backstop-reverted), not test
-        // gaps — same exclusion as the console report and the old HTML.
+        // gaps — same exclusion as the console report.
         // A run with several targets (ADR 0002) lists each target's files under it: a source file compiled into two
         // (a linked file) appears under each, with that target's own mutants.
         var reportable = outcome.Catalog
@@ -60,21 +60,21 @@ internal static class HtmlReport
             w.WriteString("generated", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
             w.WriteString("tool", ToolVersion());
             // The header score comes from the run's own counts, not from the mutants below: a mutant with no source
-            // location is scored but not listed, and the header must show the number the gate reads (CodeRabbit).
+            // location is scored but not listed, and the header must show the number the gate reads.
             w.WriteStartObject("totals");
             w.WriteNumber("killed", outcome.Killed);
             w.WriteNumber("survived", outcome.Survived);
             w.WriteNumber("noCoverage", outcome.NoCoverage);
-            // Survivors not verified (#682): first touch, over the reroute budget. Not in "survived" or the score.
+            // Survivors not verified: first touch, over the reroute budget. Not in "survived" or the score.
             w.WriteNumber("unverified", outcome.Unverified);
             w.WriteEndObject();
-            // Why the run gives no score (#820): every warm run stuck with no test running, so the page shows no
+            // Why the run gives no score: every warm run stuck with no test running, so the page shows no
             // percentage anywhere, as the console shows none, and its trust note says why.
             if (noScore is not null)
             {
                 w.WriteString("noScore", noScore);
             }
-            // Trust notes (#170): whatever the run learned about whether these verdicts can be
+            // Trust notes: whatever the run learned about whether these verdicts can be
             // believed — an isolation-audit divergence, a suite that is not idempotent in-process.
             // They have to live HERE and not only on stdout: this report is where mutants are
             // actually read, so a score shown without its caveat is a score that gets acted on.
@@ -87,7 +87,7 @@ internal static class HtmlReport
                 }
                 w.WriteEndArray();
             }
-            // Each test the mutants name, once (#646): a mutant refers to its tests by their index here, so a name used by
+            // Each test the mutants name, once: a mutant refers to its tests by their index here, so a name used by
             // a thousand mutants costs its bytes once.
             var names = new TestNameTable(tests);
             w.WriteStartArray("files");
@@ -174,7 +174,7 @@ internal static class HtmlReport
             {
                 w.WriteBoolean("data", true);
             }
-            // Left in a warm lane though it only runs on first touch (#567): the app badges it.
+            // Left in a warm lane though it only runs on first touch: the app badges it.
             if (outcome.FirstTouchLeftWarm.Contains(m.Id))
             {
                 w.WriteBoolean("firstTouch", true);
@@ -216,7 +216,7 @@ internal static class HtmlReport
         w.WriteEndObject();
     }
 
-    /// <param name="Unverified">A survivor left out of the score (<see cref="RunOutcome.Unverified"/>, #682): marked
+    /// <param name="Unverified">A survivor left out of the score (<see cref="RunOutcome.Unverified"/>): marked
     /// apart from the survivors that count.</param>
     private readonly record struct MutSpan(
         int Start,
@@ -332,7 +332,7 @@ internal static class HtmlReport
             foreach (var x in ms)
             {
                 var m = x.M;
-                // Survivors only. One button per mutant turned a dense line into a
+                // Survivors only. One button per mutant would turn a dense line into a
                 // row of confetti — a file that is entirely killed, or entirely
                 // uncovered, says so once in the header rather than at every site.
                 // The span's own underline marks the location and clicking it

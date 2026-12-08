@@ -8,7 +8,7 @@ namespace Mutato.Cli;
 /// The in-process host for xUnit v3: discover once, then run each mutant's cases without building an application or
 /// discovering again. Everything xUnit-typed sits in a driver built per major (Mutato.Xunit3Driver against 3.x,
 /// Mutato.XunitDriver against 4.x; see <see cref="TestHostRegistry.XunitDriverFor"/>), because a driver built for one
-/// major can't read a suite on another (#363). The driver binds the suite's own xUnit (see
+/// major can't read a suite on another. The driver binds the suite's own xUnit (see
 /// <see cref="IsolatedMtpHost"/>).
 /// </summary>
 internal sealed class XunitDriverHost : ITestHost
@@ -122,14 +122,14 @@ internal static class ColdOneShot
         // survive to run the next mutant; a one-shot exists only to decide this one, and the moment a
         // test fails that is decided (the baseline is verified green, so a failure is a kill).
         //
-        // Cancel-and-unwind is actively wrong here, on two counts learned the hard way on Polly:
+        // Cancel-and-unwind is wrong here, on two counts:
         //   * it cannot end the run. Cancellation stops xUnit SCHEDULING new cases but cannot abort an
         //     in-flight one, and the mutants that matter park a test in an uncancellable wait — so
         //     the run never returns and the bail saves nothing.
         //   * poisoning the woven deadline (ArmDeadline(1)) to hurry in-flight tests along makes every
         //     later checkpoint throw. Fine in a warm lane running only the covering tests; in a
-        //     RESILIENCE library's full suite it feeds the retry strategies, and mutants that used to
-        //     die immediately instead ground on to the hard kill.
+        //     resilience library's full suite it feeds the retry strategies, and a mutant that would
+        //     die at once grinds on to the hard kill.
         //
         // The exception is a failure that names a snapshot file: it may be another process's doing
         // (SnapshotFiles), and stopping there would mean a whole suite again to find out what the rest

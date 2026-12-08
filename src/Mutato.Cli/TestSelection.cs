@@ -5,7 +5,7 @@ using System.Reflection.PortableExecutable;
 namespace Mutato.Cli;
 
 /// <summary>
-/// Which test classes a run uses (#548): <c>--test-class</c> patterns a class must match one of (none: every
+/// Which test classes a run uses: <c>--test-class</c> patterns a class must match one of (none: every
 /// class), and <c>--exclude-test-class</c> patterns it must match none of. Mutato decides membership itself, from
 /// each host's own discovery, rather than translating the patterns into each runner's filter language: the hosts
 /// spell filters differently and match them differently (TUnit's tree filter matches a bare class name, xUnit's a

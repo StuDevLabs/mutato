@@ -1,28 +1,24 @@
 namespace Mutato.Cli;
 
 /// <summary>
-/// Warm readings that are no verdict until read again alone (#858). The scoring sweep holds such a mutant back, unscored,
+/// Warm readings that are no verdict until read again alone. The scoring sweep holds such a mutant back, unscored,
 /// and once every lane and cold run is done, it runs each again on one lane, where its verdict is decided. A reading
 /// taken alone is what a busy machine can't fake.
 /// <para>
-/// A hard kill is the case so far. A suite whose tests talk to their own databases or containers puts its real work in
-/// processes the lane sizing doesn't see. With eight lanes doing that at once, memorizer's tests that ask a container for
-/// an embedding ran past their 1 s floor, 8x or more their baseline, and the worker's watchdog hard-killed 26 of 43 runs;
-/// with one lane, 11 of those mutants survived and the rest were killed by a failing test. So no margin over a test's
-/// own time tells a busy machine from a hang (the 2x the warm lanes measure on this box is CPU in the worker's own
-/// process). Instead a hard kill is held when no test of the mutant's own started, since nothing ran that could decide
+/// A hard kill is the first case. A suite whose tests talk to their own databases or containers puts its real work in
+/// processes the lane sizing doesn't see, so with many lanes its tests can run 8x or more their baseline and be
+/// hard-killed, and no margin over a test's own time tells a busy machine from a hang. Instead a hard kill is held
+/// when no test of the mutant's own started, since nothing ran that could decide
 /// it, or when other lanes ran beside it. A worker that crashed on its own is the mutant's doing wherever it runs, so it
 /// is never held.
 /// </para>
 /// <para>
-/// A timeout beside other lanes is the other case (#854): a neighbour's mutant can make it. Aspire's CdkBootstrap tests
-/// wait up to 10 s on a machine-wide named mutex (<c>Global\</c>) that two neighbours' mutants never release, and an
-/// equivalent mutant (a <c>Flush()</c> inside a <c>using</c>, 0.55 s alone) was killed by timeout; DedicatedThreadPool's
-/// mutants that stop its workers parking spin about four cores each, and starve every lane. A cooperative timeout is
+/// A timeout beside other lanes is the other case: a neighbour's mutant can make it, by holding a machine-wide named
+/// mutex its tests wait on, or by spinning cores and starving every lane. A cooperative timeout is
 /// requeued once to the tail of the sweep first, which moves it past a squeeze that passes, and is held when that
 /// second reading times out too beside other lanes, since the neighbour can still be there. A kill a deadline guard ended
 /// (a <see cref="Mutato.MutationTimeoutException"/>) is a timeout by another name, and is held at once: a requeue would
-/// run every genuine guard hang to its full budget a second time (Kevlar's ~130), where the alone pass stops on a run of
+/// run every genuine guard hang to its full budget a second time, where the alone pass stops on a run of
 /// confirmed kills.
 /// </para>
 /// <para>
@@ -31,7 +27,7 @@ namespace Mutato.Cli;
 /// evidence a neighbour did it, which the rest lack.
 /// </para>
 /// <para>
-/// A suite of genuine hangs (Fluid's hundreds) would pay a run alone for each, so the re-score goes most doubtful first
+/// A suite of genuine hangs would pay a run alone for each, so the re-score goes most doubtful first
 /// (no test started, then the least margin over its tests' own time) and stops once <see cref="StreakToStop"/> in a row
 /// confirm their kill alone (<see cref="AloneStreak"/>). The rest keep the kill they were read with, and are counted.
 /// </para>
@@ -42,7 +38,7 @@ internal static class AloneRescore
     /// and those left, each with more margin than the last, keep their reading.</summary>
     public const int StreakToStop = 5;
 
-    /// <summary>What came of a requeued timeout's second reading, for the notes that count requeues (#320): kept, or
+    /// <summary>What came of a requeued timeout's second reading, for the notes that count requeues: kept, or
     /// held for a reading alone (<see cref="HoldsTimeout"/>).</summary>
     public const string AfterRequeue = "any that timed out again kept its Killed on that second reading, unless other "
         + "lanes ran beside it and a test of its own had started: then a reading alone decided it, or, if the alone pass "
@@ -51,7 +47,7 @@ internal static class AloneRescore
 
     /// <summary>Whether a warm hard kill is held for a reading alone. <paramref name="started"/>: a test of the run
     /// started (only known with <paramref name="prg"/>). <paramref name="contended"/>: other warm lanes ran beside
-    /// it. <paramref name="besideSpin"/>: another lane's worker spun the CPU while it ran (#854), which can end a run
+    /// it. <paramref name="besideSpin"/>: another lane's worker spun the CPU while it ran, which can end a run
     /// any way, a crash of the worker's own included.</summary>
     public static bool HoldsHardKill(int? exitCode, bool prg, bool started, bool contended, bool besideSpin = false)
     {
@@ -68,14 +64,14 @@ internal static class AloneRescore
         return (prg && !started) || contended;
     }
 
-    /// <summary>Whether a warm timeout is held for a reading alone (#854): <paramref name="cancelled"/> a cooperative
+    /// <summary>Whether a warm timeout is held for a reading alone: <paramref name="cancelled"/> a cooperative
     /// timeout, on its second reading (<paramref name="requeuedBefore"/>: the first is requeued instead), or else a kill
     /// a deadline guard ended, on its first. Only when <paramref name="contended"/>: other warm lanes ran beside it. With one lane,
     /// nothing but the mutant and the suite ran, so the timeout stands as it did. <paramref name="besideSpin"/>: another
     /// lane's worker spun the CPU while it ran, so it is held on its first reading, since a requeue can land beside the
     /// same spin. Never a cooperative timeout before any test of its own started (<paramref name="noTestStarted"/>, only
     /// known with progress lines): read alone, that is no verdict (<see cref="AnsweredNoTest"/>), where its requeue's
-    /// reading scores the hang Killed, as before #854.</summary>
+    /// reading scores the hang Killed.</summary>
     public static bool HoldsTimeout(bool cancelled, bool requeuedBefore, bool contended, bool besideSpin = false,
         bool noTestStarted = false) =>
         !(cancelled && noTestStarted) && (besideSpin || contended && (requeuedBefore || !cancelled));
@@ -101,11 +97,11 @@ internal static class AloneRescore
     /// <summary>Whether held kills the re-score never read keep the kill they were first read with: only once
     /// <see cref="StreakToStop"/> in a row were killed again alone, which says the suite's kills are real. Not when the
     /// re-score had no worker to run them in, nor on an abort: nothing confirmed those kills, so they stay unscored.
-    /// Held kills beside another lane's spin are read whatever the streak (#854), so they are never among them.
+    /// Held kills beside another lane's spin are read whatever the streak, so they are never among them.
     /// </summary>
     public static bool KeepsUnread(bool stoppedOnHangs, bool aborted) => stoppedOnHangs && !aborted;
 
-    /// <summary>The order held kills are read alone in: beside another lane's spin first (#854), then no test started,
+    /// <summary>The order held kills are read alone in: beside another lane's spin first, then no test started,
     /// then the least <paramref name="margin"/> (how many times its tests' own time the limit that ended it allowed, 0
     /// when unknown), so the re-score reaches the kills a busy machine most likely caused before it can stop.</summary>
     public static IOrderedEnumerable<T> MostDoubtfulFirst<T>(IEnumerable<T> held, Func<T, bool> besideSpin,
@@ -113,7 +109,7 @@ internal static class AloneRescore
         held.OrderByDescending(besideSpin).ThenByDescending(noTest).ThenBy(margin).ThenBy(id);
 }
 
-/// <summary>What the alone re-score held and how it came out (#858, #854). <paramref name="Held"/>: timeout kills held
+/// <summary>What the alone re-score held and how it came out. <paramref name="Held"/>: timeout kills held
 /// back, <paramref name="TimedOut"/> of them timeouts (twice, or a deadline guard's kill) and the rest hard kills,
 /// <paramref name="NoTest"/> of those with no test of their own started; <paramref name="Spun"/> of all of them while
 /// another lane's worker spun the CPU (<see cref="SpinWatch"/>). Read alone: <paramref name="Survived"/> (flipped),
@@ -202,11 +198,10 @@ internal readonly record struct AloneRescoreTally(int Held, int NoTest, int Surv
                 + $"{Outcome}.");
 }
 
-/// <summary>The alone re-score's run of reads that confirmed the kill the sweep read (#858, #854): hung again, killed by
+/// <summary>The alone re-score's run of reads that confirmed the kill the sweep read: hung again, killed by
 /// a failing test, crashed the worker, ended by a deadline guard, or under-ran. <see cref="AloneRescore.StreakToStop"/>
-/// of them in a row stop the re-score. Only a survivor, or a read that stays unscored, breaks the run. #858 counted only
-/// hangs, so on Humanizer, whose held kills mostly failed a test once read alone, the stop never fired and every held
-/// kill was read (41 reads, 89 s). A kill beside another lane's spin neither counts nor breaks it: it is read whatever
+/// of them in a row stop the re-score. Only a survivor, or a read that stays unscored, breaks the run, since a suite's
+/// held kills often fail a test once read alone. A kill beside another lane's spin neither counts nor breaks it: it is read whatever
 /// the streak. Read from one lane, but counted atomically all the same.</summary>
 internal sealed class AloneStreak
 {

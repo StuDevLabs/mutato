@@ -3,7 +3,7 @@ using Mutato;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The second-pass coverage diff (#170): find the mutants that sit in code which only executes
+/// The second-pass coverage diff: find the mutants that sit in code which only executes
 /// ONCE per process, and move them out of the warm lanes.
 /// <para>
 /// A warm lane is one process draining many mutants with no state reset between them, so any state
@@ -15,36 +15,33 @@ namespace Mutato.Cli;
 /// </para>
 /// <para>
 /// mutato cannot find them by inspection: the state is usually in a dependency, invisible to source
-/// analysis and to coverage alike (which is exactly why the <c>.cctor</c> name check and the
-/// <c>*</c>-coverage reroute both miss the CSLA and Brighter cases). But it can find them by
+/// analysis and to coverage alike (which is why the <c>.cctor</c> name check and the
+/// <c>*</c>-coverage reroute both miss them). But it can find them by
 /// measurement — run the unmutated suite twice and diff which mutant ids executed. Anything covered
 /// in pass 1 and absent in pass 2 ran only on first touch.
 /// </para>
 /// <para>
 /// The diff <b>over-approximates</b>, and that is fine by design. Pass-2 coverage recording has its
-/// own run-to-run variance, so the set is not exactly the first-touch set: on the CSLA reproduction it
-/// measured 218 and then 210 of 1000 across two runs, against ~200 genuinely first-touch lines. A
+/// own run-to-run variance, so the set is not exactly the first-touch set. A
 /// false positive costs only wall time — the mutant goes cold, and a cold verdict is honest whether or
-/// not the mutant needed isolating — so the *routing* wobbles while the *output* does not: those same
-/// two runs produced bit-identical verdicts for all 1000 mutants (0 differences, same score). Do not
+/// not the mutant needed isolating — so the *routing* wobbles while the *output* does not. Do not
 /// tighten this into an exact test; over-approximating is the safe direction.
 /// See <c>docs/REALWORLD-CSLA-ISOLATION.md</c> §7.
 /// </para>
 /// <para>
 /// Rerouting them to the cold one-shot path is a real fix rather than a warning: in a fresh process
 /// each one IS the first toucher, so its mutation takes effect and its verdict is observed. That is
-/// strictly better than the lane-priming alternative, which suppressed the same mutants into
-/// <c>NoCoverage</c> — here they keep their place in the score's denominator and get an answer.
+/// better than suppressing the same mutants into <c>NoCoverage</c>: here they keep their place in
+/// the score's denominator and get an answer.
 /// </para>
 /// </summary>
 internal sealed class FirstTouchScan
 {
     /// <summary>How much extra wall the reroute may spend, estimated. Cold means one FULL-suite run
-    /// per mutant, so on a slow suite the cap is the difference between a fix and an unusable run —
-    /// the CSLA reproduction reroutes ~210 mutants, which is 12s against its 377ms suite but would be
-    /// most of an hour against a two-minute one. Past the cap the remainder are LEFT WARM and
-    /// reported, which keeps today's behaviour (a suspect verdict, but a verdict) instead of silently
-    /// dropping them from the score; a survivor among them is read again in a fresh worker (#701).
+    /// per mutant, so on a slow suite the cap is the difference between a fix and an unusable run.
+    /// Past the cap the remainder are LEFT WARM and reported (a suspect verdict, but a verdict)
+    /// instead of silently dropping them from the score; a survivor among them is read again in a
+    /// fresh worker.
     /// <c>MUTATO_FIRST_TOUCH_BUDGET_MS</c> sets it, for fixtures and measurement: 0 leaves every first-touch mutant warm.
     /// </summary>
     private static readonly int RerouteBudgetMs =
@@ -93,7 +90,7 @@ internal sealed class FirstTouchScan
         get;
     }
 
-    /// <summary>The run history's answer, taken instead of running the second pass (#549); null when this run ran it.
+    /// <summary>The run history's answer, taken instead of running the second pass; null when this run ran it.
     /// </summary>
     public RecheckRecord? Remembered
     {
@@ -107,19 +104,19 @@ internal sealed class FirstTouchScan
 
     public int Rerouted => rerouted.Count;
 
-    /// <summary>How many of <see cref="Found"/> this run's answer missed and the history's first-touch marks added
-    /// (#611).</summary>
+    /// <summary>How many of <see cref="Found"/> this run's answer missed and the history's first-touch marks added.
+    /// </summary>
     public int FromHistory => fromHistory.Count(firstTouchIds.Contains);
 
     /// <summary>The first-touch mutants still queued for a warm lane: past the reroute budget once <see cref="Apply"/>
     /// has run, all of them before. Their verdicts depend on what ran first in the same worker, so the reports mark
-    /// each one (#567).</summary>
+    /// each one.</summary>
     public IReadOnlySet<int> LeftWarm => firstTouchIds.Where(id => !rerouted.Contains(id)).ToHashSet();
 
     /// <param name="remembered">The mutants the run history's answer names first-touch only, by this run's ids, when
     /// <see cref="BaselineOutcomeView.Remembered"/> stands in for the second pass.</param>
     /// <param name="marked">The mutants an earlier run's second pass found first-touch only, under the same code and
-    /// tests (<see cref="RunHistory.MarkedFirstTouch"/>). The answer is a union with them (#611): which test fills a
+    /// tests (<see cref="RunHistory.MarkedFirstTouch"/>). The answer is a union with them: which test fills a
     /// cache first changes between runs of a parallel suite, so one pass can see a first-touch mutant run twice and
     /// miss it, and a mutant that was first-touch once stays so until its code or the tests change.</param>
     public FirstTouchScan(BaselineOutcomeView baseline, Dictionary<int, string[]> pass1,
@@ -144,9 +141,8 @@ internal sealed class FirstTouchScan
         Leak = Idempotent ? null : baseline.Leak;
 
         // One cold mutant costs one full suite run in a fresh process (ColdBudget.EstimatedRunMs —
-        // measured WALL, not the sum of per-test times, which over-states a parallel suite by however
-        // many tests run at once and so under-spent this budget by the same factor); the pool runs
-        // `workers` of them at once.
+        // measured WALL, not the sum of per-test times, which over-states a parallel suite); the pool
+        // runs `workers` of them at once.
         capacity = RerouteBudgetMs == 0 ? 0
             : coldRunMs <= 0 ? int.MaxValue
                 : (int)Math.Clamp((long)RerouteBudgetMs * Math.Max(1, workers) / coldRunMs, 1, int.MaxValue);
@@ -216,7 +212,7 @@ internal sealed class FirstTouchScan
 
         if (baseline.Leak is { } leak)
         {
-            // Confined to a class or two (#685): say which, and what it puts at risk, rather than disown the run.
+            // Confined to a class or two: say which, and what it puts at risk, rather than disown the run.
             ui.Note($"  ! --recheck: the suite is not idempotent in-process — a second unmutated run scored {r.Passed} passed, "
                 + $"{r.Failed} failed, all in {leak.Named()}");
             ui.Note($"    The {leak.Mutants:N0} of {leak.Covered:N0} covered mutants those tests cover are the most at risk: a warm lane "
@@ -323,8 +319,8 @@ internal sealed class FirstTouchScan
 
 /// <summary>The slice of the baseline outcome the scan needs, so <see cref="FirstTouchScan"/> does
 /// not have to live inside <c>Orchestrator</c> just to see its private record.
-/// <see cref="Remembered"/> is the run history's answer when the second pass wasn't run (#549); <see cref="Leak"/> is
-/// the second pass's failures when they stay in a class or two (#685).</summary>
+/// <see cref="Remembered"/> is the run history's answer when the second pass wasn't run; <see cref="Leak"/> is
+/// the second pass's failures when they stay in a class or two.</summary>
 internal sealed record BaselineOutcomeView(int Passed, RecheckResult? Recheck, string? RecheckFile,
     RecheckRecord? Remembered = null, RecheckLeak? Leak = null);
 
@@ -342,8 +338,7 @@ internal static class RecheckPolicy
     /// <summary>The coverage-pass wall above which the DEFAULT second pass stands down. The second
     /// pass records coverage like the first, on the same single worker, so it costs about as much
     /// again, serially. Under a minute that is noise next to the sweep; a suite whose instrumented
-    /// pass runs for many minutes (bcrypt.net: hashing under coverage recording) would double its
-    /// baseline for a check the user never asked for.</summary>
+    /// pass runs for many minutes would double its baseline for a check the user never asked for.</summary>
     public static readonly TimeSpan AutoCeiling = TimeSpan.FromSeconds(60);
 
     /// <summary>An explicit flag beats the config, which beats the default (Auto).</summary>

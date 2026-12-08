@@ -8,47 +8,28 @@ namespace Mutato.Cli;
 /// ~1.5–10s instead of a flat 10s everywhere. Pure arithmetic over the baseline dictionaries —
 /// <see cref="WarmSweep"/> holds one instance and asks per mutant.
 /// <para>
-/// The prediction has TWO terms (#320/#326). Summing per-test baselines alone has no term for
-/// what dispatching n tests costs, which the per-test durations never contain: a filtered warm
-/// rerun on Giraffe fits `9.8ms + 0.662·n + 0.009·Σbaseline` over n = 1…417 (#329, measured
-/// directly). <see cref="PerTestMs"/> derives that per-test cost from the coverage pass and
-/// reads 0.44ms/test on the same target, against the measured 0.66 — within 1.5×, so the
-/// coverage pass is a fair source and there is nothing to re-source.
+/// The prediction has TWO terms. Summing per-test baselines alone has no term for what
+/// dispatching n tests costs, which the per-test durations never contain; <see cref="PerTestMs"/>
+/// derives that per-test cost from the coverage pass.
 /// </para>
 /// <para>
-/// What the term buys is a BUDGET correction, and only that. Giraffe's widest mutant (287
-/// covering tests, 569ms of baselines) records ~1394ms in a real default run, which was 61% of
-/// its pre-#326 budget of 4 × 569 = 2276ms; the engine's own 1.83× oversubscription then
-/// fabricated coop-timeouts on exactly the widest-coverage mutants (the ones whose survival is
-/// most informative). The term takes that reading to 50%, under the ~55% line above which
-/// 1.83× fabricates. What it is NOT is a correction for the 1394 itself: #320 read that as
-/// 825ms of per-test dispatch (2.85ms/test) and #326 expected this term to recover it, but
-/// #329 measured the pieces and only the smallest of them is a per-test cost —
-/// `212ms steady × 3.26 (the first RUN in a freshly-spawned lane, which LPT hands the widest
-/// covering set) × 2.00 (11 warm lanes on 12 cores) = 1382ms`, against the 1381ms that mutant
-/// records. The 212ms steady IS the size-scaling part, and it is the part this term already
-/// predicts: the fit puts it at `9.8 + 0.662×287 + 0.009×569` ≈ 205ms. What does not scale
-/// with covering-set size is the 1394's whole 6.6× margin over it — the 3.26 is per-worker and
-/// one-time, the 2.00 is the machine. So the excess the drift watch still reads on a wide
-/// mutant is position and contention, not width — at `--workers 1` no run in the catalogue
-/// clears the band — and it was never a term's question. #333/#336 settled it in the watch
-/// instead: it fires on the GROWTH in that excess, so a cold opening run is excluded and a
-/// contended level cancels, whatever height it sits at. See <see cref="DriftDetector"/>.
-/// See `docs/WARM-HOST-RERUN-COST.md`.
+/// What the term buys is a BUDGET correction, and only that: without it the widest-coverage
+/// mutants (the ones whose survival is most informative) get coop-timeouts fabricated by the
+/// engine's own oversubscription. The rest of a wide mutant's excess over its prediction is lane
+/// position and contention, not width, which the drift watch handles by firing on the GROWTH in
+/// that excess. See <see cref="DriftDetector"/> and `docs/WARM-HOST-RERUN-COST.md`.
 /// </para>
 /// <para>
 /// The term is STATIC — derived from the coverage pass before any mutant runs, so nothing a
-/// mutant does can move it. That is what keeps it on the right side of #296, which rejected
-/// budgets that grow in response to observed slowness: this does not absorb a slowdown, it
-/// corrects a prediction that was wrong.
+/// mutant does can move it. Budgets that grow in response to observed slowness are ruled out:
+/// this does not absorb a slowdown, it corrects a prediction that was wrong.
 /// </para>
 /// </summary>
 internal sealed class SweepBudget
 {
     private const double BaselineHeadroom = 4.0;
-    // The least headroom the --timeout ceiling may leave over a prediction: the warm-lane
-    // contention factor #329 measured (11 lanes on 12 cores read 2.00×). Below it the ceiling
-    // starts killing unmutated covering tests.
+    // The least headroom the --timeout ceiling may leave over a prediction: the measured warm-lane
+    // contention factor. Below it the ceiling starts killing unmutated covering tests.
     private const double MinHeadroom = 2.0;
     private const int MutantBudgetFloorMs = 1500;
 
@@ -86,11 +67,10 @@ internal sealed class SweepBudget
         SetupMs = ColdBudget.For(suiteWallMs).DeadlineMs;
     }
 
-    /// <summary>The set-up a warm run may spend on top of its budget (#820): the time with no test running, before
+    /// <summary>The set-up a warm run may spend on top of its budget: the time with no test running, before
     /// its first, between classes, and after its last. The worker's budget counts only the time a test runs, because a
     /// run builds its class fixtures again, and a fixture can take seconds with no test to report (a Testcontainers
-    /// database: the inactivity window hard-killed every run of EntityFramework.Exceptions in its set-up, a false
-    /// 100%). The orchestrator's ceiling on a run is this plus the budget. Sized as a cold run of the whole suite is
+    /// database). The orchestrator's ceiling on a run is this plus the budget. Sized as a cold run of the whole suite is
     /// (<see cref="ColdBudget.DeadlineMs"/>): one run's set-up is part of the whole suite's, and any warm mutant could
     /// be given a cold run that long anyway. Generous by design, and cheap: a warm mutant's own code runs in its tests,
     /// not their fixtures (one hit outside any test runs cold), and a run takes longer only when its set-up does.</summary>
@@ -153,7 +133,7 @@ internal sealed class SweepBudget
     }
 
     /// <summary>The slowest of the covering tests' baselines, what <see cref="InactivityMs"/> is sized from, and
-    /// whether the coverage pass measured all of them: an unmeasured one may be slower (#612).</summary>
+    /// whether the coverage pass measured all of them: an unmeasured one may be slower.</summary>
     public bool TrySlowestMs(IReadOnlyList<string> coveringTests, out double slowestMs)
     {
         slowestMs = 0;
@@ -171,7 +151,7 @@ internal sealed class SweepBudget
     }
 
     /// <summary>The least whole multiple of its own baseline that any covering test's <see cref="PerTestBudgets"/>
-    /// budget allows: what a busy machine must slow a test by before the worker's watchdog ends the run on it (#612).
+    /// budget allows: what a busy machine must slow a test by before the worker's watchdog ends the run on it.
     /// False when the coverage pass didn't measure them all.</summary>
     public bool TryOverstayOverrun(IReadOnlyList<string> coveringTests, int mutantBudgetMs, out int overrun)
     {
@@ -195,10 +175,8 @@ internal sealed class SweepBudget
     /// floored, and ceilinged at --timeout — but never below <see cref="MinHeadroom"/>× the
     /// prediction. --timeout exists to bound HANGS among cheap tests; it must not cut a budget
     /// below what the unmutated covering tests are measured to need. A ceiling under that line
-    /// kills every mutant those tests cover by timeout, whatever the mutation does: ChebyshevSharp's
-    /// 44 s case-study tests under the 10 s default produced 252 such kills, deterministic run to
-    /// run, among them a mutated exception message on a path no test takes. The raise is STATIC
-    /// (from the coverage pass), so it stays on the right side of #296.</summary>
+    /// kills every mutant those tests cover by timeout, whatever the mutation does. The raise is
+    /// STATIC (from the coverage pass), so it never absorbs observed slowness.</summary>
     public int AdaptiveMs(IReadOnlyList<string> coveringTests)
     {
         var predicted = PredictedMs(coveringTests);
@@ -253,7 +231,7 @@ internal sealed class SweepBudget
 
     /// <summary>The whole multiple of its own baseline that <paramref name="uid"/>'s <see cref="PerTestBudgets"/> budget
     /// allows: what a busy machine must slow that one test by before the worker's watchdog ends the run on it, when the
-    /// worker named it (#858). <see cref="TryOverstayOverrun"/> takes the least over the covering set instead, which a
+    /// worker named it. <see cref="TryOverstayOverrun"/> takes the least over the covering set instead, which a
     /// slow test in the set holds down even when a fast one overstayed. False when the coverage pass didn't measure it.
     /// </summary>
     public bool TryOverstayOverrunOf(string uid, int mutantBudgetMs, out int overrun)

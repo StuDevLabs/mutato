@@ -23,7 +23,7 @@ internal sealed class RunSink : IMutatoRunSink
     /// <summary>A mutant run's covering tests, as its RUN command names them: the tests <see cref="PassedTests"/>
     /// and <see cref="CreditedSkips"/> count. Null outside a mutant run.</summary>
     public IReadOnlySet<string>? Requested;
-    /// <summary>The tests a mutant run may count as having run when they skip (#606): those the coverage pass saw
+    /// <summary>The tests a mutant run may count as having run when they skip: those the coverage pass saw
     /// skip themselves, as the RUN command marks them. Null outside a mutant run.</summary>
     public IReadOnlySet<string>? SkipCredit;
     private readonly HashSet<string> passedTests = new(StringComparer.Ordinal);
@@ -43,7 +43,7 @@ internal sealed class RunSink : IMutatoRunSink
     }
 
     /// <summary>The tests in <see cref="SkipCredit"/> that skipped in this run and never passed, each counted
-    /// once: what makes up for a covering test that can never pass (#606).</summary>
+    /// once: what makes up for a covering test that can never pass.</summary>
     public int CreditedSkips
     {
         get
@@ -59,7 +59,7 @@ internal sealed class RunSink : IMutatoRunSink
     public int AccountedTests => PassedTests + CreditedSkips;
 
     /// <summary>The requested tests that passed, split by whether <paramref name="reached"/> names them: the tests the
-    /// active mutant's own point ran in (#569).</summary>
+    /// active mutant's own point ran in.</summary>
     public (int Reached, int Unreached) PassedReach(IReadOnlySet<string> reached)
     {
         lock (this)
@@ -69,7 +69,7 @@ internal sealed class RunSink : IMutatoRunSink
         }
     }
     /// <summary>Test uid -> whether any of its results was a pass or a failure. Only the coverage pass sets it, and
-    /// writes out the uids that never had one: the tests that skip themselves at run time (#606). A mutant run
+    /// writes out the uids that never had one: the tests that skip themselves at run time. A mutant run
     /// leaves it null and records nothing.</summary>
     public Dictionary<string, bool>? Verdicts;
     /// <summary>The time the framework says the tests took. Against the wall of a run, that's how much
@@ -77,11 +77,11 @@ internal sealed class RunSink : IMutatoRunSink
     public double TestMillis;
     public readonly List<string> Failures = new();
     /// <summary>The uid of each failed result, up to <see cref="MaxFailedUids"/>: the second unmutated pass writes them
-    /// out so the run can tell a leak confined to a class or two from one that spreads (#685).</summary>
+    /// out so the run can tell a leak confined to a class or two from one that spreads.</summary>
     public readonly List<string> FailedUids = new();
     public const int MaxFailedUids = 1000;
-    /// <summary>The first failing result's test uid and detail — the test that scored the kill
-    /// (#467). Set before <see cref="OnFirstFailure"/> fires; later failures never replace them.</summary>
+    /// <summary>The first failing result's test uid and detail — the test that scored the kill.
+    /// Set before <see cref="OnFirstFailure"/> fires; later failures never replace them.</summary>
     public string? FirstFailedUid, FirstFailDetail;
     /// <summary>Test uid -> total execution milliseconds (for adaptive timeouts).</summary>
     public readonly Dictionary<string, double> CaseMillis = new();
@@ -102,7 +102,7 @@ internal sealed class RunSink : IMutatoRunSink
 
     public void CaseStarting(string uid, string displayName) => OnCaseStarting?.Invoke(uid, displayName);
 
-    /// <summary>Test uid -> the class its host says it belongs to, for the hosts that can say (#573). Only the
+    /// <summary>Test uid -> the class its host says it belongs to, for the hosts that can say. Only the
     /// coverage pass sets it, and writes it out so the run can name the class to exclude for a test that dominates
     /// warm time; a mutant run leaves it null and records nothing.</summary>
     public System.Collections.Concurrent.ConcurrentDictionary<string, string>? Classes;
@@ -180,8 +180,8 @@ internal sealed class RunSink : IMutatoRunSink
     }
 
     /// <summary>A result that is neither a pass nor a failure (skipped / not-run): keeps the
-    /// timing and the heartbeat honest without touching the pass and fail counts — matching every
-    /// host's historical treatment of skips. It is counted in <see cref="Skipped"/>.</summary>
+    /// timing and the heartbeat honest without touching the pass and fail counts, as every host
+    /// treats skips. It is counted in <see cref="Skipped"/>.</summary>
     public void NonVerdict(string? uid, double millis)
     {
         lock (this)

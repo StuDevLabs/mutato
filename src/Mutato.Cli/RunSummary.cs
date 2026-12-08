@@ -20,21 +20,21 @@ internal sealed record RunSummary(
     bool Aborted = false,
     // The files holding the most NoCoverage mutants, most first (RunOutcome.UntestedByFile).
     IReadOnlyList<(string File, int Count)>? Untested = null,
-    // Survivors the HTML report folds into per-file fluent-return groups (#575).
+    // Survivors the HTML report folds into per-file fluent-return groups.
     int FluentGrouped = 0,
-    // The coverage pass's seconds when that made the default recheck skip itself, else 0 (#614).
+    // The coverage pass's seconds when that made the default recheck skip itself, else 0.
     double RecheckSkippedS = 0,
-    // Survivors not verified: first touch, left warm over the reroute budget; not in Survived or the score (#682).
+    // Survivors not verified: first touch, left warm over the reroute budget; not in Survived or the score.
     int Unverified = 0,
-    // A non-idempotent suite's failures, when they stay in a class or two (#685).
+    // A non-idempotent suite's failures, when they stay in a class or two.
     RecheckLeak? Leak = null,
-    // Warm runs hard-killed with no test running, when every warm run was (#820): no score.
+    // Warm runs hard-killed with no test running, when every warm run was: no score.
     int SystemicHardKills = 0,
-    // Timeout kills held back as no verdict and re-scored alone (#858, #854).
+    // Timeout kills held back as no verdict and re-scored alone.
     AloneRescoreTally Alone = default)
 {
-    /// <summary>What the score line says instead of a number when every warm run was hard-killed with no test running
-    /// (#820).</summary>
+    /// <summary>What the score line says instead of a number when every warm run was hard-killed with no test running.
+    /// </summary>
     internal string SystemicNote => SystemicNoteFor(SystemicHardKills);
 
     /// <summary><see cref="SystemicNote"/> for <paramref name="hardKills"/> such runs: the HTML report says it too.</summary>
@@ -43,7 +43,7 @@ internal sealed record RunSummary(
 }
 
 /// <summary>
-/// The summary ledger (E34, winning variant "bars"): a label column where both
+/// The summary ledger: a label column where both
 /// outcomes and phases are right-scaled bar charts — numbers in aligned columns,
 /// bar length carries the proportion, phases carry their share of the wall — so
 /// "where did the mutants land" and "where did the time go" are one-glance reads.
@@ -107,9 +107,8 @@ internal static class SummaryRenderer
     /// card, which draws the score its own way.</summary>
     internal static IEnumerable<(string Label, string Body)> HeadRows(RunSummary s, bool color)
     {
-        // #575: a quarter of Stateless's mutants had no covering test, and the covered score alone read "nice
-        // and tight". Past UntestedShare, name where they are: a test that reaches those files is the next step,
-        // and on Stateless two files hold 194 of the 241.
+        // The covered score alone hides how much no test reaches. Past UntestedShare, name where they are: a test
+        // that reaches those files is the next step.
         if (UntestedPercent(s) is >= UntestedShare and var pct)
         {
             int all = s.Killed + s.Survived + s.Unverified + s.NoCoverage;
@@ -121,7 +120,7 @@ internal static class SummaryRenderer
         }
         // Directly under the score, and above everything else, because it says the score's
         // DENOMINATOR is short: the mutants below are what survived instrumentation, not
-        // what the source holds (#238). Silent when nothing was lost, which is the normal
+        // what the source holds. Silent when nothing was lost, which is the normal
         // run.
         if (s.CandidatesKept < s.CandidatesCollected)
         {
@@ -135,8 +134,8 @@ internal static class SummaryRenderer
                            "dim",
                            $"— {lost:N0} lost to compile-error recovery{reverts}; every count below is drawn from the {100.0 * s.CandidatesKept / s.CandidatesCollected:F1}% that survived"));
         }
-        // #682: survivors left warm though they only run on first touch, over the reroute budget. On the Nov 2026
-        // sweep 5 of 6 checked by hand were really killed, so they are left out of the score and named here, by it.
+        // Survivors left warm though they only run on first touch, over the reroute budget. Most such are really
+        // killed, so they are left out of the score and named here, by it.
         if (s.Unverified > 0)
         {
             yield return ("untrusted", $"{C(color, Gold, RunOutcome.UnverifiedNote(s.Unverified))}"
@@ -145,9 +144,9 @@ internal static class SummaryRenderer
                            "dim",
                            " — left out of the score and the survivors; scope the run (--filter/--files) to decide them in a fresh process"));
         }
-        // #614: on a slow suite the default skips the second pass, and with it the first-touch scan (#611), which
-        // is where false survivors come from. Said once during the run, it scrolled away; here it sits by the score
-        // it qualifies, with the flag that answers it. Only when something survived: a kill is no false survivor.
+        // On a slow suite the default skips the second pass, and with it the first-touch scan, which is where
+        // false survivors come from. It sits by the score it qualifies, with the flag that answers it. Only when
+        // something survived: a kill is no false survivor.
         if (s.RecheckSkippedS > 0 && s.Survived > 0)
         {
             yield return ("recheck", $"{C(color, Gold, $"skipped (coverage pass {s.RecheckSkippedS:F0}s)")} — mutants that only run on first "
@@ -163,14 +162,14 @@ internal static class SummaryRenderer
         {
             // A hard-kill is a worker that stopped answering — past its measured time budget, or
             // crashed (a broken pipe counts too). What the detail names is whether the cooperative
-            // envelope guard was armed: "no budget baseline" read as "no timing baseline" (#436).
+            // envelope guard was armed.
             const string off = "envelope guard off: no covering test declared a Mutato.Testing budget";
             string detail = s.HardGuarded == 0 ? off
                 : s.HardUnguarded == 0 ? "envelope guard armed but under its ceiling"
                     : $"{s.HardUnguarded} with the {off}; {s.HardGuarded} under its ceiling";
             yield return ("hangs", $"{s.TimeoutHard} hard-killed {C(color, "dim", $"({detail})")}");
         }
-        // #820: before the #170 rows, because this one voids every warm verdict, not some.
+        // Before the isolation rows, because this one voids every warm verdict, not some.
         if (s.SystemicHardKills > 0)
         {
             yield return ("trust", $"{C(color, Red, "⚠ systemic: every warm run was hard-killed with no test running")} "
@@ -178,13 +177,13 @@ internal static class SummaryRenderer
                     + "container that won't start or stop), not on a mutant, so their kills are no result and the run gives "
                     + "no score; `dotnet test` on the suite shows whether its fixtures run"));
         }
-        // #858, #854: verdicts this run took from a second reading, alone, rather than from a timeout beside other lanes.
+        // Verdicts this run took from a second reading, alone, rather than from a timeout beside other lanes.
         if (s.Alone.Held > 0)
         {
             yield return ("trust", $"{C(color, Gold, s.Alone.Lead)} "
                 + C(color, "dim", $"— {s.Alone.Row}"));
         }
-        // Both #170 rows can invalidate everything above them, so they sit directly under the
+        // Both isolation rows can invalidate everything above them, so they sit directly under the
         // outcome they qualify rather than down in the footnotes.
         if (s.SuiteIdempotent is false && s.Leak is { } leak)
         {
@@ -234,21 +233,19 @@ internal static class SummaryRenderer
 
     private static string Label(bool color, string text) => C(color, "dim", text);
 
-    /// <summary>The NoCoverage share of all mutants at which the summary names the untested files (#575).
-    /// Any cut-off from 4% to 18% splits the Nov 2026 sweep the same way: Stateless 25%, Pidgin 23%, Scriban 19%
-    /// against FluentValidation 3%.</summary>
+    /// <summary>The NoCoverage share of all mutants at which the summary names the untested files.</summary>
     public const double UntestedShare = 10;
 
     internal static double UntestedPercent(RunSummary s)
     {
-        // Unverified survivors are out of the score, but they are mutants the tests reach (#682).
+        // Unverified survivors are out of the score, but they are mutants the tests reach.
         int all = s.Killed + s.Survived + s.Unverified + s.NoCoverage;
         return all == 0 ? 0 : 100.0 * s.NoCoverage / all;
     }
 
     internal static (double Score, bool Measured) MeasuredScore(RunSummary s)
     {
-        // #820: kills of runs stuck with no test running measure nothing, so there is no score to show.
+        // Kills of runs stuck with no test running measure nothing, so there is no score to show.
         if (s.SystemicHardKills > 0)
         {
             return (0, false);
@@ -269,12 +266,12 @@ internal static class SummaryRenderer
         string exit = s.Aborted ? "partial, exit 130" : "exit 2";
         if (!measured)
         {
-            // #820: red and no number, and the run exits 1, as one with an empty baseline does.
+            // Red and no number, and the run exits 1, as one with an empty baseline does.
             if (s.SystemicHardKills > 0)
             {
                 return (Red, s.Aborted ? $"{s.SystemicNote} · partial, exit 130" : $"{s.SystemicNote} · exit 1");
             }
-            // #682: nothing left to score but unverified survivors is no pass, and the line says why.
+            // Nothing left to score but unverified survivors is no pass, and the line says why.
             if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified))
             {
                 string why = RunOutcome.NoVerifiedScore(s.Unverified);
@@ -305,7 +302,7 @@ internal static class SummaryRenderer
     private static string ScoreText(RunSummary s, bool color)
     {
         var (scol, verdict) = ScoreStyle(s);
-        // #682: no verified score is no number at all; a 0.0% would read as measured (the results card shows none).
+        // No verified score is no number at all; a 0.0% would read as measured (the results card shows none).
         if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified) || s.SystemicHardKills > 0)
         {
             return C(color, scol, verdict);

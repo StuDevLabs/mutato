@@ -3,7 +3,7 @@ using Mutato;
 
 namespace Mutato.Cli;
 
-/// <summary><c>mutato mutant --json</c> / <c>get_mutant</c> (#641): one mutant in full, small enough for an agent to
+/// <summary><c>mutato mutant --json</c> / <c>get_mutant</c>: one mutant in full, small enough for an agent to
 /// read whole.</summary>
 internal sealed record MutantDetail
 {
@@ -66,7 +66,7 @@ internal sealed record MutantDetail
     {
         get; init;
     } = [];
-    /// <summary><see cref="Tests"/> by suite and class, each by its short name (#685): what the text shows.</summary>
+    /// <summary><see cref="Tests"/> by suite and class, each by its short name: what the text shows.</summary>
     public IReadOnlyList<TestGroup> TestGroups
     {
         get; init;
@@ -149,7 +149,7 @@ internal sealed record RecheckStart
 internal sealed partial class MutantQueriesJsonContext : JsonSerializerContext;
 
 /// <summary>
-/// Reading one mutant in full, and rechecking mutants by handle (#641), for both the CLI and the MCP server. A recheck
+/// Reading one mutant in full, and rechecking mutants by handle, for both the CLI and the MCP server. A recheck
 /// is a detached run narrowed to the files the mutants are in, within the setup and scope of the run they came from; the run
 /// history keeps it quick (what nothing changed for is reused), and its status reports on each handle it was for.
 /// </summary>
@@ -330,7 +330,7 @@ internal static class MutantQueries
     /// replaces with the files its mutants are in, and without where its reports went (<c>--json</c>, <c>--html</c>) or
     /// <c>--shared-output</c>, which a recheck never inherits. The rest of the scope stays: every handle came from inside it, and
     /// a recheck that dropped <c>--since</c> would score every mutant in those files, most of them outside the change
-    /// it was asked about (as the agent trial on Stateless showed: 240 mutants instead of 66).</summary>
+    /// it was asked about.</summary>
     internal static IEnumerable<string> WithoutScope(IReadOnlyList<string> args)
     {
         for (var i = 0; i < args.Count; i++)

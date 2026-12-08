@@ -4,7 +4,7 @@ using System.Diagnostics;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The tests' output folder, and the copies of it the run's test processes start in (#880).
+/// The tests' output folder, and the copies of it the run's test processes start in.
 /// <para>
 /// Every test process runs from its own folder, so a file one of them writes there can't fail another. A process that
 /// decides a verdict alone gets a copy no other process has run in: the coverage pass, each cold one-shot, and each
@@ -33,7 +33,7 @@ internal sealed class OutputFolder : IDisposable
     int failureSaid;
 
     /// <param name="tests">The tests' assembly, in the folder to copy.</param>
-    /// <param name="copies">False: every process starts in the build output itself, as before #880 (a host whose
+    /// <param name="copies">False: every process starts in the build output itself (a host whose
     /// uids depend on the folder, <see cref="TestHostInfo.StartsInCopies"/>).</param>
     public OutputFolder(string tests, bool copies = true)
     {

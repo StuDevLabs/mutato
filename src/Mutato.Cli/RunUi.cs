@@ -5,9 +5,9 @@ using Mutato;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The orchestrator's presentation boundary (E31): the run reports structured
+/// The orchestrator's presentation boundary: the run reports structured
 /// events; a UI decides how to show them. Two implementations — PlainRunUi
-/// keeps today's line-oriented output exactly (piped/CI logs stay stable), and
+/// keeps line-oriented output stable for piped/CI logs, and
 /// LiveRunUi renders an inline live dashboard on an interactive terminal.
 /// Everything before the mutant catalog (config, discovery, build) still
 /// prints plain lines in both modes; those land in scrollback above the live
@@ -25,7 +25,7 @@ internal abstract class RunUi : IAsyncDisposable
         {
             ui = new GuiRunUi(ui, gui);
         }
-        // A detached run (#641) keeps its status file current from the same events.
+        // A detached run keeps its status file current from the same events.
         return RunReporter.Current is { } reporter ? new ReportingRunUi(ui, reporter) : ui;
     }
 
@@ -98,7 +98,7 @@ internal abstract class RunUi : IAsyncDisposable
     /// <summary>What a green baseline says it ran: test cases, the unit its progress line counted in and the later
     /// lines use ("843 measured cases"). A host that reports a result per theory row (VSTest, when the rows aren't
     /// discovered one by one) passes more results than cases, and a skipped case passes none, so the result count
-    /// follows when it differs (#574: FluentValidation counted to 843, then said "894 tests").</summary>
+    /// follows when it differs.</summary>
     internal static string BaselineCount(int passed, int cases) =>
         cases <= 0 || cases == passed ? $"{passed} tests" : $"{cases} tests, {passed} passing results";
     /// <summary>Occasional informational line (budget guard armed, …).</summary>
@@ -123,7 +123,7 @@ internal abstract class RunUi : IAsyncDisposable
     /// <param name="coldHardKillMs">Wall time at which an individual cold one-shot gets killed. Shown
     /// as the denominator of each in-flight cold mutant's clock, so a long wait has a visible end
     /// (<see cref="ColdBudget"/>).</param>
-    /// <param name="eta">The sweep's time-left estimate, which the UI feeds the sweep's events and shows (#573).</param>
+    /// <param name="eta">The sweep's time-left estimate, which the UI feeds the sweep's events and shows.</param>
     public abstract void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs, SweepEta eta);
     public abstract void WarmStarted(int lane, Mutant m);
     /// <param name="status">The verdict the lane just recorded — passed in because the UI reads
@@ -131,18 +131,18 @@ internal abstract class RunUi : IAsyncDisposable
     public abstract void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill);
 
     /// <summary>What a finished warm run adds to the live timeout and hard-kill tallies: nothing when it was held for
-    /// the alone re-score (<see cref="MutantStatus.Pending"/>, #858/#854), which sends no live updates, so a reading
+    /// the alone re-score (<see cref="MutantStatus.Pending"/>), which sends no live updates, so a reading
     /// alone that survives can't leave it on the tile.</summary>
     internal static (bool Timeout, bool HardKill) Tallied(MutantStatus status, bool coopTimeout, bool hardKill) =>
         status == MutantStatus.Pending ? (false, false) : (coopTimeout, hardKill);
     /// <summary>A timeout verdict is being WITHDRAWN: the lane recycled its worker on a burst of
     /// timeouts across distinct mutants, and this one goes back in the queue to be re-scored once
-    /// in a fresh process (#297). Undoes the <see cref="WarmFinished"/> that already counted it,
+    /// in a fresh process. Undoes the <see cref="WarmFinished"/> that already counted it,
     /// so a requeued mutant is tallied once — not twice, and never past the denominator.</summary>
     public abstract void WarmRequeued(int lane, Mutant m);
     public abstract void Respawn(int lane);
-    /// <summary>A warm-first mutant got through its named tests and joins the cold phase mid-sweep
-    /// (#387), so the cold total grows. Its <see cref="WarmFinished"/> counted the warm half.</summary>
+    /// <summary>A warm-first mutant got through its named tests and joins the cold phase mid-sweep, so the cold
+    /// total grows. Its <see cref="WarmFinished"/> counted the warm half.</summary>
     public abstract void ColdQueued(Mutant m);
     public abstract void ColdStarted(Mutant m);
     public abstract void ColdFinished(Mutant m, MutantStatus status);
@@ -165,7 +165,7 @@ internal abstract class RunUi : IAsyncDisposable
     public async ValueTask DisposeAsync() => await StopAsync();
 }
 
-/// <summary>Today's output, unchanged: plain lines + a 5s heartbeat to stderr while the sweep runs —
+/// <summary>Plain lines + a 5s heartbeat to stderr while the sweep runs —
 /// warm counters first, then the cold tail (which is the longest silence a run has).</summary>
 internal sealed class PlainRunUi : RunUi
 {
@@ -255,20 +255,19 @@ internal sealed class PlainRunUi : RunUi
     private string WarmBeat() =>
         $"  … {Volatile.Read(ref _done)}/{_warmTotal} mutants  ({_sweepSw.Elapsed.TotalSeconds:F0}s{Left()}, {_coopTimeouts} coop-timeout, {_hardKills} hard-kill, {_respawns} respawn)";
 
-    /// <summary>", ~12m left", ", 4786 queued, ~7m by prediction" while the recent pace doesn't bear the estimate out
-    /// (#610), or nothing while there's no rate to read.</summary>
+    /// <summary>", ~12m left", ", 4786 queued, ~7m by prediction" while the recent pace doesn't bear the estimate out,
+    /// or nothing while there's no rate to read.</summary>
     private string Left() =>
         _eta?.Read(_sweepSw.Elapsed.TotalMilliseconds) is { } left ? $", {SweepEta.Describe(left)}" : "";
 
     /// <summary>Once the warm lanes drain, the only thing left is N full-suite subprocesses. Name the
     /// ones still running and clock each against the wall it will be killed at: "2 to go" with no
-    /// further output is indistinguishable from a hang — which is how a working Polly run stuck at
-    /// 379/381 for two minutes got reported.</summary>
+    /// further output is indistinguishable from a hang.</summary>
     private string ColdBeat()
     {
         if (_eta?.Pass is { } pass)
         {
-            // The cold runs are over, and a pass after them is what the run waits on (#772).
+            // The cold runs are over, and a pass after them is what the run waits on.
             return $"  … {pass.What} {pass.Done}/{pass.Count} done  ({_sweepSw.Elapsed.TotalSeconds:F0}s{Left()})";
         }
 
@@ -339,7 +338,7 @@ internal sealed class PlainRunUi : RunUi
         _eta?.WarmPhaseDone(_sweepSw.Elapsed.TotalMilliseconds);
         _warmDone = true;
         // Keep beating while cold subprocesses are still out there — that tail can outlast the whole
-        // warm phase. With none, there is nothing left to say, so stop as it always did.
+        // warm phase. With none, there is nothing left to say, so stop.
         if (_coldTotal == 0)
         {
             _heartbeat?.Cancel();

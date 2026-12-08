@@ -8,19 +8,19 @@ namespace Mutato.Cli;
 // Heuristics, cheapest-signal-first:
 //   * a project is a TEST project if it sets <IsTestProject>true</IsTestProject>, or
 //     references a known test framework package, or its name ends in Test/Tests. One only named
-//     so, whose build brings in no test framework, is offered as neither suite nor target (#765).
+//     so, whose build brings in no test framework, is offered as neither suite nor target.
 //   * the target is the test project's single non-test ProjectReference (unless a test
 //     project is named exactly for a target and that one isn't); failing that,
 //     the single non-test project in the tree. A suite named exactly for a target it reaches
 //     only through that reference ("Foo.Tests" -> Foo.DI -> Foo) is paired with the named
-//     target instead (#570).
+//     target instead.
 //   * a benchmark, sample or test-helper project (Foo.Benchmarks, Samples, Foo.Testing, any project
 //     under a samples/, playground/, docs/, fixtures/, scripts/ or testdata/ folder of the repo, or
-//     one the root solution leaves out, #823, #824) is never auto-picked as the suite, and any pair
-//     with one on either side ranks last (#614). A pair whose suite references no project (it takes
-//     the target as a package) ranks after every pair whose suite does (#824), and is never a default (#852).
+//     one the root solution leaves out) is never auto-picked as the suite, and any pair
+//     with one on either side ranks last. A pair whose suite references no project (it takes
+//     the target as a package) ranks after every pair whose suite does, and is never a default.
 //   * a tie between targets a suite references alike goes to the one the rest of the repo builds on most, then to the
-//     one with the most source (#852); a sole reference settles no pair when a suite with more source references that
+//     one with the most source; a sole reference settles no pair when a suite with more source references that
 //     target too.
 // Anything ambiguous → no auto-selection. Discover() prints the candidates and gives up (a run takes what `mutato init
 // --yes` would set up instead, ProjectPicker.ForRun);
@@ -33,7 +33,7 @@ internal static class ProjectDiscovery
     /// make it plausible ("sole reference · name match") and a score to rank it by. Produced by
     /// <see cref="Analyze"/> so an interactive caller can offer a choice instead of a dead end.
     /// <see cref="NoReference"/>: the suite references no project, so its build compiles nothing to mutate; offered,
-    /// for a reference discovery can't read, but never taken by default (#852).</summary>
+    /// for a reference discovery can't read, but never taken by default.</summary>
     public sealed record Candidate(Pair Pair, string Reason, int Score, bool NoReference = false);
 
     /// <summary>What discovery saw. Exactly one of <see cref="Auto"/> (an unambiguous pair) or
@@ -50,8 +50,7 @@ internal static class ProjectDiscovery
         ["xunit", "TUnit", "MSTest", "NUnit", "Microsoft.NET.Test.Sdk", "Expecto", "YoloDev.Expecto"];
 
     // Packages under a framework's name that run no test: its assertion library or its analyzers, each with any
-    // ".something" below it (xunit.v3.assert.source). Fences' docs snippets reference xunit.v3.assert and no runner, and
-    // were taken as the only suite (#852).
+    // ".something" below it (xunit.v3.assert.source). A project referencing only these is no suite.
     static readonly string[] NonFrameworkPackages =
         [
             "xunit.assert",
@@ -71,15 +70,14 @@ internal static class ProjectDiscovery
                 || n.StartsWith(x + ".", StringComparison.OrdinalIgnoreCase))) == true;
 
     // Test-project name suffixes, longest-first: stripping one off a test project's name should
-    // leave the target's name ("Polly.Core.Tests" -> "Polly.Core").
+    // leave the target's name ("Foo.Core.Tests" -> "Foo.Core").
     static readonly string[] TestNameSuffixes =
         [".UnitTests", ".IntegrationTests", ".AcceptanceTests", ".FunctionalTests", ".Specs", ".Tests", ".Test",
          "UnitTests", "IntegrationTests", "AcceptanceTests", "FunctionalTests", "Specs", "Tests", "Test"];
 
     // Name segments that mark a project as something other than a library or its suite: a benchmark
     // or sample app references the library, and may reference xunit too, so neither the reference
-    // nor the test-framework check tells it apart (#614: Superpower.Benchmarks, YamlDotNet.Samples,
-    // Parlot's Samples and Parlot.Benchmarks).
+    // nor the test-framework check tells it apart.
     static readonly string[] HarnessNameEndings =
         ["Benchmark", "Benchmarks", "Sample", "Samples", "Example", "Examples", "Demo", "Demos"];
 
@@ -124,9 +122,9 @@ internal static class ProjectDiscovery
     }
 
     /// <summary>
-    /// Why no pair of <paramref name="candidates"/> is a default, when no suite of theirs reaches a project: each likely
-    /// takes what it tests as a package, so its build compiles nothing to mutate (#852). Null when one reaches a
-    /// project, or there are none.
+    /// Why no pair of <paramref name="candidates"/> is a default, when no suite of theirs reaches a project: each
+    /// likely takes what it tests as a package, so its build compiles nothing to mutate. Null when one reaches
+    /// a project, or there are none.
     /// </summary>
     public static string? NoReferenceReason(IReadOnlyList<Candidate> candidates) =>
         candidates.Count == 0 || candidates.Any(c => !c.NoReference)
@@ -146,7 +144,7 @@ internal static class ProjectDiscovery
                 : null;
 
     // What discovery saw, a suite with no project reference it can read, and the likely cause; not a verdict, as a
-    // reference from an import discovery doesn't read looks the same (#861 review).
+    // reference from an import discovery doesn't read looks the same.
     static string PackageSuitesReason(IEnumerable<string> testsProjects)
     {
         var suites = testsProjects.Select(Path.GetFileNameWithoutExtension).OfType<string>()
@@ -162,8 +160,9 @@ internal static class ProjectDiscovery
     }
 
     // Whether a suite reaches any project not named like a suite through references that take its output, as a suite
-    // can reach its library through a framework-free Shared.Tests (#861 review): one that reaches none takes what it
-    // tests as a package, as far as discovery can tell. A build-order edge (ReferenceOutputAssembly="false") is no reach.
+    // can reach its library through a framework-free Shared.Tests: one that reaches none takes what it
+    // tests as a package, as far as discovery can tell. A build-order edge (ReferenceOutputAssembly="false") is no
+    // reach.
     static bool ReachesAProject(string testsProject) =>
         ReferenceClosure(ProjectRefs(testsProject)).Any(p => !IsTestProject(p));
 
@@ -189,7 +188,7 @@ internal static class ProjectDiscovery
 
         bool IsTest(string p) => isTestCache.TryGetValue(p, out var v) ? v : isTestCache[p] = IsTestProject(p);
 
-        // A project only named like a suite is neither (#765): it deploys no test runner, and its name says it isn't the
+        // A project only named like a suite is neither: it deploys no test runner, and its name says it isn't the
         // library.
         var tests = projects.Where(p => IsTest(p) && HasTestFramework(p)).ToList();
         var targets = projects.Where(p => !IsTest(p)).ToList();
@@ -205,22 +204,19 @@ internal static class ProjectDiscovery
         var harness = new Harnesses(root);
 
         // Prefer a test project that references exactly one non-test project, or the target its
-        // name points at through that reference (#570: FluentValidation.Tests references only
-        // FluentValidation.DependencyInjectionExtensions, which references FluentValidation).
-        // A benchmark or sample app with xunit in it is no suite to auto-pick (#614: Superpower.Benchmarks
-        // beside Superpower.Tests); it still reaches the shortlist, last. Nor is a pair whose target is a harness
-        // (Foo.Testing.Acceptance, whose sole reference is the Foo.Testing helper, #824).
+        // name points at through that reference. A benchmark or sample app with xunit in it is no suite to
+        // auto-pick; it still reaches the shortlist, last. Nor is a pair whose target is a harness
+        // (Foo.Testing.Acceptance, whose sole reference is the Foo.Testing helper).
         var pairs = tests
             .Where(t => refsByTest[t].Count == 1 && !harness.Contains(t))
             .Select(t => new Pair(NamedTargetBehind(t, refsByTest[t][0], targets) ?? refsByTest[t][0], t))
             .Where(p => !harness.Contains(p.Project))
             .ToList();
         // ...unless some test project is named exactly for a target and this pair isn't: then the
-        // sole reference is as likely a harness (#390: a console stress app called
-        // Kevlar.StressTests beside Kevlar.Tests), or a sibling of the target the suite is named
-        // for (#570), and the ranked shortlist beats a silent wrong pick. Nor when a suite with more source references
-        // the target too: then the sole reference says nothing over the other suite's (#852: SageTUI's two-test container
-        // smoke suite beside SageTUI.Tests, which references the library and its samples).
+        // sole reference is as likely a harness (a console stress app called Foo.StressTests beside
+        // Foo.Tests), or a sibling of the target the suite is named for, and the ranked shortlist beats a
+        // silent wrong pick. Nor when a suite with more source references the target too: then the sole
+        // reference says nothing over the other suite's.
         if (pairs is [var sole]
             && (ExactNameMatch(sole.TestsProject, sole.Project)
                 || (!tests.Any(t => targets.Any(g => ExactNameMatch(t, g)))
@@ -239,7 +235,7 @@ internal static class ProjectDiscovery
         }
 
         // Otherwise the single-test / single-target shape, where the suite references a project: one that references
-        // none takes the target as a package, and its build compiles nothing to mutate (#852).
+        // none takes the target as a package, and its build compiles nothing to mutate.
         if (pairs.Count == 0 && tests.Count == 1 && targets.Count == 1 && !harness.Contains(tests[0])
             && !harness.Contains(targets[0]) && ReachesAProject(tests[0]))
         {
@@ -264,7 +260,7 @@ internal static class ProjectDiscovery
 
         // How many of the repo's other projects build on the pair's target: those that reach it, less test and harness
         // projects and the suite's own references, as a layering inside what the suite references says which is the
-        // lower layer (DuckDB.NET's provider over its bindings), not which library it tests.
+        // lower layer (a provider over its bindings), not which library it tests.
         int Dependents(Candidate c) =>
             (builtOn ??= BuiltOn((builders?.Invoke() ?? targets).Where(t => !harness.Contains(t))))
                 .TryGetValue(c.Pair.Project, out var on)
@@ -278,7 +274,7 @@ internal static class ProjectDiscovery
             var noReach = refs.Count == 0 && !ReachesAProject(test);
 
             // A test project with project references tells us its own answer, plus whatever target
-            // its name points at (#570: it may reach that one only through a sibling); one without
+            // its name points at (it may reach that one only through a sibling); one without
             // (it consumes the target as a package, or the reference is conditioned out) falls back
             // to the name, and only to the whole target list in a repo small enough for that to help.
             var pool = refs.Count > 0
@@ -308,9 +304,9 @@ internal static class ProjectDiscovery
                     score += 18;
                     why.Add("referenced");
                 }
-                // An exact name ("Kevlar.Tests" -> "Kevlar") outranks a sole reference plus a
+                // An exact name ("Foo.Tests" -> "Foo") outranks a sole reference plus a
                 // prefix: a harness can reference one project too, but rarely carries the
-                // target's own name (#390).
+                // target's own name.
                 if (ExactNameMatch(test, target))
                 {
                     score += 50;
@@ -328,8 +324,8 @@ internal static class ProjectDiscovery
                     why.Add("indirect reference");
                 }
                 // A suite that references no project takes the target as a package: its build never compiles the
-                // target, so a run of it finds nothing to mutate. After every pair whose suite references one (#824:
-                // timewarp-state's packaging suite), as the only suite still offered.
+                // target, so a run of it finds nothing to mutate. After every pair whose suite references one,
+                // as the only suite still offered.
                 if (noReach)
                 {
                     score -= NoReferencePenalty;
@@ -353,16 +349,15 @@ internal static class ProjectDiscovery
         return candidates
             .OrderByDescending(c => c.Score)
             // A tie between targets goes to the one the rest of the repo builds on most, then to the one with the most
-            // source, not the first by name (#852: lunet's suite references a vendored extractor tool beside Lunet.Core,
-            // which every plugin builds on; DuckDB.NET's the P/Invoke bindings beside the provider, and nothing else
-            // builds on either; GenHTTP's acceptance suite references every module).
+            // source, not the first by name: a suite can reference a vendored tool, or bindings, beside the library it
+            // tests.
             .ThenByDescending(Dependents)
             .ThenByDescending(c => sizes.TryGetValue(c.Pair.Project, out var size)
                 ? size
                 : sizes[c.Pair.Project] = SourceSize(c.Pair.Project))
             .ThenBy(c => Path.GetFileNameWithoutExtension(c.Pair.Project), StringComparer.OrdinalIgnoreCase)
-            // Among one target's suites the plainest name is the main one: Kevlar.Tests before
-            // Kevlar.IntegrationTests.
+            // Among one target's suites the plainest name is the main one: Foo.Tests before
+            // Foo.IntegrationTests.
             .ThenBy(c => Path.GetFileNameWithoutExtension(c.Pair.TestsProject).Length)
             .ThenBy(c => Path.GetFileNameWithoutExtension(c.Pair.TestsProject), StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -394,7 +389,7 @@ internal static class ProjectDiscovery
         return on;
     }
 
-    // A test project's name without its test suffix: "Kevlar.IntegrationTests" -> "Kevlar".
+    // A test project's name without its test suffix: "Foo.IntegrationTests" -> "Foo".
     static string Stem(string testsProject)
     {
         var name = Path.GetFileNameWithoutExtension(testsProject);
@@ -403,17 +398,17 @@ internal static class ProjectDiscovery
             is { } suffix ? name[..^suffix.Length] : name;
     }
 
-    // A suite's stem that a target's name extends by a segment: "Kalk.Tests" -> Kalk.Core (#852), as NameMatches has a
-    // target's name that the suite's extends ("Paramore.Darker.Core.Tests" -> Paramore.Darker).
+    // A suite's stem that a target's name extends by a segment: "Foo.Tests" -> Foo.Core, as NameMatches has a
+    // target's name that the suite's extends ("Foo.Bar.Core.Tests" -> Foo.Bar).
     static bool StemNames(string testsProject, string targetProject) =>
         Path.GetFileNameWithoutExtension(targetProject).StartsWith(
             Stem(testsProject) + ".",
             StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The bytes of source (.cs, .fs, .vb) in <paramref name="project"/>'s folder and those below it, less build output,
-    /// dot-folders and any folder with a project of its own, whose source is that project's: what a tie between two
-    /// targets, or two suites, is broken by (#852). A measure, not what the build compiles: it reads no item.
+    /// The bytes of source (.cs, .fs, .vb) in <paramref name="project"/>'s folder and those below it, less build
+    /// output, dot-folders and any folder with a project of its own, whose source is that project's: what a tie
+    /// between two targets, or two suites, is broken by. A measure, not what the build compiles: it reads no item.
     /// </summary>
     internal static long SourceSize(string project)
     {
@@ -467,8 +462,8 @@ internal static class ProjectDiscovery
     }
 
     /// <summary>The harness projects of the repo under one root: a benchmark, sample, scratch or test-helper project,
-    /// by its name (#614, #824), by a folder it sits in below the root (#823, #824), or because the root's solutions
-    /// leave it out while listing a test project (#824). One per question, as the solutions are read once.</summary>
+    /// by its name, by a folder it sits in below the root, or because the root's solutions
+    /// leave it out while listing a test project. One per question, as the solutions are read once.</summary>
     sealed class Harnesses(string root)
     {
         readonly Lazy<HashSet<string>?> listed = new(() => RootSolutionProjects(root));
@@ -478,15 +473,15 @@ internal static class ProjectDiscovery
             || listed.Value?.Contains(Path.GetFullPath(project)) == false;
     }
 
-    // "GenHTTP.Testing", "Paramore.Darker.Testing": a library for writing tests, which suites reference beside what they
-    // test (#824). Only as the last segment: GenHTTP.Testing.Acceptance is the suite.
+    // "Foo.Testing": a library for writing tests, which suites reference beside what they
+    // test. Only as the last segment: Foo.Testing.Acceptance is the suite.
     static bool IsTestHelperNamed(string project) =>
         Path.GetFileNameWithoutExtension(project).Split('.')[^1].Equals("Testing", StringComparison.OrdinalIgnoreCase);
 
     // Every project the .sln/.slnx files in the root list, or null when they list no suite (a test project with a test
     // framework: a console app only named SmokeTests is none), or there are none:
     // then they say nothing about which projects are the repo's own. A project they leave out is no build the repo's CI
-    // makes, as SageFs's fixtures under scripts/ are not (#824).
+    // makes.
     static HashSet<string>? RootSolutionProjects(string root)
     {
         var listed = new HashSet<string>(PathCanon.Comparer);
@@ -528,9 +523,8 @@ internal static class ProjectDiscovery
         }
     }
 
-    // Folders a repo keeps sample apps, scratch apps, documentation, fixtures and scripts in, whatever their projects are
-    // named: DryIoc's samples/MinimalWeb.Tests, playground/LoadTest and docs/DryIoc.Docs, each with tests in it (#823);
-    // SageFs's scripts/lemmings/fixtures/demoenv/DemoEnv.Tests (#824).
+    // Folders a repo keeps sample apps, scratch apps, documentation, fixtures and scripts in, whatever their projects
+    // are named; a test project under one is not the repo's suite.
     static readonly string[] HarnessFolders =
     [
         .. HarnessNameEndings, "Playground", "Playgrounds", "Docs", "Documentation", "Fixtures", "Scripts",
@@ -548,14 +542,14 @@ internal static class ProjectDiscovery
             && folders.Any(f => HarnessFolders.Contains(f, StringComparer.OrdinalIgnoreCase));
     }
 
-    // "Superpower.Benchmarks", "samples", "ParserBenchmarks": a dotted segment of the name that is one
+    // "Foo.Benchmarks", "samples", "ParserBenchmarks": a dotted segment of the name that is one
     // of HarnessNameEndings, in any case, or ends in one as a capitalized word ("Resample" doesn't).
     internal static bool IsHarnessNamed(string project) =>
         Path.GetFileNameWithoutExtension(project).Split('.').Any(segment => HarnessNameEndings.Any(e =>
             segment.Equals(e, StringComparison.OrdinalIgnoreCase) || segment.EndsWith(e, StringComparison.Ordinal)));
 
-    // "Polly.Core.Tests" names "Polly.Core". Also accepts the looser prefix form so
-    // "Polly.Core.Tests.Something" still points at "Polly.Core".
+    // "Foo.Core.Tests" names "Foo.Core". Also accepts the looser prefix form so
+    // "Foo.Core.Tests.Something" still points at "Foo.Core".
     static bool NameMatches(string testsProject, string targetProject)
     {
         var test = Path.GetFileNameWithoutExtension(testsProject);
@@ -606,11 +600,11 @@ internal static class ProjectDiscovery
     }
 
     /// <summary>
-    /// Whether <paramref name="project"/>'s build brings in a test framework (#765): <c>IsTestProject</c>, a test
+    /// Whether <paramref name="project"/>'s build brings in a test framework: <c>IsTestProject</c>, a test
     /// framework package or an SDK that is one, in its own file, a <c>Directory.Build.props</c>/<c>.targets</c> above
     /// it, a file one of those imports by a path that can be read without evaluating MSBuild, or any of those of a
-    /// project it references. Lenient on purpose: it only has to tell a project that is merely named like a suite (Tomlyn.AotTests,
-    /// a console app that AOT-publishes the library) from the suites, as such a project deploys no test runner and a run
+    /// project it references. Lenient on purpose: it only has to tell a project that is merely named like a suite (a
+    /// console app that AOT-publishes the library) from the suites, as such a project deploys no test runner and a run
     /// of it can only be refused.
     /// </summary>
     internal static bool HasTestFramework(string project)
@@ -671,7 +665,7 @@ internal static class ProjectDiscovery
     }
 
     /// <summary>
-    /// The VSTest adapter that runs the tests out of process (<see cref="TestHostRegistry.OutOfProcessAdapters"/>, #821)
+    /// The VSTest adapter that runs the tests out of process (<see cref="TestHostRegistry.OutOfProcessAdapters"/>)
     /// that <paramref name="project"/> references itself, or null, so such a suite is refused by name before anything
     /// builds. Only an unconditional <c>PackageReference</c> in the suite's own file counts: one in a build file above
     /// it, an import, a referenced project, under a <c>Condition</c> or in a <c>Choose</c> may not reach this suite's build, and is left to
@@ -752,10 +746,9 @@ internal static class ProjectDiscovery
     }
 
     // The target for a known test project: its single non-test ProjectReference, or the project
-    // named for the suite behind it (#570). (Used when only --test-project is given, e.g. by the
+    // named for the suite behind it. (Used when only --test-project is given, e.g. by the
     // hooks package's /t:Mutate target, which runs from the test project's own directory.) A
-    // generator the suite takes as an analyzer is no candidate beside another reference (#765:
-    // Tomlyn.Tests references Tomlyn.SourceGeneration that way, and tests Tomlyn).
+    // generator the suite takes as an analyzer is no candidate beside another reference.
     public static string? TargetForTests(string testsProject)
     {
         var refs = ProjectRefs(testsProject).Where(r => !IsTestProject(r)).Distinct(StringComparer.OrdinalIgnoreCase)
@@ -779,7 +772,7 @@ internal static class ProjectDiscovery
     /// <summary>
     /// The suites a run given targets but no suites takes (ADR 0002): every test project under <paramref name="root"/>
     /// that reaches one of <paramref name="targets"/> and is named for one it reaches ("Foo.Tests" -> Foo) or
-    /// references one directly. A benchmark or sample project is never taken, as discovery never picks one (#614),
+    /// references one directly. A benchmark or sample project is never taken, as discovery never picks one,
     /// unless one of the targets it reaches is a harness project too: a target the user named under fixtures/ or
     /// samples/ keeps the suites beside it (mutato's own engine fixtures, run from the repo root). In the order they sweep in: a suite named for a target that other targets of the run depend on first, then the
     /// rest named for one, then those that only reference one, each by path.
@@ -809,7 +802,7 @@ internal static class ProjectDiscovery
 
     /// <summary>A test project <c>mutato init</c> offers (ADR 0002): the non-test projects it <see cref="Reaches"/>
     /// through its <c>ProjectReference</c> closure, those of them it is <see cref="Named"/> for ("Foo.Tests" -> Foo) and
-    /// those it references <see cref="Direct"/>ly. <see cref="Harness"/>: a benchmark or sample project (#614), listed but
+    /// those it references <see cref="Direct"/>ly. <see cref="Harness"/>: a benchmark or sample project, listed but
     /// never checked by default.</summary>
     public sealed record Suite(
         string Path,
@@ -870,7 +863,7 @@ internal static class ProjectDiscovery
         }
 
         /// <summary><paramref name="suites"/> as init writes them: <see cref="SweepOrder"/>, and among suites it ranks
-        /// alike by name, the plainest of one stem first (Kevlar.Tests before Kevlar.IntegrationTests), as the pair
+        /// alike by name, the plainest of one stem first (Foo.Tests before Foo.IntegrationTests), as the pair
         /// shortlist ranks.</summary>
         public static IReadOnlyList<string> InSweepOrder(IReadOnlyList<string> targets, IEnumerable<string> suites) =>
             SweepOrder(targets, [.. suites
@@ -896,7 +889,7 @@ internal static class ProjectDiscovery
         var projects = suites is null
             ? FindProjects(root).Select(p => Path.GetFullPath(p)).ToList()
             : [];
-        // The user's own suites are taken as named; found ones need a test framework (#765).
+        // The user's own suites are taken as named; found ones need a test framework.
         var pool = suites?.Select(s => Path.GetFullPath(s)).Distinct(PathCanon.Comparer).ToList()
             ?? projects.Where(p => IsTest(p) && HasTestFramework(p)).ToList();
 
@@ -928,7 +921,7 @@ internal static class ProjectDiscovery
 
         // Each suite brings the targets it is named for, else the one it derives or its top-ranked pair's (Brought): a
         // named test project so that none is left with nothing to test, a found one so that a library whose suite is
-        // named for no project isn't silently left out (#824: Paramore.Darker.Core.Tests tests Paramore.Darker). A
+        // named for no project isn't silently left out (Foo.Core.Tests tests Foo). A
         // repo's leave out benchmark, sample and helper projects on either side.
         var defaults = ByName(found.Where(s => suites is not null || !s.Harness)
             .SelectMany(s => s.Named.Count > 0 ? s.Named : Brought(s) is { } brought ? [brought] : [])
@@ -941,11 +934,11 @@ internal static class ProjectDiscovery
 
         // What a suite named for no target brings: the target it derives, else its top-ranked pair's. For a suite the
         // user named, always; for a found one, only when the suite's name starts with that target's, or the target's
-        // with the suite's stem (Kalk.Tests -> Kalk.Core, #852): one with no name to go by (Web.Tests, an end-to-end
+        // with the suite's stem (Foo.Tests -> Foo.Core): one with no name to go by (Web.Tests, an end-to-end
         // suite) says nothing about which of what it references it tests. A found suite's derived harness (the
         // Foo.Testing helper) gives way to the ranked target behind it.
         // A found suite whose derived or top target its name doesn't go by still brings the best-ranked of its direct
-        // references that its name does (#861 review: Kalk.Tests beside a bigger reference it isn't named for).
+        // references that its name does (Foo.Tests beside a bigger reference it isn't named for).
         string? Brought(Suite s) =>
             (TargetForTests(s.Path) is { } derived
                 && s.Reaches.Contains(Path.GetFullPath(derived), PathCanon.Comparer)
@@ -980,7 +973,7 @@ internal static class ProjectDiscovery
         {
             var ranked = Ranked(from);
             // A harness target only when the suites reach nothing else: Foo.Testing.Acceptance's sole reference is the
-            // Foo.Testing helper, and it tests Foo behind it (#824).
+            // Foo.Testing helper, and it tests Foo behind it.
             return ranked.FirstOrDefault(t => !harness.Contains(t))
                 ?? from.SelectMany(s => s.Reaches).FirstOrDefault(t => !harness.Contains(t))
                 ?? ranked.FirstOrDefault()
@@ -1022,8 +1015,8 @@ internal static class ProjectDiscovery
     }
 
     // The one target among <paramref name="targets"/> that <paramref name="testsProject"/> is named
-    // exactly for and reaches only through <paramref name="soleRef"/> ("FluentValidation.Tests" ->
-    // FluentValidation.DependencyInjectionExtensions -> FluentValidation), or null. A suite named for
+    // exactly for and reaches only through <paramref name="soleRef"/> ("Foo.Tests" ->
+    // Foo.DependencyInjection -> Foo), or null. A suite named for
     // the project it builds against tests that project; the sibling in between is how it gets there.
     static string? NamedTargetBehind(string testsProject, string soleRef, IEnumerable<string> targets)
     {
@@ -1083,12 +1076,10 @@ internal static class ProjectDiscovery
 
     // A test project can pin which TFM of a multi-target ProjectReference it consumes, via
     // SetTargetFramework / AdditionalProperties / Properties metadata carrying
-    // "TargetFramework=<tfm>" (e.g. AesExtra's UnitTests reference AdditionalProperties=
-    // "TargetFramework=netstandard2.0" against a netstandard2.0;net8.0 lib). Return that
-    // pinned TFM for the reference to <targetProject>, or null. mutato honours it over the
-    // library's max so the instrumented obj path matches what the test actually builds — else
-    // it derives a phantom obj/<max>/ path, leaves the real (pinned) assembly up-to-date, and
-    // the target's Csc is skipped -> "no mutant catalog" (#78).
+    // "TargetFramework=<tfm>". Return that pinned TFM for the reference to <targetProject>, or null.
+    // mutato honours it over the library's max so the instrumented obj path matches what the test
+    // actually builds — else it derives a phantom obj/<max>/ path, leaves the real (pinned) assembly
+    // up-to-date, and the target's Csc is skipped -> "no mutant catalog".
     public static string? PinnedTargetTf(string testsProject, string targetProject)
     {
         XDocument doc;

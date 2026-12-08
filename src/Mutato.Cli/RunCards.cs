@@ -10,7 +10,7 @@ using Group = XenoAtom.Terminal.UI.Controls.Group;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The parts the interactive run is drawn from (E56, variant "panels"): rounded cards whose title and clock
+/// The parts the interactive run is drawn from: rounded cards whose title and clock
 /// sit in the border, a two-column label/value row, a note row with a hanging indent, thin progress lines,
 /// right-scaled bars and a block-font score. Live mode only; plain output never touches this.
 /// <para>

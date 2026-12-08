@@ -14,7 +14,7 @@ namespace Mutato.Cli;
 //
 // Git access is GitReader (100% managed, read-only) — no native interop, no git binary
 // needed. The two things it doesn't do are hand-rolled here: merge-base (a paint-down
-// walk over the commit graph) and the content diff (LineDiff). Known v1 trade-offs vs
+// walk over the commit graph) and the content diff (LineDiff). Known trade-offs vs
 // `git diff`: no rename detection (a renamed file comes back as all-new → whole file in
 // scope, over-inclusive but safe), and refs are limited to branch/tag/commit hash (full or
 // abbreviated) plus ~N/^N suffixes (no reflog/@{u}/date expressions).

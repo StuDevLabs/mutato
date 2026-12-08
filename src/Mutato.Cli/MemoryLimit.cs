@@ -3,13 +3,13 @@ using System.Globalization;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The memory the run's processes share: the tightest cgroup limit over this process (#609), or the machine's memory
+/// The memory the run's processes share: the tightest cgroup limit over this process, or the machine's memory
 /// where none is set. Every test process the run starts lands in the same cgroup, so the limit is theirs together, and
 /// crossing it OOM-kills the run: <c>job</c>, CI containers and systemd units all set one.
 /// <para>
 /// Read here rather than taken from <c>GC.GetGCMemoryInfo().TotalAvailableMemoryBytes</c>, which only stands in for it.
 /// Under a cgroup limit the runtime reports its default heap hard limit, 75% of the cgroup's, so a budget taken from it
-/// was 0.6 of the cap, not the 0.8 <see cref="ColdAdmission.MemoryShare"/> says. Nor does it read <c>memory.high</c>,
+/// is 0.6 of the cap, not the 0.8 <see cref="ColdAdmission.MemoryShare"/> says. Nor does it read <c>memory.high</c>,
 /// past which the kernel throttles the cgroup's processes and every test runs slow.
 /// </para>
 /// </summary>

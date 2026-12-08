@@ -1,11 +1,10 @@
 namespace Mutato.Cli;
 
 /// <summary>
-/// The one-line <c>statusReason</c> the report carries per mutant (#467): which path decided the
+/// The one-line <c>statusReason</c> the report carries per mutant: which path decided the
 /// verdict, and on what evidence — the first failing test's message for a kill, the budget for a
-/// timeout. Provenance only; nothing here feeds the score. Exists because a disputed kill used to
-/// take scoped re-runs to diagnose, when "every one of these failed with the same resource error,
-/// in tests unrelated to the mutated line" would have been the whole diagnosis at first look.
+/// timeout. Provenance only; nothing here feeds the score. A disputed kill is then often diagnosed at
+/// first look ("every one of these failed with the same resource error, in tests unrelated to the mutated line").
 /// </summary>
 internal static class VerdictReason
 {
@@ -24,7 +23,7 @@ internal static class VerdictReason
     /// <summary>Why a mutant was scored by a cold one-shot rather than a warm lane — in the order the
     /// orchestrator routes them, so a <c>.cctor</c> that also ran outside a test reads as a
     /// <c>.cctor</c>. <paramref name="underTypeInit"/>: a warm-first mutant the coverage pass saw run under a type
-    /// initializer (#825), which went on to the cold run once its own tests passed.</summary>
+    /// initializer, which went on to the cold run once its own tests passed.</summary>
     public static string ColdRoute(bool isCctor, bool isStaticInit, bool outsideTestContext, bool isLazyInit = false,
         bool freshInDoubt = false, bool underTypeInit = false) =>
         "cold one-shot (" + (freshInDoubt ? "a fresh worker's reading left it in doubt"

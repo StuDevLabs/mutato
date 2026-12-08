@@ -1,0 +1,145 @@
+# Architecture
+
+**Status: draft for discussion.** It maps the code as it is (main `fc936a67`, Dec 8 2026) onto the modules it
+should have. Once agreed, it is the map that a fix lands against, and moving code toward it is the cleanup.
+
+Vocabulary is from the `codebase-design` skill: a **module** has an **interface** (everything a caller must know)
+and an implementation. It is **deep** when a lot of behaviour sits behind a small interface. Domain terms
+(target, suite, verdict, budget, …) are in `CONTEXT.md`.
+
+## Processes
+
+A run spans four kinds of process. Their seams are real (stdio, exit codes, files), and they are the only seams the
+project boundaries enforce today.
+
+| Process | Projects | Talks to the CLI through |
+|---|---|---|
+| **CLI**: plans, builds, schedules, decides and reports | `Mutato.Cli` | — |
+| **Compiler front-ends**: write mutant schemata into each target | `Mutato.CscWrapper`, `Mutato.FscWrapper`, `Shared` | `InstrumentationRequest` in, catalog file out |
+| **Mutated target**: the code under test, plus the injected runtime | `Mutato.Runtime` | state cells set by the worker |
+| **Worker**: the suite's own process, driving one framework | `Mutato.Agent`, `Mutato.HostContract`, the four `*Driver` projects | `WorkerProtocol` on stdio, cold exit codes |
+
+The catalog file is the compiler seam's contract, yet its shape is written out three times: the `Mutant` record
+in `CscWrapper/Catalog.cs`, the F# writer, and `WrapMutant` in `BuildTooling.cs`. It should be one definition in
+`Shared`, beside `InstrumentationRequest`, with the F# writer checked against it by a parity test.
+
+The worker seam is only half real. 18 files of worker code live in `src/Mutato.Cli/` and are link-compiled into the
+agent (`Mutato.Agent.csproj`). They also compile into the CLI, so nothing stops parent code from calling a host, and
+nothing in the folder says which side a file runs on.
+
+## The CLI process today
+
+`Mutato.Cli` holds 46,139 of the 66,305 lines in `src/`: 112 files, one folder, one namespace, every type in one
+assembly. 61 of its types are `public` in an executable. `Orchestrator.cs` and `Orchestrator.Suite.cs` are 8,930
+lines of that, with `DriveLaneAsync` at about 1,160 lines. Every module below has some code inside them.
+
+## Modules in the CLI process
+
+Each module gets a folder and a namespace (`Mutato.Cli.<Module>`). Lines are today's files only, not counting
+what moves out of `Orchestrator`.
+
+| Module | Owns | Interface (sketch) | Today | Lines |
+|---|---|---|---|---|
+| **Commands** | Verbs, argument parsing, exit codes, printing a failure. The only module that ends the process. | `CliApp.BuildRoot()` | `CliApp` `Program` `ExitCodes` `MutateOptions` `RunCommands` `ProbeCommand` `DoctorCommand` `InitCommand` `McpServer` | 3,369 |
+| **Run** | The order of phases for one run, and nothing else: no policy, no counters, no output. | `RunAsync(RunPlan, IRunUi) → RunOutcome` | `Orchestrator` (`RunPlanAsync`, `ScoreAsync`) | 8,930 → <500 |
+| **Setup** | Which targets, suites, hosts and TFM a run uses: discovery, config, the init pickers, doctor. | `RunPlan Resolve(MutateOptions, MutationConfig)` | `ProjectDiscovery` `ProjectPicker` `MultiSelect` `MutationConfig` `MutatoDir` `Stryker*` `Doctor` `TfmPolicy` `SdkVersionComparer` `HostGate` `LinkedSources` `ServerModeProbe` + `Orchestrator.ResolvePlan`/`RunPlan` | 5,099 |
+| **Scope** | Which mutants are in: `--since`, `--files`, filters. | `MutantScope From(...)` | `GitScope` `AbbreviatedHash` `LineDiff` `GitDirs` | 1,015 |
+| **Build** | Instrumented builds, the catalog, output-folder copies, precompile. | `BuildAsync(RunPlan) → RunBuild` | `BuildTooling` `BuildTimeline` `InstrumentCache` `InstrumentationRecovery` `Precompile` `OutputFolder*` + `Orchestrator.BuildSinglePass`/`SinglePassTarget` | 3,262 |
+| **Coverage** | The baseline and coverage passes, and routing each mutant (warm, cold, first-touch, uncovered). | `CoverAsync(Suite, RunBuild) → SuiteCoverage` | `CoverageMap` `FirstTouchScan` `BaselineFailures` `RecheckLeak` `SharedFailures` `IsolationAudit` + `RunBaselineAsync`, `SuiteRun.CoverAsync`/`Mine`/`Route`, snapshot rechecks | 1,428 |
+| **History** | Remembering verdicts between runs, and saying when one may be reused. | `Priors For(MutantKey)`, `Reuse(...)`, `Save(...)` | `RunHistory` `HistoryStore` `TestCodeFingerprint` `VerdictEpoch` `IdBases` `RecheckMemory` + `ReuseFromHistory` `ObserveVerdicts` `MergeObserved` | 3,676 |
+| **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `SweepAsync(SuiteCoverage, Priors) → readings` | `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` + `WarmSweep`, `DriveLaneAsync`, `RunOneMutantAsync` | 3,927 |
+| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle() → Outcome`, `SuiteVerdicts.Merge` | `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `Mutato/VerdictLedger` + the policy now inside `DriveLaneAsync` | 513 |
+| **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `Mutato/ReportSchema` `Mutato/ReportTests` `Mutato/MutantPresenter` + `Orchestrator.Report` | 4,001 |
+| **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. The only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `BuildProgress` | 5,310 |
+| **Tracing** | The opt-in run trace. | `RunTrace` | `RunTrace` `RunTraceListener` | 784 |
+| **Model** | The in-memory mutant: identity, source span, status. Everything may reference it. | `Mutant`, `MutantStatus`, `SourceInfo` | `Mutato/Mutant` | 164 |
+| **Worker contract** | What both sides of the worker seam must agree on. | protocol records, exit codes, host registry | `WorkerProtocol` `TestSelection` `TestHosts` `ColdBudget` `SuitePass` | 1,707 |
+| **Infra** | Small file and process helpers. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` | 496 |
+
+**Worker side** (moves out of `src/Mutato.Cli/`): `WarmHostLoop` `RunSink` `CarriedExceptions` `SuiteQuirks`
+`BindMissOdometer` `SnapshotFiles` `IsolatedMtpHost` `AssemblyAttributes` and the five hosts. That's 2,622 lines.
+
+### Dependency direction
+
+```
+Commands ──► Run ──► Setup, Scope, Build, Coverage, History, Sweep, Records
+                         │
+                         ▼
+              Verdicts, Worker contract, Infra, Tracing
+
+Presentation: reached only through IRunUi, passed in by Commands.
+```
+
+- No module references `Commands` or `Run`.
+- `Verdicts` references nothing but `Model`. That keeps verdict policy unit-testable without a worker.
+- `Sweep` asks `Verdicts` what to do next. It doesn't decide.
+- The worker side references `Worker contract` and `HostContract` only.
+
+## Conventions
+
+These fix the inconsistencies that make the surfaces look accidental.
+
+**Names.** Each suffix means one thing:
+
+| Suffix | Means | Example |
+|---|---|---|
+| `Options` | The parsed command line, nothing else | `MutateOptions` |
+| `Config` | `.mutato/config.json` | `MutationConfig` |
+| `Plan` | An immutable decision made before work starts | `RunPlan`, `ColdProbePlan`, `MemoryPlan` |
+| `Budget` | Time arithmetic for a run or a mutant | `SweepBudget` |
+| `Store` | Persistence for one kind of record | `HistoryStore` |
+| `Command` | One CLI verb | `DoctorCommand` |
+| `Host` | Worker-side adapter for one test framework | `NUnitHost` |
+| `Driver` | The framework-typed assembly behind `HostContract` | `Mutato.XunitDriver` |
+
+`Settings`, `Info`, `Helper`, `Manager` and `Util` are not used. A file holds one concept and is named after its
+main type. Today `ColdBudget.cs` also holds `ColdVerdict` (the cold exit codes, part of the worker contract), and
+`RunState.cs`, `SuitePass.cs` and `TestHosts.cs` have no type of their name.
+
+**Effects at the edges.**
+- Only `Commands` ends the process. Today `BuildTooling` calls `Environment.Exit` five times and `MutationConfig`
+  three. They should throw one exception type that carries the exit code and message, and `CliApp` should handle it.
+- Only `Presentation` writes to the terminal. Today `BuildTooling` has 25 `Console` writes, `Orchestrator` 33 and
+  `GitScope` 7.
+- Environment variables are read only through `EnvKnobs`.
+
+**State.**
+- A static class holds pure functions or constants. A module's mutable state lives in an instance that is
+  passed in.
+- Each module owns a small stats record with its own summary line. This replaces `WarmSweep`'s ~45 public
+  counters, which are hand-summed in `Orchestrator.Suite`.
+- Types are `internal`. `public` means nothing in an executable.
+
+**Comments.** See `CODING_STANDARDS.md` § Comments.
+
+## Outside this map
+
+These have their own hotspots and get their own map later. `RewriteCore.fs` is 5,667 lines in one file.
+`Mutato.CscWrapper/Program.cs` is 813. `Mutato.Runtime/MutantContext.cs` is 1,549. `TestCodeFingerprint.cs` is
+2,154.
+
+## Order of work
+
+Every step is a separate PR with no behaviour change, except 7 and 8.
+
+1. **Agree this map** and the comment rule.
+2. **Fold the `Mutato` library into the CLI**, and delete its dead Stryker live-viewer and dashboard-upload code.
+3. **Strip issue numbers and history from comments**, one project per PR. Comment edits don't move
+   `VerdictSource`'s pin, because comments are trivia to its hash.
+4. **Move the worker side out of `src/Mutato.Cli/`**, into the agent's project, with the contract shared by both.
+   The process seam then becomes a compile-time seam. Moved paths change `VerdictSource.Scope`.
+5. **Folders and namespaces** for the CLI modules, as pure `git mv` plus `namespace` lines.
+6. **Carve `Orchestrator`**, one module per PR, smallest risk first: Setup (`ResolvePlan`), Build, Records
+   (`Report`), History (reuse), Coverage (baseline and routing).
+7. **Sweep and Verdicts** (#723): `Lane` + `MutantDecision`, then the cold phase.
+8. **Effects at the edges**: process exits and console writes move to `Commands` and `Presentation`.
+
+## Decided
+
+- **Enforcement:** an assembly boundary at the worker seam (step 4). Everywhere else, namespaces plus one test
+  that checks the dependency direction above.
+- **Issue numbers:** none in code, tests included. A regression test is named after the bug it pins, not the issue
+  number.
+- **The `Mutato` library** goes: its files move into the CLI's modules (step 2), and the dashboard code is deleted.
+- **Process rules** for review-bot hardening and deleting replaced paths (#734) are not added. The Design and
+  Comments rules are enough for now.

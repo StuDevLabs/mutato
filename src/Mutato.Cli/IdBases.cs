@@ -48,7 +48,7 @@ internal sealed class IdBases
     public string Variable => string.Join('|', entries.Select(e => $"{e.Assembly}:{e.Base}"));
 
     /// <summary>Hands <paramref name="bases"/> to a process that runs the suite; with none (an assembly that couldn't be
-    /// read), clears any the caller's shell set, so every base is 0 as before ADR 0002.</summary>
+    /// read), clears any the caller's shell set, so every base is 0.</summary>
     public static void ApplyTo(ProcessStartInfo psi, IdBases? bases)
     {
         if (bases is null)

@@ -104,8 +104,8 @@ internal static class ProjectPicker
                 : null;
         }
 
-        // With nothing pinned, a hint never settles a pair whose suite references no project, as --yes never takes one
-        // (#852): a Stryker config naming the library doesn't make a package suite's build compile it.
+        // With nothing pinned, a hint never settles a pair whose suite references no project, as --yes never takes one:
+        // a Stryker config naming the library doesn't make a package suite's build compile it.
         var unpinned = (pinnedProject ?? pinnedTests) is null;
         if (hint is not null
             && candidates.Where(c => hint(c.Pair) && !(unpinned && c.NoReference)).ToList() is { Count: > 0 } hinted)
@@ -118,8 +118,7 @@ internal static class ProjectPicker
         }
 
         // A flag settles what only one pair honours, as the pair discovery settles on does: a suite named with
-        // --test-project that takes its one target as a package (#852 left the single-suite single-target shape to the
-        // shortlist).
+        // --test-project that takes its one target as a package.
         if ((pinnedProject ?? pinnedTests) is not null && candidates is [var only])
         {
             return new Choice(only.Pair, Prompted: false);
@@ -128,7 +127,7 @@ internal static class ProjectPicker
         if (takeTop)
         {
             // With nothing pinned, never a pair whose suite references no project: its build compiles nothing to
-            // mutate (#852). Say so, rather than take one that fails after building.
+            // mutate. Say so, rather than take one that fails after building.
             var top = unpinned
                 ? candidates.FirstOrDefault(c => !c.NoReference)
                 : candidates[0];
@@ -338,7 +337,7 @@ internal static class ProjectPicker
     }
 
     /// <summary>
-    /// What a run with no <c>--project</c>, <c>--test-project</c> or config sets up (#647): the pair discovery
+    /// What a run with no <c>--project</c>, <c>--test-project</c> or config sets up: the pair discovery
     /// settles on its own, else what <c>mutato init --yes</c> would write, a Stryker config beside the repo shaping it
     /// as it shapes init's. Never asks. Null, with discovery's reason or its candidates written to
     /// <paramref name="err"/>, when there's nothing init could set up either.
@@ -376,7 +375,7 @@ internal static class ProjectPicker
                 : defaults with { ShapedBy = Path.GetRelativePath(root, stryker!) };
         }
         // No suite reaches a project, so each likely takes what it tests as a package: say that, not the candidates a run
-        // can't build (#852).
+        // can't build.
         if (ProjectDiscovery.NoReferenceReason(analysis) is { } noReference)
         {
             err.WriteLine(noReference);
@@ -587,9 +586,8 @@ internal static class ProjectPicker
             top = Math.Max(0, Math.Min(top, Math.Max(0, view.Count - window)));
 
             // Re-fit the columns to the rows about to be drawn. Doing this per frame means they
-            // snap when a much longer name scrolls into view, which is the honest trade: the
-            // alternative (size once, to all candidates) is what left a Brighter-sized list with
-            // ~30 columns of dead space on every visible row. See Columns.
+            // snap when a much longer name scrolls into view, rather than padding every row for a
+            // name far down the list. See Columns.
             (targetWidth, testsWidth) = Columns(view.Skip(top).Take(window));
 
             body.Children.Clear();
@@ -764,10 +762,9 @@ internal static class ProjectPicker
 
     /// <summary>
     /// Width of the two name columns, sized to the rows <paramref name="visible"/> on screen rather
-    /// than to the whole candidate list. Brighter makes the case: 123 pairs whose names run 6→65
-    /// characters, but the top-ranked screenful is nearly all "Paramore.Brighter" (17) — sizing to
-    /// the list pads every visible row with ~30 columns of dead space to accommodate names a
-    /// hundred places further down. A gap you can see the cause of is fine; one you can't isn't.
+    /// than to the whole candidate list: sizing to the list pads every visible row with dead space
+    /// for names a hundred places further down. A gap you can see the cause of is fine; one you
+    /// can't isn't.
     /// <para>
     /// Then shrunk — widest column first — until the row fits the terminal, so a long name can
     /// never wrap a row onto two lines and wreck the layout. Whatever still doesn't fit is
@@ -806,8 +803,8 @@ internal static class ProjectPicker
 
     /// <summary>Pad or shorten <paramref name="name"/> to exactly <paramref name="width"/> cells.
     /// Shortening drops the FRONT: these are dotted .NET project names whose distinguishing part is
-    /// the tail — "…Brighter.MessagingGateway.RMQ.Async" still identifies a project where
-    /// "Paramore.Brighter.MessagingGate…" identifies nothing. The highlighted row's full paths are
+    /// the tail — "…Messaging.Gateway.Rmq.Async" still identifies a project where
+    /// "Acme.Messaging.Gate…" identifies nothing. The highlighted row's full paths are
     /// spelled out under the list either way.</summary>
     internal static string Fit(string name, int width) =>
         name.Length <= width ? name.PadRight(width) : Shorten(name, width);

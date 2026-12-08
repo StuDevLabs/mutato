@@ -22,7 +22,7 @@ internal static class ColdVerdict
     /// the warm host's overstay-exit code so both paths report the same way.</summary>
     public const int Stalled = 87;
 
-    /// <summary>The exit code says THAT a test failed; this stderr line says WHICH (#467), so a cold
+    /// <summary>The exit code says THAT a test failed; this stderr line says WHICH, so a cold
     /// kill carries the same <c>killedBy</c>/<c>statusReason</c> provenance a warm one does. Only
     /// mutato's own cold workers write it; a bare exec's kill stays attributed to its exit code.</summary>
     private const string KilledByMarker = "mutato-killed-by\t";
@@ -93,45 +93,36 @@ internal static class ColdVerdict
 /// that — the whole suite, run once, unmutated.
 /// <para>
 /// It is deliberately NOT the sum of the per-test durations. A parallel suite finishes in a fraction
-/// of that sum (Polly: 4.3s of wall against 24s+ of summed test time), so sizing a timeout off the
-/// sum inflates it by roughly however many tests run at once. That is how a 4-second suite ended up
-/// with a 110s deadline and a 120s hard kill: the last two mutants of a 381-mutant run sat there for
-/// two minutes each, which is what got reported as a hang on Polly. Sizing off the wall keeps the
+/// of that sum, so sizing a timeout off the sum inflates it by roughly however many tests run at once,
+/// and a hung mutant of a fast suite holds the run for minutes. Sizing off the wall keeps the
 /// worst-case tail proportional to the suite it is testing.
 /// </para>
 /// </summary>
 /// <param name="StallMs">How long a cold run may go without ANY test completing before the child
 /// gives up on itself. 0 = off (no baseline per-test timings to size it from). This is the only one
 /// of these numbers that catches a mutant parked in an uncancellable wait: the woven checkpoints need
-/// the stuck thread to execute IL, and it executes none — see the Polly `ObjectPool.Get` mutants,
-/// which park a test on a raw <c>ManualResetEvent.WaitOne()</c> forever at ~8% process CPU (so
-/// process-level idleness detects nothing either). Silence is the one signal left.</param>
+/// the stuck thread to execute IL, and it executes none — a test parked on a raw
+/// <c>ManualResetEvent.WaitOne()</c> forever uses little process CPU, so process-level idleness detects
+/// nothing either. Silence is the one signal left.</param>
 internal readonly record struct ColdBudget(int EstimatedRunMs, int DeadlineMs, int HardKillMs, int StallMs)
 {
     /// <summary>Multiple of one clean suite run that a mutated run may take before we call it hung.</summary>
     private const double BaselineHeadroom = 4.0;
     /// <summary>Fixed slack for what a fresh process pays and a warm host does not: process start,
     /// assembly load, and JIT of the whole suite from cold. Small because the headroom already covers
-    /// it: on the nine real targets measured, every cold run that finished stayed well inside the
-    /// budget, the closest being Shouldly's 13.4 s against 26 s. A single hung mutant holds the whole
-    /// run open for this budget: Polly sat 43 s on one whose suite takes 5 s (#397).</summary>
+    /// it, and a single hung mutant holds the whole run open for this budget.</summary>
     private const int ColdStartSlackMs = 5_000;
     /// <summary>Floor: 4× a fast suite is a couple of seconds, and the guard must never fire on
     /// ordinary variance — a loaded box, a GC pause, a mutant that legitimately slows a path. A false
-    /// timeout costs a wrong verdict, so the floor keeps a wide margin: across 6,120 green cold runs in
-    /// this box's traces on suites whose 4 × wall + slack sits under 10 s, the slowest took 4.1 s. It is
-    /// also what one hung cold mutant costs a small suite: at 20 s it was half of Stateless's 34 s run
-    /// (#566).</summary>
+    /// timeout costs a wrong verdict, so the floor keeps a wide margin; it is also what one hung cold
+    /// mutant costs a small suite, so it stays well short of a small suite's whole run.</summary>
     private const int DeadlineFloorMs = 10_000;
     /// <summary>Cap: past this, continuing to wait is worse than scoring the mutant a timeout — unless
     /// one clean cold run of the suite already comes near it (see <see cref="CapEstimateMultiple"/>).</summary>
     private const int DeadlineCapMs = 110_000;
     /// <summary>The cap never sits below this multiple of the estimated cold run. A fixed cap is a
-    /// false kill on a suite whose clean cold run takes most of it: NodaTime's green cold runs take
-    /// 84–97 s at load ~20, and at load ~268 its coverage pass measured 163 s and 38 of the first 40
-    /// cold mutants hit the 110 s hard kill and were scored timeouts, survivors included (#566). Three,
-    /// because the slowest green cold run in this box's traces on suites estimated at 20 s or more
-    /// took 2.27 × its estimate (3,626 runs; dotnet-outdated, whose tests spawn dotnet).</summary>
+    /// false kill on a suite whose clean cold run takes most of it, and under heavy load scores
+    /// survivors as timeouts. Three, because a green cold run rarely takes much over twice its estimate.</summary>
     private const int CapEstimateMultiple = 3;
     /// <summary>How long after the cooperative deadline should have fired we kill the process
     /// ourselves. Only reached when the mutant hangs somewhere the woven checkpoints cannot see (a
@@ -146,9 +137,9 @@ internal readonly record struct ColdBudget(int EstimatedRunMs, int DeadlineMs, i
     /// whole clean run means nothing is progressing.
     /// <para>
     /// Deliberately NOT the slowest per-test baseline timing. Those are accumulated per test CASE, and
-    /// a data-driven theory sums every row into one case — Polly has cases totalling 8s+ whose
-    /// individual rows are milliseconds apart, which sized the window at the deadline and made the
-    /// guard inert. A theory reports each row, so rows keep the run audibly alive anyway.
+    /// a data-driven theory sums every row into one case, whose individual rows are milliseconds apart:
+    /// sized off that, the window reaches the deadline and the guard is inert. A theory reports each
+    /// row, so rows keep the run audibly alive anyway.
     /// </para></summary>
     private const double StallHeadroom = 2.0;
     /// <summary>Floor on the silence window, so the stall guard never fires on a GC pause or a
@@ -156,7 +147,7 @@ internal readonly record struct ColdBudget(int EstimatedRunMs, int DeadlineMs, i
     private const int StallFloorMs = 5_000;
 
     /// <summary>What a clean cold run is expected to take, for telling a hang far past it from one a busy machine
-    /// could have caused (#612): <see cref="EstimatedRunMs"/>, or 0 when the baseline wall was never measured and the
+    /// could have caused: <see cref="EstimatedRunMs"/>, or 0 when the baseline wall was never measured and the
     /// estimate is only the process start.</summary>
     public int ExpectedRunMs => EstimatedRunMs > ProcessStartMs ? EstimatedRunMs : 0;
 

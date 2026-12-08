@@ -8,8 +8,8 @@ using System.Text.Json.Serialization;
 namespace Mutato.Cli;
 
 /// <summary>
-/// <c>mutato mcp</c> (#641): an MCP server on stdio that lets a coding agent operate mutato. Line-delimited JSON-RPC
-/// 2.0, hand-rolled with no SDK, modelled on dotnet-outdated's server: a switch on the method name, the modern
+/// <c>mutato mcp</c>: an MCP server on stdio that lets a coding agent operate mutato. Line-delimited JSON-RPC
+/// 2.0, hand-rolled with no SDK: a switch on the method name, the modern
 /// protocol version declared per request in <c>_meta</c>, and the older <c>initialize</c> handshake.
 ///
 /// A run takes minutes to hours, so no tool runs one: <c>start_run</c> starts a detached run and returns its id, and

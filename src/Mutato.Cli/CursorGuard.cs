@@ -6,9 +6,7 @@ namespace Mutato.Cli;
 /// Hides the terminal cursor while a live region owns the screen. The inline live host
 /// re-parks the cursor at the region's first cell after every frame, so without this a
 /// solid block sits over the first character of the header for the whole render
-/// ("▉otnet-mutato"). (The README demo still shows that block: the SVG-capable VHS fork
-/// paints its own cursor overlay from the tracked position and ignores DECTCEM, so the
-/// recording can't pick this fix up until the recorder honours hide/show.)
+/// ("▉otnet-mutato").
 ///
 /// The hide itself is <see cref="Terminal.HideCursor"/> — the library's DECTCEM scope,
 /// which no-ops (an empty scope, zero bytes written) when output is redirected or the
@@ -23,8 +21,7 @@ namespace Mutato.Cli;
 /// Ctrl-C either calls <see cref="Environment.Exit"/> (AbortSignal.RequestAbort, exit
 /// 130) — which never unwinds the live task's stack but does raise ProcessExit — or,
 /// signal-delivered, terminates the process straight from the CancelKeyPress handler
-/// with no managed exit at all (verified: the run dies of SIGINT with the hide as the
-/// last cursor byte written). A tool that leaves the user's cursor invisible is worse
+/// with no managed exit at all. A tool that leaves the user's cursor invisible is worse
 /// than the artifact being fixed, so the first real hide installs a ProcessExit backstop
 /// and AbortSignal calls <see cref="RestoreNow"/> on its kill paths before letting the
 /// process die. Both re-show iff a hide is still outstanding, with the raw show

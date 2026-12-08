@@ -30,10 +30,9 @@ internal sealed class BuildTooling
     readonly bool plain;
     // Every child `dotnet` (build / msbuild / --version) runs with this as its working
     // directory — the TARGET repo's tree — so global.json resolves the SAME SDK the real
-    // build would, regardless of where mutato itself was launched from. Without it, running
-    // mutato from a dir whose global.json pins an older SDK made the child build inherit that
-    // SDK and fail to even evaluate a newer TFM the target declares (SuperLinq net11.0 →
-    // NETSDK1045), and could feed the wrong Roslyn csc to the wrapper (CS9057).
+    // build would, regardless of where mutato itself was launched from. Otherwise a global.json
+    // pinning an older SDK there fails a newer TFM (NETSDK1045) or feeds the wrapper the wrong
+    // Roslyn csc (CS9057).
     readonly string projectDir;
     // Redirects every build AND every property read into a private output tree (see
     // IsolationProps). Empty when --shared-output opts back out.
@@ -41,9 +40,8 @@ internal sealed class BuildTooling
 
     /// <summary>The MSBuild Configuration every build AND every property read runs under
     /// (--configuration, default Debug). One value for both, or TargetPath /
-    /// IntermediateOutputPath would name the other configuration's output. Debug stays the
-    /// default so nothing moves for existing users; Release exists for suites that are only
-    /// green optimised (allocation / GC-lifetime / timing assertions — Kevlar, Dekaf: #389),
+    /// IntermediateOutputPath would name the other configuration's output. Release exists for
+    /// suites that are only green optimised (allocation / GC-lifetime / timing assertions),
     /// and so that `#if DEBUG` code the target never ships is not mutated and scored.</summary>
     public string Configuration
     {
@@ -51,14 +49,14 @@ internal sealed class BuildTooling
     }
 
     /// <summary>A failed build throws <see cref="BuildFailedException"/> instead of printing its errors and ending the
-    /// process: set while a run builds suites discovery found, which it can leave out (#765).</summary>
+    /// process: set while a run builds suites discovery found, which it can leave out.</summary>
     public bool FailSoft
     {
         get; set;
     }
 
     /// <summary>The instrumentation records this run has said (<see cref="UnsaidRecoveryLines"/>): a target every suite
-    /// reaches is read once per suite build, and akka.net printed one record 40 times (#856).</summary>
+    /// reaches is read once per suite build, so each is said only once.</summary>
     internal HashSet<string> RecoverySaid
     {
         get;
@@ -124,24 +122,18 @@ internal sealed class BuildTooling
     // not tracked compile inputs — so from MSBuild's view NOTHING changed. The mutated dll is
     // simply newer than every input, the next `dotnet build` is a legitimate no-op, and the
     // mutants persist until something forces a recompile. A later Debug `pack`/`publish` then
-    // ships them (verified: the nupkg carried the mutated assembly byte-for-byte). They are
-    // inert — ActiveId 0 = original behaviour, ids start at 1 — but they carry a 2.5x size
-    // bloat, a IsActive/Hit call at every mutation point, and an env var (MUTANT_ACTIVE_ID) that
-    // switches them on. Cheap to avoid, invisible if not.
+    // ships them: inert at ActiveId 0, but bloated, with a IsActive/Hit call at every mutation
+    // point and an env var (MUTANT_ACTIVE_ID) that switches them on.
     //
     // There is no cache-busting lever that fixes this, because the incremental check is
     // CORRECT — the inputs really are identical. So don't share the directory. Relative
     // paths resolve per project directory and global properties flow across ProjectReference,
-    // so the whole graph relocates to its own obj/mutato + bin/mutato-<config>. This also stops mutato
-    // trashing the user's incremental state: their Debug obj/ is left intact, so the next real
-    // build is a no-op instead of the full rebuild our --no-incremental used to force.
+    // so the whole graph relocates to its own obj/mutato + bin/mutato-<config>, and the user's own
+    // obj/ keeps its incremental state.
     //
-    // Overriding both base paths also wins cleanly over UseArtifactsOutput repos (verified:
-    // artifacts/ untouched, no NETSDK warning), so this stays a single code path. ArtifactsPath
-    // was the tidier-looking knob but is NOT usable here: a repo that sets its own BaseOutputPath
-    // silently BEATS it (verified — output went to the repo's path, no warning), and an isolation
-    // mechanism that can fail silently is the very thing we're removing. Global properties can't
-    // be reassigned by a project, so the base-path pair always wins.
+    // Overriding both base paths also wins cleanly over UseArtifactsOutput repos. ArtifactsPath is
+    // NOT usable here: a repo that sets its own BaseOutputPath silently beats it. Global properties
+    // can't be reassigned by a project, so the base-path pair always wins.
     //
     // The catch: the SDK derives its default-glob excludes FROM these paths
     // (DefaultItemExcludes gets "$(BaseOutputPath)/**;$(BaseIntermediateOutputPath)/**"), so
@@ -154,9 +146,8 @@ internal sealed class BuildTooling
     //
     // One relative BaseIntermediateOutputPath also gives every project in a FOLDER the same restore
     // output, because MSBuildProjectExtensionsPath (project.assets.json, nuget.g.props/targets) defaults
-    // to it. A repo with several project files in one folder keeps them apart in its own build (#680:
-    // Humanizer's three analyzer projects, one artifacts/obj/<project>/ each), but under isolation the
-    // last restore won and the others compiled against its assets: CS0518 everywhere, or NETSDK1005.
+    // to it. A repo with several project files in one folder keeps them apart in its own build, but
+    // under one shared path the last restore wins and the others compile against its assets.
     // A global property can't name the project, so a second file sets the path per project,
     // obj/mutato/<project>/, through CustomBeforeDirectoryBuildProps. It has to be that hook:
     // Microsoft.Common.props defaults MSBuildProjectExtensionsPath and imports nuget.g.props right
@@ -227,16 +218,15 @@ internal sealed class BuildTooling
         ];
     }
 
-    // #571: a build step that hardcodes bin/$(Configuration) instead of $(OutDir) can't follow the
-    // redirect. Markdig runs `dotnet ../SpecFileGen/bin/$(Configuration)/$(TargetFramework)/
-    // SpecFileGen.dll` before compiling its tests, so on a fresh clone the build fails on a file
-    // that only mutato's tree holds, and a plain `dotnet build` first makes it pass. Say so when
+    // A build step that hardcodes bin/$(Configuration) instead of $(OutDir) can't follow the
+    // redirect, so on a fresh clone the build fails on a file that only mutato's tree holds, and
+    // a plain `dotnet build` first makes it pass. Say so when
     // the errors name a missing bin/<config>/ path whose bin/mutato-<config>/ counterpart exists:
     // that shape is the redirect's doing, not the target's. Building the tool project normally is
     // safe (no wrapper, so no mutants), but mutato leaves the user's own output to the user.
     // The command it suggests is a plain build of <paramref name="builtProject"/>, the project whose
-    // build failed, rather than of each project the errors name (#614): MSBuild stops at the first
-    // missing file, so Parlot asked for src/Parlot, then on the rerun for src/Samples. One plain
+    // build failed, rather than of each project the errors name: MSBuild stops at the first missing
+    // file, so naming only those takes one rerun per file. One plain
     // build of the project mutato built writes the output of every project it references; an owner
     // outside that graph is still named on its own.
     internal static string? OutputRedirectHint(string buildErrors, string configuration, string relativeTo,
@@ -263,15 +253,15 @@ internal sealed class BuildTooling
                     : $"  Build {Path.GetFileName(builtProject)} normally once, which writes the bin/{configuration}/ output of"
                     + " every project it references, then rerun mutato:",
             .. builds.Select(b => "    " + b),
-            // A build-time input (#857): lunet copies its extractor's bin/$(Configuration) output as Content, which the
-            // tests then run. The plain build makes the copy, so what the tests run from it is never mutated.
+            // A build-time input: a project can copy another's bin/$(Configuration) output as Content for the tests to
+            // run. The plain build makes the copy, so what the tests run from it is never mutated.
             $"  What the build takes from bin/{configuration}/ is then your own, unmutated build: a test that runs that copy",
             "  runs none of that project's mutants.",
         ]);
     }
 
     /// <summary>The paths under a project's bin/&lt;config&gt;/ that <paramref name="lines"/> name, that aren't there,
-    /// and whose bin/mutato-&lt;config&gt;/ counterpart is (#571, #828): the redirect's doing, not the project's. Each
+    /// and whose bin/mutato-&lt;config&gt;/ counterpart is: the redirect's doing, not the project's. Each
     /// with the folder that owns it and the counterpart, in the order first named, once each.</summary>
     /// <param name="fallbackBase">Where a relative path resolves on a line that names no project or file to resolve it
     /// against: a test process's working directory, for a failure that names a process or file as the test gave it.
@@ -356,7 +346,7 @@ internal sealed class BuildTooling
     }
 
     /// <summary>The plain builds that write the bin/&lt;config&gt;/ output of <paramref name="owners"/>: one of
-    /// <paramref name="builtProject"/>, which writes the output of every project it references (#614), after one of
+    /// <paramref name="builtProject"/>, which writes the output of every project it references, after one of
     /// each owner outside its graph; one per owner when no project is given. With how many owners are outside.</summary>
     internal static (IReadOnlyList<string> Builds, int Outside) PlainBuilds(IEnumerable<string> owners,
         string configuration, string relativeTo, string? builtProject)
@@ -456,7 +446,7 @@ internal sealed class BuildTooling
             $"tf: {projTf}",
             // A configuration switch is invisible to MSBuild's check — each configuration has
             // its own obj dir, up to date on its own terms — so a catalog is only ever valid for
-            // the configuration that built it (#389, #393). The per-configuration catalog names
+            // the configuration that built it. The per-configuration catalog names
             // (InstrumentCache) already keep them apart; this line is what makes a stray reuse
             // across them impossible, and lets `cat` on the stamp say which one built it.
             $"configuration: {configuration}",
@@ -503,7 +493,7 @@ internal sealed class BuildTooling
 
     /// <summary>Why this build can't route <paramref name="proj"/>'s compile through its wrapper, or null when it can:
     /// <see cref="BuildViaWrapper"/> redirects the Fsc task only when fsc-mutato and the SDK's fsc.dll are both there,
-    /// and otherwise the plain compiler builds an F# target (#865 review).</summary>
+    /// and otherwise the plain compiler builds an F# target.</summary>
     public string? NotWrappedWhy(string proj) => NotWrappedWhy(proj, fscWrapperPath, fscPath);
 
     internal static string? NotWrappedWhy(string proj, string fscWrapper, string fsc) =>
@@ -521,9 +511,9 @@ internal sealed class BuildTooling
     // bust, so it can never outlive the build it describes). For the disabled cache the
     // catalog is a per-run temp with no reusing run to serve, so delete the sidecar after
     // reporting rather than leaking one per run.
-    // Files from NuGet packages (#645) take the same route through their own sidecar.
-    // A skip that takes most or all of the target's source is said as a warning naming the flag (#822): the dadhi
-    // libraries' hand-written source carried the header, and the one-liner was all that said the run had nothing left.
+    // Files from NuGet packages take the same route through their own sidecar.
+    // A skip that takes most or all of the target's source is said as a warning naming the flag: hand-written source
+    // can carry the generated header, and the one-liner alone wouldn't say why the run had nothing left.
     /// <returns>What the compile of <paramref name="target"/> skipped as generated, for the run to say why it has
     /// nothing to mutate.</returns>
     internal static GeneratedSkip ReportSkippedSources(string catFile, string target, bool persisted = true)
@@ -550,7 +540,7 @@ internal sealed class BuildTooling
         return generated;
     }
 
-    /// <summary>Read back the instrumentation's own ledger (#238) and print what it lost.
+    /// <summary>Read back the instrumentation's own ledger and print what it lost.
     /// Null when no record is on disk. On a bail it is returned without printing: the caller
     /// reports the verdict instead of a per-file breakdown.
     /// <para><paramref name="persisted"/> false is the disabled (--shared-output) cache,
@@ -607,7 +597,7 @@ internal sealed class BuildTooling
         return compiles;
     }
 
-    /// <summary>The guard for #605: more than one compile of the target was instrumented in one build, and
+    /// <summary>More than one compile of the target was instrumented in one build, and
     /// each wrote the one catalog, so it describes whichever finished last, not necessarily the assembly the
     /// tests load. Says so and returns true; the caller refuses the run rather than report verdicts against
     /// mutants that may not be the ones that ran.</summary>
@@ -638,7 +628,7 @@ internal sealed class BuildTooling
     public static void SayBailed(InstrumentationRecovery bail)
     {
         Console.Error.WriteLine($"instrumentation bailed to pass-through — {bail.Reason}");
-        // A wrapper that failed in itself (#853) records no files: what it collected went with the failure.
+        // A wrapper that failed in itself records no files: what it collected went with the failure.
         Console.Error.WriteLine(bail.Collected == 0 && bail.Files.Length == 0
             ? "  the target built UNMUTATED, so there is nothing to score."
             : $"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; " +
@@ -717,7 +707,7 @@ internal sealed class BuildTooling
         // Stamp matches -> build incrementally and let MSBuild's up-to-date check decide
         // whether the target recompiles (an unchanged target reuses the instrumented obj
         // assembly and the persisted catalog; a changed one rewrites both via the wrapper).
-        // Stamp differs -> the whole graph recompiles, exactly the pre-cache behaviour.
+        // Stamp differs -> the whole graph recompiles.
         if (!cache.CanReuse)
         {
             cache.Invalidate();
@@ -735,9 +725,8 @@ internal sealed class BuildTooling
         var recovery = ReportRecovery(catFile, cache.Persisted, RecoverySaid, (proj, projTf));
         if (recovery is { Bailed: true } bailed)
         {
-            // The build SUCCEEDED — it just built an unmutated assembly. Without the
-            // sidecar this surfaced as a missing catalog, which reads as an mutato bug
-            // rather than as the engine failing open on an unattributable compile error.
+            // The build SUCCEEDED — it just built an unmutated assembly. Say so, or a missing
+            // catalog reads as a mutato bug rather than as the engine failing open.
             SayBailed(bailed);
             return null;
         }
@@ -787,19 +776,14 @@ internal sealed class BuildTooling
     // A mutato build is private and non-authoritative: it only has to compile to valid IL and run.
     // Analyzer and code-style feedback on it is meaningless, and a repo that runs TreatWarningsAsErrors
     // is one newer-SDK analyzer-severity bump away from a build that fails on rules its own CI never
-    // flagged: with no global.json to pin the SDK, latest-recommended turned IDE0008/IDE0300 into
-    // warnaserror across the WHOLE build (Dekaf). The wrapper shields the instrumented target itself
+    // flagged. The wrapper shields the instrumented target itself
     // (/warnaserror- + a severity=none analyzerconfig), but the test project and its sibling deps build
     // unrewritten. Global /p: values beat project-set ones, so these cover every project in the build.
     //
     // RunAnalyzers=false hands csc /skipanalyzers+: no diagnostic analyzer runs, while source
-    // generators and diagnostic SUPPRESSORS still do (checked on SDK 8.0.424, 9.0.317 and 10.0.403:
-    // NUnit.Analyzers' CS8618 suppressor still hides a CS8618 an .editorconfig raised to error), so a
-    // warning a suppressor hid stays hidden. The severity=none config only HID analyzer diagnostics,
-    // the analyzers still ran, and they cost: full test-project rebuilds took 22-51% less CPU without
-    // them (MoreLINQ, NodaTime, Scriban, Markdig), and Parlot's build fell from 56 s to 27 s wall (one
-    // third-party analyzer spent 125 s on Parlot.Tests). Skipping them also covers an analyzer rule an
-    // .editorconfig sets to `severity = error`, which the demotions below can't reach.
+    // generators and diagnostic SUPPRESSORS still do, so a warning a suppressor hid stays hidden.
+    // Skipping analyzers rather than hiding their diagnostics saves their CPU, and also covers a rule
+    // an .editorconfig sets to `severity = error`, which the demotions below can't reach.
     // TreatWarningsAsErrors=false leaves a per-ID WarningsAsErrors list (`nullable`, CS-numbers) in
     // force, and a newer SDK's new warnings in it fail the build the same way, so it is cleared too.
     // A compiler warning an .editorconfig raises to error still fails, as it does in the repo's own
@@ -1065,7 +1049,7 @@ internal sealed class BuildTooling
         Environment.Exit(1);
     }
 
-    /// <summary>The lines a command MSBuild ran printed as its own errors, when the build failed on that command (#857):
+    /// <summary>The lines a command MSBuild ran printed as its own errors, when the build failed on that command:
     /// MSB3073 (an <c>Exec</c>), MSB3075 or MSB6006 (a tool task) say only that it exited with a code, and its reason is
     /// in the full output (GitVersion's "Please ensure that the repository is an unshallow clone" on a shallow CI clone).
     /// A line that says <c>error</c>, <c>fatal</c> or <c>Unhandled exception</c>, not MSBuild's own diagnostics or
@@ -1151,7 +1135,7 @@ internal sealed class BuildTooling
     public string[] DetectTfms(string proj)
     {
         var read = ReadTfms(proj);
-        // Under FailSoft a suite discovery found is left out, as a failed build leaves it out (#823), and the run goes on.
+        // Under FailSoft a suite discovery found is left out, as a failed build leaves it out, and the run goes on.
         if (FailSoft && (!read.Evaluated || read.Tfms.Length == 0))
         {
             throw new BuildFailedException(proj, read.Evaluated
@@ -1171,7 +1155,7 @@ internal sealed class BuildTooling
     }
 
     /// <summary>As <see cref="DetectTfms"/>, but null where the project can't be evaluated or declares no TFM, rather
-    /// than ending the run: for a suite discovery found, which its build may still leave out (#823).</summary>
+    /// than ending the run: for a suite discovery found, which its build may still leave out.</summary>
     public string[]? TryDetectTfms(string proj) => ReadTfms(proj) is { Evaluated: true, Tfms.Length: > 0 } read
         ? read.Tfms
         : null;
@@ -1181,7 +1165,7 @@ internal sealed class BuildTooling
     sealed record TfmRead(bool Evaluated, string[] Tfms, int ExitCode, string Stdout, string Stderr);
 
     // Both properties in one evaluation, once per project for the whole run: a run of several suites reads each suite's
-    // TFMs before building any of them (#823), and again as it builds each.
+    // TFMs before building any of them, and again as it builds each.
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<TfmRead>> tfmReads =
         new(PathCanon.Comparer);
 
@@ -1254,10 +1238,8 @@ internal sealed class BuildTooling
 
         // An evaluation that fails prints its diagnostic on STDOUT where the value/JSON would
         // be ("MSBUILD : error MSB4025: The project file could not be loaded…") and exits
-        // non-zero. Reading that as a property value is how a broken project file used to
-        // surface as a JsonReaderException from deep inside the parser — or, for a single
-        // name, as the error text silently standing in for a TargetPath. Fail here instead,
-        // printing what MSBuild said verbatim.
+        // non-zero. Read as a property value, that text would stand in for a TargetPath or break
+        // the JSON parser, so fail here instead, printing what MSBuild said verbatim.
         var read = TryReadProps(names, outp, out var values);
         return (p.ExitCode == 0 && read, values, p.ExitCode, outp, perr.Result.Trim());
     }
@@ -1334,10 +1316,8 @@ internal sealed class BuildTooling
     // for how the search mirrors what the task would have done. We must match the SDK the target
     // dir actually resolves to (its global.json), NOT merely the machine-newest SDK — csc
     // and the analyzers MSBuild feeds it come from the same Roslyn, and a mismatch trips
-    // CS9057 ("analyzer references a newer compiler than the currently running version").
-    // That bites with side-by-side previews: `dotnet build` honours global.json (e.g.
-    // rollForward to 11.0.100-preview.5, Roslyn 5.8) while a naive newest-scan can land on
-    // preview.4 (Roslyn 5.7). So resolve the target's SDK version first and use its csc.
+    // CS9057 ("analyzer references a newer compiler than the currently running version"),
+    // e.g. with side-by-side previews. So resolve the target's SDK version first and use its csc.
     static (string dotnet, string cscDll) FindCsc(string projectDir)
     {
         var hostName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
@@ -1421,11 +1401,8 @@ internal sealed class BuildTooling
     // <FscToolPath>$([System.IO.Path]::GetDirectoryName($(DOTNET_HOST_PATH)))</FscToolPath>.
     //
     // DOTNET_ROOT is NOT part of that chain. It tells an apphost where to find a RUNTIME; no
-    // part of the build consults it to find a compiler. Probing it FIRST — and otherwise only
-    // two hardcoded install paths — is why a side-by-side install (dotnetup, asdf, a CI
-    // tarball, any SDK not in /usr/share) failed here while `dotnet build` in the same shell
-    // worked fine. It stays, last, because it is a common manual override and costs nothing
-    // to honour once the real chain has had its say.
+    // part of the build consults it to find a compiler. It comes last, because it is a common
+    // manual override and costs nothing to honour once the real chain has had its say.
     internal static List<string> CandidateDotnetRoots(
         Func<string, string?> getEnv,
         Func<string, bool> fileExists,

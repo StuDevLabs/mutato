@@ -12,7 +12,7 @@ using static Mutato.Cli.RunCards;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The interactive run, drawn as cards (E56, variant "panels"; parts in <see cref="RunCards"/>):
+/// The interactive run, drawn as cards (parts in <see cref="RunCards"/>):
 /// <code>
 ///   ◆ mutato      what is mutated, against which tests, with which settings    (SetupLog, when the build starts)
 ///   prepare       build ✓ · host · mutants · coverage pass · recheck, then the notes they produced
@@ -31,8 +31,7 @@ namespace Mutato.Cli;
 /// </para>
 /// <para>
 /// Notes keep the plain prose the engine writes; <see cref="CardNote"/> reads its topic and warning mark back
-/// out, so the plain output stays byte-identical. Before this, live mode had one note slot, and each note
-/// overwrote the last.
+/// out, so the plain output stays byte-identical.
 /// </para>
 /// </summary>
 internal sealed class LiveRunUi : RunUi
@@ -765,7 +764,7 @@ internal sealed class LiveRunUi : RunUi
             Mk(Phase("warm", Warm, s.WarmS, Share(s.WarmS))));
         if (s.Unverified > 0)
         {
-            // Under survived, where the reader looks for it (#682).
+            // Under survived, where the reader looks for it.
             charts.Children.Insert(2, Mk(Outcome("unverified", Gold, s.Unverified, "first touch, not in the score")));
         }
         if (s.ColdS > 0)

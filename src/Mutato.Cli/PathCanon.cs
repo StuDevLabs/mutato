@@ -17,7 +17,7 @@ internal static class PathCanon
     // a phantom CS0234/CS0246 on types that only arrive through the reference (or worse,
     // builds without them). MSBuild's own P2P build is identity-insensitive, so the direct
     // assembly reference still works and the failure looks impossible. Resolve every
-    // symlinked component up front so each path handed to MSBuild is the real one. (#23)
+    // symlinked component up front so each path handed to MSBuild is the real one.
     public static string Full(string path)
     {
         path = Path.GetFullPath(path);

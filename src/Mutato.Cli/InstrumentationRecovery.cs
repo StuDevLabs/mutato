@@ -12,14 +12,13 @@ internal sealed record RecoveryFile(string File, int Collected, int Kept, Recove
     public int Lost => Collected - Kept;
 
     /// <summary>The file went whole — the loss that matters most, because its blast radius
-    /// is the file rather than the arm (Fantomas.Core's `CodePrinter.fs` is 4,121 lines and
-    /// 492 candidates, lost to one unattributable type error).</summary>
+    /// is the file rather than the arm: one unattributable type error can lose hundreds of candidates.</summary>
     public RecoveryLoss? Revert => Array.Find(Losses, l => l.Reverted);
 }
 
 /// <summary>
 /// The instrumentation's own ledger, read back from the sidecar both wrappers write beside
-/// the catalog — fsc-mutato since #238, csc-mutato since #430, in one shape. The catalog is
+/// the catalog, in one shape. The catalog is
 /// a flat array of SURVIVING mutants, so without this a run has no way to say what it
 /// lost: a score is quoted against the mutants that made it through instrumentation, never
 /// against the candidates the source actually holds.
@@ -32,7 +31,7 @@ internal sealed record InstrumentationRecovery(
 {
     /// <summary>The wrapper forwarded the ORIGINAL argv: the assembly built unmutated and
     /// there is no catalog. Distinguishing this from a project with nothing to mutate is
-    /// half of what the sidecar exists for — both used to look like a missing file.</summary>
+    /// half of what the sidecar exists for — otherwise both look like a missing file.</summary>
     public bool Bailed => Outcome == "bail";
 
     public int Lost => Collected - Kept;
@@ -113,7 +112,7 @@ internal sealed record InstrumentationRecovery(
         {
             // The revert carries its OWN count, which is the number worth reading: an
             // arm-at-a-time drop costs one mutant, a revert costs every other mutant in the
-            // file. On Fantomas.Core that is 490 against 1 in the same row.
+            // file.
             var reasons = string.Join(", ", f.Losses.Select(l =>
                 l.Reverted
                     ? $"{l.Dropped:N0} lost when the {l.Reason} reverted the whole file"

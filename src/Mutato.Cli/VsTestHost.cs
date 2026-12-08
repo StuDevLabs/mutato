@@ -8,9 +8,8 @@ namespace Mutato.Cli;
 /// auto-selected only when no other host can take the suite (see <see cref="TestHostRegistry"/>). Everything
 /// ObjectModel-typed sits in Mutato.VsTestDriver, which binds the suite's own adapters and ObjectModel; this side keeps
 /// the coverage plumbing. The VSTest ABI has no ambient "current test", so execution is serial and the current test is
-/// a static cell the driver's CaseStarting/CaseFinished bracket (E33 probed genuinely serial execution under the
-/// driver's runsettings). The adapter ABI is synchronous, so both entry points run the tests on the calling thread and
-/// complete their Tasks synchronously: the warm loop preserves that thread.
+/// a static cell the driver's CaseStarting/CaseFinished bracket. The adapter ABI is synchronous, so both entry points
+/// run the tests on the calling thread and complete their Tasks synchronously: the warm loop preserves that thread.
 /// </summary>
 internal sealed class VsTestHost : ITestHost
 {
@@ -23,7 +22,7 @@ internal sealed class VsTestHost : ITestHost
     private static string? currentUid;
 
     // The uid is the same on every thread, so each change is a test boundary for the coverage memo: a hot loop then
-    // resolves each mutant once per test, not once per hit (#562).
+    // resolves each mutant once per test, not once per hit.
     internal static void SetCurrentUid(string? uid)
     {
         Volatile.Write(ref currentUid, uid);
@@ -39,7 +38,7 @@ internal sealed class VsTestHost : ITestHost
     {
         // Discovery runs once per worker, and it runs the suite's data sources: xUnit 2 pre-enumerates theory rows,
         // NUnit loads TestCaseSource. A row built in a static field is built here and never again, before any mutant is
-        // active, so neither a warm run nor a fresh worker's re-read sees a mutant in the code that built it (#763).
+        // active, so neither a warm run nor a fresh worker's re-read sees a mutant in the code that built it.
         // Record what discovery reaches under the "*" of a hit outside any test, as the other in-process hosts do:
         // that makes the mutant owe a cold run, which discovers with it active.
         MutantContext.Recording = true;
