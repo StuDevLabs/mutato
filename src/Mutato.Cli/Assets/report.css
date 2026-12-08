@@ -84,7 +84,7 @@ nav {
 }
 .score small { font: 500 11.5px var(--sans); color: var(--dim); letter-spacing: 0; margin-left: 6px }
 .score.good { color: var(--killed) } .score.warn { color: var(--suspect) } .score.bad { color: var(--survived) }
-/* #575: the score Stryker headlines (NoCoverage counted as survived), under the covered one. */
+/* The score Stryker headlines (NoCoverage counted as survived), under the covered one. */
 .allscore { margin-top: 6px; font-size: 11.5px; color: var(--dim) }
 tr.gm { display: none }
 tr.gm.open { display: table-row }
@@ -223,7 +223,7 @@ h2 { margin: 0; font: 650 18px var(--mono) }
   color: var(--survived);
 }
 
-/* #682: survivors not verified, shown apart from the ones that count. */
+/* Survivors not verified, shown apart from the ones that count. */
 .hero.u {
   border-color: color-mix(in srgb, var(--suspect) 35%, var(--line));
   background: color-mix(in srgb, var(--suspect) 6%, var(--panel));
@@ -369,7 +369,7 @@ td .meter i { transition: none }
 .badge.Unverified { background: color-mix(in srgb, var(--suspect) 16%, transparent); color: var(--suspect) }
 .badge.Pending { background: #1b2230; color: var(--pending) }
 .badge.Data { background: #171d28; color: var(--data) }
-/* #567: a qualifier beside the status badge, not a status of its own. */
+/* A qualifier beside the status badge, not a status of its own. */
 .badge.FirstTouch {
   background: color-mix(in srgb, var(--suspect) 12%, transparent); color: var(--suspect);
   margin-left: 4px; cursor: help;
@@ -379,7 +379,7 @@ td .cov {
   font: 10.5px var(--mono); color: var(--faint); display: block; margin-top: 3px;
   max-width: 62ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* A survivor's covering tests (#646): the names ellipsize, the "+N more" after them never does. */
+/* A survivor's covering tests: the names ellipsize, the "+N more" after them never does. */
 td .cov.split { display: flex; gap: 1ch; text-overflow: clip }
 td .cov.split .tnames { min-width: 0; overflow: hidden; text-overflow: ellipsis }
 td .cov.split .tmore { flex: none }
@@ -389,7 +389,7 @@ td .cov.split .tmore { flex: none }
 }
 .viewbtn:hover { border-color: var(--faint); color: var(--fg) }
 
-/* Trust banner (#170): a run-level caveat on the verdicts themselves. Deliberately loud and
+/* Trust banner: a run-level caveat on the verdicts themselves. Deliberately loud and
    full-width — it qualifies the score, so it must not read as a dismissible footnote. */
 .trust {
   /* row 1 of the two-row grid, so <main> keeps column 2 below it. Without the explicit

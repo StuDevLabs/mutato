@@ -1,4 +1,4 @@
-// The run history file (#501). Compiled at build time by Grpc.Tools into plain message classes, so reading
+// The run history file. Compiled at build time by Grpc.Tools into plain message classes, so reading
 // and writing it needs no reflection and stays AOT- and trim-safe.
 //
 // Compatibility: new fields take new numbers and old readers skip them, so adding one needs no version bump.
@@ -19,9 +19,9 @@ message HistoryFile {
   repeated Source sources = 3;
   // Sorted by key.
   repeated Entry entries = 4;
-  // What the second unmutated pass found, per build of the tests (#549).
+  // What the second unmutated pass found, per build of the tests.
   repeated Recheck rechecks = 5;
-  // What a run measured of its test processes' memory, per setup (#609).
+  // What a run measured of its test processes' memory, per setup.
   repeated Memory memory = 6;
 }
 
@@ -32,14 +32,13 @@ message Memory {
   string setup = 1;
   // The test class whose runs grew a lane most often, as --exclude-test-class takes it.
   string heaviest = 2;
-  // Before #643: the most any lane held, what it kept from mutant to mutant included, which sized every lane at the
-  // worst one's. No longer written, nor read: lane_reach_bytes replaces it.
+  // Retired: no longer written or read; lane_reach_bytes replaces it.
   uint64 lane_bytes = 3;
   // The most a cold run held: the coverage pass's first half, or a cold run measured larger.
   uint64 cold_bytes = 4;
   // Days since 1970-01-01 (UTC) when a run last wrote it.
   uint32 seen_day = 5;
-  // What a lane grows to running one mutant (#643): a fresh lane's size plus the growth at least LaneMemory.NameAfter
+  // What a lane grows to running one mutant: a fresh lane's size plus the growth at least LaneMemory.NameAfter
   // mutants reached in one run each.
   uint64 lane_reach_bytes = 6;
 }
@@ -117,9 +116,9 @@ message Entry {
   // The history's run count when a run last observed it: a verdict unobserved for two rotations is re-checked.
   uint32 seen_run = 11;
   // For a hang: the least whole multiple of its tests' unmutated time that any reading of its current streak ran,
-  // 0 when unknown (#612). A streak far past it in every reading is reused sooner.
+  // 0 when unknown. A streak far past it in every reading is reused sooner.
   uint32 hang_overrun = 12;
-  // Set when a second unmutated pass found the mutant first-touch only (#611): the key it holds under
+  // Set when a second unmutated pass found the mutant first-touch only: the key it holds under
   // (RunHistory.FirstTouchKey, the mutant's member and the whole suite by name and code). Which test fills a cache
   // first can change between runs, so a later pass can miss it; the mark keeps it first-touch until the key moves.
   optional fixed32 first_touch = 13;
