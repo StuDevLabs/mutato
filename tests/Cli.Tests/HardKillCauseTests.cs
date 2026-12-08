@@ -56,8 +56,8 @@ public class HardKillCauseTests
     [Test]
     public async Task A_worker_that_ended_itself_on_an_overstaying_test_says_so()
     {
-        await Assert.That(Cause(WarmHostLoop.OverstayExitCode, 400)).IsEqualTo(
-            $"a test overstayed its own budget, and the worker ended itself (exit code {WarmHostLoop.OverstayExitCode})");
+        await Assert.That(Cause(WorkerExit.Overstay, 400)).IsEqualTo(
+            $"a test overstayed its own budget, and the worker ended itself (exit code {WorkerExit.Overstay})");
     }
 
     [Test]

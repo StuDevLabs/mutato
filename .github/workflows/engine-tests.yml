@@ -217,7 +217,7 @@ jobs:
         with:
           global-json-file: global.json
 
-      # None of these three suites reads tests/fixtures, so this job skips their restore.
+      # None of these suites reads tests/fixtures, so this job skips their restore.
       # The rewriter suite first: in-process over the linked rewrite core, seconds not
       # minutes, and it fails fastest on operator/schemata regressions.
       - name: Rewriter suite
@@ -238,6 +238,11 @@ jobs:
       - name: CLI unit suite
         if: ${{ !cancelled() }}
         run: dotnet run --project tests/Cli.Tests/Cli.Tests.csproj -c Debug
+
+      # Worker unit suite: the warm loop and the hosts' pure pieces, in-process over the agent.
+      - name: Agent unit suite
+        if: ${{ !cancelled() }}
+        run: dotnet run --project tests/Agent.Tests/Agent.Tests.csproj -c Debug
 
       - name: Upload report sidecars
         if: ${{ !cancelled() }}

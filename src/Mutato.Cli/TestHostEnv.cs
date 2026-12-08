@@ -34,10 +34,10 @@ internal static class TestHostEnv
         // mismatch and skips building the diff nobody reads. An older Verify ignores both, and the quirk and the
         // snapshot recheck cover it. Set over any value the user has, as the diff tool is: a run that wrote
         // snapshots would score its own writes.
-        if (SuiteQuirks.Enabled)
+        if (QuirkSwitches.Enabled)
         {
-            psi.Environment[SuiteQuirks.VerifyAssertOnlyVariable] = "true";
-            psi.Environment[SuiteQuirks.VerifyFailFastVariable] = "true";
+            psi.Environment[QuirkSwitches.VerifyAssertOnlyVariable] = "true";
+            psi.Environment[QuirkSwitches.VerifyFailFastVariable] = "true";
         }
 
         // The GitHub Actions job summary. Test frameworks that ship a GitHub reporter (TUnit's

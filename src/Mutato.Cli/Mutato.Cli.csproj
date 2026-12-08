@@ -39,6 +39,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The worker contract (src/Mutato.Agent/Contract): what the CLI and the agent in the suite's process both
+         compile. The rest of the agent never compiles into the CLI. -->
+    <Compile Include="..\Mutato.Agent\Contract\*.cs" Link="WorkerContract\%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The CLI↔wrapper instrumentation contract, source-linked into this
          project AND Mutato.CscWrapper: the wrapper is a standalone exe with no shared
          assembly, and the pair ship together, so one source file is the one definition. -->

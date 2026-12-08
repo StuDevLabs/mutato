@@ -18,26 +18,12 @@ namespace Mutato.Cli;
 /// snapshot file, which the suite's own runs still catch.</para>
 ///
 /// <para>Only public API is touched, by name. If a Verify lacks it (11–18 have the check but no
-/// switch) or a future one renames it, the quirk reports <see cref="Outcome.Unsupported"/> and changes
+/// switch) or a future one renames it, the quirk reports <see cref="QuirkOutcome.Unsupported"/> and changes
 /// nothing; the orchestrator then runs the in-process idempotence check, so the run still says
 /// whether its warm verdicts can be trusted rather than scoring the fallout silently.</para>
 /// </summary>
 internal static class SuiteQuirks
 {
-    // Ordered by severity: a library loaded into two contexts reports its worst outcome.
-    internal enum Outcome
-    {
-        Applied,
-        Unsupported,
-        Failed
-    }
-
-    internal const string VerifyUniquePrefix = "verify-unique-prefix";
-
-    /// <summary>Verify 33.9+'s modes for external runners, which every suite process starts with (TestHostEnv).</summary>
-    internal const string VerifyAssertOnlyVariable = "Verify_AssertOnly";
-    internal const string VerifyFailFastVariable = "Verify_FailFast";
-
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, QuirkNotice> results = new();
 
     /// <summary>What happened, one entry per quirk that found its library — empty for a suite that
@@ -45,13 +31,9 @@ internal static class SuiteQuirks
     /// has run and anything it loads has loaded.</summary>
     internal static IReadOnlyCollection<QuirkNotice> Results => results.Values.ToList();
 
-    /// <summary>Off under the escape hatch, the A/B switch the regression fixture uses to prove the quirks are
-    /// what make it pass. It turns off Verify's assert-only and fail-fast modes as well (TestHostEnv).</summary>
-    public static bool Enabled => EnvKnobs.NoQuirks.Value != "1";
-
     public static void Install()
     {
-        if (!Enabled)
+        if (!QuirkSwitches.Enabled)
         {
             return;
         }
@@ -76,7 +58,7 @@ internal static class SuiteQuirks
             "AssertOnly",
             BindingFlags.Public | BindingFlags.Static,
             Type.EmptyTypes) is not null
-        && Environment.GetEnvironmentVariable(VerifyAssertOnlyVariable) == "true"
+        && Environment.GetEnvironmentVariable(QuirkSwitches.VerifyAssertOnlyVariable) == "true"
             ? " (assert-only, fail-fast)"
             : "";
 
@@ -98,20 +80,24 @@ internal static class SuiteQuirks
                 Type.EmptyTypes);
             if (disable is null)
             {
-                Record(new QuirkNotice(VerifyUniquePrefix, Outcome.Unsupported,
+                Record(new QuirkNotice(QuirkSwitches.VerifyUniquePrefix, QuirkOutcome.Unsupported,
                     $"{version} has no public VerifierSettings.DisableRequireUniquePrefix()"));
                 return;
             }
 
             disable.Invoke(null, null);
-            Record(new QuirkNotice(VerifyUniquePrefix, Outcome.Applied, version + AssertOnlyNote(assembly)));
+            Record(
+                new QuirkNotice(
+                    QuirkSwitches.VerifyUniquePrefix,
+                    QuirkOutcome.Applied,
+                    version + AssertOnlyNote(assembly)));
         }
         catch (Exception ex)
         {
             // Typically "must be called prior to any Verify has run": something verified before the
             // load hook could act. Report it; never take the worker down over a quirk.
             var inner = ex is TargetInvocationException { InnerException: { } ie } ? ie : ex;
-            Record(new QuirkNotice(VerifyUniquePrefix, Outcome.Failed,
+            Record(new QuirkNotice(QuirkSwitches.VerifyUniquePrefix, QuirkOutcome.Failed,
                 $"{version}: {inner.GetType().Name}: {inner.Message.Split('\n')[0].Trim()}"));
         }
     }

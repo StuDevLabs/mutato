@@ -60,6 +60,7 @@ dotnet run --project tests/Engine.Tests         # slower: full mutato runs over 
     or screens, which the backstop would otherwise mask
     ([`docs/arch/06-fsharp-collect-tier.md`](docs/arch/06-fsharp-collect-tier.md)).
 - `tests/Cli.Tests` — CLI unit tests.
+- `tests/Agent.Tests` — worker unit tests: the warm loop and the hosts' pure pieces.
 
 Every fixture is distilled from a real incident (generator-backed partials, warnaserror+nullable
 reverts, theory-row counting, cold-mutant class filters, guard gating, …). Don't "clean up" fixture
@@ -72,13 +73,14 @@ code — the weirdness is the point. The catalog and the layering policy live in
 | --- | --- |
 | `src/Mutato.CscWrapper/` | The `csc-mutato` compiler wrapper: csc hook, `SchemataRewriter`, `GuardRewriter`, `Backstop`. |
 | `src/Mutato.FscWrapper/` | `fsc-mutato` — the F# instrumentation front-end (MVP). |
-| `src/Mutato.Cli/` | The `mutato` CLI: orchestrator (instrument → coverage → warm pool + cold `.cctor` + respawn), hosts, reports, terminal UI. |
+| `src/Mutato.Cli/` | The `mutato` CLI: orchestrator (instrument → coverage → warm pool + cold `.cctor` + respawn), reports, terminal UI. |
+| `src/Mutato.Agent/` | The worker: a startup hook in the suite's own process, its warm loop and one host per framework. `Contract/` is what the CLI and the worker both compile. |
 | `src/Mutato.HostContract/`<br>`src/Mutato.MtpDriver/` | The corlib-only boundary between the MTP warm host and the framework driver, so the driver can bind whatever MTP version the suite ships. |
 | `src/Mutato.Runtime/` | The dependency-free runtime (`MutantContext`); its source is embedded into `csc-mutato` and injected into targets. |
 | `src/Mutato.Testing/` | The optional test-side hook library (`MutationTesting`, `MutationTimeGuard`) + the `/t:Mutate` target. |
 | `sample/` | `SampleLib` (code under test) + `SampleLib.Tests` (TUnit/MTP) — the smallest end-to-end loop, and what the README demo records. |
 | `assets/` | The mascot, plus `demo.tape` + `record-demo.sh` (see [The README demo](#the-readme-demo)). |
-| `tests/` | `Rewriter.Tests`, `Engine.Tests`, `Cli.Tests`, `fixtures/`. |
+| `tests/` | `Rewriter.Tests`, `FscRewriter.Tests`, `Engine.Tests`, `Cli.Tests`, `Agent.Tests`, `fixtures/`. |
 | `web/` | The Astro + Starlight site behind [mutato.dev](https://mutato.dev), deployed on push to `main`. |
 | `docs/` | Design notes, roadmaps, and one `REALWORLD-*.md` writeup per repository Mutato has been run against. |
 | `experiments/` | Historical, kept as the proof record (Harmony detours → Cecil IL weave → the source rewrite this engine grew from). Not part of the solution build. |

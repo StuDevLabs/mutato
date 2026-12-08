@@ -137,8 +137,8 @@ internal static class HostGate
             {
                 err.WriteLine(nunit is null
                     ? "--host nunit: no nunit.framework.dll found beside the tests"
-                    : nunit < NUnitHost.Floor
-                        ? $"--host nunit: the in-process NUnit host drives NUnit {NUnitHost.Floor.ToString(2)} and later, and this suite deploys {nunit.ToString(3)}"
+                    : nunit < TestHostRegistry.NUnitFloor
+                        ? $"--host nunit: the in-process NUnit host drives NUnit {TestHostRegistry.NUnitFloor.ToString(2)} and later, and this suite deploys {nunit.ToString(3)}"
                         : "--host nunit: a VSTest adapter for another framework is beside the tests, and the NUnit host runs only NUnit's tests");
                 // Auto-selection may well pick xUnit or MTP ahead of VSTest, so it isn't named; --host vstest is,
                 // only when an adapter is there for it to run.
@@ -216,7 +216,7 @@ internal static class HostGate
         if (Has("nunit.framework.dll"))
         {
             return ("NUnit",
-                $"upgrade NUnit to {NUnitHost.Floor.ToString(2)} or later (mutato drives it in-process), "
+                $"upgrade NUnit to {TestHostRegistry.NUnitFloor.ToString(2)} or later (mutato drives it in-process), "
               + "add the NUnit3TestAdapter package (mutato binds its VSTest adapter in-process), "
               + "or enable the MTP runner — NUnit3TestAdapter 6.x plus <EnableNUnitRunner>true</EnableNUnitRunner>.");
         }

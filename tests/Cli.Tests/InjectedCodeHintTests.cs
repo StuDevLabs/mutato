@@ -43,19 +43,13 @@ public class InjectedCodeHintTests
     }
 
     [Test]
-    public async Task A_multi_line_failure_is_kept_as_one_line_naming_its_test()
+    public async Task A_multi_line_failure_flattened_by_the_worker_names_its_test()
     {
-        // TUnit hands its message over raw; the .fail sidecar is read line by line, so a later line of the message
-        // would name no test.
-        var sink = new RunSink();
-        sink.Result(
-            "uid",
-            passed: false,
-            1,
-            "App.Tests.Scan.M — Assert failed\nMutato.MutantContext.X -> System.Type.GetType\r\nmore");
+        // The worker keeps a failure to one line, so the hint reads the test name off its start.
+        var hint = Orchestrator.InjectedCodeHint(
+            ["App.Tests.Scan.M — Assert failed ¶ Mutato.MutantContext.X -> System.Type.GetType ¶ more"]);
 
-        await Assert.That(sink.Failures).HasSingleItem();
-        await Assert.That(Orchestrator.InjectedCodeHint(sink.Failures)!).StartsWith("App.Tests.Scan.M names");
+        await Assert.That(hint!).StartsWith("App.Tests.Scan.M names");
     }
 
     [Test]

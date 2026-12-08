@@ -15,21 +15,21 @@ public class AloneRescoreTests
     {
         // The watchdog ended the run on a test beside other lanes: a busy machine can do that, at any margin.
         await Assert.That(
-            AloneRescore.HoldsHardKill(WarmHostLoop.OverstayExitCode, true, true, contended: true)).IsTrue();
+            AloneRescore.HoldsHardKill(WorkerExit.Overstay, true, true, contended: true)).IsTrue();
         // Silent past the window, or past the ceiling, beside other lanes.
         await Assert.That(AloneRescore.HoldsHardKill(null, true, true, contended: true)).IsTrue();
         // Killed from outside, as a memory cap on a busy machine does.
         await Assert.That(AloneRescore.HoldsHardKill(137, true, true, contended: true)).IsTrue();
         // No test of its own started: nothing ran that could decide it, one lane or many.
         await Assert.That(AloneRescore.HoldsHardKill(null, true, started: false, contended: false)).IsTrue();
-        await Assert.That(AloneRescore.HoldsHardKill(WarmHostLoop.OverstayExitCode, true, false, false)).IsTrue();
+        await Assert.That(AloneRescore.HoldsHardKill(WorkerExit.Overstay, true, false, false)).IsTrue();
     }
 
     [Test]
     public async Task A_hard_kill_alone_or_a_crash_of_its_own_is_a_verdict()
     {
         // One lane, a test running: what --workers 1 scored before stands.
-        await Assert.That(AloneRescore.HoldsHardKill(WarmHostLoop.OverstayExitCode, true, true, contended: false))
+        await Assert.That(AloneRescore.HoldsHardKill(WorkerExit.Overstay, true, true, contended: false))
             .IsFalse();
         await Assert.That(AloneRescore.HoldsHardKill(null, true, true, contended: false)).IsFalse();
         // A stack overflow aborts the worker (134), or the host exits 1: the mutant's doing wherever it runs.
@@ -101,7 +101,7 @@ public class AloneRescoreTests
     {
         // Hard-killed alone before any test of its own started: nothing ran that could decide it.
         await Assert.That(AloneRescore.NoTestAlone(null, prg: true, started: false)).IsTrue();
-        await Assert.That(AloneRescore.NoTestAlone(WarmHostLoop.OverstayExitCode, true, false)).IsTrue();
+        await Assert.That(AloneRescore.NoTestAlone(WorkerExit.Overstay, true, false)).IsTrue();
         await Assert.That(AloneRescore.NoTestAlone(137, true, false)).IsTrue();
         // A stack overflow aborts the worker before its first test (134): the mutant's doing, as in the sweep.
         await Assert.That(AloneRescore.NoTestAlone(134, true, started: false)).IsFalse();
@@ -132,7 +132,7 @@ public class AloneRescoreTests
     {
         // Silent past its window, ended by the watchdog, or killed from outside: hung again.
         await Assert.That(AloneRescore.IsHang(null)).IsTrue();
-        await Assert.That(AloneRescore.IsHang(WarmHostLoop.OverstayExitCode)).IsTrue();
+        await Assert.That(AloneRescore.IsHang(WorkerExit.Overstay)).IsTrue();
         await Assert.That(AloneRescore.IsHang(137)).IsTrue();
         // The worker crashed on its own: the mutant's verdict, counted apart.
         await Assert.That(AloneRescore.IsHang(134)).IsFalse();

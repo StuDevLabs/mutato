@@ -36,28 +36,15 @@
     <Copy SourceFiles="@(AgentDriverOutput)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
 
-  <!-- The worker side of mutato, compiled from the CLI's sources: the orchestrator shares the protocol, the host
-       registry and the selection rules, and Cli.Tests unit-tests the hosts through Mutato.Cli. -->
+  <!-- Contract/ holds what both sides of the worker seam compile: the protocol, the host registry, the test selection,
+       the cold exit codes. The CLI links it in, as both link the env-var registry; everything else here runs only in the
+       suite's process. -->
   <ItemGroup>
     <Compile Include="..\Shared\EnvKnobs.cs" Link="Shared\EnvKnobs.cs" />
-    <Compile Include="..\Mutato.Cli\WarmHostLoop.cs" Link="Worker\WarmHostLoop.cs" />
-    <Compile Include="..\Mutato.Cli\WorkerProtocol.cs" Link="Worker\WorkerProtocol.cs" />
-    <Compile Include="..\Mutato.Cli\RunSink.cs" Link="Worker\RunSink.cs" />
-    <Compile Include="..\Mutato.Cli\CarriedExceptions.cs" Link="Worker\CarriedExceptions.cs" />
-    <Compile Include="..\Mutato.Cli\SuiteQuirks.cs" Link="Worker\SuiteQuirks.cs" />
-    <Compile Include="..\Mutato.Cli\TestSelection.cs" Link="Worker\TestSelection.cs" />
-    <Compile Include="..\Mutato.Cli\MtpHost.cs" Link="Worker\MtpHost.cs" />
-    <Compile Include="..\Mutato.Cli\TUnitRunnerHost.cs" Link="Worker\TUnitRunnerHost.cs" />
-    <Compile Include="..\Mutato.Cli\XunitDriverHost.cs" Link="Worker\XunitDriverHost.cs" />
-    <Compile Include="..\Mutato.Cli\NUnitHost.cs" Link="Worker\NUnitHost.cs" />
-    <Compile Include="..\Mutato.Cli\IsolatedMtpHost.cs" Link="Worker\IsolatedMtpHost.cs" />
-    <Compile Include="..\Mutato.Cli\BindMissOdometer.cs" Link="Worker\BindMissOdometer.cs" />
-    <Compile Include="..\Mutato.Cli\VsTestHost.cs" Link="Worker\VsTestHost.cs" />
-    <Compile Include="..\Mutato.Cli\TestHosts.cs" Link="Worker\TestHosts.cs" />
-    <Compile Include="..\Mutato.Cli\SnapshotFiles.cs" Link="Worker\SnapshotFiles.cs" />
-    <Compile Include="..\Mutato.Cli\ColdBudget.cs" Link="Worker\ColdBudget.cs" />
-    <Compile Include="..\Mutato.Cli\AssemblyAttributes.cs" Link="Worker\AssemblyAttributes.cs" />
-    <Compile Include="..\Mutato.Cli\SuitePass.cs" Link="Worker\SuitePass.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Agent.Tests" />
   </ItemGroup>
 
 </Project>
