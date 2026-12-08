@@ -239,7 +239,7 @@ public static partial class Orchestrator
         {
             get; private set;
         } = [];
-        /// <summary>The mutants in <see cref="WarmFirst"/> for a hit under a type initializer (#825) alone.</summary>
+        /// <summary>The mutants in <see cref="WarmFirst"/> for a hit under a type initializer alone.</summary>
         public HashSet<int> TypeInitFirst
         {
             get; private set;
@@ -306,8 +306,7 @@ public static partial class Orchestrator
         }
 
         // A cold mutant is decided by the whole suite, which the suite fingerprint already checks. Its covering tests
-        // are whichever touched a static constructor first, which moves from run to run (lunr: 53 of 105 reused
-        // survivors lost between two identical runs), so they don't key it.
+        // are whichever touched a static constructor first, which moves from run to run, so they don't key it.
         private static readonly string[] ColdCovering = [CoverageMap.Sentinel + "\0cold"];
 
         public string SetupOf(Mutant m) => Setups[TargetIndexOf(Targets, m.Id)];
@@ -318,7 +317,7 @@ public static partial class Orchestrator
 
         public uint SuiteOf(Mutant m) => SuiteNamesOf[TargetIndexOf(Targets, m.Id)];
 
-        /// <summary>The mutants an earlier run's pass found first-touch only, under the same member and suite (#611).
+        /// <summary>The mutants an earlier run's pass found first-touch only, under the same member and suite.
         /// </summary>
         public uint FirstTouchKeyOf(Mutant m) => RunHistory.FirstTouchKey(SuiteOf(m), m.MemberHash);
 
@@ -351,18 +350,18 @@ public static partial class Orchestrator
         /// killed it.</summary>
         public bool Considers(Mutant m) => Reaches(m) && !KilledBefore.Contains(m.Id);
 
-        /// <summary>A warm mutant's covering key had it gone cold (#611): a first-touch mutant left warm past the reroute
+        /// <summary>A warm mutant's covering key had it gone cold: a first-touch mutant left warm past the reroute
         /// budget is matched on its first-touch mark, since its covering tests move between runs.</summary>
         public static uint ColdCoveringOf(Mutant m) => RunHistory.Covering(ColdCovering, m.MemberHash);
 
-        /// <summary>Before the UI exists: the target files the tests compile in (#572), and the host the suite runs on.
+        /// <summary>Before the UI exists: the target files the tests compile in, and the host the suite runs on.
         /// False, after saying why, when no host can run it.</summary>
-        /// <param name="gated">The host a found suite's gate settled right after its build (#765), which isn't asked
+        /// <param name="gated">The host a found suite's gate settled right after its build, which isn't asked
         /// twice.</param>
         public async Task<bool> SettleHostAsync(IReadOnlyList<Mutant> catalog, CancellationToken abort,
             string? gated = null)
         {
-            // A target file the test project compiles into itself (#572): a survivor there may be tested after all, and
+            // A target file the test project compiles into itself: a survivor there may be tested after all, and
             // only the run can say why. Said now, beside the build, and again in the report's trust banner.
             Linked = LinkedSources.Find(catalog, LinkedSources.DocumentsOf(Tests)) is { Count: > 0 } shared
                 ? LinkedSources.Describe(shared, Path.GetFileName(Tests), Directory.GetCurrentDirectory())
@@ -422,7 +421,7 @@ public static partial class Orchestrator
                 EffHost,
                 IdBases);
             Pool.TraceRun = run;
-            // #334: a worker that keeps failing to bind one assembly name says so, unprompted, and the
+            // A worker that keeps failing to bind one assembly name says so, unprompted, and the
             // run says it once. Loud on FIRST fire only — the same rule the recycle warning follows
             // below; the summary note and the trust banner carry the totals. Report only: this never
             // recycles anything and never moves a budget.
@@ -448,7 +447,7 @@ public static partial class Orchestrator
         /// naming when its baseline is red. An F#-only suite's isn't, whatever the run's other suites test.</summary>
         private bool ReachesOptimized => Reach.Any(k => Optimized(Targets[k]));
 
-        /// <summary>This suite's setups, and what the second unmutated pass can take from the run history (#549).
+        /// <summary>This suite's setups, and what the second unmutated pass can take from the run history.
         /// <paramref name="historyFile"/> is the history as the run read it at the start.</summary>
         public void PrepareHistory(RunHistory? historyFile)
         {
@@ -515,7 +514,7 @@ public static partial class Orchestrator
                 return 130;
             }
             // "Green" means the suite ran and nothing failed — a baseline that ran NO tests is not
-            // green, it is unmeasured (#362), and the gate below refuses it before it can score.
+            // green, it is unmeasured, and the gate below refuses it before it can score.
             ui.BaselineResult(baseline.Failed == 0 && baseline.Passed > 0, baseline.Passed, baseline.Failed,
                 baseline.Cases);
             // Said once, plainly: mutato changed how a test library behaves inside its own hosts.
@@ -534,12 +533,11 @@ public static partial class Orchestrator
             FirstTouchScan.ReportIdempotence(ui, RecheckView);
             Baseline = baseline;
 
-            // A baseline that ran NO tests must not green anything (#362). The red gate below only
+            // A baseline that ran NO tests must not green anything. The red gate below only
             // tests for failures, and 0 passed / 0 failed is not red — so a host that mis-parses its
             // arguments, a filter that matches nothing, or an adapter that fails discovery quietly
-            // would all sail through to a published score (FusionCache on xunit.v3 4.x: "baseline
-            // green (0 tests)", 51 cold mutants Killed off the host rejecting its own argv, 100%).
-            // The engine refuses to say rather than fabricate: abort, naming the host and the
+            // would all sail through to a published score. The engine refuses to say rather than fabricate:
+            // abort, naming the host and the
             // filter so the cause is visible. --baseline-only reports it as a failure too — its
             // whole job is "would a real run be trustworthy?", and the answer here is no.
             if (baseline.Passed == 0 && baseline.Failed == 0)
@@ -581,7 +579,7 @@ public static partial class Orchestrator
                 {
                     Console.Error.WriteLine(hint);
                 }
-                // Last, so it is what the user reads: what they can do about it. The run never does it for them (#856).
+                // Last, so it is what the user reads: what they can do about it. The run never does it for them.
                 foreach (var l in RedBaselineChoices(Name, baseline.Failed, BaselineFailures.ReadFailed(
                     baseline.CovFile),
                              Several))
@@ -676,7 +674,7 @@ public static partial class Orchestrator
             return 1;
         }
 
-        /// <summary>Whether this suite's coverage pass saw no test reach any mutant (#821): read from the pass's coverage
+        /// <summary>Whether this suite's coverage pass saw no test reach any mutant: read from the pass's coverage
         /// file when <see cref="Route"/> hasn't loaded it (--baseline-only).</summary>
         public bool ReachedNothing => Coverage is { } routed ? routed.ReachedNothing
             : !File.Exists(Baseline.CovFile) || CoverageMap.Load(Baseline.CovFile).ReachedNothing;
@@ -689,7 +687,7 @@ public static partial class Orchestrator
             if (File.Exists(baseline.CovFile + ".fail"))
             {
                 // No cause named: a red baseline can be the suite's own failure, the instrumented build, or mutato's
-                // in-process host (#766), and telling them apart needs a run without mutato (#391).
+                // in-process host, and telling them apart needs a run without mutato.
                 Console.WriteLine(Several
                     ? $"  first baseline failures in {Name} (from the suite itself, or mutato's instrumentation or host; `dotnet test` tells them apart):"
                     : "  first baseline failures (from the suite itself, or mutato's instrumentation or host; `dotnet test` tells them apart):");
@@ -726,7 +724,7 @@ public static partial class Orchestrator
         }
 
         /// <summary>What a red baseline's failures share, and a bin/&lt;config&gt;/ path they name that mutato built
-        /// elsewhere (#828), for the report that lists the first <paramref name="named"/> of them.</summary>
+        /// elsewhere, for the report that lists the first <paramref name="named"/> of them.</summary>
         private List<string> ExplainFailures(BaselineOutcome baseline, int named) =>
             BaselineFailures.Explain(baseline.CovFile, baseline.Failed, named, Plan.Bt.Configuration,
                 Environment.CurrentDirectory, Plan.TestsProject, Plan.Bt.Isolated, TestDir);
@@ -768,7 +766,7 @@ public static partial class Orchestrator
             var baseline = Baseline;
             Coverage = CoverageMap.Load(baseline.CovFile);
             var coverage = Coverage;
-            // The lanes and cold runs memory has room for (#609): fewer lanes where a test process grows too far for the
+            // The lanes and cold runs memory has room for: fewer lanes where a test process grows too far for the
             // run's own concurrency to fit. Sized here, before anything reads the lane count; said with the slow-test
             // note, last before the sweep.
             MemoryRemembered = historyFile?.Memory.FirstOrDefault(r => r.Setup == HistorySetup);
@@ -801,7 +799,7 @@ public static partial class Orchestrator
             // Type-initialization code: .cctor bodies and initializers by name, plus the helpers only
             // they reach (StaticInitReach in csc-mutato). Each runs once per process, before any warm
             // mutant is active, so a warm lane would report it Survived without ever running it.
-            // A lazy static initialization (LazyStaticInit, #569) runs its check on every call, but only
+            // A lazy static initialization (LazyStaticInit) runs its check on every call, but only
             // the first decides anything, and a warm lane has made that one before the mutant is active.
             Cold = catalog.Where(m => m.RunsOncePerProcess).ToList();
             Warm = catalog.Where(m => !m.RunsOncePerProcess).ToList();
@@ -812,7 +810,7 @@ public static partial class Orchestrator
             // initialization never takes, a type no test touches) stays warm, where it is scored
             // NoCoverage: a green cold run would call it a survivor though the site never ran.
             // Initialization during discovery still counts: coverage records it under "*".
-            // A lazy static initialization (#569) is routed the same way, by syntax, and owes the same coverage.
+            // A lazy static initialization is routed the same way, by syntax, and owes the same coverage.
             // In a run with several suites a .cctor body owes it too (ADR 0002): a suite whose tests never load the type
             // would pay a full-suite cold run for it and score a survivor it never ran.
             var unrunHelpers = cold.Where(
@@ -828,13 +826,12 @@ public static partial class Orchestrator
             // attributable — fixture construction, ASP.NET host startup, TestServer request
             // threads (the ambient test context doesn't flow there). No uid list can re-run
             // that context: a warm host matches nothing on "*", runs zero tests, and the
-            // passed-count gate can only guess (Swashbuckle: 21/30 mutants scored Killed on
-            // no evidence). Like .cctor mutants these are not warm-schedulable — replay each
+            // passed-count gate can only guess. Like .cctor mutants these are not warm-schedulable — replay each
             // against the FULL suite in a fresh process (the cold phase), where startup
             // re-executes and the verdict is observed, not inferred.
             //
             // That reasoning needs the mutant to have ONLY "*". One that also has named covering tests
-            // can be run warm against those first (#387): a test failing there is an observed kill, so
+            // can be run warm against those first: a test failing there is an observed kill, so
             // only a mutant that gets through them still owes the cold run that replays "*".
             var starCovered = warm.Where(
                 m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel)).ToList();
@@ -849,8 +846,8 @@ public static partial class Orchestrator
                     + $"{starCovered.Count - starOnly.Count} warm first on their named tests, cold only if they survive");
             }
 
-            // The run history: what earlier runs learned about each mutant (#501, #502). Read before the first-touch
-            // scan, which takes the marks earlier runs left (#611).
+            // The run history: what earlier runs learned about each mutant. Read before the first-touch
+            // scan, which takes the marks earlier runs left.
             // Named by the file of the first target this suite reaches.
             History = (Plan.HistoryPaths?[Reach[0]] ?? Plan.HistoryPath) is { } historyPath && historyFile is not null
                 && historyKeys is not null
@@ -879,7 +876,7 @@ public static partial class Orchestrator
                 .Concat(coverage.Names.Uids).Distinct()
                 .Select(coverage.Names.NameOf).Append(CoverageMap.Sentinel + "\0" + AllCodeOf(k)))).ToArray();
 
-            // 2b. First-touch-only reroute (#170). Diff the two unmutated coverage passes: a mutant
+            // 2b. First-touch-only reroute. Diff the two unmutated coverage passes: a mutant
             // covered in pass 1 and absent in pass 2 lives in code that executes ONCE per process —
             // behind a static memo, a Lazy<T>, one-time registration. A warm lane can never evaluate it
             // honestly, because by the time the lane reaches it some earlier mutant has already filled
@@ -918,7 +915,7 @@ public static partial class Orchestrator
 
             // After the scan: one it just moved cold is decided there and has nothing to confirm.
             // Off-flow kills still repeat in a fresh worker, as warm-first ones do: this is pooled-context
-            // code, where a lane's leftovers are likeliest to show (#387).
+            // code, where a lane's leftovers are likeliest to show.
             (WarmFirst, OffFlow) = CoverageMap.RouteByAttribution(
                 warm,
                 EnvKnobs.TypeInitFirst.Value == "0" ? coverage with { TypeInit = new HashSet<int>() } : coverage,
@@ -993,7 +990,7 @@ public static partial class Orchestrator
             catalog.Where(m => Considers(m) && SuiteVerdicts.IsKill(Ledger.StatusOf(m.Id))).Select(m => m.Id);
 
         /// <summary>What the coverage pass saw the suite write into its output folder, and how the run keeps its
-        /// processes apart for it (#880); null when it wrote nothing there.</summary>
+        /// processes apart for it; null when it wrote nothing there.</summary>
         private string? FolderWritesLine() =>
             Pool.Folder.Writes is not { } writes ? null
                 : Pool.Folder.Copies
@@ -1003,7 +1000,7 @@ public static partial class Orchestrator
                         + "runs every process there: what one leaves can fail another's tests, and score a mutant Killed "
                         + "for it";
 
-        /// <summary>The first copy of the tests' folder that couldn't be made (#880); null while every one has been.
+        /// <summary>The first copy of the tests' folder that couldn't be made; null while every one has been.
         /// </summary>
         private string? CopyFailureLine() =>
             Pool.Folder.CopyFailure is { } copyFailure
@@ -1013,7 +1010,7 @@ public static partial class Orchestrator
 
         /// <summary>The suite's sweep: reuse from the history, then the warm sweep, the cold phase beside it, the isolation
         /// audit and the snapshot recheck, all into <see cref="Ledger"/>. <paramref name="last"/> stops the run's clock
-        /// before the UI's sweep ends, as the run's only sweep always has.</summary>
+        /// before the UI's sweep ends.</summary>
         /// <param name="survivorDecision">How the run decides a mutant, for a survivor's entry to be checked against:
         /// every suite's decision that would run it, as one (<see cref="RunHistory.Decided"/>). A kill's is its own
         /// suite's alone.</param>
@@ -1028,7 +1025,7 @@ public static partial class Orchestrator
             var (pool, effHost, tests, testDir, historyHost) = (Pool, EffHost, Tests, TestDir, HistoryHost);
 
             // Every warm mutant in a source file, reused or not, lends its covering tests to that file's first-touch
-            // reads (#701).
+            // reads.
             var fileSiblings = warmCovered.ToList();
             var reuse = history is not null && plan.Reuse
                 ? ReuseFromHistory(history, warmCovered, cold,
@@ -1043,8 +1040,8 @@ public static partial class Orchestrator
                 warmFirst.RemoveAll(m => reuse.Reused.Contains(m.Id));
                 offFlow.RemoveAll(m => reuse.Reused.Contains(m.Id));
             }
-            // Warm kills the history already saw on the same test (#502): a repeat needs no clean replay (#568), and
-            // one read twice (off-flow, warm-first) no second reading. A type-init warm-first kill isn't read twice (#825).
+            // Warm kills the history already saw on the same test: a repeat needs no clean replay, and
+            // one read twice (off-flow, warm-first) no second reading. A type-init warm-first kill isn't read twice.
             var readTwice = offFlow.Concat(warmFirst).Select(m => m.Id).Where(id => !TypeInitFirst.Contains(id))
                 .ToHashSet();
             var killsSeenBefore = history is not null && plan.Reuse
@@ -1061,8 +1058,8 @@ public static partial class Orchestrator
                     .Select(m => m.Id).ToHashSet()
                 : [];
             var trustedKills = killsSeenBefore.Where(readTwice.Contains).ToHashSet();
-            // Warm mutants last run saw survive: a kill now is read again in a fresh worker (#519). Off-flow and
-            // warm-first kills are read twice already. Type-init warm-first kills aren't (#825), so they get this read as
+            // Warm mutants last run saw survive: a kill now is read again in a fresh worker. Off-flow and
+            // warm-first kills are read twice already. Type-init warm-first kills aren't, so they get this read as
             // any warm kill does: a fresh worker runs the type initializer again, with the mutant active.
             var survivedLastRun = history is not null
                 ? warmCovered.Where(m => !readTwice.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
@@ -1073,7 +1070,7 @@ public static partial class Orchestrator
                 : [];
 
             // Warm mutants the history saw killed under the same code and tests: a survivor now is read again in a fresh
-            // worker (#611). Warm-first survivors go on to a cold run anyway. A first-touch mutant left warm past the
+            // worker. Warm-first survivors go on to a cold run anyway. A first-touch mutant left warm past the
             // reroute budget is matched on its first-touch mark, since its covering tests move between runs.
             var killedLastRun = history is not null
                 ? warmCovered.Where(m => !warmFirstRouted.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
@@ -1118,13 +1115,13 @@ public static partial class Orchestrator
                 SharedFailuresOn = SharedFailureRecheck.OnFor(historyHost,
                     EnvKnobs.SharedFailures.Value),
                 FirstTouchLeftWarm = FirstTouch.LeftWarm,
-                // A lane spinning far above the cores the suite keeps busy (#854): 0 when the coverage pass measured none.
+                // A lane spinning far above the cores the suite keeps busy: 0 when the coverage pass measured none.
                 Spin = new SpinWatch(baseline.SuiteWallMs > 0
                     ? baseline.SuiteCpu.TotalMilliseconds / baseline.SuiteWallMs
                     : 0),
             };
             Sweep = sweep;
-            // The prediction's second term, said out loud (#326). It is measured per run, so it is
+            // The prediction's second term, said out loud. It is measured per run, so it is
             // the one budget input that varies with the machine the coverage pass happened to land
             // on — and a term nobody can see is a term nobody can check against what reruns cost.
             // Printed even at ZERO, because zero is a reading and not an absence: a suite that runs
@@ -1137,7 +1134,7 @@ public static partial class Orchestrator
                     : " — clamped: the measured cases already sum past the wall (a suite running them in parallel)";
             ui.Note($"  budget    : + {sweep.PerTestMs:F2} ms/test of dispatch in the prediction "
                 + $"(coverage pass: {baseline.SuiteWallMs:F0} ms wall over {coverage.CaseMs.Count} measured cases){perTestWhy}");
-            // A suite that writes into its own output folder (#880): each warm worker gets a copy of its own, as every
+            // A suite that writes into its own output folder: each warm worker gets a copy of its own, as every
             // cold one-shot and fresh worker always does, so what one process leaves there fails no other.
             if (FolderWritesLine() is { } writesLine)
             {
@@ -1159,7 +1156,7 @@ public static partial class Orchestrator
             // The cold tail is the part of a run with the least to show for itself: N full-suite
             // subprocesses, no per-test progress, and — when one hangs — a wait measured in tens of
             // seconds while the mutant counter sits still. Say up front what it is going to cost, so a
-            // slow tail reads as expected rather than as the hang it was reported as on Polly.
+            // slow tail reads as expected rather than as a hang.
             if (cold.Count + warmFirst.Count > 0)
             {
                 // Two shapes of tail, and the difference is worth saying: where a killed mutant stops at
@@ -1179,12 +1176,12 @@ public static partial class Orchestrator
                         $" · {stops}{coldBudget.DeadlineMs / 1000}s deadline, {coldBudget.HardKillMs / 1000}s hard kill");
             }
 
-            // The tests the warm time goes to (#573), last before the sweep so the live dashboard keeps it in view.
+            // The tests the warm time goes to, last before the sweep so the live dashboard keeps it in view.
             if (WarmTimeShare.Note(sweep.TimeShareByClass(coverage), coverage.Names) is { } slowTests)
             {
                 ui.Note(slowTests);
             }
-            // And what memory holds the lanes to (#609), where it holds them down or could, with the class last run
+            // And what memory holds the lanes to, where it holds them down or could, with the class last run
             // found growing them.
             if (Memory.Note() is { } memoryNote)
             {
@@ -1230,20 +1227,19 @@ public static partial class Orchestrator
             // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
             // each) overlap the warm phase instead of trailing it serially. They share nothing
             // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
-            // The sweep whose lanes cold admission makes room for: this one, then the audit's (#609). None between them,
+            // The sweep whose lanes cold admission makes room for: this one, then the audit's. None between them,
             // which reserves every planned lane until the audit's start.
             var laneSweep = new StrongBox<WarmSweep?>(sweep);
             var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers, Memory,
                 () => laneSweep.Value?.Lanes ?? new LaneCount(0, 0));
-            // A mutant a warm lane sent on from a fresh worker (#611, #683) says so: it isn't first-touch.
+            // A mutant a warm lane sent on from a fresh worker says so: it isn't first-touch.
             Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
                 coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit,
                 freshInDoubt: sweep.KillRecheckCold.ContainsKey(m.Id), underTypeInit: TypeInitFirst.Contains(m.Id));
             var coldPhase = RunTrace.Phase(run, "cold");
             // A known killer is tried alone only where a cold run costs well over the fresh worker that tries it: about
-            // three worker starts (its own, the unmutated check's share, the run), and a miss pays for both. Kevlar's cold
-            // runs are ~22 s against 0.2 s starts and 71 of 72 hit; Cake's are 2 s against 0.26 s and half missed, so
-            // trying there cost CPU the warm lanes needed.
+            // three worker starts (its own, the unmutated check's share, the run), and a miss pays for both: on a suite
+            // with cheap cold runs, trying there costs CPU the warm lanes need.
             var freshPays = coldBudget.EstimatedRunMs >= KnownKillerPayoff * pool.FirstReadyMs;
             // The cold probe is held to a higher bar (ColdProbePlan.PayoffStarts): it spends more workers than a known
             // killer and misses more often, and every miss delays the cold run that decides.
@@ -1275,7 +1271,7 @@ public static partial class Orchestrator
                 ? null
                 : (m, span) =>
                 {
-                    // A clean replay's fresh pass came here for the whole suite (#683): a test that kills it alone in a
+                    // A clean replay's fresh pass came here for the whole suite: a test that kills it alone in a
                     // fresh worker, where nothing ran before it, isn't the question it was sent with.
                     if (sweep.CleanReplayCold.ContainsKey(m.Id))
                     {
@@ -1333,20 +1329,20 @@ public static partial class Orchestrator
                 laneSweep.Value = null;
             }
             TWarm = sw.Elapsed;
-            // The class that grew the lanes (#609), now measured; the history keeps it for the next run's sizing.
+            // The class that grew the lanes, now measured; the history keeps it for the next run's sizing.
             if (sweep.Memory.Note() is { } laneMemory)
             {
                 ui.Note(laneMemory);
             }
 
-            // 4b. Isolation audit (#170): re-decide a slice of the warm verdicts in a second pass
+            // 4b. Isolation audit: re-decide a slice of the warm verdicts in a second pass
             // whose lane composition differs, and diff. Runs before WarmPhaseDone so it still
             // overlaps the cold subprocesses. Its own cost is a separate phase row — folding it into
             // "warm" would misreport the per-mutant rate the warm lanes actually achieved.
             //
             // Warm-first mutants sit out the audit: the verdict a warm reading would be compared with
             // may be a cold run that replayed "*", or not decided yet, and neither says anything about
-            // lane composition. So do the mutants a fresh read sent on to a cold run (#611, #683), for the same reason.
+            // lane composition. So do the mutants a fresh read sent on to a cold run, for the same reason.
             var warmFirstIds = warmFirst.Select(m => m.Id).ToHashSet();
             (Audit, AuditRecycles) = await RunIsolationAuditAsync(
                 pool,
@@ -1470,7 +1466,7 @@ public static partial class Orchestrator
                     + "in a fresh worker decided nothing");
             }
 
-            // 4c. Hard kills held back as no verdict (#858): every lane and cold run is done, so each is read alone.
+            // 4c. Hard kills held back as no verdict: every lane and cold run is done, so each is read alone.
             await RescoreHeldAloneAsync(
                 sweep,
                 pool,
@@ -1523,7 +1519,7 @@ public static partial class Orchestrator
         /// came from.</summary>
         public RunOutcome Outcome(IReadOnlyList<Mutant> catalog) => Ledger.Snapshot(catalog, LeftWarm());
 
-        /// <summary>The first-touch mutants this suite's sweep left in a warm lane (#567), less any a cold run went on to
+        /// <summary>The first-touch mutants this suite's sweep left in a warm lane, less any a cold run went on to
         /// decide.</summary>
         public HashSet<int> LeftWarm() => Swept
             ? FirstTouch.LeftWarm
@@ -1546,7 +1542,7 @@ public static partial class Orchestrator
 
     /// <summary>Why the suites' builds can't make one run (ADR 0002); null when they can. Every suite that reaches a
     /// target must load the same build of it, one catalog compiled for one framework, since its mutants are scored once.
-    /// Scoring each framework apart is #584's.</summary>
+    /// </summary>
     private static string? SuitesBuildProblem(IReadOnlyList<RunPlan> plans, IReadOnlyList<BuildOutput> builds)
     {
         if (builds.Count < 2)
@@ -1652,7 +1648,7 @@ public static partial class Orchestrator
                 : new Verdict(MutantStatus.NoCoverage, 0, null,
                     Reason: "no test project that reaches its target took part in the run");
         }
-        // A survivor one suite left warm and another verified cold is verified (#682).
+        // A survivor one suite left warm and another verified cold is verified.
         return RunOutcome.From(catalog, verdicts, SuiteVerdicts.LeftWarm([.. suites.Select(s =>
         {
             var considered = catalog.Where(s.Considers).ToList();
