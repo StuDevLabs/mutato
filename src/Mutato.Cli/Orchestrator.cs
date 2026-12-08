@@ -3313,7 +3313,12 @@ public static partial class Orchestrator
     {
         ui.BaselineStarted();
         var firstPhase = RunTrace.Phase(run, "coverage.first", attempt: attempt);
-        var covWorker = await pool.SpawnAsync(why: "coverage");
+        // What the coverage worker's own copy of the tests' folder holds before it starts: read again after the
+        // pass, it says whether the suite writes there (#880). The copy is held here, not by the worker, so a worker
+        // killed mid-pass doesn't take it before it is read.
+        using var covFolder = pool.Folder.Fresh();
+        var folderBefore = OutputFolderPrint.Take(covFolder.Dir);
+        var covWorker = await pool.SpawnAsync(why: "coverage", folder: covFolder);
         if (covWorker is null)
         {
             firstPhase?.Stop();
@@ -3410,6 +3415,12 @@ public static partial class Orchestrator
         if (firstPass.Hung)
         {
             covWorker.Kill("hung");
+        }
+
+        // Both passes have run in the worker's copy, so what they wrote is there to see.
+        if (cov is not null)
+        {
+            pool.Folder.Writes = OutputFolderPrint.Diff(folderBefore, OutputFolderPrint.Take(covFolder.Dir));
         }
 
         // Read after the first pass too: a second pass that hangs kills the worker, and its peak with it.
@@ -4774,7 +4785,12 @@ public static partial class Orchestrator
         /// to run. The sweep waits on every lane, so a worker started after the last mutant held its end for a whole
         /// worker start, the other lanes idle. The gap closes whether or not the replacement started, since a lane
         /// without one ends.</summary>
-        private async Task<Worker?> SwapWorkerAsync(Worker worker, string why, LaneGap gap, int lane, bool midMutant)
+        /// <param name="ownFolder">The replacement decides something alone (a vet), so it gets a copy of the tests'
+        /// folder no other process has run in even where lane workers share one (#880). A swap mid-mutant always does,
+        /// as does every swap on a sweep that gives each mutant a fresh worker (<see cref="FreshWorkerEach"/>).
+        /// </param>
+        private async Task<Worker?> SwapWorkerAsync(Worker worker, string why, LaneGap gap, int lane, bool midMutant,
+            bool ownFolder = false)
         {
             gap.Open();
             worker.Kill(why);
@@ -4791,7 +4807,8 @@ public static partial class Orchestrator
 
             try
             {
-                var next = await pool.SpawnAsync(why: why);
+                var next = await pool.SpawnAsync(why: why,
+                    lane: !midMutant && !ownFolder && !FreshWorkerEach(sweepKind));
                 if (next is not null)
                 {
                     Interlocked.Increment(ref Respawns);
@@ -4848,7 +4865,9 @@ public static partial class Orchestrator
                 return;
             }
 
-            var worker = await pool.SpawnAsync(why: sweepKind == SweepKind.Scoring ? "lane" : SweepTag);
+            // A sweep that reads each mutant where nothing ran before it starts its lanes in copies of their own too.
+            var worker = await pool.SpawnAsync(why: sweepKind == SweepKind.Scoring ? "lane" : SweepTag,
+                lane: !FreshWorkerEach(sweepKind));
             if (worker is null)
             {
                 laneSpawnFailed = true;
@@ -5934,7 +5953,8 @@ public static partial class Orchestrator
                         _ when poisonedBy is null && fileReadVoided => "first-touch-read-voided",
                         _ => "clean-replay-poisoned",
                     };
-                    worker = await SwapWorkerAsync(worker, why, gap, lane, midMutant: false);
+                    worker = await SwapWorkerAsync(worker, why, gap, lane, midMutant: false,
+                        ownFolder: poisonedBy is { } vetting && !replayable.ContainsKey(vetting));
                     if (worker is null)
                     {
                         return;
@@ -6200,6 +6220,9 @@ public static partial class Orchestrator
                     bool withBail)
                 {
                     hangLimitMs = 0;
+                    // A copy of the tests' folder no other process has run in (#880), removed once the attempt
+                    // is over (after its process, which is disposed first).
+                    using var folder = pool.Folder.Fresh();
                     ProcessStartInfo psi;
                     if (TestHostRegistry.Info(effHost).ColdViaWorker)
                     {
@@ -6209,18 +6232,20 @@ public static partial class Orchestrator
                         // nothing, exit 0, and score every cold mutant Survived. Preferred everywhere
                         // else because a bare exec keeps mutato out of the loop: it cannot stop at the
                         // first failure, and it cannot tell a hung suite from a slow one.
-                        psi = pool.ColdRunPsi();
+                        psi = pool.ColdRunPsi(folder);
                     }
                     else
                     {
+                        // From its folder, as a worker starts: a test that writes beside itself writes into the copy.
                         psi = new ProcessStartInfo("dotnet")
                         {
                             RedirectStandardOutput = true,
                             RedirectStandardError = true,
-                            UseShellExecute = false
+                            UseShellExecute = false,
+                            WorkingDirectory = folder.Dir,
                         };
                         psi.ArgumentList.Add("exec");
-                        psi.ArgumentList.Add(tests);
+                        psi.ArgumentList.Add(folder.Tests);
                         foreach (var a in execFilter)
                         {
                             psi.ArgumentList.Add(a);

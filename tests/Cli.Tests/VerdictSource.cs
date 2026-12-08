@@ -50,6 +50,9 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/BindMissOdometer.cs",
         "src/Mutato.Cli/WorkerProtocol.cs",
         "src/Mutato.Cli/WorkerPool.cs",
+        // The folder each test process starts in, and whether the suite writes into it (#880).
+        "src/Mutato.Cli/OutputFolder.cs",
+        "src/Mutato.Cli/OutputFolderPrint.cs",
         "src/Mutato.Cli/RunSink.cs",
         "src/Mutato.Cli/TestHostEnv.cs",
         "src/Mutato.Cli/SuiteQuirks.cs",

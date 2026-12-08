@@ -10,8 +10,11 @@ namespace Mutato.Cli;
 /// (directly, or as the tunit fallback) — subject to the MTP 2.x floor gate.</param>
 /// <param name="RequiresVsTestAdapters">The warm host needs *TestAdapter.dll files beside
 /// the tests to exist at all.</param>
+/// <param name="StartsInCopies">Each test process starts from its own copy of the tests' output folder (#880): the
+/// host's uids name a case the same way from any folder. The MTP host's are the framework's own, which can hash the
+/// assembly's path, and it lists no cases before a run to key them by, so its processes share the build output.</param>
 internal sealed record TestHostInfo(string Name, bool ColdViaWorker,
-    bool UsesMtpPlatform, bool RequiresVsTestAdapters);
+    bool UsesMtpPlatform, bool RequiresVsTestAdapters, bool StartsInCopies = true);
 
 /// <summary>
 /// The single module that knows the host strings: the auto-selection precedence ladder, the
@@ -171,7 +174,8 @@ internal static class TestHostRegistry
                 host,
                 ColdViaWorker: false,
                 UsesMtpPlatform: true,
-                RequiresVsTestAdapters: false),
+                RequiresVsTestAdapters: false,
+                StartsInCopies: host != "mtp"),
         _ => throw new InvalidOperationException(
                 $"unknown host '{host}' (expected one of: {string.Join(", ", KnownHosts)})"),
     };
