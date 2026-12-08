@@ -14,11 +14,11 @@
   // Icons are CSS masks keyed off a status class (see .ic in report.css) — text
   // glyphs like "⚠" get emoji-substituted by the platform font at random sizes.
   const icon = (k = "") => `<i class="ic${k ? " " + k : ""}"></i>`;
-  // First-touch mutants left in a warm lane (#567): the verdict stands, but it depends on lane order.
+  // First-touch mutants left in a warm lane: the verdict stands, but it depends on lane order.
   const FT_TITLE = "Only runs on first touch, but was left in a warm lane past the reroute budget: this verdict "
     + "depends on what ran before it in the same worker, so it may not reproduce. Scope the run (--filter/--files) "
     + "to decide it in a fresh process.";
-  // Tests are named once, in R.testNames; a mutant's killedBy and coveredBy index into it (#646).
+  // Tests are named once, in R.testNames; a mutant's killedBy and coveredBy index into it.
   const testName = i => R.testNames?.[i] ?? String(i);
   const testsLine = m => {
     if (m.killedBy != null) {
@@ -33,7 +33,7 @@
     return `<span class="cov split" title="${esc(title)}"><span class="tnames">covered by ${names.slice(0, 3).map(esc).join(", ")}</span>${total > 3 ? `<span class="tmore">+${total - 3} more</span>` : ""}</span>`;
   };
   const ftBadge = m => m.firstTouch ? ` <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>` : "";
-  // A first-touch survivor is not verified (#682): out of the score and the survivors, counted on its own.
+  // A first-touch survivor is not verified: out of the score and the survivors, counted on its own.
   const UNVERIFIED = m => m.firstTouch && !m.data && m.status === "Survived";
   const SURVIVOR = m => m.status === "Survived" && !m.data && !m.firstTouch;
   const UV_TITLE = "survivors not verified: first touch, over the reroute budget. Left out of the score and the "
@@ -56,7 +56,7 @@
   }
   const fc = R.files.map(f => counts(f.mutants));
   const total = counts(R.files.flatMap(f => f.mutants));
-  // Fluent-return survivors fold into one row per file (#575), where a file holds at least two (the same rule as
+  // Fluent-return survivors fold into one row per file, where a file holds at least two (the same rule as
   // MutantIdioms.FluentGroups): `return this` → null once per overload is one gap, not N. The group's first
   // member stands for it in n/p navigation, so stepping through survivors visits it once.
   const FLUENT = m => SURVIVOR(m) && m.idiom === "fluent-return";
@@ -80,7 +80,7 @@
   const active = new Map();    // `${fi}|${line}` -> mutant id
 
   const scoreCls = v => v >= 80 ? "good" : v >= 60 ? "warn" : "bad";
-  // No scored mutants, or a run whose every warm run stuck with no test running (#820, R.noScore): no score.
+  // No scored mutants, or a run whose every warm run stuck with no test running (R.noScore): no score.
   const scoreTxt = (c, dp = 1) => c.k + c.s + c.n && !R.noScore ? c.score.toFixed(dp) + "%" : "–";
   const meter = (c, h, anim) => {
     const t = Math.max(c.k + c.s + c.u + c.n + c.p, 1);
@@ -133,7 +133,7 @@
     </nav>
     <main id="main"></main>`;
 
-  // Trust banner (#170): sits outside #main, which gets replaced on every navigation, so the
+  // Trust banner: sits outside #main, which gets replaced on every navigation, so the
   // caveat cannot scroll or click away from the score it qualifies.
   if (R.trust && R.trust.length) {
     const b = document.createElement("div");
@@ -175,7 +175,7 @@
       : total.s > 0
         ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${grouped ? ` ${grouped} of them are fluent returns, one row per file.` : ""}</span></div>`
         : "";
-    // Their own line (#682), as no cover has its own column: not test gaps until a fresh process decides them.
+    // Their own line, as no cover has its own column: not test gaps until a fresh process decides them.
     const uvHero = total.u
       ? `<div class="hero u">${icon("FirstTouch")}<span><b>${total.u} survivor${total.u > 1 ? "s" : ""} not verified</b>: first touch, over the reroute budget. They are left out of the score and the survivors above: on the suites checked by hand most of them were really killed. Scope the run (<code>--filter</code>/<code>--files</code>) to decide them in a fresh process.</span></div>`
       : "";
