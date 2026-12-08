@@ -9,7 +9,7 @@ namespace Mutato.Cli;
 /// cold run shares. Two processes running one test can therefore fail it for each other: one deletes
 /// the file the other is about to read, or the other reads a different mutant's content. That false
 /// kill looks like any other, and nothing in a process can give it a private path without changing
-/// what the suite observes (Shouldly's own tests assert the name).
+/// what the suite observes (a suite's tests can assert the name).
 ///
 /// <para>So a kill whose failure names such a file is only provisional. The orchestrator decides it
 /// again after the sweep, when nothing else can reach that file. A real kill fails again and a

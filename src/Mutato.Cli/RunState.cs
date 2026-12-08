@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace Mutato.Cli;
 
-/// <summary>Where a detached run is (#641). The run moves through these in order and ends on one of the last three.
+/// <summary>Where a detached run is. The run moves through these in order and ends on one of the last three.
 /// </summary>
 internal static class RunPhase
 {
@@ -58,7 +58,7 @@ internal sealed record RunProgress
 }
 
 /// <summary>
-/// A detached run's <c>status.json</c> (#641): the run state every surface reads, CLI and MCP alike. Written by the
+/// A detached run's <c>status.json</c>: the run state every surface reads, CLI and MCP alike. Written by the
 /// run's own processes only, always whole (a temp file, then a rename), so a reader never sees half of one.
 /// </summary>
 internal sealed record RunStatus
@@ -128,7 +128,7 @@ internal sealed record RunStatus
     {
         get; init;
     }
-    /// <summary>Why the run ended with nothing to mutate, when it did (#685): "no .cs changes since main
+    /// <summary>Why the run ended with nothing to mutate, when it did: "no .cs changes since main
     /// (merge-base 1a2b3c4d5e6f)". The outcome carries it, since the log is the only other place that says.</summary>
     public string? NothingToMutate
     {
@@ -160,7 +160,7 @@ internal sealed record RunStatus
     }
 }
 
-/// <summary>What a recheck run was started for (#641): mutants by handle, from an earlier run.</summary>
+/// <summary>What a recheck run was started for: mutants by handle, from an earlier run.</summary>
 internal sealed record RecheckTarget
 {
     public required string OfRun
@@ -195,7 +195,7 @@ internal sealed record RecheckedMutant
         get; init;
     }
     /// <summary>Its span and text as that run saw them, kept here so the recheck can tell whether its code changed
-    /// even once that run's folder has been pruned. Null in a status written before they were kept.</summary>
+    /// even once that run's folder has been pruned. Null in an older status.</summary>
     public RecheckedSpan? Span
     {
         get; init;
@@ -214,7 +214,7 @@ internal static class RunProblem
 {
     public const string BaselineRed = "baseline-red";
     public const string BaselineEmpty = "baseline-empty";
-    /// <summary>A green baseline that reached no mutant (#821).</summary>
+    /// <summary>A green baseline that reached no mutant.</summary>
     public const string BaselineReachedNothing = "baseline-reached-nothing";
     public const string Refused = "refused";
 }
@@ -246,7 +246,7 @@ internal sealed record RunLockInfo
 internal sealed partial class RunStateJsonContext : JsonSerializerContext;
 
 /// <summary>
-/// The on-disk layout of detached runs (#641): <c>.mutato/runs/&lt;id&gt;/</c> under the repo directory, holding
+/// The on-disk layout of detached runs: <c>.mutato/runs/&lt;id&gt;/</c> under the repo directory, holding
 /// <c>status.json</c>, <c>run.log</c> and the reports. Runs left by an earlier session are found by scanning the
 /// folder; nothing else indexes them.
 /// </summary>
@@ -521,7 +521,7 @@ internal static class RunStore
 }
 
 /// <summary>
-/// One mutate run at a time per clone (#641): an OS lock on a file in the clone's git common directory, which every
+/// One mutate run at a time per clone: an OS lock on a file in the clone's git common directory, which every
 /// worktree shares (outside git, in the directory's own <c>.mutato/runs/</c>). Nothing a shell sets, such as
 /// <c>MUTATO_CACHE_DIR</c>, can move it, so two shells can't take two locks. The OS drops it when the holder dies, so
 /// a crashed run never leaves the clone locked. Beside it, the holder writes which run it is.

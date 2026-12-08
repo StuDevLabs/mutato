@@ -4,7 +4,7 @@ using Mutato;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The run process's side of a detached run (#641): keeps the run's <c>status.json</c> current while the mutate
+/// The run process's side of a detached run: keeps the run's <c>status.json</c> current while the mutate
 /// pipeline runs, through the phase hooks the orchestrator calls and the <see cref="ReportingRunUi"/> wrapped around
 /// its UI. One per process, set by the hidden <c>--run-dir</c> flag the supervisor passes; absent (null) in every
 /// ordinary run, where none of this happens.
@@ -199,7 +199,7 @@ internal sealed class RunReporter : IDisposable
 }
 
 /// <summary>A run's UI with the detached run's reporter listening in: every event goes on to the UI unchanged, and
-/// the reporter takes the counts it keeps in <c>status.json</c> (#641).</summary>
+/// the reporter takes the counts it keeps in <c>status.json</c>.</summary>
 internal sealed class ReportingRunUi(RunUi inner, RunReporter reporter) : RunUi
 {
     public override void CatalogReady(string target, int total, int sourceMapped, string scope, int warm, int cold,

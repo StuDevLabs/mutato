@@ -49,7 +49,7 @@ internal sealed record RunStatusView
 }
 
 /// <summary>
-/// The detached-run commands (#641): starting a run with <c>--detach</c>, and <c>status</c> and <c>cancel</c>, which
+/// The detached-run commands: starting a run with <c>--detach</c>, and <c>status</c> and <c>cancel</c>, which
 /// read and act on the run state under <c>.mutato/runs/</c>. The MCP server's tools call the same pieces.
 /// </summary>
 internal static class RunCommands

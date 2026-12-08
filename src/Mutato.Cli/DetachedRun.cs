@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace Mutato.Cli;
 
 /// <summary>
-/// Detached runs (#641): a mutate run started in the background, which outlives whatever started it (a shell, an
+/// Detached runs: a mutate run started in the background, which outlives whatever started it (a shell, an
 /// agent's MCP server) and writes its state to <c>.mutato/runs/&lt;id&gt;/</c>, where every other command reads it.
 ///
 /// Three processes take part. <c>mutato run --detach</c> writes the run's first status, starts the supervisor and

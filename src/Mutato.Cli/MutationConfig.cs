@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Mutato.Cli;
 
-// The config file (`.mutato/config.json` — #224). Keys share the CLI's vocabulary (`test-projects`,
+// The config file (`.mutato/config.json`). Keys share the CLI's vocabulary (`test-projects`,
 // `target-framework`, …), with two differences: a list key is plural where its repeatable flag is singular
 // (`projects` / `--project`), and a key whose value is a path or a unit says so where the flag is shorter
 // (`json-report` / `--json`, `audit-percent` / `--audit`). The source-generated ConfigJsonContext maps them with a
@@ -80,7 +80,7 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    /// <summary>MSBuild configuration (--configuration, default Debug). See #389.</summary>
+    /// <summary>MSBuild configuration (--configuration, default Debug).</summary>
     public string? Configuration
     {
         get; set;
@@ -93,12 +93,12 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    /// <summary>Isolation audit sample, in percent of the warm mutants (0 = off). See #170.</summary>
+    /// <summary>Isolation audit sample, in percent of the warm mutants (0 = off).</summary>
     public int? AuditPercent
     {
         get; set;
     }
-    /// <summary>Run the unmutated suite twice at baseline and diff the two passes (default: on). See #170.</summary>
+    /// <summary>Run the unmutated suite twice at baseline and diff the two passes (default: on).</summary>
     public bool? Recheck
     {
         get; set;
@@ -116,7 +116,7 @@ public sealed class MutationConfig
     }
     /// <summary>Method globs whose calls get no mutants, in Stryker.NET's ignore-methods
     /// syntax (`*Exception.ctor`, `MyLib.*.Throw*`), so `init --from-stryker` imports the
-    /// list as-is (#466). Config-only: no CLI flag. C# targets only.</summary>
+    /// list as-is. Config-only: no CLI flag. C# targets only.</summary>
     public string[]? IgnoreMethods
     {
         get; set;
@@ -135,20 +135,20 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    /// <summary>The run history file (#501): last run's verdicts and killers, read to try known killers first
+    /// <summary>The run history file: last run's verdicts and killers, read to try known killers first
     /// and merged back at the end. Default: in the user's cache (<see cref="HistoryStore.DefaultPath"/>), shared by
     /// every worktree of the clone.</summary>
     public string? History
     {
         get; set;
     }
-    /// <summary>Take steady verdicts from the run history when their code and covering tests are unchanged (#502).
+    /// <summary>Take steady verdicts from the run history when their code and covering tests are unchanged.
     /// Default: on.</summary>
     public bool? Reuse
     {
         get; set;
     }
-    /// <summary>Route the target's waits on a task through the deadline guard (#540). Default: on.</summary>
+    /// <summary>Route the target's waits on a task through the deadline guard. Default: on.</summary>
     public bool? AwaitGuard
     {
         get; set;
@@ -296,7 +296,7 @@ public sealed class MutationConfig
     }
 
     /// <summary>The config a run in <paramref name="baseDir"/> would read, without any of <see cref="Load"/>'s exits or
-    /// warnings: for a caller that only peeks at it (a detached start asking whether it names a scope, #641). Null when
+    /// warnings: for a caller that only peeks at it (a detached start asking whether it names a scope). Null when
     /// there is none, or it can't be read.</summary>
     internal static MutationConfig? TryPeek(string? explicitPath, string baseDir)
     {

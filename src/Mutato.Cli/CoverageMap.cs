@@ -15,8 +15,8 @@ internal sealed record CoverageData(
     Dictionary<string, double> CaseMs,
     Dictionary<string, double> CaseEnvelope)
 {
-    /// <summary>No test, and no code run outside any test ("*"), reached a mutant: every row is empty, or there is none
-    /// (#821). Behind a green baseline that is an adapter running the tests out of process, or tests that never call
+    /// <summary>No test, and no code run outside any test ("*"), reached a mutant: every row is empty, or there is
+    /// none. Behind a green baseline that is an adapter running the tests out of process, or tests that never call
     /// into the target; either way nothing the run could score was seen to run.</summary>
     public bool ReachedNothing => Map.Values.All(uids => uids.Length == 0);
 
@@ -28,7 +28,7 @@ internal sealed record CoverageData(
         get; init;
     } = new();
 
-    /// <summary>Mutants the coverage pass saw run under a type initializer (#825), beside whichever test triggered it
+    /// <summary>Mutants the coverage pass saw run under a type initializer, beside whichever test triggered it
     /// (<see cref="MutantContext.TypeInit"/>). What that code built there is cached for the process, so tests that only
     /// read it cover the mutant without the pass crediting them. The marker itself isn't in <see cref="Map"/>.</summary>
     public HashSet<int> TypeInit
@@ -36,28 +36,28 @@ internal sealed record CoverageData(
         get; init;
     } = new();
 
-    /// <summary>Test uid → display name, from the <c>.names</c> sidecar (#501). Empty when the host named nothing.
+    /// <summary>Test uid → display name, from the <c>.names</c> sidecar. Empty when the host named nothing.
     /// </summary>
     public TestNames Names
     {
         get; init;
     } = new(new Dictionary<string, string>());
 
-    /// <summary>Test uid -> its class, from the <c>.classes</c> sidecar (#573): only the cases whose host said.
+    /// <summary>Test uid -> its class, from the <c>.classes</c> sidecar: only the cases whose host said.
     /// </summary>
     public IReadOnlyDictionary<string, string> Classes
     {
         get; init;
     } = new Dictionary<string, string>();
 
-    /// <summary>The tests that ran in the coverage pass but never passed, from the <c>.skip</c> sidecar (#606): they
+    /// <summary>The tests that ran in the coverage pass but never passed, from the <c>.skip</c> sidecar: they
     /// skip themselves at run time, so a mutant run can't count them as passed either.</summary>
     public IReadOnlySet<string> Skipped
     {
         get; init;
     } = new HashSet<string>();
 
-    /// <summary>A test's name in the reports (#646): its host's display name, led by its class where the host named a
+    /// <summary>A test's name in the reports: its host's display name, led by its class where the host named a
     /// class the name leaves out (NUnit's and TUnit's display name is the bare method); for a test its host named by
     /// its uid alone, or not at all, the uid as <see cref="ReportTests.WithoutIndexSegments"/> reads it. Display only:
     /// the history and the reports' ids keep the uid.</summary>
@@ -164,7 +164,7 @@ internal static class CoverageMap
                 }
             }
         }
-        // Best-effort (#573): the classes only shape a hint, which falls back to reading a qualified name.
+        // Best-effort: the classes only shape a hint, which falls back to reading a qualified name.
         var classes = new Dictionary<string, string>(StringComparer.Ordinal);
         try
         {
@@ -201,13 +201,12 @@ internal static class CoverageMap
     }
 
     /// <summary>Which warm mutants owe a cold run and which only a fresh-worker reread. Any "*" in a row
-    /// makes it warm-first (#387): something ran with no test running, and only a cold run replays that.
+    /// makes it warm-first: something ran with no test running, and only a cold run replays that.
     /// Off-flow means hit off its test's async flow while a test was running, and never with none: the
     /// test is named, so a warm run replays it all. A mutant hit both ways is warm-first, never off-flow.
-    /// <para>A mutant hit under a type initializer (<see cref="CoverageData.TypeInit"/>, #825) is warm-first too: what
+    /// <para>A mutant hit under a type initializer (<see cref="CoverageData.TypeInit"/>) is warm-first too: what
     /// that code built is cached for the process, and every test that only reads it covers the mutant uncredited, so
-    /// only a cold full-suite run replays them all (XenoAtom's <c>static readonly CommandConfig Default = new()</c>,
-    /// whose instance initializers its constructing tests also reach). One in <paramref name="firstTouch"/> is left to the
+    /// only a cold full-suite run replays them all. One in <paramref name="firstTouch"/> is left to the
     /// first-touch scan, which decides code that runs only once per process.</para></summary>
     public static (List<Mutant> WarmFirst, List<Mutant> OffFlow) RouteByAttribution(
         IEnumerable<Mutant> warm,

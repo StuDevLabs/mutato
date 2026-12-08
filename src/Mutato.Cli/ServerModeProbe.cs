@@ -14,8 +14,7 @@ namespace Mutato.Cli;
 /// That last point is the reason this exists. Every warm host mutato runs a suite with has
 /// to bind platform types in-process, which is what makes <see cref="HostGate"/> refuse an
 /// MTP 1.x suite outright and what turns a binding failure into the "baseline ran NO tests"
-/// abort (#362). Both of those messages used to end with a guess ("check that the host can
-/// discover this suite"); the probe answers it with a fact — if server mode discovers N
+/// abort. The probe gives both messages a fact instead of a guess: if server mode discovers N
 /// tests, the suite is fine and the limitation is mutato's.
 ///
 /// It is a diagnostic, so it is bounded on both ends: the client's connection wait AND a

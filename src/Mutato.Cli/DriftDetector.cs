@@ -1,26 +1,19 @@
 namespace Mutato.Cli;
 
 /// <summary>
-/// The warm phase's drift watch, one per worker process (#293 → #296/#297). #259's inflated
-/// verdicts came from a per-mutant budget sized off the coverage pass with no term for a
-/// worker that got ~0.15s slower on every rerun: past the crossover the host fabricated
-/// `Killed (cooperative timeout)` on mutants doing nothing wrong. The root cause is fixed
-/// (#298/PR #311), so this is not a defence against an active bug — it is the thing that
-/// says so loudly if the class ever returns.
+/// The warm phase's drift watch, one per worker process. A worker that gets slower on every
+/// rerun outgrows a per-mutant budget sized off the coverage pass, and the host then reports
+/// `Killed (cooperative timeout)` on mutants doing nothing wrong; this says so loudly if that
+/// class of bug ever returns.
 /// <para>
-/// Deliberately NOT a budget term. Absorbing drift into a growing budget would re-create the
-/// invisibility that let the bug survive for months, and it is the only shape in which "can a
-/// hang inflate its own budget" is even askable. <see cref="SweepBudget"/> keeps every term
-/// exactly as it was; this only ever shortens a WORKER's life, never lengthens a MUTANT's
-/// clock. Precedent: every tool surveyed in #295 (StrykerJS, PIT, Surefire, NCrunch,
-/// pytest-xdist) recycles the worker rather than fixing the budget around it.
+/// Deliberately NOT a budget term. Absorbing drift into a growing budget would hide it, and
+/// would let a hang inflate its own budget. This only ever shortens a WORKER's life, never
+/// lengthens a MUTANT's clock: recycle the worker rather than fix the budget around it.
 /// </para>
-/// Fires on a TREND, not a level (#329/#333). Drift is a cost that RISES; contention is a flat
-/// multiplier, and the level test that shipped first could not tell them apart — its only
-/// demonstrated true positive was monotonic while both its demonstrated false positives were
-/// levels, which is a test whose signal and whose noise are the same shape. Recycle is also the
-/// wrong remedy for the flat case by #320's own argument: it spends more of the resource that is
-/// already short. Telling the two apart takes both halves of <see cref="Trend"/>: a difference of
+/// Fires on a TREND, not a level. Drift is a cost that RISES; contention is a flat
+/// multiplier, and a level test can't tell them apart. Recycle is also the wrong remedy for the
+/// flat case: it spends more of the resource that is already short. Telling the two apart takes
+/// both halves of <see cref="Trend"/>: a difference of
 /// medians for the height, and a correction for the WIDTHS the queue order sweeps the window
 /// through — a multiplier does not read the same on a 20ms covering set as on a 3s one.
 /// <para>
@@ -39,8 +32,8 @@ internal sealed class DriftDetector
     // redundant here and is not: the observations inside one window are DIFFERENT mutants with
     // different predictions, and without it the trend would be a difference of raw milliseconds
     // taken across covering sets of wildly different width — one slow mutant's honest cost read
-    // as growth. The band no longer means "how late is damning"; it is the unit in which growth
-    // is measured, and what it buys is that a 20ms covering set and a 3s one are comparable.
+    // as growth. The band is the unit in which growth is measured, so that a 20ms covering set
+    // and a 3s one are comparable.
     //
     // What it does NOT buy is a score that is independent of the prediction, which is a different
     // claim and a false one: see Leverage, and the correction in Trend that removes what the band
@@ -55,14 +48,9 @@ internal sealed class DriftDetector
     // fire at all: a window that is not full decides nothing, and the worker's opening completed
     // run is not one of the N either (see Completed).
     //
-    // Sensitivity floor, written down rather than asserted away: half-vs-half puts the two
-    // medians W/2 reps apart, so a rise of d bands/rep reads d × W/2 and fires only above
-    // 1 ÷ (W/2) = 0.2 bands/rep — roughly 100ms/rep against a 500ms band. #259's 150ms/rep
-    // clears that by 1.5×; a hypothetical 30ms/rep leak does not, and accumulates ~1200ms over a
-    // 40-rerun lane — under the 1500ms budget floor, but not comfortably under a tight budget.
-    // That residual is the known cost of this window. A 20-window was rejected: Giraffe averages
-    // ~40 completed runs per lane and NSubstitute ~29, so it would fire at most once or twice
-    // per lane and take twice as long to say anything.
+    // Sensitivity floor: half-vs-half puts the two medians W/2 reps apart, so a rise of d
+    // bands/rep reads d × W/2 and fires only above 1 ÷ (W/2) = 0.2 bands/rep. A slower leak goes
+    // unseen; a wider window would fire too rarely per lane to be worth it.
     private const int Window = 10;
     private const int HalfWindow = Window / 2;
     // The ceiling-clamped blind spot: where 4×baseline > --timeout the budget sits near the
@@ -80,7 +68,7 @@ internal sealed class DriftDetector
 
     /// <summary>How far one completed rerun overshot its prediction, in tolerance bands. The
     /// per-observation quantity the window differences — a level, which on its own decides
-    /// nothing (#333): a healthy wide mutant can read over 1 from position and contention alone
+    /// nothing: a healthy wide mutant can read over 1 from position and contention alone
     /// (see <see cref="SweepBudget"/>).</summary>
     public static double Score(long elapsedMs, double predictedMs) =>
         (elapsedMs - predictedMs) / (ToleranceAbsMs + ToleranceRel * predictedMs);
@@ -105,21 +93,11 @@ internal sealed class DriftDetector
     /// legitimately reads back as 0.0, and the score is deliberately pure-excess at a zero
     /// prediction rather than undefined. See <see cref="SweepBudget.TryPredictedMs"/>.
     /// <para>
-    /// A worker's FIRST completed run is not scored either. #329 measured a freshly-spawned
-    /// lane's opening `RUN` at 3.26× steady state on the widest covering set and 19× on a narrow
-    /// one, and LPT hands that slot to the widest mutant in the catalogue — it is a measurement
-    /// of process startup, not of the thing being watched (the same argument as the null-baseline
-    /// skip). It still breaks a burst — the worker did finish work — it just teaches the window
-    /// nothing.
-    /// </para>
-    /// <para>
-    /// What that buys is a SLOT, not an immunity, and the difference is worth stating because
-    /// #333 claimed the larger one: a scored opening run would sit in the oldest half, where the
-    /// median is outlier-immune, so an 18-band observation moves that median by exactly one rank
-    /// and has rolled out of a 10-window by the run after the one where it could matter. The
-    /// window simply spans ten REAL reps instead of nine. Its direction is the safety property —
-    /// always the oldest observation, so scoring it could only ever LOWER the trend. A cold
-    /// opening run cannot fabricate one.
+    /// A worker's FIRST completed run is not scored either: a fresh lane's opening `RUN` runs
+    /// several times steady state, a measurement of process startup, not of the thing being
+    /// watched. It still breaks a burst — the worker did finish work — it just teaches the window
+    /// nothing. Skipping it buys a window slot, not safety: as the oldest observation it could only
+    /// ever LOWER the trend.
     /// </para></summary>
     public bool Completed(long elapsedMs, double? predictedMs)
     {
@@ -159,10 +137,9 @@ internal sealed class DriftDetector
     }
 
     /// <summary>Feed a cooperative timeout. True once K DISTINCT mutants have timed out back to
-    /// back in this worker with no completed run between — the sweep then recycles it. Scoped to
-    /// recycle alone (#320/#326): requeue-once is now unconditional on every coop-timeout, so by
-    /// the time a burst fires each of its mutants has already been re-queued on its own account,
-    /// and the burst has no work left to do but retire the worker.</summary>
+    /// back in this worker with no completed run between — the sweep then recycles it. Recycle
+    /// only: requeue-once is unconditional on every coop-timeout, so each of the burst's mutants
+    /// has already been re-queued on its own account.</summary>
     public bool CoopTimeout(int mutantId)
     {
         if (!burst.Contains(mutantId))
@@ -181,23 +158,19 @@ internal sealed class DriftDetector
 
     /// <summary>The growth across a full window, in tolerance bands: the newest half's median
     /// less the oldest half's, LESS whatever of that growth the window's own widths already
-    /// explain. A flat multiplier — contention's signature, measured at a flat 2.0× across 428
-    /// Giraffe mutants (#329) — then cancels to 0 however far over the band the observations sit
-    /// AND in whatever order the queue happened to hand them over.
+    /// explain. A flat multiplier — contention's signature — then cancels to 0 however far over
+    /// the band the observations sit AND in whatever order the queue happened to hand them over.
     /// <para>
-    /// The correction is not optional and the difference of medians alone is not enough — the gap
-    /// this shape nearly landed with (review of PR #338): <see cref="Score"/> is flat only
-    /// when the predictions are, and inside one window they are DIFFERENT mutants. A window whose
+    /// The difference of medians alone is not enough: <see cref="Score"/> is flat only when the
+    /// predictions are, and inside one window they are DIFFERENT mutants. A window whose
     /// predictions ascend 20ms → 3s reads a pure 2.0× as ~1.4 bands of growth with nothing
-    /// drifting at all. That is not hypothetical ordering: the isolation audit's queue is
-    /// deliberately SPT/ascending (#170, so it cannot reproduce the first pass's lane composition)
-    /// and a floor-tied primary queue can take the same shape.
+    /// drifting at all, and the isolation audit's queue is deliberately ascending.
     /// </para>
     /// Why subtracting works, exactly rather than approximately: <c>Score = overshoot ×
     /// Leverage</c> and medians commute with a positive scale, so under a flat multiplier
     /// <c>median(score) = overshoot × median(leverage)</c> in BOTH halves — the growth is
     /// <c>overshoot × leverage-growth</c> on the nose, and taking it off leaves 0 for any
-    /// multiplier, not just the measured 2.0×.
+    /// multiplier.
     /// <para>
     /// Both factors are clamped at 0 so the correction can only ever WITHHOLD a fire, never cause
     /// one. Under LPT the widths DESCEND, so the leverage growth is negative and an unclamped
@@ -226,17 +199,16 @@ internal sealed class DriftDetector
         Median(xs[(Window - HalfWindow)..]) - Median(xs[..HalfWindow]);
 
     /// <summary>The window's multiplier, robustly: the median of <c>excess ÷ predicted</c>. Priced
-    /// from the window itself rather than from #329's measured 2.0× so that a 3× machine cancels
-    /// as exactly as a 2× one.
+    /// from the window itself so that a 3× machine cancels as exactly as a 2× one.
     /// <para>
     /// Estimated ONLY from predictions at or above the absolute allowance, because below it a
     /// ratio is not a multiplier: a 5ms covering set carrying 300ms of fixed dispatch reads 60×,
     /// and letting that price the correction would subtract tens of bands and silence the watch
-    /// on exactly the fast suites #259 was found on. Fixed overhead is what the band's absolute
+    /// on fast suites. Fixed overhead is what the band's absolute
     /// half is for, and the leverage it produces is correspondingly tiny. A window with no
     /// qualifying observation gets no correction, and needs little: under the allowance, leverage
     /// itself spans at most 0.91, so a flat multiplier there cannot reach the threshold below
-    /// ~2.1× — above #329's measured 2.0×, and the residual this design accepts.
+    /// ~2.1×, the residual this design accepts.
     /// </para>
     /// Clamped at 0: a window running FASTER than predicted has no multiplier to subtract, and a
     /// negative one would raise the trend.</summary>
@@ -275,9 +247,9 @@ internal enum DriftVerdict
 }
 
 /// <summary>What the run's drift watch actually did — the machine-readable surface the CI
-/// guard (#302) asserts is all zeros on a healthy run, and the numbers behind the summary note
-/// and the trust banner. <paramref name="Requeued"/> is independent of the other two since
-/// #320: requeue-once fires on every coop-timeout, so a squeezed run reports requeues and no
+/// guard asserts is all zeros on a healthy run, and the numbers behind the summary note
+/// and the trust banner. <paramref name="Requeued"/> is independent of the other two:
+/// requeue-once fires on every coop-timeout, so a squeezed run reports requeues and no
 /// recycles at all.</summary>
 internal readonly record struct WarmRecycles(int Drift, int Burst, int Requeued)
 {
@@ -289,12 +261,11 @@ internal readonly record struct WarmRecycles(int Drift, int Burst, int Requeued)
 }
 
 /// <summary>What the run's workers reported about assembly names they kept failing to bind
-/// (#323/#334) — the FIELD half of the guard #302 built for CI, on the same number
+/// — the FIELD half of the CI drift guard, on the same number
 /// (<c>RerunDriftGuardTests.WorstRepeatedMiss</c>) so the two cannot mean different things.
 /// <para>
 /// REPORT ONLY. The drift watch owns recycle, and duplicating the remedy on a mechanism-specific
-/// signal would fire on targets whose resolver behaviour nobody has measured — #320's argument
-/// against treating a symptom with the wrong instrument, and the reason this stays a sentence.
+/// signal would fire on targets whose resolver behaviour nobody has measured.
 /// </para>
 /// <paramref name="Workers"/> is how many warm workers crossed
 /// <see cref="BindMissOdometer.RecurringMissThreshold"/> at all; <paramref name="WorstName"/> and
@@ -303,7 +274,6 @@ internal readonly record struct WarmRecycles(int Drift, int Burst, int Requeued)
 /// <para>
 /// <paramref name="WorstCount"/> is a FLOOR at decade resolution, not a tally: a worker announces
 /// at 100, 1,000, 10,000 … so 1,000 here means "somewhere between 1,000 and 9,999". That is the
-/// price of the push-only design, and the scale is the whole information content — 100 and 10,000
-/// are the two points the whole signal was calibrated between. Every surface says "at least".
+/// price of the push-only design. Every surface says "at least".
 /// </para></summary>
 internal readonly record struct BindRecurrence(int Workers, string? WorstName, int WorstCount);

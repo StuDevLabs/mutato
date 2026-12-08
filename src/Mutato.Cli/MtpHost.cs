@@ -8,7 +8,7 @@ namespace Mutato.Cli;
 /// The framework-agnostic warm host: hosts the target test assembly through
 /// Microsoft.Testing.Platform (MTP) instead of one framework's internals. Each
 /// COVER/RUN builds and runs a fresh MTP application (re-discovery per run,
-/// ~tens of ms — E16/E28-measured); results come from an IDataConsumer reading
+/// ~tens of ms); results come from an IDataConsumer reading
 /// TestNodeUpdateMessage; RUN scopes to the covering tests via the platform-level
 /// --filter-uid option. A test selection reaches the full passes as the framework's own class
 /// filter naming the exact classes it resolved to (see <see cref="TestSelection"/>); the covering
@@ -44,7 +44,7 @@ internal sealed class MtpHost : ITestHost
     public int TestCount => 0; // MTP can't count cases without a run
     public bool CanRecheck => true;
     // A fail-fast abort can tear the MTP session down before the failing result reaches the
-    // consumer (observed with TUnit --fail-fast) — the loop re-runs ambiguous bails plain.
+    // consumer (as TUnit --fail-fast can) — the loop re-runs ambiguous bails plain.
     public bool FailFastMayDropFailure => true;
 
     public async Task RunAllAsync(RunSink sink, CancellationToken ct) =>

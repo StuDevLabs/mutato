@@ -12,7 +12,7 @@ internal static class TfmPolicy
 
     // Parse a ".NETCoreApp" TFM (netN.M, or netcoreappN.M before .NET 5) into (major, minor); null
     // for netstandard/net4x/etc., which can't host the in-process warm worker. netcoreapp3.1 is
-    // (3, 1), so it orders below net5.0 and is loadable on any newer host (#681).
+    // (3, 1), so it orders below net5.0 and is loadable on any newer host.
     static (int, int)? Ver(string tfm)
     {
         var m = Regex.Match(tfm, @"^net(?:coreapp)?(\d+)\.(\d+)$", RegexOptions.IgnoreCase);
@@ -34,7 +34,7 @@ internal static class TfmPolicy
     }
 
     // A .NET Standard 1.x TFM: it has no AppDomain, which the runtime mutato compiles into the target
-    // (__MutantContext.g.cs) keeps its shared state in, so the target can't be instrumented for it (#767).
+    // (__MutantContext.g.cs) keeps its shared state in, so the target can't be instrumented for it.
     static bool IsStandard1(string tfm) => StandardVer(tfm) is (1, _);
 
     // The first TFM that isn't .NET Framework, passing over a .NET Standard 1.x one while another is
@@ -44,7 +44,7 @@ internal static class TfmPolicy
 
     // The refusal for a target TFM that the injected runtime can't compile for: .NET Standard 1.x lacks
     // AppDomain, so the instrumented build fails with CS0103 and mutato builds the target unmutated, with
-    // nothing to score (#767). Checked once the TFM is chosen, which passes over 1.x whenever the target
+    // nothing to score. Checked once the TFM is chosen, which passes over 1.x whenever the target
     // builds for anything the tests could load instead. Null when tf is fine.
     public static string? UnsupportedTarget(string tf, string project) =>
         !IsStandard1(tf)
@@ -74,7 +74,7 @@ internal static class TfmPolicy
 
     // The refusal for a test project that targets only .NET Framework: the run would build it, load
     // nothing on the .NET host and report "the suite discovers no tests", which points at the
-    // suite's setup rather than at the framework (#681). Null when any TFM is something else.
+    // suite's setup rather than at the framework. Null when any TFM is something else.
     public static string? FrameworkOnlyTests(string[] testsTfms, string testsProject) =>
         testsTfms.Length == 0 || !testsTfms.All(IsFramework)
             ? null
@@ -83,7 +83,7 @@ internal static class TfmPolicy
               + "TargetFramework (net8.0, say) to the test project to mutation-test it.";
 
     /// <summary>The newest .NET (Core) TFM every one of <paramref name="suites"/> lists, in the first one's spelling, or
-    /// null when they share none (#823). A run of several suites builds each for it rather than for its own newest: one
+    /// null when they share none. A run of several suites builds each for it rather than for its own newest: one
     /// suite's newest can be a TFM the others lack, and a target the suites load built for two frameworks can't be
     /// scored as one build.</summary>
     public static string? SharedTestsTf(IReadOnlyList<string[]> suites) =>
@@ -94,14 +94,14 @@ internal static class TfmPolicy
                 .OrderBy(Ver)
                 .LastOrDefault();
 
-    /// <summary>What a run of several suites discovery found can settle before building any of them (#823): the TFM
+    /// <summary>What a run of several suites discovery found can settle before building any of them: the TFM
     /// they share (<see cref="SharedTestsTf"/>, null when none), and why each suite left out can't run with the rest,
     /// by its index.</summary>
     public sealed record FoundSuites(string? Shared, IReadOnlyDictionary<int, string> Left);
 
     /// <summary>
-    /// The suites at <paramref name="suites"/> as a run of several that discovery found settles them before any build
-    /// (#823): one that targets only .NET Framework is left out, as its build would be refused; the rest run on the
+    /// The suites at <paramref name="suites"/> as a run of several that discovery found settles them before any build:
+    /// one that targets only .NET Framework is left out, as its build would be refused; the rest run on the
     /// TFM they share, or where they share none each on its own newest (<see cref="FoundSuites.Shared"/> is null). One
     /// that would then load a target another suite earlier in the run loads built for another framework (its own
     /// runtime's pick, or a pin) is left out, as the run would refuse the two after building them. <paramref name="tfms"/>: each suite's TFMs, null
@@ -141,7 +141,7 @@ internal static class TfmPolicy
             if (!loads.TryGetValue((k, target), out var tf))
             {
                 // A pin counts only where the target lists it, as Resolve takes it: one that names a property
-                // (elastic-transport-net's $(TransportAssetTfm), under a Condition) can't be read without MSBuild.
+                // (under a Condition) can't be read without MSBuild.
                 tf = targetTfms(target) is { Length: > 0 } built
                     ? pinned(suites[k], target) is { } pin && built.FirstOrDefault(
                         t => t.Equals(pin, StringComparison.OrdinalIgnoreCase)) is { } listed
@@ -192,7 +192,7 @@ internal static class TfmPolicy
             // (over the library's max) so the obj path mutato derives matches what the test
             // actually consumes — a multi-target lib whose test pins the LOWER TFM otherwise
             // instruments the max, derives a phantom obj/<max>/ path, and the real (pinned) obj
-            // assembly stays up-to-date -> the target's Csc is skipped -> "no mutant catalog" (#78).
+            // assembly stays up-to-date -> the target's Csc is skipped -> "no mutant catalog".
             if (pinned is not null && targetTfms.Contains(pinned))
             {
                 Say($"  honouring the TFM the test pins on the target: {pinned} " +
@@ -227,7 +227,7 @@ internal static class TfmPolicy
     // the built tests' runtimeconfig.json, else from the tests project's own TFM (testsTf):
     // single-pass resolves before anything is built, so on a clean checkout the runtimeconfig
     // does not exist yet. No TFM is passed over for being newer than mutato's own runtime: the tests run in their
-    // own app on their own runtime (#809), so a net10 mutato measures net11 tests on net11.
+    // own app on their own runtime, so a net10 mutato measures net11 tests on net11.
     public static string Pick(string[] tfms, string? testsDll, string? testsTf = null)
     {
         if (tfms.Length == 1)

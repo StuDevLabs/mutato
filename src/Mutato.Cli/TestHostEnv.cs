@@ -27,12 +27,12 @@ internal static class TestHostEnv
         psi.Environment["DiffEngine_Disabled"] = "true";
         psi.Environment["Verify_DisableClipboard"] = "true";
 
-        // Verify 33.9+ (VerifyTests/Verify#2041) has two modes made for runners like this one. Assert-only reads the
+        // Verify 33.9+ has two modes made for runners like this one. Assert-only reads the
         // .verified. files and writes nothing: no .received. files beside the user's sources (which two lanes running
         // one test could otherwise read or delete under each other, SnapshotFiles), no AutoVerify accepting a mutant's
         // output as the new snapshot, and no unique-prefix check to fail a warm rerun. Fail-fast stops at the first
         // mismatch and skips building the diff nobody reads. An older Verify ignores both, and the quirk and the
-        // snapshot recheck cover it as before. Set over any value the user has, as the diff tool is: a run that wrote
+        // snapshot recheck cover it. Set over any value the user has, as the diff tool is: a run that wrote
         // snapshots would score its own writes.
         if (SuiteQuirks.Enabled)
         {
@@ -76,7 +76,7 @@ internal static class TestHostEnv
             psi.Environment[TieredPgoVariable] = "0";
         }
 
-        // Where a test host puts what it makes per test run (MSTest's deployment directories, #806): the run's own
+        // Where a test host puts what it makes per test run (MSTest's deployment directories): the run's own
         // directory, which the run deletes when it ends, not the shared temp dir.
         psi.Environment[EnvKnobs.RunTemp.Name] = RunTemp.Current.Dir;
 

@@ -4,58 +4,50 @@ using System.Diagnostics;
 namespace Mutato.Cli;
 
 /// <summary>
-/// Decides when the next cold one-shot may start while the warm sweep is running (#385). Cold runs
+/// Decides when the next cold one-shot may start while the warm sweep is running. Cold runs
 /// overlap the sweep so their JIT and suite time hide behind warm work, but they share the CPU with
-/// it, and every warm budget was sized on a quiet box. Started freely, they doubled the test
-/// processes on the machine, and an overloaded test overruns its watchdog: on Shouldly that made 73
-/// mutants hard-kill that survive at 4 lanes, and 23 of a sample of 24 of those survive the real
-/// suite.
+/// it, and every warm budget was sized on a quiet box: an overloaded test overruns its watchdog and
+/// hard-kills mutants that survive the real suite.
 /// <para>
 /// The gate measures CPU instead of counting slots, because slots read wrong in both directions. A
-/// fixed cap slows a suite whose lanes are parked on hangs (Polly: 53 → 77 s with the CPU mostly
-/// idle), and a shared process cap would keep cold out entirely whenever every lane is busy.
+/// fixed cap slows a suite whose lanes are parked on hangs with the CPU mostly idle, and a shared
+/// process cap would keep cold out entirely whenever every lane is busy.
 /// </para>
 /// <para>
-/// It measures memory too, because a run parked on a hang costs no CPU but keeps its memory. With only
-/// the CPU reading, Kevlar's 8 lanes stayed under budget, 16 cold runs joined them, and 16 GB ran out.
-/// Memory only limits cold runs beyond one per lane, the concurrency a run has always been sized for,
+/// It measures memory too, because a run parked on a hang costs no CPU but keeps its memory.
+/// Memory only limits cold runs beyond one per lane, the concurrency a run is sized for,
 /// so that an overestimate can't leave a run slower than a fixed slot per lane would.
 /// </para>
 /// <para>
-/// What memory counts changed with #609, where NodaTime (12 GB) and Fluid (14 GB) were OOM-killed by their cap without
-/// the projection holding anything back. It could only hold back runs past one per lane, and the processes inside that
-/// allowance were enough: NodaTime's 8 lanes and 8 unchecked cold runs at about 0.7 GB each, and Fluid's lanes, each of
-/// which grew past 3 GB within seconds of the sweep's start. Once the coverage pass has
-/// measured the suite (<see cref="MemoryPlan"/>), the projection counts each lane at what it holds, or at what the
-/// heaviest test class grows one to when that class is what makes the run not fit, and every cold run at the largest a
-/// cold run grows. The runs up to one per lane are then held back only where that would cross the cgroup's limit
-/// itself, which leaves them free wherever the run was sized right; past them the budget applies as before.
+/// Once the coverage pass has measured the suite (<see cref="MemoryPlan"/>), the projection counts each lane at what
+/// it holds, or at what the heaviest test class grows one to when that class is what makes the run not fit, and every
+/// cold run at the largest a cold run grows. The runs up to one per lane are then held back only where that would
+/// cross the cgroup's limit itself, which leaves them free wherever the run was sized right; past them the budget
+/// applies.
 /// </para>
 /// <para>
 /// One cold run may always proceed, so cold can't starve however busy the sweep gets, except where it would cross a
 /// known cgroup limit while the warm sweep still holds memory: under a tight cap that one run is what OOM-kills the
 /// whole run, and the lanes will give their memory back. It waits for them then, and goes once the sweep ends whatever
 /// the reading, since nothing else will free memory, so cold still can't starve; unless a fresh worker's try is in
-/// flight, which will (#626). The CPU reading
+/// flight, which will. The CPU reading
 /// stops counting when the warm sweep ends, since no budget is left to disturb; memory keeps counting.
 /// The gate decides only when a run starts. A cold verdict comes from its own fresh process, so the
 /// order can't change it.
 /// </para>
 /// <para>
 /// A fresh worker's try at a cold mutant (last run's killer, or the cold probe) doesn't go through that admission: it
-/// runs a lane's few tests, and behind admission, which prices every process as a whole-suite run, Kevlar's probes ran
-/// one at a time at 24 lanes and outlasted the warm phase by 58 s. Where the lanes don't fit at their expected size, a
-/// try still grows like a lane, and Fluid's probe slots let 4 such workers start beside a lane and a cold run that a
-/// 14 GB cap only had room for together (#626). So there, and only there, a try is held to the cgroup's limit as the
-/// runs up to one per lane are, at one more warm process of the lane's size (<see cref="AdmitFreshAsync"/>). Where the
-/// lanes fit, it goes without a reading, as before.
+/// runs a lane's few tests, and admission prices every process as a whole-suite run, which would serialize the
+/// probes. Where the lanes don't fit at their expected size, a try still grows like a lane, so there, and only
+/// there, a try is held to the cgroup's limit as the runs up to one per lane are, at one more warm process of the
+/// lane's size (<see cref="AdmitFreshAsync"/>). Where the lanes fit, it goes without a reading.
 /// </para>
 /// </summary>
 internal sealed class ColdAdmission
 {
     /// <summary>The share of the machine's logical CPUs the run may use before cold runs wait. Above
-    /// the physical core count on an SMT machine, because 0.7 × 16 threads was the prototype that
-    /// took Shouldly to 10 hard-kills while leaving Polly room to overlap.</summary>
+    /// the physical core count on an SMT machine: lower held cold back on suites with room to overlap, higher
+    /// overloaded the warm lanes into hard-kills.</summary>
     public const double MachineShare = 0.7;
 
     /// <summary>The share of the memory available to this process that the projection may reach before
@@ -64,7 +56,7 @@ internal sealed class ColdAdmission
     public const double MemoryShare = 0.8;
 
     /// <summary>The pace of admissions. Every cold run that hangs ends the whole run one hard-kill budget
-    /// after it started, so a slower pace is paid in wall time: 300 ms cost Polly about 2 s.</summary>
+    /// after it started, so a slower pace is paid in wall time.</summary>
     public static readonly TimeSpan DefaultInterval = TimeSpan.FromMilliseconds(100);
 
     private readonly double budgetCores;
@@ -135,8 +127,8 @@ internal sealed class ColdAdmission
         }
 
         // The cold phase starts before the lanes do, so a lane not yet started still counts, at its planned size:
-        // otherwise the runs admitted before it started would leave it no room (#609). A fresh worker's try is held
-        // only where the lanes don't fit at their expected size (#626): elsewhere it holds what a lane between mutants
+        // otherwise the runs admitted before it started would leave it no room. A fresh worker's try is held
+        // only where the lanes don't fit at their expected size: elsewhere it holds what a lane between mutants
         // does, and a reading would only slow the probes.
         ColdAdmission? gate = null;
         gate = new(
@@ -185,8 +177,8 @@ internal sealed class ColdAdmission
             {
                 if (Volatile.Read(ref active) == 0)
                 {
-                    // The one run that always proceeds, held only by a known limit and only while the sweep runs
-                    // (#609), or a fresh worker's try holds memory it will give back (#626). Checked here on every
+                    // The one run that always proceeds, held only by a known limit and only while the sweep runs,
+                    // or a fresh worker's try holds memory it will give back. Checked here on every
                     // pass, so a run that waited behind others is held too once they end.
                     if (entered = EnterIf(() => limitBytes == long.MaxValue || warmFinished && FreshActive == 0
                             || projectedBytes() < limitBytes, ref active))
@@ -239,7 +231,7 @@ internal sealed class ColdAdmission
 
     /// <summary>Counts one more run in <paramref name="count"/> if <paramref name="fits"/>, as one step: a cold run
     /// and a fresh worker's try are admitted on turns of their own, and both reading the same room before either
-    /// counted would let both into it (#626).</summary>
+    /// counted would let both into it.</summary>
     private bool EnterIf(Func<bool> fits, ref int count)
     {
         lock (decide)
@@ -256,7 +248,7 @@ internal sealed class ColdAdmission
 
     public void Finished() => Interlocked.Decrement(ref active);
 
-    /// <summary>Waits until a fresh worker's try at a cold mutant may start (#626): at once, unless the gate holds tries
+    /// <summary>Waits until a fresh worker's try at a cold mutant may start: at once, unless the gate holds tries
     /// to the limit (<c>freshProjectedBytes</c>); then until one more warm process of the lane's size fits under it.
     /// A try goes whatever the reading once the sweep has ended and nothing else is running, since nothing else will
     /// free memory. Pair each call with <see cref="FreshFinished"/>.</summary>
@@ -341,7 +333,7 @@ internal sealed class ProcessCpuMeter
     private readonly ConcurrentDictionary<Process, bool> freshTry = new();
     // A try's control worker is retired and its mutant's worker tracked one after the other: a projection reads every
     // tag in one step under this, so it sees the try in one of them or neither, never the retired control alone
-    // beside a reservation already cancelled by it (#626).
+    // beside a reservation already cancelled by it.
     private readonly Lock tags = new();
     private long lastSampleAt = Stopwatch.GetTimestamp();
     private long largestColdBytes;
@@ -352,7 +344,7 @@ internal sealed class ProcessCpuMeter
     /// <param name="cold">A cold run: it runs the whole suite, so a projection counts it at the largest a cold run
     /// grows, and its peak is read for as long as it runs. Anything else (a lane, a fresh worker) counts at what it
     /// holds.</param>
-    /// <param name="freshTry">A fresh worker trying a cold mutant's likely killer (#626): it counts as a warm process,
+    /// <param name="freshTry">A fresh worker trying a cold mutant's likely killer: it counts as a warm process,
     /// and is what stands for one of the tries cold admission let through.</param>
     public void Track(Process process, bool cold = false, bool freshTry = false)
     {
@@ -374,7 +366,7 @@ internal sealed class ProcessCpuMeter
 
     /// <summary>A fresh try's worker is being killed: until it exits it still counts at what it holds, but no longer
     /// stands for an admitted try, since the kill doesn't wait for the exit and a try admitted meanwhile must keep
-    /// its own room (#626).</summary>
+    /// its own room.</summary>
     public void Retire(Process process)
     {
         lock (tags)
@@ -444,7 +436,7 @@ internal sealed class ProcessCpuMeter
     /// each lane at what it holds or <paramref name="warmFloor"/>, each cold run at the largest of <paramref
     /// name="coldBytes"/> and what any cold run has held, and each of <paramref name="unstartedLanes"/> at <paramref
     /// name="laneBytes"/>. The one more is a cold run, or with <paramref name="nextWarm"/> a warm process: a fresh
-    /// worker's try (#626).
+    /// worker's try.
     /// </summary>
     /// <remarks>The lanes are read on both sides of the process readings and the larger taken: a lane that retires
     /// or starts its replacement while they are read would otherwise drop out of both. Likewise each of <paramref

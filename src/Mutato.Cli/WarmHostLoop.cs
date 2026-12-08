@@ -18,7 +18,7 @@ internal interface ITestHost
     }
 
     /// <summary>Whether the host can honestly run the whole suite a second time
-    /// (RECHECK, #170). False answers `RECHECKED -1 0 0` — "unsupported", never silence.</summary>
+    /// (RECHECK). False answers `RECHECKED -1 0 0` — "unsupported", never silence.</summary>
     bool CanRecheck
     {
         get;
@@ -66,7 +66,7 @@ internal readonly record struct HostRunOutcome(bool? CancelledOverride = null, b
 /// <summary>
 /// The warm worker's protocol loop, once for every host: READY, then over stdin
 /// COVER (record per-mutant coverage + baseline verdict), RECHECK (the second unmutated
-/// pass, #170), RUN (one mutant's covering tests with ActiveId flipped in-process),
+/// pass), RUN (one mutant's covering tests with ActiveId flipped in-process),
 /// and BYE. Owns everything framework-agnostic: budget arming (woven deadline +
 /// envelope guard), the per-test overstay watchdog, PRG heartbeats, first-failure bail, the
 /// coverage/sidecar files and the RES verdict.
@@ -74,10 +74,10 @@ internal readonly record struct HostRunOutcome(bool? CancelledOverride = null, b
 internal static class WarmHostLoop
 {
     /// <summary>The worker's exit when a test overstayed its own budget and didn't observe the cooperative kill: a hang
-    /// it inferred, not a crash (#612).</summary>
+    /// it inferred, not a crash.</summary>
     public const int OverstayExitCode = 87;
 
-    /// <summary>What a RUN's budget is armed to while no test runs (#820): far enough never to fire, so it stands
+    /// <summary>What a RUN's budget is armed to while no test runs: far enough never to fire, so it stands
     /// paused until the next start arms what is left.</summary>
     private const int PausedMs = int.MaxValue;
 
@@ -91,7 +91,7 @@ internal static class WarmHostLoop
         CarriedExceptions.Install(); // tag every thrown exception with the run that threw it first
         // Synchronized, because the protocol has more than one writer and a StreamWriter is not
         // thread-safe: PRG heartbeats come off framework threads, RES/COVERED off the loop's, and
-        // since #334 a BIND notice can come off whatever thread the resolver happened to fire on.
+        // a BIND notice can come off whatever thread the resolver happened to fire on.
         // Two of those interleaving mid-line would corrupt a reply the orchestrator reads as
         // "no answer" — i.e. a hard-kill and a fabricated verdict. One wrapper makes every
         // WriteLine atomic; the explicit `lock (ipc)` in WorkerProtocol.Heartbeat stays because it
@@ -99,7 +99,7 @@ internal static class WarmHostLoop
         var ipc = TextWriter.Synchronized(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
         Console.SetOut(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
         // The odometer installed in AgentEntry pushes a BIND notice when one assembly name keeps
-        // coming back unresolved (#334). It is installed before this point, so this is where it
+        // coming back unresolved. It is installed before this point, so this is where it
         // gets somewhere to write.
         BindMissOdometer.AttachIpc(ipc);
         System.Diagnostics.Trace.Listeners.Clear();
@@ -123,7 +123,7 @@ internal static class WarmHostLoop
                 break;
             }
 
-            // STATS — a diagnostic probe, never sent by the orchestrator (#294/#298). The
+            // STATS — a diagnostic probe, never sent by the orchestrator. The
             // rerun-drift harness interleaves it with reruns to watch what GROWS inside a
             // reused worker: loaded assemblies and AssemblyLoadContext.All are the leading
             // candidates for "the same tests cost more every time". Read-only and allocation-
@@ -140,7 +140,7 @@ internal static class WarmHostLoop
                 continue;
             }
 
-            // RECHECK <covfile> — the SECOND unmutated pass (#170). Identical to COVER except its
+            // RECHECK <covfile> — the SECOND unmutated pass. Identical to COVER except its
             // coverage lands in a separate file, so the orchestrator can diff the two passes: a
             // mutant covered in pass 1 but absent in pass 2 sits in code that only runs on FIRST
             // TOUCH (a static memo, a Lazy<T>, one-time registration), and no warm worker that has
@@ -179,15 +179,15 @@ internal static class WarmHostLoop
               + $" alc={System.Runtime.Loader.AssemblyLoadContext.All.Count()}"
               + $" heap={GC.GetTotalMemory(forceFullCollection: false)}"
               + $" gc0={GC.CollectionCount(0)} gc2={GC.CollectionCount(2)}"
-              // The #298 leak reads here directly rather than through its symptoms: a recurring
-              // failed bind is what pinned an exception per attempt, so this column grows per
+              // The failed-bind leak reads here directly rather than through its symptoms: a recurring
+              // failed bind pins an exception per attempt, so this column grows per
               // rerun exactly when the pathology is live, and is pinned when it is not.
               + $" binds={BindMissOdometer.UnresolvedBinds}"
               // ... and beside the total, the number that actually discriminates: the worst
               // RECURRENCE on a single name. The total's healthy floor is a property of the
               // target (discovery misses before the host ALC has the closure); a name that keeps
               // missing is the pathology, and it is what both the CI guard and the field signal
-              // read (#323/#334).
+              // read.
               + $" missrepeat={BindMissOdometer.WorstRepeatedMiss}";
         try
         {
@@ -217,7 +217,7 @@ internal static class WarmHostLoop
         long prgLast = 0;
         int prgDone = 0;
         var running = new RunningReporter(ipc);
-        // Display names for the run history (#501), which names tests the way a person and another checkout
+        // Display names for the run history, which names tests the way a person and another checkout
         // would: uids can carry the checkout path.
         var names = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         var sink = new RunSink
@@ -273,7 +273,7 @@ internal static class WarmHostLoop
                 w.WriteLine($"{uid}\t{WorkerProtocol.EscapeName(name)}");
             }
         }
-        // Each case's class, where its host said (#573): a slow test's display name can be a bare method name
+        // Each case's class, where its host said: a slow test's display name can be a bare method name
         // (NUnit's), and the run suggests the class to exclude. Best-effort: it only shapes a hint, which falls back
         // to reading the class off a qualified name, so failing to write it must not cost the coverage pass.
         if (sink.Classes is { IsEmpty: false })
@@ -304,7 +304,7 @@ internal static class WarmHostLoop
             }
         }
 
-        // The tests that ran but never passed or failed: they skip themselves at run time (#606). A mutant run's
+        // The tests that ran but never passed or failed: they skip themselves at run time. A mutant run's
         // skips stand in for these, and only these, when the orchestrator checks that its covering tests ran.
         File.WriteAllLines(covFile + ".skip", sink.Verdicts!.Where(kv => !kv.Value).Select(kv => kv.Key));
 
@@ -312,7 +312,7 @@ internal static class WarmHostLoop
         {
             File.WriteAllLines(covFile + ".fail", sink.Failures);
         }
-        // Every failed test, not just the first few with details: what most of them share is a hint of its own (#828).
+        // Every failed test, not just the first few with details: what most of them share is a hint of its own.
         WorkerProtocol.WriteFailed(covFile, sink.FailedUids, sink.Classes);
 
         // Before COVERED, so they reach the reader that is still waiting for it: the whole suite has
@@ -325,19 +325,18 @@ internal static class WarmHostLoop
         ipc.WriteLine(WorkerProtocol.FormatCovered(MutantContext.Coverage.Count, sink.Passed, sink.Failed));
     }
 
-    // Fault injection for the drift watch's tests (#297), in the same family as the STATS probe
+    // Fault injection for the drift watch's tests, in the same family as the STATS probe
     // above: never set by a real run, and the ONLY way to exercise the detector end to end
     // without a target that genuinely leaks. DRIFT_MS makes each successive RUN in this worker
-    // cost n × the given ms — the #259 signature, the same tests getting slower every time.
+    // cost n × the given ms — the same tests getting slower every time.
     // HANG makes every RUN wait out its whole budget and answer a cancelled RES, which is what a
     // mutant hanging inside its covering tests looks like from the orchestrator.
     // SQUEEZE=n times out the FIRST run of every nth mutant this worker is given, and lets every
-    // later run of the same mutant behave normally — a budget spent under contention (#320),
+    // later run of the same mutant behave normally — a budget spent under contention,
     // indistinguishable from a hang on one reading and obviously not one on two. It is the fault
-    // requeue-once exists for. SCATTERED rather than every-run for a reason: the completed runs
-    // in between clear the timeout burst, which is what the real case looks like (8 of Giraffe's
-    // 449 mutants, spread over 11 lanes, never came close to three in a row) and what separates
-    // this from the burst rule's territory.
+    // requeue-once exists for. SCATTERED rather than every-run: the completed runs in between
+    // clear the timeout burst, as in the real case, which separates this from the burst rule's
+    // territory.
     private static readonly int InjectDriftMs =
         int.TryParse(EnvKnobs.InjectDriftMs.Value, out var ms) ? ms : 0;
     private static readonly bool InjectHang = EnvKnobs.InjectHang.Value == "1";
@@ -415,7 +414,7 @@ internal static class WarmHostLoop
             // and the worker stays warm; a truly-stuck native wait rides the orchestrator's
             // outer timeout instead) + the same budget on the woven deadline checkpoints, so
             // a mutant that spins without observing the token dies in-process too.
-            // Both count only the time a test is running (#820). A run builds its class fixtures
+            // Both count only the time a test is running. A run builds its class fixtures
             // again, each before its class's first test, and one can take seconds with no test
             // running (a Testcontainers database), which is the suite's cost, not the mutant's: a
             // warm mutant's own code runs in tests (one hit outside any runs cold). So both clocks
@@ -507,7 +506,7 @@ internal static class WarmHostLoop
                 {
                     poisoned = true;
                     // The woven deadline first: the cancel runs the host's callbacks inline, which can end the whole
-                    // run, disarm it, and go on to the next run's arm before returning here (#857).
+                    // run, disarm it, and go on to the next run's arm before returning here.
                     MutantContext.ArmDeadline(1);
                     try
                     {
@@ -583,7 +582,7 @@ internal static class WarmHostLoop
                     {
                         await Task.Delay(100, wdStop.Token).ConfigureAwait(false);
                         var now = Environment.TickCount64;
-                        // No test running: set-up, teardown or the gap between classes, which is not silence (#820).
+                        // No test running: set-up, teardown or the gap between classes, which is not silence.
                         // Checked and written under the gate, so a start can't slip between them and be outdated.
                         lock (gate)
                         {
@@ -593,7 +592,7 @@ internal static class WarmHostLoop
                                     500);
                             }
 
-                            // How fast the mutant's code is running, for the spin watch (#854). Under the gate too, so
+                            // How fast the mutant's code is running, for the spin watch. Under the gate too, so
                             // no line follows the run's result.
                             if (!stopped && now - ticksLast >= WorkerProtocol.TicksMs)
                             {
@@ -610,10 +609,10 @@ internal static class WarmHostLoop
                             }
                             // Overstayed: cooperative kill first (cancel the token + poison the
                             // woven deadline). If still stuck shortly after, the wait is native/
-                            // uncancellable — exit so the orchestrator respawns (~0.13s) instead
+                            // uncancellable — exit so the orchestrator respawns instead
                             // of riding the mutant's total budget. Grace is verdict-neutral
                             // (hard-kill and coop kill both score Killed). Named first, so a hard kill is
-                            // measured against this test's own time (#858).
+                            // measured against this test's own time.
                             WorkerProtocol.Overstay(ipc, cmd.MutantId, kv.Key);
                             Poison();
                             await Task.Delay(500).ConfigureAwait(false);
@@ -654,7 +653,7 @@ internal static class WarmHostLoop
         // reaches the sink — the failure is dropped from BOTH the message stream and
         // (racily) the framework's verdict, which would score the mutant a spurious
         // SURVIVED (observed with TUnit --fail-fast). The airtight invariant: a genuine
-        // survivor reports a pass (or, for a test that skips itself, a skip, #606) for every
+        // survivor reports a pass (or, for a test that skips itself, a skip) for every
         // requested covering test. Any zero-failure run that ended
         // early is ambiguous -> re-run once without fail-fast for the definitive verdict
         // (rare, so the bail savings on kills are kept). A rerun that then outlives the
@@ -695,7 +694,7 @@ internal static class WarmHostLoop
             reach: cmd.MutantId == 0 ? Reach.Ran : ReachOf(rsink)));
     }
 
-    // Whether the mutant's own point ran in this run (#569), read once its tests are done.
+    // Whether the mutant's own point ran in this run, read once its tests are done.
     private static Reach ReachOf(RunSink sink) => Reach.Of(
         MutantContext.ActiveReached,
         MutantContext.ReachedTests() is { } reached ? sink.PassedReach(reached) : null,

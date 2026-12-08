@@ -5,9 +5,9 @@ namespace Mutato.Cli;
 /// <summary>
 /// The up-front host gate. mutato drives a suite in strict preference order
 /// (<see cref="TestHostRegistry.Resolve"/>): TUnit's own engine in-process (marker: TUnit.Engine.dll, falling back
-/// to MTP), xUnit v3's native console runner (marker: xunit.v3.core.dll, on a major mutato has a host for — #363),
+/// to MTP), xUnit v3's native console runner (marker: xunit.v3.core.dll, on a major mutato has a host for),
 /// an in-process Microsoft.Testing.Platform host (markers: xunit.v3.mtp-v*.dll, or a bare
-/// Microsoft.Testing.Platform.dll), the in-process NUnit host (marker: nunit.framework.dll 3.14+, #663), and
+/// Microsoft.Testing.Platform.dll), the in-process NUnit host (marker: nunit.framework.dll 3.14+), and
 /// — LAST — the in-process VSTest adapter host (marker: *TestAdapter.dll) for VSTest-only suites (xUnit v2,
 /// older NUnit, classic MSTest).
 /// A project deploying none of these has nothing we can bind; fail fast with a
@@ -38,23 +38,23 @@ internal static class HostGate
     };
 
     /// <inheritdoc cref="Evaluate"/>
-    /// <param name="err">Where the refusals and warnings go: stderr unless the caller words them itself (#765).</param>
+    /// <param name="err">Where the refusals and warnings go: stderr unless the caller words them itself.</param>
     /// <param name="tests">The test assembly, when known: the workers run inside its app, which needs a
     /// runtimeconfig to start (<see cref="WorkerPool.CannotHost"/>).</param>
     internal static HostDecision EvaluateDetailed(string testDir, string? host, TextWriter? err = null,
         string? tests = null)
     {
         err ??= Console.Error;
-        // An unrecognised --host used to fall through to the child's silent xUnit catch-all —
-        // a stale string then ran the WRONG host without a word. Fail here, where the message
-        // is readable, before anything is built or spawned.
+        // An unrecognised --host would fall through to the child's silent xUnit catch-all and run
+        // the WRONG host without a word. Fail here, where the message is readable, before anything
+        // is built or spawned.
         if (host is not null && !TestHostRegistry.IsKnown(host))
         {
             err.WriteLine(UnknownHostMessage(host));
             return default;
         }
 
-        // Whatever --host asks for (#821): no host mutato has sees these tests run, and a run of them would only score
+        // Whatever --host asks for: no host mutato has sees these tests run, and a run of them would only score
         // every mutant NoCoverage behind a green baseline.
         if (TestHostRegistry.OutOfProcessAdapterIn(testDir) is { } outOfProcess)
         {
@@ -94,8 +94,8 @@ internal static class HostGate
             return default;
         }
 
-        // xunit.v3 major skew (#363): the in-process xUnit host has a driver per major, and one built for another
-        // major discovers NOTHING from the suite's copy: not an error, an empty run, which used to score 100% (#362).
+        // xunit.v3 major skew: the in-process xUnit host has a driver per major, and one built for another
+        // major discovers NOTHING from the suite's copy: not an error, an empty run.
         // Auto-selection has already stepped around it (Resolve routes the suite to the MTP host); say so, because
         // "host: mtp" on an xUnit suite is a surprise worth one line, but only when it WAS auto-selection: an explicit
         // --host mtp/vstest asked for that host and gets no reroute story. An EXPLICIT --host xunit across the skew is
@@ -207,8 +207,8 @@ internal static class HostGate
     /// "unsupported". Detection is by the framework's own assembly beside the tests (xUnit v2
     /// ships xunit.core.dll / xunit.execution.*.dll — note v3 is xunit.v3.*; NUnit ships
     /// nunit.framework.dll; MSTest ships Microsoft.VisualStudio.TestPlatform.TestFramework.dll).
-    /// Since the VSTest host shipped this only fires for projects with no adapter package at
-    /// all (framework referenced, runner never installed).</summary>
+    /// This only fires for projects with no adapter package at all (framework referenced,
+    /// runner never installed).</summary>
     internal static (string Framework, string Fix) DescribeRunnerless(string testDir)
     {
         bool Has(string dll) => File.Exists(Path.Combine(testDir, dll));

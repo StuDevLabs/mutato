@@ -4,8 +4,7 @@ namespace Mutato.Cli;
 /// The default warm lane count, sized once the coverage pass has shown how much of its wall the suite
 /// spends on CPU. A lane runs one test at a time. A suite whose tests compute keeps a core busy per lane,
 /// so physical cores is the count (<see cref="CpuTopology"/>). A suite whose tests wait leaves most of each
-/// core idle: Kevlar's 8 lanes kept 2.5 cores busy, because 9 of its tests wait on real delays, and 16
-/// lanes took its wall from 237 to 173 s with no verdict changing consistently.
+/// core idle, so more lanes than cores shorten its wall.
 /// <para>
 /// The coverage pass's CPU over its wall can only overstate how busy a lane gets: it includes recording
 /// and first-touch JIT, and a suite that runs its tests side by side counts every one of them against one
@@ -13,10 +12,9 @@ namespace Mutato.Cli;
 /// </para>
 /// <para>
 /// Capped at <see cref="MaxPerCore"/> times the default count and at the logical CPUs, because more lanes
-/// mean more CPU pressure: at 16 lanes Kevlar's run reached 13.6 of 16 cores, and 24 was slower. Capped by
-/// memory as the sweep runs (<see cref="Fits"/>), because a lane's size is only known once it has run. The
-/// coverage worker can't stand in for it: on Kevlar it peaks at 1.7 GB, recording every hit, where a lane
-/// stays under 0.5 GB.
+/// mean more CPU pressure. Capped by memory as the sweep runs (<see cref="Fits"/>), because a lane's size is
+/// only known once it has run. The coverage worker can't stand in for it: recording every hit, it peaks far
+/// above a lane.
 /// </para>
 /// </summary>
 internal static class LaneSizing

@@ -5,7 +5,7 @@ using System.Text;
 
 namespace Mutato.Cli;
 
-/// <summary>What the second unmutated pass said about one build of the tests, as the run history keeps it (#549).
+/// <summary>What the second unmutated pass said about one build of the tests, as the run history keeps it.
 /// <see cref="Build"/> is <see cref="RecheckMemory.BuildFingerprint"/>; with <see cref="Engine"/>, <see cref="Host"/>
 /// and <see cref="Setup"/> it is the record's key. <see cref="CleanStreak"/> counts clean passes in a row under it, and
 /// <see cref="Failed"/> says one failed, which no later clean pass under the same build forgets.
@@ -47,18 +47,18 @@ internal sealed record RecheckObservation(
     IReadOnlyList<ulong> FirstTouch);
 
 /// <summary>
-/// When a run can take the second unmutated pass's answer from the run history instead of running it again (#549).
+/// When a run can take the second unmutated pass's answer from the run history instead of running it again.
 /// <para>
 /// Whether a suite runs twice clean in one process depends on all of the test code, all of the code under test and
 /// every package they load, so the answer is kept against a fingerprint of the tests' whole output directory, and a
-/// change to any file there (a comment edit moves the target's DLL) runs the pass again. Measured on dotnet-outdated,
-/// the directory was byte-identical across a no-op rerun and a forced rebuild. The first-touch half follows the same
-/// key, since which mutants run only once per process is a property of the same build.
+/// change to any file there (a comment edit moves the target's DLL) runs the pass again. A no-op rerun or a forced
+/// rebuild leaves the directory byte-identical. The first-touch half follows the same key, since which mutants run
+/// only once per process is a property of the same build.
 /// </para>
 /// <para>
-/// One clean pass isn't proof: a test that fails only sometimes on its second run (two of Kevlar's do, in about 7% of
-/// passes) would be remembered as clean. So the answer is taken only after <see cref="CleanStreakToSkip"/> clean passes in
-/// a row, never once a pass under that build has failed, and the pass still runs one run in <see cref="RunEvery"/>.
+/// One clean pass isn't proof: a test that fails only sometimes on its second run would be remembered as clean. So
+/// the answer is taken only after <see cref="CleanStreakToSkip"/> clean passes in a row, never once a pass under that
+/// build has failed, and the pass still runs one run in <see cref="RunEvery"/>.
 /// </para>
 /// </summary>
 internal static class RecheckMemory

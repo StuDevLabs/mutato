@@ -85,7 +85,7 @@ public static class CliApp
         {
             Description = "mutate every entry of large static data tables as a separate 'data coverage' bucket (excluded from the score). Default: each table is one collapsed mutant"
         };
-        // The gated operators (#191): one flag per row of GatedOperators.All, named and described there.
+        // The gated operators: one flag per row of GatedOperators.All, named and described there.
         var gated = GatedOperators.All
             .Select(op => (Op: op, Flag: new Option<bool>("--" + GatedOperators.Name(op))
                 {
@@ -156,7 +156,7 @@ public static class CliApp
             Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato-<config> tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them"
         };
 
-        // Detached runs (#641): start the run in the background and return its id at once.
+        // Detached runs: start the run in the background and return its id at once.
         var detach = new Option<bool>("--detach")
         {
             Description = "start the run in the background and print its id: it outlives this shell, and mutato status / mutato cancel follow and stop it (.mutato/runs/<id>/ holds its status, log and report). With no --since/--files/--filter here or in the config, it mutates only the working tree's changes against the default branch; --all widens it. One run at a time per clone"

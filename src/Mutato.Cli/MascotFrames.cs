@@ -33,17 +33,15 @@ internal sealed class MascotFrame(int width, int height, byte[] rgba)
 /// <summary>
 /// The init mascot's animation, pre-rendered at bake time (<c>assets/mascot-bake</c>, which holds
 /// the artwork as SkiaSharp draw calls) and embedded as <c>Assets/mascot-frames.bin</c>; the blob
-/// format is documented on that project's <c>Program</c>. Baking is what keeps SkiaSharp out of
-/// the tool: its native library was ~12 MB of every RID package, plus a 100 MB pdb on Windows,
-/// for a once-per-repo splash.
+/// format is documented on that project's <c>Program</c>. Baking keeps SkiaSharp, whose native
+/// library is large in every RID package, out of the tool for a once-per-repo splash.
 /// <para>
 /// What the bake cannot know is done here, in managed code, per frame: the size (the terminal's
 /// cell box), the background (OSC 11), and therefore the shadow's strength. Each frame is
 /// area-resampled from the bake size to the exact box in premultiplied float, so edges and the
-/// aura's soft tail average correctly. That is the same reason the render surface used to be
-/// half-float: unpremultiplying 8-bit premul at low alpha is off by up to ~30/255, which Ghostty's
-/// linear-space blending shows as hard concentric bands. Then the shadow and figure are
-/// composited over the background in sRGB math, the same arithmetic Skia's legacy blending did.
+/// aura's soft tail average correctly: unpremultiplying 8-bit premul at low alpha is far enough off
+/// that linear-space blending shows hard concentric bands. Then the shadow and figure are
+/// composited over the background in sRGB math, the same arithmetic Skia's legacy blending does.
 /// </para>
 /// </summary>
 internal sealed class MascotFrames : IDisposable

@@ -161,7 +161,7 @@ internal sealed class GuiFeed : IAsyncDisposable
             this.stream = stream;
             this.owner = owner;
             // A thread of its own, not the pool's: a run that keeps the pool busy can't hold up its feed, and a
-            // window that stops reading blocks this thread rather than one the run needs (issue #815).
+            // window that stops reading blocks this thread rather than one the run needs.
             new Thread(Drain) { IsBackground = true, Name = $"gui feed: {name}" }.Start();
         }
 

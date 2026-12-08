@@ -2,7 +2,7 @@ using Mutato;
 
 namespace Mutato.Cli;
 
-// What a mutate run's exit code means (#394) — the table `--help`, the README and the docs
+// What a mutate run's exit code means — the table `--help`, the README and the docs
 // site print. Survivors alone are never a failure: they are the normal output of mutation
 // testing, so a completed run exits 0 unless the user asked for a gate (thresholds.break or
 // --threshold-break). Each non-zero code has exactly one meaning, so a CI step can tell "the
@@ -26,10 +26,9 @@ internal static class ExitCodes
     /// verdict colour and the exit code read, so the two cannot disagree. The mutation score
     /// counts NoCoverage as survived (matching Stryker / mutation-testing-elements), so an
     /// empty scope passes unmeasured while a scope of only uncovered mutants scores 0%.
-    /// <para>Unless <paramref name="unverified"/> survivors are all that is left (#682): they are out of the score,
+    /// <para>Unless <paramref name="unverified"/> survivors are all that is left: they are out of the score,
     /// but they are covered mutants the tests didn't kill, and a run made only of those measured nothing it stands
-    /// behind. It fails a positive break, as it did when they counted (a 0% score), and says why
-    /// (<see cref="UnverifiedOnly"/>).</para></summary>
+    /// behind. It fails a positive break and says why (<see cref="UnverifiedOnly"/>).</para></summary>
     public static bool IsBelowBreak(
         int killed, int survived, int noCoverage, int? thresholdBreak, int unverified = 0)
     {

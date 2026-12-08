@@ -3,12 +3,12 @@ using System.Collections.Concurrent;
 namespace Mutato.Cli;
 
 /// <summary>
-/// Kills that fail word for word alike (#647). On Pidgin, run 1 had eight mutants in four files (<c>PooledList</c>,
-/// <c>OneOf</c>, <c>Number</c>, <c>ParserExtensions</c>) killed by one documentation test with one message:
-/// <c>Expected: "-42069" Actual: "Waiting 10 seconds for foreground threads to exit."</c>. That is a line from xUnit's
-/// session teardown in an earlier run in the same worker, written into the console the test was capturing. Each passed
-/// in a fresh worker. A replay of the test in the same worker with no mutant active passed too, so the clean replay
-/// can't see such a kill, and no exception carries over for the carried-exception watch to see.
+/// Kills that fail word for word alike. A test that captures the console can read a line from an earlier
+/// session's teardown in the same worker (xUnit's MTP adapter writes
+/// <c>"Waiting 10 seconds for foreground threads to exit."</c>) and fail for several mutants in several files with
+/// one message, each of which passes in a fresh worker. A replay of the test in the same worker with no mutant active
+/// passes too, so the clean replay can't see such a kill, and no exception carries over for the carried-exception
+/// watch to see.
 /// <para>
 /// Many genuine kills repeat too: a test that covers most of a parser fails the same way for most mutants in it. So a
 /// failure (a killing test and the hash of its whole message) is checked once, then trusted. A first reading of a kill
@@ -19,22 +19,16 @@ namespace Mutato.Cli;
 /// produced (a carried exception's re-decision, a recheck) is vouched for from the start.
 /// </para>
 /// <para>
-/// Measured on Pidgin, cold history, leaked kills left per run:
-/// <list type="bullet">
-/// <item>none of this: 2–6, mean 4.5, over 4 runs;</item>
-/// <item>another file only: mean 0.25 over 8 runs (two leaks in one file got through);</item>
-/// <item>the same worker only: mean 1.7 over 11 runs (the stray line hits a worker about once before it is replaced);</item>
-/// <item>either: mean 0.25 over 8 runs, the fewest false kills against ground truth.</item>
-/// </list>
-/// Reading a repeat again in its own worker, which would cost no fresh worker, doesn't tell them apart: the leaked
-/// failure repeats there, and over 6 runs that vouched for it (mean 2.5). The cost is a fresh worker per failure that
-/// repeats before it is vouched for: Pidgin's warm phase went from ~27 s to ~37 s, a short suite whose isolated MTP
-/// workers are slow to start.
+/// Either trigger alone lets some leaked kills through: one stray line can hit two mutants in one file, and a worker
+/// usually sees it only once before it is replaced. Reading a repeat again in its own worker, which would cost no
+/// fresh worker, doesn't tell them apart: the leaked failure repeats there. The cost is a fresh worker per failure
+/// that repeats before it is vouched for.
 /// </para>
 /// <para>
-/// Bounded twice, after it cost 30–50% of FluentValidation's and Scriban's runs (VSTest) for no verdict change: it
+/// Bounded twice, since on other hosts it costs a large share of a run for no verdict change: it
 /// runs by default only on the MTP host (<see cref="SharedFailureRecheck.OnFor"/>), and a run stops checking new
-/// failures after <see cref="StopAfter"/> checks with none overturned. It mitigates #598's leak, which it doesn't fix.
+/// failures after <see cref="StopAfter"/> checks with none overturned. It mitigates the MTP session leak, which it
+/// doesn't fix.
 /// </para>
 /// Thread-safe: lanes report as they finish.
 /// </summary>
@@ -52,8 +46,7 @@ internal sealed class SharedFailures<T>
     private int checks, overturns;
 
     /// <summary>The checks a run makes of failures not yet in doubt before it stops checking new ones, when none of
-    /// them was overturned (#647): on FluentValidation and Scriban every repeated failure was the mutants' own, and
-    /// checking each cost 30–50% of the run.</summary>
+    /// them was overturned: where every repeated failure is the mutants' own, checking each is pure cost.</summary>
     public const int StopAfter = 40;
 
     /// <summary>The run has made <see cref="StopAfter"/> checks and none was overturned, so new failures stand as
@@ -164,16 +157,16 @@ internal sealed class SharedFailures<T>
     }
 }
 
-/// <summary>The first step of re-deciding the kills a suspect failure handed back (#647), and which runs check at all.
+/// <summary>The first step of re-deciding the kills a suspect failure handed back, and which runs check at all.
 /// </summary>
 internal static class SharedFailureRecheck
 {
     /// <summary>Whether a sweep on <paramref name="host"/> checks repeated failures. On by default only for the MTP host
     /// (<c>mtp</c>): the one host that runs a whole MTP test application
     /// per mutant, through the suite's own adapter, and xUnit's MTP adapter is what writes "Waiting 10 seconds for
-    /// foreground threads to exit." at a session's teardown (#598). The <c>xunit</c> host drives xUnit's in-process
-    /// front controller, which writes no such line; VSTest and the TUnit hosts run no MTP session per mutant. On
-    /// FluentValidation and Scriban (VSTest) the check overturned nothing and cost 30–50% of the run.
+    /// foreground threads to exit." at a session's teardown. The <c>xunit</c> host drives xUnit's in-process
+    /// front controller, which writes no such line; VSTest and the TUnit hosts run no MTP session per mutant, and there
+    /// the check overturns nothing at a large cost.
     /// <paramref name="env"/> is <c>MUTATO_SHARED_FAILURES</c>: <c>0</c> turns it off, <c>1</c> on for any host.</summary>
     public static bool OnFor(string host, string? env) => env switch
     {

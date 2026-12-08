@@ -413,7 +413,7 @@ internal static class Precompile
         /// <summary>IL from a build that disables optimizations (Debug): left to the JIT. The runtime never
         /// recompiles a Debug assembly's code once it has some, so its native code would be what runs for the whole
         /// process, and ReadyToRun code reaches statics and other assemblies through indirections the JIT doesn't need:
-        /// a hot loop runs slower than JIT-compiled Debug code (measured: MoreLINQ's coverage pass 7.4 s → 9.6 s).
+        /// a hot loop runs slower than JIT-compiled Debug code.
         /// Optimized ReadyToRun code doesn't have that cost, because the runtime recompiles hot methods (tiering). Left
         /// to the JIT, a Debug build also keeps exactly its Debug behaviour, a local living to the end of its method
         /// included.</summary>

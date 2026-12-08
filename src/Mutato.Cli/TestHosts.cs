@@ -10,7 +10,7 @@ namespace Mutato.Cli;
 /// (directly, or as the tunit fallback) — subject to the MTP 2.x floor gate.</param>
 /// <param name="RequiresVsTestAdapters">The warm host needs *TestAdapter.dll files beside
 /// the tests to exist at all.</param>
-/// <param name="StartsInCopies">Each test process starts from its own copy of the tests' output folder (#880): the
+/// <param name="StartsInCopies">Each test process starts from its own copy of the tests' output folder: the
 /// host's uids name a case the same way from any folder. The MTP host's are the framework's own, which can hash the
 /// assembly's path, and it lists no cases before a run to key them by, so its processes share the build output.</param>
 internal sealed record TestHostInfo(string Name, bool ColdViaWorker,
@@ -48,7 +48,8 @@ internal static class TestHostRegistry
     /// <summary>The effective host: an explicit choice wins verbatim (validated at the CLI
     /// gate — see GateHost), otherwise auto-selection: the in-process TUnit host first for TUnit (TUnit's
     /// own engine without an MTP application per run; MTP when it can't bind the suite's TUnit), then xUnit v3's
-    /// native runner (battle-tested, cancels cooperatively), then the MTP host for xunit.v3.mtp-v*, the in-process NUnit host for NUnit 3.14 and later (#663),
+    /// native runner (battle-tested, cancels cooperatively), then the MTP host for xunit.v3.mtp-v*, the in-process
+    /// NUnit host for NUnit 3.14 and later,
     /// and LAST the in-process VSTest adapter host for
     /// everything the others can't touch (xUnit v2, older NUnit, classic MSTest). A bare
     /// Microsoft.Testing.Platform.dll with no bindable shim and no VSTest adapter still
@@ -70,7 +71,7 @@ internal static class TestHostRegistry
         }
 
         // The in-process xUnit host has a driver per major, and a suite on any other major can use neither: a driver
-        // built for another major discovers nothing (#363). Such a suite deploys xunit.v3.mtp-v2.dll and takes the
+        // built for another major discovers nothing. Such a suite deploys xunit.v3.mtp-v2.dll and takes the
         // MTP host one rung down.
         if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")) && XunitHostCanServe(testDir))
         {
@@ -132,7 +133,7 @@ internal static class TestHostRegistry
 
     /// <summary>The in-process xUnit host's driver for a suite deploying this xunit.v3.core, by major: each is the same
     /// source compiled against that major's oldest release. Null for a major neither serves. An unreadable marker gets
-    /// the 3.x driver: it is not evidence of a skew, and the #362 zero-test gate still stands behind this one.</summary>
+    /// the 3.x driver: it is not evidence of a skew, and the zero-test gate still stands behind this one.</summary>
     public static string? XunitDriverFor(Version? deployed) => deployed?.Major switch
     {
         null or 3 => "Mutato.Xunit3Driver",
@@ -185,7 +186,7 @@ internal static class TestHostRegistry
     /// Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll, MSTest.TestAdapter.dll, ...). The name must
     /// END in TestAdapter.dll, VSTest's own rule: a name that only contains it is MSTest's
     /// MSTestAdapter.PlatformServices*.dll, a dependency the adapter resolves itself, and loading it ahead of the
-    /// adapter crashed MSTest 2.x discovery (#762). Name order, because directory order changes as the build
+    /// adapter crashes MSTest 2.x discovery. Name order, because directory order changes as the build
     /// rewrites the output dir, and the load order must not change with it.</summary>
     public static string[] AdapterFiles(string testDir) =>
         Directory.Exists(testDir)
@@ -195,7 +196,7 @@ internal static class TestHostRegistry
                 .ToArray()
             : Array.Empty<string>();
 
-    /// <summary>VSTest adapters, by package and assembly name, that run the tests in a child process of their own (#821):
+    /// <summary>VSTest adapters, by package and assembly name, that run the tests in a child process of their own:
     /// Fixie's starts the test assembly with `dotnet tests.dll` and reads the results back over a named pipe. mutato's
     /// coverage and mutant switch live in the process that loads the adapter, so they never see one of its tests run,
     /// and every mutant would score NoCoverage behind a green baseline.</summary>
@@ -243,8 +244,8 @@ internal static class TestHostRegistry
 
         // Then xUnit v3: even with an mtp-v2 adapter deployed, `dotnet exec tests.dll`
         // enters xunit's native in-proc console runner, which takes `-class` and REJECTS
-        // `--filter-class` (exits non-zero -> every cold mutant scored Killed spuriously;
-        // seen on the Brighter port). The mtp flavour only drives under an MTP host.
+        // `--filter-class` (exits non-zero -> every cold mutant scored Killed spuriously).
+        // The mtp flavour only drives under an MTP host.
         if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
         {
             return selection.XunitClassArgs(classes, DeployedXunitV3Core(testDir));

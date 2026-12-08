@@ -3,7 +3,7 @@ using Mutato;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The isolation audit (#170): proof that a run's verdicts do — or don't — depend on the order
+/// The isolation audit: proof that a run's verdicts do — or don't — depend on the order
 /// mutants happened to be dequeued in.
 /// <para>
 /// A warm lane is one process and one worker-lifetime ALC draining many mutants with no state
@@ -12,36 +12,31 @@ namespace Mutato.Cli;
 /// lane then runs against the first one's leftovers, which fabricates verdicts in both directions:
 /// an equivalent mutant inheriting a broken cache is reported Killed, and a killable mutant whose
 /// mutation sits in already-cached code is reported Survived. See
-/// <c>docs/REALWORLD-CSLA-ISOLATION.md</c> for the CSLA reproduction.
+/// <c>docs/REALWORLD-CSLA-ISOLATION.md</c>.
 /// </para>
 /// <para>
 /// mutato cannot detect the hazard by inspection — the state usually lives in a dependency, out of
 /// reach of both source analysis and coverage (which is why the <c>.cctor</c> and <c>*</c>-coverage
-/// cold reroutes miss it, and why Stryker's equivalent classifier gate misses it too). So the audit
+/// cold reroutes miss it). So the audit
 /// measures the <em>symptom</em> instead: re-decide a sample of mutants in a second pass whose lane
 /// composition differs, and diff the verdicts. Agreement is weak evidence — the second pass shares
 /// the warm model, so it can miss contamination both passes reproduce identically — but a
 /// disagreement on an <em>observed</em> verdict proves the verdict is not reproducible.
 /// </para>
 /// <para>
-/// Note the limit of that claim, which the Polly.Core sweep forced: a divergence proves
-/// non-reproducibility, NOT its cause. Three causes have shown up in the wild — leaked state (the
-/// CSLA case), genuinely concurrent code whose outcome races (Polly's <c>ObjectPool.Return</c>, whose
-/// pooled <c>Interlocked.CompareExchange</c> its own maintainers annotated "no means to test this"),
-/// and a randomized test input (a mutated <c>Debug.Assert</c> reached only for some jitter values).
-/// Only the first is mutato's to fix. So the audit reports the fact and lists the candidates rather
-/// than asserting a mechanism it cannot see.
+/// Note the limit of that claim: a divergence proves non-reproducibility, NOT its cause. Leaked
+/// state, genuinely concurrent code whose outcome races, and a randomized test input all produce
+/// one, and only the first is mutato's to fix. So the audit reports the fact and lists the
+/// candidates rather than asserting a mechanism it cannot see.
 /// </para>
 /// <para>
-/// "Observed" is the load-bearing qualifier, and the Polly.Core sweep is why. Some verdicts are
+/// "Observed" is the load-bearing qualifier. Some verdicts are
 /// <em>inferred</em> rather than observed: a mutant that hangs past its budget, trips the
 /// cooperative timeout, or whose covering tests under-ran is scored Killed on the conservative
 /// principle that an untrusted run is not a survivor. Those verdicts are timing-dependent by
 /// construction — a mutant sitting near its budget boundary flips between any two runs — so
-/// counting them as contamination reports a leak that isn't there. Polly.Core produced exactly one
-/// such flip (a hedging mutant that hard-killed in one pass and survived in the other) and nothing
-/// else, so the audit splits the two: <see cref="Divergences"/> is evidence, <see cref="Flaky"/> is
-/// a timing note.
+/// counting them as contamination reports a leak that isn't there. So the audit splits the two:
+/// <see cref="Divergences"/> is evidence, <see cref="Flaky"/> is a timing note.
 /// </para>
 /// </summary>
 internal sealed record IsolationAudit(
@@ -66,10 +61,9 @@ internal sealed record IsolationAudit(
         }
 
         var ordered = warmCovered.OrderBy(m => m.Id).ToList();
-        // Pick by target COUNT, not by integer stride. A stride of ceil(100/percent) quantises the
-        // request to 1/n of the catalog, so --audit 51..99 all silently sampled exactly 50% — the user
-        // paid for what they asked and got half the coverage. Round up so a small percent of a small
-        // catalog still audits something rather than nothing.
+        // Pick by target COUNT, not by integer stride: a stride of ceil(100/percent) quantises the
+        // request to 1/n of the catalog (--audit 51..99 would all sample 50%). Round up so a small
+        // percent of a small catalog still audits something rather than nothing.
         int want = Math.Min(ordered.Count, Math.Max(1, (int)Math.Ceiling(ordered.Count * percent / 100.0)));
         var sample = new List<Mutant>(want);
         for (int i = 0; i < want; i++)
@@ -90,8 +84,8 @@ internal sealed record IsolationAudit(
     /// <para>
     /// Either pass INFERRING its verdict rather than observing it (hard-kill, cooperative timeout,
     /// under-run covering set) disqualifies the flip as isolation evidence — those verdicts are
-    /// timing-dependent by construction. This is the Polly.Core correction; without it a mutant
-    /// parked on its budget boundary is reported as leaked state.
+    /// timing-dependent by construction; otherwise a mutant parked on its budget boundary is
+    /// reported as leaked state.
     /// </para>
     /// </summary>
     public static IsolationAudit Compare(IReadOnlyList<Mutant> sample, VerdictLedger first, VerdictLedger second)
@@ -104,7 +98,7 @@ internal sealed record IsolationAudit(
             var after = second[m.Id];
 
             // Pending means the audit pass was aborted (Ctrl-C) before deciding this mutant, or
-            // the first pass held its hard kill for a reading alone after the audit (#858) —
+            // the first pass held its hard kill for a reading alone after the audit —
             // absence of a verdict is not a disagreement.
             if (after.Status == MutantStatus.Pending || before.Status == MutantStatus.Pending
                 || after.Status == before.Status)

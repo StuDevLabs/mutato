@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The run's own directory under the system temp dir (#806), and the one owner of every temp file a run makes: the
+/// The run's own directory under the system temp dir, and the one owner of every temp file a run makes: the
 /// coverage pass's file and its sidecars, the second pass's, the per-run catalog, and what the test hosts write per
 /// test run (MSTest's <c>Deploy_*</c> directory, one per run that had a failing test, which MSTest then keeps).
 /// <see cref="End"/> deletes it when the run ends, whichever way it ends; a run that died without ending (killed, or
@@ -81,7 +81,7 @@ internal sealed class RunTemp : IDisposable
     {
         if (!owned)
         {
-            // The shared temp dir, where names can collide: take a unique one, as before #806.
+            // The shared temp dir, where names can collide: take a unique one.
             return Path.GetTempFileName();
         }
         var path = Path.Combine(Dir, $"{name}-{Interlocked.Increment(ref files)}.tmp");

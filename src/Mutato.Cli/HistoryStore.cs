@@ -3,7 +3,7 @@ using System.Text;
 namespace Mutato.Cli;
 
 /// <summary>
-/// Where the run history lives and how a run writes it back (#501). By default it is in the user's cache, not the
+/// Where the run history lives and how a run writes it back. By default it is in the user's cache, not the
 /// repo: it changes every run, so it has no place in commits, and a fresh worktree should start with what the
 /// clone's other worktrees already learned. One file per project per clone, found from the git common directory
 /// every worktree of a clone shares. CI keeps the cache directory between runs with its own cache step.
@@ -67,7 +67,7 @@ internal static class HistoryStore
 
     /// <summary>A name for the clone holding <paramref name="dir"/> that every worktree of it shares (the
     /// <c>&lt;repo&gt;-&lt;hash&gt;</c> folder of <see cref="DefaultPath"/>), or one for the directory itself outside
-    /// git. What the one-run-per-clone lock of a detached run is named by (#641).</summary>
+    /// git. What the one-run-per-clone lock of a detached run is named by.</summary>
     public static string CloneKey(string dir) =>
         GitDirs.Find(PathCanon.Full(dir)) is { } checkout
             ? CloneKey(checkout)
@@ -152,7 +152,7 @@ internal static class HistoryStore
     }
 
     /// <summary>The clone's default branch as a ref <see cref="GitScope"/> resolves (<c>origin/main</c>), for a detached
-    /// run given no scope (#641): what <c>origin/HEAD</c> names, else the first of <c>origin/main</c>,
+    /// run given no scope: what <c>origin/HEAD</c> names, else the first of <c>origin/main</c>,
     /// <c>origin/master</c>, <c>main</c> and <c>master</c> the clone has. Null outside git or when none exists.</summary>
     public static string? DefaultBranch(string dir)
     {
