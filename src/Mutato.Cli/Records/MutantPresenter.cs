@@ -1,0 +1,118 @@
+using System.Text;
+using Mutato.Cli.Model;
+using Mutato.Cli.Verdicts;
+
+namespace Mutato.Cli.Records;
+
+/// <summary>
+/// Presents mutants as code: the source line with an exact before/after diff,
+/// spliced from the rewriter-emitted replacement text at the mutant's node span.
+/// (The IL-era token-matching heuristics are gone — the source front-end knows
+/// the exact edit, so the diff is exact by construction.)
+/// </summary>
+internal static class MutantPresenter
+{
+    public static string StatusTag(MutantStatus s) => s switch
+    {
+        MutantStatus.Killed => "killed",
+        MutantStatus.Survived => "SURVIVED",
+        MutantStatus.NoCoverage => "no coverage",
+        MutantStatus.Timeout => "killed (timeout)",
+        MutantStatus.CompileError => "compile error",
+        _ => "pending",
+    };
+
+    /// <summary>Render one mutant as a small annotated code block.</summary>
+    public static string Render(Mutant m, MutantStatus status, bool color = false)
+    {
+        var sb = new StringBuilder();
+        var loc = m.Source?.Where ?? m.Location;
+        sb.AppendLine($"#{m.Id,-3} {loc,-34} {m.Operator,-11} [{StatusTag(status)}]");
+
+        if (m.Source is not { } src || src.LineText.Length == 0)
+        {
+            sb.AppendLine($"      {m.Symbol}");
+            return sb.ToString();
+        }
+
+        var (before, after) = MutatedLine(m);
+        string indent = "      ";
+        if (after is not null)
+        {
+            sb.AppendLine($"{indent}- {before.Trim()}");
+            sb.AppendLine($"{indent}+ {(after.Trim().Length == 0 ? "/* statement removed */" : after.Trim())}");
+        }
+        else
+        {
+            // Multi-line span — show the first line + the symbolic change.
+            sb.AppendLine($"{indent}  {src.LineText.Trim()}");
+            sb.AppendLine($"{indent}  ~ {m.Symbol}");
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Group mutants by file and render an annotated report, statuses from the
+    /// run's <paramref name="outcome"/>.</summary>
+    public static string RenderReport(IReadOnlyList<Mutant> mutants, RunOutcome outcome)
+    {
+        var sb = new StringBuilder();
+        var byFile = mutants
+            .Where(m => outcome.StatusOf(m) is not MutantStatus.CompileError)
+            .GroupBy(m => m.Source?.File ?? "(no source)")
+            .OrderBy(g => g.Key);
+
+        // A file's fluent-return survivors print as one entry: they are the same gap once per overload.
+        var grouped = MutantIdioms.FluentGroups(mutants.Where(m => outcome.StatusOf(m) == MutantStatus.Survived))
+            .ToDictionary(g => g.Key, g => g.ToList());
+        foreach (var file in byFile)
+        {
+            var name = System.IO.Path.GetFileName(file.Key);
+            sb.AppendLine($"╶─ {name} " + new string('─', Math.Max(0, 60 - name.Length)));
+            var fluent = grouped.GetValueOrDefault(file.Key);
+            foreach (var m in file.OrderBy(m => m.Source?.StartLine ?? 0).ThenBy(m => m.Id))
+            {
+                if (fluent is not null && fluent.Contains(m))
+                {
+                    if (m == fluent.MinBy(x => (x.Source!.StartLine, x.Id)))
+                    {
+                        sb.AppendLine(FluentGroupLine(fluent));
+                    }
+                    continue;
+                }
+                sb.Append(Render(m, outcome.StatusOf(m)));
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>One line for a file's fluent-return survivors: how many, and where.</summary>
+    public static string FluentGroupLine(IReadOnlyCollection<Mutant> group)
+    {
+        var lines = group.Select(m => m.Source!.StartLine).Distinct().Order().ToList();
+        string at = string.Join(", ", lines.Take(8)) + (lines.Count > 8 ? $", +{lines.Count - 8} more" : "");
+        return $"{group.Count,4}× fluent return → null [SURVIVED]  lines {at}\n"
+            + "      each overload hands back what it was called on; no test chains a call after it";
+    }
+
+    /// <summary>
+    /// The effective source change as a full-line before/after: splice the exact
+    /// replacement into the node span. Null "after" only for multi-line spans
+    /// (rendered symbolically) or mutants with no replacement/source info.
+    /// </summary>
+    public static (string original, string? mutated) MutatedLine(Mutant m)
+    {
+        if (m.Source is not { } src || src.LineText.Length == 0)
+        {
+            return ("", null);
+        }
+
+        if (m.Replacement is null || src.StartLine != src.EndLine
+            || src.StartColumn < 1 || src.EndColumn - 1 > src.LineText.Length)
+        {
+            return (src.LineText, null);
+        }
+
+        var after = src.LineText[..(src.StartColumn - 1)] + m.Replacement + src.LineText[(src.EndColumn - 1)..];
+        return (src.LineText, after);
+    }
+}

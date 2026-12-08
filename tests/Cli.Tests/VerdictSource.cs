@@ -11,7 +11,7 @@ namespace Cli.Tests;
 
 /// <summary>
 /// The source that can change a mutant's verdict once its key is fixed, and its hash, which
-/// <see cref="Mutato.Cli.VerdictEpoch.SourcePin"/> pins. Changes to the mutants themselves (operators, spans,
+/// <see cref="Mutato.Cli.History.VerdictEpoch.SourcePin"/> pins. Changes to the mutants themselves (operators, spans,
 /// replacements) need no place here: they re-key the mutant through <c>MutantKeys</c>. Nor does what a gate already
 /// keys on (the host, the setup's target framework, configuration and selection), or what only moves speed or what is
 /// shown. Where a file was in doubt it is in: a false alarm costs one edit.
@@ -39,37 +39,37 @@ internal static partial class VerdictSource
         "src/Mutato.Xunit3Driver/",
         "src/Mutato.VsTestDriver/",
         "src/Mutato.MtpDriver/",
-        "src/Mutato.Cli/WorkerPool.cs",
+        "src/Mutato.Cli/Sweep/WorkerPool.cs",
         // The folder each test process starts in, and whether the suite writes into it.
-        "src/Mutato.Cli/OutputFolder.cs",
-        "src/Mutato.Cli/OutputFolderPrint.cs",
-        "src/Mutato.Cli/TestHostEnv.cs",
+        "src/Mutato.Cli/Build/OutputFolder.cs",
+        "src/Mutato.Cli/Build/OutputFolderPrint.cs",
+        "src/Mutato.Cli/Sweep/TestHostEnv.cs",
         // How the instrumented build is made and loaded: a stale cache, a wrong id base or another code generator all
         // run a different mutant under the same key.
-        "src/Mutato.Cli/BuildTooling.cs",
-        "src/Mutato.Cli/InstrumentCache.cs",
-        "src/Mutato.Cli/InstrumentationRecovery.cs",
-        "src/Mutato.Cli/Precompile.cs",
-        "src/Mutato.Cli/IdBases.cs",
-        "src/Mutato.Cli/LinkedSources.cs",
+        "src/Mutato.Cli/Build/BuildTooling.cs",
+        "src/Mutato.Cli/Build/InstrumentCache.cs",
+        "src/Mutato.Cli/Build/InstrumentationRecovery.cs",
+        "src/Mutato.Cli/Build/Precompile.cs",
+        "src/Mutato.Cli/History/IdBases.cs",
+        "src/Mutato.Cli/Setup/LinkedSources.cs",
         // Scoring: budgets and timeouts, hang and kill classification, clean replay, the rechecks, the routing a
         // verdict comes out of, and the history rules that send a mutant to a fresh read.
-        "src/Mutato.Cli/Orchestrator.cs",
-        "src/Mutato.Cli/Orchestrator.Suite.cs",
-        "src/Mutato.Cli/CoverageMap.cs",
-        "src/Mutato.Cli/SweepBudget.cs",
-        "src/Mutato.Cli/DriftDetector.cs",
-        "src/Mutato.Cli/ColdOutput.cs",
-        "src/Mutato.Cli/ColdProbePlan.cs",
-        "src/Mutato.Cli/FirstTouchScan.cs",
-        "src/Mutato.Cli/SharedFailures.cs",
-        "src/Mutato.Cli/AloneRescore.cs",
-        "src/Mutato.Cli/SpinWatch.cs",
-        "src/Mutato.Cli/RecheckMemory.cs",
-        "src/Mutato.Cli/RunHistory.cs",
-        "src/Mutato.Cli/TestCodeFingerprint.cs",
-        "src/Mutato.Cli/SuiteVerdicts.cs",
-        "src/Mutato.Cli/VerdictLedger.cs",
+        "src/Mutato.Cli/Run/Orchestrator.cs",
+        "src/Mutato.Cli/Run/Orchestrator.Suite.cs",
+        "src/Mutato.Cli/Coverage/CoverageMap.cs",
+        "src/Mutato.Cli/Sweep/SweepBudget.cs",
+        "src/Mutato.Cli/Sweep/DriftDetector.cs",
+        "src/Mutato.Cli/Sweep/ColdOutput.cs",
+        "src/Mutato.Cli/Sweep/ColdProbePlan.cs",
+        "src/Mutato.Cli/Coverage/FirstTouchScan.cs",
+        "src/Mutato.Cli/Coverage/SharedFailures.cs",
+        "src/Mutato.Cli/Verdicts/AloneRescore.cs",
+        "src/Mutato.Cli/Sweep/SpinWatch.cs",
+        "src/Mutato.Cli/History/RecheckMemory.cs",
+        "src/Mutato.Cli/History/RunHistory.cs",
+        "src/Mutato.Cli/History/TestCodeFingerprint.cs",
+        "src/Mutato.Cli/Verdicts/SuiteVerdicts.cs",
+        "src/Mutato.Cli/Verdicts/VerdictLedger.cs",
     ];
 
     /// <summary>The repo checkout these tests were built from.</summary>
