@@ -957,6 +957,13 @@ public sealed class Worker
         get; private set;
     }
 
+    /// <summary>How fast the active mutant's code is running in this worker, from the run's
+    /// <see cref="WorkerProtocol.TicksPrefix"/> lines, for the spin watch (#854).</summary>
+    internal TickRate MutantRate
+    {
+        get;
+    } = new();
+
     // Like ReadUntilAsync, but with a rolling deadline: the worker streams throttled "PRG"
     // heartbeats on test start and completion, so a HANG is silence — give up after inactivityMs
     // without a line instead of waiting out the (suite-size-scaled) total budget. totalMs
@@ -971,6 +978,7 @@ public sealed class Worker
         LastRunStarted = false;
         LastRunEndedIdle = true;
         LastRunOverstayed = null;
+        MutantRate.Reset();
         try
         {
             while (true)
@@ -1011,6 +1019,13 @@ public sealed class Worker
                 if (WorkerProtocol.ParseOverstay(l) is { } overstayed)
                 {
                     LastRunOverstayed = overstayed;
+                    continue;
+                }
+
+                // Not progress either: a mutant that spins ticks on while it hangs.
+                if (WorkerProtocol.ParseTicks(l) is { } ticks)
+                {
+                    MutantRate.Read(ticks, Environment.TickCount64);
                     continue;
                 }
 

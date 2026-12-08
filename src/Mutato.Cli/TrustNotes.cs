@@ -121,7 +121,7 @@ internal static class TrustNotes
         {
             notes.Add($"{recycles.Requeued} mutant(s) timed out and were re-scored once later in the run. A budget "
                 + "spent under contention looks exactly like a hang, so each got a second, independent reading "
-                + "against the same unmoved budget; any that timed out again kept its Killed.");
+                + $"against the same unmoved budget; {AloneRescore.AfterRequeue}.");
         }
 
         // #323/#334 — the field half of #302's CI guard, on the same number. The band this exists

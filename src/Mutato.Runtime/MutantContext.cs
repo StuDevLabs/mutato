@@ -56,6 +56,7 @@ namespace Mutato
         private static readonly bool[] _reached; // the active mutant's own IsActive ran since the host's last BeginReach
         private static readonly HashSet<string>[] _reachTests; // box: the tests it ran in; null = not tracked
         private static readonly int[] _reachHits; // its hits since BeginReach, counted up to ReachHitCap
+        private static readonly long[] _mutantTicks; // the active mutant's code running, for the spin watch (#854)
         private static readonly int[] _typeInitActive; // type initializers running now, process-wide (#825)
         // ... on this async flow: work a type initializer starts and waits for (Task.Run, Parallel.For) runs under it too
         private static readonly AsyncLocal<int> _typeInitDepth;
@@ -151,6 +152,11 @@ namespace Mutato
                     cells["ReachHits"] = new int[1];
                 }
 
+                if (!cells.ContainsKey("MutantTicks"))
+                {
+                    cells["MutantTicks"] = new long[1];
+                }
+
                 if (!cells.ContainsKey("TypeInitActive"))
                 {
                     cells["TypeInitActive"] = new int[1];
@@ -180,6 +186,7 @@ namespace Mutato
             _reached = (bool[])cells["Reached"];
             _reachTests = (HashSet<string>[])cells["ReachTests"];
             _reachHits = (int[])cells["ReachHits"];
+            _mutantTicks = (long[])cells["MutantTicks"];
             _typeInitActive = (int[])cells["TypeInitActive"];
             _typeInitDepth = (AsyncLocal<int>)cells["TypeInitFlow"];
             _typeInitMarked = (bool[][])cells["TypeInitMarked"];
@@ -349,15 +356,23 @@ namespace Mutato
             }
         }
 
+        /// <summary>How often the active mutant's own code has run in this process, never reset (#854): one tick each time
+        /// its point runs, and one every 64th pass of a woven loop while a mutant is active. Counted without a lock, so a
+        /// few ticks on threads racing each other can be lost: it is read as a rate, how fast the mutant's code is
+        /// running, which tells a mutant that spins from a lane busy with the suite's own threads.</summary>
+        public static long MutantTicks => Volatile.Read(ref _mutantTicks[0]);
+
         /// <summary>True once the active mutant's point has run <see cref="ReachHitCap"/> times since
         /// <see cref="BeginReach"/>: <see cref="ReachedTests"/> may miss tests it ran in after that.</summary>
         public static bool ReachCapped => Volatile.Read(ref _reachHits[0]) >= ReachHitCap;
 
         // Out of line, so IsActive stays small at every other point. Read before the write: the point can sit in a hot
-        // loop, and a store on every pass would bounce the cache line between the threads running it.
+        // loop, and a store on every pass would bounce the cache line between the threads running it. The tick is the
+        // one store every pass makes; the stack-signals spike measured no cost from it on Polly or Humanizer (#854).
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static void Reach()
         {
+            _mutantTicks[0]++;
             if (!_reached[0])
             {
                 Volatile.Write(ref _reached[0], true);
@@ -843,6 +858,11 @@ namespace Mutato
             if (_activeId[0] == 0)
             {
                 return;
+            }
+
+            if ((counter & 63) == 0)
+            {
+                _mutantTicks[0]++;
             }
 
             if (counter > _loopBudget[0])

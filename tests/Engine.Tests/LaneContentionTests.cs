@@ -37,6 +37,6 @@ public class LaneContentionTests
             .Because(Harness.RenderRows(rows) + r.Merged);
         // No verdict here came from a hard kill, and the summary says which were read again.
         await Assert.That(r.StdOut).DoesNotContain("by timeout").Because(r.Merged);
-        await Assert.That(r.StdOut).Contains("hard kill(s) re-scored alone").Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("kill(s) re-scored alone").Because(r.Merged);
     }
 }

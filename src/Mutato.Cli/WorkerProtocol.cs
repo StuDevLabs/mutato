@@ -461,6 +461,43 @@ internal static class WorkerProtocol
         return space < 0 || space == line.Length - 1 ? null : line[(space + 1)..];
     }
 
+    /// <summary>What starts the line a RUN's watchdog writes every <see cref="TicksMs"/>,
+    /// <c>TCK &lt;id&gt; &lt;ms&gt; &lt;ticks&gt;</c> (#854): how often the active mutant's code has run in the worker
+    /// (<c>MutantContext.MutantTicks</c>) at the worker's own clock's <c>ms</c>, so the spin watch can tell a mutant that
+    /// spins from a lane busy with the suite's own threads. Not progress: a hang that ticks is still a hang.</summary>
+    public const string TicksPrefix = "TCK ";
+
+    /// <summary>How often a RUN's watchdog writes <see cref="TicksPrefix"/>'s line: twice per spin-watch sample, so each
+    /// sample reads a rate taken since the last.</summary>
+    public const int TicksMs = 250;
+
+    /// <summary>Writes <see cref="TicksPrefix"/>'s line.</summary>
+    public static void Ticks(TextWriter ipc, int mutantId, long ms, long ticks)
+    {
+        lock (ipc)
+        {
+            ipc.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{TicksPrefix}{mutantId} {ms} {ticks}"));
+        }
+    }
+
+    /// <summary>The mutant, clock and count a <see cref="TicksPrefix"/> line carries, or null when the line is not
+    /// one.</summary>
+    public static (int Mutant, long Ms, long Ticks)? ParseTicks(string line)
+    {
+        if (!line.StartsWith(TicksPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var f = line[TicksPrefix.Length..].Split(' ');
+        return f.Length == 3
+            && int.TryParse(f[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var id)
+            && long.TryParse(f[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var ms)
+            && long.TryParse(f[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var ticks)
+            ? (id, ms, ticks)
+            : null;
+    }
+
     /// <summary>Throttled `PRG &lt;payload&gt;` heartbeat with an explicit payload and interval —
     /// the mutant-RUN flavour (payload = the mutant id, 200 ms) as opposed to the counting
     /// flavour below (payload = completed cases, 500 ms).</summary>

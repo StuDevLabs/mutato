@@ -158,6 +158,28 @@ public class ActivationTests
     }
 
     [Test]
+    public async Task The_active_mutants_ticks_are_counted_through_the_shared_cells()
+    {
+        // The spin watch (#854) reads, through the host's C# copy, how fast the active mutant's own code runs: the F#
+        // copy inside the snippet must tick the same cell. Another mutant's point never ticks it.
+        var r = Snippets.Rewrite(Calc);
+        var mutated = r.LoadMutated();
+        var addMutant = r.Catalog.First(m => m.MethodName == "add");
+        using (new Activation(addMutant.Id))
+        {
+            var t0 = global::Mutato.MutantContext.MutantTicks;
+            Snippets.Call(mutated, "Probe.Calc", "add", [1, 2]);
+            Snippets.Call(mutated, "Probe.Calc", "add", [3, 4]);
+            await Assert.That(global::Mutato.MutantContext.MutantTicks - t0).IsEqualTo(2L).Because(r.Dump());
+
+            global::Mutato.MutantContext.ActiveId = addMutant.Id + 10_000;
+            var t1 = global::Mutato.MutantContext.MutantTicks;
+            Snippets.Call(mutated, "Probe.Calc", "add", [1, 2]);
+            await Assert.That(global::Mutato.MutantContext.MutantTicks - t1).IsEqualTo(0L).Because(r.Dump());
+        }
+    }
+
+    [Test]
     public async Task The_active_mutants_reach_is_recorded_through_the_shared_cells()
     {
         // The unreached recheck (#569) reads, through the host's C# copy, whether the active mutant's own IsActive ran:

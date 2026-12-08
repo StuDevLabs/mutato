@@ -174,7 +174,8 @@ public class DriftWatchTests
         await Assert.That(rows).IsNotEmpty();
         // The second, independent reading agreed: a mutant that hangs is Killed, and the requeue
         // never launders it into a survivor.
-        await Assert.That(rows.Select(m => m.Status).Distinct()).IsEquivalentTo(new[] { "Killed" });
+        await Assert.That(rows.Select(m => m.Status).Distinct()).IsEquivalentTo(new[] { "Killed" })
+            .Because(Harness.RenderRows(rows) + r.Merged);
         await Assert.That(r.ExitCode).IsEqualTo(0); // no survivors -> the CI gate is clean
     }
 }
