@@ -4,12 +4,12 @@ namespace Cli.Tests;
 
 /// <summary>
 /// A warm hard-kill's status reason says which of its three causes ended it: a crash (with its exit code or
-/// signal), silence past the inactivity window, or the whole budget run out. Read from what <see cref="Orchestrator.HardKillOverrun"/> reads.
+/// signal), silence past the inactivity window, or the whole budget run out. Read from what <see cref="WarmKills.HardKillOverrun"/> reads.
 /// </summary>
 public class HardKillCauseTests
 {
     static string Cause(int? exitCode, long runMs, bool prg = true, bool endedIdle = false) =>
-        Orchestrator.HardKillCause(exitCode, prg, endedIdle, runMs, budgetMs: 10_000, inactivityMs: 1_500,
+        WarmKills.HardKillCause(exitCode, prg, endedIdle, runMs, budgetMs: 10_000, inactivityMs: 1_500,
             graceMs: 2_000);
 
     [Test]
@@ -30,15 +30,15 @@ public class HardKillCauseTests
     public async Task Signals_are_named_by_the_platforms_own_numbers()
     {
         // Linux and macOS agree on the common ones, but not on 7 and 10.
-        await Assert.That(Orchestrator.SignalName(7, macOS: false)).IsEqualTo("SIGBUS");
-        await Assert.That(Orchestrator.SignalName(7, macOS: true)).IsEqualTo("SIGEMT");
-        await Assert.That(Orchestrator.SignalName(10, macOS: true)).IsEqualTo("SIGBUS");
-        await Assert.That(Orchestrator.SignalName(10, macOS: false)).IsEqualTo("SIGUSR1");
+        await Assert.That(WarmKills.SignalName(7, macOS: false)).IsEqualTo("SIGBUS");
+        await Assert.That(WarmKills.SignalName(7, macOS: true)).IsEqualTo("SIGEMT");
+        await Assert.That(WarmKills.SignalName(10, macOS: true)).IsEqualTo("SIGBUS");
+        await Assert.That(WarmKills.SignalName(10, macOS: false)).IsEqualTo("SIGUSR1");
         foreach (var macOS in new[] { false, true })
         {
-            await Assert.That(Orchestrator.SignalName(6, macOS)).IsEqualTo("SIGABRT");
-            await Assert.That(Orchestrator.SignalName(11, macOS)).IsEqualTo("SIGSEGV");
-            await Assert.That(Orchestrator.SignalName(9, macOS)).IsEqualTo("SIGKILL");
+            await Assert.That(WarmKills.SignalName(6, macOS)).IsEqualTo("SIGABRT");
+            await Assert.That(WarmKills.SignalName(11, macOS)).IsEqualTo("SIGSEGV");
+            await Assert.That(WarmKills.SignalName(9, macOS)).IsEqualTo("SIGKILL");
         }
     }
 

@@ -185,9 +185,9 @@ public class AloneRescoreTests
     {
         // An earlier held mutant's cached failure (or cached value) would decide the next one's verdict, and the
         // alone pass has no clean replay or unreached re-read to catch it, as the shared-failure recheck hasn't.
-        await Assert.That(Orchestrator.FreshWorkerEach(Orchestrator.SweepKind.AloneRescore)).IsTrue();
-        await Assert.That(Orchestrator.FreshWorkerEach(Orchestrator.SweepKind.SharedFailureRecheck)).IsTrue();
-        await Assert.That(Orchestrator.FreshWorkerEach(Orchestrator.SweepKind.Scoring)).IsFalse();
+        await Assert.That(WarmSweep.FreshWorkerEach(SweepKind.AloneRescore)).IsTrue();
+        await Assert.That(WarmSweep.FreshWorkerEach(SweepKind.SharedFailureRecheck)).IsTrue();
+        await Assert.That(WarmSweep.FreshWorkerEach(SweepKind.Scoring)).IsFalse();
     }
 
     [Test]
