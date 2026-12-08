@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Mutato.Cli.History;
+using Mutato.Cli.Presentation;
+using Mutato.Cli.Tracing;
 
 namespace Mutato.Cli.Build;
 
@@ -65,6 +67,63 @@ internal static class Precompile
 
     /// <summary>A cached image no run has used for this long is deleted.</summary>
     private static readonly TimeSpan CacheExpiry = TimeSpan.FromDays(30);
+
+    /// <summary>Precompiles the suite's output folder (<see cref="Run"/>) and says what it did. Off for the
+    /// run, with a note, when crossgen2 can't be had or doesn't apply; the run goes on either way. A note already in
+    /// <paramref name="offSaid"/> (another suite's) isn't said again.</summary>
+    public static void Suite(Activity? run, string tests, string? testsProject, ISet<string> offSaid,
+        CancellationToken ct)
+    {
+        var phase = RunTrace.Phase(run, "precompile");
+        // The one-time crossgen2 download restores from inside the test project, so it reads the repo's NuGet.config.
+        var fetchDir = testsProject is { } tp
+            ? Path.Combine(Path.GetDirectoryName(tp)!, "obj", "mutato", "crossgen2")
+            : Path.Combine(HistoryStore.CacheRoot(), "precompile", "fetch");
+        PrecompileOutcome outcome;
+        try
+        {
+            outcome = Precompile.Run(tests, fetchDir, HistoryStore.CacheRoot(), ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            outcome = PrecompileOutcome.Skipped(ex.Message, TimeSpan.Zero);
+        }
+        phase?.SetTag("assemblies", outcome.Assemblies);
+        phase?.SetTag("cached", outcome.FromCache);
+        phase?.SetTag("compiled", outcome.Compiled);
+        phase?.SetTag("failed", outcome.Failed);
+        phase?.SetTag("debug", outcome.Debug);
+        phase?.SetTag("fetched", outcome.Fetched);
+        phase?.SetTag("off", outcome.Off);
+        phase?.Stop();
+
+        var fetched = outcome.Fetched is { } version ? $"downloaded crossgen2 {version} (once); " : "";
+        if (outcome.Off is { } why)
+        {
+            var off = $"  precompile: off this run — {fetched}{why}";
+            if (offSaid.Add(off))
+            {
+                SetupLog.Line(off);
+            }
+            return;
+        }
+        var left = new List<string>();
+        if (outcome.Debug > 0)
+        {
+            left.Add($"{outcome.Debug} Debug");
+        }
+        if (outcome.Failed > 0)
+        {
+            left.Add($"{outcome.Failed} failed");
+        }
+        var jit = left.Count > 0 ? $", {string.Join(" + ", left)} left to the JIT" : "";
+        var seconds = $"{outcome.Elapsed.TotalSeconds:F1}s";
+        SetupLog.Fact(SetupFact.Precompile,
+            $"  precompile: {fetched}{outcome.Assemblies} assemblies native ({outcome.FromCache} from cache, "
+            + $"{outcome.Compiled} compiled{jit}) in {seconds}",
+            $"{outcome.Assemblies} assemblies native "
+            + RunCards.Dim($"· {outcome.FromCache} cached · {outcome.Compiled} compiled{jit} · {seconds}"));
+    }
 
     /// <summary>Precompiles the suite's output folder in place. <paramref name="fetchDir"/> is where the one-time
     /// crossgen2 download is restored from: inside the test project, so the restore reads the repo's NuGet
