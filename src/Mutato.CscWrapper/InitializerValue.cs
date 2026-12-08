@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
 /// <summary>
-/// Local initializer value (#553, category <c>InitializerValue</c>, default-on). A local whose initializer is a call, an <c>await</c> or another
+/// Local initializer value (category <c>InitializerValue</c>, default-on). A local whose initializer is a call, an <c>await</c> or another
 /// computed expression starts with the value the Return family would give a <c>return</c> of
 /// the local's type: <c>var ok = Validate(x);</c> → <c>!(Validate(x))</c>,
 /// <c>var n = s.IndexOf(c);</c> → <c>0</c>, <c>var name = u.Name.Trim();</c> → <c>""</c>, and
@@ -20,11 +20,8 @@ using Microsoft.CodeAnalysis.Operations;
 /// replaced value skips the write, and the next read is CS0165), and so is a dead store, where
 /// the mutant is equivalent because nothing reads the value before it is overwritten.
 ///
-/// Measured gated on LunrCore, Shouldly, Cake.Core and Html2Markdown (held out),
-/// docs/wayfinder/INITIALIZER-VALUE.md: per-file counts of every shipped category unchanged,
-/// survival of covered 10.2% against the same runs' 16.2%, and 86% of its kills a failed
-/// assertion. Admitting null in nullable-oblivious code was measured too, and refused: two
-/// thirds of those kills were a NullReferenceException.
+/// Default-on (docs/wayfinder/INITIALIZER-VALUE.md). Null in nullable-oblivious code is refused:
+/// most of those kills would be a NullReferenceException.
 /// </summary>
 sealed partial class SchemataRewriter
 {
@@ -66,8 +63,7 @@ sealed partial class SchemataRewriter
         // null only where the local admits it: a non-nullable reference set to
         // null throws at its next dereference, so any test that reaches the line kills it, the
         // coverage-shaped kill ADR 0001 argues against, and nullable-oblivious code cannot say
-        // which locals may hold null (the Return family's null in oblivious code raised
-        // Cake.Core's mutant count 31%). A declared type admits null when it is annotated T?.
+        // which locals may hold null. A declared type admits null when it is annotated T?.
         // Under `var` the declared type is always annotated, so the initializer decides, as the
         // compiler reads its nullability at the site: Roslyn projects the flow state onto the
         // expression's type, so a call returning `User?` or marked [MaybeNull] admits null,
@@ -89,7 +85,7 @@ sealed partial class SchemataRewriter
     // never a call's result), a bare copy of a local, a parameter or `this` (the value came
     // from a site that is already mutated), a lambda (a delegate, not a value; a method
     // group converts to one, which PlainConversion refuses), `stackalloc`, a collection expression (no natural type), an interpolated string
-    // (the interpolated-string flip's site, roadmap row 3), and an increment or assignment
+    // (the interpolated-string flip's site), and an increment or assignment
     // (Update's and Assignment's sites; replacing the value would also skip the write).
     private bool Computed(ExpressionSyntax bare) =>
         bare is not (AnonymousFunctionExpressionSyntax or StackAllocArrayCreationExpressionSyntax

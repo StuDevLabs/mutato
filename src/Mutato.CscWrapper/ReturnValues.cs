@@ -5,13 +5,11 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 sealed partial class SchemataRewriter
 {
-    // Return-value family (#412) — replace the value a member returns with its type's
+    // Return-value family — replace the value a member returns with its type's
     // default, or negate it for bool: `return e` -> `return !(e)` / `return 0` / `return ""`
     // / `return null`. Kills only where a caller asserts the answer, which is the point: a
-    // method whose result no test checks scored well because no operator offered a mutant AT
-    // the result. Default-on, measured on five targets (docs/wayfinder/RETURN-VALUES.md):
-    // per-file counts of every shipped category unchanged, and survival of covered about a
-    // third of the shipped set's.
+    // method whose result no test checks would otherwise score well, with no mutant AT the
+    // result. Default-on (docs/wayfinder/RETURN-VALUES.md).
     //
     // A block `return e;` and an expression body `=> e` are the same site, so both visitors
     // hand the returned expression to ReturnValue, which decides everything else.
@@ -70,8 +68,7 @@ sealed partial class SchemataRewriter
         //
         // A preprocessor directive INSIDE the value (`o is int\n#if NET5_0_OR_GREATER\n or
         // Half\n#endif`) is refused: the schema writes the value twice for the negation,
-        // and a repeated `#if` whose `#endif` stays on the `;` is CS1027 for the whole file
-        // (Shouldly's Numerics.cs, reverted by the backstop on the first corpus pass).
+        // and a repeated `#if` whose `#endif` stays on the `;` is CS1027 for the whole file.
         var info = _model.GetTypeInfo(e);
         if (!ExprMutable(e) || e.ContainsDirectives || _ignoredMethods.MatchesValue(e, _model) || ReturnedType(
                 e) is not { } declared
@@ -88,8 +85,7 @@ sealed partial class SchemataRewriter
         // A constant in place of the value skips the value's evaluation, so an `out`
         // parameter the value assigns (`return Generate(out hash);`, `=> hash = …`) is
         // unassigned at the return: CS0177, reported on the statement and pinned by the
-        // backstop on whatever schema encloses it (Cake.Core's PropertyAliasGenerator lost an
-        // `if`'s Equality and Logical mutants that way on the second corpus pass). A local
+        // backstop on whatever schema encloses it, losing that schema's mutants too. A local
         // has no such hazard: nothing after a return reads it. Asked last, because it is the
         // one region analysis per site.
         if (DefaultValue(e, rw, declared, actual, admitsNull, "return e -> return ") is not var (mut, sym, repl)
@@ -102,7 +98,7 @@ sealed partial class SchemataRewriter
         return Schemata(e, rw, "Return", new() { (mut, sym, repl) });
     }
 
-    // The Return family's type table, shared with InitializerValue (#553): the value of
+    // The Return family's type table, shared with InitializerValue: the value of
     // `declared` a slot of that type gets in place of `e`, or null where the family has none.
     // `!(e)` for bool, a typed zero for numbers, "" for string, and null where the caller
     // says the slot admits it. The value already being that default, or a shipped operator
@@ -207,7 +203,6 @@ sealed partial class SchemataRewriter
 
         // A constant hash keeps the Equals / GetHashCode contract, so `return 0` from an
         // override is observable only by a test that asserts a hash value: an equivalent.
-        // Both of LunrCore's survivors on the first corpus pass were this.
         if (fn is { Name: nameof(GetHashCode), IsOverride: true, Parameters.Length: 0 })
         {
             return null;

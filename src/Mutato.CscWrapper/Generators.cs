@@ -11,8 +11,7 @@ using Microsoft.CodeAnalysis.Text;
 /// wrapper's re-created compilation. Without them, every file that declares a
 /// generator-backed partial carries phantom errors (CS8795 partial-lacks-implementation
 /// and its cascade), the semantic model degrades there, and the backstop — which reverts
-/// a file on any unattributable error — silently drops every mutant in those files
-/// (first seen on Brighter's CommandProcessor: 0 of its mutants survived the prune).
+/// a file on any unattributable error — silently drops every mutant in those files.
 /// Running the generators here makes the analysis compilation match what csc compiles.
 /// The run comes back too, so the backstop can generate again over the mutated sources.
 /// </summary>
@@ -55,8 +54,7 @@ static class Generators
             // generator reads via AdditionalTextsProvider) into the driver. Without them a
             // data-driven generator emits nothing here, its generated symbols are absent, and
             // the backstop reverts every mutant in files that reference them — silently
-            // yielding 0 mutants for real code (first seen on Humanizer's ByteSize, whose
-            // .cs references a LocaleNumberFormattingOverrides type generated from .yml files).
+            // yielding 0 mutants for real code.
             var additionalTexts = parsed.AdditionalFiles
                 .Select(af => Path.GetFullPath(af.Path, baseDir))
                 .Where(File.Exists)

@@ -25,7 +25,7 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     private readonly List<ITestCase> cases = [];
     private readonly Dictionary<string, int> indexOfUid = [];
     // xUnit's unique id → the run's uid for the case (StableUids): xUnit's hashes the assembly's path, and each
-    // process starts from its own copy of the tests' folder (#880).
+    // process starts from its own copy of the tests' folder.
     private readonly Dictionary<string, string> uidOfUniqueId = new(StringComparer.Ordinal);
     private readonly StableUids stableUids = new();
     private InProcessFrontController? controller;
@@ -55,7 +55,7 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
 
         EnterContext();
 
-        // Honour the suite's xunit.runner.json and, on MTP, its testconfig.json (#679), as the
+        // Honour the suite's xunit.runner.json and, on MTP, its testconfig.json, as the
         // 3.x host does: a suite that pins parallelizeTestCollections=false relies on it.
         XunitTestConfig.Load(config, testDll);
         var configPath = Path.Combine(Path.GetDirectoryName(testDll)!, "xunit.runner.json");

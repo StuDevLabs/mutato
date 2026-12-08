@@ -6,7 +6,7 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 sealed partial class SchemataRewriter
 {
-    // Unary ! removal: !x -> x. With --numeric-unary (#417) also -x <-> +x and ~x -> x.
+    // Unary ! removal: !x -> x. With --numeric-unary also -x <-> +x and ~x -> x.
     public override SyntaxNode? VisitPrefixUnaryExpression(PrefixUnaryExpressionSyntax node)
     {
         var rewritten = (PrefixUnaryExpressionSyntax)base.VisitPrefixUnaryExpression(node)!;
@@ -42,11 +42,10 @@ sealed partial class SchemataRewriter
             : rewritten;
     }
 
-    // ++/-- outside statement position (#527). `x++;` as a statement is VisitExpressionStatement's;
+    // ++/-- outside statement position. `x++;` as a statement is VisitExpressionStatement's;
     // everywhere else the site's slot decides the mutants. All are default-on but the for
-    // incrementor, which is behind --for-increments: measured on six targets, its kills were four
-    // in five index faults or loop-budget trips, and no covered one survived, so it reports that
-    // the loop ran (docs/wayfinder/EXPRESSION-INCREMENTS.md).
+    // incrementor, which is behind --for-increments: its kills are mostly index faults or
+    // loop-budget trips, so it reports only that the loop ran (docs/wayfinder/EXPRESSION-INCREMENTS.md).
     // - a value slot (`buf[pos++]`, `if (--refs == 0)`, `var id = _next++`): the direction
     //   flip `x++ -> x--` and the fix swap `x++ -> ++x`. Postfix, the flip reads the same
     //   value and moves the cursor the wrong way; prefix, it changes the value read too. The
@@ -113,8 +112,7 @@ sealed partial class SchemataRewriter
     }
 
     // Where a ++/-- sits, which sets the mutants it gets; null for a statement `x++;`, which
-    // the shipped Update row already mutates. The labels match the #527 counter
-    // (experiments/E527_ExprIncrement), so the measured split reads against the counted one.
+    // the shipped Update row already mutates.
     private string? IncrementSlot(ExpressionSyntax node)
     {
         SyntaxNode child = node;

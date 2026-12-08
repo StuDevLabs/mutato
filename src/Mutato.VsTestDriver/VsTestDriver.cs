@@ -16,15 +16,13 @@ namespace Mutato.VsTestDriver;
 /// then run in this process, which mutant activation and coverage recording require.
 /// <para>
 /// Discovery happens once; each run passes the cached TestCase subset (adapters carry their own state in TestCase
-/// properties, so nothing re-discovers: E33 measured 0.5–2 ms per scoped re-run). The runsettings force serial
+/// properties, so nothing re-discovers). The runsettings force serial
 /// execution, and the sink's CaseStarting/CaseFinished bracket each case, which is how the host knows the current test.
 /// The adapter ABI is synchronous, so a run happens on the calling thread.
 /// </para>
 /// <para>
 /// The adapters, the suite and its whole closure are the suite's own copies in the default context: the process is
-/// the suite's, and what its deps.json leaves out is probed beside the tests, as testhost does. Under the old worker,
-/// whose default context was mutato's, the adapters needed a private context and a shared-context retry, and the retry
-/// is where #340 came from.
+/// the suite's, and what its deps.json leaves out is probed beside the tests, as testhost does.
 /// </para>
 /// </summary>
 public sealed class VsTestDriver : IMutatoVsTestDriver
@@ -45,7 +43,7 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
     /// <summary>The process's own stderr, held from before any test runs: the adapters' messages go here, never to
     /// whatever Console.Error is when one arrives. NUnit swaps Console.Error for its capturing writer while a test
     /// runs, and its adapter forwards what that writer captures as a Warning message: echoed back into the capture,
-    /// it went round again until the stack overflowed (#819).</summary>
+    /// it would go round again until the stack overflowed.</summary>
     internal TextWriter Stderr
     {
         get;
@@ -89,14 +87,13 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
     // NUnit adapter (3.15+) answers it with synchronous events, which is exactly that contract.
     // Adapters before 3.15 (3.9-3.14) don't know that switch: they turn synchronous events on only when the
     // settings list an in-process data collector, Live Unit Testing's original contract. Mutato is one (it
-    // collects each test's coverage in the test process), so it names itself there. Without it NUnit3TestAdapter
-    // 3.10 credited a test's hits to the test before it, and its mutants survived (#855, MailMerge). Nothing loads
+    // collects each test's coverage in the test process), so it names itself there. Without it an old adapter
+    // credits a test's hits to the test before it. Nothing loads
     // the collector: that is testhost's job, and this host is the platform. The xUnit and MSTest adapters don't
     // read the section.
     // AssemblySelectLimit: NUnit3TestAdapter runs the WHOLE assembly when it is handed more than
-    // 2,000 cases (its default), dropping the selection. A warm rerun of a mutant covered by
-    // 2,001 of NodaTime's 25,000 tests then ran all 25,000, and --exclude-test-class stopped
-    // excluding anything from a cold full-suite run (Markdig's MiscTests stress cases kept running).
+    // 2,000 cases (its default), dropping the selection: a large warm rerun would run every test,
+    // and --exclude-test-class would exclude nothing from a cold full-suite run.
     internal const string SettingsXml = """
         <RunSettings>
           <RunConfiguration>
@@ -216,12 +213,9 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
             // Cancel() runs OFF the thread that fired the token, as vstest.console calls it. The first-failure bail
             // fires inside RecordResult, on the adapter's own test thread, and NUnit's Cancel() blocks until the run
             // it stops has wound down: StopRun waits, up to 5 s, for the engine's WorkItemTracker to see every started
-            // test finish. Inline, that wait held the one thread that would finish them, so each kill stalled 5 s and
-            // RunTests sometimes never returned (#83). NUnit then skipped Cancel() and ran every covering test
-            // instead, each failing on the poisoned deadline: a Markdig kill that failed at its third test still ran
-            // 7,200 more. MSTest's stop flag is the exception: it is flipped here, before RecordResult returns,
-            // because a queued Cancel() races the adapter's next test (on a loaded 4-core CI runner, five more ran
-            // first).
+            // test finish. Inline, that wait would hold the one thread that would finish them, so each kill would
+            // stall 5 s and RunTests might never return. MSTest's stop flag is the exception: it is flipped here,
+            // before RecordResult returns, because a queued Cancel() races the adapter's next test.
             var exec = Volatile.Read(ref currentExec);
             if (exec is not null)
             {
@@ -377,7 +371,7 @@ internal sealed class ExecutorRun : IDisposable
 }
 
 /// <summary>
-/// NUnit 3.x can load its framework only once per process (#642). <c>InternalTrace.Initialize</c>
+/// NUnit 3.x can load its framework only once per process. <c>InternalTrace.Initialize</c>
 /// sets a static <c>Initialized</c> flag, and with tracing off (the adapter's default) it creates
 /// no writer; every later call takes the "already initialised" branch and writes to that null
 /// writer. Each FrameworkController calls it, and the adapter builds one per discovery and per
@@ -460,7 +454,7 @@ internal sealed class AdapterSet
 {
     /// <summary>Keyed by <see cref="Uri"/>, compared as URIs: a case carries its executor's URI as a
     /// <see cref="Uri"/>, which prints <c>executor://NUnit3TestExecutor</c> as <c>executor://nunit3testexecutor/</c>,
-    /// so a lookup by that string missed the attribute's spelling (#851).</summary>
+    /// so a lookup by that string misses the attribute's spelling.</summary>
     private readonly Dictionary<Uri, Type> executorsByUri = new();
     private readonly List<string> names = new();
 
@@ -529,7 +523,7 @@ internal sealed class AdapterSet
 
     /// <summary>The executor that owns <paramref name="tc"/>. With one adapter, that one runs everything. With
     /// several, a case no executor claims stops the run: handed to another adapter's executor, it fails there in that
-    /// adapter's own terms (MSTest 1.x threw ArgumentNullException on an NUnit case, #851).</summary>
+    /// adapter's own terms.</summary>
     public Type ExecutorTypeFor(TestCase tc)
     {
         if (tc.ExecutorUri is { } u && executorsByUri.TryGetValue(u, out var t))
@@ -640,7 +634,7 @@ internal sealed class StubRunContext : IRunContext
     public bool IsDataCollectionEnabled => false;
     public bool IsBeingDebugged => false;
     // MSTest roots a Deploy_<user> <timestamp> directory here on every run, and deletes it only when every test
-    // passed (#806): one per killed mutant. The run's own directory takes them, and goes when the run ends.
+    // passed: one per killed mutant. The run's own directory takes them, and goes when the run ends.
     public string? TestRunDirectory => EnvKnobs.RunTemp.Value is { Length: > 0 } dir && Directory.Exists(dir)
         ? dir
         : Path.GetTempPath();

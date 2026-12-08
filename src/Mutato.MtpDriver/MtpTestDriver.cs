@@ -23,8 +23,8 @@ public sealed class MtpTestDriver : IMutatoDriver
     public MtpTestDriver(string testDll)
     {
         var path = Path.GetFullPath(testDll);
-        // The MTP adapters locate the test assembly via Assembly.GetEntryAssembly()
-        // (E28: proven by IL for xunit.v3.mtp-v2), so it must be (or become) the entry assembly.
+        // The MTP adapters locate the test assembly via Assembly.GetEntryAssembly(),
+        // so it must be (or become) the entry assembly.
         _testAssembly = TestEntry.Load(path, LoadInOwnContext);
         _shim = FrameworkShim.Detect(Path.GetDirectoryName(path)!, _testAssembly);
     }
@@ -138,7 +138,7 @@ internal abstract class FrameworkShim
     }
 }
 
-/// <summary>xUnit v3: no builder-hook convention (E28). Its sanctioned MTP entry is
+/// <summary>xUnit v3: no builder-hook convention. Its sanctioned MTP entry is
 /// <c>Xunit.MicrosoftTestingPlatform.TestPlatformTestFramework.RunAsync(args, extensionRegistration)</c>
 /// in xunit.v3.mtp-v{1,2}.dll — the callback hands us the builder, where we add our consumer.</summary>
 internal sealed class XunitMtpShim : FrameworkShim
@@ -193,7 +193,7 @@ internal sealed class XunitMtpShim : FrameworkShim
     }
 }
 
-/// <summary>TUnit: the source-generated hook convention (E16-proven) —
+/// <summary>TUnit: the source-generated hook convention —
 /// <c>TUnit.Engine.Framework.TestingPlatformBuilderHook.AddExtensions(builder, args)</c>;
 /// we create the MTP builder ourselves and register the framework into it.</summary>
 internal sealed class TUnitShim : FrameworkShim
@@ -300,7 +300,7 @@ internal sealed class MtpCollector : IDataConsumer
         else if (state is SkippedTestNodeStateProperty)
         {
             // A test that skipped itself at run time (xUnit's Assert.Skip) ran: the coverage pass lists it, and a
-            // mutant run counts it, so it doesn't make every mutant it covers an under-run (#606).
+            // mutant run counts it, so it doesn't make every mutant it covers an under-run.
             _sink.NonVerdict(node.Uid.Value, Millis(node));
         }
         else

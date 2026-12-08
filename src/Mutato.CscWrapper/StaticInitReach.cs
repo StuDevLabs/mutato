@@ -7,11 +7,10 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// from a static field/property initializer or a static constructor, and from nowhere else,
 /// transitively. Like the initializer itself, such a function runs once per process, before any
 /// warm mutant is active, so a warm lane can never execute its mutants and they would come back
-/// as false Survived (Html2Markdown's <c>MarkdownRenderer.BuildDefaults</c>, called only from a
-/// <c>static readonly</c> initializer). Their mutants are routed cold, like the <c>.cctor</c>
+/// as false Survived. Their mutants are routed cold, like the <c>.cctor</c>
 /// mutants the rewriter already names by syntax. The value factory of a <c>System.Lazy</c> built
 /// during type initialization counts as a root too: it runs once per process, on the first
-/// <c>Value</c>, so a function only it calls has the same blind spot (LazyStaticInit, #608).
+/// <c>Value</c>, so a function only it calls has the same blind spot (LazyStaticInit).
 /// <para>
 /// Conservative by construction, because a miss only costs a recheck while a false hit costs a
 /// full-suite cold run. A function qualifies only when it is private (or a local function), not
@@ -28,7 +27,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// <para>
 /// The same rule names code by where it runs (<see cref="RunsDuringTypeInit"/>): the rewriter
 /// calls a site <c>.cctor</c> only when it is part of type initialization. A lambda that escapes a
-/// static initializer (Superpower's <c>IntegerInt64 { get; } = input => …</c>, #608) runs at call
+/// static initializer (<c>IntegerInt64 { get; } = input => …</c>) runs at call
 /// time, every time, and is scored warm like any method body.
 /// </para>
 /// </summary>

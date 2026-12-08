@@ -49,9 +49,8 @@ sealed partial class SchemataRewriter
         // `?.` chain the receiver is a member BINDING (`s?.Trim().ToUpper()`), which a ternary
         // cannot carry out of the chain (CS1525); and a discarded result (`s.ToUpper();`,
         // `() => s.ToUpper()` as an Action) is a statement a ternary cannot be (CS0201) — an
-        // equivalent mutant besides. Every table, the original Linq one included (#547): its
-        // emission at these sites never compiled, and the backstop's revert took the whole
-        // file's mutants with it.
+        // equivalent mutant besides. Every table skips them: the backstop's revert of the
+        // failed compile would take the whole file's mutants with it.
         if (IsDiscarded(node) || InConditionalAccessChain(node))
         {
             return rewritten;
@@ -67,8 +66,7 @@ sealed partial class SchemataRewriter
 
         // IndexOf and LastIndexOf agree on whether the value occurs at all, so where the result
         // is only tested for that (`s.IndexOf(c) != -1`, `>= 0`) the swap is a provable
-        // equivalent. Measured, not guessed: it was 5 of the first 10 survivors on LunrCore
-        // and Shouldly (docs/wayfinder/STRING-METHOD-SWAP.md).
+        // equivalent (docs/wayfinder/STRING-METHOD-SWAP.md).
         if (table == SiblingSwap.StringMethods && sym.Name is "IndexOf" or "LastIndexOf"
             && SearchesWholeString(sym) && IsExistenceTest(node))
         {
@@ -100,7 +98,7 @@ sealed partial class SchemataRewriter
         return Schemata(node, rewritten, table.Category, mutants);
     }
 
-    // The sibling tables' proof (#414, #419, #420): the swapped call, bound where the original stands,
+    // The sibling tables' proof: the swapped call, bound where the original stands,
     // resolves to the sibling on the same type and returns exactly what the original did, so
     // nothing around the site can tell the two apart at compile time.
     private bool SwapBinds(InvocationExpressionSyntax node, MemberAccessExpressionSyntax ma, IMethodSymbol sym,
@@ -114,7 +112,7 @@ sealed partial class SchemataRewriter
             && SymbolEqualityComparer.Default.Equals(bound.ReturnType, sym.ReturnType);
     }
 
-    // Linq unwrap (#415): `xs.Where(p)` -> `xs`, `xs.Distinct()` -> `xs`, `xs.Reverse()` -> `xs`.
+    // Linq unwrap: `xs.Where(p)` -> `xs`, `xs.Distinct()` -> `xs`, `xs.Reverse()` -> `xs`.
     // Only Enumerable's own extension, called in reduced form, and only where the receiver's
     // static type IS the call's result type, so the unwrapped site has the type the original
     // had and nothing downstream rebinds: a List<T>, an array, an IOrderedEnumerable<T> or a

@@ -1,11 +1,11 @@
 using Microsoft.CodeAnalysis;
 
-// The overload-verified sibling swap, generalised (#410). One mechanism for every "same
+// The overload-verified sibling swap, generalised. One mechanism for every "same
 // call, opposite method" mutant: `xs.First()` -> `xs.Last()`, `s.StartsWith(p)` ->
 // `s.EndsWith(p)`, `Math.Min(a, b)` -> `Math.Max(a, b)`. A table names the TYPE that owns the
 // methods and HOW they are called; the semantic model then proves, per call site, that the
-// sibling exists for the overload the original resolved to. A new BCL family (#419 `Math`,
-// #420 `DateTime`/`TimeSpan`) is a new table, not new code.
+// sibling exists for the overload the original resolved to. A new BCL family (`Math`,
+// `DateTime`/`TimeSpan`) is a new table, not new code.
 
 /// <summary>How a table's methods are called, which is also how their siblings are found.</summary>
 enum SiblingKind
@@ -55,9 +55,8 @@ static class SiblingSwap
             ["TakeWhile"] = ["SkipWhile"],
         });
 
-    // Roadmap tranche 2, row 5 (#414), default-on after measurement
-    // (docs/wayfinder/LINQ-ROWS.md): the newer Enumerable siblings, reported under Linq but a
-    // table of their own, so adding them moved no row of the table above. Arity is not enough of a proof here: `Count(pred)` and `Sum(selector)`
+    // Tranche 2, row 5, default-on (docs/wayfinder/LINQ-ROWS.md): the newer Enumerable siblings,
+    // reported under Linq but a table of their own. Arity is not enough of a proof here: `Count(pred)` and `Sum(selector)`
     // have the same arity and never the same delegate type, and `Count()` over longs has a
     // `Sum()` that returns long. So the rewriter binds each swap before it offers it
     // (SchemataRewriter.SwapBinds): the swapped call must resolve to this sibling on
@@ -81,8 +80,7 @@ static class SiblingSwap
             ["Count"] = ["Sum"],
         });
 
-    // Roadmap tranche 1, row 2 (#410), default-on after measurement
-    // (docs/wayfinder/STRING-METHOD-SWAP.md). Entry for entry the F#
+    // Tranche 1, row 2, default-on (docs/wayfinder/STRING-METHOD-SWAP.md). Entry for entry the F#
     // front-end's row 15 (`instanceMethodSwap` in Mutato.FscWrapper/RewriteCore.fs);
     // FscRewriter.Tests' ParityTests compares the copies. Every pair returns what its
     // sibling returns, and on net10 every
@@ -105,8 +103,8 @@ static class SiblingSwap
             ["LastIndexOf"] = ["IndexOf"],
         });
 
-    // Roadmap tranche 3, row 11 (#419), opt-in behind --math-methods after measurement
-    // (docs/wayfinder/MATH-DATETIME-SWAPS.md: N fails on rate). Entry for entry the F#
+    // Tranche 3, row 11, opt-in behind --math-methods (docs/wayfinder/MATH-DATETIME-SWAPS.md:
+    // N fails on rate). Entry for entry the F#
     // front-end's static `Math` table (`staticFnSwap` in Mutato.FscWrapper/RewriteCore.fs),
     // Round <-> Truncate included on both sides; ParityTests compares them. Every Min, Max,
     // Floor and Ceiling overload has a same-signature twin; Round has a Truncate twin only in
@@ -130,8 +128,8 @@ static class SiblingSwap
         new("System.MathF", SiblingKind.Static, "Math", MathSwaps),
     ];
 
-    // Roadmap tranche 3, row 12 (#420), opt-in behind --date-time-units after measurement
-    // (docs/wayfinder/MATH-DATETIME-SWAPS.md: N fails on rate and composition). Entry for entry the
+    // Tranche 3, row 12, opt-in behind --date-time-units (docs/wayfinder/MATH-DATETIME-SWAPS.md:
+    // N fails on rate and composition). Entry for entry the
     // F# front-end's row 17 (the `DateTime` rows of `instanceMethodSwap` and the `TimeSpan`
     // half of `staticFnSwap` in Mutato.FscWrapper/RewriteCore.fs); ParityTests compares them.
     // The float-taking adders pair among themselves and the int-taking AddYears and

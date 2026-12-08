@@ -10,10 +10,9 @@ internal sealed record TargetCompile(bool Instrumented, string Framework, string
 
 /// <summary>
 /// The compiles of the target in one build, written by csc-mutato beside the catalog and read by the CLI
-/// after the build (#605). A test project can reach a multi-targeted target twice, at two frameworks
-/// (Parlot.Tests → a netstandard2.0 source generator → Parlot): both compiles used to be instrumented, both
-/// wrote the one catalog, and the last to finish won — usually not the build the tests load, so the report
-/// pinned every verdict past the first <c>#if</c> on another mutant. Nothing said so. The ledger is what lets
+/// after the build. A test project can reach a multi-targeted target twice, at two frameworks (through a
+/// netstandard2.0 source generator, say), and two compiles writing one catalog would pin verdicts on the wrong
+/// mutants. The ledger is what lets
 /// the CLI refuse a build where two instrumented compiles shared a catalog, and see which framework the build
 /// really compiled when it skipped the one asked for.
 ///
@@ -143,7 +142,7 @@ internal static class TargetCompiles
     /// <summary>The framework to rebuild the target for, or null when this build's catalog can stand. The tests
     /// load <paramref name="loaded"/>; a compile of that framework that passed through means they would run an
     /// uninstrumented assembly against some other compile's catalog, or against none (an explicit --tf the tests
-    /// don't load, #522's shape; or a source edit after such a run, when the reused stamp still names the --tf).
+    /// don't load; or a source edit after such a run, when the reused stamp still names the --tf).
     /// When the loaded framework is unknown, a build that left no catalog and passed through compiles of exactly
     /// one framework names that one.</summary>
     public static string? RebuildFor(IReadOnlyList<TargetCompile> compiles, string loaded, bool hasCatalog)

@@ -49,7 +49,7 @@
          resolves the matching version by construction and an FCS bump drags FSharp.Core
          with it — nothing to remember and nothing for renovate to get wrong. An explicit
          pin only re-creates the problem: FSharp.Core releases on the SDK's faster band,
-         so renovate bumps it past whatever FCS requires and NU1608 fires again (#276).
+         so renovate bumps it past whatever FCS requires and NU1608 fires again.
          NU1608 stays available as the alarm it was meant to be — it can now only fire on
          a genuine second claimant on FSharp.Core, never on this project's own upkeep. -->
   </ItemGroup>

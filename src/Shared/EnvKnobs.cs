@@ -27,7 +27,7 @@ internal sealed record Knob(string Name, KnobKind Kind, string Purpose, DateOnly
 }
 
 /// <summary>
-/// Every <c>MUTATO_*</c> environment variable <c>src/</c> reads or sets, declared once (#733). Cli.Tests' EnvKnobsTests
+/// Every <c>MUTATO_*</c> environment variable <c>src/</c> reads or sets, declared once. Cli.Tests' EnvKnobsTests
 /// fails on a <c>"MUTATO_</c> literal anywhere else under <c>src/</c>, on a decide-by date in the past, on a user option
 /// the web docs don't mention, and on a test seam no test sets. The injected runtimes (<c>MutantContext.cs</c>,
 /// <c>InjectedMutantContext.fs</c>) compile into the code under test, so they keep their own literals, which the test

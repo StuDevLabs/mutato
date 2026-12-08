@@ -13,7 +13,7 @@ namespace Mutato
 //
 // Deliberately ported SUBSET: IsActive/Hit (coverage + selection, with the C# copy's SeenOnly pass,
 // generation memo and off-flow attribution) and the cold-run env seeding. The guard surface
-// (LoopStep/GuardStack/deadlines/envelope, and the await guard, #540) is not woven into F#
+// (LoopStep/GuardStack/deadlines/envelope, and the await guard) is not woven into F#
 // schemata yet, so it is not ported; runaway mutants fall to the orchestrator's outer timeout
 // exactly like any unguarded code path.
 
@@ -78,10 +78,10 @@ module internal MutantContext =
 
     // The cells the C# copy added without bumping the key: whichever copy loads first creates them, and the host sets
     // and reads them through its own copy. SeenOnly/Seen: the second unmutated pass records only which mutants ran.
-    // TestGen/GenMemo: on a host that signals its test boundaries (TestChanged, #562), a mutant is recorded once per
+    // TestGen/GenMemo: on a host that signals its test boundaries (TestChanged), a mutant is recorded once per
     // test. RunningTest: the test a serial host is running, for a hit off the test's async flow. Reached/ReachTests/
-    // ReachHits: the active mutant's reach (#569). MutantTicks: how often the active mutant's code ran, for the spin
-    // watch (#854); the F# copy weaves no loop guard, so only its point ticks.
+    // ReachHits: the active mutant's reach. MutantTicks: how often the active mutant's code ran, for the spin
+    // watch; the F# copy weaves no loop guard, so only its point ticks.
     let private seenOnly, seen, runningTest, testGen, genMemo, reached, reachTests, reachHits, mutantTicks =
         lock (String.Intern "Mutato.MutantState.v2") (fun () ->
             let cell name (fresh: 'T) : 'T =

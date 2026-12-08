@@ -7,10 +7,9 @@ namespace Mutato;
 internal sealed record PackageSource(string File, string PackageId);
 
 /// <summary>
-/// Source files that belong to a NuGet package rather than to the repository (#645). A source-only package ships
+/// Source files that belong to a NuGet package rather than to the repository. A source-only package ships
 /// <c>contentFiles/cs/&lt;tfm&gt;/*.cs</c> (or a <c>build/</c> props file that adds <c>Compile</c> items), and NuGet
-/// compiles them into the consuming project straight from its package folder: Handlebars.Net got 86 mutants in
-/// <c>~/.nuget/packages/expressionshortcuts/…</c>, 52 of them NoCoverage, all scored. Nobody in the repo can act on
+/// compiles them into the consuming project straight from its package folder. Nobody in the repo can act on
 /// them, so csc-mutato compiles them but does not mutate them.
 ///
 /// <para>The compiler only sees paths, never the <c>NuGetPackageId</c> metadata MSBuild had on the item, so a file is
@@ -19,7 +18,7 @@ internal sealed record PackageSource(string File, string PackageId);
 /// <c>&lt;id&gt;.&lt;version&gt;.nupkg.sha512</c> (an older layout, and fallback folders), beside the package's
 /// nuspec in a folder named for its version. That holds for every
 /// package folder at once and needs nothing from the CLI. A file linked in from elsewhere in the repo, or from
-/// outside it, has no such marker above it and is mutated as before.</para>
+/// outside it, has no such marker above it and is mutated.</para>
 ///
 /// Source-linked into Mutato.Cli and Mutato.CscWrapper, like <see cref="TargetCompiles"/>.
 /// </summary>

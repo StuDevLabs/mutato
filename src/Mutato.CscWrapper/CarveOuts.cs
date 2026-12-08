@@ -2,14 +2,14 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-// The carve-out registry (#409, roadmap F1 + F2): one list of the call contexts whose
+// The carve-out registry: one list of the call contexts whose
 // arguments no assertion reads and, for some, whose removal nothing can observe. Two
 // operators consult it: String skips a literal passed to any carved call, and BlockRemoval
 // skips a carved call outright where the registry says the CALL is unobservable too. A
-// context added here applies to both; interpolated strings (#4) and non-void call removal
-// (#11) plug into the same lookup.
+// context added here applies to both; interpolated strings and non-void call removal
+// plug into the same lookup.
 //
-// The F# front-end's M5 registry (`diagnosticMessageFns`, `printOnlyFns` and
+// The F# front-end's registry (`diagnosticMessageFns`, `printOnlyFns` and
 // `isDiagnosticHead` in Mutato.FscWrapper/RewriteCore.fs) is this list's other spelling.
 // FscRewriter.Tests' ParityTests compares the two and lists where they still differ.
 
@@ -26,7 +26,7 @@ enum Carve
     Call,
     /// <summary>A declared invariant: <c>Debug.Assert</c>, <c>Trace.Assert</c>, the
     /// <c>Fail</c>s, the BCL <c>ThrowIf*</c> argument guards, any method whose
-    /// <c>[Conditional]</c> symbols are all DEBUG or TRACE (#764),
+    /// <c>[Conditional]</c> symbols are all DEBUG or TRACE,
     /// <c>CancellationToken.ThrowIfCancellationRequested</c>, a checkpoint a well-behaved
     /// loop or async method declares rather than behaviour a suite pins, and disposal
     /// (<c>Dispose()</c>, the pattern's <c>Dispose(bool)</c>, <c>DisposeAsync()</c>), the same kind of
@@ -38,7 +38,7 @@ enum Carve
     /// by a test that feeds invalid input on purpose, and on a green baseline no test trips an
     /// assert at all, so its survivors are noise. A flipped condition fires on valid input, so
     /// it is killed by any test that reaches the line: a coverage-shaped kill that pads the
-    /// score. (This reverses F2, which kept both; fennecs, docs/REALWORLD-FENNECS.md.)</summary>
+    /// score.</summary>
     Invariant,
 }
 
@@ -124,7 +124,7 @@ static class CarveOuts
         }
     }
 
-    // A method conditional on DEBUG or TRACE alone (#764): a library's own debug checks, which
+    // A method conditional on DEBUG or TRACE alone: a library's own debug checks, which
     // are to it what `Debug.Assert` and `Trace.Assert` are to the BCL. Any other symbol
     // (`[Conditional("LOGGING")]`) is the library's own switch, and its calls are mutated like
     // any others. Several attributes compile the call in when ANY symbol is defined, so one

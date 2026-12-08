@@ -4,7 +4,7 @@ using System.Text;
 namespace Mutato.HostContract;
 
 /// <summary>
-/// Test uids that name the same case in every process of a run (#880). Each process starts from its own copy of the
+/// Test uids that name the same case in every process of a run. Each process starts from its own copy of the
 /// tests' output folder, and a framework's own id can hash the assembly's full path (VSTest's TestCase.Id, xUnit's
 /// unique ids), so the same case has a different one in each copy. A driver keys each case by what names it apart
 /// from its path, in discovery order, which is the assembly's and the same in every process; <see cref="Next"/> hashes
