@@ -86,4 +86,43 @@ public class UnreachedRecheckTests
             "a Measure mutant whose code didn't run in its killing test must not read Survived:\n" + all);
         await Assert.That(r.StdOut).Contains("unreached : ").Because(all);
     }
+
+    /// <summary>
+    /// A survivor whose point didn't run in the fresh worker either goes on to a cold full-suite run (#855), on the
+    /// OrderGate fixture: its one covering test reaches Triple only after the test before it opened the gate, so run
+    /// alone, in a warm worker or a fresh one, it passes without calling Triple. The whole suite kills every Triple
+    /// mutant.
+    ///
+    /// Revert check: without the cold run the fresh read's pass stands, and the Triple mutants read Survived, "all 1
+    /// covering test(s) passed" (MailMerge's StreamAsOoXmlExtensions.cs:88, whose test credit an old NUnit adapter
+    /// misplaced, had the same shape).
+    /// </summary>
+    [Test, NotInParallel("fixture:OrderGate")]
+    public async Task A_survivor_whose_code_did_not_run_in_the_fresh_worker_either_goes_to_a_cold_run()
+    {
+        const string fixture = "OrderGate";
+        Harness.CleanFixture(fixture);
+        var fx = Harness.Fixture(fixture);
+        var report = Path.Combine(Harness.ScratchDir("unreached-fresh-never"), "report.json");
+
+        var r = Harness.Mutate(fixture,
+            "--project", Path.Combine(fx, fixture, fixture + ".csproj"),
+            "--test-project", Path.Combine(fx, fixture + ".Tests", fixture + ".Tests.csproj"),
+            "--json", report,
+            "--workers", "1",
+            "--no-history");
+
+        await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
+        await Assert
+            .That(File.Exists(report))
+            .IsTrue()
+            .Because("no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
+        var triple = Harness.ParseReport(report).Where(m => m.File.EndsWith("Gate.cs", StringComparison.Ordinal))
+            .ToList();
+        var all = string.Join("\n", triple) + "\n" + r.Merged;
+        await Assert.That(triple).IsNotEmpty().Because(all);
+        await Assert.That(triple.All(m => m.Status == "Killed")).IsTrue().Because(all);
+        await Assert.That(r.StdOut).Contains("didn't run it there either").Because(all);
+        await Assert.That(r.StdOut).Contains("passing, so a cold full-suite run decides them").Because(all);
+    }
 }

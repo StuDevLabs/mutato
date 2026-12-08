@@ -137,6 +137,11 @@
       "description": "MixedAdapterVsTest deliberately pins MSTest 1.1.18 beside NUnit 4.5.1 on NUnit3TestAdapter 4.6.0 and Test.Sdk 17.12.0 (TestBase.Tests' versions): the fixture exists to prove each case of a two-adapter suite reaches its own executor, which MSTest 1.x punished by crashing on an NUnit case (#851, guarded by VsTestHostTests).",
       "matchFileNames": ["tests/fixtures/MixedAdapterVsTest/**"],
       "enabled": false
+    },
+    {
+      "description": "NUnitOldAdapter deliberately pins NUnit 3.10.1 with NUnit3TestAdapter 3.10.0 (the versions MailMerge ships): an adapter before 3.15 reports test boundaries through NUnit's asynchronous event pump unless the run settings name an in-process data collector, which credited each test's coverage to the test before it (#855, guarded by VsTestHostTests).",
+      "matchFileNames": ["tests/fixtures/NUnitOldAdapter/**"],
+      "enabled": false
     }
   ]
 }

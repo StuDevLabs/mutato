@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Engine.Tests;
 
 /// <summary>
@@ -171,6 +173,58 @@ public class VsTestHostTests
             .That((long)config["coverage_worker_peak_bytes"]!)
             .IsLessThan(1L << 30)
             .Because(config.ToJsonString());
+    }
+
+    [Test, NotInParallel("fixture:NUnitOldAdapter")]
+    public async Task NUnit_adapter_3_10_credits_each_test_its_own_coverage()
+    {
+        // #855: NUnit3TestAdapter before 3.15 ignores CollectDataForEachTestSeparately and reports test start and end
+        // through NUnit's asynchronous event pump unless the run settings name an in-process data collector. Its hits
+        // then landed on the test before it (MailMerge: ItExtractsXmlDocument's on ItExtractsAnXElement), and a
+        // mutant's covering tests were ones that never call it. The verdicts alone don't show it: a covering test
+        // that never reaches the mutant now sends it to a cold full-suite run, which kills it anyway.
+        const string fixture = "NUnitOldAdapter";
+        Harness.CleanFixture(fixture);
+        var fx = Harness.Fixture(fixture);
+        var scratch = Harness.ScratchDir("nunit-old-adapter");
+        var report = Path.Combine(scratch, "report.json");
+
+        var r = Harness.Mutate(fixture,
+            "--project", Path.Combine(fx, fixture, fixture + ".csproj"),
+            "--test-project", Path.Combine(fx, fixture + ".Tests", fixture + ".Tests.csproj"),
+            "--json", report,
+            "--workers", "2");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0, got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("host: vstest"); // NUnit 3.10 is below the native host's floor
+        await Assert.That(r.StdOut).Contains("baseline green");
+
+        var names = JsonNode.Parse(File.ReadAllText(report))!["testFiles"]!.AsObject()
+            .SelectMany(f => f.Value!["tests"]!.AsArray())
+            .ToDictionary(t => t!["id"]!.GetValue<string>(), t => t!["name"]!.GetValue<string>());
+        var nodes = Harness.ReportMutantNodes(report);
+        var rows = string.Join("\n", nodes.Select(n => n.ToJsonString()));
+        foreach (var (method, test) in new[] { ("Add", "B_adds"), ("Triple", "C_triples"), ("Square", "D_squares") })
+        {
+            var mutants = nodes.Where(n => n["location"]!["start"]!["line"]!.GetValue<int>() == LineOf(fx, method))
+                .ToList();
+            await Assert.That(mutants).IsNotEmpty().Because(rows);
+            foreach (var m in mutants)
+            {
+                var covered = (m["coveredBy"]?.AsArray() ?? [])
+                    .Select(t => names.GetValueOrDefault(t!.GetValue<string>(), t!.GetValue<string>()))
+                    .ToList();
+                // The assertion that reverts: without the collector it names the test before, or none.
+                await Assert.That(covered).IsEquivalentTo([$"NUnitOldAdapter.Tests.CalcTests.{test}"])
+                    .Because(method + ": " + m.ToJsonString() + "\n" + r.Merged);
+                await Assert.That(m["status"]!.GetValue<string>()).IsEqualTo("Killed").Because(m.ToJsonString());
+            }
+        }
+
+        static int LineOf(string fx, string method) => Array.FindIndex(
+            File.ReadAllLines(Path.Combine(fx, "NUnitOldAdapter", "Calc.cs")),
+            l => l.Contains($"public static int {method}(", StringComparison.Ordinal)) + 1;
     }
 
     /// <summary>The NUnit fixtures' forced verdicts on <paramref name="host"/>: the VSTest adapter host here, and
