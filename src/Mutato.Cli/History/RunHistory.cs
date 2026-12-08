@@ -4,7 +4,6 @@ using System.Text;
 using Google.Protobuf;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Model;
-using Mutato.Cli.Run;
 using Mutato.Cli.Sweep;
 using HistoryPb = Mutato.Cli.HistoryProto;
 
@@ -149,7 +148,7 @@ internal sealed class RunHistory
     /// <summary>How many times its tests' own time a hang must have run, in each reading, to be reused after
     /// <see cref="UnambiguousHangStreakToReuse"/> runs rather than <see cref="HangStreakToReuse"/>: the whole
     /// covering set's for a run that used its whole budget, the slowest test's for one that went silent, the overstaying
-    /// test's for one cut off on a single test (<see cref="Orchestrator.HardKillOverrun"/>). A busy machine fakes a hang
+    /// test's for one cut off on a single test (<see cref="WarmKills.HardKillOverrun"/>). A busy machine fakes a hang
     /// by slowing an innocent run past its budget, and the slowdowns <see cref="SweepBudget"/> and
     /// <see cref="ColdBudget"/> allow for stop well short of it.</summary>
     public const int UnambiguousOverrun = 5;

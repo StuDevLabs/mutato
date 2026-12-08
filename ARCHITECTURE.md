@@ -29,8 +29,8 @@ reference to the agent, and the agent carries nothing extra into the suite's pro
 
 ## The CLI process today
 
-`Mutato.Cli` holds 42,483 of the 66,501 lines in `src/`, in one folder and namespace per module below. `Run/`'s
-`Orchestrator.cs` and `Orchestrator.Suite.cs` are 7,528 lines of that, with `DriveLaneAsync` at about 1,160 lines.
+`Mutato.Cli` holds 42,514 of the 66,532 lines in `src/`, in one folder and namespace per module below. `Run/`'s
+`Orchestrator.cs` and `Orchestrator.Suite.cs` are 4,833 lines of that, with `DriveLaneAsync` at about 1,160 lines.
 Every other module has some code inside them.
 
 ## Modules in the CLI process
@@ -41,13 +41,13 @@ what moves out of `Orchestrator`.
 | Module | Owns | Interface (sketch) | Today | Lines |
 |---|---|---|---|---|
 | **Commands** | Verbs, argument parsing, exit codes, printing a failure. The only module that ends the process. | `CliApp.BuildRoot()` | `CliApp` `Program` `ExitCodes` `MutateOptions` `RunCommands` `ProbeCommand` `DoctorCommand` `InitCommand` `McpServer` | 3,369 |
-| **Run** | The order of phases for one run, and nothing else: no policy, no counters, no output. | `RunAsync(RunPlan, IRunUi) → RunOutcome` | `Orchestrator` (`RunPlanAsync`, `ScoreAsync`) | 7,528 → <500 |
+| **Run** | The order of phases for one run, and nothing else: no policy, no counters, no output. | `RunAsync(RunPlan, IRunUi) → RunOutcome` | `Orchestrator` (`RunPlanAsync`, `ScoreAsync`) | 4,833 → <500 |
 | **Setup** | Which targets, suites, hosts and TFM a run uses: discovery, config, the init pickers, doctor. | `RunPlan.Resolve(MutateOptions)` | `ProjectDiscovery` `ProjectPicker` `MultiSelect` `MutationConfig` `MutatoDir` `Stryker*` `Doctor` `TfmPolicy` `SdkVersionComparer` `HostGate` `LinkedSources` `ServerModeProbe` `RunPlan` | 5,768 |
 | **Scope** | Which mutants are in: `--since`, `--files`, filters. | `MutantScope From(...)` | `GitScope` `AbbreviatedHash` `LineDiff` `GitDirs` | 1,015 |
 | **Build** | Instrumented builds, the catalog, output-folder copies, precompile. | `SuiteBuild.Run(RunPlan) → BuildOutput`, `RunBuild.Join` | `SuiteBuild` `RunBuild` `BuildTooling` `BuildTimeline` `InstrumentCache` `InstrumentationRecovery` `Precompile` `OutputFolder*` | 4,009 |
 | **Coverage** | The baseline and coverage passes, and routing each mutant (warm, cold, first-touch, uncovered). | `CoverAsync(Suite, RunBuild) → SuiteCoverage` | `CoverageMap` `FirstTouchScan` `BaselineFailures` `RecheckLeak` `SharedFailures` `IsolationAudit` + `RunBaselineAsync`, `SuiteRun.CoverAsync`/`Mine`/`Route`, snapshot rechecks | 1,428 |
 | **History** | Remembering verdicts between runs, and saying when one may be reused. | `Priors For(MutantKey)`, `Reuse(...)`, `Save(...)` | `RunHistory` `HistoryStore` `TestCodeFingerprint` `VerdictEpoch` `IdBases` `RecheckMemory` + `ReuseFromHistory` `ObserveVerdicts` `MergeObserved` | 3,676 |
-| **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `SweepAsync(SuiteCoverage, Priors) → readings` | `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` + `WarmSweep`, `DriveLaneAsync`, `RunOneMutantAsync` | 3,927 |
+| **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `SweepAsync(SuiteCoverage, Priors) → readings` | `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` `WarmSweep` (with `DriveLaneAsync`) `WarmKills` `HeldKill` `SnapshotKill` `SweepStats` + the cold phase | 6,585 |
 | **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle() → Outcome`, `SuiteVerdicts.Merge` | `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `VerdictLedger` + the policy now inside `DriveLaneAsync` | 513 |
 | **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `ReportSchema` `ReportTests` `MutantPresenter` + `Orchestrator.Report` | 4,001 |
 | **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. The only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `BuildProgress` | 5,310 |
@@ -78,10 +78,9 @@ Presentation: reached only through IRunUi, passed in by Commands.
 
 Where today's `using` lines break these rules, which is what steps 6 to 8 untangle:
 
-- `Run` is reached from `Commands` (allowed) and from `History` (`RunHistory`), `Sweep` (`WorkerPool`) and `Verdicts`
-  (`AloneRescore`).
+- `Run` is reached from `Commands` (allowed) and from `Sweep` (`WorkerPool`).
 - `Commands` is reached from `Run`, `Records`, `Setup` and `Presentation`.
-- `Verdicts` reaches `Build`, `Coverage`, `History`, `Run` and `Sweep`: `TrustNotes` reads every module's counters,
+- `Verdicts` reaches `Build`, `Coverage`, `History` and `Sweep`: `TrustNotes` reads every module's counters,
   and `AloneRescore` drives a lane.
 - `Presentation` is reached directly from `Build`, `Coverage`, `Setup`, `Records` and `Infra` (`AbortSignal`).
 - `Tracing` reaches `Build` and `Sweep`.
@@ -140,8 +139,9 @@ Every step is a separate PR with no behaviour change, except 7 and 8.
 4. **Move the worker side out of `src/Mutato.Cli/`**, into the agent's project, with the contract shared by both.
    The process seam then becomes a compile-time seam. Moved paths change `VerdictSource.Scope`.
 5. **Folders and namespaces** for the CLI modules, as pure `git mv` plus `namespace` lines.
-6. **Carve `Orchestrator`**, one module per PR, smallest risk first: Setup (`ResolvePlan`), Build, Records
-   (`Report`), History (reuse), Coverage (baseline and routing).
+6. **Carve `Orchestrator`**, one module per PR, smallest risk first: Setup (`ResolvePlan`), Build, the warm sweep
+   (`WarmSweep` as it is, into `Sweep`), then Records (`Report`), History (reuse), Coverage (baseline and routing).
+   Records and History read the sweep's types, so they wait for it.
 7. **Sweep and Verdicts** (#723): `Lane` + `MutantDecision`, then the cold phase.
 8. **Effects at the edges**: process exits and console writes move to `Commands` and `Presentation`.
 

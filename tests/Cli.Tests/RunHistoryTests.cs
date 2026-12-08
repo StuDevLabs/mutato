@@ -605,49 +605,49 @@ public class RunHistoryTests
     {
         // Still running when it ran out its whole 10 s budget, on covering tests predicted at 1 s: the budget, not the
         // grace read past it.
-        await Assert.That(Orchestrator.HardKillOverrun(null, true, 10_400, 10_000, 1_500, 1_000, 50, 8)).IsEqualTo(10);
-        await Assert.That(Orchestrator.HardKillOverrun(null, true, 10_500, 10_000, 1_500, 2_100, 50, 8)).IsEqualTo(4);
+        await Assert.That(WarmKills.HardKillOverrun(null, true, 10_400, 10_000, 1_500, 1_000, 50, 8)).IsEqualTo(10);
+        await Assert.That(WarmKills.HardKillOverrun(null, true, 10_500, 10_000, 1_500, 2_100, 50, 8)).IsEqualTo(4);
         // Went silent past the 1.5 s window long before its 300 s budget (thousands of covering tests): what
         // the window covers is the slowest single test, not the whole set.
-        await Assert.That(Orchestrator.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, 5, 8))
+        await Assert.That(WarmKills.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, 5, 8))
             .IsEqualTo(HistoryEntry.MaxOverrun);
         // A slow test leaves the window near it: 4x + 500 ms over 1.6 s.
-        await Assert.That(Orchestrator.HardKillOverrun(null, true, 7_400, 500_000, 7_000, 120_000, 1_625, 4))
+        await Assert.That(WarmKills.HardKillOverrun(null, true, 7_400, 500_000, 7_000, 120_000, 1_625, 4))
             .IsEqualTo(4);
         // A test measured at 0 ms is a measurement; one never measured is not.
-        await Assert.That(Orchestrator.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, 0, 8))
+        await Assert.That(WarmKills.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, 0, 8))
             .IsEqualTo(HistoryEntry.MaxOverrun);
-        await Assert.That(Orchestrator.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, null, 8))
+        await Assert.That(WarmKills.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, null, 8))
             .IsEqualTo(0);
         // The worker ended itself on a test that overstayed its own budget: what that budget leaves over the test.
-        await Assert.That(Orchestrator.HardKillOverrun(WorkerExit.Overstay, true, 1_900, 300_000, 1_500,
+        await Assert.That(WarmKills.HardKillOverrun(WorkerExit.Overstay, true, 1_900, 300_000, 1_500,
             80_000, 5, 8)).IsEqualTo(8);
-        await Assert.That(Orchestrator.HardKillOverrun(WorkerExit.Overstay, true, 1_900, 300_000, 1_500,
+        await Assert.That(WarmKills.HardKillOverrun(WorkerExit.Overstay, true, 1_900, 300_000, 1_500,
             80_000, 5, null)).IsEqualTo(0);
         // Killed from outside, as a memory cap on a busy machine does: says nothing.
-        await Assert.That(Orchestrator.HardKillOverrun(137, true, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
-        await Assert.That(Orchestrator.HardKillOverrun(143, true, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
-        await Assert.That(Orchestrator.HardKillOverrun(int.MinValue, true, 20, 300_000, 1_500, 80_000, 5, 8))
+        await Assert.That(WarmKills.HardKillOverrun(137, true, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
+        await Assert.That(WarmKills.HardKillOverrun(143, true, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
+        await Assert.That(WarmKills.HardKillOverrun(int.MinValue, true, 20, 300_000, 1_500, 80_000, 5, 8))
             .IsEqualTo(0);
         // A crash of its own (a stack overflow aborts, 134) has no budget in it: the most there is.
-        await Assert.That(Orchestrator.HardKillOverrun(134, true, 4_000, 300_000, 1_500, 80_000, 5, 8))
+        await Assert.That(WarmKills.HardKillOverrun(134, true, 4_000, 300_000, 1_500, 80_000, 5, 8))
             .IsEqualTo(HistoryEntry.MaxOverrun);
-        await Assert.That(Orchestrator.HardKillOverrun(1, true, 20, 300_000, 1_500, 80_000, null, null))
+        await Assert.That(WarmKills.HardKillOverrun(1, true, 20, 300_000, 1_500, 80_000, null, null))
             .IsEqualTo(HistoryEntry.MaxOverrun);
         // A worker without progress lines has no silence window: early and alive is no limit it knows.
-        await Assert.That(Orchestrator.HardKillOverrun(null, false, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
+        await Assert.That(WarmKills.HardKillOverrun(null, false, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
     }
 
     [Test]
     public async Task A_cooperative_timeout_is_measured_against_the_limit_that_fired()
     {
         // Answered at or after its whole budget: the budget or an overstay that took that long to unwind, so the lesser.
-        await Assert.That(Orchestrator.TimeoutOverrun(10_000, 10_000, 2_500, 8)).IsEqualTo(4);
-        await Assert.That(Orchestrator.TimeoutOverrun(6_100, 6_000, 1_200, 4)).IsEqualTo(4);
-        await Assert.That(Orchestrator.TimeoutOverrun(12_000, 10_000, 1_000, 6)).IsEqualTo(6);
+        await Assert.That(WarmKills.TimeoutOverrun(10_000, 10_000, 2_500, 8)).IsEqualTo(4);
+        await Assert.That(WarmKills.TimeoutOverrun(6_100, 6_000, 1_200, 4)).IsEqualTo(4);
+        await Assert.That(WarmKills.TimeoutOverrun(12_000, 10_000, 1_000, 6)).IsEqualTo(6);
         // Cancelled before it, on a test past its own budget: against that.
-        await Assert.That(Orchestrator.TimeoutOverrun(1_600, 10_000, 2_500, 8)).IsEqualTo(8);
-        await Assert.That(Orchestrator.TimeoutOverrun(1_600, 10_000, 2_500, null)).IsEqualTo(0);
+        await Assert.That(WarmKills.TimeoutOverrun(1_600, 10_000, 2_500, 8)).IsEqualTo(8);
+        await Assert.That(WarmKills.TimeoutOverrun(1_600, 10_000, 2_500, null)).IsEqualTo(0);
     }
 
     [Test]
