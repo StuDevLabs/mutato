@@ -1,6 +1,6 @@
 namespace Mutato.Cli;
 
-/// <summary>A mutant's covering tests in one suite and class, each by its short name (#685).</summary>
+/// <summary>A mutant's covering tests in one suite and class, each by its short name.</summary>
 internal sealed record TestGroup
 {
     /// <summary>The suite, in a run with several; null with one.</summary>
@@ -53,9 +53,9 @@ internal sealed record GroupedTest
 }
 
 /// <summary>
-/// Covering-test lists, grouped (#685). Each test was named <c>&lt;suite&gt;: &lt;fully qualified name&gt;</c>, so one
-/// survivor of a Humanizer run was about 2 KB, mostly one namespace over and over: context an agent pays for and a
-/// person reads past. Grouped by suite and class, each test is its short name, and the class is said once.
+/// Covering-test lists, grouped by suite and class: each test is its short name, and the class is said once, rather
+/// than one namespace over and over that an agent pays for and a person reads past. A test whose class is unknown keeps
+/// its whole name.
 /// </summary>
 internal static class CoveringTests
 {
@@ -116,9 +116,9 @@ internal static class CoveringTests
                 : Bare(c)),
     ];
 
-    // A results file written before tests carried their suite names one as "<suite>: <name>" in a run with several:
-    // read the suite back off it, so two suites' same-named classes stay apart. The suite is a project name, so a
-    // prefix with a space, a quote or a parenthesis in it is part of a test's own name instead.
+    // An older results file names a test "<suite>: <name>" in a run with several: read the suite back off it, so two
+    // suites' same-named classes stay apart. The suite is a project name, so a prefix with a space, a quote or a
+    // parenthesis in it is part of a test's own name instead.
     private static ResultTest Legacy(ResultTest t)
     {
         if (t.Suite is not null || t.Class is not null || t.Name.IndexOf(
@@ -132,7 +132,7 @@ internal static class CoveringTests
         return t with { Suite = t.Name[..i], Class = TestSelection.ClassOfQualifiedName(t.Name[(i + 2)..]) };
     }
 
-    // The class a results file named, or, in one written before it did, read off the name.
+    // The class a results file named, or, in an older one, read off the name.
     private static string? ClassOf(ResultTest t) =>
         t.Class ?? (t.Suite is null ? TestSelection.ClassOfQualifiedName(t.Name) : null);
 
