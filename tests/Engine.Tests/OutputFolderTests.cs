@@ -43,4 +43,22 @@ public class OutputFolderTests
         await Assert.That(Directory.EnumerateFiles(bin, "store-marker.txt", SearchOption.AllDirectories).ToList())
             .IsEmpty();
     }
+
+    [Test, NotInParallel("fixture:OutputFolderWrites")]
+    public async Task A_baseline_only_run_still_says_the_tests_write_into_their_folder()
+    {
+        Harness.CleanFixture("OutputFolderWrites");
+        var fx = Harness.Fixture("OutputFolderWrites");
+
+        // No sweep follows to say it, and doctor --run reads the baseline this way.
+        var r = Harness.Mutate("OutputFolderWrites",
+            "--project", Path.Combine(fx, "OutputFolderWrites", "OutputFolderWrites.csproj"),
+            "--test-project", Path.Combine(fx, "OutputFolderWrites.Tests", "OutputFolderWrites.Tests.csproj"),
+            "--no-recheck",
+            "--baseline-only");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("folder    : the tests write into their output folder").Because(r.Merged);
+    }
 }

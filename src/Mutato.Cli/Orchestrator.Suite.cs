@@ -713,6 +713,14 @@ public static partial class Orchestrator
             {
                 Console.WriteLine("  " + hint);
             }
+            // The folder lines the sweep would have said: none follows (--baseline-only, doctor --run).
+            foreach (var line in new[] { FolderWritesLine(), CopyFailureLine() })
+            {
+                if (line is not null)
+                {
+                    Console.WriteLine(line);
+                }
+            }
             // 1, not 2: a red baseline is "no trustworthy result", and 2 means only "below break".
             return baseline.Failed == 0 ? ExitCodes.Completed : ExitCodes.NoResult;
         }
@@ -984,24 +992,31 @@ public static partial class Orchestrator
         public IEnumerable<int> Kills(IReadOnlyList<Mutant> catalog) =>
             catalog.Where(m => Considers(m) && SuiteVerdicts.IsKill(Ledger.StatusOf(m.Id))).Select(m => m.Id);
 
+        /// <summary>What the coverage pass saw the suite write into its output folder, and how the run keeps its
+        /// processes apart for it (#880); null when it wrote nothing there.</summary>
+        private string? FolderWritesLine() =>
+            Pool.Folder.Writes is not { } writes ? null
+                : Pool.Folder.Copies
+                    ? $"  folder    : the tests write into their output folder ({writes.Describe()}) → every worker runs in "
+                        + "a copy of its own"
+                    : $"  ! folder  : the tests write into their output folder ({writes.Describe()}), and the {EffHost} host "
+                        + "runs every process there: what one leaves can fail another's tests, and score a mutant Killed "
+                        + "for it";
+
+        /// <summary>The first copy of the tests' folder that couldn't be made (#880); null while every one has been.
+        /// </summary>
+        private string? CopyFailureLine() =>
+            Pool.Folder.CopyFailure is { } copyFailure
+                ? $"  ! folder  : a copy of the tests' output folder couldn't be made ({copyFailure}); a process without "
+                    + "one ran in the build output itself"
+                : null;
+
         /// <summary>The suite's sweep: reuse from the history, then the warm sweep, the cold phase beside it, the isolation
         /// audit and the snapshot recheck, all into <see cref="Ledger"/>. <paramref name="last"/> stops the run's clock
         /// before the UI's sweep ends, as the run's only sweep always has.</summary>
         /// <param name="survivorDecision">How the run decides a mutant, for a survivor's entry to be checked against:
         /// every suite's decision that would run it, as one (<see cref="RunHistory.Decided"/>). A kill's is its own
         /// suite's alone.</param>
-        /// <summary>Says the first copy of the tests' folder that couldn't be made (#880), if one has failed.</summary>
-        private bool NoteCopyFailure(RunUi ui)
-        {
-            if (Pool.Folder.CopyFailure is not { } copyFailure)
-            {
-                return false;
-            }
-            ui.Note($"  ! folder  : a copy of the tests' output folder couldn't be made ({copyFailure}); a process "
-                + "without one ran in the build output itself");
-            return true;
-        }
-
         public async Task SweepAsync(RunUi ui, Activity? run, AbortSignal abort, Stopwatch sw, bool last,
             Func<Mutant, SuiteDecision> survivorDecision)
         {
@@ -1120,16 +1135,16 @@ public static partial class Orchestrator
                 + $"(coverage pass: {baseline.SuiteWallMs:F0} ms wall over {coverage.CaseMs.Count} measured cases){perTestWhy}");
             // A suite that writes into its own output folder (#880): each warm worker gets a copy of its own, as every
             // cold one-shot and fresh worker always does, so what one process leaves there fails no other.
-            if (Pool.Folder.Writes is { } writes)
+            if (FolderWritesLine() is { } writesLine)
             {
-                ui.Note(Pool.Folder.Copies
-                    ? $"  folder    : the tests write into their output folder ({writes.Describe()}) → every worker "
-                        + "runs in a copy of its own"
-                    : $"  ! folder  : the tests write into their output folder ({writes.Describe()}), and the {EffHost} "
-                        + "host runs every process there: what one leaves can fail another's tests, and score a mutant "
-                        + "Killed for it");
+                ui.Note(writesLine);
             }
-            var copyFailureSaid = NoteCopyFailure(ui);
+            var copyFailureSaid = false;
+            if (CopyFailureLine() is { } failureLine)
+            {
+                ui.Note(failureLine);
+                copyFailureSaid = true;
+            }
             if (sweep.OverCeiling is { Count: > 0 } slow)
             {
                 ui.Note($"  budget    : {slow.Count} test(s) measured too slow for the {plan.TimeoutSec}s --timeout ceiling "
@@ -1477,9 +1492,9 @@ public static partial class Orchestrator
                 ui.Note($"  snapshots : removed {removed} .received. file(s) this run left beside the tests");
             }
             // A copy that first failed during the sweep (a cold one-shot's, a fresh worker's) is said once it is over.
-            if (!copyFailureSaid)
+            if (!copyFailureSaid && CopyFailureLine() is { } lateFailure)
             {
-                NoteCopyFailure(ui);
+                ui.Note(lateFailure);
             }
             if (last)
             {
