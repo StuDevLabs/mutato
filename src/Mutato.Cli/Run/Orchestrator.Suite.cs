@@ -1321,7 +1321,7 @@ internal static partial class Orchestrator
                         ? new FreshKill(probed.Uid, probed.Detail, "a likely killer")
                         : null;
                 };
-            var coldTask = EndsPhase(RunColdPhaseAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.Selection, baseline.Passed,
+            var coldTask = EndsPhase(ColdSweep.RunAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.Selection, baseline.Passed,
                 plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token, trace: coldPhase, freshKill: freshKill,
                 uidOfPrinted: name => coverage.Names.ResolvePrinted(name) is [var only] ? only : null), coldPhase);
 
