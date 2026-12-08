@@ -1,9 +1,7 @@
 using System.Text.Json.Serialization;
-using Mutato;
 using Mutato.Cli.Commands;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
-using Mutato.Cli.Run;
 using Mutato.Cli.Setup;
 using Mutato.Cli.Verdicts;
 
@@ -337,7 +335,7 @@ internal static class RunQueries
         // project files, as the run reads them: nothing is built.
         if (problem is null && suites.Count > 0 && targets.Count > 0 && (targets.Count > 1 || suites.Count > 1))
         {
-            problem = Orchestrator.ReachProblem(targets, suites, Orchestrator.Reach(targets, suites));
+            problem = RunPlan.ReachProblem(targets, suites, RunPlan.Reach(targets, suites));
         }
 
         var holder = RunLock.Holder(repoDir);

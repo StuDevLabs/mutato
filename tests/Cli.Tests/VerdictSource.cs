@@ -56,6 +56,8 @@ internal static partial class VerdictSource
         // verdict comes out of, and the history rules that send a mutant to a fresh read.
         "src/Mutato.Cli/Run/Orchestrator.cs",
         "src/Mutato.Cli/Run/Orchestrator.Suite.cs",
+        "src/Mutato.Cli/Setup/RunPlan.cs",
+        "src/Mutato.Cli/Setup/RunPlan.Resolve.cs",
         "src/Mutato.Cli/Coverage/CoverageMap.cs",
         "src/Mutato.Cli/Sweep/SweepBudget.cs",
         "src/Mutato.Cli/Sweep/DriftDetector.cs",

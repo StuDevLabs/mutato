@@ -1,4 +1,3 @@
-using Mutato;
 using Mutato.Cli.History;
 using Mutato.Cli.Model;
 using Mutato.Cli.Presentation;

@@ -32,7 +32,7 @@ public class SeveralTargetsTests : IDisposable
     }
 
     private static string? ReachProblem(IReadOnlyList<string> targets, params string[] suites) =>
-        Orchestrator.ReachProblem(targets, suites, Orchestrator.Reach(targets, suites));
+        RunPlan.ReachProblem(targets, suites, RunPlan.Reach(targets, suites));
 
     private string Project(string relPath, params string[] references) => Write(relPath,
         "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup>"
@@ -87,9 +87,9 @@ public class SeveralTargetsTests : IDisposable
         // Core only through Extras: reached all the same.
         await Assert.That(ReachProblem([core, extras], tests)).IsNull();
         await Assert.That(ReachProblem([core, stray], tests)).Contains("Tests.csproj doesn't reference Stray.csproj");
-        await Assert.That(Orchestrator.SeveralTargetsProblem(null, [tests])).IsNull();
-        await Assert.That(Orchestrator.SeveralTargetsProblem("tests.dll", null)).Contains("--test-project");
-        await Assert.That(Orchestrator.SeveralTargetsProblem("tests.dll", [tests])).Contains("--test-assembly");
+        await Assert.That(RunPlan.SeveralTargetsProblem(null, [tests])).IsNull();
+        await Assert.That(RunPlan.SeveralTargetsProblem("tests.dll", null)).Contains("--test-project");
+        await Assert.That(RunPlan.SeveralTargetsProblem("tests.dll", [tests])).Contains("--test-assembly");
     }
 
     /// <summary>Two projects named alike can build assemblies named apart, so the name only matters where it names a
@@ -103,9 +103,9 @@ public class SeveralTargetsTests : IDisposable
         var tests = Project("Tests/Tests.csproj", "../a/Lib/Lib.csproj", "../b/Lib/Lib.csproj");
 
         await Assert.That(ReachProblem([a, b], tests)).IsNull();
-        await Assert.That(Orchestrator.SharedHistoryProblem([a, b], Path.Combine(_root, "h"))).Contains(
+        await Assert.That(RunPlan.SharedHistoryProblem([a, b], Path.Combine(_root, "h"))).Contains(
             "both named Lib");
-        await Assert.That(Orchestrator.SharedHistoryProblem([a, b], null)).IsNull();
+        await Assert.That(RunPlan.SharedHistoryProblem([a, b], null)).IsNull();
     }
 
     [Test]
@@ -268,9 +268,9 @@ public class SeveralTargetsTests : IDisposable
         var core = Path.Combine(_root, "Core", "Core.csproj");
         var explicitPath = Path.Combine(_root, "h");
 
-        await Assert.That(Orchestrator.HistoryPathFor(core, 1, explicitPath)).IsEqualTo(explicitPath);
-        await Assert.That(Orchestrator.HistoryPathFor(core, 2, explicitPath)).IsEqualTo(explicitPath + ".Core.bin");
-        await Assert.That(Orchestrator.HistoryPathFor(core, 2, null)).IsEqualTo(HistoryStore.DefaultPath(core));
+        await Assert.That(RunPlan.HistoryPathFor(core, 1, explicitPath)).IsEqualTo(explicitPath);
+        await Assert.That(RunPlan.HistoryPathFor(core, 2, explicitPath)).IsEqualTo(explicitPath + ".Core.bin");
+        await Assert.That(RunPlan.HistoryPathFor(core, 2, null)).IsEqualTo(HistoryStore.DefaultPath(core));
     }
 
     [Test]

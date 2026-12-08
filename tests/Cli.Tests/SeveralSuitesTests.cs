@@ -88,7 +88,7 @@ public class SeveralSuitesTests : IDisposable
     // ---- the plan ----------------------------------------------------------------------------------------------------
 
     private static string? ReachProblem(IReadOnlyList<string> targets, params string[] suites) =>
-        Orchestrator.ReachProblem(targets, suites, Orchestrator.Reach(targets, suites));
+        RunPlan.ReachProblem(targets, suites, RunPlan.Reach(targets, suites));
 
     [Test]
     public async Task Several_suites_must_each_reach_the_one_target()
@@ -111,8 +111,8 @@ public class SeveralSuitesTests : IDisposable
     [Test]
     public async Task Several_suites_take_no_prebuilt_assembly()
     {
-        await Assert.That(Orchestrator.SeveralSuitesProblem(null)).IsNull();
-        await Assert.That(Orchestrator.SeveralSuitesProblem("tests.dll")).Contains("--test-assembly");
+        await Assert.That(RunPlan.SeveralSuitesProblem(null)).IsNull();
+        await Assert.That(RunPlan.SeveralSuitesProblem("tests.dll")).Contains("--test-assembly");
     }
 
     // ---- several targets and several suites -------------------------------------------------------------------
@@ -127,12 +127,12 @@ public class SeveralSuitesTests : IDisposable
         var coreTests = Project("test/Core.Tests/Core.Tests.csproj", "../../src/Core/Core.csproj");
         var allTests = Project("test/All.Tests/All.Tests.csproj", "../../src/Extras/Extras.csproj");
 
-        var reach = Orchestrator.Reach([core, extras], [coreTests, allTests]);
+        var reach = RunPlan.Reach([core, extras], [coreTests, allTests]);
 
         await Assert.That(reach[0].SequenceEqual([core])).IsTrue();
         // In the run's order, not the order the references are found in.
         await Assert.That(reach[1].SequenceEqual([core, extras])).IsTrue();
-        await Assert.That(Orchestrator.ReachProblem([core, extras], [coreTests, allTests], reach)).IsNull();
+        await Assert.That(RunPlan.ReachProblem([core, extras], [coreTests, allTests], reach)).IsNull();
     }
 
     [Test]
@@ -164,9 +164,9 @@ public class SeveralSuitesTests : IDisposable
         var aot = Project("test/Core.AotTests/Core.AotTests.csproj", "../../src/Core/Core.csproj");
         IReadOnlyList<string> targets = [core, extras];
         IReadOnlyList<string> suites = [coreTests, allTests, aot];
-        var reach = Orchestrator.Reach(targets, suites);
+        var reach = RunPlan.Reach(targets, suites);
 
-        var one = Orchestrator.Remaining(
+        var one = RunPlan.Remaining(
             targets,
             suites,
             reach,
@@ -178,7 +178,7 @@ public class SeveralSuitesTests : IDisposable
         await Assert.That(one.Value.Targets.SequenceEqual([0, 1])).IsTrue();
 
         // Extras goes with All.Tests when discovery found it...
-        var found = Orchestrator.Remaining(
+        var found = RunPlan.Remaining(
             targets,
             suites,
             reach,
@@ -190,11 +190,11 @@ public class SeveralSuitesTests : IDisposable
         await Assert.That(found.Value.Targets.SequenceEqual([0])).IsTrue();
 
         // ...and stops the run when the user named it.
-        await Assert.That(Orchestrator.Remaining(targets, suites, reach, new HashSet<int> { 1 }, targetsFound: false,
+        await Assert.That(RunPlan.Remaining(targets, suites, reach, new HashSet<int> { 1 }, targetsFound: false,
             out var p3)).IsNull();
         await Assert.That(p3).Contains("Extras.csproj has no test project left to run");
 
-        await Assert.That(Orchestrator.Remaining(targets, suites, reach, new HashSet<int> { 0, 1, 2 }, targetsFound: true,
+        await Assert.That(RunPlan.Remaining(targets, suites, reach, new HashSet<int> { 0, 1, 2 }, targetsFound: true,
             out var p4)).IsNull();
         await Assert.That(p4).Contains("no test project is left to run");
     }

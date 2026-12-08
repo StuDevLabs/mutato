@@ -4,7 +4,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Mutato;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Model;
 using Mutato.Cli.Presentation;

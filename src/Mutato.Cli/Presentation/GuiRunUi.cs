@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text.Json;
-using Mutato;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Model;
 using Mutato.Cli.Records;

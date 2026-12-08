@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Mutato;
 using Mutato.Cli.Coverage;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
