@@ -2135,6 +2135,31 @@ internal sealed class WarmSweep
                 continue;
             }
 
+            // How a worker that returned no answer ended, and what that measures. Waits on its exit code.
+            HardKill MeasureHardKill()
+            {
+                var exitCode = worker.ExitCodeWithin(WarmKills.CrashExitWaitMs);
+                var ranMs = worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs;
+                // A run killed with no test running is measured by nothing: it was stuck in the suite's
+                // set-up or teardown, which no budget counts, so the history can't reuse it as a hang. One
+                // killed in a test is measured by the time its tests ran, as the worker's budget is.
+                var overrun = worker.Prg && worker.LastRunEndedIdle && exitCode is null
+                    ? 0
+                    : WarmKills.HardKillOverrun(exitCode, worker.Prg, ranMs, tmo, inact,
+                        expectedMs, budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null,
+                        OverstayOverrun());
+                // What a busy machine had to slow the run by to end it so: the overstaying test's own
+                // margin when the worker named it, the run's otherwise.
+                var margin = exitCode == WorkerExit.Overstay && worker.LastRunOverstayed is { } named
+                    && budget.TryOverstayOverrunOf(named, tmo, out var own)
+                    ? own
+                    : overrun;
+                // No RES at all: which of crash, silence or budget ended it, as the overrun reads it.
+                return new HardKill(exitCode,
+                    WarmKills.HardKillCause(exitCode, worker.Prg, worker.LastRunEndedIdle, ranMs, tmo, inact,
+                        ResGraceMs), overrun, margin);
+            }
+
             if (res is not { } r)
             {
                 if (abort.IsCancellationRequested)
@@ -2148,97 +2173,49 @@ internal sealed class WarmSweep
                     return;
                 }
 
-                if (killRecheckToCold)
+                var unanswered = MutantDecision.SettleUnanswered(
+                    new UnansweredReading(sweepKind, confirmCold.Contains(m.Id),
+                        new FreshReads(killRecheckToCold, unreachedFirstFresh, unreachedFreshToCold, firstTouchRead,
+                            unreachedRecheck), worker.Prg, worker.LastRunStarted, LanesMax > 1, path,
+                        t.ElapsedMilliseconds),
+                    MeasureHardKill, () => BesideSpin(lane, t.Elapsed));
+                switch (unanswered.Kind)
                 {
-                    // The fresh read of last run's kill answered nothing: no test vouches for a kill, so the cold
-                    // full-suite run decides.
-                    TraceVerdict(MutantStatus.Pending, "kill-recheck-unvouched", 0, 0);
-                    DeferToCold(m, t.ElapsedMilliseconds,
-                        ref firstTouchRead ? ref FirstTouchReadToCold
-                            : ref unreachedRecheck ? ref UnreachedToCold : ref KillRechecksToCold,
-                        coldVerdict: true);
-                    if (!auditPass)
-                    {
-                        ui.WarmFinished(lane, m, MutantStatus.Pending, coopTimeout: false, hardKill: true);
-                    }
-                }
-                else
-                {
-                    // truly stuck past cancellation -> killed; hard-kill + respawn.
-                    var exitCode = worker.ExitCodeWithin(WarmKills.CrashExitWaitMs);
-                    var ranMs = worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs;
-                    // A run killed with no test running is measured by nothing: it was stuck in the suite's
-                    // set-up or teardown, which no budget counts, so the history can't reuse it as a hang. One
-                    // killed in a test is measured by the time its tests ran, as the worker's budget is.
-                    var overrun = worker.Prg && worker.LastRunEndedIdle && exitCode is null
-                        ? 0
-                        : WarmKills.HardKillOverrun(exitCode, worker.Prg, ranMs, tmo, inact,
-                            expectedMs, budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null,
-                            OverstayOverrun());
-                    var noTest = worker.Prg && !worker.LastRunStarted;
-                    var killed = new Verdict(MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
-                        // No RES at all: which of crash, silence or budget ended it, as the overrun reads it.
-                        Reason: $"{path}: hard-killed — the worker returned no verdict: "
-                            + WarmKills.HardKillCause(exitCode, worker.Prg, worker.LastRunEndedIdle, ranMs, tmo, inact,
-                                ResGraceMs),
-                        Overrun: overrun);
-                    // What a busy machine had to slow the run by to end it so: the overstaying test's own
-                    // margin when the worker named it, the run's otherwise.
-                    var margin = exitCode == WorkerExit.Overstay && worker.LastRunOverstayed is { } named
-                        && budget.TryOverstayOverrunOf(named, tmo, out var own)
-                        ? own
-                        : overrun;
-                    var spun = BesideSpin(lane, t.Elapsed);
-                    if (sweepKind == SweepKind.Scoring && !confirmCold.Contains(m.Id)
-                        && AloneRescore.HoldsHardKill(
-                            exitCode,
-                            worker.Prg,
-                            worker.LastRunStarted,
-                            LanesMax > 1,
-                            spun))
-                    {
-                        // No verdict yet: read again alone once the sweep is over, which decides it.
-                        ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
-                        HeldForAlone[m.Id] = new HeldKill(m, envelope, noTest, margin, killed, Hard: true, spun);
-                        TraceVerdict(MutantStatus.Pending, "held-for-alone", 0, 0);
-                        if (!auditPass)
-                        {
-                            ui.WarmFinished(lane, m, MutantStatus.Pending, coopTimeout: false, hardKill: true);
-                        }
-                    }
-                    else if (sweepKind == SweepKind.AloneRescore
-                        && AloneRescore.NoTestAlone(exitCode, worker.Prg, worker.LastRunStarted))
-                    {
-                        // Alone too, no test of its own started: nothing ran that could decide it, so it stays
-                        // unscored. Not a crash of the worker's own, which is the mutant's doing.
-                        ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds,
-                            reason: $"{path}: hard-killed before any of its tests started, beside other lanes and "
-                            + "again alone; no test ran, so it is unscored");
+                    case Settled.ToCold:
+                        TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
+                        DeferToCold(m, unanswered.Verdict.Millis, ref ColdCounter(unanswered.Cold),
+                            unanswered.ColdVerdict);
+                        break;
+                    case Settled.Held:
+                        ledger.Record(m.Id, unanswered.Verdict);
+                        HeldForAlone[m.Id] = new HeldKill(m, envelope, unanswered.NoTest, unanswered.Margin,
+                            unanswered.HeldKill, Hard: true, unanswered.Spun);
+                        TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
+                        break;
+                    case Settled.NoTestTwice:
+                        ledger.Record(m.Id, unanswered.Verdict);
                         Interlocked.Increment(ref NoTestTwice);
                         ReadAlone(m, confirmed: false);
-                        TraceVerdict(MutantStatus.Pending, "no-test-twice", 0, 0);
-                    }
-                    else
-                    {
-                        ledger.Record(m.Id, killed.Status, killed.Millis, killed.InferredReason, reason: killed.Reason,
-                            overrun: killed.Overrun);
+                        TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
+                        break;
+                    default:
+                        ledger.Record(m.Id, unanswered.Verdict);
                         if (sweepKind == SweepKind.AloneRescore)
                         {
-                            // Hung again, or the worker crashed on its own: counted apart, and either confirms the
-                            // kill.
-                            Interlocked.Increment(
-                                ref AloneRescore.IsHang(exitCode) ? ref AloneHung : ref AloneCrashed);
+                            Interlocked.Increment(ref unanswered.Hung ? ref AloneHung : ref AloneCrashed);
                             ReadAlone(m, confirmed: true);
                         }
                         Interlocked.Increment(ref CrashKilled);
-                        TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
+                        TraceVerdict(MutantStatus.Killed, unanswered.Trace, 0, 0);
                         HardKills.Add((m, envelope));
-                        if (!auditPass)
-                        {
-                            ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
-                        }
-                    }
+                        break;
                 }
+
+                if (!auditPass && unanswered.Kind != Settled.NoTestTwice)
+                {
+                    ui.WarmFinished(lane, m, unanswered.Verdict.Status, coopTimeout: false, hardKill: true);
+                }
+
                 worker = await SwapWorkerAsync(worker, "hard-kill", gap, lane, midMutant: false);
                 if (worker is null)
                 {

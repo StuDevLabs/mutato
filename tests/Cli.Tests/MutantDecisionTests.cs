@@ -204,4 +204,82 @@ public class MutantDecisionTests
         await Assert.That(MutantDecision.IsDeadlineKill(Failed)).IsFalse();
         await Assert.That(Settle(Reading(named, contended: false)).Verdict.DeadlineEnded).IsTrue();
     }
+
+    private static UnansweredReading Silent(SweepKind kind = SweepKind.Scoring, bool warmFirst = false,
+        FreshReads fresh = default, bool progress = true, bool started = true, bool contended = true) =>
+        new(kind, warmFirst, fresh, progress, started, contended, "warm lane", ElapsedMs: 4_321);
+
+    private static Settlement Unanswered(UnansweredReading w, int? exitCode, bool spun = false) =>
+        MutantDecision.SettleUnanswered(w, () => new HardKill(exitCode, "the worker crashed", Overrun: 9, Margin: 3),
+            () => spun);
+
+    private const int Segv = 128 + 11;
+
+    [Test]
+    public async Task An_unanswered_fresh_read_goes_cold_without_waiting_on_the_worker()
+    {
+        var measured = 0;
+        var s = MutantDecision.SettleUnanswered(Silent(fresh: new FreshReads(true, FirstTouch: true)),
+            () => new HardKill(null, "", 0, measured++), () => true);
+
+        await Assert.That(s.Kind).IsEqualTo(Settled.ToCold);
+        await Assert.That(s.Cold).IsEqualTo(ColdReason.FirstTouchRead);
+        await Assert.That(s.ColdVerdict).IsTrue();
+        await Assert.That(s.Trace).IsEqualTo("kill-recheck-unvouched");
+        await Assert.That(measured).IsEqualTo(0);
+        // An unanswered read counts only as the read it was, not as an unreached point that never ran.
+        await Assert.That(Unanswered(Silent(fresh: new FreshReads(true, UnreachedFirst: true)), null).Cold)
+            .IsEqualTo(ColdReason.KillRecheck);
+    }
+
+    [Test]
+    public async Task A_hard_kill_beside_other_lanes_is_held_with_the_kill_it_would_score()
+    {
+        var s = Unanswered(Silent(), exitCode: null);
+
+        await Assert.That(s.Kind).IsEqualTo(Settled.Held);
+        await Assert.That(s.Verdict.Status).IsEqualTo(MutantStatus.Pending);
+        await Assert.That(s.HeldKill.Status).IsEqualTo(MutantStatus.Killed);
+        await Assert.That(s.HeldKill.InferredReason).IsEqualTo("hard-killed past its budget");
+        await Assert.That(s.HeldKill.Reason)
+            .IsEqualTo("warm lane: hard-killed — the worker returned no verdict: the worker crashed");
+        await Assert.That(s.HeldKill.Overrun).IsEqualTo(9);
+        await Assert.That(s.Margin).IsEqualTo(3);
+        await Assert.That(s.NoTest).IsFalse();
+        await Assert.That(Unanswered(Silent(started: false, contended: false), null).NoTest).IsTrue();
+    }
+
+    [Test]
+    public async Task A_crash_of_its_own_is_a_hard_kill_unless_a_neighbour_spun()
+    {
+        var s = Unanswered(Silent(), Segv);
+        await Assert.That(s.Kind).IsEqualTo(Settled.HardKilled);
+        await Assert.That(s.Verdict.Status).IsEqualTo(MutantStatus.Killed);
+        await Assert.That(s.Verdict.Overrun).IsEqualTo(9);
+        await Assert.That(s.Hung).IsFalse();
+
+        await Assert.That(Unanswered(Silent(), Segv, spun: true) is { Kind: Settled.Held, Spun: true }).IsTrue();
+    }
+
+    [Test]
+    public async Task Only_the_scoring_sweep_holds_a_hard_kill()
+    {
+        await Assert.That(Unanswered(Silent(warmFirst: true), null).Kind).IsEqualTo(Settled.HardKilled);
+        await Assert.That(Unanswered(Silent(SweepKind.Audit), null).Kind).IsEqualTo(Settled.HardKilled);
+        await Assert.That(Unanswered(Silent(contended: false), null).Kind).IsEqualTo(Settled.HardKilled);
+    }
+
+    [Test]
+    public async Task Alone_a_hard_kill_before_any_test_is_unscored_and_a_hang_or_crash_confirms()
+    {
+        var noTest = Unanswered(Silent(SweepKind.AloneRescore, started: false), null);
+        await Assert.That(noTest.Kind).IsEqualTo(Settled.NoTestTwice);
+        await Assert.That(noTest.Verdict.Status).IsEqualTo(MutantStatus.Pending);
+        await Assert.That(noTest.Verdict.Reason).Contains("hard-killed before any of its tests started");
+
+        var hung = Unanswered(Silent(SweepKind.AloneRescore), WorkerExit.Overstay);
+        await Assert.That(hung is { Kind: Settled.HardKilled, Hung: true }).IsTrue();
+        var crashed = Unanswered(Silent(SweepKind.AloneRescore, started: false), Segv);
+        await Assert.That(crashed is { Kind: Settled.HardKilled, Hung: false }).IsTrue();
+    }
 }

@@ -79,6 +79,32 @@ internal sealed record WarmReading(
     long ElapsedMs,
     int TimeoutOverrun);
 
+/// <summary>A warm lane's run of one mutant that the worker returned no answer to.</summary>
+/// <param name="Kind">Which sweep read it.</param>
+/// <param name="WarmFirst">Routed warm first.</param>
+/// <param name="Fresh">The fresh reads that came before.</param>
+/// <param name="Progress">The worker reports which test is running.</param>
+/// <param name="Started">A test of the mutant's own run started.</param>
+/// <param name="Contended">Other lanes can run beside this one.</param>
+/// <param name="Path">Which path read it, for the verdict's reason.</param>
+/// <param name="ElapsedMs">The wall time the lane spent on the mutant.</param>
+internal sealed record UnansweredReading(
+    SweepKind Kind,
+    bool WarmFirst,
+    FreshReads Fresh,
+    bool Progress,
+    bool Started,
+    bool Contended,
+    string Path,
+    long ElapsedMs);
+
+/// <summary>How a worker that returned no answer ended, as the lane measured it.</summary>
+/// <param name="ExitCode">The worker's exit code; null while it still runs.</param>
+/// <param name="Cause">Which of crash, silence or budget ended it, in words.</param>
+/// <param name="Overrun">How many whole times its tests' unmutated time the limit that ended it allowed.</param>
+/// <param name="Margin">What a busy machine had to slow the run by to end it so.</param>
+internal readonly record struct HardKill(int? ExitCode, string Cause, int Overrun, int Margin);
+
 /// <summary>How a warm reading was settled.</summary>
 internal enum Settled
 {
@@ -88,11 +114,13 @@ internal enum Settled
     NoTestTwice,
     /// <summary>Its covering tests under-ran twice: a conservative kill.</summary>
     UnderRan,
-    /// <summary>A timeout beside other lanes: Pending until the alone pass reads it again
+    /// <summary>A timeout or hard kill beside other lanes: Pending until the alone pass reads it again
     /// (<see cref="Settlement.HeldKill"/>).</summary>
     Held,
     /// <summary>Scored from the reading.</summary>
-    Scored
+    Scored,
+    /// <summary>The worker returned no answer: killed past its budget, or crashed.</summary>
+    HardKilled
 }
 
 /// <summary>What the lane records for one warm reading, and what else it does about it.</summary>
@@ -119,8 +147,14 @@ internal sealed record Settlement(Settled Kind, Verdict Verdict, string Trace)
         get; init;
     }
 
-    /// <summary>A held timeout's overrun, which orders the alone pass.</summary>
+    /// <summary>A held reading's overrun, which orders the alone pass.</summary>
     public int Margin
+    {
+        get; init;
+    }
+
+    /// <summary>A held hard kill ended before any test of the mutant's own started.</summary>
+    public bool NoTest
     {
         get; init;
     }
@@ -176,6 +210,61 @@ internal static class MutantDecision
     /// write a second verdict over the cold one's.</summary>
     public static bool RequeuesTimeout(bool cancelled, bool deferredCold, bool requeuedBefore) =>
         cancelled && !deferredCold && !requeuedBefore;
+
+    /// <summary>Settles a run the worker returned no answer to. <paramref name="measure"/> reads how the worker ended,
+    /// which waits on it, so it is asked only of a mutant not sent on to a cold run; <paramref name="besideSpin"/> is
+    /// asked only of one that could be held.</summary>
+    public static Settlement SettleUnanswered(UnansweredReading w, Func<HardKill> measure, Func<bool> besideSpin)
+    {
+        bool alone = w.Kind == SweepKind.AloneRescore;
+        var pending = new Verdict(MutantStatus.Pending, w.ElapsedMs, null);
+        if (w.Fresh.ToCold)
+        {
+            // The fresh read of last run's kill answered nothing: no test vouches for a kill, so the cold
+            // full-suite run decides.
+            return new Settlement(Settled.ToCold, pending, "kill-recheck-unvouched")
+            {
+                Cold = w.Fresh.FirstTouch ? ColdReason.FirstTouchRead
+                    : w.Fresh.Unreached ? ColdReason.Unreached : ColdReason.KillRecheck,
+                ColdVerdict = true
+            };
+        }
+
+        var kill = measure();
+        var killed = new Verdict(MutantStatus.Killed, w.ElapsedMs, "hard-killed past its budget",
+            Reason: $"{w.Path}: hard-killed — the worker returned no verdict: {kill.Cause}", Overrun: kill.Overrun);
+        if (w.Kind == SweepKind.Scoring && !w.WarmFirst && besideSpin() is var spun
+            && AloneRescore.HoldsHardKill(kill.ExitCode, w.Progress, w.Started, w.Contended, spun))
+        {
+            // No verdict yet: read again alone once the sweep is over, which decides it.
+            return new Settlement(Settled.Held, pending, "held-for-alone")
+            {
+                HeldKill = killed,
+                Margin = kill.Margin,
+                Spun = spun,
+                NoTest = w.Progress && !w.Started
+            };
+        }
+
+        if (alone && AloneRescore.NoTestAlone(kill.ExitCode, w.Progress, w.Started))
+        {
+            // Alone too, no test of its own started: nothing ran that could decide it, so it stays
+            // unscored. Not a crash of the worker's own, which is the mutant's doing.
+            return new Settlement(Settled.NoTestTwice,
+                pending with
+                {
+                    Reason = $"{w.Path}: hard-killed before any of its tests started, beside other lanes and "
+                    + "again alone; no test ran, so it is unscored"
+                },
+                "no-test-twice");
+        }
+
+        // Alone, hung again, or the worker crashed on its own: counted apart, and either confirms the kill.
+        return new Settlement(Settled.HardKilled, killed, "hard-kill")
+        {
+            Hung = alone && AloneRescore.IsHang(kill.ExitCode)
+        };
+    }
 
     /// <summary>Settles an answered warm reading. <paramref name="besideSpin"/> asks whether another lane's mutant
     /// spun the CPU while this one ran; it is asked only of a timeout that could be held.</summary>
