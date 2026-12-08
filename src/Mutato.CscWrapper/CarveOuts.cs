@@ -26,9 +26,13 @@ enum Carve
     Call,
     /// <summary>A declared invariant: <c>Debug.Assert</c>, <c>Trace.Assert</c>, the
     /// <c>Fail</c>s, the BCL <c>ThrowIf*</c> argument guards, any method whose
-    /// <c>[Conditional]</c> symbols are all DEBUG or TRACE (#764), and
+    /// <c>[Conditional]</c> symbols are all DEBUG or TRACE (#764),
     /// <c>CancellationToken.ThrowIfCancellationRequested</c>, a checkpoint a well-behaved
-    /// loop or async method declares rather than behaviour a suite pins. Nothing inside the call is
+    /// loop or async method declares rather than behaviour a suite pins, and disposal
+    /// (<c>Dispose()</c>, the pattern's <c>Dispose(bool)</c>, <c>DisposeAsync()</c>), the same kind of
+    /// hygiene: a leaked handle or an un-flipped disposed flag is rarely something a suite can
+    /// see, so a removed call or a flipped <c>Dispose(true)</c> punishes code for following the
+    /// pattern. Nothing inside the call is
     /// mutated, and its removal is skipped like a <c>Call</c>'s. An invariant states what the
     /// code already relies on; a suite need not test that it holds. Removal can only be killed
     /// by a test that feeds invalid input on purpose, and on a green baseline no test trips an
@@ -101,7 +105,7 @@ static class CarveOuts
 
                 // Before the Log* name rule, so a `[Conditional("DEBUG")]` helper named `Log` is
                 // still an invariant rather than a Message whose removal stays a mutant.
-                if (IsDebugOrTraceOnly(m))
+                if (IsDebugOrTraceOnly(m) || IsDisposal(m))
                 {
                     return Carve.Invariant;
                 }
@@ -149,6 +153,23 @@ static class CarveOuts
 
         return conditional;
     }
+
+    // A call to the disposal pattern: `Dispose()` or the protected `Dispose(bool)` on a type that
+    // is or implements IDisposable (`base.Dispose(disposing)` included), or `DisposeAsync()` on an
+    // IAsyncDisposable. Keyed on the resolved method, so a `Dispose` on a type that isn't
+    // disposable, or an extension method of that name, is still mutated.
+    private static bool IsDisposal(IMethodSymbol? m) =>
+        m is { IsStatic: false, MethodKind: MethodKind.Ordinary, ContainingType: { } type }
+        && m.Name switch
+        {
+            "Dispose" => m.Parameters is [] or [{ Type.SpecialType: SpecialType.System_Boolean }]
+                && IsOrImplements(type, "System.IDisposable"),
+            "DisposeAsync" => m.Parameters is [] && IsOrImplements(type, "System.IAsyncDisposable"),
+            _ => false,
+        };
+
+    private static bool IsOrImplements(INamedTypeSymbol type, string iface) =>
+        type.ToDisplayString() == iface || type.AllInterfaces.Any(i => i.ToDisplayString() == iface);
 
     /// <summary>Is removing this call statement an equivalent mutant (or, for an invariant, one
     /// not worth scoring)? A <c>Call</c> context qualifies only when its receiver and arguments

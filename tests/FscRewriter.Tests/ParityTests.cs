@@ -64,6 +64,9 @@ public class ParityTests
         ("C# behaviour: DEBUG/TRACE [Conditional] methods are invariants (#764)",
             "C# carves a call whose resolved method's [Conditional] symbols are all DEBUG or TRACE; untyped F# sees no "
             + "attributes on a callee declared in another file, so only the `invariantTypes` rows are carved"),
+        ("C# behaviour: disposal calls are invariants",
+            "C# carves `Dispose()`, `Dispose(bool)` and `DisposeAsync()` on a type that is or implements "
+            + "IDisposable / IAsyncDisposable; not ported to F#, whose idiom is `use`"),
     ];
 
     [Test]

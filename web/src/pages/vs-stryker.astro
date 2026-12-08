@@ -412,7 +412,7 @@ const sections = [
                     <span class="cell-text">
                       Skips <code>ConfigureAwait(bool)</code>, exception messages,
                       <code>ILogger</code>, <code>Debug.Assert</code>/<code>ThrowIf*</code>,
-                      <code>GC.SuppressFinalize</code>, and generated files; collapses large static
+                      <code>GC.SuppressFinalize</code>, <code>Dispose</code> calls, and generated files; collapses large static
                       lookup/range tables into two high-signal mutants (with
                       <code>--data-detail</code> opt-in).
                     </span>
