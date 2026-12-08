@@ -863,7 +863,7 @@ internal static partial class Orchestrator
             // Named by the file of the first target this suite reaches.
             History = (Plan.HistoryPaths?[Reach[0]] ?? Plan.HistoryPath) is { } historyPath && historyFile is not null
                 && historyKeys is not null
-                ? LoadHistory(historyPath, historyFile, historyKeys, Plan, catalog, coverage, ui)
+                ? HistoryReuse.Load(historyPath, historyFile, historyKeys, Plan, catalog, coverage, ui)
                 : null;
             var history = History;
             KnownKillers = history?.KnownKillers ?? new Dictionary<int, string[]>();
@@ -877,7 +877,7 @@ internal static partial class Orchestrator
             // Only the targets this suite reaches: it has no mutant of another.
             testCodes = history is not null
                 ? Targets.Select((t, k) => Reaches(k)
-                    ? FingerprintTestCode(Tests, [t.TargetFileName], coverage, k == Reach[0] ? ui : null,
+                    ? HistoryReuse.FingerprintTestCode(Tests, [t.TargetFileName], coverage, k == Reach[0] ? ui : null,
                         Plan.TestsProject is { } testsProject
                             ? Path.GetDirectoryName(Path.GetFullPath(testsProject))
                             : null)
@@ -1040,7 +1040,7 @@ internal static partial class Orchestrator
             // reads.
             var fileSiblings = warmCovered.ToList();
             var reuse = history is not null && plan.Reuse
-                ? ReuseFromHistory(history, warmCovered, cold,
+                ? HistoryReuse.Reuse(history, warmCovered, cold,
                     (m, e) => e.Verdict == HistoryVerdict.Survived ? survivorDecision(m) : DecisionOf(m), plan.TimeoutSec,
                     ledger, ui)
                 : null;
