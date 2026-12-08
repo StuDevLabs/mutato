@@ -18,7 +18,7 @@ namespace Mutato.Cli;
 // `git diff`: no rename detection (a renamed file comes back as all-new → whole file in
 // scope, over-inclusive but safe), and refs are limited to branch/tag/commit hash (full or
 // abbreviated) plus ~N/^N suffixes (no reflog/@{u}/date expressions).
-public sealed class GitScope
+internal sealed class GitScope
 {
     public string SinceRef
     {

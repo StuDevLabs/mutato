@@ -35,7 +35,7 @@ namespace Mutato.Cli;
 /// overwrote the last.
 /// </para>
 /// </summary>
-public sealed class LiveRunUi : RunUi
+internal sealed class LiveRunUi : RunUi
 {
     private const int LocationWidth = 30;
     private const int OperatorWidth = 17;

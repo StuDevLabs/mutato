@@ -22,7 +22,7 @@ namespace Mutato.Cli;
 /// inline, and a custom <c>ItemTemplate</c> on the inline list controls renders nothing.
 /// </para>
 /// </summary>
-public static class ProjectPicker
+internal static class ProjectPicker
 {
     // Rows visible at once. Beyond this the list scrolls and shows a position counter; the
     // filter is the real answer for big repos.

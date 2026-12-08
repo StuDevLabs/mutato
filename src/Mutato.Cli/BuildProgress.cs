@@ -84,7 +84,7 @@ namespace Mutato.Cli;
 /// exceptions and a blocked write isn't one.
 /// </para>
 /// </summary>
-public sealed class BuildProgress : IDisposable
+internal sealed class BuildProgress : IDisposable
 {
     /// <summary>The bar's width: 40 on a wide card, less on a narrow one, so the glyph, label and count always fit
     /// and the project name is what gets cut.</summary>

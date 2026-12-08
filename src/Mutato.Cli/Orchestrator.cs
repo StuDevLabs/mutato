@@ -18,7 +18,7 @@ namespace Mutato.Cli;
 // warm sweep, whose state would otherwise be a closure web, is the WarmSweep class),
 // exchanging small records rather than shared locals. A phase that fails returns null
 // after printing its own actionable error; the spine just maps that to exit code 1.
-public static partial class Orchestrator
+internal static partial class Orchestrator
 {
     /// <param name="onBaseline">Under --baseline-only, handed each suite's baseline once its pass is reported
     /// (`mutato doctor --run`).</param>

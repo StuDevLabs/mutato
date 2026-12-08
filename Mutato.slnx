@@ -13,7 +13,6 @@
     <Project Path="tests/Rewriter.Tests/Rewriter.Tests.csproj" />
   </Folder>
   <Folder Name="/src/">
-    <Project Path="src/Mutato/Mutato.csproj" />
     <Project Path="src/Mutato.CscWrapper/Mutato.CscWrapper.csproj" />
     <Project Path="src/Mutato.FscWrapper/Mutato.FscWrapper.fsproj" />
     <Project Path="src/Mutato.Agent/Mutato.Agent.csproj" />

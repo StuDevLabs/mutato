@@ -12,7 +12,7 @@ namespace Mutato.Cli;
 /// under a preview of exactly what would be carried over and what wouldn't. Interactive only;
 /// init never calls it without a keyboard on the other end.
 /// </summary>
-public static class StrykerPrompt
+internal static class StrykerPrompt
 {
     public enum Answer
     {

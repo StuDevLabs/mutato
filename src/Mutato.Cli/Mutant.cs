@@ -1,6 +1,6 @@
-namespace Mutato;
+namespace Mutato.Cli;
 
-public enum MutantStatus
+internal enum MutantStatus
 {
     Pending,
     Killed,
@@ -11,7 +11,7 @@ public enum MutantStatus
 }
 
 /// <summary>Exact source location + text for a mutant (the rewritten node's span).</summary>
-public sealed record SourceInfo(
+internal sealed record SourceInfo(
     string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText)
 {
     public string Where => $"{System.IO.Path.GetFileName(File)}:{StartLine}:{StartColumn}";
@@ -32,7 +32,7 @@ public sealed record SourceInfo(
 /// <see cref="VerdictLedger"/>, keyed by <see cref="Id"/> — this type is the
 /// immutable identity those verdicts point at.
 /// </summary>
-public sealed class Mutant
+internal sealed class Mutant
 {
     public required int Id
     {
@@ -147,7 +147,7 @@ public sealed class Mutant
 }
 
 /// <summary>The values of <see cref="Mutant.Idiom"/>.</summary>
-public static class MutantIdioms
+internal static class MutantIdioms
 {
     /// <summary>A Return mutant of <c>return this</c>, or of an extension method returning its receiver
     /// (<c>return rule;</c>): a fluent overload handing back what it was called on. Each survives where no test

@@ -13,7 +13,7 @@ namespace Mutato.Cli;
 // instrumented builds. Instrumentation runs the target project's compile through
 // csc-mutato — a type-aware Roslyn schemata rewrite, so the real compiler emits the
 // mutants and the IL is valid by construction — and returns the emitted mutant catalog.
-public sealed class BuildTooling
+internal sealed class BuildTooling
 {
     readonly string dotnet;
     readonly string cscDll;

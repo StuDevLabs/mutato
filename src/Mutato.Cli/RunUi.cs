@@ -14,7 +14,7 @@ namespace Mutato.Cli;
 /// region, which spans baseline → warm/cold sweep and stops (keeping its final
 /// frame) before the report tail.
 /// </summary>
-public abstract class RunUi : IAsyncDisposable
+internal abstract class RunUi : IAsyncDisposable
 {
     /// <summary>Live on an interactive terminal unless opted out (--plain / NO_COLOR).</summary>
     public static RunUi Create(bool plainFlag)
@@ -167,7 +167,7 @@ public abstract class RunUi : IAsyncDisposable
 
 /// <summary>Today's output, unchanged: plain lines + a 5s heartbeat to stderr while the sweep runs —
 /// warm counters first, then the cold tail (which is the longest silence a run has).</summary>
-public sealed class PlainRunUi : RunUi
+internal sealed class PlainRunUi : RunUi
 {
     private readonly Stopwatch _sweepSw = new();
     private CancellationTokenSource? _heartbeat;

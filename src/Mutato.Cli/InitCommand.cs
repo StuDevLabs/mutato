@@ -16,7 +16,7 @@ namespace Mutato.Cli;
 // The hooks package is optional — `mutato` runs fine without it — so init leaves
 // it off by default and only adds it when asked with `--hooks`.
 // Idempotent: every step skips (with a note) when its output already exists.
-public static class InitCommand
+internal static class InitCommand
 {
     /// <summary>What to do with a Stryker.NET config init finds: ask on a terminal (and skip
     /// without one), import it (`--from-stryker`), or leave it be (`--no-stryker`).</summary>

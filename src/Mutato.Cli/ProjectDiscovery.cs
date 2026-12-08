@@ -25,7 +25,7 @@ namespace Mutato.Cli;
 // Anything ambiguous → no auto-selection. Discover() prints the candidates and gives up (a run takes what `mutato init
 // --yes` would set up instead, ProjectPicker.ForRun);
 // Analyze() hands back a ranked shortlist so `mutato init` can offer them (see ProjectPicker).
-public static class ProjectDiscovery
+internal static class ProjectDiscovery
 {
     public sealed record Pair(string Project, string TestsProject);
 

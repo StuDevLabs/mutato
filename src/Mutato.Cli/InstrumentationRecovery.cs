@@ -5,9 +5,9 @@ namespace Mutato.Cli;
 /// <summary>Arms thrown away at one gate, with the diagnostic that caused it.
 /// <paramref name="Reverted"/> marks the wholesale case: the file's every remaining arm
 /// went because nothing could be attributed.</summary>
-public sealed record RecoveryLoss(string Reason, int Dropped, bool Reverted, string Diagnostic);
+internal sealed record RecoveryLoss(string Reason, int Dropped, bool Reverted, string Diagnostic);
 
-public sealed record RecoveryFile(string File, int Collected, int Kept, RecoveryLoss[] Losses)
+internal sealed record RecoveryFile(string File, int Collected, int Kept, RecoveryLoss[] Losses)
 {
     public int Lost => Collected - Kept;
 
@@ -27,7 +27,7 @@ public sealed record RecoveryFile(string File, int Collected, int Kept, Recovery
 /// <para>Absent when the wrapper never ran (an up-to-date compile with no persisted record,
 /// or an older wrapper) — every reader here treats null as "nothing to report".</para>
 /// </summary>
-public sealed record InstrumentationRecovery(
+internal sealed record InstrumentationRecovery(
     string Outcome, string Reason, int Collected, int Kept, RecoveryFile[] Files)
 {
     /// <summary>The wrapper forwarded the ORIGINAL argv: the assembly built unmutated and

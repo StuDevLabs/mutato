@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace Mutato;
+namespace Mutato.Cli;
 
 /// <summary>One mutant's scored outcome: the status, the wall time the deciding run took, and —
 /// when the verdict was inferred from a budget rather than observed from a test — the reason.
@@ -11,7 +11,7 @@ namespace Mutato;
 /// machine could have caused (#612).
 /// The default value reads as an unscored <see cref="MutantStatus.Pending"/>, which is exactly
 /// what an unrecorded mutant is.</summary>
-public readonly record struct Verdict(MutantStatus Status, long Millis, string? InferredReason,
+internal readonly record struct Verdict(MutantStatus Status, long Millis, string? InferredReason,
     string? KilledBy = null, string? Reason = null, int Overrun = 0, bool DeadlineEnded = false)
 {
     // DeadlineEnded: a warm kill whose failure came from a deadline guard stopping a wait (a guard kill, or a failure
@@ -31,7 +31,7 @@ public readonly record struct Verdict(MutantStatus Status, long Millis, string? 
 /// M cold subprocesses), the isolation audit had to snapshot-and-rollback the shared objects to
 /// run its second pass, and the report re-derived every number by rescanning the catalog.
 /// </summary>
-public sealed class VerdictLedger
+internal sealed class VerdictLedger
 {
     // Keyed by mutant id. Each mutant is decided by exactly one phase (uncovered -> coverage mark,
     // warm -> its lane, cold/rerouted -> its one-shot subprocess), so writers never contend on a
@@ -60,7 +60,7 @@ public sealed class VerdictLedger
 /// run but scored as "data coverage", not adequacy: excluded from <see cref="Scored"/>, the
 /// score and the survivors, and counted in <see cref="DataKilled"/>/<see cref="DataDenom"/>.
 /// </summary>
-public sealed record RunOutcome(
+internal sealed record RunOutcome(
     IReadOnlyList<Mutant> Catalog,
     IReadOnlyDictionary<int, Verdict> Verdicts,
     int Scored, int Killed, int Survived, int NoCoverage, int Pending,

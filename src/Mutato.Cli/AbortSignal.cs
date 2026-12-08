@@ -11,7 +11,7 @@ namespace Mutato.Cli;
 /// <see cref="RequestAbort"/> for the live dashboard's raw key stream — raw mode can
 /// swallow the SIGINT, so the Ctrl-C arrives as a key event instead of a signal.
 /// </summary>
-public sealed class AbortSignal : IDisposable
+internal sealed class AbortSignal : IDisposable
 {
     private readonly CancellationTokenSource _cts = new();
     private readonly ConsoleCancelEventHandler _handler;

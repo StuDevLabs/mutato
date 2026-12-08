@@ -13,7 +13,7 @@ namespace Mutato.Cli;
 // config file's directory, EXCEPT from inside `.mutato/`, where the parent (the repo
 // root) is the anchor — the committed config points at sources, not at siblings of
 // itself. A list is always a JSON array, even of one entry.
-public sealed class MutationConfig
+internal sealed class MutationConfig
 {
     /// <summary>Where the config's JSON Schema is published (web/public/schema/v1/config.json).
     /// Besides completion and validation it carries VS Code's <c>allowComments</c> and

@@ -1,14 +1,14 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Mutato;
+namespace Mutato.Cli;
 
 /// <summary>
 /// Emits the standard mutation-testing report schema (the JSON the official
 /// <c>mutation-test-report-app</c> viewer and the Stryker dashboard consume).
 /// Schema: https://github.com/stryker-mutator/mutation-testing-elements
 /// </summary>
-public static class ReportSchema
+internal static class ReportSchema
 {
     /// <summary>schemaVersion is "1"/"2" only — NOT the package version.</summary>
     public const string SchemaVersion = "1";

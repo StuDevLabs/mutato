@@ -11,7 +11,7 @@ namespace Mutato.Cli;
 /// (<see cref="MutantContext.IdBasesVariable"/>), and a woven copy it doesn't name fails its tests: an assembly an
 /// earlier run instrumented would otherwise score under this run's ids.
 /// </summary>
-public sealed class IdBases
+internal sealed class IdBases
 {
     readonly (string Assembly, int Base)[] entries;
 

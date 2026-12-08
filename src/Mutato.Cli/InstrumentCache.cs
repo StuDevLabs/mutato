@@ -24,7 +24,7 @@ namespace Mutato.Cli;
 // Disabled under --shared-output: in a shared tree an up-to-date obj may hold a NORMAL
 // build's assembly, so reuse would be wrong by construction — the catalog then lives in
 // a per-run temp file and every run forces the target's compile, exactly as before.
-public sealed class InstrumentCache
+internal sealed class InstrumentCache
 {
     readonly string? stampPath;
     readonly string stamp = "";

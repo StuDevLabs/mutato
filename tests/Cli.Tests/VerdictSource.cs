@@ -86,7 +86,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/TestCodeFingerprint.cs",
         "src/Mutato.Cli/TestSelection.cs",
         "src/Mutato.Cli/SuiteVerdicts.cs",
-        "src/Mutato/VerdictLedger.cs",
+        "src/Mutato.Cli/VerdictLedger.cs",
     ];
 
     /// <summary>The repo checkout these tests were built from.</summary>

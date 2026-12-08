@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Mutato;
+namespace Mutato.Cli;
 
 /// <summary>
 /// Presents mutants as code: the source line with an exact before/after diff,
@@ -8,7 +8,7 @@ namespace Mutato;
 /// (The IL-era token-matching heuristics are gone — the source front-end knows
 /// the exact edit, so the diff is exact by construction.)
 /// </summary>
-public static class MutantPresenter
+internal static class MutantPresenter
 {
     public static string StatusTag(MutantStatus s) => s switch
     {

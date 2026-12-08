@@ -19,7 +19,7 @@ namespace Mutato.Cli;
 /// case-sensitive, as type names are.
 /// </para>
 /// </summary>
-public sealed class TestSelection
+internal sealed class TestSelection
 {
     private TestSelection(IReadOnlyList<string> include, IReadOnlyList<string> exclude)
     {

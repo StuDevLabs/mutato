@@ -123,7 +123,7 @@ internal static class AloneRescore
 /// <paramref name="NotRead"/>: not read alone because the run stopped or no worker started for them, so left unscored.
 /// Killed alone otherwise: <paramref name="Crashed"/> (the worker crashed on its own), <paramref name="UnderRan"/> (some
 /// of its tests didn't run, the conservative kill).</summary>
-public readonly record struct AloneRescoreTally(int Held, int NoTest, int Survived, int TestKilled, int HungAgain,
+internal readonly record struct AloneRescoreTally(int Held, int NoTest, int Survived, int TestKilled, int HungAgain,
     int Unscored, int Kept, int NotRead = 0, int Crashed = 0, int UnderRan = 0, int TimedOut = 0, int Spun = 0)
 {
     public AloneRescoreTally Plus(AloneRescoreTally o) => new(Held + o.Held, NoTest + o.NoTest, Survived + o.Survived,

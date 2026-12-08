@@ -6,7 +6,7 @@ namespace Mutato.Cli;
 /// Everything the end-of-run summary shows, precomputed by the orchestrator so
 /// each RunUi can render it its own way (colored ledger live, plain text piped).
 /// </summary>
-public sealed record RunSummary(
+internal sealed record RunSummary(
     int Scored, int Killed, int TimeoutCoop, int TimeoutHard, int Survived, int NoCoverage,
     double Score, int? ThresholdBreak, int? ThresholdHigh,
     int Workers, int Respawns, int WarmCovered, long MsPerMutant, int Cold,
@@ -51,7 +51,7 @@ public sealed record RunSummary(
 /// palette (blue/teal/violet) so the two charts can't be confused. Per-mutant
 /// detail lives in the HTML report, not here.
 /// </summary>
-public static class SummaryRenderer
+internal static class SummaryRenderer
 {
     private const string Green = "green";
     private const string Red = "red";

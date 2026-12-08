@@ -16,7 +16,7 @@ namespace Mutato.Cli;
 /// Everything — CSS, app, data — is inlined into one file, because the GitHub
 /// Actions artifact viewer serves exactly one blob (no sibling files, no CDNs).
 /// </summary>
-public static class HtmlReport
+internal static class HtmlReport
 {
     public static string Render(
         RunOutcome outcome,
