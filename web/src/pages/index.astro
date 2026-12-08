@@ -5,6 +5,8 @@ import MutatoMark from '../assets/mutato-mark.svg';
 import SiteNav from '../components/SiteNav.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import PageHead from '../components/PageHead.astro';
+import SponsorHeart from '../components/SponsorHeart.astro';
+import { sponsorUrl } from '../sponsor.mjs';
 
 const install = 'dotnet tool install -g dotnet-mutato';
 const title = 'Mutato — mutation testing for .NET';
@@ -293,6 +295,13 @@ const structuredData = {
           <h2>Go catch the survivors 🥔</h2>
           <p>Free &amp; open source (MIT) · works with xUnit v3, TUnit &amp; the Microsoft Testing Platform</p>
           <span class="cmd" translate="no"><span class="prompt">$</span>{install}</span>
+          <p class="cta-card__sponsor">
+            Finding Mutato useful? Help keep it growing.
+            <a class="sponsor-link" href={sponsorUrl}>
+              <SponsorHeart />
+              Sponsor on GitHub
+            </a>
+          </p>
         </div>
       </section>
     </main>

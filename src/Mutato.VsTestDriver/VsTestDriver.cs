@@ -33,6 +33,7 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
     private AdapterSet? adapters;
     private List<TestCase> cases = [];
     private Dictionary<string, TestCase> byUid = new(StringComparer.Ordinal);
+    private Dictionary<Guid, string> uidOfId = [];
     private Func<string, string?> classOfName = _ => null;
 
     public VsTestDriver(string testDll)
@@ -54,9 +55,27 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
 
     public int TestCount => cases.Count;
 
-    /// <summary>Uid = the adapter-assigned TestCase.Id: deterministic (hash of executor uri + source + FQN), so it
-    /// matches across the coverage worker and every warm worker.</summary>
-    internal static string Uid(TestCase tc) => tc.Id.ToString("N");
+    /// <summary>The uid of a case discovery found (<see cref="UidsOf"/>), or of one an adapter reports that it
+    /// didn't: the same hash without an ordinal.</summary>
+    internal string Uid(TestCase tc) => uidOfId.TryGetValue(tc.Id, out var uid) ? uid : StableUids.Of(KeyOf(tc));
+
+    /// <summary>
+    /// The uid of each case discovery found, by its <see cref="TestCase.Id"/> (<see cref="StableUids"/>): keyed by its
+    /// executor, fully qualified name and display name. Not the adapter's TestCase.Id itself, which hashes the
+    /// source's full path too.
+    /// </summary>
+    public static Dictionary<Guid, string> UidsOf(IEnumerable<TestCase> found)
+    {
+        var stable = new StableUids();
+        var uids = new Dictionary<Guid, string>();
+        foreach (var tc in found)
+        {
+            uids[tc.Id] = stable.Next(KeyOf(tc));
+        }
+        return uids;
+    }
+
+    static string KeyOf(TestCase tc) => $"{tc.ExecutorUri}\n{tc.FullyQualifiedName}\n{tc.DisplayName}";
 
     // Parallelism off in both dialects the adapters understand: RunConfiguration's generic
     // switch (the xUnit v2 and MSTest adapters honour it) and NUnit's own worker knob
@@ -116,7 +135,9 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
             d.DiscoverTests(new[] { testDll }, ctx, logger, sink);
         }
 
-        IEnumerable<TestCase> found = sink.Cases.DistinctBy(c => c.Id);
+        IEnumerable<TestCase> found = sink.Cases.DistinctBy(c => c.Id).ToList();
+        // Over every case found, before any class filter: a uid is the same whichever selection a process runs.
+        uidOfId = UidsOf(found);
         if (classFilter is not null)
         {
             found = found.Where(c => classFilter(ClassOf(c)));
@@ -546,13 +567,13 @@ internal sealed class RunHandle : IFrameworkHandle
     }
 
     public void RecordStart(TestCase testCase) =>
-        sink.CaseStarting(VsTestDriver.Uid(testCase), testCase.DisplayName, driver.ClassOf(testCase));
+        sink.CaseStarting(driver.Uid(testCase), testCase.DisplayName, driver.ClassOf(testCase));
 
-    public void RecordEnd(TestCase testCase, TestOutcome outcome) => sink.CaseFinished(VsTestDriver.Uid(testCase));
+    public void RecordEnd(TestCase testCase, TestOutcome outcome) => sink.CaseFinished(driver.Uid(testCase));
 
     public void RecordResult(TestResult testResult)
     {
-        var uid = VsTestDriver.Uid(testResult.TestCase);
+        var uid = driver.Uid(testResult.TestCase);
         if (testResult.Outcome == TestOutcome.Passed)
         {
             sink.Result(uid, passed: true, testResult.Duration.TotalMilliseconds, null);

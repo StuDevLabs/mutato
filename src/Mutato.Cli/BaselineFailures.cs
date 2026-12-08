@@ -298,7 +298,7 @@ internal static class BaselineFailures
 
     /// <summary>The coverage pass's failed tests (<c>.failed</c>), each with its display name and class; none when the
     /// worker wrote no list or it can't be read.</summary>
-    static List<FailedTest> ReadFailed(string covFile)
+    internal static List<FailedTest> ReadFailed(string covFile)
     {
         try
         {

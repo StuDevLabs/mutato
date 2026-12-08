@@ -128,7 +128,7 @@ internal static class EnvKnobs
     public static readonly Knob FaultBail = new(
         "MUTATO_FAULT_BAIL",
         KnobKind.TestSeam,
-        "Fails the C# wrapper's compile or the wrapper itself");
+        "Fails the C# wrapper's compile, or either wrapper itself");
     public static readonly Knob KnownKillerPayoff = new(
         "MUTATO_KNOWN_KILLER_PAYOFF",
         KnobKind.TestSeam,

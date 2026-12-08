@@ -573,8 +573,6 @@ public static partial class Orchestrator
                 {
                     Console.Error.WriteLine(l);
                 }
-                Console.Error.WriteLine(
-                    "fix or exclude the failing tests (--exclude-test-class <class>), then rerun; --baseline-only re-checks without mutating.");
                 if (InjectedCodeHintIn(baseline.CovFile + ".fail") is { } injected)
                 {
                     Console.Error.WriteLine(injected);
@@ -582,6 +580,13 @@ public static partial class Orchestrator
                 if (ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
                 {
                     Console.Error.WriteLine(hint);
+                }
+                // Last, so it is what the user reads: what they can do about it. The run never does it for them (#856).
+                foreach (var l in RedBaselineChoices(Name, baseline.Failed, BaselineFailures.ReadFailed(
+                    baseline.CovFile),
+                             Several))
+                {
+                    Console.Error.WriteLine(l);
                 }
                 return 1;
             }
@@ -707,6 +712,14 @@ public static partial class Orchestrator
             if (baseline.Failed != 0 && ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
             {
                 Console.WriteLine("  " + hint);
+            }
+            // The folder lines the sweep would have said: none follows (--baseline-only, doctor --run).
+            foreach (var line in new[] { FolderWritesLine(), CopyFailureLine() })
+            {
+                if (line is not null)
+                {
+                    Console.WriteLine(line);
+                }
             }
             // 1, not 2: a red baseline is "no trustworthy result", and 2 means only "below break".
             return baseline.Failed == 0 ? ExitCodes.Completed : ExitCodes.NoResult;
@@ -979,6 +992,25 @@ public static partial class Orchestrator
         public IEnumerable<int> Kills(IReadOnlyList<Mutant> catalog) =>
             catalog.Where(m => Considers(m) && SuiteVerdicts.IsKill(Ledger.StatusOf(m.Id))).Select(m => m.Id);
 
+        /// <summary>What the coverage pass saw the suite write into its output folder, and how the run keeps its
+        /// processes apart for it (#880); null when it wrote nothing there.</summary>
+        private string? FolderWritesLine() =>
+            Pool.Folder.Writes is not { } writes ? null
+                : Pool.Folder.Copies
+                    ? $"  folder    : the tests write into their output folder ({writes.Describe()}) → every worker runs in "
+                        + "a copy of its own"
+                    : $"  ! folder  : the tests write into their output folder ({writes.Describe()}), and the {EffHost} host "
+                        + "runs every process there: what one leaves can fail another's tests, and score a mutant Killed "
+                        + "for it";
+
+        /// <summary>The first copy of the tests' folder that couldn't be made (#880); null while every one has been.
+        /// </summary>
+        private string? CopyFailureLine() =>
+            Pool.Folder.CopyFailure is { } copyFailure
+                ? $"  ! folder  : a copy of the tests' output folder couldn't be made ({copyFailure}); a process without "
+                    + "one ran in the build output itself"
+                : null;
+
         /// <summary>The suite's sweep: reuse from the history, then the warm sweep, the cold phase beside it, the isolation
         /// audit and the snapshot recheck, all into <see cref="Ledger"/>. <paramref name="last"/> stops the run's clock
         /// before the UI's sweep ends, as the run's only sweep always has.</summary>
@@ -1101,6 +1133,18 @@ public static partial class Orchestrator
                     : " — clamped: the measured cases already sum past the wall (a suite running them in parallel)";
             ui.Note($"  budget    : + {sweep.PerTestMs:F2} ms/test of dispatch in the prediction "
                 + $"(coverage pass: {baseline.SuiteWallMs:F0} ms wall over {coverage.CaseMs.Count} measured cases){perTestWhy}");
+            // A suite that writes into its own output folder (#880): each warm worker gets a copy of its own, as every
+            // cold one-shot and fresh worker always does, so what one process leaves there fails no other.
+            if (FolderWritesLine() is { } writesLine)
+            {
+                ui.Note(writesLine);
+            }
+            var copyFailureSaid = false;
+            if (CopyFailureLine() is { } failureLine)
+            {
+                ui.Note(failureLine);
+                copyFailureSaid = true;
+            }
             if (sweep.OverCeiling is { Count: > 0 } slow)
             {
                 ui.Note($"  budget    : {slow.Count} test(s) measured too slow for the {plan.TimeoutSec}s --timeout ceiling "
@@ -1422,7 +1466,19 @@ public static partial class Orchestrator
                     + "in a fresh worker decided nothing");
             }
 
-            // 4c. Kills taken as read with a failure a fresh worker later didn't repeat for another mutant.
+            // 4c. Hard kills held back as no verdict (#858): every lane and cold run is done, so each is read alone.
+            await RescoreHeldAloneAsync(
+                sweep,
+                pool,
+                ui,
+                coverage,
+                plan,
+                baseline.SuiteWallMs,
+                ledger,
+                abort.Token,
+                run);
+
+            // 4d. Kills taken as read with a failure a fresh worker later didn't repeat for another mutant.
             await RecheckSharedFailuresAsync(
                 sweep,
                 pool,
@@ -1434,7 +1490,7 @@ public static partial class Orchestrator
                 abort.Token,
                 run);
 
-            // 4d. Kills that name a snapshot file may be another process's doing. Everything that could
+            // 4e. Kills that name a snapshot file may be another process's doing. Everything that could
             // have collided has finished, so decide them again (see SnapshotFiles).
             await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
                 effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds,
@@ -1444,6 +1500,11 @@ public static partial class Orchestrator
                     SnapshotsBefore) is > 0 and var removed)
             {
                 ui.Note($"  snapshots : removed {removed} .received. file(s) this run left beside the tests");
+            }
+            // A copy that first failed during the sweep (a cold one-shot's, a fresh worker's) is said once it is over.
+            if (!copyFailureSaid && CopyFailureLine() is { } lateFailure)
+            {
+                ui.Note(lateFailure);
             }
             if (last)
             {
@@ -1690,7 +1751,8 @@ public static partial class Orchestrator
             var head = $"  suite     {s.Name.PadRight(width)}  ";
             if (s.Skipped is { } why)
             {
-                ui.Report(head + $"skipped: {why}");
+                ui.Report(head + $"skipped: {why}"
+                    + (s.CoverWall > TimeSpan.Zero ? $" · {s.CoverWall.TotalSeconds:F1}s" : ""));
                 continue;
             }
             if (!s.Swept)

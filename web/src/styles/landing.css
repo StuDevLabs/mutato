@@ -51,6 +51,8 @@
   --red-fill: #d9381e;
   --red-text: light-dark(#e5432a, #ff7a5e);
   --peach: #ff9a7a;
+  /* GitHub Sponsors' pink, for the heart on the Sponsor links. */
+  --sponsor: light-dark(#bf3989, #db61a2);
   /* Text on the always-light fills (the orange badge). */
   --ink-on-light: #23201c;
   --tag-yes-text: light-dark(#1f6428, #9be3a5);
@@ -96,6 +98,7 @@
     --tag-yes-text: #1f6428;
     --tag-partial-text: #5c3a04;
     --mascot-shadow: rgba(35, 32, 28, 0.12);
+    --sponsor: #bf3989;
   }
 }
 
@@ -346,6 +349,25 @@ h2 > .paper,
 }
 .nav__gh:hover {
   background: var(--red-fill) !important;
+  transform: translate(-1px, -1px);
+}
+/* Sponsor: the same sticker pill on paper, with GitHub Sponsors' pink heart. */
+.nav__sponsor {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px !important;
+  background: var(--panel);
+  color: var(--ink);
+  border: 2.5px solid var(--line);
+  border-radius: 99px;
+  box-shadow: var(--shadow-sm);
+}
+.nav__sponsor svg {
+  color: var(--sponsor);
+}
+.nav__sponsor:hover {
+  background: var(--panel) !important;
   transform: translate(-1px, -1px);
 }
 
@@ -634,6 +656,28 @@ h2 > .paper,
 .cta-card .cmd .prompt {
   color: var(--green);
 }
+.cta-card__sponsor {
+  margin: 22px 0 0 !important;
+}
+.sponsor-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+  padding: 5px 12px;
+  border-radius: 99px;
+  background: var(--band-card);
+  color: var(--on-band);
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.sponsor-link svg {
+  color: #db61a2;
+}
+.sponsor-link:hover {
+  background: color-mix(in srgb, var(--band-card) 70%, #db61a2);
+}
 
 /* ---------- footer ---------- */
 .footer {
@@ -693,12 +737,13 @@ h2 > .paper,
     padding: 7px 9px;
     font-size: 13.5px;
   }
-  .nav__gh {
+  .nav__gh,
+  .nav__sponsor {
     padding: 7px 12px !important;
   }
 }
-/* Phones: the GitHub pill shrinks to its icon and the nav wraps cleanly so every link stays
-   visible and reachable down to 320px viewports. */
+/* Phones: the Sponsor and GitHub pills shrink to their icons and the nav wraps cleanly so every
+   link stays visible and reachable down to 320px viewports. */
 @media (max-width: 480px) {
   .nav__inner {
     flex-wrap: wrap;
@@ -709,10 +754,11 @@ h2 > .paper,
     flex-wrap: wrap;
     gap: 2px 4px;
   }
-  .nav__gh {
+  .nav__gh,
+  .nav__sponsor {
     padding: 8px 10px !important;
   }
-  .nav__gh-label {
+  .nav__pill-label {
     position: absolute;
     width: 1px;
     height: 1px;

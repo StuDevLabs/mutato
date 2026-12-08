@@ -103,9 +103,11 @@ internal sealed record IsolationAudit(
             var before = first[m.Id];
             var after = second[m.Id];
 
-            // Pending means the audit pass was aborted (Ctrl-C) before deciding this mutant —
+            // Pending means the audit pass was aborted (Ctrl-C) before deciding this mutant, or
+            // the first pass held its hard kill for a reading alone after the audit (#858) —
             // absence of a verdict is not a disagreement.
-            if (after.Status == MutantStatus.Pending || after.Status == before.Status)
+            if (after.Status == MutantStatus.Pending || before.Status == MutantStatus.Pending
+                || after.Status == before.Status)
             {
                 continue;
             }

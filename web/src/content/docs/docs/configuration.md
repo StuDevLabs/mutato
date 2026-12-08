@@ -28,7 +28,7 @@ resolve against the folder holding `.mutato/`.
 ```
 
 `filter` is a type or namespace prefix to mutate and `timeout` is the per-mutant
-timeout in seconds. `thresholds` colour the score in the run summary, and
+timeout in seconds (at least 2). `thresholds` colour the score in the run summary, and
 `break` also gates the exit code (see [Exit codes](#exit-codes) below;
 `--threshold-break <n>` overrides it). Mutants with no covering test count as
 survived in the mutation score (matching Stryker), and when more than 10% of
@@ -57,8 +57,8 @@ ignored.
 A key that takes a list (`projects`, `test-projects`, `files`, `test-classes`,
 `exclude-test-classes`, `operators`, `ignore-methods`) always takes a JSON array,
 even of one entry. On the command line, `--project` and `--test-project`
-repeat, `--files` takes a comma-separated list, and `--test-class` and
-`--exclude-test-class` take either; `ignore-methods` has no flag, and the
+repeat, and `--files`, `--test-class` and `--exclude-test-class` take either
+repeats or a comma-separated list; `ignore-methods` has no flag, and the
 operators each have their own (below).
 
 The opt-in mutation operators each have a flag (`--guard-removal`,
@@ -481,6 +481,34 @@ run. The run prints how many it precompiled and how long that took.
   assembly), the folder is yours, and mutato leaves it alone.
 
 Pass `--no-precompile`, or set `"precompile": false`, to turn it off.
+
+## Each test process's folder
+
+Tests often write files beside themselves: a generated header, an output
+document, a fixture they move aside and put back. When every test process of a
+run worked in the same output folder, a file one process left there, or was
+writing at that moment, could fail a test in another, and a mutant was scored
+Killed for a failure that had nothing to do with it.
+
+So no test process runs in the build output itself. Each starts in a copy of
+the tests' output folder, placed beside it at the same depth
+(`bin/mutato-Debug/net8.0~mutato<pid>.<n>`), so a test that walks up from its
+folder to find a fixture finds the same one:
+
+- **The coverage pass, each cold run and each fresh worker** get a copy no other
+  process has run in.
+- **The warm workers share one copy**, unless the coverage pass saw the suite
+  write into its folder. Then each of them gets its own as well, and the run says
+  what was written:
+
+  ```text
+    folder    : the tests write into their output folder (10 added: TestDocuments/Out.docx, …) → every worker runs in a copy of its own
+  ```
+
+A copy goes when its process exits, and the rest when the run ends. A run that
+was killed leaves its copies behind, and the next run removes them. On file systems that clone files (xfs, btrfs, APFS) a copy takes
+milliseconds and no space; elsewhere it costs one copy of the folder per
+process. The MTP host (`--host mtp`) runs every process in the build output, because its test ids can depend on the folder. When the coverage pass sees such a suite write there, the run warns.
 
 ## Optimized code under test
 

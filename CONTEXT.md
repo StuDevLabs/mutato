@@ -92,6 +92,13 @@ warm on wall is therefore a symptom that the warm lane is sick, not a routing
 opportunity (#299).
 _Avoid_: cold lane (as a performance mode — it is not one)
 
+**Folder copy**:
+The copy of the tests' output folder a test process starts in (#880), beside it at the same depth. No test process
+runs in the build output itself. The coverage pass, each **cold one-shot** and each fresh worker get a copy no other
+process has run in. **Warm workers** share one copy unless the coverage pass saw the suite write into its folder;
+then each gets its own. A fresh process is a clean slate on disk as well as in memory.
+_Avoid_: sandbox, isolated folder
+
 **Precompiled suite**:
 The tests' output folder after crossgen2 has compiled its assemblies to native code (ReadyToRun), between the
 build and the coverage pass. Every warm worker and cold one-shot of the run then starts from that code instead of

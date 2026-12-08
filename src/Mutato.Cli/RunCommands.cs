@@ -234,8 +234,10 @@ internal static class RunCommands
             Arity = ArgumentArity.ZeroOrOne,
             Description = "the run (default: the latest)"
         };
-        var files = new Option<string?>("--files")
-        { Description = "only mutants in source files matching these globs (comma-separated; the --files rule)" };
+        var files = new Option<string[]>("--files")
+        {
+            Description = "only mutants in source files matching these globs (repeatable or comma-separated; the --files rule)"
+        };
         var group = new Option<string?>("--group")
         { Description = "one group only: survived, untrusted or noCoverage (default: a page of each)" };
         var offset = new Option<int>("--offset") { Description = "skip this many in each group" };
@@ -253,7 +255,7 @@ internal static class RunCommands
         cmd.SetAction(pr =>
         {
             var (page, error) = RunQueries.Survivors(Directory.GetCurrentDirectory(), pr.GetValue(id),
-                pr.GetValue(files), pr.GetValue(group), pr.GetValue(offset), pr.GetValue(limit));
+                CliApp.Joined(pr.GetValue(files)), pr.GetValue(group), pr.GetValue(offset), pr.GetValue(limit));
             if (page is null)
             {
                 Console.Error.WriteLine($"mutato: {error}");

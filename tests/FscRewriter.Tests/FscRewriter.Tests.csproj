@@ -12,7 +12,7 @@
   <ItemGroup>
     <PackageReference Include="TUnit" Version="1.90.6" />
     <!-- For the source-linked C# tables below, which ParityTests reads against their F# copies. -->
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
   </ItemGroup>
 
   <ItemGroup>

@@ -433,6 +433,8 @@ public static partial class Orchestrator
             }
             if (s.Skipped is not null)
             {
+                // Its pass ran, so it took coverage time all the same: a selection that left it nothing to run.
+                s.CoverWall = sw.Elapsed - coverStart;
                 continue;
             }
             if (!plan.BaselineOnly)
@@ -478,7 +480,8 @@ public static partial class Orchestrator
             }
             return code;
         }
-        var tCoverage = several ? tBuild + Sum(scored.Select(s => s.CoverWall)) : scored[0].TCoverage;
+        // Every coverage pass, a skipped suite's included.
+        var tCoverage = several ? tBuild + Sum(suites.Select(s => s.CoverWall)) : scored[0].TCoverage;
 
         // How the run decides a mutant, for a survivor's history entry: every suite that would run it, as one.
         SuiteDecision SurvivorDecision(Mutant m) =>
@@ -998,6 +1001,65 @@ public static partial class Orchestrator
             : 0;
     }
 
+    /// <summary>Why a --timeout (flag or config) can't run, or null when it can: a ceiling below the least budget a mutant
+    /// gets leaves the scheduler no budget at all, and used to stop the run after its baseline (#857 review).</summary>
+    internal static string? TimeoutRefusal(int? timeoutSec) => timeoutSec < SweepBudget.MinTimeoutSec
+        ? $"timeout must be at least {SweepBudget.MinTimeoutSec} seconds (the least budget a mutant gets is 1.5 s), got {timeoutSec}"
+        : null;
+
+    /// <summary>Which of a warm hard-kill's causes ended it, for its status reason (#857), read from what
+    /// <see cref="HardKillOverrun"/> reads: an exit code means the worker ended, by its own crash (named by its signal on
+    /// Unix), by a kill from outside, or by itself on a test that overstayed its own budget; a worker still running ran
+    /// out its whole budget, went silent past the inactivity window (in a test, or with none running), or closed its
+    /// output before either.</summary>
+    internal static string HardKillCause(int? exitCode, bool prg, bool endedIdle, long runMs, int budgetMs,
+        int inactivityMs, int graceMs)
+    {
+        if (exitCode is { } code)
+        {
+            return code == WarmHostLoop.OverstayExitCode
+                ? $"a test overstayed its own budget, and the worker ended itself (exit code {code})"
+                : code == int.MinValue
+                    ? "the worker exited, with an exit code that can't be read"
+                    : KilledFromOutside(code)
+                        ? $"the worker was killed from outside ({ExitText(code)})"
+                        + (code == 128 + 9 && !OperatingSystem.IsWindows() ? ", as a memory cap does" : "")
+                        : $"the worker crashed ({ExitText(code)})";
+        }
+
+        return prg && endedIdle
+            ? "the worker went silent with no test running (in the suite's set-up or teardown)"
+            : runMs >= budgetMs
+                ? $"the worker overran its {budgetMs} ms budget + {graceMs} ms grace"
+                : prg && runMs >= inactivityMs
+                    ? $"the worker went silent past its {inactivityMs} ms inactivity window"
+                    : "the worker closed its output before any limit ran out, and hadn't exited yet";
+
+        static string ExitText(int code) =>
+            !OperatingSystem.IsWindows() && code is > 128 and < 160
+            && SignalName(code - 128, OperatingSystem.IsMacOS()) is { } signal
+                ? $"{signal}, exit code {code}"
+                : code < 0
+                    ? $"exit code 0x{code:X8}"
+                    : $"exit code {code}";
+    }
+
+    /// <summary>A Unix signal's name by its number, which Linux and macOS agree on except for 7 and 10.</summary>
+    internal static string? SignalName(int signal, bool macOS) => signal switch
+    {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        4 => "SIGILL",
+        6 => "SIGABRT",
+        7 => macOS ? "SIGEMT" : "SIGBUS",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        10 => macOS ? "SIGBUS" : "SIGUSR1",
+        11 => "SIGSEGV",
+        15 => "SIGTERM",
+        _ => null,
+    };
+
     /// <summary>Whether a worker's exit code says something outside it ended it: a signal another process sends
     /// (SIGKILL, as a memory cap does, SIGTERM, SIGINT, SIGHUP: 128 + the signal on Unix), a kill on Windows (-1), or a
     /// code that couldn't be read.</summary>
@@ -1263,20 +1325,80 @@ public static partial class Orchestrator
             sweep.SnapshotKills[id] = kill;
         }
         // And its timeouts are the run's, for the summary's timeout totals and hard-kill breakdown.
-        foreach (var hard in recheck.HardKills)
-        {
-            sweep.HardKills.Add(hard);
-        }
-        Interlocked.Add(ref sweep.CrashKilled, recheck.CrashKilled);
-        Interlocked.Add(ref sweep.TimeoutKilled, recheck.TimeoutKilled);
-        Interlocked.Add(ref sweep.RunsAnswered, recheck.RunsAnswered);
-        Interlocked.Add(ref sweep.SetupHardKills, recheck.SetupHardKills);
-        Interlocked.Add(ref sweep.TestHardKills, recheck.TestHardKills);
+        sweep.TakeTimeouts(recheck);
         var survived = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Survived);
         var left = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Pending);
         ui.Note($"  note      : {suspects.Count - left} kill(s) taken as read before their failure turned out suspect, "
             + $"re-decided in a fresh worker; {survived} of them survived there"
             + (left > 0 ? $"; {left} not re-decided (the run stopped first), left unscored." : "."));
+    }
+
+    /// <summary>The hard kills the scoring sweep held back as no verdict (<see cref="AloneRescore"/>, #858), each read
+    /// again on one lane now that every lane and cold run is done, which decides it. Not when every warm run of the sweep
+    /// was stuck in the suite's set-up (#820): that run gives no score, and reading each again alone would only spend
+    /// another set-up allowance apiece, so the held kills are scored as they were read.</summary>
+    private static async Task RescoreHeldAloneAsync(WarmSweep sweep, WorkerPool pool, RunUi ui, CoverageData coverage,
+        RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort, Activity? run)
+    {
+        var held = AloneRescore.MostDoubtfulFirst(sweep.HeldForAlone.Values, h => h.NoTest, h => h.Margin, h => h.M.Id)
+            .ToList();
+        if (held.Count == 0 || abort.IsCancellationRequested)
+        {
+            // Stopped first: held kills stay unscored, as any mutant the run didn't get to.
+            return;
+        }
+
+        if (sweep.Systemic)
+        {
+            foreach (var h in held)
+            {
+                sweep.ScoreHeld(h, ledger);
+            }
+
+            return;
+        }
+
+        var t = Stopwatch.StartNew();
+        using var phase = RunTrace.Phase(run, "alone");
+        var noTest = held.Count(h => h.NoTest);
+        ui.Note($"  alone     : re-scoring {held.Count} hard kill(s) on one lane with nothing else running — {noTest} "
+            + "ran no test of their own, the rest ran beside other lanes …");
+        var rescore = new WarmSweep(pool, ui, coverage, held.Select(h => h.M).ToList(), plan.TimeoutSec, suiteWallMs,
+            abort, ledger, SweepKind.AloneRescore)
+        { TracePhase = phase };
+        await rescore.RunAsync(1);
+        sweep.TakeTimeouts(rescore);
+        // Left once the re-score stopped on a run of real hangs: scored as first read. Not on an abort, nor when no
+        // worker started to read them: nothing confirmed those kills, so they stay unscored, as any mutant the run
+        // didn't get to.
+        var untaken = rescore.Untaken.Select(m => m.Id).ToHashSet();
+        var kept = 0;
+        if (AloneRescore.KeepsUnread(rescore.StoppedOnHangs, abort.IsCancellationRequested))
+        {
+            foreach (var h in held.Where(h => untaken.Contains(h.M.Id)))
+            {
+                sweep.ScoreHeld(h, ledger);
+                kept++;
+            }
+        }
+
+        // Read: run alone. Not a mutant taken from the queue whose fresh worker didn't start, which never ran.
+        var read = held.Where(h => !untaken.Contains(h.M.Id) && !rescore.AloneNotStarted.ContainsKey(h.M.Id)).ToList();
+        var status = read.Select(h => ledger.StatusOf(h.M.Id)).ToList();
+        // Killed alone by a failing test: not a hang, a crash of the worker's own, or an under-run, as the sweep counted
+        // them when it read them.
+        var killed = status.Count(x => x == MutantStatus.Killed);
+        sweep.AloneTally = new AloneRescoreTally(held.Count, noTest,
+            Survived: status.Count(x => x == MutantStatus.Survived),
+            TestKilled: killed - rescore.AloneHung - rescore.AloneCrashed - rescore.AloneUnderRan,
+            HungAgain: rescore.AloneHung,
+            Unscored: status.Count(x => x == MutantStatus.Pending),
+            Kept: kept,
+            NotRead: held.Count - read.Count - kept,
+            Crashed: rescore.AloneCrashed,
+            UnderRan: rescore.AloneUnderRan);
+        ui.Note(
+            $"  alone     : {sweep.AloneTally.Lead} in {t.Elapsed.TotalSeconds:F1}s: {sweep.AloneTally.Outcome}");
     }
 
     private static async Task RecheckSnapshotKillsAsync(WarmSweep sweep, ColdPhaseOutcome coldOutcome, WorkerPool pool,
@@ -1700,6 +1822,12 @@ public static partial class Orchestrator
             return null;
         }
 
+        if (TimeoutRefusal(opts.Timeout ?? config.Timeout) is { } timeoutRefusal)
+        {
+            SetupLog.Refuse(timeoutRefusal);
+            return null;
+        }
+
         // A flag replaces the config's list, as a flag replaces any config value (ADR 0002).
         var projects = opts.Project ?? config.Projects;
         var project = projects?.FirstOrDefault();
@@ -2033,6 +2161,59 @@ public static partial class Orchestrator
         }
         problem = null;
         return (kept, Enumerable.Range(0, targets.Count).Where(i => reached.Contains(targets[i])).ToList());
+    }
+
+    /// <summary>What a red baseline leaves the user to choose (#856), the last lines of the run's failure: the failing
+    /// tests by Class.Method (a test's cases are one name), then the explicit ways on — fix them, leave their classes out
+    /// with --exclude-test-class, or, in a run of several suites, name the suites to run without this one. A red suite
+    /// always stops the run: on akka.net one timing test in suite 5 of 40 did, and Stu chose that it should, loudly.
+    /// </summary>
+    /// <param name="failed">The failed tests the coverage pass listed (<see cref="BaselineFailures.ReadFailed"/>), which
+    /// can be fewer than <paramref name="failedCount"/>.</param>
+    internal static List<string> RedBaselineChoices(string suite, int failedCount,
+        IReadOnlyList<BaselineFailures.FailedTest> failed, bool several)
+    {
+        const int named = 3;
+        // Class.Method: xUnit's name is qualified, TUnit's is the method's alone.
+        static string Short(BaselineFailures.FailedTest t)
+        {
+            var name = t.Name.IndexOf('(') is > 0 and var paren ? t.Name[..paren] : t.Name;
+            if (t.Class is not { Length: > 0 } cls)
+            {
+                return name;
+            }
+            var simple = cls[(cls.LastIndexOf('.') + 1)..];
+            return name.StartsWith(cls + ".", StringComparison.Ordinal) ? $"{simple}.{name[(cls.Length + 1)..]}"
+                : name.StartsWith(simple + ".", StringComparison.Ordinal) ? name
+                    : $"{simple}.{name}";
+        }
+
+        var lines = new List<string>();
+        var shorts = failed.Select(Short).ToList();
+        var shown = shorts.Distinct(StringComparer.Ordinal).Take(named).ToList();
+        if (shown.Count > 0)
+        {
+            var more = failedCount - shorts.Count(shown.Contains);
+            lines.Add($"failing in {suite}: {string.Join(", ", shown)}{(more > 0 ? $", and {more:N0} more" : "")}");
+        }
+
+        var tests = failedCount == 1 ? "test" : "tests";
+        lines.Add(
+            $"the run stops on a red baseline. To go on, choose one and rerun (--baseline-only re-checks without mutating):");
+        lines.Add($"  - fix the failing {tests}");
+        var classes = failed.Select(t => t.Class).OfType<string>().Where(c => c.Length > 0)
+            .Distinct(StringComparer.Ordinal).ToList();
+        lines.Add(failed.Count == failedCount && failed.All(t => t.Class is { Length: > 0 }) && classes is [var only]
+            ? $"  - leave them out: --exclude-test-class {ProjectPicker.Quote(only)}"
+            : classes.Count > 0
+                ? $"  - leave them out: --exclude-test-class <class> for each class they are in ("
+                    + string.Join(", ", classes.Take(named)) + (classes.Count > named ? ", …" : "") + ")"
+                : $"  - leave them out: --exclude-test-class <class> for each class they are in");
+        if (several)
+        {
+            lines.Add($"  - leave {suite} out: name the suites to run with --test-project");
+        }
+        return lines;
     }
 
     /// <summary>A run of several suites before any builds (#823): the TFM they share (<see cref="TfmPolicy.SharedTestsTf"/>),
@@ -2382,6 +2563,7 @@ public static partial class Orchestrator
         foreach (var t in targets)
         {
             t.CatalogBefore = File.Exists(t.CatalogPath) ? File.GetLastWriteTimeUtc(t.CatalogPath) : default;
+            t.BuildStarted = DateTime.UtcNow;
             TargetCompiles.Reset(t.CatalogPath);
         }
         bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false);
@@ -2417,7 +2599,7 @@ public static partial class Orchestrator
         var catalogs = new List<IReadOnlyList<Mutant>>();
         foreach (var t in targets)
         {
-            if (t.Finish(compiles[t], testDir, plan.Tf) is not { } catalog)
+            if (t.Finish(compiles[t], testDir, plan.Tf, plan.Bt.RecoverySaid) is not { } catalog)
             {
                 return null;
             }
@@ -2515,15 +2697,26 @@ public static partial class Orchestrator
         targetFileNames.Count == 1 ? targetFileNames[0] : $"{targetFileNames[0]} + {targetFileNames.Count - 1}";
 
     /// <summary>Why a single-pass build left no catalog for <paramref name="project"/> (no bail, nothing competing): a
-    /// suite that doesn't reference it as a project never compiles it, as a package consumer doesn't (#824:
-    /// timewarp-state's packaging suite); one that does had the compile skipped as up to date.</summary>
-    internal static string NoCatalogReason(string targetFileName, string project, string testsProject) =>
-        ProjectDiscovery.ReferenceClosure([testsProject], built: true).Contains(Path.GetFullPath(project))
-            ? $"single-pass build produced no mutant catalog for {targetFileName} — the target's compile was skipped "
-                + "as up-to-date (obj assembly not deletable?); rerun or use --test-assembly <dll>"
-            : $"single-pass build produced no mutant catalog for {targetFileName}: {Path.GetFileName(testsProject)} "
-                + $"doesn't reference {Path.GetFileName(project)} as a project, so its build never compiles it (a package "
-                + "reference builds nothing to instrument); pass --test-project for a test project that references it";
+    /// build that couldn't route its compile through the wrapper (<paramref name="notWrapped"/>, why) compiled it plain;
+    /// a build that compiled it (<paramref name="compiled"/>, its assembly) had the wrapper die before it wrote one, or
+    /// say nothing (#853: SageTUI's fsc-mutato ran out of memory), so the line names the <paramref name="catalog"/> it
+    /// looked for; a suite that doesn't reference it as a project never compiles it, as a package consumer doesn't
+    /// (#824: timewarp-state's packaging suite); one that does had the compile skipped as up to date.</summary>
+    internal static string NoCatalogReason(string targetFileName, string project, string testsProject,
+        string? compiled = null, string? catalog = null, string? notWrapped = null) =>
+        notWrapped is not null
+            ? $"single-pass build produced no mutant catalog for {targetFileName} at {catalog}: the build couldn't route "
+                + $"its compile through {BuildTooling.WrapperNameFor(project)}, so it compiled plain — {notWrapped}"
+            : compiled is not null
+                ? $"single-pass build compiled {targetFileName} ({compiled}) but no mutant catalog appeared at {catalog}: "
+                    + $"{BuildTooling.WrapperNameFor(project)} failed without saying why. Set MUTATO_LOG=<file> and rerun to "
+                    + "keep its log, and please report it"
+                : ProjectDiscovery.ReferenceClosure([testsProject], built: true).Contains(Path.GetFullPath(project))
+                    ? $"single-pass build produced no mutant catalog for {targetFileName} — the target's compile was skipped "
+                        + "as up-to-date (obj assembly not deletable?); rerun or use --test-assembly <dll>"
+                    : $"single-pass build produced no mutant catalog for {targetFileName}: {Path.GetFileName(testsProject)} "
+                        + $"doesn't reference {Path.GetFileName(project)} as a project, so its build never compiles it (a package "
+                        + "reference builds nothing to instrument); pass --test-project for a test project that references it";
 
     /// <summary>One target of a single-pass build: what its instrument cache and compile need before the build, and the
     /// checks its catalog must pass after it.</summary>
@@ -2564,6 +2757,16 @@ public static partial class Orchestrator
         public DateTime CatalogBefore
         {
             get; set;
+        }
+        /// <summary>When the build that compiles this target began: an obj assembly written since is this build's.</summary>
+        public DateTime BuildStarted
+        {
+            get; set;
+        }
+        /// <summary>Why the build can't route this target's compile through its wrapper, or null when it can.</summary>
+        public string? NotWrapped
+        {
+            get; init;
         }
         public InstrumentationRecovery? Recovery
         {
@@ -2623,6 +2826,7 @@ public static partial class Orchestrator
                 ObjDll = objDll,
                 Cache = cache,
                 Request = request with { CatalogPath = cache.CatalogPath },
+                NotWrapped = bt.NotWrappedWhy(project),
             };
         }
 
@@ -2647,10 +2851,13 @@ public static partial class Orchestrator
         bool skipSuspected;
 
         /// <summary>The target's catalog once the build is done, or null after saying why it can't be trusted.</summary>
-        public IReadOnlyList<Mutant>? Finish(IReadOnlyList<TargetCompile> compiles, string testDir, string? explicitTf)
+        /// <param name="said">The instrumentation records the run has said (<see cref="BuildTooling.RecoverySaid"/>).
+        /// </param>
+        public IReadOnlyList<Mutant>? Finish(IReadOnlyList<TargetCompile> compiles, string testDir, string? explicitTf,
+            ISet<string> said)
         {
             var catFile = CatalogPath;
-            var compiled = compiles.Count > 0 || RewrittenSince(catFile, CatalogBefore);
+            var compiled = compiles.Count > 0 || WrapperRanSince(catFile, CatalogBefore, BuildStarted);
             if (ObjMissingWarning(ObjDll, skipSuspected, compiled) is { } warning)
             {
                 SetupLog.Line(warning);
@@ -2675,7 +2882,7 @@ public static partial class Orchestrator
                 return null;
             }
             Generated = BuildTooling.ReportSkippedSources(catFile, TargetFileName, Cache.Persisted);
-            Recovery = BuildTooling.ReportRecovery(catFile, Cache.Persisted);
+            Recovery = BuildTooling.ReportRecovery(catFile, Cache.Persisted, said, (Project, Tf));
             if (Recovery is { Bailed: true } bailed)
             {
                 // A bail leaves no catalog, which used to be indistinguishable from a compile
@@ -2686,7 +2893,8 @@ public static partial class Orchestrator
             }
             if (!HasCatalog(catFile))
             {
-                SetupLog.Refuse(NoCatalogReason(TargetFileName, Project, TestsProject));
+                SetupLog.Refuse(NoCatalogReason(TargetFileName, Project, TestsProject,
+                    CompiledSince(ObjDll, BuildStarted), catFile, NotWrapped));
                 return null;
             }
             // The last word on #605, reused catalogs included: the catalog must describe the build the tests load.
@@ -2750,6 +2958,21 @@ public static partial class Orchestrator
 
     /// <summary>Whether the build wrote <paramref name="catFile"/>, last written at <paramref name="before"/> when it
     /// started (default: absent).</summary>
+    /// <summary><paramref name="objDll"/> when it was written at or after <paramref name="started"/>: the build compiled
+    /// it. Only the framework the wrapper was asked to instrument: another framework's compile passes through plain on
+    /// purpose. Null when it wasn't compiled.</summary>
+    internal static string? CompiledSince(string objDll, DateTime started) =>
+        File.Exists(objDll) && File.GetLastWriteTimeUtc(objDll) >= started ? objDll : null;
+
+    /// <summary>Whether the wrapper instrumented the target in the build that started at <paramref name="started"/>,
+    /// where no compile ledger says so (fsc-mutato keeps none): it rewrote the catalog, or wrote a recovery record. A
+    /// bail deletes the catalog and leaves only the record (#865 review), which must reach its reason, not read as a
+    /// compile the wrapper passed through.</summary>
+    internal static bool WrapperRanSince(string catFile, DateTime catalogBefore, DateTime started) =>
+        RewrittenSince(catFile, catalogBefore)
+        || File.Exists(InstrumentationRecovery.PathFor(catFile))
+        && File.GetLastWriteTimeUtc(InstrumentationRecovery.PathFor(catFile)) >= started;
+
     static bool RewrittenSince(string catFile, DateTime before) =>
         File.Exists(catFile) && File.GetLastWriteTimeUtc(catFile) != before;
 
@@ -3085,7 +3308,12 @@ public static partial class Orchestrator
     {
         ui.BaselineStarted();
         var firstPhase = RunTrace.Phase(run, "coverage.first", attempt: attempt);
-        var covWorker = await pool.SpawnAsync(why: "coverage");
+        // What the coverage worker's own copy of the tests' folder holds before it starts: read again after the
+        // pass, it says whether the suite writes there (#880). The copy is held here, not by the worker, so a worker
+        // killed mid-pass doesn't take it before it is read.
+        using var covFolder = pool.Folder.Fresh();
+        var folderBefore = OutputFolderPrint.Take(covFolder.Dir);
+        var covWorker = await pool.SpawnAsync(why: "coverage", folder: covFolder);
         if (covWorker is null)
         {
             firstPhase?.Stop();
@@ -3184,6 +3412,12 @@ public static partial class Orchestrator
             covWorker.Kill("hung");
         }
 
+        // Both passes have run in the worker's copy, so what they wrote is there to see.
+        if (cov is not null)
+        {
+            pool.Folder.Writes = OutputFolderPrint.Diff(folderBefore, OutputFolderPrint.Take(covFolder.Dir));
+        }
+
         // Read after the first pass too: a second pass that hangs kills the worker, and its peak with it.
         var peakBytes = Math.Max(afterFirst?.PeakBytes ?? 0, covWorker.Usage()?.PeakBytes ?? 0);
         await covWorker.ByeAsync();
@@ -3232,6 +3466,11 @@ public static partial class Orchestrator
 
     private sealed record SnapshotKill(Mutant M, IReadOnlyList<(string Uid, string File)> Failures, bool SuiteFinished);
 
+    /// <summary>A hard kill the scoring sweep held back as no verdict (#858): the mutant, its envelope ceiling, whether no
+    /// test of its own had started, how many times its tests' own time the limit that ended it allowed (0 when unknown),
+    /// and the kill it would have scored, which stands if the re-score doesn't reach it.</summary>
+    private sealed record HeldHardKill(Mutant M, int Envelope, bool NoTest, int Margin, Verdict Killed);
+
     /// <summary>What running failed tests alone showed, by mutant id. A mutant in neither set had every
     /// test pass.</summary>
     private sealed class AloneResults
@@ -3242,7 +3481,13 @@ public static partial class Orchestrator
         public readonly ConcurrentDictionary<int, (string Uid, string? Detail)> Killers = new();
     }
 
-    private enum SweepKind
+    /// <summary>Whether a sweep reads each mutant in a worker no other mutant ran in: the rechecks that re-decide a
+    /// reading, and have no clean replay or unreached re-read of their own to catch what an earlier mutant left cached
+    /// (#858).</summary>
+    internal static bool FreshWorkerEach(SweepKind kind) =>
+        kind is SweepKind.SharedFailureRecheck or SweepKind.AloneRescore;
+
+    internal enum SweepKind
     {
         /// <summary>The pass that scores the run.</summary>
         Scoring,
@@ -3252,7 +3497,10 @@ public static partial class Orchestrator
         SnapshotRecheck,
         /// <summary>Kills taken as read whose failure a fresh worker later failed to repeat for another mutant
         /// (<see cref="SharedFailures{T}"/>), each decided again in a fresh worker.</summary>
-        SharedFailureRecheck
+        SharedFailureRecheck,
+        /// <summary>Hard kills the scoring sweep held back as no verdict (<see cref="AloneRescore"/>), each read again
+        /// on one lane once nothing else runs (#858).</summary>
+        AloneRescore
     }
 
     private sealed class WarmSweep
@@ -3265,6 +3513,7 @@ public static partial class Orchestrator
             SweepKind.Audit => SweepTags.Audit,
             SweepKind.SnapshotRecheck => SweepTags.Snapshot,
             SweepKind.SharedFailureRecheck => SweepTags.SharedFailure,
+            SweepKind.AloneRescore => SweepTags.Alone,
             _ => SweepTags.Scoring
         };
 
@@ -3493,6 +3742,62 @@ public static partial class Orchestrator
         /// which files, for the snapshot survivors' recheck. No longer kills to re-decide.</summary>
         public readonly ConcurrentBag<SnapshotKill> SnapshotWithdrawn = new();
         public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
+
+        /// <summary>Hard kills this sweep held back as no verdict, by mutant id, for a reading alone once the sweep is
+        /// over (<see cref="AloneRescore"/>, #858).</summary>
+        public readonly ConcurrentDictionary<int, HeldHardKill> HeldForAlone = new();
+
+        /// <summary>Mutants the alone re-score left unscored: no test of theirs started there either (#858).</summary>
+        public int NoTestTwice;
+
+        // The alone re-score's run of hard kills again in a row, and whether it reached AloneRescore.StreakToStop: the
+        // lane then takes no more mutants, and those left keep the kill they were first read with.
+        private int hardAgainStreak;
+
+        /// <summary>How the alone re-score's readings ended, as it read them (#858): hung again (hard-killed or timed out
+        /// in a test), the worker crashed on its own, or killed as an under-run; and the mutants it took from its queue
+        /// but never ran, for want of a fresh worker.</summary>
+        public int AloneHung, AloneCrashed, AloneUnderRan;
+        public readonly ConcurrentDictionary<int, byte> AloneNotStarted = new();
+        private volatile bool stopAlone;
+
+        /// <summary>Whether the alone re-score stopped on <see cref="AloneRescore.StreakToStop"/> hangs in a row, rather
+        /// than for want of a worker.</summary>
+        public bool StoppedOnHangs => stopAlone;
+
+        /// <summary>The mutants this sweep never took from its queue: what the alone re-score left once it stopped.</summary>
+        public IReadOnlyCollection<Mutant> Untaken => queue.ToArray();
+
+        /// <summary>How the alone re-score of <see cref="HeldForAlone"/> came out (#858).</summary>
+        public AloneRescoreTally AloneTally;
+
+        /// <summary>Every warm run of the sweep so far was hard-killed with no test running (#820), as
+        /// <see cref="SweepStats.SystemicHardKills"/> reads it.</summary>
+        public bool Systemic => RunsAnswered == 0 && TestHardKills == 0 && SetupHardKills > 0;
+
+        /// <summary>Scores a held kill as it was read, as the sweep would have without holding it.</summary>
+        public void ScoreHeld(HeldHardKill h, VerdictLedger ledger)
+        {
+            var k = h.Killed;
+            ledger.Record(h.M.Id, k.Status, k.Millis, k.InferredReason, reason: k.Reason, overrun: k.Overrun);
+            Interlocked.Increment(ref CrashKilled);
+            HardKills.Add((h.M, h.Envelope));
+        }
+
+        /// <summary>A recheck sweep's timeouts and run outcomes, as this sweep's: the run's timeout totals, hard-kill
+        /// breakdown and systemic guard count them all.</summary>
+        public void TakeTimeouts(WarmSweep recheck)
+        {
+            foreach (var hard in recheck.HardKills)
+            {
+                HardKills.Add(hard);
+            }
+            Interlocked.Add(ref CrashKilled, recheck.CrashKilled);
+            Interlocked.Add(ref TimeoutKilled, recheck.TimeoutKilled);
+            Interlocked.Add(ref RunsAnswered, recheck.RunsAnswered);
+            Interlocked.Add(ref SetupHardKills, recheck.SetupHardKills);
+            Interlocked.Add(ref TestHardKills, recheck.TestHardKills);
+        }
         public readonly ConcurrentDictionary<int, int> BudgetOf = new(); // mutant id -> adaptive budget used (ms)
 
         /// <summary>The prediction's per-test dispatch term, for the run's own report of it.</summary>
@@ -3563,9 +3868,12 @@ public static partial class Orchestrator
             // each type first in each lane, which is exactly the variable under test. It costs
             // the LPT drain-tail optimisation, which the audit (a fraction of the catalog, run
             // while the cold phase is still going) can afford.
-            queue = new ConcurrentQueue<Mutant>(kind == SweepKind.Audit
-                ? warmCovered.OrderBy(m => budget.AdaptiveMs(covTests[m.Id]))
-                : warmCovered.OrderByDescending(m => budget.AdaptiveMs(covTests[m.Id])));
+            // The alone re-score (#858) keeps its caller's order, most doubtful first, since it may stop part way.
+            queue = new ConcurrentQueue<Mutant>(kind == SweepKind.AloneRescore
+                ? warmCovered
+                : kind == SweepKind.Audit
+                    ? warmCovered.OrderBy(m => budget.AdaptiveMs(covTests[m.Id]))
+                    : warmCovered.OrderByDescending(m => budget.AdaptiveMs(covTests[m.Id])));
         }
 
         /// <summary>Runs each named test by itself under its mutant. Tests that share a snapshot file run
@@ -4173,7 +4481,7 @@ public static partial class Orchestrator
         public SweepStats Stats() => new(WarmMs, TimeoutKilled, CrashKilled, Respawns, Requeued,
             UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
             new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues), ColdConfirmations, WarmFirstRechecks,
-            OffFlowRechecks, LanesMax, RunsAnswered, SetupHardKills, TestHardKills);
+            OffFlowRechecks, LanesMax, RunsAnswered, SetupHardKills, TestHardKills, AloneTally);
 
         /// <summary>The most lanes this sweep ran at once, and the fewest memory allowed once it was measured
         /// (0 when memory never held the sweep below its growth target).</summary>
@@ -4371,7 +4679,12 @@ public static partial class Orchestrator
         /// to run. The sweep waits on every lane, so a worker started after the last mutant held its end for a whole
         /// worker start, the other lanes idle. The gap closes whether or not the replacement started, since a lane
         /// without one ends.</summary>
-        private async Task<Worker?> SwapWorkerAsync(Worker worker, string why, LaneGap gap, int lane, bool midMutant)
+        /// <param name="ownFolder">The replacement decides something alone (a vet), so it gets a copy of the tests'
+        /// folder no other process has run in even where lane workers share one (#880). A swap mid-mutant always does,
+        /// as does every swap on a sweep that gives each mutant a fresh worker (<see cref="FreshWorkerEach"/>).
+        /// </param>
+        private async Task<Worker?> SwapWorkerAsync(Worker worker, string why, LaneGap gap, int lane, bool midMutant,
+            bool ownFolder = false)
         {
             gap.Open();
             worker.Kill(why);
@@ -4388,7 +4701,8 @@ public static partial class Orchestrator
 
             try
             {
-                var next = await pool.SpawnAsync(why: why);
+                var next = await pool.SpawnAsync(why: why,
+                    lane: !midMutant && !ownFolder && !FreshWorkerEach(sweepKind));
                 if (next is not null)
                 {
                     Interlocked.Increment(ref Respawns);
@@ -4445,7 +4759,9 @@ public static partial class Orchestrator
                 return;
             }
 
-            var worker = await pool.SpawnAsync(why: sweepKind == SweepKind.Scoring ? "lane" : SweepTag);
+            // A sweep that reads each mutant where nothing ran before it starts its lanes in copies of their own too.
+            var worker = await pool.SpawnAsync(why: sweepKind == SweepKind.Scoring ? "lane" : SweepTag,
+                lane: !FreshWorkerEach(sweepKind));
             if (worker is null)
             {
                 laneSpawnFailed = true;
@@ -4461,7 +4777,7 @@ public static partial class Orchestrator
             // The worker last read before a mutant: one not yet read is fresh, and says what a fresh lane holds (#643).
             Worker? lastSized = null;
 
-            while (!abort.IsCancellationRequested && lane <= allowedLanes && queue.TryDequeue(out var m))
+            while (!abort.IsCancellationRequested && lane <= allowedLanes && !stopAlone && queue.TryDequeue(out var m))
             {
                 var tmo = budget.AdaptiveMs(covTests[m.Id]);
                 var inact = budget.InactivityMs(covTests[m.Id]);
@@ -4602,11 +4918,16 @@ public static partial class Orchestrator
                     return true;
                 }
 
-                // A shared-failure recheck decides each mutant where nothing has run before it: a lane's first worker
-                // is, any later one is replaced first.
-                if (sweepKind == SweepKind.SharedFailureRecheck && ReferenceEquals(worker, lastSized)
-                    && !await MoveToFreshWorkerAsync("shared-failure"))
+                // A shared-failure recheck, and the alone re-score (#858), decide each mutant where nothing has run
+                // before it: a lane's first worker is, any later one is replaced first.
+                if (FreshWorkerEach(sweepKind) && ReferenceEquals(worker, lastSized)
+                    && !await MoveToFreshWorkerAsync(SweepTag))
                 {
+                    if (sweepKind == SweepKind.AloneRescore)
+                    {
+                        AloneNotStarted.TryAdd(m.Id, 0);
+                    }
+
                     return;
                 }
 
@@ -5147,7 +5468,10 @@ public static partial class Orchestrator
                                                                 ? "warm lane, re-scored after a cooperative timeout"
                                                                 : sweepKind == SweepKind.SnapshotRecheck
                                                                     ? "warm lane, re-decided alone after failing on a snapshot file"
-                                                                    : "warm lane";
+                                                                    : sweepKind == SweepKind.AloneRescore
+                                                                        ? "warm lane, re-scored alone after a hard kill "
+                                                                        + "that ran no test or ran beside other lanes"
+                                                                        : "warm lane";
 
                 void TraceVerdict(
                     MutantStatus verdict,
@@ -5203,28 +5527,80 @@ public static partial class Orchestrator
                     {
                         // truly stuck past cancellation -> killed; hard-kill + respawn.
                         var exitCode = worker.ExitCodeWithin(CrashExitWaitMs);
+                        var ranMs = worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs;
                         // A run killed with no test running is measured by nothing (#820): it was stuck in the suite's
                         // set-up or teardown, which no budget counts, so the history can't reuse it as a hang. One
                         // killed in a test is measured by the time its tests ran, as the worker's budget is.
                         var overrun = worker.Prg && worker.LastRunEndedIdle && exitCode is null
                             ? 0
-                            : HardKillOverrun(exitCode, worker.Prg,
-                                worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs, tmo, inact,
+                            : HardKillOverrun(exitCode, worker.Prg, ranMs, tmo, inact,
                                 expectedMs, budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null,
                                 OverstayOverrun());
-                        ledger.Record(m.Id, MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
-                            // No RES at all: the worker crashed, closed its pipe, went silent past the
-                            // inactivity window, or overran the total budget. Which one is not knowable
-                            // here, so the reason names the limits without claiming one expired.
-                            reason: $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
-                                + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)",
-                            overrun: overrun);
-                        Interlocked.Increment(ref CrashKilled);
-                        TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
-                        HardKills.Add((m, envelope));
-                        if (!auditPass)
+                        var noTest = worker.Prg && !worker.LastRunStarted;
+                        var killed = new Verdict(MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
+                            // No RES at all: which of crash, silence or budget ended it, as the overrun reads it (#857).
+                            Reason: $"{path}: hard-killed — the worker returned no verdict: "
+                                + HardKillCause(exitCode, worker.Prg, worker.LastRunEndedIdle, ranMs, tmo, inact,
+                                    ResGraceMs),
+                            Overrun: overrun);
+                        // What a busy machine had to slow the run by to end it so (#858): the overstaying test's own
+                        // margin when the worker named it, the run's otherwise.
+                        var margin = exitCode == WarmHostLoop.OverstayExitCode && worker.LastRunOverstayed is { } named
+                            && budget.TryOverstayOverrunOf(named, tmo, out var own)
+                            ? own
+                            : overrun;
+                        if (sweepKind == SweepKind.Scoring && !confirmCold.Contains(m.Id)
+                            && AloneRescore.HoldsHardKill(exitCode, worker.Prg, worker.LastRunStarted, LanesMax > 1))
                         {
-                            ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
+                            // No verdict yet: read again alone once the sweep is over, which decides it.
+                            ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
+                            HeldForAlone[m.Id] = new HeldHardKill(m, envelope, noTest, margin, killed);
+                            TraceVerdict(MutantStatus.Pending, "held-for-alone", 0, 0);
+                            if (!auditPass)
+                            {
+                                ui.WarmFinished(lane, m, MutantStatus.Pending, coopTimeout: false, hardKill: true);
+                            }
+                        }
+                        else if (sweepKind == SweepKind.AloneRescore
+                            && AloneRescore.NoTestAlone(exitCode, worker.Prg, worker.LastRunStarted))
+                        {
+                            // Alone too, no test of its own started: nothing ran that could decide it, so it stays
+                            // unscored (#858). Not a crash of the worker's own, which is the mutant's doing.
+                            ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds,
+                                reason: $"{path}: hard-killed before any of its tests started, beside other lanes and "
+                                + "again alone; no test ran, so it is unscored");
+                            Interlocked.Increment(ref NoTestTwice);
+                            Interlocked.Exchange(ref hardAgainStreak, 0);
+                            TraceVerdict(MutantStatus.Pending, "no-test-twice", 0, 0);
+                        }
+                        else
+                        {
+                            ledger.Record(m.Id, killed.Status, killed.Millis, killed.InferredReason, reason: killed.Reason,
+                                overrun: killed.Overrun);
+                            if (sweepKind == SweepKind.AloneRescore)
+                            {
+                                // A crash of the worker's own is the mutant's verdict, not a hang: it breaks the run.
+                                if (!AloneRescore.IsHang(exitCode))
+                                {
+                                    Interlocked.Increment(ref AloneCrashed);
+                                    Interlocked.Exchange(ref hardAgainStreak, 0);
+                                }
+                                else
+                                {
+                                    Interlocked.Increment(ref AloneHung);
+                                    if (Interlocked.Increment(ref hardAgainStreak) >= AloneRescore.StreakToStop)
+                                    {
+                                        stopAlone = true;
+                                    }
+                                }
+                            }
+                            Interlocked.Increment(ref CrashKilled);
+                            TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
+                            HardKills.Add((m, envelope));
+                            if (!auditPass)
+                            {
+                                ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
+                            }
                         }
                     }
                     worker = await SwapWorkerAsync(worker, "hard-kill", gap, lane, midMutant: false);
@@ -5237,7 +5613,28 @@ public static partial class Orchestrator
                     continue;
                 }
                 Interlocked.Add(ref WarmMs, t.ElapsedMilliseconds);
-                if (r.Cancelled && !killRecheckToCold) // cooperative timeout (worker still alive); a fresh read's goes cold
+                // Alone, an answer with no test of the mutant's own run is no verdict, as a hard kill before one is
+                // (#858): left unscored, never the under-run's or the timeout's Killed.
+                bool noTestAlone = sweepKind == SweepKind.AloneRescore
+                    && AloneRescore.AnsweredNoTest(r, worker.Prg, worker.LastRunStarted);
+                // Alone, a cooperative timeout in a test is a hang confirmed as much as a hard kill is; any other answer
+                // breaks the run of them (#858).
+                if (sweepKind == SweepKind.AloneRescore)
+                {
+                    if (!r.Cancelled || noTestAlone)
+                    {
+                        Interlocked.Exchange(ref hardAgainStreak, 0);
+                    }
+                    else
+                    {
+                        Interlocked.Increment(ref AloneHung);
+                        if (Interlocked.Increment(ref hardAgainStreak) >= AloneRescore.StreakToStop)
+                        {
+                            stopAlone = true;
+                        }
+                    }
+                }
+                if (r.Cancelled && !killRecheckToCold && !noTestAlone) // cooperative timeout (worker still alive); a fresh read's goes cold
                 {
                     Interlocked.Increment(ref TimeoutKilled);
                 }
@@ -5279,6 +5676,14 @@ public static partial class Orchestrator
                     CleanReplayCold.TryAdd(m.Id, 0);
                     DeferToCold(m, t.ElapsedMilliseconds, ref CleanReplaysToCold, coldVerdict: true);
                 }
+                else if (noTestAlone)
+                {
+                    status = MutantStatus.Pending;
+                    ledger.Record(m.Id, status, t.ElapsedMilliseconds,
+                        reason: $"{path}: no test of its own ran, beside other lanes and again alone, so it is unscored");
+                    Interlocked.Increment(ref NoTestTwice);
+                    TraceVerdict(status, "no-test-twice", r.Passed, r.Failed);
+                }
                 else if (r.UnderRan(tests.Length))
                 {
                     // Still short after the definitive re-run: the covering tests never ran, so
@@ -5288,6 +5693,11 @@ public static partial class Orchestrator
                     // nothing ("run nothing -> exit 0 -> false Survived"). Never a clean survivor.
                     Interlocked.Increment(ref UnderRanKilled);
                     status = MutantStatus.Killed;
+                    if (sweepKind == SweepKind.AloneRescore)
+                    {
+                        Interlocked.Increment(ref AloneUnderRan);
+                    }
+
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds, "covering tests under-ran",
                         reason: $"{path}: covering tests under-ran — {r.Ran} of {tests.Length} ran, twice");
                     TraceVerdict(status, "under-ran", r.Passed, r.Failed);
@@ -5344,8 +5754,9 @@ public static partial class Orchestrator
                     // ONCE, so a genuine hang costs one confirmation rerun and never a loop —
                     // it re-times-out wherever it lands next and keeps its Killed.
                     // Not a fresh read's timeout sent on to a cold run (#611): that run decides it, and a warm rerun
-                    // as well would race it for the verdict.
-                    if (RunHistory.RequeuesTimeout(r.Cancelled, killRecheckToCold, requeuedOnce.ContainsKey(m.Id))
+                    // as well would race it for the verdict. Nor one read alone (#858), with nothing to move past.
+                    if (sweepKind != SweepKind.AloneRescore
+                        && RunHistory.RequeuesTimeout(r.Cancelled, killRecheckToCold, requeuedOnce.ContainsKey(m.Id))
                         && requeuedOnce.TryAdd(m.Id, 0))
                     {
                         Interlocked.Increment(ref TimeoutRequeues);
@@ -5439,7 +5850,8 @@ public static partial class Orchestrator
                         _ when poisonedBy is null && fileReadVoided => "first-touch-read-voided",
                         _ => "clean-replay-poisoned",
                     };
-                    worker = await SwapWorkerAsync(worker, why, gap, lane, midMutant: false);
+                    worker = await SwapWorkerAsync(worker, why, gap, lane, midMutant: false,
+                        ownFolder: poisonedBy is { } vetting && !replayable.ContainsKey(vetting));
                     if (worker is null)
                     {
                         return;
@@ -5705,6 +6117,9 @@ public static partial class Orchestrator
                     bool withBail)
                 {
                     hangLimitMs = 0;
+                    // A copy of the tests' folder no other process has run in (#880), removed once the attempt
+                    // is over (after its process, which is disposed first).
+                    using var folder = pool.Folder.Fresh();
                     ProcessStartInfo psi;
                     if (TestHostRegistry.Info(effHost).ColdViaWorker)
                     {
@@ -5714,18 +6129,20 @@ public static partial class Orchestrator
                         // nothing, exit 0, and score every cold mutant Survived. Preferred everywhere
                         // else because a bare exec keeps mutato out of the loop: it cannot stop at the
                         // first failure, and it cannot tell a hung suite from a slow one.
-                        psi = pool.ColdRunPsi();
+                        psi = pool.ColdRunPsi(folder);
                     }
                     else
                     {
+                        // From its folder, as a worker starts: a test that writes beside itself writes into the copy.
                         psi = new ProcessStartInfo("dotnet")
                         {
                             RedirectStandardOutput = true,
                             RedirectStandardError = true,
-                            UseShellExecute = false
+                            UseShellExecute = false,
+                            WorkingDirectory = folder.Dir,
                         };
                         psi.ArgumentList.Add("exec");
-                        psi.ArgumentList.Add(tests);
+                        psi.ArgumentList.Add(folder.Tests);
                         foreach (var a in execFilter)
                         {
                             psi.ArgumentList.Add(a);
@@ -6035,7 +6452,7 @@ public static partial class Orchestrator
         long WarmMs, int TimeoutKilled, int CrashKilled, int Respawns, int Requeued, int UnderRanKilled,
         IReadOnlyList<(Mutant M, int Ceiling)> HardKills, IReadOnlyDictionary<int, int> BudgetOf,
         WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks, int OffFlowRechecks, int LanesMax,
-        int RunsAnswered, int SetupHardKills, int TestHardKills)
+        int RunsAnswered, int SetupHardKills, int TestHardKills, AloneRescoreTally Alone = default)
     {
         /// <summary>Every warm run of the sweep was hard-killed with no test running (#820): stuck in the suite's
         /// set-up, not on a mutant, so its kills score nothing. The number of those runs, or 0.</summary>
@@ -6051,7 +6468,7 @@ public static partial class Orchestrator
             a.Recycles.Plus(b.Recycles), a.ColdConfirmations + b.ColdConfirmations,
             a.WarmFirstRechecks + b.WarmFirstRechecks, a.OffFlowRechecks + b.OffFlowRechecks,
             Math.Max(a.LanesMax, b.LanesMax), a.RunsAnswered + b.RunsAnswered, a.SetupHardKills + b.SetupHardKills,
-            a.TestHardKills + b.TestHardKills);
+            a.TestHardKills + b.TestHardKills, a.Alone.Plus(b.Alone));
     }
 
     /// <summary>The presentation-time extras the report tail needs BESIDES the outcome — plan
@@ -6178,7 +6595,8 @@ public static partial class Orchestrator
             RecheckSkippedS: ctx.RecheckSkippedS,
             Unverified: outcome.Unverified,
             Leak: failing is [{ Leak: { } leak }] ? leak : null,
-            SystemicHardKills: sweep.SystemicHardKills));
+            SystemicHardKills: sweep.SystemicHardKills,
+            Alone: sweep.Alone));
         if (ctx.Audit is { Clean: false } bad)
         {
             // Name the mutants. "Some verdicts are unreliable" is not actionable; "these ones flipped,
@@ -6375,7 +6793,7 @@ public static partial class Orchestrator
         {
             WriteArtifact(jf, ReportSchema.BuildReport(
                 outcome, plan.Config.Thresholds?.High, plan.ThresholdBreak, reportedCoverage ??= ctx.ReportedCoverage(),
-                ctx.Tests));
+                ctx.Tests, ctx.TargetOf));
             ui.Report($"  Stryker JSON: {jf}");
         }
         if (htmlPath is { } hf)
@@ -6411,7 +6829,7 @@ public static partial class Orchestrator
         IReadOnlyList<string> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
             ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked,
             // Contained only when one suite failed its second pass, as the summary row says (#685).
-            leakSpreads: failing.Count > 1, systemicHardKills: sweep.SystemicHardKills);
+            leakSpreads: failing.Count > 1, systemicHardKills: sweep.SystemicHardKills, alone: sweep.Alone);
     }
 
     private static void WriteArtifact(string path, string content)

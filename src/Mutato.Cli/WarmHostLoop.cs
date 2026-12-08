@@ -506,12 +506,14 @@ internal static class WarmHostLoop
                 lock (gate)
                 {
                     poisoned = true;
+                    // The woven deadline first: the cancel runs the host's callbacks inline, which can end the whole
+                    // run, disarm it, and go on to the next run's arm before returning here (#857).
+                    MutantContext.ArmDeadline(1);
                     try
                     {
                         cts.Cancel();
                     }
                     catch (ObjectDisposedException) { }
-                    MutantContext.ArmDeadline(1);
                 }
             }
             // Per-test overstay watchdog: each covering test carries its OWN budget (from its
@@ -602,7 +604,9 @@ internal static class WarmHostLoop
                             // woven deadline). If still stuck shortly after, the wait is native/
                             // uncancellable — exit so the orchestrator respawns (~0.13s) instead
                             // of riding the mutant's total budget. Grace is verdict-neutral
-                            // (hard-kill and coop kill both score Killed).
+                            // (hard-kill and coop kill both score Killed). Named first, so a hard kill is
+                            // measured against this test's own time (#858).
+                            WorkerProtocol.Overstay(ipc, cmd.MutantId, kv.Key);
                             Poison();
                             await Task.Delay(500).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)

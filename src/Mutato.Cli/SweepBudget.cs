@@ -51,6 +51,10 @@ internal sealed class SweepBudget
     // starts killing unmutated covering tests.
     private const double MinHeadroom = 2.0;
     private const int MutantBudgetFloorMs = 1500;
+
+    /// <summary>The least --timeout, in whole seconds, that clears <see cref="MutantBudgetFloorMs"/>: a ceiling under the
+    /// floor leaves no budget between the two, and a run is refused before it starts.</summary>
+    internal const int MinTimeoutSec = (MutantBudgetFloorMs + 999) / 1000;
     // Per-covering-test budget bounds (each test travels with its own budget).
     private const int TestBudgetFloorMs = 1000;
     private const int PipelineSlackMs = 500;
@@ -241,9 +245,26 @@ internal sealed class SweepBudget
     /// even when the mutant is also covered by legitimately slow tests (which get their own
     /// big budgets).</summary>
     public (string Uid, int BudgetMs)[] PerTestBudgets(IReadOnlyList<string> coveringTests, int mutantBudgetMs) =>
-        coveringTests.Select(u =>
-            (Uid: u, BudgetMs: (int)Math.Clamp(
-                BaselineHeadroom * caseMs.GetValueOrDefault(u) + PipelineSlackMs,
-                TestBudgetFloorMs,
-                mutantBudgetMs))).ToArray();
+        coveringTests.Select(u => (Uid: u, BudgetMs: TestBudgetMs(u, mutantBudgetMs))).ToArray();
+
+    private int TestBudgetMs(string uid, int mutantBudgetMs) =>
+        (int)Math.Clamp(BaselineHeadroom * caseMs.GetValueOrDefault(uid) + PipelineSlackMs, TestBudgetFloorMs,
+            mutantBudgetMs);
+
+    /// <summary>The whole multiple of its own baseline that <paramref name="uid"/>'s <see cref="PerTestBudgets"/> budget
+    /// allows: what a busy machine must slow that one test by before the worker's watchdog ends the run on it, when the
+    /// worker named it (#858). <see cref="TryOverstayOverrun"/> takes the least over the covering set instead, which a
+    /// slow test in the set holds down even when a fast one overstayed. False when the coverage pass didn't measure it.
+    /// </summary>
+    public bool TryOverstayOverrunOf(string uid, int mutantBudgetMs, out int overrun)
+    {
+        overrun = 0;
+        if (!caseMs.TryGetValue(uid, out var ms))
+        {
+            return false;
+        }
+
+        overrun = RunHistory.Overrun(TestBudgetMs(uid, mutantBudgetMs), Math.Max(1, (long)Math.Round(ms)));
+        return true;
+    }
 }
