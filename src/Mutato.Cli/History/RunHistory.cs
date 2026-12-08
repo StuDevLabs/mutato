@@ -614,12 +614,6 @@ internal sealed class RunHistory
                 : failed > 0 && !cancelled && killerNamed ? FreshReadEnd.NamedKill
                     : FreshReadEnd.Unvouched;
 
-    /// <summary>Whether a warm timeout is withdrawn and re-run once later in the sweep: yes, the first time,
-    /// unless a fresh read's timeout went on to a cold full-suite run, which decides it; a warm rerun as well would
-    /// write a second verdict over the cold one's.</summary>
-    public static bool RequeuesTimeout(bool cancelled, bool deferredCold, bool requeuedBefore) =>
-        cancelled && !deferredCold && !requeuedBefore;
-
     /// <summary>The route and covering key the history records a verdict under: as the run planned, unless a fresh read
     /// sent it on to a cold full-suite run, which the whole suite decided, so it is a cold verdict, reusable only
     /// under the same suite.</summary>

@@ -10,22 +10,6 @@ using Mutato.Cli.Verdicts;
 
 namespace Mutato.Cli.Sweep;
 
-internal enum SweepKind
-{
-    /// <summary>The pass that scores the run.</summary>
-    Scoring,
-    /// <summary>The isolation audit: its own ledger, in the opposite order.</summary>
-    Audit,
-    /// <summary>Kills that named a snapshot file, decided again with nothing else running.</summary>
-    SnapshotRecheck,
-    /// <summary>Kills taken as read whose failure a fresh worker later failed to repeat for another mutant
-    /// (<see cref="SharedFailures{T}"/>), each decided again in a fresh worker.</summary>
-    SharedFailureRecheck,
-    /// <summary>Hard kills the scoring sweep held back as no verdict (<see cref="AloneRescore"/>), each read again
-    /// on one lane once nothing else runs.</summary>
-    AloneRescore
-}
-
 // The warm phase: coverage-filtered mutants sharded across N worker lanes.
 // A mutant that hangs (a delay or wait that BLOCKS rather than spins, which the
 // loop guard can't catch) is a TIMEOUT
@@ -749,7 +733,6 @@ internal sealed class WarmSweep
     /// <summary>A kill whose first failure came after a woven guard threw: the deadline, not an assertion,
     /// ended its run. The worker says so (RunResult.GuardKill), because not every host names the exception
     /// type in its failure text.</summary>
-    private static bool IsGuardKill(RunResult r) => r is { Failed: > 0, Cancelled: false, GuardKill: true };
 
     // Not a guard kill: the worker's mark covers the hosts whose failure text carries only the
     // exception's message, and the text check the rest.
@@ -1372,6 +1355,28 @@ internal sealed class WarmSweep
         }
 
         coldQueue!.TryWrite(m);
+    }
+
+    /// <summary>The counter a mutant sent on to a cold run for <paramref name="why"/> is added to.</summary>
+    private ref int ColdCounter(ColdReason why)
+    {
+        switch (why)
+        {
+            case ColdReason.WarmFirst:
+                return ref ColdConfirmations;
+            case ColdReason.Unreached:
+                return ref UnreachedToCold;
+            case ColdReason.FirstTouchRead:
+                return ref FirstTouchReadToCold;
+            case ColdReason.UnreachedFreshNever:
+                return ref UnreachedFreshNeverToCold;
+            case ColdReason.UnreachedFirstFresh:
+                return ref UnreachedFirstFreshToCold;
+            case ColdReason.CleanReplay:
+                return ref CleanReplaysToCold;
+            default:
+                return ref KillRechecksToCold;
+        }
     }
 
     private async Task DriveAsync(int lane)
@@ -2244,126 +2249,65 @@ internal sealed class WarmSweep
                 continue;
             }
             Interlocked.Add(ref WarmMs, t.ElapsedMilliseconds);
-            // A kill a deadline guard ended, not an assertion: a timeout by another name.
-            var deadlineKill = IsGuardKill(r) || r is { Cancelled: false, Failed: > 0 }
-                && r.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) == true;
-            // Alone, an answer with no test of the mutant's own run is no verdict, as a hard kill before one is:
-            // left unscored, never the under-run's or the timeout's Killed.
-            bool noTestAlone = sweepKind == SweepKind.AloneRescore
-                && AloneRescore.AnsweredNoTest(r, worker.Prg, worker.LastRunStarted);
-            // Alone, a cooperative timeout in a test or a deadline guard's kill is hung again. Whether
-            // the read confirmed the kill is counted once its verdict is known, below.
-            if (sweepKind == SweepKind.AloneRescore && (r.Cancelled || deadlineKill) && !noTestAlone)
+            var settled = MutantDecision.Settle(
+                new WarmReading(r, tests.Length, sweepKind, confirmCold.Contains(m.Id),
+                    new FreshReads(killRecheckToCold, unreachedFirstFresh, unreachedFreshToCold, firstTouchRead,
+                        unreachedRecheck), cleanReplayToCold, worker.Prg, worker.LastRunStarted,
+                    requeuedOnce.ContainsKey(m.Id), HeldForAlone.ContainsKey(m.Id), LanesMax > 1, path, tmo,
+                    t.ElapsedMilliseconds, WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun())),
+                () => BesideSpin(lane, t.Elapsed));
+            if (settled.Hung)
             {
                 Interlocked.Increment(ref AloneHung);
             }
-            if (r.Cancelled && !killRecheckToCold && !noTestAlone) // cooperative timeout (worker still alive); a fresh read's goes cold
+            if (settled.CountsTimeout)
             {
                 Interlocked.Increment(ref TimeoutKilled);
             }
 
-            MutantStatus status;
-            if (confirmCold.Contains(m.Id) && !r.Cancelled && r.Failed == 0)
+            var status = settled.Verdict.Status;
+            switch (settled.Kind)
             {
-                // Not a survivor yet: the context outside any test hasn't been replayed. Nor
-                // does an under-run earn the conservative kill below, when a run that can
-                // observe the answer is on offer. Pending until the cold run decides, so a
-                // Ctrl-C leaves it unscored.
-                status = MutantStatus.Pending;
-                TraceVerdict(status, "warm-first", r.Passed, r.Failed);
-                DeferToCold(m, t.ElapsedMilliseconds, ref ColdConfirmations, coldVerdict: false);
-            }
-            else if (killRecheckToCold)
-            {
-                // Killed in the fresh read with nothing to vouch for the kill (its test fails alone with no mutant
-                // active, or no test is named, or it timed out or under-ran): no evidence either way, so the cold
-                // full-suite run decides, as it does a warm-first survivor's. So does an unreached survivor whose
-                // point the fresh read didn't run either.
-                status = MutantStatus.Pending;
-                TraceVerdict(status, unreachedFreshToCold ? "unreached-fresh-never" : "kill-recheck-control",
-                    r.Passed, r.Failed);
-                DeferToCold(m, t.ElapsedMilliseconds,
-                    ref unreachedFirstFresh ? ref UnreachedFirstFreshToCold
-                        : ref unreachedFreshToCold ? ref UnreachedFreshNeverToCold
-                        : ref firstTouchRead ? ref FirstTouchReadToCold
-                            : ref unreachedRecheck ? ref UnreachedToCold : ref KillRechecksToCold,
-                        coldVerdict: true);
-            }
-            else if (cleanReplayToCold)
-            {
-                // A warm kill whose test failed again with no mutant active, that passed every covering test in a
-                // fresh worker: the whole suite decides whether the mutant's own build-up or a leftover failed it.
-                // Recorded as a cold verdict, as a fresh read's unvouched kill is.
-                status = MutantStatus.Pending;
-                TraceVerdict(status, "clean-replay-cold", r.Passed, r.Failed);
-                CleanReplayCold.TryAdd(m.Id, 0);
-                DeferToCold(m, t.ElapsedMilliseconds, ref CleanReplaysToCold, coldVerdict: true);
-            }
-            else if (noTestAlone)
-            {
-                status = MutantStatus.Pending;
-                ledger.Record(m.Id, status, t.ElapsedMilliseconds,
-                    reason: $"{path}: no test of its own ran, beside other lanes and again alone, so it is unscored");
-                Interlocked.Increment(ref NoTestTwice);
-                TraceVerdict(status, "no-test-twice", r.Passed, r.Failed);
-            }
-            else if (r.UnderRan(tests.Length))
-            {
-                // Still short after the definitive re-run: the covering tests never ran, so
-                // this is not a proven survivor. Score Killed — the conservative verdict this
-                // codebase gives every warm run it cannot trust (broken pipe, stuck host), and
-                // the same direction the cold path takes when a scoped run would exercise
-                // nothing ("run nothing -> exit 0 -> false Survived"). Never a clean survivor.
-                Interlocked.Increment(ref UnderRanKilled);
-                status = MutantStatus.Killed;
-                if (sweepKind == SweepKind.AloneRescore)
-                {
-                    Interlocked.Increment(ref AloneUnderRan);
-                }
+                case Settled.ToCold:
+                    TraceVerdict(status, settled.Trace, r.Passed, r.Failed);
+                    if (settled.Cold == ColdReason.CleanReplay)
+                    {
+                        CleanReplayCold.TryAdd(m.Id, 0);
+                    }
 
-                ledger.Record(m.Id, status, t.ElapsedMilliseconds, "covering tests under-ran",
-                    reason: $"{path}: covering tests under-ran — {r.Ran} of {tests.Length} ran, twice");
-                TraceVerdict(status, "under-ran", r.Passed, r.Failed);
-            }
-            else if (sweepKind == SweepKind.Scoring && !confirmCold.Contains(m.Id) && (r.Cancelled || deadlineKill)
-                && BesideSpin(lane, t.Elapsed) is var spunHere
-                && AloneRescore.HoldsTimeout(r.Cancelled, requeuedOnce.ContainsKey(m.Id), LanesMax > 1, spunHere,
-                    noTestStarted: worker.Prg && !worker.LastRunStarted))
-            {
-                // A cooperative timeout beside other lanes on its second reading, a deadline guard's kill beside
-                // other lanes on its first, or either beside another lane's spin: a neighbour's mutant can do that,
-                // so no verdict yet. Read again alone once the sweep is over.
-                status = MutantStatus.Pending;
-                var overrun = WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun());
-                var killed = new Verdict(MutantStatus.Killed, t.ElapsedMilliseconds,
-                    r.Cancelled ? "cooperative timeout" : null, r.Cancelled ? null : r.KilledBy,
-                    VerdictReason.Warm(path, r, tmo), r.Cancelled ? overrun : 0, DeadlineEnded: !r.Cancelled);
-                if (r.Cancelled)
-                {
-                    // Counted at the top of the loop; the reading alone counts it again if it times out there.
-                    Interlocked.Decrement(ref TimeoutKilled);
-                }
-                ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
-                HeldForAlone[m.Id] = new HeldKill(m, envelope, NoTest: false, overrun, killed, Hard: false,
-                    spunHere);
-                TraceVerdict(status, "held-for-alone", r.Passed, r.Failed);
-            }
-            else
-            {
-                status = (r.Failed > 0 || r.Cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
-                ledger.Record(m.Id, status, t.ElapsedMilliseconds, r.Cancelled ? "cooperative timeout" : null,
-                    killedBy: r.Cancelled ? null : r.KilledBy, reason: VerdictReason.Warm(path, r, tmo),
-                    deadlineEnded: status == MutantStatus.Killed && deadlineKill,
-                    overrun: r.Cancelled ? WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun()) : 0);
-                TraceVerdict(status, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed,
-                    requeued: mutantSpan is not null && r.Cancelled && !requeuedOnce.ContainsKey(m.Id));
-                // A shared-failure recheck runs lanes side by side too, so its snapshot kills go to the same recheck.
-                if (sweepKind is SweepKind.Scoring or SweepKind.SharedFailureRecheck && status == MutantStatus.Killed
-                    && r.SnapshotFile is { } file)
-                {
-                    SnapshotKills[m.Id] =
-                        new SnapshotKill(m, r.KilledBy is { } uid ? [(uid, file)] : [], SuiteFinished: false);
-                }
+                    DeferToCold(m, settled.Verdict.Millis, ref ColdCounter(settled.Cold), settled.ColdVerdict);
+                    break;
+                case Settled.Held:
+                    ledger.Record(m.Id, settled.Verdict);
+                    HeldForAlone[m.Id] = new HeldKill(m, envelope, NoTest: false, settled.Margin, settled.HeldKill,
+                        Hard: false, settled.Spun);
+                    TraceVerdict(status, settled.Trace, r.Passed, r.Failed);
+                    break;
+                default:
+                    if (settled.Kind == Settled.NoTestTwice)
+                    {
+                        Interlocked.Increment(ref NoTestTwice);
+                    }
+                    else if (settled.Kind == Settled.UnderRan)
+                    {
+                        Interlocked.Increment(ref UnderRanKilled);
+                        if (sweepKind == SweepKind.AloneRescore)
+                        {
+                            Interlocked.Increment(ref AloneUnderRan);
+                        }
+                    }
+
+                    ledger.Record(m.Id, settled.Verdict);
+                    TraceVerdict(status, settled.Trace, r.Passed, r.Failed,
+                        requeued: settled.Kind == Settled.Scored && mutantSpan is not null && r.Cancelled
+                        && !requeuedOnce.ContainsKey(m.Id));
+                    if (settled.SnapshotKill)
+                    {
+                        SnapshotKills[m.Id] = new SnapshotKill(m,
+                            r.KilledBy is { } uid ? [(uid, r.SnapshotFile!)] : [], SuiteFinished: false);
+                    }
+
+                    break;
             }
             if (!auditPass)
             {
@@ -2401,12 +2345,9 @@ internal sealed class WarmSweep
                 // moves the mutant past the window the squeeze occupied.
                 //
                 // ONCE, so a genuine hang costs one confirmation rerun and never a loop —
-                // it re-times-out wherever it lands next and keeps its Killed.
-                // Not a fresh read's timeout sent on to a cold run: that run decides it, and a warm rerun
-                // as well would race it for the verdict. Nor one read alone, with nothing to move past.
-                if (sweepKind != SweepKind.AloneRescore && !HeldForAlone.ContainsKey(m.Id)
-                    && RunHistory.RequeuesTimeout(r.Cancelled, killRecheckToCold, requeuedOnce.ContainsKey(m.Id))
-                    && requeuedOnce.TryAdd(m.Id, 0))
+                // it re-times-out wherever it lands next and keeps its Killed. Which timeouts
+                // are requeued is the decision's (Settlement.Requeue).
+                if (settled.Requeue && requeuedOnce.TryAdd(m.Id, 0))
                 {
                     Interlocked.Increment(ref TimeoutRequeues);
                     // The requeue WITHDRAWS this mutant's timeout verdict, so the timeout it
@@ -2447,7 +2388,7 @@ internal sealed class WarmSweep
                     Interlocked.Increment(ref BurstRecycles);
                 }
             }
-            else if (r.UnderRan(tests.Length) || IsGuardKill(r))
+            else if (r.UnderRan(tests.Length) || MutantDecision.IsGuardKill(r))
             {
                 // A guard kill ran until the watchdog fired its deadline, so its elapsed is the
                 // watchdog's, not the worker's pace, and far above its prediction. Read
