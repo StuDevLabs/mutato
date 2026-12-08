@@ -14,7 +14,7 @@ public class InjectedCodeHintTests
     public async Task A_failure_naming_the_injected_runtime_says_the_test_inspected_the_instrumented_assembly()
     {
         // An AOT guard's failure, as a real baseline reported it.
-        var hint = Orchestrator.InjectedCodeHint([
+        var hint = SuiteBaseline.InjectedCodeHint([
             "Other.Tests.Flaky — Assert.Equal() Failure",
             "LocalStack.Client.Extensions.Tests.ReflectionFreeAssemblyTests.Libraries_Should_Call_Runtime_Reflection_Only_From_RequiresUnreferencedCode_Methods — "
             + "Mutato.MutantContext.ReserveIsCoreClrs -> System.Reflection.Assembly.GetType ¶ Mutato.MutantContext.ReserveIsCoreClrs -> System.Type.GetType",
@@ -34,7 +34,7 @@ public class InjectedCodeHintTests
     public async Task A_failure_of_the_injected_runtime_itself_is_not_called_an_inspection(string failure)
     {
         // Its own code failing in the test is mutato's bug, not a scan that found it: keep the test, report the bug.
-        var hint = Orchestrator.InjectedCodeHint([failure]);
+        var hint = SuiteBaseline.InjectedCodeHint([failure]);
 
         await Assert.That(hint).IsNotNull();
         await Assert.That(hint!).Contains("App.Tests.T.M failed in mutato's injected runtime");
@@ -46,7 +46,7 @@ public class InjectedCodeHintTests
     public async Task A_multi_line_failure_flattened_by_the_worker_names_its_test()
     {
         // The worker keeps a failure to one line, so the hint reads the test name off its start.
-        var hint = Orchestrator.InjectedCodeHint(
+        var hint = SuiteBaseline.InjectedCodeHint(
             ["App.Tests.Scan.M — Assert failed ¶ Mutato.MutantContext.X -> System.Type.GetType ¶ more"]);
 
         await Assert.That(hint!).StartsWith("App.Tests.Scan.M names");
@@ -60,6 +60,6 @@ public class InjectedCodeHintTests
     [Arguments("App.Tests.T.M — boom ¶    at Mutato.VsTestDriver.Session.Run()")]
     public async Task Other_failures_get_no_hint(string failure)
     {
-        await Assert.That(Orchestrator.InjectedCodeHint([failure])).IsNull();
+        await Assert.That(SuiteBaseline.InjectedCodeHint([failure])).IsNull();
     }
 }
