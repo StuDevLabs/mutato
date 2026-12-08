@@ -29,8 +29,8 @@ reference to the agent, and the agent carries nothing extra into the suite's pro
 
 ## The CLI process today
 
-`Mutato.Cli` holds 42,547 of the 66,565 lines in `src/`, in one folder and namespace per module below. `Run/`'s
-`Orchestrator.cs` and `Orchestrator.Suite.cs` are 3,911 lines of that, with `DriveLaneAsync` at about 1,160 lines.
+`Mutato.Cli` holds 42,561 of the 66,579 lines in `src/`, in one folder and namespace per module below. `Run/`'s
+`Orchestrator.cs` and `Orchestrator.Suite.cs` are 3,583 lines of that, with `DriveLaneAsync` at about 1,160 lines.
 Every other module has some code inside them.
 
 ## Modules in the CLI process
@@ -41,12 +41,12 @@ what moves out of `Orchestrator`.
 | Module | Owns | Interface (sketch) | Today | Lines |
 |---|---|---|---|---|
 | **Commands** | Verbs, argument parsing, exit codes, printing a failure. The only module that ends the process. | `CliApp.BuildRoot()` | `CliApp` `Program` `ExitCodes` `MutateOptions` `RunCommands` `ProbeCommand` `DoctorCommand` `InitCommand` `McpServer` | 3,369 |
-| **Run** | The order of phases for one run, and nothing else: no policy, no counters, no output. | `RunAsync(RunPlan, IRunUi) → RunOutcome` | `Orchestrator` (`RunPlanAsync`, `ScoreAsync`) | 3,911 → <500 |
+| **Run** | The order of phases for one run, and nothing else: no policy, no counters, no output. | `RunAsync(RunPlan, IRunUi) → RunOutcome` | `Orchestrator` (`RunPlanAsync`, `ScoreAsync`) | 3,583 → <500 |
 | **Setup** | Which targets, suites, hosts and TFM a run uses: discovery, config, the init pickers, doctor. | `RunPlan.Resolve(MutateOptions)` | `ProjectDiscovery` `ProjectPicker` `MultiSelect` `MutationConfig` `MutatoDir` `Stryker*` `Doctor` `TfmPolicy` `SdkVersionComparer` `HostGate` `LinkedSources` `ServerModeProbe` `RunPlan` | 5,768 |
 | **Scope** | Which mutants are in: `--since`, `--files`, filters. | `MutantScope From(...)` | `GitScope` `AbbreviatedHash` `LineDiff` `GitDirs` | 1,015 |
 | **Build** | Instrumented builds, the catalog, output-folder copies, precompile. | `SuiteBuild.Run(RunPlan) → BuildOutput`, `RunBuild.Join` | `SuiteBuild` `RunBuild` `BuildTooling` `BuildTimeline` `InstrumentCache` `InstrumentationRecovery` `Precompile` `OutputFolder*` | 4,009 |
 | **Coverage** | The baseline and coverage passes, and routing each mutant (warm, cold, first-touch, uncovered). | `CoverAsync(Suite, RunBuild) → SuiteCoverage` | `CoverageMap` `FirstTouchScan` `BaselineFailures` `RecheckLeak` `SharedFailures` `IsolationAudit` + `RunBaselineAsync`, `SuiteRun.CoverAsync`/`Mine`/`Route`, snapshot rechecks | 1,428 |
-| **History** | Remembering verdicts between runs, and saying when one may be reused. | `Priors For(MutantKey)`, `Reuse(...)`, `Save(...)` | `RunHistory` `HistoryStore` `TestCodeFingerprint` `VerdictEpoch` `IdBases` `RecheckMemory` + `ReuseFromHistory` `ObserveVerdicts` `MergeObserved` | 3,676 |
+| **History** | Remembering verdicts between runs, and saying when one may be reused. | `Priors For(MutantKey)`, `Reuse(...)`, `Save(...)` | `RunHistory` `HistoryStore` `TestCodeFingerprint` `VerdictEpoch` `IdBases` `RecheckMemory` `HistoryReuse` + `MergeObserved` | 4,014 |
 | **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `SweepAsync(SuiteCoverage, Priors) → readings` | `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` `WarmSweep` (with `DriveLaneAsync`) `WarmKills` `HeldKill` `SnapshotKill` `SweepStats` `ColdSweep` `ColdPhaseOutcome` | 7,148 |
 | **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle() → Outcome`, `SuiteVerdicts.Merge` | `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `VerdictLedger` + the policy now inside `DriveLaneAsync` | 513 |
 | **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `ReportSchema` `ReportTests` `MutantPresenter` `RunReport` `ReportContext` | 4,742 |
