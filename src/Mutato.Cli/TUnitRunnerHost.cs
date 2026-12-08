@@ -54,8 +54,7 @@ internal sealed class TUnitRunnerHost : ITestHost
     /// Finalizers a previous run left behind must not run under the next mutant, and objects it left
     /// must not linger until a collection lands mid-test. Most of a run's garbage is young, so a gen-1
     /// collection clears it; a full one runs when the heap has grown <see cref="FullCollectionGrowth"/>
-    /// since the last, so what reaches gen 2 is still collected between runs. On the Kevlar fork this
-    /// took the collection from about 10 ms to 4 ms per run, with a full one every 47 runs or so.
+    /// since the last, so what reaches gen 2 is still collected between runs.
     /// </summary>
     public void PrepareRun()
     {

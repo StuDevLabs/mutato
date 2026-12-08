@@ -4,11 +4,9 @@ using System.Text.RegularExpressions;
 namespace Mutato.Cli;
 
 /// <summary>
-/// What a red baseline's failures have in common, said under the first few (#828). SageFs's integration tests start the
-/// SageFs host from its conventional output path, bin/Debug/net11.0/SageFs; mutato builds every project into
-/// bin/mutato-Debug/, so on a fresh clone 501 tests failed, and the report named 7 of them with no word on why. Two
-/// lines would have pointed at the cause: that the failures name a bin/&lt;config&gt;/ path mutato built elsewhere, and
-/// that nearly all of them are [Integration] tests.
+/// What a red baseline's failures have in common, said under the first few: that they name a bin/&lt;config&gt;/
+/// path mutato built elsewhere (it builds into bin/mutato-&lt;config&gt;/), or that nearly all of them share a tag or
+/// class. A list of the first few names alone says nothing about why hundreds failed.
 /// </summary>
 internal static class BaselineFailures
 {
@@ -85,11 +83,10 @@ internal static class BaselineFailures
         ]);
     }
 
-    /// <summary>Failures that couldn't load a native library (#850): which library, whether the test output holds a
-    /// copy of it, and else where in the test project's reference closure one is. DuckDB.NET's test build downloads
-    /// the library in a target and copies it with a wildcard item MSBuild reads before that target runs, so the first
-    /// build of a fresh clone copies nothing, plain <c>dotnet test</c> included. Null when no failure is a native
-    /// load.</summary>
+    /// <summary>Failures that couldn't load a native library: which library, whether the test output holds a
+    /// copy of it, and else where in the test project's reference closure one is. A test build that downloads the
+    /// library in a target and copies it with a wildcard item MSBuild reads before that target runs copies nothing on
+    /// the first build of a fresh clone. Null when no failure is a native load.</summary>
     /// <param name="testOutput">The folder the test assembly runs from.</param>
     /// <param name="testsProject">The test project mutato built, whose project folders (and those of every project
     /// it references) are searched for a copy the build didn't deploy.</param>

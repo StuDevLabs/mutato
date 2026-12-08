@@ -8,8 +8,8 @@ namespace Mutato.Cli;
 
 /// <summary>
 /// Turns <see cref="RunTrace"/>'s activities into files: the JSON-lines trace
-/// (<c>MUTATO_TRACE=&lt;file&gt;</c>) and the older verdict log (<c>MUTATO_VERDICT_LOG=&lt;file&gt;</c>),
-/// which is now derived from the same activities. With neither set nothing listens, and every
+/// (<c>MUTATO_TRACE=&lt;file&gt;</c>) and the verdict log (<c>MUTATO_VERDICT_LOG=&lt;file&gt;</c>),
+/// derived from the same activities. With neither set nothing listens, and every
 /// activity call in the run stops at its first check.
 /// <para>
 /// A span is written twice, on start and on stop, with each line flushed as it's written. A hung pass
@@ -279,7 +279,7 @@ internal sealed class RunTraceListener : IDisposable
         }
     }
 
-    /// <summary>Today's row, rebuilt from the mutant's tags. One span holds at most one row: a span
+    /// <summary>The log's row, rebuilt from the mutant's tags. One span holds at most one row: a span
     /// without a decision is a mutant the run gave up on, which never had a row.</summary>
     private void WriteVerdictRow(Activity m)
     {
@@ -307,7 +307,7 @@ internal sealed class RunTraceListener : IDisposable
             }
             catch (Exception)
             {
-                // As before: a diagnostic log that can't be written doesn't stop a run.
+                // A diagnostic log that can't be written doesn't stop a run.
             }
         }
     }

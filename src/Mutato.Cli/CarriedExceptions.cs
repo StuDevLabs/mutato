@@ -11,9 +11,8 @@ namespace Mutato.Cli;
 /// exception OBJECT and rethrows that same instance on every later access: <c>Lazy&lt;T&gt;</c> in
 /// its default mode, a faulted <c>Task</c> that is awaited again, a static cache of results. So
 /// once one mutant genuinely breaks such a factory (a real kill), every later mutant in the
-/// lane that touches it fails with the first mutant's exception, mutated or not. On
-/// ChebyshevSharp one <c>static Lazy&lt;Report&gt;</c> turned a handful of real kills into 269
-/// kills carrying the same message, and ground truth found most of them false.
+/// lane that touches it fails with the first mutant's exception, mutated or not: a handful of real kills
+/// can become hundreds that carry the same message, most of them false.
 /// </para>
 /// <para>
 /// The worker sees every throw and rethrow through <see cref="AppDomain.FirstChanceException"/>,

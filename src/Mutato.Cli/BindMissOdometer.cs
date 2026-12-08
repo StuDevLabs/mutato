@@ -1,10 +1,10 @@
 namespace Mutato.Cli;
 
-/// <summary>The odometer of the assembly names the worker's process could not bind (#298, #334): a process-wide
+/// <summary>The odometer of the assembly names the worker's process could not bind: a process-wide
 /// <c>AssemblyResolve</c> handler that resolves nothing and counts. It answers nothing because the process is the
 /// suite's own, whose trusted assemblies and deps.json already bind everything the suite ships; a name that misses is
-/// missing for the suite as well. The count stays because a miss that RECURS is how #298 showed (a failed bind is never
-/// cached as an answer, and each attempt pinned a fresh exception), whatever the cause.</summary>
+/// missing for the suite as well. The count stays because a miss that RECURS leaks (a failed bind is never cached as
+/// an answer, and each attempt pins a fresh exception), whatever the cause.</summary>
 internal static class BindMissOdometer
 {
     /// <summary>Unresolved <c>AssemblyResolve</c> raises over this worker's whole life — see the
@@ -14,8 +14,7 @@ internal static class BindMissOdometer
     internal static int UnresolvedBinds => Volatile.Read(ref unresolvedBinds);
 
     /// <summary>How many times ONE assembly name may come back unresolved before this worker
-    /// says so out loud. Not a tuned number and not a self-scaling one — the evidence base is two
-    /// points, 0 and 10,000 (#302's fixture), which is not enough to calibrate anything against.
+    /// says so out loud. Not a tuned number and not a self-scaling one.
     /// It is deliberately far above CI's own <c>&lt; 5</c>: that assertion is calibrated on a
     /// fixture we control, whereas this fires on unknown projects with their own resolvers, and
     /// crying wolf on a target whose ordinary discovery misses a dozen times would retire the
@@ -26,7 +25,7 @@ internal static class BindMissOdometer
     /// <summary>Per-NAME miss counts. The name is what matters, not the total: the total counts
     /// the ordinary misses discovery fires before the host ALC has loaded the test closure, so its
     /// healthy floor is a property of the target and no threshold on it means the same thing twice.
-    /// A miss that RECURS on one name is the pathology itself (#298), and it is also the number
+    /// A miss that RECURS on one name is the pathology itself, and it is also the number
     /// <c>RerunDriftGuardTests.WorstRepeatedMiss</c> asserts — so what a user is shown and what CI
     /// asserts are one measurement. Keyed on the full display name, as the guard's trace is.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> missesByName = new();
@@ -96,7 +95,7 @@ internal static class BindMissOdometer
     /// <summary>Install the handler.</summary>
     public static void Install()
     {
-        // MUTATO_BIND_TRACE=<path>: the investigation hatch for the #298 class, off unless set. Every raise of the
+        // MUTATO_BIND_TRACE=<path>: the investigation hatch for recurring misses, off unless set. Every raise of the
         // handler appends a line, so a recurring miss is visible by eye.
         bindTrace = EnvKnobs.BindTrace.Value;
         AppDomain.CurrentDomain.AssemblyResolve += Miss;
@@ -104,9 +103,9 @@ internal static class BindMissOdometer
 
     // The process-wide last chance, raised for a name nothing else bound. A miss is not by itself a bug (a suite or its
     // framework may probe for an optional assembly), but a miss that RECURS is: nothing memoizes it, so every
-    // reflection touch re-fails, and the runtime pins a fresh FileLoadException per attempt (#298). The total is read
-    // through STATS, which the orchestrator never sends: diagnostic only. The PER-NAME count is the field signal
-    // (#323/#334): once one name has recurred past the threshold, tell the run, unprompted, and again at each further
+    // reflection touch re-fails, and the runtime pins a fresh FileLoadException per attempt. The total is read
+    // through STATS, which the orchestrator never sends: diagnostic only. The PER-NAME count is the field signal:
+    // once one name has recurred past the threshold, tell the run, unprompted, and again at each further
     // power of ten so the number the user sees is the size of the leak and not the size of the threshold. Report
     // only: the drift watch owns recycle.
     private static System.Reflection.Assembly? Miss(object? sender, ResolveEventArgs e)

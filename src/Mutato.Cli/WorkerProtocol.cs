@@ -9,7 +9,7 @@ namespace Mutato.Cli;
 //   commands (orchestrator -> worker):
 //     COVER <covfile> · RECHECK <covfile> · STATS · BYE
 //     RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[\x1f perTestBudgetMs[\x1f s]]>...
-//                                                  (s: the test skipped itself in the coverage pass, #606)
+//                                                  (s: the test skipped itself in the coverage pass)
 //   replies (worker -> orchestrator):
 //     READY <cases> PRG [<host>[\t<fallback reason>]]  (the host the worker really built; see ReadyLine)
 //     COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
@@ -17,13 +17,13 @@ namespace Mutato.Cli;
 //     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom> [<runMs> <testMs> [<messageHash>
 //         [<skipped> [<passedTests>]]]]
 //         [\t<killedByUid>\t<detail>[\t<snapshotFile>]]
-//                                                  (the tail names the first failing test, #467;
+//                                                  (the tail names the first failing test;
 //                                                   carriedFrom: see CarriedExceptions,
 //                                                   runMs/testMs/messageHash/skipped/passedTests: see RunResult, optional on
 //                                                   read, "-" for one absent before a present one;
 //                                                   carriedFrom also optional on read)
 //     PRG <n>                                      (heartbeat; consumed inline by the readers)
-//     PRG <id> idle                                (a RUN with no test running: set-up, teardown; #820)
+//     PRG <id> idle                                (a RUN with no test running: set-up, teardown)
 //     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
 //     BIND <count> <assembly>                      (unsolicited; a name that keeps failing to bind)
 //     QUIRK <name> <applied|unsupported|failed> <detail>  (just before COVERED; see SuiteQuirks)
@@ -36,7 +36,7 @@ namespace Mutato.Cli;
 /// <summary>One parsed `RUN` command: the mutant to activate, its budgets, and the covering
 /// test uids (each optionally carrying its own per-test budget). Uids may contain spaces
 /// (TUnit tree-node ids), never tab or U+001F — hence the two-level separator scheme.
-/// <see cref="SkippedInBaseline"/> are the covering tests that skipped themselves in the coverage pass (#606): a
+/// <see cref="SkippedInBaseline"/> are the covering tests that skipped themselves in the coverage pass: a
 /// skip by one of these, and only these, counts as the test having run.</summary>
 internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs, double EnvelopeCeiling,
     IReadOnlyList<(string Uid, int BudgetMs)> Tests)
@@ -100,7 +100,7 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 /// <summary>One `RES` reply: the verdict counts for a single mutant run.
 /// <see cref="Cancelled"/> is the cooperative-timeout flag — the worker cancelled the run
 /// at its budget but is still alive (no respawn needed). <see cref="KilledBy"/> and
-/// <see cref="Detail"/> name the first failing test and its message when a test failed (#467):
+/// <see cref="Detail"/> name the first failing test and its message when a test failed:
 /// the report's <c>killedBy</c>/<c>statusReason</c>, so a disputed kill can be traced to the test
 /// that scored it. They ride after a tab because a uid may contain spaces.
 /// <see cref="SnapshotFile"/> is the snapshot file the full message named, which the capped detail
@@ -112,8 +112,8 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 /// ended the run, whatever the host wrote in its failure text. It rides the cancelled field as 2.
 /// <see cref="Passed"/> counts passing results, a row each. <see cref="PassedTests"/> counts the covering tests with
 /// a passing result, each once, and <see cref="Skipped"/> the covering tests that skipped themselves (or ended
-/// inconclusive) in this run and in the coverage pass too and never passed, each once (#606): the RUN command marks
-/// which ones the baseline skipped. <see cref="Reach"/> says whether the mutant's own point ran (#569).</summary>
+/// inconclusive) in this run and in the coverage pass too and never passed, each once: the RUN command marks
+/// which ones the baseline skipped. <see cref="Reach"/> says whether the mutant's own point ran.</summary>
 internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled,
     string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, string? SnapshotFile = null,
     double? RunMs = null, double? TestMs = null, string? MessageHash = null, bool GuardKill = false,
@@ -157,9 +157,9 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
     /// shape of a false Survived.
     /// <para>A covering test that skips itself at run time (<c>Assert.Ignore</c>, <c>Assert.Inconclusive</c>,
     /// <c>Assert.Skip</c>) can never count as passed, so it counts in <see cref="Skipped"/> instead, but only when
-    /// it skipped in the coverage pass too, and once per test (#606). A skip from a test that passed in the
+    /// it skipped in the coverage pass too, and once per test. A skip from a test that passed in the
     /// baseline still counts as not run, and so does a test that reported nothing at all, as a worker that ran
-    /// none does (#585).</para></summary>
+    /// none does.</para></summary>
     public bool UnderRan(int coveringTests) => !Cancelled && Failed == 0 && Ran < coveringTests;
 
     /// <summary>The covering tests this run accounts for, each at most once: those that passed, plus those the
@@ -168,7 +168,7 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
     public int Ran => (PassedTests ?? Passed) + Skipped;
 }
 
-/// <summary>Whether a mutant run's own mutation point ran while it was active (#569). Its covering tests reached it in the
+/// <summary>Whether a mutant run's own mutation point ran while it was active. Its covering tests reached it in the
 /// coverage pass, but a warm worker can hold what that code builds, cached under an earlier run, so the tests pass this
 /// time without running it: a pass that tested nothing. <see cref="UnreachedTests"/> is -1 when the point never ran, and
 /// otherwise how many passing covering tests ran without it while others ran it. The default, 0, says it ran, and is also
@@ -185,7 +185,7 @@ internal readonly record struct Reach(int UnreachedTests)
         ? "P" + UnreachedTests.ToString(CultureInfo.InvariantCulture)
         : null;
 
-    /// <summary>What a mutant's run reports (#569). <paramref name="reached"/>: its point ran at all.
+    /// <summary>What a mutant's run reports. <paramref name="reached"/>: its point ran at all.
     /// <paramref name="passed"/>: of its passed tests, how many the point ran in and how many it didn't, or null when
     /// tests weren't recorded. A split with no test in the set says the host names tests differently in the two places,
     /// not that every test missed the point, so it reads as ran, unless <paramref name="capped"/>: past the hit cap the
@@ -226,14 +226,14 @@ internal readonly record struct ReadyLine(int Cases, bool Prg, string? Host, str
 /// crosses <see cref="BindMissOdometer.RecurringMissThreshold"/> rather than waiting to be asked,
 /// because a worker leaves three ways and only the polite <c>BYE</c> could answer a request:
 /// recycle and crash both <c>Kill()</c>, which is exactly the set of workers that had the
-/// problem (#323). Safe to interleave with anything, because both orchestrator readers discard
+/// problem. Safe to interleave with anything, because both orchestrator readers discard
 /// lines they were not waiting for — the same property `PRG` already relies on.
 /// <para>Re-pushed at each further power of ten, so the run's worst count is a real measurement
 /// rather than the threshold restated: "just over the line" and "10,000, the whole fixture's
 /// leak" are different stories, and the CI guard's number (<c>WorstRepeatedMiss</c>) is the one
 /// the field signal is supposed to mirror. At most a handful of lines per worker.</para>
 /// <para>The assembly is the FULL display name, and it comes last because it contains spaces —
-/// a version skew is the actionable part of it (#298's triple), so truncating to the simple
+/// a version skew is the actionable part of it, so truncating to the simple
 /// name would drop the thing a user can fix.</para></summary>
 internal readonly record struct BindNotice(int Count, string Assembly)
 {
@@ -321,7 +321,7 @@ internal readonly record struct CoverageResult(int MutantsCovered, int Passed, i
     }
 }
 
-/// <summary>The `RECHECKED` reply that ends the second unmutated pass (#170). Same shape as
+/// <summary>The `RECHECKED` reply that ends the second unmutated pass. Same shape as
 /// <see cref="CoverageResult"/>, kept distinct so a reader cannot confuse the authoritative
 /// coverage pass with the throwaway comparison pass. <see cref="MutantsCovered"/> is -1 when
 /// the host does not implement a second pass, which the orchestrator reports rather than
@@ -430,12 +430,12 @@ internal static class WorkerProtocol
         return flat.Length <= max ? flat : flat[..(max - 1)] + "…";
     }
 
-    /// <summary>What follows the mutant id in a RUN's idle heartbeat, <c>PRG &lt;id&gt; idle</c> (#820): no test is
+    /// <summary>What follows the mutant id in a RUN's idle heartbeat, <c>PRG &lt;id&gt; idle</c>: no test is
     /// running (fixture set-up, teardown), which is no hang, but no test has started on its account either.</summary>
     public const string IdleBeat = "idle";
 
     /// <summary>What starts the line a RUN's watchdog writes as it ends the run on a test past that test's own budget,
-    /// <c>OVS &lt;id&gt; &lt;uid&gt;</c> (#858): which test it was, so a hard kill can be measured against that test's
+    /// <c>OVS &lt;id&gt; &lt;uid&gt;</c>: which test it was, so a hard kill can be measured against that test's
     /// own time rather than the slowest of the covering set's.</summary>
     public const string OverstayPrefix = "OVS ";
 
@@ -462,7 +462,7 @@ internal static class WorkerProtocol
     }
 
     /// <summary>What starts the line a RUN's watchdog writes every <see cref="TicksMs"/>,
-    /// <c>TCK &lt;id&gt; &lt;ms&gt; &lt;ticks&gt;</c> (#854): how often the active mutant's code has run in the worker
+    /// <c>TCK &lt;id&gt; &lt;ms&gt; &lt;ticks&gt;</c>: how often the active mutant's code has run in the worker
     /// (<c>MutantContext.MutantTicks</c>) at the worker's own clock's <c>ms</c>, so the spin watch can tell a mutant that
     /// spins from a lane busy with the suite's own threads. Not progress: a hang that ticks is still a hang.</summary>
     public const string TicksPrefix = "TCK ";
@@ -560,7 +560,7 @@ internal static class WorkerProtocol
 
     /// <summary>Each failed test with the class its host gave it, if any (<c>.failed</c>): the second pass's for
     /// <see cref="RecheckLeak"/>, the coverage pass's for what a red baseline's failures share
-    /// (<see cref="BaselineFailures"/>, #828). Best-effort: a file it can't write is left out, never half written.</summary>
+    /// (<see cref="BaselineFailures"/>). Best-effort: a file it can't write is left out, never half written.</summary>
     public static void WriteFailed(string file, IReadOnlyCollection<string> failedUids,
         IReadOnlyDictionary<string, string>? classes)
     {

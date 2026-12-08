@@ -37,7 +37,7 @@ internal static class RunTrace
     /// <summary>An activity named with this prefix is a moment, not a span: the listener writes it as
     /// one line when it stops. It has to be an activity for the listener to be the only writer, and it
     /// can't be an <see cref="ActivityEvent"/>: those only reach a listener when their span stops, and a
-    /// hung pass is killed before that (#492).</summary>
+    /// hung pass is killed before that.</summary>
     public const string EventPrefix = "mutato.event.";
 
     /// <summary>How many characters of free text one tag may carry. A test can dump a whole object graph
@@ -329,7 +329,7 @@ internal static class RunTrace
         }
     }
 
-    /// <summary>What a coverage pass went through, and how it ended, for naming a hang (#492). Fed each
+    /// <summary>What a coverage pass went through, and how it ended, for naming a hang. Fed each
     /// line the reader saw on its way to the reply, and adds no reader or timer of its own.</summary>
     public sealed class SuitePassObserver(Activity phase)
     {

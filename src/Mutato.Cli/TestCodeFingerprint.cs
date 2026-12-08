@@ -11,9 +11,8 @@ using System.Text.RegularExpressions;
 namespace Mutato.Cli;
 
 /// <summary>
-/// What each test's own code is, as a hash, so a verdict the run history reuses (#502) dies when a covering test's
-/// code changes and not only when its name does. A weakened assert in a shared helper otherwise kept every kill that
-/// helper's tests had made: on Html2Markdown, 40 kills that no longer happened were reused as kills.
+/// What each test's own code is, as a hash, so a verdict the run history reuses dies when a covering test's
+/// code changes and not only when its name does: a weakened assert in a shared helper must not keep its tests' kills.
 /// <para>
 /// A test's hash covers the IL of its method and of everything that IL reaches in the test assembly and the projects
 /// it references (never the assembly under mutation, which is instrumented and checked by its own source lines):
@@ -439,8 +438,8 @@ internal sealed class TestCodeFingerprint
         foreach (var h in t.Def.GetCustomAttributes())
         {
             var ca = t.Module.Md.GetCustomAttribute(h);
-            // A generator's version is a package version: a TUnit bump stamps it on every generated class, and moved
-            // All with no test changed (#520, #524).
+            // A generator's version is a package version: a TUnit bump stamps it on every generated class, which would
+            // move All with no test changed.
             lines.Add(AttributeName(t.Module, ca) == "GeneratedCodeAttribute"
                 ? "@ generated " + GeneratorOf(t)
                 : "@ " + MemberToken(t.Module, ca.Constructor, [], OpKind.Plain) + " " + AttributeValue(t.Module, ca));
@@ -1377,7 +1376,7 @@ internal sealed class TestCodeFingerprint
         {
             // A method this reader can't follow is compared by its raw bytes: its signature and IL as they are, tokens
             // and all. That moves with more edits than the normalized form (a token renumbered by an edit elsewhere),
-            // but it is the same from run to run; a random value here made All, and every mutant compared by it,
+            // but it is the same from run to run; a random value would make All, and every mutant compared by it,
             // match nothing ever again. The calls read before the failure are still followed.
             Unreadable++;
             sb.Clear().Append("unreadable ").Append(m.Name).Append(' ')
@@ -1560,7 +1559,7 @@ internal sealed class TestCodeFingerprint
 
     /// <param name="positions">The method is TUnit's generated registration, whose integer literals are source
     /// positions (line, column, end line and column) and indices: they move with a blank line, and what else they
-    /// carry (<c>[Arguments]</c>, <c>[Repeat]</c>) the test method's own attributes already hash (#520).</param>
+    /// carry (<c>[Arguments]</c>, <c>[Repeat]</c>) the test method's own attributes already hash.</param>
     private void WriteIl(Module m, BlobReader il, StringBuilder sb, List<MethodRef> next,
         IReadOnlyDictionary<int, int> at, bool positions = false)
     {

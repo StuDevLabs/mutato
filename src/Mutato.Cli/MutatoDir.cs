@@ -1,7 +1,7 @@
 namespace Mutato.Cli;
 
 /// <summary>
-/// The `.mutato/` directory convention (#224): one folder next to the solution holding the
+/// The `.mutato/` directory convention: one folder next to the solution holding the
 /// committed config (`config.json`), a `.gitignore`, and the regenerated-per-run report
 /// output (`reports/`). Two parties create it, with different git intent:
 ///   · `mutato init` — the committable shape: config.json + a .gitignore that hides only
@@ -57,7 +57,7 @@ public static class MutatoDir
 
         """;
 
-    /// <summary>The <c>.gitignore</c> a detached run writes in <c>.mutato/runs/</c> (#641): it hides the folder itself,
+    /// <summary>The <c>.gitignore</c> a detached run writes in <c>.mutato/runs/</c>: it hides the folder itself,
     /// so a committed <c>.mutato/.gitignore</c> from before runs existed still keeps them out of git.</summary>
     public const string SelfHidingRunsGitIgnore =
         """

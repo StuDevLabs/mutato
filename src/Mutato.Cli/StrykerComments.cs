@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Mutato.Cli;
 
-// `mutato init`'s scan for Stryker.NET's `// Stryker disable` comments (#466). mutato doesn't
+// `mutato init`'s scan for Stryker.NET's `// Stryker disable` comments. mutato doesn't
 // read them, and won't grow a comment of its own: a region that covers whole declarations
 // maps to [ExcludeFromCodeCoverage], which mutato, Stryker.NET and coverage tools all honour.
 // init reports each region with that suggestion, or says why there is none (part of a method,

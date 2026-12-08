@@ -26,13 +26,10 @@ namespace Mutato.Cli;
 /// <b>The split of responsibilities.</b> The artwork lives in <c>assets/mascot-bake</c> (the
 /// website SVG as Skia draw calls, posable per frame), which bakes every frame of the performance
 /// into an embedded blob; <see cref="MascotFrames"/> fits each one to the terminal's cell box and
-/// background at runtime, so the tool ships no image library. The protocol escapes are ours, and
-/// deliberately so: driving XenoAtom's Image control instead needs
-/// a <c>Terminal.Live</c> region, and for a one-shot splash that machinery lost outright (measured
-/// on Ghostty: it reserved its cell area correctly but painted the frame twice and landed zero
-/// pixels). Writing the escapes directly is ~40 lines and worked first try — and it turns out to
-/// animate, too: kitty re-transmission with a fixed image id atomically replaces the previous
-/// frame, which is exactly how terminal video players work.
+/// background at runtime, so the tool ships no image library. The protocol escapes are ours:
+/// XenoAtom's Image control needs a <c>Terminal.Live</c> region, which paints a one-shot splash
+/// unreliably, and kitty re-transmission with a fixed image id atomically replaces the previous
+/// frame, which is all the animation needs.
 /// </para>
 /// </summary>
 internal static class Mascot
@@ -52,12 +49,10 @@ internal static class Mascot
     /// kitty image ids are terminal-wide state shared with every other program that ever drew in
     /// this window — and an id is not merely a handle: re-transmitting one atomically replaces the
     /// pixels behind <i>every</i> placement of it still on screen. That is exactly the animation
-    /// mechanism (see <see cref="WriteKitty"/>), and with a fixed id it was also a bug. Every run
-    /// left a placement of the same id in scrollback, so starting the next run repainted all of
-    /// them: the whole column of past potatoes wobbled and blinked in unison, which is a lovely
-    /// effect and entirely not the one anyone asked for.
+    /// mechanism (see <see cref="WriteKitty"/>), so a fixed id would make every past run's
+    /// placement in scrollback wobble along with this one.
     /// <para>
-    /// A fresh id per process fixes it by construction — earlier runs' placements are addressed by
+    /// A fresh id per process avoids that by construction — earlier runs' placements are addressed by
     /// ids nobody will ever transmit again, so they are frozen art. Random rather than pid-derived
     /// because pids recycle and a terminal window outlives them, and because a random 32-bit id is
     /// also the better neighbour to whatever else is drawing here. The cost is one stored image per
@@ -140,9 +135,7 @@ internal static class Mascot
         }
 
         // Before the probe, not after. `always` means "skip the capability heuristics", and the
-        // probe IS the heuristics' source — consulting it first meant a probe that merely threw
-        // could veto an explicit --mascot always, silently, which is the one mode whose entire job
-        // is to not be silently vetoed.
+        // probe IS the heuristics' source, so a probe that merely threw must not veto it.
         if (mode is Mode.Always or Mode.Debug)
         {
             return true;
@@ -323,8 +316,8 @@ internal static class Mascot
 
             // The image is rendered at the canvas's own aspect ratio, full stop — its shape never
             // involves the cell-height guess. That guess (metrics are often unreported, and the
-            // 8x16 fallback's 2.0 height:width is only near the truth — Ghostty measures ~2.2)
-            // decides just how many rows to reserve, where being wrong costs a blank line. Ceil
+            // 8x16 fallback's 2.0 height:width is only near the truth) decides just how many rows to
+            // reserve, where being wrong costs a blank line. Ceil
             // rather than round: under-reserving means the image overlaps the output printed after
             // it, over-reserving is indistinguishable from deliberate spacing.
             using var frames = MascotFrames.Open();
@@ -478,8 +471,8 @@ internal static class Mascot
     /// <c>ESC]11;rgb:RRRR/GGGG/BBBB ST</c> (channels are 8-, 12- or 16-bit hex; the top byte is
     /// the 8-bit value). The raw-mode scope must open BEFORE the query is written: a fast terminal
     /// answers before the first ReadKey call would have configured the tty, and in cooked mode the
-    /// line discipline echoes the reply onto the screen as literal <c>^[]11;rgb:…</c> garbage
-    /// (observed on Ghostty). The timeout is generous against a slow terminal but short enough
+    /// line discipline echoes the reply onto the screen as literal <c>^[]11;rgb:…</c> garbage.
+    /// The timeout is generous against a slow terminal but short enough
     /// that one that never answers costs a blink, and the read stops the moment the reply
     /// terminator (ST or BEL) arrives rather than sitting out the window.
     /// <para>
@@ -572,12 +565,10 @@ internal static class Mascot
     /// Kitty graphics: transmit-and-display raw straight-alpha RGBA (f=32) in 4 KB base64 chunks.
     /// Control keys ride on the first chunk only; continuations carry just m=. Raw and not f=100
     /// PNG, for transparency of the pipeline: what MascotFrames rendered is byte-for-byte what the
-    /// terminal composites, with no encoder in between to suspect. (That suspicion was earned: a
-    /// banded aura was once pinned on the PNG path, and the real culprit — 8-bit premul rounding
-    /// in the render surface, see MascotFrames — hid behind it through three wrong fixes.)
+    /// terminal composites, with no encoder in between to suspect.
     /// <c>c=</c> gives the target width in cells and <c>r=</c> is deliberately absent:
     /// given both, the terminal stretches the image to that exact cell box, which bakes in however
-    /// wrong our cell-metrics guess was (the potato shipped ~10% tall on Ghostty this way). Given
+    /// wrong our cell-metrics guess was. Given
     /// only <c>c=</c>, the terminal computes the rows itself from the image's aspect and its OWN
     /// cell size, which it knows exactly. <c>C=1</c> stops it moving the cursor — we position the
     /// caption ourselves.
@@ -672,8 +663,8 @@ internal static class Mascot
         }
 
         // Nothing in the environment names a protocol, so ask the terminal itself. Identity is a
-        // closed list and terminals are not: rex, for one, speaks kitty graphics while presenting
-        // as plain xterm-256color, and XenoAtom (2.2) only sniffs the environment, never probes.
+        // closed list and terminals are not: some speak kitty graphics while presenting as plain
+        // xterm-256color, and XenoAtom only sniffs the environment, never probes.
         return ProbeKitty(plainFlag) ? Protocol.Kitty : Protocol.None;
     }
 

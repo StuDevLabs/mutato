@@ -37,7 +37,7 @@ internal sealed record RunRef
     }
 }
 
-/// <summary><c>mutato setup --json</c> / <c>describe_setup</c> (#641): what a run in this directory would use, found
+/// <summary><c>mutato setup --json</c> / <c>describe_setup</c>: what a run in this directory would use, found
 /// the way a run finds it, without building anything.</summary>
 internal sealed record SetupDescription
 {
@@ -126,7 +126,7 @@ internal sealed record SurvivorItem
     {
         get; init;
     }
-    /// <summary><see cref="Tests"/> by suite and class, each by its short name (#685): what the text shows.</summary>
+    /// <summary><see cref="Tests"/> by suite and class, each by its short name: what the text shows.</summary>
     public IReadOnlyList<TestNameGroup>? TestGroups
     {
         get; init;
@@ -172,7 +172,7 @@ internal sealed record SurvivorGroup
     } = [];
 }
 
-/// <summary><c>mutato survivors --json</c> / <c>list_survivors</c> (#641): one bounded page per group.</summary>
+/// <summary><c>mutato survivors --json</c> / <c>list_survivors</c>: one bounded page per group.</summary>
 internal sealed record SurvivorsPage
 {
     public required string RunId
@@ -220,7 +220,7 @@ internal sealed record SurvivorsPage
 internal sealed partial class RunQueriesJsonContext : JsonSerializerContext;
 
 /// <summary>
-/// The read-only queries over a repo's setup and its detached runs (#641), shared by the CLI commands and the MCP
+/// The read-only queries over a repo's setup and its detached runs, shared by the CLI commands and the MCP
 /// tools. Each returns a small result, never anything sized by the whole report.
 /// </summary>
 internal static class RunQueries
@@ -276,7 +276,7 @@ internal static class RunQueries
         IReadOnlyList<string>? candidates = null;
         if (targets.Count == 0 && suites.Count == 0 && config?.TestAssembly is null)
         {
-            // As a run picks (#647): the pair discovery settles on its own, else what `mutato init --yes` would set up.
+            // As a run picks: the pair discovery settles on its own, else what `mutato init --yes` would set up.
             var why = new StringWriter();
             if (ProjectPicker.ForRun(repoDir, why) is { } picked)
             {

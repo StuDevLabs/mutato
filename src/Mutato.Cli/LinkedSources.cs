@@ -8,10 +8,9 @@ namespace Mutato.Cli;
 internal sealed record LinkedSource(string File, int Mutants);
 
 /// <summary>
-/// Target source files the test project compiles into itself (#572). FluentValidation's tests carry
-/// <c>&lt;Compile Include="..\FluentValidation\Internal\ExtensionsInternal.cs"/&gt;</c>: the tests call their own
-/// copy, never the target's, so a mutant in that file they check can read as untested. Mutato is right about the target
-/// assembly, but a reader takes those survivors for false ones unless the run names the file.
+/// Target source files the test project compiles into itself (<c>&lt;Compile Include="..\Lib\Internal.cs"/&gt;</c>):
+/// the tests call their own copy, never the target's, so a mutant in that file they check can read as untested. Mutato
+/// is right about the target assembly, but a reader takes those survivors for false ones unless the run names the file.
 /// </summary>
 /// <remarks>The test assembly's own PDB is the record of what it was compiled from. It holds in both build modes,
 /// in a build MSBuild skipped as up to date, and for a prebuilt <c>--tests</c> dll, none of which the csc wrapper

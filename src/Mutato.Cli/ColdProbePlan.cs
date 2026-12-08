@@ -13,15 +13,13 @@ internal static class ColdProbePlan
 {
     /// <summary>How many fresh-worker starts a cold run must cost, by its estimate, before the probe tries it. Higher
     /// than a known killer's 12: a try costs three to five starts (the set, the unmutated check, the confirm) and
-    /// misses more often, and a miss delays the cold run that decides. Kevlar's cold runs cost 70–104 starts, a kill
-    /// usually late in the suite, and the probe took 46% off its CPU. Polly's cost 25–30 and its cold kills stop at
-    /// the first failure about a second in, so trying first only delayed its longest cold run: +3.5 s of 24. Dekaf's
-    /// cost ~53 and lunr-core's 11–17.</summary>
+    /// misses more often, and a miss delays the cold run that decides. A cheap cold run that stops at its first
+    /// failure gains nothing from trying first.</summary>
     public const double PayoffStarts = 40;
 
     /// <summary>How many probe misses it takes, with more misses than kills, to stop probing for the rest of the run:
     /// on a suite whose cold mutants mostly survive, each try is a worker spent before the cold run decides anyway.
-    /// Dekaf's resilience suite stops after 11 tries at its 201 cold mutants.</summary>
+    /// </summary>
     public const int ShelveAfter = 8;
 
     /// <summary>How many times one mutant's remaining tests run together, each time without the test whose failure
@@ -33,8 +31,7 @@ internal static class ColdProbePlan
     /// double what a surviving cold mutant costs.</summary>
     public const double SetShare = 0.5;
 
-    /// <summary>The least a probe worker is given to start. Kevlar's workers start in 0.3 s at the median and 1.1 s
-    /// at worst, at 16 lanes.</summary>
+    /// <summary>The least a probe worker is given to start.</summary>
     public const int ReadyFloorMs = 10_000;
 
     /// <summary>A probe worker's start budget, in multiples of the run's first worker start.</summary>

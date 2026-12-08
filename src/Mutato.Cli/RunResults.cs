@@ -16,19 +16,19 @@ internal sealed record ResultTest
     {
         get; init;
     }
-    /// <summary>The suite <see cref="Name"/> leads with, in a run with several; null with one (#685).</summary>
+    /// <summary>The suite <see cref="Name"/> leads with, in a run with several; null with one.</summary>
     public string? Suite
     {
         get; init;
     }
-    /// <summary>Its class, read off its name; null when the name doesn't say (#685).</summary>
+    /// <summary>Its class, read off its name; null when the name doesn't say.</summary>
     public string? Class
     {
         get; init;
     }
 }
 
-/// <summary>One mutant of a detached run, as <c>results.json</c> keeps it (#641).</summary>
+/// <summary>One mutant of a detached run, as <c>results.json</c> keeps it.</summary>
 internal sealed record ResultMutant
 {
     /// <summary>The <see cref="MutantHandles">mutant handle</see>: stable across edits to tests and to other code.
@@ -142,7 +142,7 @@ internal sealed record ResultTotals
         get; init;
     }
     /// <summary>Survivors not verified: first touch, over the reroute budget. Not in <see cref="Survived"/> or the
-    /// score, and listed in the untrusted group (#682).</summary>
+    /// score, and listed in the untrusted group.</summary>
     public int Unverified
     {
         get; init;
@@ -161,7 +161,7 @@ internal sealed record ResultTotals
     }
 
     /// <summary>Recomputes <see cref="Score"/> from the stored counts using the unified formula (NoCoverage as
-    /// survived), so runs written before the single-score change cannot surface a covered-basis score.</summary>
+    /// survived), so an older results file cannot surface a covered-basis score.</summary>
     internal ResultTotals WithUnifiedScore()
     {
         int denom = Killed + Survived + NoCoverage;
@@ -170,7 +170,7 @@ internal sealed record ResultTotals
 }
 
 /// <summary>
-/// A detached run's <c>results.json</c> (#641): every mutant with its handle, place, change, verdict and covering
+/// A detached run's <c>results.json</c>: every mutant with its handle, place, change, verdict and covering
 /// tests, written beside the report when the run ends (or is cancelled). The query surfaces (<c>mutato survivors</c>,
 /// <c>mutato mutant</c>, the MCP tools) read only this and the source, and only ever return a bounded slice of it.
 /// </summary>
@@ -450,7 +450,7 @@ internal sealed record RunResults
 }
 
 /// <summary>
-/// The mutant handle (#641): a name for one mutant that a later run gives the same mutant, so an agent can write
+/// The mutant handle: a name for one mutant that a later run gives the same mutant, so an agent can write
 /// tests and then recheck exactly the mutants it aimed at. It is a short hash of the run history's own key for the
 /// mutant (<see cref="MutantKeys"/>): the file, the containing member, the operator, the mutant's change, and the
 /// source lines its span covers, with columns, plus an ordinal for identical mutants in one member. So test code

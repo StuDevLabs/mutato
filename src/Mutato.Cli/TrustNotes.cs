@@ -1,6 +1,6 @@
 namespace Mutato.Cli;
 
-/// <summary>Everything a run learned about whether its own verdicts can be believed (#170),
+/// <summary>Everything a run learned about whether its own verdicts can be believed,
 /// as plain sentences for the HTML report's trust banner. Empty when nothing is suspect — the
 /// banner then never renders, so a clean run looks clean.</summary>
 internal static class TrustNotes
@@ -10,10 +10,10 @@ internal static class TrustNotes
         BindRecurrence binds = default, ReuseSummary? reuse = null, IReadOnlySet<int>? leftWarm = null,
         string? linked = null, bool leakSpreads = false, int systemicHardKills = 0, AloneRescoreTally alone = default)
     {
-        // The mutants the reports mark (#567): the scan's left-warm set, less any a cold run went on to decide.
+        // The mutants the reports mark: the scan's left-warm set, less any a cold run went on to decide.
         var marked = (leftWarm ?? firstTouch.LeftWarm).Count;
         var notes = new List<string>();
-        // First, because it voids every warm verdict on the page (#820).
+        // First, because it voids every warm verdict on the page.
         if (systemicHardKills > 0)
         {
             notes.Add($"Systemic: every warm run was hard-killed with no test running. All {systemicHardKills:N0} were "
@@ -25,14 +25,14 @@ internal static class TrustNotes
         {
             notes.Add(alone.Note);
         }
-        // Not a verdict problem but a reading one (#572): the verdicts on those files are right about the target,
+        // Not a verdict problem but a reading one: the verdicts on those files are right about the target,
         // and wrong about what the tests check. LinkedSources has the sentence; the console prints the same one.
         if (linked is not null)
         {
             notes.Add(linked);
         }
 
-        // Not suspect, but not observed in this run either, and a reader should know which verdicts those are (#502).
+        // Not suspect, but not observed in this run either, and a reader should know which verdicts those are.
         if (reuse is { } ru && ru.Total > 0)
         {
             notes.Add($"{ru.Survivors:N0} survivor(s), {ru.Kills:N0} kill(s) and {ru.Hangs:N0} hang(s) were taken from the run history rather than "
@@ -45,7 +45,7 @@ internal static class TrustNotes
         }
         // Not a verdict problem but a DENOMINATOR problem, and it belongs in the same
         // banner for the same reason: the percentage on the page is not about the library,
-        // it is about the part of the library that survived instrumentation (#238).
+        // it is about the part of the library that survived instrumentation.
         if (recovery is { } r && r.Kept < r.Collected)
         {
             var reverted = r.Files.Where(f => f.Revert is not null).OrderByDescending(f => f.Lost).ToList();
@@ -59,7 +59,7 @@ internal static class TrustNotes
                 + $"{100.0 * r.Kept / r.Collected:F1}% that survived instrumentation, not about the whole target.{worst}");
         }
 
-        // Like a reused verdict, an answer this run didn't observe (#549).
+        // Like a reused verdict, an answer this run didn't observe.
         if (firstTouch.Remembered is { } remembered)
         {
             notes.Add("The second unmutated pass wasn't run: this exact build of the tests (every file in their output "
@@ -94,9 +94,9 @@ internal static class TrustNotes
                 + "survived are left out of the score and the survivors.");
         }
 
-        // #297 drift watch. Not "these verdicts are wrong" — a run that COMPLETED did so inside a
-        // budget that never moved, so it stands. It is "this run met the conditions that produced
-        // #259's inflated scores, and the engine retired the workers rather than absorbing it".
+        // Drift watch. Not "these verdicts are wrong" — a run that COMPLETED did so inside a
+        // budget that never moved, so it stands. It is "this run met the conditions that inflate
+        // scores, and the engine retired the workers rather than absorbing it".
         if (recycles.Drift > 0)
         {
             notes.Add($"{recycles.Drift} warm worker(s) were recycled mid-run because their reruns had drifted "
@@ -113,7 +113,7 @@ internal static class TrustNotes
                 + "its lane continued in a fresh process.");
         }
 
-        // Requeue-once is unconditional on a coop-timeout (#320), so this stands alone: a run can
+        // Requeue-once is unconditional on a coop-timeout, so this stands alone: a run can
         // requeue without ever recycling, and a squeezed budget is precisely the case where it
         // does. Worth saying even though the verdicts are the honest ones — a timeout that only
         // showed up under load says something about the machine the score was measured on.
@@ -124,15 +124,14 @@ internal static class TrustNotes
                 + $"against the same unmoved budget; {AloneRescore.AfterRequeue}.");
         }
 
-        // #323/#334 — the field half of #302's CI guard, on the same number. The band this exists
-        // for is the quiet one: a worker can pile up ten thousand failed binds while the drift
-        // watch's 500 ms tolerance never clears, and before this nothing said a word. So the note
-        // also states whether anything was recycled in the same run — accumulating quietly under
-        // the tolerance and accumulating loudly enough to retire a worker are different stories,
-        // and a reader who cannot tell them apart cannot tell how far along this run got. Which
-        // means `recycles` here has to be the RUN's, every sweep included: the bind tally is
-        // pool-wide, so scoring it against one sweep's recycles could report "nothing was
-        // recycled" over a run that retired an audit worker.
+        // The field half of the CI bind guard, on the same number. The band this exists for is the
+        // quiet one: a worker can pile up ten thousand failed binds while the drift watch's 500 ms
+        // tolerance never clears. So the note also states whether anything was recycled in the same
+        // run — accumulating quietly under the tolerance and accumulating loudly enough to retire a
+        // worker are different stories, and a reader who cannot tell them apart cannot tell how far
+        // along this run got. Which means `recycles` here has to be the RUN's, every sweep included:
+        // the bind tally is pool-wide, so scoring it against one sweep's recycles could report
+        // "nothing was recycled" over a run that retired an audit worker.
         if (binds.Workers > 0)
         {
             var recycled = recycles.Drift + recycles.Burst;

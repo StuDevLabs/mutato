@@ -12,7 +12,7 @@ internal enum HistoryRoute : byte
     None = 0,
     /// <summary>Warm, on its covering tests.</summary>
     Warm = 1,
-    /// <summary>Warm on its named tests, then cold if it got through them (#387).</summary>
+    /// <summary>Warm on its named tests, then cold if it got through them.</summary>
     WarmFirst = 2,
     /// <summary>A cold one-shot against the whole suite.</summary>
     Cold = 3,
@@ -36,7 +36,7 @@ internal enum HistoryVerdict : byte
 }
 
 /// <summary>The run that last observed an entry: the commit it ran at (empty outside git), the
-/// <see cref="VerdictEpoch"/> engine it decided under (before #668, the mutato build's version), the warm host, and the <see cref="RunHistory.Fingerprint"/> of the suite's test names. One history file is shared by
+/// <see cref="VerdictEpoch"/> engine it decided under, the warm host, and the <see cref="RunHistory.Fingerprint"/> of the suite's test names. One history file is shared by
 /// every worktree of a clone, so its entries come from runs on different commits and branches, and each says
 /// which. <see cref="TimeoutSec"/> is the --timeout ceiling a hang was inferred against (0 when unknown).
 /// <see cref="Setup"/> names the test project, the target framework the tests ran against and the configuration
@@ -70,8 +70,8 @@ internal readonly record struct SuiteDecision(uint Covering, HistoryRoute Route,
 /// has flipped is never reused. <see cref="KillerFailedAlone"/>: the killer was tried alone in a fresh worker and
 /// didn't kill, so the next run doesn't try it alone again. <see cref="Source"/>, <see cref="SeenDay"/> and
 /// <see cref="SeenRun"/> say which run last observed it and when. <see cref="HangOverrun"/>, for a hang, is the least
-/// <see cref="RunHistory.Overrun"/> any hang of its current streak read (#612). <see cref="FirstTouch"/> is set when
-/// a second unmutated pass found it first-touch only: the <see cref="RunHistory.FirstTouchKey"/> that holds under (#611).
+/// <see cref="RunHistory.Overrun"/> any hang of its current streak read. <see cref="FirstTouch"/> is set when
+/// a second unmutated pass found it first-touch only: the <see cref="RunHistory.FirstTouchKey"/> that holds under.
 /// <see cref="Sources"/> names every run setup that decided it when more than one did (a survivor of several suites, ADR
 /// 0002), sorted by setup, <see cref="Source"/> first; null when one did.
 /// </summary>
@@ -96,7 +96,7 @@ internal sealed record HistoryEntry(
     public const int MaxOverrun = 255;
 }
 
-/// <summary>What reuse did in one run (#502), for the summary and the trust banner: verdicts taken from the history,
+/// <summary>What reuse did in one run, for the summary and the trust banner: verdicts taken from the history,
 /// and the re-checked slice with how many of it disagreed.</summary>
 internal sealed record ReuseSummary(int Survivors, int Kills, int Hangs, int Rechecked, int Disagreed)
 {
@@ -105,7 +105,7 @@ internal sealed record ReuseSummary(int Survivors, int Kills, int Hangs, int Rec
 
 /// <summary>
 /// What earlier runs learned about each mutant: its verdict, the test that killed it, how it was decided and how
-/// steady that has been. A run reads it to try known killers first (#501) and writes what it observed back at the
+/// steady that has been. A run reads it to try known killers first and writes what it observed back at the
 /// end.
 /// <para>
 /// The file is protobuf (<c>Protos/run_history.proto</c>), read and written through generated code, so it needs
@@ -124,7 +124,7 @@ internal sealed class RunHistory
     /// short enough that code long gone stops taking space.</summary>
     public const int RetainDays = 90;
 
-    /// <summary>One run in this many re-checks each reusable verdict instead of reusing it (#502), rotating so every
+    /// <summary>One run in this many re-checks each reusable verdict instead of reusing it, rotating so every
     /// one is seen again within that many runs.</summary>
     public const int RecheckEvery = 20;
 
@@ -133,26 +133,24 @@ internal sealed class RunHistory
     /// runs, so a history run rarely can carry verdicts long after those have moved.</summary>
     public const int RefreshDays = 30;
 
-    /// <summary>Hangs in a row before a hang is reused: measured on ten same-commit Kevlar runs, a mutant that hung in
-    /// the last three and never flipped hung again or was killed 1,011 times in 1,012.</summary>
+    /// <summary>Hangs in a row before a hang is reused: a mutant that hung in the last three and never flipped almost
+    /// always hangs again or is killed.</summary>
     public const int HangStreakToReuse = 3;
 
-    /// <summary>Hangs in a row before an unambiguous hang is reused (#612): one whose every reading in the streak ran
+    /// <summary>Hangs in a row before an unambiguous hang is reused: one whose every reading in the streak ran
     /// at least <see cref="UnambiguousOverrun"/> times what the limit that ended it covers, or crashed the worker on its
     /// own.</summary>
     public const int UnambiguousHangStreakToReuse = 2;
 
     /// <summary>How many times its tests' own time a hang must have run, in each reading, to be reused after
-    /// <see cref="UnambiguousHangStreakToReuse"/> runs rather than <see cref="HangStreakToReuse"/> (#612): the whole
+    /// <see cref="UnambiguousHangStreakToReuse"/> runs rather than <see cref="HangStreakToReuse"/>: the whole
     /// covering set's for a run that used its whole budget, the slowest test's for one that went silent, the overstaying
     /// test's for one cut off on a single test (<see cref="Orchestrator.HardKillOverrun"/>). A busy machine fakes a hang
-    /// by slowing an innocent run past its budget, and the slowdowns measured on this box stop well short of it: 2.0x
-    /// across the warm lanes (<see cref="SweepBudget"/>), 2.27x for the slowest green cold run
-    /// (<see cref="ColdBudget"/>).</summary>
+    /// by slowing an innocent run past its budget, and the slowdowns <see cref="SweepBudget"/> and
+    /// <see cref="ColdBudget"/> allow for stop well short of it.</summary>
     public const int UnambiguousOverrun = 5;
 
-    /// <summary>Kills by a known test in a row before a kill is reused: replayed over 29 consecutive commits of Polly and
-    /// Cake, 36,355 kills reused this way had one disagreement with a fresh run, on a mutant that flips on its own.</summary>
+    /// <summary>Kills by a known test in a row before a kill is reused.</summary>
     public const int KillStreakToReuse = 2;
 
     public Dictionary<ulong, HistoryEntry> Entries
@@ -160,14 +158,14 @@ internal sealed class RunHistory
         get;
     } = new();
 
-    /// <summary>What the second unmutated pass found, per build of the tests (#549, <see cref="RecheckMemory"/>).
+    /// <summary>What the second unmutated pass found, per build of the tests (<see cref="RecheckMemory"/>).
     /// </summary>
     public List<RecheckRecord> Rechecks
     {
         get; init;
     } = new();
 
-    /// <summary>What runs measured of their test processes' memory, one record per setup (#609, <see cref="MemoryPlan"/>).
+    /// <summary>What runs measured of their test processes' memory, one record per setup (<see cref="MemoryPlan"/>).
     /// </summary>
     public List<MemoryRecord> Memory
     {
@@ -259,8 +257,8 @@ internal sealed class RunHistory
                     r.Host), r.Setup,
                     (int)Math.Min(r.CleanStreak, HistoryEntry.MaxCount), r.Failed, r.SeenRun, (int)r.SeenDay,
                     r.FirstTouch.ToArray())).ToList(),
-                // A record from before #643 has only lane_bytes, a worst lane's size, and no lane size is read
-                // from it: the next run sizes its lanes from its own coverage pass.
+                // An old record has only lane_bytes, a worst lane's size, and no lane size is read from it: the next
+                // run sizes its lanes from its own coverage pass.
                 Memory = file.Memory.Select(m => new MemoryRecord(m.Setup, m.Heaviest,
                     (long)Math.Min(m.LaneReachBytes, long.MaxValue), (long)Math.Min(m.ColdBytes, long.MaxValue),
                     (int)m.SeenDay)).ToList(),
@@ -397,7 +395,7 @@ internal sealed class RunHistory
     /// mutant this run didn't see may be one another branch still has. <paramref name="suites"/> are what the run
     /// learned of each of its suites, the first suite first, each folded in under its own setup.
     /// <paramref name="firstTouchKeys"/> is each observed mutant's <see cref="FirstTouchKey"/> under this run: an
-    /// observation without a first-touch mark keeps the one the history holds while it still matches (#611), since a
+    /// observation without a first-touch mark keeps the one the history holds while it still matches, since a
     /// run that read the file before another run's pass marked the mutant couldn't carry that mark itself. <paramref name="reusedMarks"/> are the marks for
     /// mutants whose verdicts this run reused, by key. An observation that names its own
     /// <see cref="HistoryEntry.Source"/> keeps it (a run with several suites, ADR 0002, observes each mutant under the
@@ -462,9 +460,8 @@ internal sealed class RunHistory
     /// between survived and killed under the same covering tests counts a flip, and a change to those tests forgets
     /// earlier flips; a kill that hung one run and failed a test the next is still a kill,
     /// so it only restarts the streak. A kill's streak counts kills a named test scored, whichever test: which covering
-    /// test fails first changes between identical runs (on Fennecs, for 59% of kills), and the verdict is a kill either
-    /// way. A kill no test was named for restarts it (#518). A hang's streak keeps the least overrun any of its
-    /// readings had (#612).</summary>
+    /// test fails first changes between identical runs, and the verdict is a kill either way. A kill no test was named
+    /// for restarts it. A hang's streak keeps the least overrun any of its readings had.</summary>
     public static HistoryEntry Observe(HistoryEntry? before, HistoryEntry now)
     {
         if (before is null)
@@ -494,22 +491,22 @@ internal sealed class RunHistory
         };
     }
 
-    /// <summary>How many whole times <paramref name="expectedMs"/> a hang's reading of <paramref name="millis"/> ran
-    /// (#612): how much a busy machine would have had to slow an innocent run to fake it. 0 when the expected time is
+    /// <summary>How many whole times <paramref name="expectedMs"/> a hang's reading of <paramref name="millis"/> ran:
+    /// how much a busy machine would have had to slow an innocent run to fake it. 0 when the expected time is
     /// unknown, which never counts as unambiguous.</summary>
     public static int Overrun(long millis, long expectedMs) =>
         expectedMs <= 0 || millis <= 0 ? 0 : (int)Math.Min(millis / expectedMs, HistoryEntry.MaxOverrun);
 
     /// <summary>Whether <paramref name="now"/> moved between survived and killed from <paramref name="before"/> under the
     /// same covering tests and code, route, engine, host and setup: nothing that decides the mutant changed, so one of
-    /// the two runs was decided by something else (a flaky test, a worker's leftovers, #568). A hang and a kill are
+    /// the two runs was decided by something else (a flaky test, a worker's leftovers). A hang and a kill are
     /// both kills here. <paramref name="now"/> needs its <see cref="HistoryEntry.Source"/>.</summary>
     public static bool IsFlip(HistoryEntry before, HistoryEntry now) =>
         SameTests(before, now)
         && (before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived);
 
     /// <summary>Whether two observations were decided the same way: same covering tests and route, the same suite for a
-    /// mutant any test can reach, and the same engine, host and setup (#521). It compares the two runs' engines with
+    /// mutant any test can reach, and the same engine, host and setup. It compares the two runs' engines with
     /// each other, not with this run's, so it doesn't use <see cref="DecidedUnder"/>.</summary>
     private static bool SameTests(HistoryEntry before, HistoryEntry now) =>
         before.Covering == now.Covering
@@ -520,17 +517,16 @@ internal sealed class RunHistory
         && before.Source?.Setup == now.Source?.Setup
         && SetupsOf(before) == SetupsOf(now);
 
-    /// <summary>Whether a verdict can stand for this run without running the mutant (#502). A survivor needs to have
+    /// <summary>Whether a verdict can stand for this run without running the mutant. A survivor needs to have
     /// survived last run. A kill needs a named test to have scored it <see cref="KillStreakToReuse"/> runs in a row,
     /// because a wrong kill inflates the score where a wrong survivor understates it. A hang needs
     /// <see cref="HangStreakToReuse"/> in a row, because a hang is inferred from a budget and a busy machine can fake
     /// one, or <see cref="UnambiguousHangStreakToReuse"/> when each ran <see cref="UnambiguousOverrun"/> times its tests'
-    /// own time or more, which no busy machine has come near, or crashed the worker on its own (#612). Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
+    /// own time or more, which no busy machine has come near, or crashed the worker on its own. Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
     /// last observed it (<see cref="HistoryEntry.Source"/>): its own lines (already in its key), the rest of its member
     /// and its covering tests by name and by code (<see cref="Covering"/>, <see cref="TestCodeFingerprint"/>), its
     /// route, the engine and the host — and for a mutant any test can reach, the whole suite's test names and code. A hang also needs the same --timeout ceiling
-    /// (<paramref name="timeoutSec"/>): a larger one may let the mutant finish. On 29 consecutive commit pairs of Polly and Cake the survivor
-    /// rule kept 92–94% of verdicts, wrong only on flaky mutants flipping on their own.</summary>
+    /// (<paramref name="timeoutSec"/>): a larger one may let the mutant finish.</summary>
     public bool CanReuse(
         HistoryEntry e,
         uint covering,
@@ -553,7 +549,7 @@ internal sealed class RunHistory
 
     /// <summary>Whether a kill this run observes again needs no second reading in a fresh worker: the mutants hit off
     /// their test's flow, or outside any test, whose kills are read twice because a lane's leftovers are likeliest to
-    /// show there (#387, #497). It needs the history to have seen the same kill before, by a known test, under the
+    /// show there. It needs the history to have seen the same kill before, by a known test, under the
     /// same rules as a reused verdict; the run still has to observe the kill, on that same test.</summary>
     public bool CanTrustKill(HistoryEntry e, uint covering, HistoryRoute route, string host, uint suite,
         string setup = "", string? setups = null) =>
@@ -562,8 +558,8 @@ internal sealed class RunHistory
         && Unchanged(e, covering, route, host, suite, setup, setups);
 
     /// <summary>Whether last run saw this mutant survive under the same covering tests, route and setup, so a kill
-    /// this run contradicts it (#519). A warm lane's leftovers can fail the next test (Fennecs: a World another mutant
-    /// left undisposed hits the process's limit), and such a kill would otherwise be recorded as a flip; a kill
+    /// this run contradicts it. A warm lane's leftovers can fail the next test (an object another mutant left
+    /// undisposed hits the process's limit), and such a kill would otherwise be recorded as a flip; a kill
     /// that contradicts a survivor is read again in a fresh worker. A flipped mutant counts too: its kills are the
     /// likeliest to be a lane's.</summary>
     public static bool SurvivedLastRun(HistoryEntry e, uint covering, HistoryRoute route, string host, string setup) =>
@@ -574,10 +570,10 @@ internal sealed class RunHistory
         && DecidedUnder(src, host, setup);
 
     /// <summary>Whether the history's last reading of this mutant was a kill (a hang counts) under the same code and
-    /// tests as this run (#611): the same route and covering key, or a cold run under the same member and suite, as a
+    /// tests as this run: the same route and covering key, or a cold run under the same member and suite, as a
     /// first-touch mutant had before a later second pass missed it. For a mutant this run knows is first-touch,
     /// <paramref name="firstTouchKey"/>, the same first-touch mark will do: its covering tests are whichever filled the
-    /// cache first, so they change between runs (Fluid: 10 tests, then 12) though nothing that decides it did. A warm
+    /// cache first, so they change between runs though nothing that decides it did. A warm
     /// survivor such a kill contradicts is read again in a fresh worker, where no earlier mutant has filled a cache it
     /// would build.</summary>
     public static bool KilledLastRun(HistoryEntry e, uint covering, HistoryRoute route, uint coldCovering, uint suite,
@@ -590,7 +586,7 @@ internal sealed class RunHistory
                 ? e.Covering == covering
                 : e.Route == HistoryRoute.Cold && e.Covering == coldCovering && src.Suite == suite));
 
-    /// <summary>Whether a kill in the fresh read of a survivor <see cref="KilledLastRun"/> picked (#611) stands: its
+    /// <summary>Whether a kill in the fresh read of a survivor <see cref="KilledLastRun"/> picked stands: its
     /// failing test passed a clean replay in that worker with no mutant active, or passes alone twice in a new worker with
     /// no mutant active. A replay in the same worker can fail because the mutant built a cache there; a test that also
     /// fails alone fails whatever the mutant does (it needs a sibling's setup), so a cold full-suite run decides.</summary>
@@ -598,13 +594,13 @@ internal sealed class RunHistory
         replayPassed || passesAloneUnmutated;
 
     /// <summary>Whether a fresh read's named kill stands when the run aborts before the rest of its vetting runs: only
-    /// with a clean replay that passed, and for a first-touch file read (#701), only once its file's tests also passed
+    /// with a clean replay that passed, and for a first-touch file read, only once its file's tests also passed
     /// in the read's order with no mutant active, since a passing replay doesn't rule out one test failing after
     /// another. Anything else is left Pending.</summary>
     public static bool KillStandsOnAbort(bool replayPassed, bool controlFails, bool fileRead, bool fileControlClean) =>
         replayPassed && !controlFails && (!fileRead || fileControlClean);
 
-    /// <summary>How a fresh read of a survivor <see cref="KilledLastRun"/> picked (#611) ended, for what decides it: it
+    /// <summary>How a fresh read of a survivor <see cref="KilledLastRun"/> picked ended, for what decides it: it
     /// passed, so the survivor stands; a named test failed, which the clean replay or its vet then checks
     /// (<see cref="KillRecheckStands"/>); or anything else, with no test to check (a failure no test is named for, a
     /// timeout, covering tests that under-ran, a worker that answered nothing), so a cold full-suite run decides.
@@ -615,20 +611,20 @@ internal sealed class RunHistory
                 : failed > 0 && !cancelled && killerNamed ? FreshReadEnd.NamedKill
                     : FreshReadEnd.Unvouched;
 
-    /// <summary>Whether a warm timeout is withdrawn and re-run once later in the sweep (#320): yes, the first time,
-    /// unless a fresh read's timeout went on to a cold full-suite run (#611), which decides it; a warm rerun as well would
+    /// <summary>Whether a warm timeout is withdrawn and re-run once later in the sweep: yes, the first time,
+    /// unless a fresh read's timeout went on to a cold full-suite run, which decides it; a warm rerun as well would
     /// write a second verdict over the cold one's.</summary>
     public static bool RequeuesTimeout(bool cancelled, bool deferredCold, bool requeuedBefore) =>
         cancelled && !deferredCold && !requeuedBefore;
 
     /// <summary>The route and covering key the history records a verdict under: as the run planned, unless a fresh read
-    /// sent it on to a cold full-suite run (#611), which the whole suite decided, so it is a cold verdict, reusable only
+    /// sent it on to a cold full-suite run, which the whole suite decided, so it is a cold verdict, reusable only
     /// under the same suite.</summary>
     public static (HistoryRoute Route, uint Covering) ObservedAs(HistoryRoute planned, uint plannedCovering,
         bool wentCold, uint coldCovering) =>
         wentCold ? (HistoryRoute.Cold, coldCovering) : (planned, plannedCovering);
 
-    /// <summary>The key a first-touch mark holds under (#611): the mutant's own member and the whole suite's
+    /// <summary>The key a first-touch mark holds under: the mutant's own member and the whole suite's
     /// <see cref="Fingerprint"/> (every test by name and code), with its own lines already in the mutant's key. Not its
     /// covering tests: for a first-touch mutant those are whichever test filled the cache first, the very thing that
     /// changes between runs.</summary>
@@ -636,7 +632,7 @@ internal sealed class RunHistory
         Covering([$"{FirstTouchMark}{suite:x8}"], member);
 
     /// <summary>Whether an earlier run's second pass found this mutant first-touch only, under the same member, suite,
-    /// engine, host and setup as this run (#611). A pass can miss a first-touch mutant when another test fills the
+    /// engine, host and setup as this run. A pass can miss a first-touch mutant when another test fills the
     /// cache first, so a mark holds until one of those changes.</summary>
     public static bool MarkedFirstTouch(HistoryEntry e, uint firstTouchKey, string host, string setup) =>
         e.FirstTouch == firstTouchKey
@@ -659,7 +655,7 @@ internal sealed class RunHistory
         && (route == HistoryRoute.Warm || src.Suite == suite);
 
     /// <summary>Whether the run that wrote <paramref name="src"/> decided the way this run does: under this build's
-    /// <see cref="VerdictEpoch"/> engine (#668), on the same host and under the same setup (#521). Every rule that
+    /// <see cref="VerdictEpoch"/> engine, on the same host and under the same setup. Every rule that
     /// takes something from the history asks this; each adds only its own conditions.</summary>
     public static bool DecidedUnder(HistorySource src, string host, string setup) =>
         src.Engine == VerdictEpoch.Engine && src.Host == host && src.Setup == setup;
@@ -697,15 +693,15 @@ internal sealed class RunHistory
 
     /// <summary>The test project (as <see cref="HistoryStore.SuiteId"/> names it: within the checkout, so every worktree
     /// and every target of a run agrees), the target framework
-    /// the tests ran against, the configuration, the test selection (#548) and whether the target was compiled with
-    /// /optimize+ (<see cref="InstrumentationRequest.Optimize"/>), as one string a verdict is reused only under (#521).
+    /// the tests ran against, the configuration, the test selection and whether the target was compiled with
+    /// /optimize+ (<see cref="InstrumentationRequest.Optimize"/>), as one string a verdict is reused only under.
     /// Optimized code can decide a mutant differently (a deep recursion that overflows only unoptimized, an async state
     /// machine that allocates only unoptimized), so a verdict from one build is not reused by the other. A run without a
-    /// selection or optimization spells it as it did before them, so its history carries over to --no-optimize.
+    /// selection or optimization leaves them out of the string, so its history carries over to --no-optimize.
     /// <paramref name="runnerSettings"/> is <see cref="RunnerSettingsOf"/>: a suite's runner settings decide how its
-    /// tests run (parallel collections or not, #679); a suite without such files spells its setup as before.
+    /// tests run (parallel collections or not); a suite without such files leaves them out.
     /// <paramref name="runtime"/> is <see cref="WorkerPool.RuntimeSetup"/>: the runtime the workers start on and the
-    /// tests' runtimeconfig properties they carry (#803), so an edit to those alone stops reuse, and a run whose workers
+    /// tests' runtimeconfig properties they carry, so an edit to those alone stops reuse, and a run whose workers
     /// fell back to mutato's own config shares a setup with no other run.</summary>
     public static string SetupOf(string testsProject, string targetFramework, string configuration,
         TestSelection? selection = null, bool optimized = false, string runnerSettings = "", string runtime = "") =>
@@ -718,7 +714,7 @@ internal sealed class RunHistory
     /// <summary>A hash of the runner settings files beside <paramref name="testDll"/> that the in-process hosts load
     /// (xUnit's xunit.runner.json and &lt;assembly&gt;.xunit.runner.json, and Microsoft.Testing.Platform's
     /// &lt;assembly&gt;.testconfig.json; see <c>XunitTestConfig</c>), by name and content, or empty when there are
-    /// none. An edit to one changes the setup, so no verdict decided under the old settings is reused (#679). A file
+    /// none. An edit to one changes the setup, so no verdict decided under the old settings is reused. A file
     /// that can't be read hashes as unreadable, which differs from any content it could have.</summary>
     public static string RunnerSettingsOf(string testDll)
     {
@@ -753,7 +749,7 @@ internal sealed class RunHistory
 
     /// <summary>The framework an assembly was built for, from its <c>[TargetFramework]</c>
     /// (<c>.NETCoreApp,Version=v10.0</c>), or empty when it can't be read: the target the tests load can be another
-    /// TFM than --tf names (#522). An unreadable one gives empty, which still keys verdicts apart from one read as
+    /// TFM than --tf names. An unreadable one gives empty, which still keys verdicts apart from one read as
     /// something.</summary>
     public static string TargetFrameworkOf(string dll) =>
         AssemblyAttributes.ReadStrings(dll, "TargetFrameworkAttribute").FirstOrDefault() ?? "";
@@ -779,12 +775,8 @@ internal sealed class RunHistory
     /// <summary>What decided a verdict, as the 4-byte <see cref="HistoryEntry.Covering"/> key: the covering tests (by
     /// name and code, as <paramref name="tests"/> gives them) and the code of the mutant's own member
     /// (<see cref="Mutant.MemberHash"/>). A mutant's key covers only its own lines, but an edit elsewhere in its
-    /// member can decide whether a test notices it: on Cake, applying a survivor for good turned a kill two lines
-    /// up into a survivor, and another made a survivor in its own method killable, with neither mutant's lines
-    /// touched.
-    /// Code outside the member stays out: over 50 such seeded changes and 21 upstream commit pairs of Polly and Cake
-    /// it never moved a verdict, and keying on the code a covering test runs would have cost up to half the reuse,
-    /// where the member costs under 1%.</summary>
+    /// member can decide whether a test notices it. Code outside the member stays out: it rarely moves a verdict, and
+    /// keying on the code a covering test runs would cost far more reuse than the member does.</summary>
     public static uint Covering(IEnumerable<string> tests, string? member) =>
         Fingerprint(member is null ? tests : tests.Append(MemberMark + member));
 
@@ -892,7 +884,7 @@ internal sealed class TestNames
 
     /// <summary><see cref="Resolve(uint)"/> for a mutant <paramref name="covering"/> covers: a name several tests share
     /// (TUnit's bare method name, in two classes) means the ones among them that cover it, where any does. A reused
-    /// kill names its killer only when one uid remains (#646).</summary>
+    /// kill names its killer only when one uid remains.</summary>
     public string[] Resolve(uint nameHash, IEnumerable<string>? covering)
     {
         var uids = Resolve(nameHash);

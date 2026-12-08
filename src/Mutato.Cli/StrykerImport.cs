@@ -33,7 +33,7 @@ public static class StrykerImport
     /// <paramref name="root"/>: the test project's folder (where Stryker's docs put it), then each
     /// folder above it — which is where a repo that runs Stryker against its solution keeps it.
     /// The test project's own folder is read even when it is not under <paramref name="root"/>
-    /// (init run from a library folder with a sibling test project), as it was before the walk.
+    /// (init run from a library folder with a sibling test project).
     /// </summary>
     public static string? FindAbove(string testsDir, string root)
     {
@@ -204,7 +204,7 @@ public static class StrykerImport
                     break;
 
                 // Stryker passes this through to a solution build, which takes the solution
-                // "Config|Platform" form (fennecs: "Debug|AnyCPU"); mutato builds the project pair,
+                // "Config|Platform" form ("Debug|AnyCPU"); mutato builds the project pair,
                 // where that is no configuration name at all. Keep the configuration; a platform
                 // other than AnyCPU has no mutato flag, so it is named rather than lost.
                 case "configuration" when v.ValueKind == JsonValueKind.String:

@@ -1,20 +1,19 @@
 namespace Mutato.Cli;
 
 /// <summary>
-/// Which tests the warm sweep's predicted time goes to (#573). A warm mutant runs every test that covers it, so a
-/// test costs its measured baseline once per mutant it covers: CsvHelper's <c>FuzzTests</c> and Markdig's nesting
-/// stress test each covered most of their library's mutants and dominated warm time, and in the Nov 2026 OSS sweep
-/// they had to be found by stack-sampling a worker. The run names them after the coverage pass instead, with the
-/// <c>--exclude-test-class</c> that leaves them out.
+/// Which tests the warm sweep's predicted time goes to. A warm mutant runs every test that covers it, so a test
+/// costs its measured baseline once per mutant it covers, and one slow test covering most of a library can dominate
+/// warm time. The run names such tests after the coverage pass, with the <c>--exclude-test-class</c> that leaves
+/// them out.
 /// <para>
-/// Ranked by CLASS, the unit <c>--exclude-test-class</c> takes. Per test, CsvHelper shows nothing: each seeded theory
-/// row is its own test and none holds more than 5% of the warm time, while two classes of them hold 76%
-/// (<c>SeparatorStreamTests</c> 50%, <c>FuzzTests</c> 26%). A test whose class can't be told ranks on its own.
+/// Ranked by CLASS, the unit <c>--exclude-test-class</c> takes: each seeded theory row is its own test, so a class
+/// of them can hold most of the warm time while no one test stands out. A test whose class can't be told ranks on
+/// its own.
 /// </para>
 /// <para>
 /// Named only when SLOW as well as large (<see cref="SlowRunMs"/>). A large share alone is no reason to leave a class
-/// out: Scriban's <c>TestParser</c> holds a third of its warm time at 2.5 ms a covering run, because it covers most
-/// of the parser, and excluding it would leave the parser untested. CsvHelper's two classes cost seconds a run.
+/// out: a fast class that covers most of the code holds a large share because it covers so much, and excluding it
+/// would leave that code untested.
 /// </para>
 /// <para>
 /// The share is of the PREDICTION (<see cref="SweepBudget.PredictedMs"/>: summed baselines plus per-test dispatch),
@@ -31,8 +30,7 @@ internal static class WarmTimeShare
     /// <summary>The least share a group named alongside one over <see cref="NameAbove"/> holds.</summary>
     internal const double NameAlongside = 0.05;
     /// <summary>What a group's tests must average per covering run to be named: slow enough that each mutant waits on
-    /// it visibly. A judgment call, set between Scriban's slowest large class (~45 ms) and CsvHelper's (seconds).
-    /// </summary>
+    /// it visibly. A judgment call.</summary>
     internal const double SlowRunMs = 100;
     /// <summary>The most groups a note names.</summary>
     internal const int NameAtMost = 3;

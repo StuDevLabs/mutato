@@ -1,7 +1,7 @@
 namespace Mutato.Cli;
 
 /// <summary>
-/// How long the sweep has left (#573), for the progress line. Without it a NodaTime or CsvHelper run reads
+/// How long the sweep has left, for the progress line. Without it a big run reads
 /// <c>186/5736 mutants (1150s …)</c>, and a 20-minute run looks like a 4-hour one.
 /// <para>
 /// <b>Warm</b> progress is weighed by each mutant's predicted cost (<see cref="SweepBudget.PredictedMs"/>), not
@@ -11,17 +11,16 @@ namespace Mutato.Cli;
 /// failing test), as long as it gets it wrong evenly.
 /// </para>
 /// <para>
-/// It doesn't get it wrong evenly at the light end (#610). A cheap mutant still pays for what no prediction
-/// counts: a clean replay of the failing test, a fresh worker when that replay fails too (7 s on NodaTime), a hard
-/// kill waiting out its budget. On a scoped NodaTime run the mutants predicted at 0.6-1.7 s cost 6-10 s of lane time
-/// each, and the ones predicted at 10 ms cost 0.3-3 s; with 95% of the predicted work done and 80% of the mutants
-/// still queued, the projection read "&lt;1m left" with 12 minutes to go. So two things guard it:
+/// It doesn't get it wrong evenly at the light end. A cheap mutant still pays for what no prediction
+/// counts: a clean replay of the failing test, a fresh worker when that replay fails too, a hard
+/// kill waiting out its budget, so the light tail can cost many times its prediction while the head ran true.
+/// So two things guard it:
 /// <list type="bullet">
 /// <item><b>A per-mutant floor.</b> What the latest finishes cost beyond their prediction (at the sweep's own cost per
 /// predicted ms) is a cost each mutant left will pay too: its low decile, times the queue, over the lanes still finishing. It is zero
 /// while costs track the prediction, as they do through a run's heavy head.</item>
-/// <item><b>The recent pace.</b> Nothing in a run's heavy head says what its light tail will cost: a Markdig and a
-/// NodaTime look alike there, and one tail runs as predicted while the other runs ten times over. So the estimate is
+/// <item><b>The recent pace.</b> Nothing in a run's heavy head says what its light tail will cost: one suite's tail
+/// runs as predicted while another's runs ten times over. So the estimate is
 /// <see cref="Reading.Firm"/> only while the pace of the latest finishes (the queue at the time per mutant they took)
 /// is within <see cref="FirmFactor"/>× of it, either way. Otherwise the line says how many mutants are queued, and gives the
 /// estimate only as what the prediction says: it is no bound either way (early on it can still run high). Under a longest-first queue the pace overstates (the rest are cheaper), so a
@@ -32,16 +31,14 @@ namespace Mutato.Cli;
 /// <b>Cold</b> runs overlap the warm lanes, so the time left is whichever half finishes last. While the lanes run, the
 /// cold runs share the CPU with them and crawl; once the lanes drain they speed up to about their up-front estimate
 /// (<see cref="ColdBudget.EstimatedRunMs"/>, spread over the cold slots). So the cold half is the observed cold rate
-/// until the warm half is due to end, and the estimate for what is left after it. On a scoped Scriban run the
-/// estimate put the post-warm cold tail at 167 s against 173 s measured, where carrying the crawl on said nearly
-/// twice that. After the lanes drain, the rate is read again once a round of slots has finished, counted from when
+/// until the warm half is due to end, and the estimate for what is left after it, rather than carrying the crawl on.
+/// After the lanes drain, the rate is read again once a round of slots has finished, counted from when
 /// the runs in flight at the drain have finished: they started under contention.
 /// </para>
 /// <para>
 /// A <b>pass</b> after the sweep counts from when it starts (<see cref="PassStarted(string, int, double, int)"/>) to
 /// when it ends: its runs left at its own rate once a round of its slots has finished, and at its estimate before.
-/// NodaTime's snapshot pass reran 283 survivors in fresh workers for 16 minutes after the last cold run, under
-/// "&lt;1m left" (#772).
+/// A snapshot pass can rerun hundreds of survivors in fresh workers long after the last cold run.
 /// </para>
 /// <para>
 /// Not counted: what runs after the sweep without a pass (isolation audit, other rechecks, the report), passes that

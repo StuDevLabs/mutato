@@ -214,7 +214,7 @@ internal static class Doctor
         return found;
     }
 
-    /// <summary>The first Verify with assert-only and fail-fast modes (VerifyTests/Verify#2041).</summary>
+    /// <summary>The first Verify with assert-only and fail-fast modes.</summary>
     internal static readonly Version VerifyModesFloor = new(33, 9, 0);
 
     // Verify 33 adopted the Open Source Maintenance Fee: an upgrade across it stops the build (SC021) until the
