@@ -59,7 +59,7 @@ internal static class MutantPresenter
             .GroupBy(m => m.Source?.File ?? "(no source)")
             .OrderBy(g => g.Key);
 
-        // A file's fluent-return survivors print as one entry (#575): they are the same gap once per overload.
+        // A file's fluent-return survivors print as one entry: they are the same gap once per overload.
         var grouped = MutantIdioms.FluentGroups(mutants.Where(m => outcome.StatusOf(m) == MutantStatus.Survived))
             .ToDictionary(g => g.Key, g => g.ToList());
         foreach (var file in byFile)

@@ -86,7 +86,7 @@ internal sealed class Mutant
     }
 
     /// <summary>
-    /// The mutant sits in a lazy initialization of a static field (<c>F ??= …</c>, <c>if (F == null) F = …</c>, #569).
+    /// The mutant sits in a lazy initialization of a static field (<c>F ??= …</c>, <c>if (F == null) F = …</c>).
     /// The check runs on every call, but only its first evaluation decides anything, and a warm worker has made that
     /// before the mutant is active. Routed to the cold phase with the <c>.cctor</c> mutants.
     /// </summary>
@@ -108,7 +108,7 @@ internal sealed class Mutant
     /// <summary>
     /// A recurring shape the rewriter recognised at the mutation site (<see cref="MutantIdioms"/>), so the reports
     /// can group its survivors instead of listing each one: a class of fluent overloads yields one near-identical
-    /// survivor per overload (#575). Null for an ordinary mutant. Never part of the score.
+    /// survivor per overload. Null for an ordinary mutant. Never part of the score.
     /// </summary>
     public string? Idiom
     {

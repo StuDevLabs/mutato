@@ -1,6 +1,6 @@
 namespace Mutato.Cli;
 
-/// <summary>A test as the reports name it (#646): <see cref="Id"/> is the id <c>killedBy</c> and <c>coveredBy</c> use,
+/// <summary>A test as the reports name it: <see cref="Id"/> is the id <c>killedBy</c> and <c>coveredBy</c> use,
 /// <see cref="Name"/> what to call it to a person.</summary>
 internal sealed record ReportTest(string Id, string Name);
 
