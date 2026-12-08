@@ -1356,7 +1356,7 @@ internal static partial class Orchestrator
             // may be a cold run that replayed "*", or not decided yet, and neither says anything about
             // lane composition. So do the mutants a fresh read sent on to a cold run, for the same reason.
             var warmFirstIds = warmFirst.Select(m => m.Id).ToHashSet();
-            (Audit, AuditRecycles) = await RunIsolationAuditAsync(
+            (Audit, AuditRecycles) = await Rechecks.IsolationAuditAsync(
                 pool,
                 ui,
                 coverage,
@@ -1479,7 +1479,7 @@ internal static partial class Orchestrator
             }
 
             // 4c. Hard kills held back as no verdict: every lane and cold run is done, so each is read alone.
-            await RescoreHeldAloneAsync(
+            await Rechecks.HeldAloneAsync(
                 sweep,
                 pool,
                 ui,
@@ -1491,7 +1491,7 @@ internal static partial class Orchestrator
                 run);
 
             // 4d. Kills taken as read with a failure a fresh worker later didn't repeat for another mutant.
-            await RecheckSharedFailuresAsync(
+            await Rechecks.SharedFailuresAsync(
                 sweep,
                 pool,
                 ui,
@@ -1504,7 +1504,7 @@ internal static partial class Orchestrator
 
             // 4e. Kills that name a snapshot file may be another process's doing. Everything that could
             // have collided has finished, so decide them again (see SnapshotFiles).
-            await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
+            await Rechecks.SnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
                 effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds,
                 offFlow.Select(m => m.Id).ToHashSet(), warmCovered, cold, eta, coldAlone, abort.Token, run);
             if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
