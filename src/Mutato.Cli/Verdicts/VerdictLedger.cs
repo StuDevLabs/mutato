@@ -44,6 +44,8 @@ internal sealed class VerdictLedger
         string? killedBy = null, string? reason = null, int overrun = 0, bool deadlineEnded = false) =>
         verdicts[mutantId] = new Verdict(status, millis, inferredReason, killedBy, reason, overrun, deadlineEnded);
 
+    public void Record(int mutantId, Verdict verdict) => verdicts[mutantId] = verdict;
+
     /// <summary>The verdict so far; an unrecorded mutant is Pending.</summary>
     public Verdict this[int mutantId] => verdicts.GetValueOrDefault(mutantId);
 

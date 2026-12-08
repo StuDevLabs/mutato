@@ -377,14 +377,14 @@ public class FirstTouchMarkTests
     public async Task A_fresh_reads_timeout_sent_cold_is_not_also_requeued_warm()
     {
         // A warm timeout is re-run once later in the sweep.
-        await Assert.That(RunHistory.RequeuesTimeout(cancelled: true, deferredCold: false, requeuedBefore: false))
+        await Assert.That(MutantDecision.RequeuesTimeout(cancelled: true, deferredCold: false, requeuedBefore: false))
             .IsTrue();
-        await Assert.That(RunHistory.RequeuesTimeout(cancelled: true, deferredCold: false, requeuedBefore: true))
+        await Assert.That(MutantDecision.RequeuesTimeout(cancelled: true, deferredCold: false, requeuedBefore: true))
             .IsFalse();
         // A fresh read's timeout went on to a cold run, which decides it; a warm rerun as well would race it.
-        await Assert.That(RunHistory.RequeuesTimeout(cancelled: true, deferredCold: true, requeuedBefore: false))
+        await Assert.That(MutantDecision.RequeuesTimeout(cancelled: true, deferredCold: true, requeuedBefore: false))
             .IsFalse();
-        await Assert.That(RunHistory.RequeuesTimeout(cancelled: false, deferredCold: false, requeuedBefore: false))
+        await Assert.That(MutantDecision.RequeuesTimeout(cancelled: false, deferredCold: false, requeuedBefore: false))
             .IsFalse();
     }
 }

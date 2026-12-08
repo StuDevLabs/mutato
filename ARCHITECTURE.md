@@ -29,8 +29,8 @@ reference to the agent, and the agent carries nothing extra into the suite's pro
 
 ## The CLI process today
 
-`Mutato.Cli` holds 42,693 of the 66,711 lines in `src/`, in one folder and namespace per module below. `Run/`'s
-`Orchestrator.cs` and `Orchestrator.Suite.cs` are 2,681 lines of that, with `DriveLaneAsync` at about 1,160 lines.
+`Mutato.Cli` holds 42,911 of the 66,929 lines in `src/`, in one folder and namespace per module below. `Run/`'s
+`Orchestrator.cs` and `Orchestrator.Suite.cs` are 2,681 lines of that, with `DriveLaneAsync` at about 1,090 lines.
 Every other module has some code inside them.
 
 ## Modules in the CLI process
@@ -47,12 +47,12 @@ what moves out of `Orchestrator`.
 | **Build** | Instrumented builds, the catalog, output-folder copies, precompile. | `SuiteBuild.Run(RunPlan) → BuildOutput`, `RunBuild.Join` | `SuiteBuild` `RunBuild` `BuildTooling` `BuildTimeline` `InstrumentCache` `InstrumentationRecovery` `Precompile` `OutputFolder*` | 4,068 |
 | **Coverage** | The baseline and coverage passes, and routing each mutant (warm, cold, first-touch, uncovered). | `CoverAsync(Suite, RunBuild) → SuiteCoverage` | `CoverageMap` `FirstTouchScan` `BaselineFailures` `RecheckLeak` `SharedFailures` `IsolationAudit` `SuiteBaseline` `SuiteRoutes` + `SuiteRun.CoverAsync`/`Mine` | 1,900 |
 | **History** | Remembering verdicts between runs, and saying when one may be reused. | `Priors For(MutantKey)`, `Reuse(...)`, `Save(...)` | `RunHistory` `HistoryStore` `TestCodeFingerprint` `VerdictEpoch` `IdBases` `RecheckMemory` `HistoryReuse` + `MergeObserved` | 4,014 |
-| **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `SweepAsync(SuiteCoverage, Priors) → readings` | `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` `WarmSweep` (with `DriveLaneAsync`) `WarmKills` `HeldKill` `SnapshotKill` `SweepStats` `ColdSweep` `ColdPhaseOutcome` `Rechecks` (the audit, shared-failure, snapshot and alone passes) | 7,643 |
-| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle() → Outcome`, `SuiteVerdicts.Merge` | `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `VerdictLedger` + the policy now inside `DriveLaneAsync` | 513 |
+| **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `SweepAsync(SuiteCoverage, Priors) → readings` | `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` `WarmSweep` (with `DriveLaneAsync`) `WarmKills` `HeldKill` `SnapshotKill` `SweepStats` `ColdSweep` `ColdPhaseOutcome` `Rechecks` (the audit, shared-failure, snapshot and alone passes) | 7,584 |
+| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle() → Outcome`, `SuiteVerdicts.Merge` | `MutantDecision` (an answered warm reading) `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `VerdictLedger` + the rest of the policy inside `DriveLaneAsync` | 967 |
 | **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `ReportSchema` `ReportTests` `MutantPresenter` `RunReport` `ReportContext` | 4,742 |
 | **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. The only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `BuildProgress` | 5,310 |
 | **Tracing** | The opt-in run trace. | `RunTrace` | `RunTrace` `RunTraceListener` | 784 |
-| **Model** | The in-memory mutant: identity, source span, status. Everything may reference it. | `Mutant`, `MutantStatus`, `SourceInfo` | `Mutant` | 164 |
+| **Model** | The in-memory mutant: identity, source span, status. Everything may reference it. | `Mutant`, `MutantStatus`, `SourceInfo` | `Mutant` `SweepKind` | 182 |
 | **Worker contract** | What both sides of the worker seam must agree on. Lives in `src/Mutato.Agent/Contract/`. | protocol records, exit codes, host registry | `WorkerProtocol` `TestSelection` `TestHostRegistry` `ColdBudget` `SuitePass` `SnapshotFiles` `AssemblyAttributes` `QuirkSwitches` | 1,813 |
 | **Infra** | Small file and process helpers. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` `Posix` | 525 |
 
@@ -72,7 +72,8 @@ Presentation: reached only through IRunUi, passed in by Commands.
 ```
 
 - No module references `Commands` or `Run`.
-- `Verdicts` references nothing but `Model`. That keeps verdict policy unit-testable without a worker.
+- `Verdicts` references nothing but `Model` and the worker's `RunResult`, a plain record. That keeps verdict policy
+  unit-testable without a worker.
 - `Sweep` asks `Verdicts` what to do next. It doesn't decide.
 - The worker side references `Worker contract` and `HostContract` only.
 
@@ -144,7 +145,8 @@ Every step is a separate PR with no behaviour change, except 7 and 8.
    Records and History read the sweeps' types, so they wait for it. Routing shares `SuiteRun`'s state with the sweep,
    so it moves in step 7.
 7. **Typed hand-offs, Sweep and Verdicts** (#723): routing first (`SuiteRoutes.Route` returns where each mutant is
-   read, with its own tests), then `Lane` + `MutantDecision`, then the cold phase.
+   read, with its own tests), then `Lane` + `MutantDecision`, then the cold phase. `MutantDecision.Settle` decides an
+   answered warm reading; the unanswered one (a hard kill), the fresh-read vetting and the recheck plan follow.
 8. **Effects at the edges**: process exits and console writes move to `Commands` and `Presentation`.
 
 ## Decided
