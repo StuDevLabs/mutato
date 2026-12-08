@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
-using Mutato;
 using Mutato.Cli.Commands;
 using Mutato.Cli.Coverage;
 using Mutato.Cli.History;

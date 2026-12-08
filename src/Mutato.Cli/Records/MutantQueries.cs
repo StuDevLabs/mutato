@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using Mutato;
 using Mutato.Cli.Model;
 
 namespace Mutato.Cli.Records;

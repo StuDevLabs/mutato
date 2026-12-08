@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using Mutato;
 using Mutato.Cli.Model;
 using Mutato.Cli.Records;
 using Mutato.Cli.Sweep;

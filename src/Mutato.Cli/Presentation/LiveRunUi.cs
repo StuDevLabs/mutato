@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
-using Mutato;
-using Mutato.Cli.Build;
 using Mutato.Cli.Model;
 using Mutato.Cli.Sweep;
 using XenoAtom.Terminal;

@@ -29,8 +29,8 @@ reference to the agent, and the agent carries nothing extra into the suite's pro
 
 ## The CLI process today
 
-`Mutato.Cli` holds 42,467 of the 66,485 lines in `src/`, in one folder and namespace per module below. `Run/`'s
-`Orchestrator.cs` and `Orchestrator.Suite.cs` are 8,932 lines of that, with `DriveLaneAsync` at about 1,160 lines.
+`Mutato.Cli` holds 42,460 of the 66,478 lines in `src/`, in one folder and namespace per module below. `Run/`'s
+`Orchestrator.cs` and `Orchestrator.Suite.cs` are 8,294 lines of that, with `DriveLaneAsync` at about 1,160 lines.
 Every other module has some code inside them.
 
 ## Modules in the CLI process
@@ -41,8 +41,8 @@ what moves out of `Orchestrator`.
 | Module | Owns | Interface (sketch) | Today | Lines |
 |---|---|---|---|---|
 | **Commands** | Verbs, argument parsing, exit codes, printing a failure. The only module that ends the process. | `CliApp.BuildRoot()` | `CliApp` `Program` `ExitCodes` `MutateOptions` `RunCommands` `ProbeCommand` `DoctorCommand` `InitCommand` `McpServer` | 3,369 |
-| **Run** | The order of phases for one run, and nothing else: no policy, no counters, no output. | `RunAsync(RunPlan, IRunUi) → RunOutcome` | `Orchestrator` (`RunPlanAsync`, `ScoreAsync`) | 8,930 → <500 |
-| **Setup** | Which targets, suites, hosts and TFM a run uses: discovery, config, the init pickers, doctor. | `RunPlan Resolve(MutateOptions, MutationConfig)` | `ProjectDiscovery` `ProjectPicker` `MultiSelect` `MutationConfig` `MutatoDir` `Stryker*` `Doctor` `TfmPolicy` `SdkVersionComparer` `HostGate` `LinkedSources` `ServerModeProbe` + `Orchestrator.ResolvePlan`/`RunPlan` | 5,099 |
+| **Run** | The order of phases for one run, and nothing else: no policy, no counters, no output. | `RunAsync(RunPlan, IRunUi) → RunOutcome` | `Orchestrator` (`RunPlanAsync`, `ScoreAsync`) | 8,294 → <500 |
+| **Setup** | Which targets, suites, hosts and TFM a run uses: discovery, config, the init pickers, doctor. | `RunPlan.Resolve(MutateOptions)` | `ProjectDiscovery` `ProjectPicker` `MultiSelect` `MutationConfig` `MutatoDir` `Stryker*` `Doctor` `TfmPolicy` `SdkVersionComparer` `HostGate` `LinkedSources` `ServerModeProbe` `RunPlan` | 5,743 |
 | **Scope** | Which mutants are in: `--since`, `--files`, filters. | `MutantScope From(...)` | `GitScope` `AbbreviatedHash` `LineDiff` `GitDirs` | 1,015 |
 | **Build** | Instrumented builds, the catalog, output-folder copies, precompile. | `BuildAsync(RunPlan) → RunBuild` | `BuildTooling` `BuildTimeline` `InstrumentCache` `InstrumentationRecovery` `Precompile` `OutputFolder*` + `Orchestrator.BuildSinglePass`/`SinglePassTarget` | 3,262 |
 | **Coverage** | The baseline and coverage passes, and routing each mutant (warm, cold, first-touch, uncovered). | `CoverAsync(Suite, RunBuild) → SuiteCoverage` | `CoverageMap` `FirstTouchScan` `BaselineFailures` `RecheckLeak` `SharedFailures` `IsolationAudit` + `RunBaselineAsync`, `SuiteRun.CoverAsync`/`Mine`/`Route`, snapshot rechecks | 1,428 |
@@ -78,8 +78,8 @@ Presentation: reached only through IRunUi, passed in by Commands.
 
 Where today's `using` lines break these rules, which is what steps 6 to 8 untangle:
 
-- `Run` is reached from `Commands` (allowed) and from `History` (`RunHistory`), `Sweep` (`WorkerPool`), `Verdicts`
-  (`AloneRescore`) and `Records` (`RunQueries`).
+- `Run` is reached from `Commands` (allowed) and from `History` (`RunHistory`), `Sweep` (`WorkerPool`) and `Verdicts`
+  (`AloneRescore`).
 - `Commands` is reached from `Run`, `Records`, `Setup` and `Presentation`.
 - `Verdicts` reaches `Build`, `Coverage`, `History`, `Run` and `Sweep`: `TrustNotes` reads every module's counters,
   and `AloneRescore` drives a lane.

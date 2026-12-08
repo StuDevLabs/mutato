@@ -2,7 +2,6 @@ using XenoAtom.Ansi;
 using XenoAtom.Terminal;
 using XenoAtom.Terminal.UI;
 using XenoAtom.Terminal.UI.Controls;
-using XenoAtom.Terminal.UI.Input;
 
 namespace Mutato.Cli.Setup;
 

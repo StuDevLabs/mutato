@@ -152,12 +152,12 @@ public class ExitCodeTests
         await Assert.That(SweepBudget.MinTimeoutSec).IsEqualTo(2);
         foreach (var seconds in new[] { 1, 0, -3 })
         {
-            await Assert.That(Orchestrator.TimeoutRefusal(seconds))
+            await Assert.That(RunPlan.TimeoutRefusal(seconds))
                 .IsEqualTo(
                     $"timeout must be at least 2 seconds (the least budget a mutant gets is 1.5 s), got {seconds}");
         }
-        await Assert.That(Orchestrator.TimeoutRefusal(2)).IsNull();
-        await Assert.That(Orchestrator.TimeoutRefusal(null)).IsNull();
+        await Assert.That(RunPlan.TimeoutRefusal(2)).IsNull();
+        await Assert.That(RunPlan.TimeoutRefusal(null)).IsNull();
     }
 
     string WriteConfig(string json)

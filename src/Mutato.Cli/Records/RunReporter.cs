@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Mutato;
 using Mutato.Cli.Model;
 using Mutato.Cli.Presentation;
 using Mutato.Cli.Sweep;

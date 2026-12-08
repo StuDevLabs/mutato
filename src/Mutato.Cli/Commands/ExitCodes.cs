@@ -1,4 +1,3 @@
-using Mutato;
 using Mutato.Cli.Verdicts;
 
 namespace Mutato.Cli.Commands;
