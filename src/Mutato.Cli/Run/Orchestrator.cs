@@ -49,7 +49,17 @@ internal static partial class Orchestrator
                 GuiTitle(plan),
                 plan.Workers,
                 plan.ColdSlots);
-            var exitCode = await RunPlanAsync(plan, run, onBaseline);
+            int exitCode;
+            try
+            {
+                exitCode = await RunPlanAsync(plan, run, onBaseline);
+            }
+            catch (ExitException stop)
+            {
+                run?.SetTag("exit_code", stop.ExitCode);
+                gui?.End(stop.ExitCode);
+                throw;
+            }
             run?.SetTag("exit_code", exitCode);
             gui?.End(exitCode);
             return exitCode;

@@ -52,7 +52,7 @@ internal sealed class RunTemp : IDisposable
                     current = Create(Path.GetTempPath());
                     if (!exitHooked)
                     {
-                        // Environment.Exit (a failed build, the window's second abort) never unwinds to End.
+                        // Environment.Exit (a second Ctrl-C, or the window's second abort) never unwinds to End.
                         exitHooked = true;
                         AppDomain.CurrentDomain.ProcessExit += (_, _) => End();
                     }

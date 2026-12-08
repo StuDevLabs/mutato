@@ -865,11 +865,10 @@ internal sealed class BuildTooling
         if (progress is { Aborted: true })
         {
             TryDelete(errorsFile);
-            Console.WriteLine("  build aborted.");
-            Environment.Exit(130);
+            throw ExitException.Aborted("  build aborted.");
         }
 
-        FailBuild(proj, exitCode, stdout, stderr, errorsFile);
+        throw FailBuild(proj, exitCode, stdout, stderr, errorsFile);
     }
 
     // One MSBuild invocation with csc redirected through csc-mutato. The wrapper's
@@ -993,7 +992,7 @@ internal sealed class BuildTooling
     // itself flagged, and a pointer to the full captured output parked on disk. A target that
     // simply won't build (its own compile error, a shallow-clone versioning task that throws,
     // …) then reads as such, instead of a wall of MSBuild output ending in a terse line.
-    void FailBuild(string proj, int exitCode, string stdout, string stderr, string errorsFile)
+    ExitException FailBuild(string proj, int exitCode, string stdout, string stderr, string errorsFile)
     {
         var full = (stdout + Environment.NewLine + stderr).TrimEnd();
 
@@ -1025,14 +1024,10 @@ internal sealed class BuildTooling
             throw new BuildFailedException(proj, FirstError(shown), logPath);
         }
 
-        Console.Error.WriteLine();
-        Console.Error.WriteLine($"── BUILD FAILED ──  {Path.GetFileName(proj)}  (exit {exitCode})");
-        Console.Error.WriteLine();
-        Console.Error.WriteLine(shown);
+        List<string> said = ["", $"── BUILD FAILED ──  {Path.GetFileName(proj)}  (exit {exitCode})", "", shown];
         if (ExecToolErrors(errors, full) is { } toolErrors)
         {
-            Console.Error.WriteLine();
-            Console.Error.WriteLine(toolErrors);
+            said.AddRange(["", toolErrors]);
         }
         // The hint reads MSBuild's error diagnostics only: raw output can name a bin/<config>/
         // path in an informational line, and a build that failed without an error diagnostic
@@ -1040,17 +1035,15 @@ internal sealed class BuildTooling
         if (isolation.Length > 0
             && OutputRedirectHint(errors, Configuration, Environment.CurrentDirectory, proj) is { } hint)
         {
-            Console.Error.WriteLine();
-            Console.Error.WriteLine(hint);
+            said.AddRange(["", hint]);
         }
 
         if (logPath.Length > 0)
         {
-            Console.Error.WriteLine();
-            Console.Error.WriteLine($"  full build log: {logPath}");
+            said.AddRange(["", $"  full build log: {logPath}"]);
         }
 
-        Environment.Exit(1);
+        return ExitException.Refused(said);
     }
 
     /// <summary>The lines a command MSBuild ran printed as its own errors, when the build failed on that command:
@@ -1148,12 +1141,11 @@ internal sealed class BuildTooling
         }
         if (!read.Evaluated)
         {
-            FailPropertyRead(proj, null, TfmProps, read.ExitCode, read.Stdout, read.Stderr);
+            throw PropertyReadFailed(proj, null, TfmProps, read.ExitCode, read.Stdout, read.Stderr);
         }
         if (read.Tfms.Length == 0)
         {
-            Console.Error.WriteLine($"could not detect a TargetFramework for {proj}");
-            Environment.Exit(1);
+            throw ExitException.Refused($"could not detect a TargetFramework for {proj}");
         }
         return read.Tfms;
     }
@@ -1196,7 +1188,7 @@ internal sealed class BuildTooling
         var (ok, values, exitCode, stdout, stderr) = ReadProps(proj, projTf, names);
         if (!ok)
         {
-            FailPropertyRead(proj, projTf, names, exitCode, stdout, stderr);
+            throw PropertyReadFailed(proj, projTf, names, exitCode, stdout, stderr);
         }
 
         return values!;
@@ -1279,7 +1271,7 @@ internal sealed class BuildTooling
     }
 
     // Same contract as FailBuild: say which read broke and hand back MSBuild's own words.
-    static void FailPropertyRead(
+    static ExitException PropertyReadFailed(
         string proj,
         string? projTf,
         string[] names,
@@ -1288,12 +1280,13 @@ internal sealed class BuildTooling
         string stderr)
     {
         var tf = projTf is null ? "" : $" ({projTf})";
-        Console.Error.WriteLine();
-        Console.Error.WriteLine($"── PROPERTY READ FAILED ──  {Path.GetFileName(proj)}{tf}  (exit {exitCode})");
-        Console.Error.WriteLine($"   reading: {string.Join(", ", names)}");
-        Console.Error.WriteLine();
-        Console.Error.WriteLine((stdout + Environment.NewLine + stderr).Trim());
-        Environment.Exit(1);
+        return ExitException.Refused([
+            "",
+            $"── PROPERTY READ FAILED ──  {Path.GetFileName(proj)}{tf}  (exit {exitCode})",
+            $"   reading: {string.Join(", ", names)}",
+            "",
+            (stdout + Environment.NewLine + stderr).Trim()
+        ]);
     }
 
     // The csc-mutato wrapper ships beside the CLI (a project reference drops the apphost +
@@ -1305,8 +1298,7 @@ internal sealed class BuildTooling
             : Directory.Exists(overridePath) ? Path.Combine(overridePath, exe) : overridePath;
         if (!File.Exists(p))
         {
-            Console.Error.WriteLine($"csc-mutato not found: {p}");
-            Environment.Exit(1);
+            throw ExitException.Refused($"csc-mutato not found: {p}");
         }
         return p;
     }

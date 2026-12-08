@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.CommandLine.StaticCompletions;
+using Mutato.Cli.Infra;
 using Mutato.Cli.Records;
 using Mutato.Cli.Run;
 using Mutato.Cli.Setup;
@@ -16,6 +17,25 @@ internal static class CliApp
         // report partial results, exit 130). System.CommandLine's own termination handling
         // would hard-kill the process 2s after the signal, cutting that wind-down off mid-report.
         BuildRoot().Parse(args).InvokeAsync(new InvocationConfiguration { ProcessTerminationTimeout = null });
+
+    /// <summary>Runs a command that may stop early: an <see cref="ExitException"/> from below ends it with its code,
+    /// once its message is said.</summary>
+    internal static async Task<int> UntilStopped(Func<Task<int>> command)
+    {
+        try
+        {
+            return await command();
+        }
+        catch (ExitException stop)
+        {
+            if (stop.Message.Length > 0)
+            {
+                Console.Error.WriteLine(stop.Message);
+            }
+
+            return stop.ExitCode;
+        }
+    }
 
     /// <summary>The whole command line: <c>mutato</c> (the mutate run), its verbs and their actions.</summary>
     internal static RootCommand BuildRoot()
@@ -292,11 +312,8 @@ internal static class CliApp
             return await Orchestrator.RunAsync(opts);
         }
 
-        root.SetAction(async (pr, _) =>
-        {
-            return await Mutate(pr);
-        });
-        runCommand.SetAction((pr, _) => Mutate(pr));
+        root.SetAction((pr, _) => UntilStopped(() => Mutate(pr)));
+        runCommand.SetAction((pr, _) => UntilStopped(() => Mutate(pr)));
 
         root.Subcommands.Add(runCommand);
         root.Subcommands.Add(RunCommands.BuildStatusCommand());
@@ -349,9 +366,9 @@ internal static class CliApp
           + "--run, it also times each suite once through mutato's own baseline pass. Exits 1 when it finds a problem "
           + "that would stop or mislead a run, 0 otherwise. Read-only, apart from a restore and, with --run, a build.")
         { project, testsProject, config, run, noRestore, plain };
-        doctor.SetAction((pr, _) => DoctorCommand.RunAsync(
+        doctor.SetAction((pr, _) => UntilStopped(() => DoctorCommand.RunAsync(
             Directory.GetCurrentDirectory(), pr.GetValue(project), pr.GetValue(testsProject), pr.GetValue(config),
-            pr.GetValue(run), pr.GetValue(noRestore), pr.GetValue(plain), Console.Out));
+            pr.GetValue(run), pr.GetValue(noRestore), pr.GetValue(plain), Console.Out)));
         return doctor;
     }
 
