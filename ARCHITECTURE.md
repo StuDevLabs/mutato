@@ -14,10 +14,14 @@ project boundaries enforce today.
 
 | Process | Projects | Talks to the CLI through |
 |---|---|---|
-| **CLI**: plans, builds, schedules, decides and reports | `Mutato.Cli`, `Mutato` | — |
+| **CLI**: plans, builds, schedules, decides and reports | `Mutato.Cli` | — |
 | **Compiler front-ends**: write mutant schemata into each target | `Mutato.CscWrapper`, `Mutato.FscWrapper`, `Shared` | `InstrumentationRequest` in, catalog file out |
 | **Mutated target**: the code under test, plus the injected runtime | `Mutato.Runtime` | state cells set by the worker |
 | **Worker**: the suite's own process, driving one framework | `Mutato.Agent`, `Mutato.HostContract`, the four `*Driver` projects | `WorkerProtocol` on stdio, cold exit codes |
+
+The catalog file is the compiler seam's contract, yet its shape is written out three times: the `Mutant` record
+in `CscWrapper/Catalog.cs`, the F# writer, and `WrapMutant` in `BuildTooling.cs`. It should be one definition in
+`Shared`, beside `InstrumentationRequest`, with the F# writer checked against it by a parity test.
 
 The worker seam is only half real. 18 files of worker code live in `src/Mutato.Cli/` and are link-compiled into the
 agent (`Mutato.Agent.csproj`). They also compile into the CLI, so nothing stops parent code from calling a host, and
@@ -44,10 +48,11 @@ what moves out of `Orchestrator`.
 | **Coverage** | The baseline and coverage passes, and routing each mutant (warm, cold, first-touch, uncovered). | `CoverAsync(Suite, RunBuild) → SuiteCoverage` | `CoverageMap` `FirstTouchScan` `BaselineFailures` `RecheckLeak` `SharedFailures` `IsolationAudit` + `RunBaselineAsync`, `SuiteRun.CoverAsync`/`Mine`/`Route`, snapshot rechecks | 1,428 |
 | **History** | Remembering verdicts between runs, and saying when one may be reused. | `Priors For(MutantKey)`, `Reuse(...)`, `Save(...)` | `RunHistory` `HistoryStore` `TestCodeFingerprint` `VerdictEpoch` `IdBases` `RecheckMemory` + `ReuseFromHistory` `ObserveVerdicts` `MergeObserved` | 3,676 |
 | **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `SweepAsync(SuiteCoverage, Priors) → readings` | `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` + `WarmSweep`, `DriveLaneAsync`, `RunOneMutantAsync` | 3,927 |
-| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle() → Outcome`, `SuiteVerdicts.Merge` | `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes`, `Mutato/VerdictLedger` + the policy now inside `DriveLaneAsync` | 513 |
-| **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` + `Orchestrator.Report` | 4,001 |
+| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle() → Outcome`, `SuiteVerdicts.Merge` | `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `Mutato/VerdictLedger` + the policy now inside `DriveLaneAsync` | 513 |
+| **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `Mutato/ReportSchema` `Mutato/ReportTests` `Mutato/MutantPresenter` + `Orchestrator.Report` | 4,001 |
 | **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. The only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `BuildProgress` | 5,310 |
 | **Tracing** | The opt-in run trace. | `RunTrace` | `RunTrace` `RunTraceListener` | 784 |
+| **Model** | The in-memory mutant: identity, source span, status. Everything may reference it. | `Mutant`, `MutantStatus`, `SourceInfo` | `Mutato/Mutant` | 164 |
 | **Worker contract** | What both sides of the worker seam must agree on. | protocol records, exit codes, host registry | `WorkerProtocol` `TestSelection` `TestHosts` `ColdBudget` `SuitePass` | 1,707 |
 | **Infra** | Small file and process helpers. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` | 496 |
 
@@ -66,7 +71,7 @@ Presentation: reached only through IRunUi, passed in by Commands.
 ```
 
 - No module references `Commands` or `Run`.
-- `Verdicts` references nothing but the core model. That keeps verdict policy unit-testable without a worker.
+- `Verdicts` references nothing but `Model`. That keeps verdict policy unit-testable without a worker.
 - `Sweep` asks `Verdicts` what to do next. It doesn't decide.
 - The worker side references `Worker contract` and `HostContract` only.
 
@@ -115,30 +120,26 @@ These have their own hotspots and get their own map later. `RewriteCore.fs` is 5
 
 ## Order of work
 
-Every step is a separate PR with no behaviour change, except 6 and 7.
+Every step is a separate PR with no behaviour change, except 7 and 8.
 
 1. **Agree this map** and the comment rule.
-2. **Strip issue numbers and history from comments**, one project per PR. Comment edits don't move
+2. **Fold the `Mutato` library into the CLI**, and delete its dead Stryker live-viewer and dashboard-upload code.
+3. **Strip issue numbers and history from comments**, one project per PR. Comment edits don't move
    `VerdictSource`'s pin, because comments are trivia to its hash.
-3. **Move the worker side out of `src/Mutato.Cli/`**, into the agent's project, with the contract shared by both.
+4. **Move the worker side out of `src/Mutato.Cli/`**, into the agent's project, with the contract shared by both.
    The process seam then becomes a compile-time seam. Moved paths change `VerdictSource.Scope`.
-4. **Folders and namespaces** for the CLI modules, as pure `git mv` plus `namespace` lines.
-5. **Carve `Orchestrator`**, one module per PR, smallest risk first: Setup (`ResolvePlan`), Build, Records
+5. **Folders and namespaces** for the CLI modules, as pure `git mv` plus `namespace` lines.
+6. **Carve `Orchestrator`**, one module per PR, smallest risk first: Setup (`ResolvePlan`), Build, Records
    (`Report`), History (reuse), Coverage (baseline and routing).
-6. **Sweep and Verdicts** (#723): `Lane` + `MutantDecision`, then the cold phase.
-7. **Effects at the edges**: process exits and console writes move to `Commands` and `Presentation`.
+7. **Sweep and Verdicts** (#723): `Lane` + `MutantDecision`, then the cold phase.
+8. **Effects at the edges**: process exits and console writes move to `Commands` and `Presentation`.
 
 ## Decided
 
-- **Enforcement:** an assembly boundary at the worker seam (step 3). Everywhere else, namespaces plus one test
+- **Enforcement:** an assembly boundary at the worker seam (step 4). Everywhere else, namespaces plus one test
   that checks the dependency direction above.
 - **Issue numbers:** none in code, tests included. A regression test is named after the bug it pins, not the issue
   number.
-
-## Open questions
-
-- **`Mutato` (core lib).** It holds `Mutant`, `VerdictLedger`, the Stryker report schema and the Stryker dashboard
-  client, and only `Mutato.Cli` references it. Fold it into `Verdicts` and `Records`, or keep it as the model
-  library?
-- **#734's other rules** (review-bot hardening, deleting replaced paths) are still open with you. They attack the
-  same accretion, so it may be worth taking them with this.
+- **The `Mutato` library** goes: its files move into the CLI's modules (step 2), and the dashboard code is deleted.
+- **Process rules** for review-bot hardening and deleting replaced paths (#734) are not added. The Design and
+  Comments rules are enough for now.
