@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
+using Mutato.Cli.Build;
 using Mutato.Cli.Commands;
 using Mutato.Cli.Coverage;
 using Mutato.Cli.History;
@@ -126,7 +127,7 @@ internal static partial class Orchestrator
         private readonly HashSet<int> reached;
 
         /// <summary>Whether <paramref name="m"/> is a mutant of a target this suite reaches.</summary>
-        public bool Reaches(Mutant m) => reached.Contains(TargetIndexOf(Targets, m.Id));
+        public bool Reaches(Mutant m) => reached.Contains(BuiltTarget.IndexOf(Targets, m.Id));
 
         /// <summary>Whether this suite reaches target <paramref name="k"/> of the run.</summary>
         public bool Reaches(int k) => reached.Contains(k);
@@ -318,13 +319,13 @@ internal static partial class Orchestrator
         // are whichever touched a static constructor first, which moves from run to run, so they don't key it.
         private static readonly string[] ColdCovering = [CoverageMap.Sentinel + "\0cold"];
 
-        public string SetupOf(Mutant m) => Setups[TargetIndexOf(Targets, m.Id)];
+        public string SetupOf(Mutant m) => Setups[BuiltTarget.IndexOf(Targets, m.Id)];
 
         private string AllCodeOf(int k) => testCodes?[k]?.All ?? unreadable;
 
         private string CodeOf(int k, string name) => testCodes?[k]?.Of(name) ?? unreadable;
 
-        public uint SuiteOf(Mutant m) => SuiteNamesOf[TargetIndexOf(Targets, m.Id)];
+        public uint SuiteOf(Mutant m) => SuiteNamesOf[BuiltTarget.IndexOf(Targets, m.Id)];
 
         /// <summary>The mutants an earlier run's pass found first-touch only, under the same member and suite.
         /// </summary>
@@ -342,7 +343,7 @@ internal static partial class Orchestrator
         /// (RunHistory.Covering).</summary>
         public uint CoveringOf(Mutant m)
         {
-            var k = TargetIndexOf(Targets, m.Id);
+            var k = BuiltTarget.IndexOf(Targets, m.Id);
             return RunHistory.Covering(RouteOf.GetValueOrDefault(m.Id) == HistoryRoute.Cold
                 ? ColdCovering
                 : (Coverage.Map.GetValueOrDefault(m.Id) ?? [])
@@ -584,7 +585,7 @@ internal static partial class Orchestrator
                 {
                     Console.Error.WriteLine(injected);
                 }
-                if (ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
+                if (SuiteBuild.ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
                 {
                     Console.Error.WriteLine(hint);
                 }
@@ -716,7 +717,9 @@ internal static partial class Orchestrator
                     Console.WriteLine(l);
                 }
             }
-            if (baseline.Failed != 0 && ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
+            if (baseline.Failed != 0 && SuiteBuild.ConfigurationHint(
+                    Plan.Bt.Configuration,
+                    ReachesOptimized) is { } hint)
             {
                 Console.WriteLine("  " + hint);
             }
@@ -1544,7 +1547,7 @@ internal static partial class Orchestrator
 
         /// <summary>What the history records of the run this suite's verdict on <paramref name="m"/> came from: its
         /// target's source.</summary>
-        public HistorySource SourceOf(Mutant m) => SourceFor(TargetIndexOf(Targets, m.Id));
+        public HistorySource SourceOf(Mutant m) => SourceFor(BuiltTarget.IndexOf(Targets, m.Id));
 
         public void Dispose() => Pool?.Dispose();
     }

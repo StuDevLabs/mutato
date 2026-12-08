@@ -250,7 +250,7 @@ public class SeveralTargetsTests : IDisposable
         };
 
         var catalog = new[] { At(1, shared), At(2, own), At(3, shared) };
-        var targets = new List<Orchestrator.BuiltTarget>
+        var targets = new List<BuiltTarget>
         {
             new(Path.Combine(_root, "A", "A.csproj"), "A.dll", 0, 2),
             new(Path.Combine(_root, "B", "B.csproj"), "B.dll", 2, 1),
@@ -276,8 +276,8 @@ public class SeveralTargetsTests : IDisposable
     [Test]
     public async Task The_run_names_its_targets_by_the_first_and_how_many_more()
     {
-        await Assert.That(Orchestrator.DisplayName(["Core.dll"])).IsEqualTo("Core.dll");
-        await Assert.That(Orchestrator.DisplayName(["Core.dll", "Extras.dll", "More.dll"])).IsEqualTo("Core.dll + 2");
+        await Assert.That(SuiteBuild.DisplayName(["Core.dll"])).IsEqualTo("Core.dll");
+        await Assert.That(SuiteBuild.DisplayName(["Core.dll", "Extras.dll", "More.dll"])).IsEqualTo("Core.dll + 2");
     }
 
     [Test]

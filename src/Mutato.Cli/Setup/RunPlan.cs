@@ -1,5 +1,6 @@
 using Mutato.Cli.Build;
 using Mutato.Cli.Coverage;
+using Mutato.Cli.Presentation;
 using Mutato.Cli.Scope;
 
 namespace Mutato.Cli.Setup;
@@ -127,4 +128,28 @@ internal sealed partial record RunPlan(
             Reaches = suites.Count > 1 ? kept.Suites.Select(k => Reaches![k]).ToList() : null,
         };
     }
+
+    /// <summary>What the run mutates, in words: the --filter / --files / --since scope, or "all types".</summary>
+    public string ScopeLabel()
+    {
+        var scopeLabel = (Filter, Files) switch
+        {
+            ({ } f, { } g) => $"{f} in {g}",
+            ({ } f, null) => f,
+            (null, { } g) => g,
+            _ => "all types",
+        };
+        if (Since is { } sinceRef)
+        {
+            scopeLabel = Filter is null && Files is null
+                ? $"changed since {sinceRef}"
+                : $"{scopeLabel}, changed since {sinceRef}";
+        }
+
+        return scopeLabel;
+    }
+
+    public SetupIdentity Identity(string target, string targetTf, string tests, string testsTf) =>
+        new(target, targetTf, tests, testsTf, ScopeLabel(), Workers, ColdSlots, HistoryPath is not null,
+            Reuse);
 }

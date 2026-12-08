@@ -80,11 +80,11 @@ public class ConfigurationTests
     [Test]
     public async Task A_red_baseline_suggests_Release_only_under_the_default()
     {
-        await Assert.That(Orchestrator.ConfigurationHint("Debug", optimized: false)).Contains(
+        await Assert.That(SuiteBuild.ConfigurationHint("Debug", optimized: false)).Contains(
             "--configuration Release");
-        await Assert.That(Orchestrator.ConfigurationHint("Debug", optimized: false)).DoesNotContain("--no-optimize");
-        await Assert.That(Orchestrator.ConfigurationHint("Release", optimized: false)).IsNull();
-        await Assert.That(Orchestrator.ConfigurationHint("Release", optimized: true)).IsNull();
+        await Assert.That(SuiteBuild.ConfigurationHint("Debug", optimized: false)).DoesNotContain("--no-optimize");
+        await Assert.That(SuiteBuild.ConfigurationHint("Release", optimized: false)).IsNull();
+        await Assert.That(SuiteBuild.ConfigurationHint("Release", optimized: true)).IsNull();
     }
 
     [Test]
@@ -92,7 +92,7 @@ public class ConfigurationTests
     {
         // Optimize is on by default: a test only green unoptimized (a debugger-length lifetime, an exact stack depth)
         // goes red under mutato alone, and --no-optimize is the way back. Release stays the other candidate.
-        var hint = Orchestrator.ConfigurationHint("Debug", optimized: true);
+        var hint = SuiteBuild.ConfigurationHint("Debug", optimized: true);
         await Assert.That(hint).Contains("--no-optimize");
         await Assert.That(hint).Contains("--configuration Release");
     }

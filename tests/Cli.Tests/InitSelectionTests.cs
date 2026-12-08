@@ -417,11 +417,11 @@ public class InitSelectionTests : IDisposable
         await Assert.That(err.ToString()).StartsWith(
             "found no project reference from timewarp-state-packaging-tests to a target project here: it may take what it "
             + "tests as a package");
-        await Assert.That(Orchestrator.NoCatalogReason("TimeWarp.State.dll", state, packaging)).IsEqualTo(
+        await Assert.That(SuiteBuild.NoCatalogReason("TimeWarp.State.dll", state, packaging)).IsEqualTo(
             "single-pass build produced no mutant catalog for TimeWarp.State.dll: timewarp-state-packaging-tests.csproj "
             + "doesn't reference timewarp-state.csproj as a project, so its build never compiles it (a package "
             + "reference builds nothing to instrument); pass --test-project for a test project that references it");
-        await Assert.That(Orchestrator.NoCatalogReason("TimeWarp.State.dll", state, fixie)).StartsWith(
+        await Assert.That(SuiteBuild.NoCatalogReason("TimeWarp.State.dll", state, fixie)).StartsWith(
             "single-pass build produced no mutant catalog for TimeWarp.State.dll — the target's compile was skipped");
     }
 

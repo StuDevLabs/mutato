@@ -47,6 +47,8 @@ internal static partial class VerdictSource
         // How the instrumented build is made and loaded: a stale cache, a wrong id base or another code generator all
         // run a different mutant under the same key.
         "src/Mutato.Cli/Build/BuildTooling.cs",
+        "src/Mutato.Cli/Build/SuiteBuild.cs",
+        "src/Mutato.Cli/Build/RunBuild.cs",
         "src/Mutato.Cli/Build/InstrumentCache.cs",
         "src/Mutato.Cli/Build/InstrumentationRecovery.cs",
         "src/Mutato.Cli/Build/Precompile.cs",
