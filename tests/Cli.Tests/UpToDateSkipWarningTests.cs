@@ -3,7 +3,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// Orchestrator.UpToDateSkipPlausible gates the "target obj assembly not found" warning:
+/// SuiteBuild.UpToDateSkipPlausible gates the "target obj assembly not found" warning:
 /// MSBuild can only skip the target's Csc as up to date when a previous build left outputs
 /// in the output tree, so absence of the derived obj assembly is only suspicious once a
 /// configuration dir exists there. Before the gate, every first-ever run — where the
@@ -21,7 +21,7 @@ public class UpToDateSkipWarningTests
         {
             Directory.CreateDirectory(Path.Combine(root, "obj", "mutato"));
             var objDll = Path.Combine(root, "obj", "mutato", "Debug", "net10.0", "SampleLib.dll");
-            await Assert.That(Orchestrator.UpToDateSkipPlausible(objDll, "net10.0")).IsFalse();
+            await Assert.That(SuiteBuild.UpToDateSkipPlausible(objDll, "net10.0")).IsFalse();
         }
         finally
         {
@@ -43,16 +43,16 @@ public class UpToDateSkipWarningTests
             var started = DateTime.UtcNow.AddMinutes(-1);
 
             // Missing, or from before the build: no evidence the build compiled it.
-            await Assert.That(Orchestrator.CompiledSince(objDll, started)).IsNull();
+            await Assert.That(SuiteBuild.CompiledSince(objDll, started)).IsNull();
             File.WriteAllText(objDll, "");
             File.SetLastWriteTimeUtc(objDll, started.AddHours(-1));
-            await Assert.That(Orchestrator.CompiledSince(objDll, started)).IsNull();
+            await Assert.That(SuiteBuild.CompiledSince(objDll, started)).IsNull();
             File.SetLastWriteTimeUtc(objDll, DateTime.UtcNow);
-            await Assert.That(Orchestrator.CompiledSince(objDll, started)).IsEqualTo(objDll);
+            await Assert.That(SuiteBuild.CompiledSince(objDll, started)).IsEqualTo(objDll);
 
             var project = Path.Combine(root, "SageTUI.Library.fsproj");
             var catalog = Path.Combine(root, "obj", "mutato", "mutants.json");
-            var reason = Orchestrator.NoCatalogReason("SageTUI.Library.dll", project,
+            var reason = SuiteBuild.NoCatalogReason("SageTUI.Library.dll", project,
                 Path.Combine(root, "SageTUI.Tests", "SageTUI.Tests.fsproj"), objDll, catalog);
             await Assert.That(reason).IsEqualTo(
                 $"single-pass build compiled SageTUI.Library.dll ({objDll}) but no mutant catalog appeared at {catalog}: "
@@ -92,7 +92,7 @@ public class UpToDateSkipWarningTests
 
             var objDll = Path.Combine(root, "obj", "mutato", "Debug", "net10.0", "SageTUI.Library.dll");
             var catalog = Path.Combine(root, "obj", "mutato", "mutants.json");
-            var reason = Orchestrator.NoCatalogReason("SageTUI.Library.dll", fsproj,
+            var reason = SuiteBuild.NoCatalogReason("SageTUI.Library.dll", fsproj,
                 Path.Combine(root, "SageTUI.Tests", "SageTUI.Tests.fsproj"), objDll, catalog, noWrapper);
             await Assert.That(reason).IsEqualTo(
                 $"single-pass build produced no mutant catalog for SageTUI.Library.dll at {catalog}: the build couldn't "
@@ -117,19 +117,19 @@ public class UpToDateSkipWarningTests
             var record = InstrumentationRecovery.PathFor(catalog);
             var started = DateTime.UtcNow.AddMinutes(-1);
 
-            await Assert.That(Orchestrator.WrapperRanSince(catalog, default, started)).IsFalse();
+            await Assert.That(SuiteBuild.WrapperRanSince(catalog, default, started)).IsFalse();
             File.WriteAllText(record, "{}");
             File.SetLastWriteTimeUtc(record, started.AddHours(-1));
-            await Assert.That(Orchestrator.WrapperRanSince(catalog, default, started)).IsFalse();
+            await Assert.That(SuiteBuild.WrapperRanSince(catalog, default, started)).IsFalse();
             File.SetLastWriteTimeUtc(record, DateTime.UtcNow);
-            await Assert.That(Orchestrator.WrapperRanSince(catalog, default, started)).IsTrue();
+            await Assert.That(SuiteBuild.WrapperRanSince(catalog, default, started)).IsTrue();
 
             // A catalog rewritten since its pre-build stamp is the other sign.
             File.Delete(record);
             File.WriteAllText(catalog, "[]");
-            await Assert.That(Orchestrator.WrapperRanSince(catalog, File.GetLastWriteTimeUtc(catalog), started))
+            await Assert.That(SuiteBuild.WrapperRanSince(catalog, File.GetLastWriteTimeUtc(catalog), started))
                 .IsFalse();
-            await Assert.That(Orchestrator.WrapperRanSince(catalog, started.AddHours(-2), started)).IsTrue();
+            await Assert.That(SuiteBuild.WrapperRanSince(catalog, started.AddHours(-2), started)).IsTrue();
         }
         finally
         {
@@ -147,7 +147,7 @@ public class UpToDateSkipWarningTests
     {
         // The tests' build compiles the target TFM they reference, not necessarily the one --tf names.
         var objDll = Path.Combine("/r", "obj", "mutato", asked, "SampleLib.dll");
-        var all = Orchestrator.ObjAssembliesOfEveryTfm(objDll, "net8.0", ["net8.0", "net10.0", "netstandard2.0"])
+        var all = SuiteBuild.ObjAssembliesOfEveryTfm(objDll, "net8.0", ["net8.0", "net10.0", "netstandard2.0"])
             .Select(p => p.Replace('\\', '/')).ToList();
         await Assert.That(all).Contains($"/r/obj/mutato/{built}/SampleLib.dll");
         await Assert.That(all).Contains($"/r/obj/mutato/{asked}/SampleLib.dll");
@@ -160,7 +160,7 @@ public class UpToDateSkipWarningTests
     [Arguments("/repo/net8.0/obj/custom/SampleLib.dll")]
     public async Task No_directory_naming_the_tfm_forces_only_the_assembly_itself(string objDll)
     {
-        await Assert.That(Orchestrator.ObjAssembliesOfEveryTfm(objDll, "net8.0", ["net8.0", "net10.0"]).ToList())
+        await Assert.That(SuiteBuild.ObjAssembliesOfEveryTfm(objDll, "net8.0", ["net8.0", "net10.0"]).ToList())
             .IsEquivalentTo(new[] { objDll });
     }
 
@@ -172,7 +172,7 @@ public class UpToDateSkipWarningTests
     [Arguments("net8.0", "", null)]
     public async Task A_tf_the_tests_dont_load_is_named(string tf, string loaded, string? said)
     {
-        await Assert.That(Orchestrator.TfMismatch(tf, loaded)).IsEqualTo(said);
+        await Assert.That(SuiteBuild.TfMismatch(tf, loaded)).IsEqualTo(said);
     }
 
     [Test]
@@ -187,7 +187,7 @@ public class UpToDateSkipWarningTests
         {
             Directory.CreateDirectory(Path.Combine(root, "obj", "mutato"));
             var objDll = Path.Combine(root, "obj", "mutato", pivot, "SampleLib.dll");
-            await Assert.That(Orchestrator.UpToDateSkipPlausible(objDll, tf)).IsFalse();
+            await Assert.That(SuiteBuild.UpToDateSkipPlausible(objDll, tf)).IsFalse();
         }
         finally
         {
@@ -209,7 +209,7 @@ public class UpToDateSkipWarningTests
         {
             Directory.CreateDirectory(Path.Combine(root, "obj", "mutato", built));
             var objDll = Path.Combine(root, "obj", "mutato", pivot, "SampleLib.dll");
-            await Assert.That(Orchestrator.UpToDateSkipPlausible(objDll, tf)).IsTrue();
+            await Assert.That(SuiteBuild.UpToDateSkipPlausible(objDll, tf)).IsTrue();
         }
         finally
         {
@@ -228,7 +228,7 @@ public class UpToDateSkipWarningTests
         {
             Directory.CreateDirectory(Path.Combine(root, "obj", "mutato", built));
             var objDll = Path.Combine(root, "obj", "mutato", pivot, "SampleLib.dll");
-            await Assert.That(Orchestrator.UpToDateSkipPlausible(objDll, tf)).IsFalse();
+            await Assert.That(SuiteBuild.UpToDateSkipPlausible(objDll, tf)).IsFalse();
         }
         finally
         {
@@ -247,7 +247,7 @@ public class UpToDateSkipWarningTests
         {
             Directory.CreateDirectory(Path.Combine(root, "obj", "mutato", "Debug", "net9.0"));
             var objDll = Path.Combine(root, "obj", "mutato", "Debug", "net10.0", "SampleLib.dll");
-            await Assert.That(Orchestrator.UpToDateSkipPlausible(objDll, "net10.0")).IsTrue();
+            await Assert.That(SuiteBuild.UpToDateSkipPlausible(objDll, "net10.0")).IsTrue();
         }
         finally
         {
@@ -267,7 +267,7 @@ public class UpToDateSkipWarningTests
     {
         // Before the build, a missing assembly beside an earlier one only says the compile COULD be skipped; the
         // build then says whether it was.
-        var warning = Orchestrator.ObjMissingWarning("/r/obj/mutato/Debug/net10.0/SampleLib.dll", suspected, compiled);
+        var warning = SuiteBuild.ObjMissingWarning("/r/obj/mutato/Debug/net10.0/SampleLib.dll", suspected, compiled);
         await Assert.That(warning is not null).IsEqualTo(warns);
         if (warns)
         {
