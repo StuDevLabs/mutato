@@ -24,6 +24,10 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     private readonly TestAssemblyConfiguration config = new();
     private readonly List<ITestCase> cases = [];
     private readonly Dictionary<string, int> indexOfUid = [];
+    // xUnit's unique id → the run's uid for the case (StableUids): xUnit's hashes the assembly's path, and each
+    // process starts from its own copy of the tests' folder (#880).
+    private readonly Dictionary<string, string> uidOfUniqueId = new(StringComparer.Ordinal);
+    private readonly StableUids stableUids = new();
     private InProcessFrontController? controller;
     private ITestFrameworkDiscoveryOptions? findOpts;
     private ITestFrameworkExecutionOptions? runOpts;
@@ -87,13 +91,15 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         await controller.Find(NullMessageSink.Instance, findOpts, filter, new CancellationTokenSource(), types,
             (testCase, _) =>
             {
-                // Find hands every case to this callback whatever the filter says (only FindAndRun applies it).
-                if (filter(testCase))
+                // Find hands every case to this callback whatever the filter says (only FindAndRun applies it), so
+                // every case gets its uid, and a uid is the same whichever selection a process runs.
+                lock (cases)
                 {
-                    lock (cases)
+                    var uid = uidOfUniqueId[testCase.UniqueID] = stableUids.Next(KeyOf(testCase));
+                    if (filter(testCase))
                     {
                         cases.Add(testCase);
-                        indexOfUid[testCase.UniqueID] = cases.Count - 1;
+                        indexOfUid[uid] = cases.Count - 1;
                     }
                 }
                 return new ValueTask<bool>(true);
@@ -119,11 +125,19 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         return [.. all.OfType<Type>().Where(t => t.IsVisible).Where(t => classFilter(t.FullName))];
     }
 
+    /// <summary>The run's uid for the case xUnit calls <paramref name="uniqueId"/>, by its name alone when discovery
+    /// didn't list it. Read without a lock: discovery has filled the map before any test runs, and nothing writes it after.</summary>
+    internal string Uid(string uniqueId) =>
+        uidOfUniqueId.TryGetValue(uniqueId, out var uid) ? uid : StableUids.Of(uniqueId);
+
+    private static string KeyOf(ITestCase testCase) =>
+        $"{testCase.TestClassName}\n{testCase.TestMethodName}\n{testCase.TestCaseDisplayName}";
+
     public Func<string?> BuildCurrentTestResolver() => () =>
     {
         try
         {
-            return Xunit.TestContext.Current?.TestCase?.UniqueID;
+            return Xunit.TestContext.Current?.TestCase?.UniqueID is { } id ? Uid(id) : null;
         }
         catch
         {
@@ -195,7 +209,7 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
 /// and the suite's failSkips and failWarn settings.</summary>
 internal sealed class DriverMessageSink(
     IMutatoRunSink sink,
-    IMutatoXunitDriver driver,
+    XunitTestDriver driver,
     TestAssemblyConfiguration config) : IMessageSink
 {
     private readonly bool failSkips = config.FailSkipsOrDefault;
@@ -207,33 +221,43 @@ internal sealed class DriverMessageSink(
         switch (message)
         {
             case ITestCaseStarting starting:
-                Interlocked.CompareExchange(ref firstStartedUid, starting.TestCaseUniqueID, null);
-                sink.CaseStarting(starting.TestCaseUniqueID, starting.TestCaseDisplayName, starting.TestClassName);
+                Interlocked.CompareExchange(ref firstStartedUid, driver.Uid(starting.TestCaseUniqueID), null);
+                sink.CaseStarting(
+                    driver.Uid(starting.TestCaseUniqueID),
+                    starting.TestCaseDisplayName,
+                    starting.TestClassName);
                 break;
             case ITestCaseFinished finished:
-                sink.CaseFinished(finished.TestCaseUniqueID);
+                sink.CaseFinished(driver.Uid(finished.TestCaseUniqueID));
                 break;
             case ITestPassed passed when failWarnings && passed.Warnings is { Length: > 0 }:
                 Fail(
-                    passed.TestCaseUniqueID,
+                    driver.Uid(passed.TestCaseUniqueID),
                     passed.ExecutionTime,
                     "a warning, with failWarn set: " + passed.Warnings[0]);
                 break;
             case ITestPassed passed:
-                sink.Result(passed.TestCaseUniqueID, passed: true, (double)passed.ExecutionTime * 1000.0, null);
+                sink.Result(
+                    driver.Uid(passed.TestCaseUniqueID),
+                    passed: true,
+                    (double)passed.ExecutionTime * 1000.0,
+                    null);
                 break;
             case ITestFailed failed:
-                Fail(failed.TestCaseUniqueID, failed.ExecutionTime, Describe(failed));
+                Fail(driver.Uid(failed.TestCaseUniqueID), failed.ExecutionTime, Describe(failed));
                 break;
             case ITestSkipped skipped when failSkips:
-                Fail(skipped.TestCaseUniqueID, skipped.ExecutionTime, "skipped, with failSkips set: " + skipped.Reason);
+                Fail(
+                    driver.Uid(skipped.TestCaseUniqueID),
+                    skipped.ExecutionTime,
+                    "skipped, with failSkips set: " + skipped.Reason);
                 break;
             case ITestResultMessage other: // skipped / not-run
-                sink.NonVerdict(other.TestCaseUniqueID, (double)other.ExecutionTime * 1000.0);
+                sink.NonVerdict(driver.Uid(other.TestCaseUniqueID), (double)other.ExecutionTime * 1000.0);
                 break;
 #if MUTATO_XUNIT4
             case IErrorMetadata error when IsCleanupFailure(message) && firstStartedUid is { } first:
-                var uid = (message as ITestCaseMessage)?.TestCaseUniqueID ?? first;
+                var uid = (message as ITestCaseMessage)?.TestCaseUniqueID is { } id ? driver.Uid(id) : first;
                 sink.Result(uid, passed: false, millis: -1, HostFailures.CleanupPrefix + Describe(error));
                 break;
 #endif

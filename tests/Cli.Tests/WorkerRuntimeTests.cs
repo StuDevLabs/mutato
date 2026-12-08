@@ -93,7 +93,7 @@ public class WorkerRuntimeTests
         var config = InvariantTests.Replace("10.0.0", version);
         var tests = Suite(dir, config);
         using var pool = new WorkerPool(tests, Path.Combine(dir, "Mutato.Cli.dll"), null, null);
-        var args = pool.ColdRunPsi().ArgumentList.ToList();
+        var args = pool.ColdRunPsi(pool.Folder.Original).ArgumentList.ToList();
 
         await Assert.That(WorkerPool.OlderThanAgent(JsonNode.Parse(config)!.AsObject())).IsEqualTo(rolls);
         await Assert.That(string.Join(' ', args.Take(args.IndexOf(tests) + 1)))
@@ -168,7 +168,7 @@ public class WorkerRuntimeTests
         await Assert.That(WorkerPool.HooksOff(tests)).IsFalse();
         using (var debug = new WorkerPool(tests, Path.Combine(dir, "Mutato.Cli.dll"), null, null))
         {
-            await Assert.That(debug.ColdRunPsi().ArgumentList).DoesNotContain("--runtimeconfig");
+            await Assert.That(debug.ColdRunPsi(debug.Folder.Original).ArgumentList).DoesNotContain("--runtimeconfig");
         }
 
         File.Delete(dev);
@@ -176,7 +176,7 @@ public class WorkerRuntimeTests
         string copy;
         using (var release = new WorkerPool(tests, Path.Combine(dir, "Mutato.Cli.dll"), null, null))
         {
-            var args = release.ColdRunPsi().ArgumentList.ToList();
+            var args = release.ColdRunPsi(release.Folder.Original).ArgumentList.ToList();
             copy = args[args.IndexOf("--runtimeconfig") + 1];
             await Assert.That(args.IndexOf("--runtimeconfig")).IsLessThan(args.IndexOf(tests));
             await Assert.That(Path.GetFileName(copy)).IsEqualTo(
