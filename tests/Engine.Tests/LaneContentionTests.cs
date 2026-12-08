@@ -1,10 +1,9 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// #858: tests that call their own database or container run several times slower while other lanes run theirs, and
-/// the worker's watchdog hard-kills runs that would have passed: memorizer's eight lanes hard-killed 26 of 43 mutants,
-/// 11 of them falsely, where one lane hard-killed none. The fixture's tests take 1 s alone and 6 s beside another lane,
-/// past the 4x their baseline a warm run allows, on xUnit v2 through VSTest as the corpus runs. With two lanes, every
+/// Tests that call their own database or container run several times slower while other lanes run theirs, and the
+/// worker's watchdog hard-kills runs that would have passed. The fixture's tests take 1 s alone and 6 s beside another
+/// lane, past the 4x their baseline a warm run allows, on xUnit v2 through VSTest. With two lanes, every
 /// run of the sweep is hard-killed; a hard kill beside other lanes is no verdict, so each is read again alone.
 /// </summary>
 public class LaneContentionTests

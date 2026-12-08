@@ -1,7 +1,7 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// Clean replay (#568), on the PoisonedCache fixture: a Scale mutant builds the cached rate table, and every later run
+/// Clean replay, on the PoisonedCache fixture: a Scale mutant builds the cached rate table, and every later run
 /// of the table's test in that worker fails. In one lane, the Scale mutants run first (two covering tests, the longest
 /// budget), so without the replay the guard's equivalent mutants after them read Killed.
 /// </summary>

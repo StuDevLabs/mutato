@@ -3,12 +3,12 @@ using System.Diagnostics;
 namespace Engine.Tests;
 
 /// <summary>
-/// A test that never completes during the coverage passes (#492). On every host the silence limit
+/// A test that never completes during the coverage passes. On every host the silence limit
 /// has to fire, the worker has to die, and the report has to say it was a hang and name the test.
 /// A hang in the first pass ends the run; a hang in the second loses only the recheck.
 ///
-/// Each case runs on its own copy of its fixture, not under a fixture lock: locked, the eight
-/// cases (~2 min) ran as one serial chain that outlasted the rest of the suite on CI.
+/// Each case runs on its own copy of its fixture, not under a fixture lock, so the eight cases
+/// don't form one long serial chain.
 /// </summary>
 public class HungTestTests
 {
@@ -96,7 +96,7 @@ public class HungTestTests
     [Arguments("HungXunit", "native", new string[0])]
     [Arguments("HungXunit", "mtp", new[] { "--host", "mtp" })]
     [Arguments("HungVsTest", "vstest", new[] { "--host", "vstest" })]
-    [Arguments("HungVsTest", "nunit", new string[0])] // NUnit defaults to its own host since #663
+    [Arguments("HungVsTest", "nunit", new string[0])] // NUnit defaults to its own host
     public async Task The_hang_names_the_test_where_its_uid_is_an_opaque_hash(
         string fixture, string name, string[] extra)
     {

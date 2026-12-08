@@ -1,11 +1,11 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// #605: the tests reach a multi-targeted target at two frameworks in one build (directly at net10.0, and at
-/// net8.0 through a helper project, Parlot's and NodaTime's shape), so the target compiles twice. Both compiles
-/// used to be instrumented and both wrote the one catalog; the last to finish won, and the report pinned the
-/// tested build's verdicts on the other build's mutants. The catalog must describe the assembly the tests load:
-/// its mutants sit on the net10.0 lines, never on the net8.0-only ones, and every one is killed.
+/// The tests reach a multi-targeted target at two frameworks in one build (directly at net10.0, and at net8.0
+/// through a helper project), so the target compiles twice. Were both instrumented, both would write the one
+/// catalog and the report could pin the tested build's verdicts on the other build's mutants. The catalog must describe
+/// the assembly the tests load: its mutants sit on the net10.0 lines, never on the net8.0-only ones, and every one is
+/// killed.
 ///
 /// Revert check: without the framework filter in csc-mutato the net8.0 compile is instrumented too, and the
 /// CLI refuses the build (two compiles share the catalog); without that guard as well, the run reports

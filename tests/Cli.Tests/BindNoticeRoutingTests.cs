@@ -3,7 +3,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// How an unsolicited <c>BIND</c> notice (#334) gets off the wire and into the run's tally. The
+/// How an unsolicited <c>BIND</c> notice gets off the wire and into the run's tally. The
 /// protocol's safety property is that a reader DISCARDS lines it wasn't waiting for — which is
 /// exactly why the notice has to be claimed before that test runs, not after it.
 /// </summary>
@@ -39,8 +39,8 @@ public class BindNoticeRoutingTests
     [Test]
     public async Task A_worker_with_no_sink_still_discards_the_notice()
     {
-        // Pre-#334 behaviour for any reader the pool hasn't wired up: BIND is just another line
-        // nobody was waiting for. It must never be mistaken for the reply.
+        // For any reader the pool hasn't wired up, BIND is just another line nobody was waiting for.
+        // It must never be mistaken for the reply.
         var stdout = new StringReader(string.Join('\n', "BIND 100 Some.Assembly, Version=1.0.0.0", "RES 7 3 0 0"));
         await Assert.That(await Worker.ReadUntil(stdout, "RES 7 ", 5000)).IsEqualTo("RES 7 3 0 0");
     }

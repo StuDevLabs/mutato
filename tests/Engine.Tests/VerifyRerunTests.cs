@@ -21,9 +21,9 @@ public class VerifyRerunTests
         Harness.CleanFixture("VerifyRerun");
         var fx = Harness.Fixture("VerifyRerun");
         var report = Path.Combine(Harness.ScratchDir(key), "report.json");
-        // The clean replay (#568) is off in every arm: a replay of a Verify test is itself a rerun, fails without the
+        // The clean replay is off in every arm: a replay of a Verify test is itself a rerun, fails without the
         // quirk, and moves the mutant to a fresh worker, so it would hide a false kill the quirk exists to prevent. The
-        // shared-failure check (#647) is off for the same reason: the prefix failure repeats word for word.
+        // shared-failure check is off for the same reason: the prefix failure repeats word for word.
         var withEnv = new Dictionary<string, string>(env ?? new Dictionary<string, string>())
         {
             ["MUTATO_CLEAN_REPLAY"] = "0",
@@ -61,7 +61,7 @@ public class VerifyRerunTests
             + string.Join("\n", mutants.Select(m => m.ToString())) + "\n" + r.Merged);
     }
 
-    // Verify 33.9+ (VerifyTests/Verify#2041): every suite process starts with Verify_AssertOnly and Verify_FailFast
+    // Verify 33.9+: every suite process starts with Verify_AssertOnly and Verify_FailFast
     // (TestHostEnv), so a kill reads the .verified. file and writes nothing beside the tests. With no .received. file
     // there is no collision to recheck and nothing left to tidy, and the run names the modes beside the version.
     [Test, NotInParallel("fixture:VerifyRerun")]
@@ -84,7 +84,7 @@ public class VerifyRerunTests
             + string.Join("\n", mutants.Select(m => m.ToString())) + "\n" + r.Merged);
     }
 
-    // The A/B that proves the fixture bites: with the quirk off, the same run falsely kills an
+    // The control that proves the fixture bites: with the quirk off, the same run falsely kills an
     // equivalent mutant. If this ever passes with all three surviving, the fixture no longer
     // exercises the rerun and the test above proves nothing.
     [Test, NotInParallel("fixture:VerifyRerun")]
@@ -114,7 +114,7 @@ public class VerifyRerunTests
         await Assert.That(r.StdOut).Contains("second unmutated pass (as --recheck)").Because(
             "an unapplied quirk must run the second pass without --recheck:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("has no public VerifierSettings.DisableRequireUniquePrefix()");
-        // Either wording: confined to a class or two, or not (#685).
+        // Either wording: confined to a class or two, or not.
         await Assert.That(
             r.StdOut.Contains("not idempotent in-process", StringComparison.OrdinalIgnoreCase)).IsTrue().Because(
             "the second pass must report the suite cannot run twice in-process:\n" + r.Merged);

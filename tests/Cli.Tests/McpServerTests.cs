@@ -7,7 +7,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// <c>mutato mcp</c>'s protocol (#641): JSON-RPC lines in, response lines out. Both handshakes, an unsupported
+/// <c>mutato mcp</c>'s protocol: JSON-RPC lines in, response lines out. Both handshakes, an unsupported
 /// protocol version, an unknown method, an unknown tool, and bad arguments returned as the tool's own error; then the
 /// tools over a repo's run state.
 /// </summary>

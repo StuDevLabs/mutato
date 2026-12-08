@@ -1,7 +1,7 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// The unreached recheck (#569), on the CachedEffect fixture. Two caches keep each text's measured width:
+/// The unreached recheck, on the CachedEffect fixture. Two caches keep each text's measured width:
 /// <list type="bullet">
 /// <item><c>Widths</c>: every test measures a text of its own. In one lane the guard's equivalent <c>&gt;=</c> runs first
 /// (Measure's first mutant, and all of them share the same covering tests), survives, and leaves every text measured, so
@@ -88,14 +88,13 @@ public class UnreachedRecheckTests
     }
 
     /// <summary>
-    /// A survivor whose point didn't run in the fresh worker either goes on to a cold full-suite run (#855), on the
+    /// A survivor whose point didn't run in the fresh worker either goes on to a cold full-suite run, on the
     /// OrderGate fixture: its one covering test reaches Triple only after the test before it opened the gate, so run
     /// alone, in a warm worker or a fresh one, it passes without calling Triple. The whole suite kills every Triple
     /// mutant.
     ///
     /// Revert check: without the cold run the fresh read's pass stands, and the Triple mutants read Survived, "all 1
-    /// covering test(s) passed" (MailMerge's StreamAsOoXmlExtensions.cs:88, whose test credit an old NUnit adapter
-    /// misplaced, had the same shape).
+    /// covering test(s) passed".
     /// </summary>
     [Test, NotInParallel("fixture:OrderGate")]
     public async Task A_survivor_whose_code_did_not_run_in_the_fresh_worker_either_goes_to_a_cold_run()

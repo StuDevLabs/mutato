@@ -1,8 +1,8 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// #854: a timeout can be another lane's doing. Aspire's CdkBootstrap tests wait up to 10 s on a machine-wide named mutex
-/// that a neighbour's mutant never releases, and DedicatedThreadPool's spinning mutants starve every lane's cores. The
+/// A timeout can be another lane's doing: a test that waits on a machine-wide named mutex a neighbour's mutant never
+/// releases, or spinning mutants that starve every lane's cores. The
 /// re-score a cooperative timeout gets (requeued once, to the tail of the sweep) runs beside the same neighbours, so it
 /// times out again and the kill stands. The fixture's tests take 50 ms alone and 700 ms while another process runs one;
 /// with two lanes, every reading of the sweep times out, the requeued one too. A timeout beside other lanes is no

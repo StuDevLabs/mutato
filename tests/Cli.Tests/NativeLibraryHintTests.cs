@@ -3,11 +3,10 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// #850: DuckDB.NET's test project downloads the native library in a build target and copies it into its output with a
-/// wildcard item over the folder that target fills. MSBuild reads the wildcard before the target runs, so the first
-/// build of a fresh clone copies nothing, plain <c>dotnet test</c> included. Mutato's run happened to be that first
-/// build, and its baseline went red on 4,202 <c>DllNotFoundException</c>s with no word on why. A red baseline that
-/// can't load a native library says which, whether the test output holds a copy, and where else one is.
+/// A test project that downloads the native library in a build target and copies it into its output with a wildcard
+/// item over the folder that target fills. MSBuild reads the wildcard before the target runs, so the first build of a
+/// fresh clone copies nothing, and a baseline on that build goes red on <c>DllNotFoundException</c>s. A red baseline
+/// that can't load a native library says which, whether the test output holds a copy, and where else one is.
 /// </summary>
 public class NativeLibraryHintTests
 {
@@ -24,7 +23,7 @@ public class NativeLibraryHintTests
         return path;
     }
 
-    // DuckDB.NET 294cba3's failure detail, cut short, apart from the clone root.
+    // A real failure detail of that shape, cut short, apart from the clone root.
     string DuckDbFailure(string test = "ReadMapTwoRows") =>
         $"DuckDB.NET.Test.DuckDBDataReaderMapTests.{test} — Class fixture type 'DuckDB.NET.Test.DuckDBDatabaseFixture' "
         + "threw in its constructor ¶ ---- System.TypeInitializationException : The type initializer for "
@@ -69,7 +68,7 @@ public class NativeLibraryHintTests
     [Test]
     public async Task The_copy_for_the_running_rid_is_named_before_the_others()
     {
-        // DuckDB.NET's target fetches every platform's library: linux-arm64 sorts before linux-x64.
+        // The target fetches every platform's library: linux-arm64 sorts before linux-x64.
         var tests = DuckDbLayout();
         var rid = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
         foreach (var other in new[] { "aaa-x64", "linux-arm64", "osx", "win-arm64", "zzz-x64" })
@@ -87,7 +86,7 @@ public class NativeLibraryHintTests
     [Test]
     public async Task A_copy_in_a_build_output_is_named_without_the_first_build_explanation()
     {
-        // #864 review: a referenced project's bin/Release/ copy shows no fetch step racing a wildcard, and nothing says
+        // A referenced project's bin/Release/ copy shows no fetch step racing a wildcard, and nothing says
         // another build deploys it.
         var tests = DuckDbLayout();
         Touch("DuckDB.NET.Bindings/bin/Release/net8.0/libduckdb.so");
@@ -105,7 +104,7 @@ public class NativeLibraryHintTests
     [Test]
     public async Task A_bin_folder_above_the_project_does_not_make_a_fetched_copy_a_build_output()
     {
-        // #864 review: a checkout at ~/bin/repo puts "bin" in every path; only a bin/ below the project counts.
+        // A checkout at ~/bin/repo puts "bin" in every path; only a bin/ below the project counts.
         Touch("bin/repo/DuckDB.NET.Bindings/Bindings.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
         var tests = Touch("bin/repo/DuckDB.NET.Test/Test.csproj", """
             <Project Sdk="Microsoft.NET.Sdk">
@@ -131,7 +130,7 @@ public class NativeLibraryHintTests
     [Test]
     public async Task A_versioned_so_import_matches_its_copy()
     {
-        // #864 review: DllImport("libduckdb.so.1") is a valid name, and its copy is libduckdb.so.1.
+        // DllImport("libduckdb.so.1") is a valid name, and its copy is libduckdb.so.1.
         var tests = DuckDbLayout();
         Touch("DuckDB.NET.Test/bin/mutato-Debug/net8.0/libduckdb.so.1");
         var failure = DuckDbFailure().Replace("'duckdb'", "'libduckdb.so.1'");

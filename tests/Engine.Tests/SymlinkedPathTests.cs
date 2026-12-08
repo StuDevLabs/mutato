@@ -13,11 +13,11 @@ public class SymlinkedPathTests
         // target under its RESOLVED path. The closure join misses, the target's
         // PackageReferences stop flowing transitively, and the test compile fails with a
         // phantom CS0234/CS0246 on ILogger/NullLogger (which only arrive through the target's
-        // Microsoft.Extensions.Logging.Abstractions dep) while the direct Dekaf.dll-style P2P
-        // reference still works (the Dekaf Producer failure, issue #23). The CLI canonicalizes
+        // Microsoft.Extensions.Logging.Abstractions dep) while the direct P2P reference still
+        // works. The CLI canonicalizes
         // user-supplied project paths, so this run must reach a green baseline. Deterministic:
-        // the identity split fails EVERY build, not intermittently — the apparent flakiness in
-        // the field was absolute-symlinked vs cd-relative command shapes.
+        // the identity split fails EVERY build, not intermittently — apparent flakiness comes
+        // from absolute-symlinked vs cd-relative command shapes.
         Harness.CleanFixture("SymlinkedPath");
         var link = Path.Combine(Harness.ScratchDir("SymlinkedPathTests"), "via-symlink");
         try

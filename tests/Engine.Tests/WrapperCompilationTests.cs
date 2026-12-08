@@ -62,8 +62,7 @@ public class AnalyzerStrictTests
         // But a mutato single-pass build also compiles the TEST project (and sibling deps)
         // UNREWRITTEN — and those keep full strictness. On a repo that runs warnaserror,
         // one newer-SDK analyzer-severity bump then fails the whole build over style rules
-        // its own CI never flagged (Dekaf: no global.json to pin the SDK, latest-recommended
-        // turned IDE0008/IDE0300 into warnaserror). Here the test project makes IDE0008 fatal
+        // its own CI never flagged. Here the test project makes IDE0008 fatal
         // deterministically, plus a CA1822 raised to error (NetAnalyzers run whatever
         // EnforceCodeStyleInBuild says) and a CS0219 named in WarningsAsErrors; the run must still
         // reach a green baseline because the CLI skips analyzers and demotes warnings across the
@@ -93,11 +92,10 @@ public class EmptyLoopBodyTests
         // Two layered fixes, one fixture. The project SUPPRESSES Meziantou MA0037 in its
         // .editorconfig (severity = none), so the original brace-less `for (…) ;` builds clean;
         // but csc-mutato rewrites into a temp dir OUTSIDE the tree, where that path-scoped
-        // suppression no longer matches — so (RE-2) the instrument compile must disable analyzer
+        // suppression doesn't match — so the instrument compile must disable analyzer
         // diagnostics globally, else MA0037 fires at its default and fails the build, reverting
-        // the whole file to zero mutants (the SuperLinq FillForward/FillBackward failure). The
-        // loop-guard also (RE-1) no longer re-emits the original bare `;`. Either fix alone keeps
-        // this green; both are load-bearing on other shapes.
+        // the whole file to zero mutants. The loop-guard also doesn't re-emit the original bare `;`. Either fix alone
+        // keeps this green; both are load-bearing on other shapes.
         var (_, report) = await Parity.Check("EmptyLoopBody",
             "EmptyLoopBody/EmptyLoopBody.csproj",
             "EmptyLoopBody.Tests/EmptyLoopBody.Tests.csproj",

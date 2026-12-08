@@ -3,7 +3,7 @@ using System.Reflection;
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// The gated operators (#191) — the rows that clear both law-gates of
+/// The gated operators — the rows that clear both law-gates of
 /// <c>docs/MUTATOR-RUBRIC.md</c> and fail a Stage-2 floor, so they ship behind a flag with
 /// the floor named. Opt-in is the rubric's pressure-release valve, never a rejection.
 /// <para>
@@ -126,7 +126,7 @@ public class GatedTests
         await Row("OptionDefault", "orElse", "9");
         await Row("OptionDefault", "orArg", "9");
 
-        // Row 18, handed over from tranche 3 (#190) — a static pair like `Math.Min ↔ Max`,
+        // Row 18, handed over from tranche 3 — a static pair like `Math.Min ↔ Max`,
         // riding the same single-token emission path.
         await Row("StringMethod", "blank", "IsNullOrWhiteSpace");
 
@@ -183,7 +183,7 @@ public class GatedTests
     [Test]
     public async Task Option_defaults_covers_the_voption_spellings_too()
     {
-        // #281's free rider. `ValueOption.defaultValue` and `defaultValueArg` are
+        // A free rider of row 8's struct spelling. `ValueOption.defaultValue` and `defaultValueArg` are
         // `Option.defaultValue` and `defaultArg` over a struct option — same argument order,
         // same totality (each returns its default's own type, so the arm is type-identical to
         // the site) — so the row reaches them for two table entries. Fixtured rather than

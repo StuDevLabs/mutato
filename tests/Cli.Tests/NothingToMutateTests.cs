@@ -4,8 +4,8 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// A build that leaves no mutants stops the run before the baseline (#822): ImTools, all of whose source carries an
-/// <c>&lt;auto-generated&gt;</c> header, went on to a full coverage pass for nothing. The reason names the flag when
+/// A build that leaves no mutants stops the run before the baseline: a library whose every source file carries an
+/// <c>&lt;auto-generated&gt;</c> header needs no coverage pass. The reason names the flag when
 /// generated files the run's scope would have mutated were skipped, and only then.
 /// </summary>
 public class NothingToMutateTests

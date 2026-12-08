@@ -1,18 +1,15 @@
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// #287's recovery: a probe that will not finish is NARROWED to the files that will not
-/// compile, and only bails if that pins nothing.
+/// A probe that will not finish is NARROWED to the files that will not compile, and only
+/// bails if that pins nothing.
 ///
-/// <para>#285 bounded the probe and bailed on expiry, reading a non-answer as "nothing to
-/// blame and nothing to narrow". The first half stands — no arm is named and none can be —
-/// but the second does not, and FSharp.Stats is the proof: <c>Fitting/NonLinearRegression.fs</c>
-/// alone never compiles, while the other 99 files of that library ship 6,494 mutants in 87
-/// seconds. Nothing is wrong with any arm; one file renders 74 KB of source as 6.5 MB,
-/// because the IsActive chain copies a site's whole slice per arm and that file's sites nest 12
-/// deep. Reverting the file is the smallest move that helps, and a file-granular bisect
-/// over KILLABLE out-of-process passes is the only way to find it — the in-process check's
-/// cancellation stops the caller, not the solver (#285).</para>
+/// <para>A probe that expires names no arm, and none can be named, but it is not "nothing to
+/// narrow": one file whose sites nest deep can render kilobytes of source as megabytes, because
+/// the IsActive chain copies a site's whole slice per arm, and never compile while the rest of
+/// the library ships. Reverting the file is the smallest move that helps, and a file-granular
+/// bisect over KILLABLE out-of-process passes is the only way to find it — the in-process
+/// check's cancellation stops the caller, not the solver.</para>
 /// </summary>
 /// <remarks>
 /// Every fixture runs the wrapper BINARY, for the reason <see cref="CheckBoundTests"/> gives:
@@ -34,7 +31,7 @@ namespace FscRewriter.Tests;
 /// compiler: a real out-of-process `dotnet &lt;dll&gt; @rsp` compiler, standing in through the
 /// same <c>MUTATO_REAL_FSC</c> hook the wrapper always uses, which returns instantly and
 /// cleanly unless the argv it is handed carries a SPLICED copy of one named file — in which
-/// case it never returns, exactly as FSharp.Stats' one pathological file behaves.</para>
+/// case it never returns, as one pathological file does.</para>
 /// </remarks>
 public class SpliceNarrowingTests
 {
@@ -81,7 +78,7 @@ public class SpliceNarrowingTests
         var reverts = r.Log.Where(l => l.Contains("splice narrowing reverted whole file")).ToArray();
         await Assert.That(reverts.Length).IsEqualTo(2).Because($"expected both files reverted:\n{dump}");
 
-        // Attributable, per #287's acceptance: a whole-file revert is a legitimate answer,
+        // Attributable: a whole-file revert is a legitimate answer,
         // and it goes into the recovery sidecar AS one, with its count and its reason.
         var rec = r.Recovery ?? throw new InvalidOperationException(dump);
         foreach (var name in new[] { "Snippet.fs", "Second.fs" })
@@ -103,7 +100,7 @@ public class SpliceNarrowingTests
         var passes = int.Parse(tail.Split('(')[1].Split(' ')[0]);
         await Assert.That(passes).IsLessThanOrEqualTo(budget).Because($"the narrowing overran its budget:\n{dump}");
 
-        // #285's bail is still the floor: nothing compiles here, so the run fails OPEN.
+        // The probe bail is still the floor: nothing compiles here, so the run fails OPEN.
         await Assert.That(r.Log.Any(l => l.Contains("BAIL to pass-through"))).IsTrue().Because(dump);
         await Assert.That(rec.Outcome).IsEqualTo("bail").Because(dump);
     }
@@ -112,7 +109,7 @@ public class SpliceNarrowingTests
     /// The path the feature exists for, and the one a blanket timeout cannot show: ONE file
     /// will not compile, the rest will, so the narrowing reverts that file ALONE and the run
     /// finishes — with the other file's mutants in the catalog — instead of bailing the whole
-    /// project to pass-through. This is FSharp.Stats in miniature.
+    /// project to pass-through.
     /// </summary>
     [Test]
     public async Task One_pathological_file_is_reverted_and_the_rest_of_the_run_survives()
@@ -213,10 +210,10 @@ public class SpliceNarrowingTests
     }
 
     [Test]
-    public async Task No_narrow_restores_the_285_bail()
+    public async Task No_narrow_falls_back_to_the_probe_bail()
     {
-        // The A/B, and the same shape and reason as MUTATO_FSHARP_NO_BISECT (#237) and
-        // NO_FRONTRUN (#240): the engine one release back stays reachable from a fixture.
+        // The switch keeps the unnarrowed path reachable from a fixture, like
+        // MUTATO_FSHARP_NO_BISECT and NO_FRONTRUN.
         var r = Snippets.RunWrapper(First, extraEnv: Hang(("MUTATO_FSHARP_NO_NARROW", "1")),
             extraSources: ("Second.fs", Second));
         var dump = string.Join("\n", r.Log) + "\n" + r.Output;

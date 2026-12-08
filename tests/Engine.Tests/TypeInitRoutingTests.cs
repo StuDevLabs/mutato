@@ -1,12 +1,12 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// Code that runs under a type initializer and at test time too (#825), on the TypeInitDefault fixture:
+/// Code that runs under a type initializer and at test time too, on the TypeInitDefault fixture:
 /// <c>static readonly Options Default = new()</c> runs Strict's initializer once, under the test that first reads
 /// Default, and every test that builds its own Options runs it again. The coverage pass credits the line to those tests
-/// alone, and the test that would kill <c>true -&gt; false</c> only reads Default (XenoAtom.CommandLine's
-/// <c>CommandConfig.StrictOptionParsing</c>). csc-mutato brackets the type initializer, the runtime marks a hit inside it, and the mutant
-/// runs warm first on its covering tests, then goes to a cold full-suite run if it survives them.
+/// alone, and the test that would kill <c>true -&gt; false</c> only reads Default. csc-mutato brackets the type
+/// initializer, the runtime marks a hit inside it, and the mutant runs warm first on its covering tests, then goes to a
+/// cold full-suite run if it survives them.
 /// </summary>
 public class TypeInitRoutingTests
 {

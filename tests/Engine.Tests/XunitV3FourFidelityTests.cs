@@ -1,7 +1,7 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// W3 (#482): the in-process xUnit v3 4.x driver has to give the verdicts MTP's adapter gives. The
+/// The in-process xUnit v3 4.x driver has to give the verdicts MTP's adapter gives. The
 /// fixture pins xunit.v3 at 4.0.0, the driver's compile-time floor, so it also proves a suite at that
 /// floor binds. It holds the things a discover-once host could get wrong: theory rows as cases, a
 /// failure only in a cleanup, the pipeline startup and the entry assembly.

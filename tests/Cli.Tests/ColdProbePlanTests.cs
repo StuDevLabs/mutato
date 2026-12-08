@@ -59,7 +59,7 @@ public class ColdProbePlanTests
 
     [Test]
     [Arguments(0.0, 95_000, 10_000)] // no reading yet: the floor
-    [Arguments(280.0, 95_000, 10_000)] // Kevlar: 20 × 0.28 s is under the floor
+    [Arguments(280.0, 95_000, 10_000)] // 20 × 0.28 s is under the floor
     [Arguments(2_000.0, 95_000, 40_000)] // a slow start scales
     [Arguments(2_000.0, 25_000, 25_000)] // never past the cold run's own hard kill
     public async Task A_probe_worker_gets_far_less_than_the_cold_hard_kill_to_start(double firstReadyMs, int hardKillMs,
@@ -72,8 +72,8 @@ public class ColdProbePlanTests
     [Arguments(7, 0, false)] // too few misses to judge
     [Arguments(8, 0, true)]
     [Arguments(8, 8, false)] // as many kills as misses: still paying
-    [Arguments(11, 0, true)] // Dekaf's resilience suite
-    [Arguments(6, 70, false)] // Kevlar
+    [Arguments(11, 0, true)] // every try missed
+    [Arguments(6, 70, false)]
     public async Task The_probe_stops_once_most_tries_miss(int misses, int kills, bool shelved)
     {
         await Assert.That(ColdProbePlan.Shelved(misses, kills)).IsEqualTo(shelved);

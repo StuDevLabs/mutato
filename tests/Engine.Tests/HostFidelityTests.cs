@@ -27,7 +27,7 @@ public class SerialSuiteTests
     }
 
     /// <summary>The passing results the baseline reports: "(N tests)", or "(N tests, R passing results)" when a host
-    /// runs a theory as one case with a result per row (#574), where R is the count.</summary>
+    /// runs a theory as one case with a result per row, where R is the count.</summary>
     internal static async Task<int> BaselineCount(ProcResult mutate)
     {
         var m = Regex.Match(mutate.StdOut, @"baseline green \((\d+) tests(?:, (\d+) passing results)?\)");
@@ -67,7 +67,7 @@ public class ColdCctorTests
 {
     [Test]
     [Arguments("--test-class", "ColdCctor.Tests.ConfigTests", null)]
-    // #548: the same scope spelled as an exclusion, on the in-process host (cold runs through mutato's cold
+    // The same scope spelled as an exclusion, on the in-process host (cold runs through mutato's cold
     // worker) and on the MTP host (the exact class list, warm and on a bare cold exec).
     [Arguments("--exclude-test-class", "OtherTests", null)]
     [Arguments("--exclude-test-class", "*Other*", "mtp")]
@@ -95,7 +95,7 @@ public class ColdCctorTests
         // The scoped warm baseline must be green (the tripwire excluded there too), and counts only ConfigTests.
         await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
         await Assert.That(await SerialSuiteTests.BaselineCount(r)).IsEqualTo(2);
-        // The Untouched survivor exists by design; a completed run still exits 0 (#394).
+        // The Untouched survivor exists by design; a completed run still exits 0.
         await Assert
             .That(r.ExitCode == 0)
             .IsTrue()
@@ -112,7 +112,7 @@ public class ColdCctorTests
     }
 
     /// <summary>
-    /// #548: an excluded class is never discovered, so its theory data never runs. xUnit enumerates a theory's rows
+    /// An excluded class is never discovered, so its theory data never runs. xUnit enumerates a theory's rows
     /// while it discovers it, and a row computed from the target reached it outside any test: its mutants were
     /// covered, sent cold, and scored by tests that never touch them.
     /// Revert check: discovering every class again (types: null) leaves the data-only mutant Survived, covered outside
@@ -186,11 +186,11 @@ public class ColdCctorTests
 }
 
 /// <summary>
-/// #763: a test class's static theory data is built once, while the host discovers the suite, before any mutant is
+/// A test class's static theory data is built once, while the host discovers the suite, before any mutant is
 /// active. A mutant in the code that builds it is invisible to every warm read and to a fresh worker's re-read, which
 /// discovers first too; only a cold run, which discovers with the mutant active, sees it. Each in-process host records
 /// what discovery reaches under "*", the process sentinel, so the mutant owes that cold run.
-/// Revert check: discovering outside the recording (the VSTest host and the xUnit 3.x host before #763) scores the
+/// Revert check: discovering outside the recording scores the
 /// data-built mutant Survived: its one named test runs it but checks nothing.
 /// </summary>
 public class DiscoveryDataTests

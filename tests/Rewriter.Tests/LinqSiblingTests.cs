@@ -1,14 +1,14 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// The extended Linq siblings (#414, roadmap tranche 2 row 5): <c>MaxBy↔MinBy</c>,
+/// The extended Linq siblings (roadmap tranche 2 row 5): <c>MaxBy↔MinBy</c>,
 /// <c>Order↔OrderDescending</c>, <c>SkipLast↔TakeLast</c>, <c>Append↔Prepend</c>,
 /// <c>Union↔Intersect</c>, <c>Concat↔Except</c> and <c>Count→Sum</c>, reported under the
-/// shipped <c>Linq</c> category, default-on since measured (docs/wayfinder/LINQ-ROWS.md). What
+/// shipped <c>Linq</c> category, default-on (docs/wayfinder/LINQ-ROWS.md). What
 /// is pinned here:
 ///
-/// 1. <b>The rows are added beside the shipped table, not into it</b>: every pre-#414 Linq row
-///    emits as before.
+/// 1. <b>The rows are added beside the shipped table, not into it</b>: every shipped Linq row
+///    emits unchanged.
 /// 2. <b>Every swap is bound before it is offered.</b> Arity is not a proof for these rows:
 ///    <c>Count(pred)</c> and <c>Sum(selector)</c> share an arity and never a delegate type,
 ///    <c>Count()</c> over longs has a <c>Sum()</c> that returns long, and on an
@@ -207,7 +207,7 @@ public class LinqSiblingTests
     [Test]
     public async Task A_shipped_row_inside_a_conditional_access_chain_is_left_alone()
     {
-        // #547: inside a `?.` chain the call's receiver is a member binding
+        // Inside a `?.` chain the call's receiver is a member binding
         // (`.Descendants().Where(..).TakeWhile(..)`), which a ternary cannot carry out of the
         // chain: the switch emitted `d?(IsActive(n)?(.Descendants()…` (CS1525) and the backstop
         // reverted the whole file. The mutants inside the chain's lambdas are not in the chain

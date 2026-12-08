@@ -45,7 +45,7 @@ public class ColdAdmissionTests
     [Test]
     public async Task Idle_cpu_admits_a_run_alongside_one_already_going()
     {
-        var gate = Gate(() => 3); // Polly's shape: lanes parked on hangs, the box mostly idle
+        var gate = Gate(() => 3); // lanes parked on hangs, the box mostly idle
 
         await gate.AdmitAsync(CancellationToken.None);
         var second = gate.AdmitAsync(CancellationToken.None);
@@ -103,7 +103,7 @@ public class ColdAdmissionTests
     [Test]
     public async Task Second_run_waits_for_memory_even_with_idle_cpu()
     {
-        // Kevlar's shape: 8 lanes stay under the CPU budget, and 16 cold runs on top fill 16 GB.
+        // 8 lanes stay under the CPU budget, and 16 cold runs on top fill 16 GB.
         var readings = new Queue<long>([2000, 1500, 900]);
         var gate = Gate(() => 3, bytes: () => readings.Dequeue());
         await gate.AdmitAsync(CancellationToken.None);

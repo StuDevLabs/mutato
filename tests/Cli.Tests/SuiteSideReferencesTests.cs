@@ -5,7 +5,7 @@ namespace Cli.Tests;
 /// <summary>
 /// Since ADR 0003 the worker runs inside the suite's own process. Anything mutato loads there sits beside the
 /// suite's own assemblies, and a package it carried could collide with the suite's copy, which is the bug class the
-/// ADR retired (#298, #340, #565, #766, renovate #64). So the projects that load in a suite's process take no
+/// ADR retired. So the projects that load in a suite's process take no
 /// packages, except each driver's test framework at the oldest version mutato supports; a driver binds the suite's
 /// newer copy at run time. These tests read the project files, so a new reference fails here before it ships.
 /// renovate.json keeps the driver versions out of updates; these tests also catch a hand edit.

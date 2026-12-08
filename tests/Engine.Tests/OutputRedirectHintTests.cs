@@ -1,7 +1,7 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// #571 end to end: a build step that hardcodes bin/$(Configuration) can't see the output mutato
+/// A build step that hardcodes bin/$(Configuration) can't see the output mutato
 /// redirected into bin/mutato-&lt;config&gt;, so the build fails, and the failure has to say why.
 /// The awkward shape is pinned here through real MSBuild logs: a Copy task in an imported
 /// .targets file, two levels away from the project, naming a path relative to the project

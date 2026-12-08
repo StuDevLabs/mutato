@@ -3,7 +3,7 @@ using Mutato.Cli;
 
 namespace Cli.Tests;
 
-/// <summary>How the coverage passes tell a hung suite from a slow one (#492).</summary>
+/// <summary>How the coverage passes tell a hung suite from a slow one.</summary>
 public class SuitePassTests
 {
     /// <summary>A worker's stdout: each line after its delay, then either EOF or nothing ever again.</summary>
@@ -125,7 +125,7 @@ public class SuitePassTests
 
     [Test]
     [Arguments(0.05, 60)] // the fixture: no suite is so quick that a minute is a false alarm
-    [Arguments(40, 120)] // Kevlar
+    [Arguments(40, 120)]
     [Arguments(90, 270)]
     [Arguments(600, 300)] // the first pass's own limit stays the ceiling
     public async Task The_second_pass_limit_scales_from_the_first_pass(double wallSec, int expectedSec) =>

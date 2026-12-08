@@ -212,7 +212,7 @@ public class WarmHostLoopTests
     [Test]
     public async Task Res_names_the_first_failing_test_not_a_later_one()
     {
-        // Two failures land before the bail takes effect: the kill belongs to the first (#467).
+        // Two failures land before the bail takes effect: the kill belongs to the first.
         var host = new FakeHost
         {
             OnRunTests = (uids, _, _, sink, _) =>
@@ -267,7 +267,7 @@ public class WarmHostLoopTests
     [Test]
     public async Task A_run_reports_its_skips_and_a_skip_is_not_a_dropped_failure()
     {
-        // #606: a covering test that skips itself reports a result, so it's no sign that fail-fast dropped one.
+        // A covering test that skips itself reports a result, so it's no sign that fail-fast dropped one.
         // B skipped in the baseline too, so its skip counts, once however many rows it skips.
         var host = new FakeHost
         {
@@ -313,7 +313,7 @@ public class WarmHostLoopTests
     [Test]
     public async Task Each_covering_test_counts_once_across_its_passes_and_skips()
     {
-        // #606 review: A skips (no credit: it passed in the baseline). B, a theory the baseline skipped, reports a
+        // A skips (no credit: it passed in the baseline). B, a theory the baseline skipped, reports a
         // passing row and a skipped row, in either order: it is one test, and A still didn't run.
         var passThenSkip = await RunAB(s =>
         {
@@ -355,7 +355,7 @@ public class WarmHostLoopTests
     [Test]
     public async Task Fail_fast_reruns_when_a_test_is_unaccounted_for_however_many_rows_skipped()
     {
-        // #606 review: B's two skipped rows are one test; A reported nothing, which may be a failure fail-fast
+        // B's two skipped rows are one test; A reported nothing, which may be a failure fail-fast
         // dropped, so the run is repeated without it.
         var calls = new List<bool>();
         await RunAB(s =>
@@ -369,7 +369,7 @@ public class WarmHostLoopTests
     [Test]
     public async Task A_skip_counts_only_for_the_test_the_baseline_skipped()
     {
-        // #606 review: A passed in the baseline and B skipped. Under the mutant A skips and B passes: one pass and
+        // A passed in the baseline and B skipped. Under the mutant A skips and B passes: one pass and
         // one skip, the same counts as a valid run, but A's skip is no proof that A ran, and B's pass doesn't stand
         // in for it. The skip is credited per test, so the run is short.
         var host = new FakeHost
@@ -455,7 +455,7 @@ public class WarmHostLoopTests
     {
         // The poison cancels the loop's token, and a host's callback on it can finish the whole run inline: release the
         // test, return, disarm. Its woven deadline is fired first, so nothing re-arms after the run is over, when the
-        // next run's deadline may be the armed one (in this suite, the next test's: it fired at once, #857).
+        // next run's deadline may be the armed one (in this suite, the next test's: it fired at once).
         var host = new FakeHost
         {
             OnRunTests = async (uids, _, _, sink, ct) =>
@@ -479,7 +479,7 @@ public class WarmHostLoopTests
     public async Task A_wait_entered_before_the_host_reports_its_first_case_is_still_guarded()
     {
         // xUnit reports a case starting from its own message thread, so a test can be in its body, and in a guarded wait,
-        // before the loop hears of it (#820, Shouldly's TimeoutAfter). The budget counts only test time and starts at
+        // before the loop hears of it (a TimeoutAfter-style wait). The budget counts only test time and starts at
         // that report, but the deadline token a wait captures must already be the run's, or no budget, overstay or bail
         // ever unwinds it and the worker is hard-killed.
         var captured = default(CancellationToken);
@@ -621,7 +621,7 @@ public class WarmHostLoopTests
         }
     }
 
-    /// <summary>The tests that ran in the coverage pass but never passed or failed (#606): a mutant run's skips
+    /// <summary>The tests that ran in the coverage pass but never passed or failed: a mutant run's skips
     /// count as having run for these alone. A theory with one row passed and one skipped passed.</summary>
     [Test]
     public async Task Cover_lists_the_tests_that_only_skipped()
@@ -665,7 +665,7 @@ public class WarmHostLoopTests
         }
     }
 
-    /// <summary>The class of each case whose host could say it (#573), for the run to suggest an
+    /// <summary>The class of each case whose host could say it, for the run to suggest an
     /// <c>--exclude-test-class</c> for the tests that dominate warm time. A case whose host didn't is left out.
     /// </summary>
     [Test]
@@ -711,7 +711,7 @@ public class WarmHostLoopTests
     }
 
     /// <summary>A serial host names the test it is running, so a hit where the test's async flow
-    /// doesn't reach (Kevlar's ExecutionContext.SuppressFlow tests) belongs to that test, marked as
+    /// doesn't reach (tests under ExecutionContext.SuppressFlow) belongs to that test, marked as
     /// off-flow. With no test running it stays "*", which still owes a cold run.</summary>
     [Test]
     public async Task Cover_attributes_a_hit_off_the_tests_flow_to_the_running_test()
@@ -776,7 +776,7 @@ public class WarmHostLoopTests
     [Test]
     public async Task Stats_answers_with_numeric_fields_and_the_loop_keeps_serving()
     {
-        // The diagnostic probe the rerun-drift harness (E39) interleaves with reps. Two ways it
+        // The diagnostic probe the rerun-drift harness interleaves with reps. Two ways it
         // can silently ruin a bench: no reply at all (the harness blocks) or a reply the harness
         // parses into missing columns. Both are pinned here, along with the loop surviving it.
         var lines = await Serve(new FakeHost { TestCount = 1 }, "STATS", "STATS", "BYE");

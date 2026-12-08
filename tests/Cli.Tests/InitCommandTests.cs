@@ -3,7 +3,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// `mutato init`'s #224 output: the .mutato/ home with a config.json the loader can read
+/// `mutato init`'s output: the .mutato/ home with a config.json the loader can read
 /// back, and the .gitignore upgrade from the bare-run self-hiding variant to the committable one.
 /// Runs in-process with an explicit cwd (init never reads the ambient current directory).
 /// </summary>
@@ -39,7 +39,7 @@ public class InitCommandTests : IDisposable
         [Project("src/Foo", "Foo")], [Project("test/Foo.Tests", "Foo.Tests")],
         source: null, addHooks: false, plain: true, cwd: _root, stryker: stryker, strykerPath: strykerPath);
 
-    // The Html2Markdown shape (docs: the trial that motivated the import).
+    // A real Stryker config's shape.
     private const string StrykerJson =
         """
         { "stryker-config": { "solution": "Foo.slnx", "project": "Foo.csproj",
@@ -180,7 +180,7 @@ public class InitCommandTests : IDisposable
         await Assert.That(diag.ToString()).IsEmpty();
     }
 
-    /// <summary>A Stryker config's test-projects are the suites checked by default (ADR 0002, #633), so --yes writes all
+    /// <summary>A Stryker config's test-projects are the suites checked by default (ADR 0002), so --yes writes all
     /// of them, in the order runs sweep them; a --test-project given to init wins over them.</summary>
     [Test]
     public async Task From_stryker_writes_every_test_project_unless_init_was_given_one()
@@ -261,7 +261,7 @@ public class InitCommandTests : IDisposable
     [Test]
     public async Task A_stryker_config_beside_the_solution_above_the_test_project_is_found()
     {
-        // The fennecs shape: the config sits with the solution in src/, between init's root and
+        // The config sits with the solution in src/, between init's root and
         // the test project's folder, and Stryker is run from src/.
         Directory.CreateDirectory(Path.Combine(_root, "test"));
         File.WriteAllText(Path.Combine(_root, "test", "stryker-config.json"),

@@ -4,10 +4,10 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// First-touch marks in the run history (#611). On a suite whose coverage pass runs tests in parallel, which test fills
-/// a static cache first changes between runs, so the second unmutated pass finds a different first-touch set each time
-/// (Fluid: 51 then 38). A mutant one pass found and the next missed went back to a warm lane, where the cache was
-/// already full, and a correct cold kill became a false survivor. The history keeps a mark per mutant, and a run's
+/// First-touch marks in the run history. On a suite whose coverage pass runs tests in parallel, which test fills
+/// a static cache first changes between runs, so the second unmutated pass finds a different first-touch set each time.
+/// A mutant one pass found and the next missed would go back to a warm lane, where the cache is already full, and a
+/// correct cold kill would become a false survivor. The history keeps a mark per mutant, and a run's
 /// first-touch set is its own pass's answer united with the marks that still hold, so a mutant that was first-touch
 /// once stays so until its member or the tests change. A kill the history saw that survives in a warm lane anyway is
 /// read again in a fresh worker.
@@ -238,7 +238,7 @@ public class FirstTouchMarkTests
         // A passing clean replay vouches for a recheck's kill whatever comes after it.
         await Assert.That(RunHistory.KillStandsOnAbort(replayPassed: true, controlFails: false, fileRead: false,
             fileControlClean: false)).IsTrue();
-        // A first-touch file read also needs its file's tests to have passed with no mutant active (#701): an abort after
+        // A first-touch file read also needs its file's tests to have passed with no mutant active: an abort after
         // the replay passed but before that control ran leaves it Pending.
         await Assert.That(RunHistory.KillStandsOnAbort(replayPassed: true, controlFails: false, fileRead: true,
             fileControlClean: false)).IsFalse();

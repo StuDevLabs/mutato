@@ -3,17 +3,17 @@ using Mutato;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Conditional forcing on C# (#453) — replace a condition with <c>true</c> and with
+/// Conditional forcing on C# — replace a condition with <c>true</c> and with
 /// <c>false</c>, the csc half of fsc-mutato's <c>ForcedConditional</c> row. The roadmap's
 /// verdict on this row was never split by sub-shape, so the symbol carries both splits the
 /// measurement disposes on: WHERE the condition sits (ternary, else-less <c>if</c>,
 /// <c>if</c>/<c>else</c>, loop) and WHAT it is (bare bool, comparison, pattern, negation,
 /// compound). Three properties are pinned:
 ///
-/// 1. <b>It is closed by default</b> (#191), except for the one sub-shape measured
+/// 1. <b>It is closed by default</b>, except for the one sub-shape measured
 ///    default-on: a ternary whose condition is a bare bool.
 /// 2. <b>One site, one operator.</b> Force-false on an else-less jump-bodied <c>if</c> is
-///    guard removal (#357) and is never offered here; loops are forced false only.
+///    guard removal and is never offered here; loops are forced false only.
 /// 3. <b>Refusals are compiled.</b> A constant condition (reachability), a declaring
 ///    condition and a condition that is what assigns an outer local (definite assignment)
 ///    would each be an unattributable error outside the schema that reverts the file.
@@ -96,7 +96,7 @@ public class ForceConditionalsTests
     public async Task Only_the_bare_bool_ternary_is_forced_with_the_gate_closed()
     {
         // The one default-on sub-shape (docs/wayfinder/FORCE-CONDITIONALS.md): every other
-        // site is gated, and a gated row must never turn itself on (#191).
+        // site is gated, and a gated row must never turn itself on.
         var closed = Snippets.Rewrite(Shapes);
         await Snippets.AssertMutatedCompiles(closed);
         var rows = closed.Catalog.Where(m => m.Category == "ForcedConditional")

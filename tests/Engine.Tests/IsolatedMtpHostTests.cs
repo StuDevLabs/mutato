@@ -3,12 +3,10 @@ using AssemblyName = System.Reflection.AssemblyName;
 namespace Engine.Tests;
 
 /// <summary>
-/// The ALC-isolated MTP warm host (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md) — since
-/// the 2026-07-21 promotion this IS --host mtp (mtp-isolated was its spike name).
-/// The driver loads in a
-/// test-rooted AssemblyLoadContext where the suite's OWN Microsoft.Testing.Platform
-/// wins the bind, retiring the "mutato's baked MTP must be newest, forever"
-/// treadmill (renovate #64). Pinned here: verdict parity on both shims (TUnit +
+/// The ALC-isolated MTP warm host (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md), which is
+/// --host mtp. The driver loads in a test-rooted AssemblyLoadContext where the suite's
+/// OWN Microsoft.Testing.Platform wins the bind, so mutato's baked MTP need not be the
+/// newest. Pinned here: verdict parity on both shims (TUnit +
 /// xunit mtp-v2), the roll-forward scenario itself (both directions), and the
 /// corlib-only purity of the boundary contract.
 /// </summary>
@@ -70,8 +68,7 @@ public class IsolatedMtpHostTests
 
     /// <summary>Acceptance (b) — the whole point: a suite whose adapter needs an MTP
     /// NEWER than the driver's compiled floor (TUnit 1.61 → MTP 2.3.2 vs the 2.3.1
-    /// pin) must run green under the AUTO-SELECTED host (mtp = isolated since the
-    /// 2026-07-21 promotion).</summary>
+    /// pin) must run green under the AUTO-SELECTED host (mtp is the isolated host).</summary>
     [Test, NotInParallel("fixture:MtpRollForward")]
     public async Task Newer_suite_MTP_rolls_forward_over_the_driver_floor()
     {

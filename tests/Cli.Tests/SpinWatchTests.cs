@@ -3,8 +3,8 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// #854: which lanes' workers spun the CPU, and whether a mutant ran beside one. DedicatedThreadPool's coverage pass kept
-/// 0.16 cores busy; two mutants that stop its idle workers parking kept about four each, and starved the other lanes.
+/// Which lanes' workers spun the CPU, and whether a mutant ran beside one. A thread pool suite's coverage pass keeps
+/// 0.16 cores busy; a mutant that stops its idle workers parking keeps about four, and starves the other lanes.
 /// </summary>
 public class SpinWatchTests
 {
@@ -40,8 +40,8 @@ public class SpinWatchTests
     [Test]
     public async Task A_lane_busy_with_the_suites_own_threads_is_no_spin()
     {
-        // The stack-signals spike: Polly's lane at 2.3 cores and Kevlar's at 2.0-4.8 ran their mutant's code at most
-        // 205 k times a second; DedicatedThreadPool's spinners ran it 0.4-20 M times a second in every sample.
+        // A lane busy at 2-5 cores with the suite's own threads runs its mutant's code at most ~200 k times a second;
+        // a spinner runs it 0.4-20 M times a second in every sample.
         var spin = new SpinWatch(0.16);
         var worker = new object();
         spin.Sample(1, worker, S(0), S(1), new MutantTicks(7, 34_000));
@@ -57,7 +57,7 @@ public class SpinWatchTests
         var spin = new SpinWatch(0.16);
         var worker = new object();
         spin.Sample(1, worker, S(0), S(1), null);
-        // One fast half-second, as Polly's mutant #241 started: no spin.
+        // One fast half-second, as a mutant starts: no spin.
         await Assert.That(spin.Sample(1, worker, S(2), S(1.5), Hot(241))).IsNull();
         await Assert.That(spin.Sample(1, worker, S(4), S(2), new MutantTicks(241, 200))).IsNull();
         // Fast in two samples, but of two mutants: each only once.

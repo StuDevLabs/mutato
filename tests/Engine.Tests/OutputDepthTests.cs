@@ -3,8 +3,7 @@ namespace Engine.Tests;
 /// <summary>
 /// mutato's private output has to sit at the same depth as the build it replaces. A test that
 /// walks up from bin/&lt;config&gt;/&lt;tfm&gt; with a fixed number of ".." finds nothing one level
-/// deeper, and the run stops at a red baseline the target did nothing to earn (ChebyshevSharp and
-/// GloSharp, both under the old bin/mutato/&lt;config&gt;/&lt;tfm&gt;).
+/// deeper, and the run stops at a red baseline the target did nothing to earn.
 /// </summary>
 public class OutputDepthTests
 {

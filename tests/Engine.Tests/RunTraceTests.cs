@@ -112,7 +112,7 @@ public class RunTraceTests
         var runs = t.Spans("mutato.warm.run");
         await Assert.That(mutants).IsNotEmpty();
         // A run in a worker of its own (the cold probe, a known killer, a snapshot re-check) belongs to no lane, and
-        // neither does a clean replay (#568), which runs with no mutant active.
+        // neither does a clean replay, which runs with no mutant active.
         await Assert.That(runs.All(r => ((int?)r["lane"] > 0) == (r["alone"] is null) && (int?)r["worker"] > 0
             && (int?)r["seq"] > 0)).IsTrue();
         await Assert.That(runs.All(r => (double?)r["run_ms"] > 0 && r["test_ms"] is not null)).IsTrue();

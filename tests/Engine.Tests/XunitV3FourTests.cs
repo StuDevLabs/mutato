@@ -1,9 +1,8 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// #363 and #482 — xunit.v3 major skew. Mutato's own xunit.v3.core is pinned to the 3.x line; a host
-/// on that copy loads a second xunit.v3.core for a 4.x suite and discovers none of its [Fact]s, which
-/// used to publish "baseline green (0 tests)" and 100% (#362). So 4.x gets its own driver, loaded
+/// xunit.v3 major skew. Mutato's own xunit.v3.core is pinned to the 3.x line; a host on that copy
+/// loads a second xunit.v3.core for a 4.x suite and discovers none of its [Fact]s. So 4.x gets its own driver, loaded
 /// beside the suite's own xUnit. The fixture is ColdCctor rebuilt on xunit.v3 4.0.2: auto-selection
 /// must pick that driver and score it exactly as ColdCctor scores, and MTP must stay available.
 /// </summary>

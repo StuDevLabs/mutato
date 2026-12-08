@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Engine.Tests;
 
 /// <summary>
-/// The second unmutated pass (`--recheck`, #170). Two signals fall out of running the suite twice
+/// The second unmutated pass (`--recheck`). Two signals fall out of running the suite twice
 /// at baseline and diffing, and each gets a fixture engineered to produce exactly one of them:
 ///
 /// <list type="bullet">
@@ -69,7 +69,7 @@ public class RecheckTests
     }
 
     /// <summary>
-    /// The pass's answer kept in the run history (#549), on a scratch copy of FirstTouchCache. Two clean passes in a row
+    /// The pass's answer kept in the run history, on a scratch copy of FirstTouchCache. Two clean passes in a row
     /// let the third run take the answer, rerouting the same first-touch mutants to the same verdicts; --recheck still
     /// runs the pass, and a comment edit to the code under test changes the build, so the pass runs again.
     ///
@@ -131,10 +131,10 @@ public class RecheckTests
     }
 
     /// <summary>
-    /// A first-touch set that changes between runs (#611), on a scratch copy of FirstTouchOrder. Run 1's pass finds
+    /// A first-touch set that changes between runs, on a scratch copy of FirstTouchOrder. Run 1's pass finds
     /// Compute's mutants first-touch only and kills them cold. Run 2 sets FIRST_TOUCH_ORDER_FRESH=1, so a test asks the
-    /// cache for a new value on every pass and run 2's own pass doesn't find them, as Fluid's second run lost 13 of its
-    /// tzdata mutants when another test filled the cache first: the history's marks keep them first-touch, so they go
+    /// cache for a new value on every pass and run 2's own pass doesn't find them, as when another test fills the cache
+    /// first: the history's marks keep them first-touch, so they go
     /// cold again and keep their kills. Run 3 skips the pass (--no-recheck) and the history's verdicts (--no-reuse), so
     /// Compute's mutants run warm; one whose cache the lane filled first survives there, and as the history saw it
     /// killed under the same code and tests, it is read again in a fresh worker, where it is killed.
@@ -231,7 +231,7 @@ public class RecheckTests
         await Assert.That(r.StdOut).Contains("not idempotent in-process").Because(
             "the accumulating static state in this fixture's tests must be detected:\n" + r.Merged);
         // Its failures are all in one class, so the run names it and what it puts at risk instead of disowning every
-        // verdict (#685).
+        // verdict.
         await Assert.That(r.StdOut).Contains("--exclude-test-class NonIdempotentSuite.Tests.WrapPipelineTests").Because(
             r.Merged);
         await Assert.That(r.StdOut).DoesNotContain("NO verdict").Because(r.Merged);
@@ -249,9 +249,8 @@ public class RecheckTests
         var fx = Harness.Fixture("NonIdempotentSuite");
 
         // `--baseline-only --recheck` is the cheapest useful trust check there is: "is this suite even
-        // fit for warm mutation testing?", answered without mutating anything. It regressed once —
-        // the second pass ran and the answer was thrown away, because --baseline-only returns before
-        // the scan that used to do the reporting.
+        // fit for warm mutation testing?", answered without mutating anything, so the
+        // second pass's answer must be reported even though --baseline-only returns before the sweep.
         var r = Harness.Mutate("NonIdempotentSuite",
             "--project", Path.Combine(fx, "NonIdempotentSuite", "NonIdempotentSuite.csproj"),
             "--test-project", Path.Combine(fx, "NonIdempotentSuite.Tests", "NonIdempotentSuite.Tests.csproj"),

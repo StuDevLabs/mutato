@@ -4,7 +4,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// --configuration (#389). Debug stays the default so nothing moves for existing users; the
+/// --configuration. Debug stays the default; the
 /// rest pins what makes a second configuration safe to add: CLI over config file, a catalog
 /// valid only for the configuration that built it (a Release run must never reuse a Debug
 /// catalog), and the two configurations' caches coexisting rather than clobbering each other

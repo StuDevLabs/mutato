@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 namespace Engine.Tests;
 
 /// <summary>
-/// The in-process VSTest adapter host (E33; supersedes the #50 fail-fast). VSTest-only
+/// The in-process VSTest adapter host. VSTest-only
 /// suites — xUnit v2 here — are mutated through the LAST-RESORT vstest host, auto-selected
 /// only when neither an MTP shim nor xUnit v3's native runner can bind. Pins: host routing,
 /// a green baseline, exact warm verdicts (kill + covered-survivor), theory-row handling,
@@ -16,7 +16,7 @@ public class VsTestHostTests
 {
     [Test, NotInParallel("fixture:VsTestOnly")]
     [Arguments("--test-class", "VsTestOnly.Tests.CalcTests")]
-    [Arguments("--exclude-test-class", "VsTestOnly.Tests.OtherTests")] // #548: the same scope as an exclusion
+    [Arguments("--exclude-test-class", "VsTestOnly.Tests.OtherTests")] // the same scope as an exclusion
     public async Task Xunit_v2_suite_runs_through_the_vstest_host_with_exact_verdicts(string flag, string value)
     {
         Harness.CleanFixture("VsTestOnly");
@@ -34,7 +34,7 @@ public class VsTestHostTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        // Survivors exist by design and still exit 0 (#394); 1 would be an engine error or a red baseline
+        // Survivors exist by design and still exit 0; 1 would be an engine error or a red baseline
         // (e.g. the Tripwire leaking past the --test-class scope).
         await Assert
             .That(r.ExitCode == 0)
@@ -83,15 +83,15 @@ public class VsTestHostTests
         // beside the tests even in VSTest mode, but no shim FrameworkShim can bind — the MTP
         // marker alone must NOT route to the MTP host (the worker would die at startup).
         // Also covers the NUnit adapter shape: separate discoverer/executor classes. NUnit 3.14+ defaults to
-        // the in-process NUnit host since #663 (NUnitHostTests), so this asks for the adapter by name.
+        // the in-process NUnit host (NUnitHostTests), so this asks for the adapter by name.
         await NUnitSuiteRunsWithExactVerdicts("NUnitVsTest", "vstest");
     }
 
     [Test, NotInParallel("fixture:NUnit3VsTest")]
     public async Task NUnit_3_suite_gets_a_green_baseline_and_exact_verdicts()
     {
-        // #642: NUnit 3's InternalTrace.Initialize latches a static Initialized flag but creates no
-        // writer when tracing is off, so a second FrameworkController in the process threw an NRE
+        // NUnit 3's InternalTrace.Initialize latches a static Initialized flag but creates no
+        // writer when tracing is off, so a second FrameworkController in the process throws an NRE
         // on that null writer. testhost loads the framework once per process; this host loads it
         // for discovery and again for every run (the baseline, each mutant, the cold one-shot).
         await NUnitSuiteRunsWithExactVerdicts("NUnit3VsTest", "vstest");
@@ -100,10 +100,9 @@ public class VsTestHostTests
     [Test, NotInParallel("fixture:MixedAdapterVsTest")]
     public async Task Each_case_of_a_two_adapter_suite_runs_on_its_own_adapter()
     {
-        // #851: TestBase.Tests has MSTest 1.1.18 and NUnit3TestAdapter beside it. NUnit stamps its cases
-        // executor://NUnit3TestExecutor, which System.Uri prints as executor://nunit3testexecutor/, so the executor
-        // lookup missed and every NUnit case went to the first adapter loaded, MSTest. Its 1.x executor threw
-        // ArgumentNullException on a case without an MSTest class name, and the coverage pass crashed.
+        // A suite with MSTest 1.1.18 and NUnit3TestAdapter beside it. NUnit stamps its cases
+        // executor://NUnit3TestExecutor, which System.Uri prints as executor://nunit3testexecutor/; a lookup that
+        // misses sends every NUnit case to MSTest, whose 1.x executor throws on it and crashes the coverage pass.
         const string fixture = "MixedAdapterVsTest";
         Harness.CleanFixture(fixture);
         var fx = Harness.Fixture(fixture);
@@ -134,12 +133,10 @@ public class VsTestHostTests
     [Test, NotInParallel("fixture:NUnitStderrVsTest")]
     public async Task NUnit_3_13_suite_that_writes_to_stderr_survives_the_coverage_pass()
     {
-        // #819: NUnit before 3.14 routes to this host. While a test runs, NUnit has swapped Console.Error for its
+        // NUnit before 3.14 routes to this host. While a test runs, NUnit has swapped Console.Error for its
         // capturing writer; the adapter forwards each captured line back as a Warning message, and a host that
-        // echoed that to Console.Error at call time handed it straight back to NUnit, which raised it again. On
-        // ImTools and DryIoc the coverage pass died of a stack overflow before a single mutant ran. Here the echo
-        // stops short of the overflow, but each round carries every earlier round's prefix, so one line of stderr
-        // took each test 7.6 s and the coverage worker to 2.3 GB.
+        // echoes that to Console.Error at call time hands it straight back to NUnit, which raises it again: a
+        // stack overflow, or, as here, each round carrying every earlier round's prefix until the worker balloons.
         const string fixture = "NUnitStderrVsTest";
         Harness.CleanFixture(fixture);
         var fx = Harness.Fixture(fixture);
@@ -178,11 +175,11 @@ public class VsTestHostTests
     [Test, NotInParallel("fixture:NUnitOldAdapter")]
     public async Task NUnit_adapter_3_10_credits_each_test_its_own_coverage()
     {
-        // #855: NUnit3TestAdapter before 3.15 ignores CollectDataForEachTestSeparately and reports test start and end
+        // NUnit3TestAdapter before 3.15 ignores CollectDataForEachTestSeparately and reports test start and end
         // through NUnit's asynchronous event pump unless the run settings name an in-process data collector. Its hits
-        // then landed on the test before it (MailMerge: ItExtractsXmlDocument's on ItExtractsAnXElement), and a
-        // mutant's covering tests were ones that never call it. The verdicts alone don't show it: a covering test
-        // that never reaches the mutant now sends it to a cold full-suite run, which kills it anyway.
+        // then land on the test before it, and a mutant's covering tests are ones that never call it. The verdicts
+        // alone don't show it: a covering test that never reaches the mutant sends it to a cold full-suite run, which
+        // kills it anyway.
         const string fixture = "NUnitOldAdapter";
         Harness.CleanFixture(fixture);
         var fx = Harness.Fixture(fixture);
@@ -228,7 +225,7 @@ public class VsTestHostTests
     }
 
     /// <summary>The NUnit fixtures' forced verdicts on <paramref name="host"/>: the VSTest adapter host here, and
-    /// the in-process NUnit host it defaults to since #663 (NUnitHostTests, null = auto-selection).</summary>
+    /// the in-process NUnit host it defaults to (NUnitHostTests, null = auto-selection).</summary>
     internal static async Task NUnitSuiteRunsWithExactVerdicts(string fixture, string? host)
     {
         Harness.CleanFixture(fixture);
@@ -273,7 +270,7 @@ public class VsTestHostTests
         // so the "current test" cell lagged the code actually running and Triple's coverage was
         // credited to another test — whose rerun never calls Triple, so the mutant Survived.
         await Assert.That(StatusOf("n / 3")).IsEqualTo("Killed");
-        // #606: Offset's other covering tests run it, then end Ignored and Inconclusive, in the baseline too.
+        // Offset's other covering tests run it, then end Ignored and Inconclusive, in the baseline too.
         // They never pass, but they ran: a survivor, not an under-run scored Killed.
         await Assert.That(StatusOf("n - 7")).IsEqualTo("Survived");
     }
@@ -281,13 +278,11 @@ public class VsTestHostTests
     [Test, NotInParallel("fixture:NUnitMtp")]
     public async Task NUnit_on_MTP_failing_test_is_a_fast_kill_not_a_watchdog_hang()
     {
-        // #83: NUnit3TestAdapter 6.x (the MTP-2.0 runner: EnableNUnitRunner + Exe, as NSubstitute
-        // ships). OnFirstFailure fires inside RecordResult, on NUnit's test thread, and NUnit's
-        // ITestExecutor.Cancel() waits for the run it stops to wind down. Called on that thread,
-        // it waited on itself: RunTests stalled or never returned, and every kill degraded to a
-        // watchdog timeout + respawn. Cancel() now runs off-thread. This pins the WARM kill (a
-        // failing test) as a FAST kill: exact verdicts, no hard-kill tail, and a run that bails
-        // at its first failure instead of failing every covering test.
+        // NUnit3TestAdapter 6.x (the MTP-2.0 runner: EnableNUnitRunner + Exe). OnFirstFailure fires inside
+        // RecordResult, on NUnit's test thread, and NUnit's ITestExecutor.Cancel() waits for the run it stops to wind
+        // down. Called on that thread, it waits on itself and every kill degrades to a watchdog timeout, so Cancel()
+        // runs off-thread. This pins the WARM kill (a failing test) as a FAST kill: exact verdicts, no hard-kill tail,
+        // and a run that bails at its first failure instead of failing every covering test.
         Harness.CleanFixture("NUnitMtp");
         var fx = Harness.Fixture("NUnitMtp");
         var scratch = Harness.ScratchDir("nunit-mtp-host");
@@ -300,7 +295,7 @@ public class VsTestHostTests
             "--test-project", Path.Combine(fx, "NUnitMtp.Tests", "NUnitMtp.Tests.csproj"),
             "--json", report,
             "--workers", "2",
-            "--host", "vstest"); // the adapter's Cancel() is what this pins; NUnit defaults to its own host (#663)
+            "--host", "vstest"); // the adapter's Cancel() is what this pins; NUnit defaults to its own host
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert
@@ -321,7 +316,7 @@ public class VsTestHostTests
         string StatusOf(string replacement) =>
             rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // warm kill via a FAILING test (the #83 path)
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // warm kill via a FAILING test (the Cancel() path)
         await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — NUnit one-shot
 
@@ -341,8 +336,8 @@ public class VsTestHostTests
     public async Task MSTest_on_MTP_runs_through_the_vstest_host_despite_a_newer_platform_than_ours()
     {
         // MSTest.Sdk deploys MSTest.TestAdapter.dll + MSTestAdapter.PlatformServices.dll and a
-        // Microsoft.Testing.Platform NEWER than the copy the worker bundles for its MTP host
-        // (#77). The worker can't LoadFromAssemblyPath a TPA-shadowed assembly into Default, so
+        // Microsoft.Testing.Platform NEWER than the copy the worker bundles for its MTP host.
+        // The worker can't LoadFromAssemblyPath a TPA-shadowed assembly into Default, so
         // the adapter set + the target's Platform + the test assembly bind in a private
         // AdapterLoadContext — else MSTest's discovery-time GetTypes throws a "manifest does not
         // match" FileLoadException and the worker dies before READY. This pins that the ALC path
@@ -399,7 +394,7 @@ public class VsTestHostTests
         // MsTestMtpHost covers). Exercises the AdapterLoadContext against the legacy-named
         // framework + platform-services: they aren't shared with Default (only the ObjectModel ABI
         // is), so they must private-load from the test dir. No Microsoft.Testing.Platform is
-        // deployed here — this is the plain VSTest runner, not the #77 platform collision.
+        // deployed here — this is the plain VSTest runner, not the newer-platform collision.
         Harness.CleanFixture("MsTestClassic");
         var fx = Harness.Fixture("MsTestClassic");
         var scratch = Harness.ScratchDir("mstest-classic-host");

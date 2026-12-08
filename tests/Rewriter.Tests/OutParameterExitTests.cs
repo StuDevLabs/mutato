@@ -8,9 +8,8 @@ namespace Rewriter.Tests;
 /// <c>(b &amp;&amp; M(out v)) == true</c>) reaches the branch without that write, so the <c>return</c> inside it leaves
 /// the method with the parameter unassigned: CS0177, outside every schema, where the backstop
 /// can only drop the mutants it guesses at. A local read after the branch is CS0165 the same
-/// way. Real-world: Humanizer's TokenMapWordsToNumberConverter.cs (<c>4574b938</c>),
-/// <c>exactOrdinalMap?.TryGetValue(words, out value) == true</c>: the two <c>==</c> to <c>!=</c>
-/// mutants lost.
+/// way. A real case: <c>exactOrdinalMap?.TryGetValue(words, out value) == true</c>, whose two
+/// <c>==</c> to <c>!=</c> mutants were lost.
 /// </summary>
 public class OutParameterExitTests
 {

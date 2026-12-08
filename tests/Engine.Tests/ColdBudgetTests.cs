@@ -9,10 +9,8 @@ namespace Engine.Tests;
 /// parallel), so the two candidate sizings are far apart: a 10s deadline / 15s hard kill off the wall,
 /// versus 53s / 58s off the sum.
 /// <para>
-/// mutato used the sum. On a real target the factor is the parallelism of the suite — Polly measures
-/// 4.3s of wall against 24s+ of summed test time — which pinned every cold mutant at the 110s cap
-/// with a flat 120s hard kill. The last two mutants of a 381-mutant run then each sat for two silent
-/// minutes on a suite that runs in four seconds, and the run was reported as hung.
+/// Off the sum, a parallel suite pins every cold mutant at the cap, and the last cold mutants each sit
+/// silent for minutes on a suite that runs in seconds, so the run looks hung.
 /// </para>
 /// </summary>
 [NotInParallel] // timing: asserts budgets sized off a ~1s measured wall — load would skew it
@@ -27,7 +25,7 @@ public class ColdBudgetTests
         var r = Harness.Mutate("ColdBudget",
             "--project", Path.Combine(fx, "ColdBudget", "ColdBudget.csproj"),
             "--test-project", Path.Combine(fx, "ColdBudget.Tests", "ColdBudget.Tests.csproj"),
-            // A 100% gate turns "any survivor" into exit 2 (#394) — the survivor check below.
+            // A 100% gate turns "any survivor" into exit 2 — the survivor check below.
             "--threshold-break", "100");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
@@ -82,8 +80,8 @@ public class ColdBudgetTests
 
         // …and the tail must keep talking while it waits. The surviving mutant's cold one-shot runs
         // ~6s (6 sequential cold-only tests) against a 5s heartbeat, so a beat has to land AFTER the
-        // warm lanes have drained — the window that used to go completely silent, which is what made
-        // a working run look hung. `running: 1` is the other cold mutant having already exited at its
+        // warm lanes have drained, a window that would otherwise go silent and make a working run look
+        // hung. `running: 1` is the other cold mutant having already exited at its
         // first failing test, which is the behaviour that made this fixture need a survivor at all.
         var beat = Regex.Match(r.Merged,
             @"… cold (?<done>\d+)/(?<total>\d+) done, (?<running>\d+) running: (?<where>.+?) \((?<elapsed>\d+)s/(?<budget>\d+)s\)");

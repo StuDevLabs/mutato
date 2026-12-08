@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace Engine.Tests;
 
 /// <summary>
-/// The self-contained HTML report (E32 V4 hybrid). Black-box like everything else
+/// The self-contained HTML report. Black-box like everything else
 /// in this harness: run the CLI on the KnownVerdicts fixture (which forces
 /// survivors + kills + no-coverage by design) and assert on the emitted file —
 /// single self-contained document, an embedded JSON payload that actually parses,
@@ -102,7 +102,7 @@ public class HtmlReportTests
         }
 
         // Survivors name the tests that covered-but-missed them (the actionable bit), and kills the test that scored
-        // them: indexes into the payload's one table of names (#646).
+        // them: indexes into the payload's one table of names.
         var names = payload["testNames"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
         await Assert.That(mutants.Any(m =>
             m["status"]!.GetValue<string>() == "Survived" && m["coveredBy"] is JsonArray { Count: > 0 })).IsTrue()
@@ -114,7 +114,7 @@ public class HtmlReportTests
                 shown.Where(n => !n.StartsWith("KnownVerdicts.Tests.VerdictsTests.", StringComparison.Ordinal)))
             .IsEmpty();
 
-        // Survivors by design -> still exit 0 (#394) with the HTML path on.
+        // Survivors by design -> still exit 0 with the HTML path on.
         await Assert.That(r.ExitCode).IsEqualTo(0);
     }
 }

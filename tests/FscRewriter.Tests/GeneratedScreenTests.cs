@@ -3,24 +3,21 @@ using System.Text.Json;
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// #244's acceptance surface: a source carrying a <c>#line</c> directive is generated code, is
-/// left unmutated, and — the part the ticket is actually about — costs only ITSELF.
+/// A source carrying a <c>#line</c> directive is generated code, is left unmutated, and —
+/// the part that matters — costs only ITSELF.
 ///
-/// <para>The field symptom it fixes is a whole-project bail. `Fantomas.FCS` points
-/// `FsYaccOutputFolder` at <c>src/Fantomas.FCS/generated/…</c>, which the <c>/obj/</c>,
-/// <c>/bin/</c> path heuristic does not catch, so fsyacc's output was mutated like
-/// hand-written source. Its 257–3,683 <c>#line</c> directives per file then make the compiler
-/// report every error in the region at the <c>.fsy</c>'s coordinates, blame can attribute
-/// none of them, and one guilty candidate in one generated file cost all 8,514 of that
-/// project's mutants.</para>
+/// <para>fsyacc output written outside <c>/obj/</c> and <c>/bin/</c> escapes the path
+/// heuristic. Its <c>#line</c> directives make the compiler report every error at the
+/// <c>.fsy</c>'s coordinates, blame can attribute none of them, and one guilty candidate in
+/// one generated file would cost the whole project's mutants.</para>
 ///
-/// <para>Both dispositions of the ticket are represented here: the screen (default) and the
-/// pre-screen behaviour behind <c>MUTATO_FSHARP_MUTATE_GENERATED=1</c>. The pair is the
+/// <para>Both dispositions are represented here: the screen (default) and the unscreened
+/// behaviour behind <c>MUTATO_FSHARP_MUTATE_GENERATED=1</c>. The pair is the
 /// evidence — a fixture that only asserted "the generated file has no mutants" would pass just
 /// as well against a snippet that never had any.</para>
 /// </summary>
 /// <remarks>
-/// The A/B below needs the typed tier OFF, for the reason <see cref="BlameFrontRunTests"/>
+/// The pair below needs the typed tier OFF, for the reason <see cref="BlameFrontRunTests"/>
 /// documents at length: its guilty arm is `+` between two string-typed variables, which is
 /// exactly the site the typed screen removes at COLLECTION. The
 /// tier is a <see cref="Snippets.Rewrite"/> parameter and never this process's environment,
@@ -35,7 +32,7 @@ public class GeneratedScreenTests
     //
     // The guilty candidate is the corpus's standing backstop shape (`+` between two
     // string-typed variables), so with the screen off this file's one arm is what bails the
-    // project — exactly the way one action block bails Fantomas.FCS.
+    // project — exactly the way one grammar action block can.
     private const string GeneratedSource = """
         namespace Probe
 
@@ -48,7 +45,7 @@ public class GeneratedScreenTests
             let arity = 2
         """;
 
-    // Hand-written, sound, and in the same compilation: what the bail used to take with it.
+    // Hand-written, sound, and in the same compilation: what a bail would take with it.
     private const string HandWritten = """
         namespace Probe
 
@@ -64,7 +61,7 @@ public class GeneratedScreenTests
         await Assert.That(r.Log.Any(l => l.Contains("generated, left unmutated") && l.Contains("Gen.fs")))
             .IsTrue().Because($"the directive-bearing file was mutated anyway:\n{r.Dump()}");
 
-        // The ticket's acceptance, and the reason the screen is a screen: the project reports a
+        // The reason the screen is a screen: the project reports a
         // mutant count instead of bailing, and every mutant in it comes from the hand-written
         // file. `pick` carries a comparison pair and two arithmetic arms.
         var recovery = r.Recovery ?? throw new InvalidOperationException(r.Dump());
@@ -80,18 +77,17 @@ public class GeneratedScreenTests
     }
 
     /// <summary>
-    /// The other half of the A/B, through the wrapper BINARY so the switch is a real switch:
-    /// with the screen off, the same two files reproduce #244 — the generated file's one arm
+    /// The other half of the pair, through the wrapper BINARY so the switch is a real switch:
+    /// with the screen off, the same two files reproduce the bail — the generated file's one arm
     /// reaches the compiler, its diagnostic comes back at the grammar's coordinates, and the
     /// project bails to pass-through with the hand-written file's mutants going down with it.
     ///
-    /// <para><c>MUTATO_FSHARP_NO_BISECT=1</c> rides along because #237 changed what happens
-    /// next: the recovery bisect narrows this exact diagnostic to the one generated arm and
-    /// ships the other four (<c>RecoveryBisectTests</c> asserts that side). So the BAIL half
-    /// of #244's evidence — the blast radius that justified screening the file rather than
-    /// the arm — is now only reachable with the bisect off. What the screen still buys with
-    /// it on is the OTHER half of #244, the self-naming directive whose remapped coordinates
-    /// look attributable and are not.</para>
+    /// <para><c>MUTATO_FSHARP_NO_BISECT=1</c> rides along because the recovery bisect
+    /// narrows this exact diagnostic to the one generated arm and ships the other four
+    /// (<c>RecoveryBisectTests</c> asserts that side), so the bail — the blast radius that
+    /// justifies screening the file rather than the arm — is only reachable with the bisect
+    /// off. With it on, the screen still catches the self-naming directive whose remapped
+    /// coordinates look attributable and are not.</para>
     /// </summary>
     [Test]
     public async Task With_the_screen_off_one_generated_arm_still_bails_the_whole_project()
@@ -146,7 +142,7 @@ public class GeneratedScreenTests
     }
 
     /// <summary>
-    /// The same claim inside a <c>(* … *)</c> block, and NOT the same code path (PR #272 review).
+    /// The same claim inside a <c>(* … *)</c> block, and NOT the same code path.
     /// The re-indent screen's lex runs with <c>SkipTrivia</c>, under which a block comment's
     /// interior emits no tokens at all — so the span the string case is excluded by does not
     /// exist here, and the screen needs the colouring tokenizer to see it. A commented-out

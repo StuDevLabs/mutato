@@ -1,26 +1,23 @@
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// #229 — the F# spelling of the dangling-else statement-schema defect the C# front-end hit
-/// on Brighter. A schema arm is spelled <c>if MUTATO(id) then &lt;arm&gt; elif … else &lt;original&gt;</c>;
+/// The F# spelling of the dangling-else statement-schema defect. A schema arm is spelled <c>if MUTATO(id) then &lt;arm&gt; elif … else &lt;original&gt;</c>;
 /// when an arm's own text ends in a construct that swallows what follows it — a bare
 /// <c>if … then … else …</c>, a <c>match</c>, a <c>fun</c> — the schema's own <c>elif</c>/<c>else</c>
 /// binds to the arm instead of to the schema, and the file fails the PARSE gate. The gate
-/// has no narrowing below the file, so one such site costs every mutant in the file:
-/// Fantomas.Core's <c>CodePrinter.fs</c> is 4,121 lines and ~615 candidates, reverted whole on
-/// <c>let totalNewlines = n + if addNewline then 1 else 0</c>.
+/// has no narrowing below the file, so one such site (say
+/// <c>let totalNewlines = n + if addNewline then 1 else 0</c>) costs every mutant in the file.
 ///
-/// Giraffe holds ZERO of these shapes, which is why three tranches shipped without seeing it,
-/// so these fixtures are the whole standing cover.
+/// The main F# corpus holds none of these shapes, so these fixtures are the whole standing cover.
 /// </summary>
 public class DanglingElseTests
 {
     // Every function's mutable site ENDS in a construct that runs to the end of the line and
-    // keeps going: whatever token follows is read as part of it. `dangleIf` is #229's own
-    // six-line repro, reduced from CodePrinter.fs:113.
+    // keeps going: whatever token follows is read as part of it. `dangleIf` is the original
+    // six-line repro, reduced from a code printer.
     //
     // `twoArms` earns its place separately: a relational site carries {shift, negation}
-    // (M2, narrowed by #198), so its first arm is followed by ` elif ` rather than by
+    // so its first arm is followed by ` elif ` rather than by
     // ` else ` — a different token, the same swallow.
     private const string Shapes = """
         namespace Probe
@@ -60,7 +57,7 @@ public class DanglingElseTests
 
         // The bar that matters: nothing reaches the parse gate. A whole-file revert here
         // reads as "0 mutants" downstream, which is indistinguishable from a file with
-        // nothing to mutate (#238) — so the count assertion below is the second line of
+        // nothing to mutate — so the count assertion below is the second line of
         // defence, not the first.
         await Assert.That(r.Log.Any(Snippets.IsGateDrop))
             .IsFalse().Because($"a gate ate the file:\n{r.Dump()}");

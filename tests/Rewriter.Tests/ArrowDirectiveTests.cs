@@ -4,10 +4,8 @@ namespace Rewriter.Tests;
 /// An expression-bodied member with a preprocessor directive inside it, between the signature
 /// and the end of the expression. The recursion guard turns <c>=> e;</c> into
 /// <c>{ GuardStack(); return e; }</c>, which drops the <c>=></c> token and resets the
-/// expression's leading trivia; a directive held there went with them, and the file no longer
-/// compiled (CS1027 <c>#endif directive expected</c>, or a cascade). The backstop then reverted
-/// the whole file: CsvHelper lost all 791 mutants of <c>CsvWriter.cs</c>, and
-/// <c>CsvRow.cs</c> and <c>CsvValue.cs</c> with it.
+/// expression's leading trivia; a directive held there goes with them, and the file does not
+/// compile (CS1027 <c>#endif directive expected</c>, or a cascade), so the backstop reverts it whole.
 /// </summary>
 public class ArrowDirectiveTests
 {

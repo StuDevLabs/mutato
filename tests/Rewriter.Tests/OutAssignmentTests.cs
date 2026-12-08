@@ -7,9 +7,8 @@ namespace Rewriter.Tests;
 /// later read is CS0165. The error lands on that later read, where no mutant can be blamed,
 /// so the backstop reverts the whole file. Neither operator may offer the mutant unless the
 /// local was already definitely assigned on entry, the rule AssignmentRemovable applies to
-/// plain assignments. Real-world: Dekaf's RecordAccumulator.cs,
-/// <c>_incrementalBuffer.Allocate(size, out encodedBuffer, out encodedOffset, out logicalOffset)</c>
-/// in one branch of an if / else-if chain, 2547 mutants lost.
+/// plain assignments. The input that broke: a call with three <c>out</c> arguments in one branch
+/// of an if / else-if chain.
 /// </summary>
 public class OutAssignmentTests
 {

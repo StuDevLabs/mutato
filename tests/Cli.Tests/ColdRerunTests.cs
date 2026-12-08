@@ -33,7 +33,7 @@ public class ColdRerunTests
     public async Task Skipped_tests_are_not_compared_with_the_baseline() =>
         await Assert.That(Why(Summary(8, 0, 6, 2), 6)).IsNull();
 
-    /// <summary>The Kevlar hang from the deep dive: 1,249 of 1,402 and no failure.</summary>
+    /// <summary>A hang: 1,249 of 1,402 and no failure.</summary>
     [Test]
     public async Task A_short_count_re_runs() =>
         await Assert.That(Why(Summary(1249, 0, 1249, 0), 1402)).IsEqualTo("1249 passed, the baseline 1402");

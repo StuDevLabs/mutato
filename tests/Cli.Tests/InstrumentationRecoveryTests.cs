@@ -4,7 +4,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The consumer half of #238: the sidecar fsc-mutato writes beside the catalog, read back
+/// The consumer half of the recovery record: the sidecar fsc-mutato writes beside the catalog, read back
 /// and turned into the two things a user sees — the build-phase breakdown and the trust
 /// note that qualifies the score.
 ///
@@ -35,7 +35,7 @@ public class InstrumentationRecoveryTests
     [Test]
     public async Task A_lossy_record_names_the_files_and_qualifies_the_score()
     {
-        // Fantomas.Core's shape at 1/1000 scale: one whole-file revert dwarfing an
+        // A real record's shape at 1/1000 scale: one whole-file revert dwarfing an
         // ordinary arm-at-a-time drop next door.
         var rec = Record("ok", "",
         [
@@ -139,7 +139,7 @@ public class InstrumentationRecoveryTests
             .Contains("ran out of passes");
         await Assert.That(BuildTooling.ExplainBail("backstop made no progress"))
             .DoesNotContain("could not attribute");
-        // csc-mutato's own verdicts (#430): its backstop never forwards an error it saw, so a
+        // csc-mutato's own verdicts: its backstop never forwards an error it saw, so a
         // failed real compile is csc disagreeing with the in-process one, not an attribution.
         await Assert.That(
                 BuildTooling.ExplainBail(
@@ -147,7 +147,7 @@ public class InstrumentationRecoveryTests
             .Contains("real compiler rejected");
         await Assert.That(BuildTooling.ExplainBail("wrapper error: InvalidOperationException: boom"))
             .Contains("wrapper itself failed");
-        // The injected runtime failing is mutato's bug (#607), and a language-version error
+        // The injected runtime failing is mutato's bug, and a language-version error
         // there names the setting that works around it.
         await Assert.That(
                 BuildTooling.ExplainBail(
@@ -157,7 +157,7 @@ public class InstrumentationRecoveryTests
                 BuildTooling.ExplainBail(
                 "injected runtime failed to compile: /src/obj/mutants/__MutantContext.g.cs(40,9): error CS0246: The type or namespace name 'AsyncLocal<>' could not be found"))
             .Contains("mutato bug").And.DoesNotContain("LangVersion");
-        // A framework without AppDomain (netstandard1.x is refused before the build, #767) is the target's
+        // A framework without AppDomain (netstandard1.x is refused before the build) is the target's
         // framework, not a mutato bug.
         await Assert.That(
                 BuildTooling.ExplainBail(

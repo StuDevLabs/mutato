@@ -4,8 +4,7 @@ namespace Cli.Tests;
 /// The ALC-isolation boundary contract must stay corlib-only: it is the one shared
 /// type identity between the default and the isolated MTP host context, so ANY
 /// non-framework reference (worst of all an MTP one) would reintroduce the version
-/// coupling the isolation exists to remove (renovate #64). Moved here from
-/// Engine.Tests — it is pure reflection over the built dll, no subprocess.
+/// coupling the isolation exists to remove. It is pure reflection over the built dll, no subprocess.
 /// </summary>
 public class HostContractTests
 {

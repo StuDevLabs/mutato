@@ -1,14 +1,13 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// #389 — --configuration. The configuration used to be hard-coded to Debug, so a suite only
-/// green optimised could not be run at all (Kevlar's GC-lifetime test, Dekaf's zero-allocation
+/// --configuration. Some suites are only green optimised (a GC-lifetime test, a zero-allocation
 /// ValueTask assertion: both red in Debug, green in Release, both correct for their targets).
 /// The ReleaseOnlyGreen fixture is that shape in one test. One sequence pins the whole feature:
 ///  - Debug, --no-optimize -> red baseline, and the abort names --configuration Release as a
-///                        candidate cause (the one line that would have saved the Kevlar dig),
+///                        candidate cause,
 ///  - Release          -> green; build and property reads follow it into bin/mutato-Release,
-///                        and the Debug catalog is NOT reused for it (#393's shape),
+///                        and the Debug catalog is NOT reused for it,
 ///  - Debug again      -> a cache hit: the two configurations' catalogs coexist instead of
 ///                        clobbering each other on every switch,
 ///  - default (Debug, the code under test optimized) -> green: /optimize+ makes the async state

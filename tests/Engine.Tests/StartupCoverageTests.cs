@@ -1,12 +1,12 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// Swashbuckle (#123) — sentinel-covered mutants run cold, not guessed. Code that executes
+/// Sentinel-covered mutants run cold, not guessed. Code that executes
 /// only during fixture construction / app startup records coverage under the "*" process
 /// sentinel (no ambient test case — the exact shape of WebApplicationFactory/TestServer
 /// suites, where Swagger registration and middleware code runs at host boot). "*" is not a
 /// test uid: a warm host matches nothing, runs zero tests, and the passed-count gate can
-/// only guess — on Swashbuckle it scored 21/30 mutants Killed on no evidence. The engine
+/// only guess. The engine
 /// must reroute "*"-covered mutants to the cold phase (full suite, fresh process), where
 /// startup re-executes and the verdict is observed: an asserted startup value kills its
 /// mutant, an unpinned one is an HONEST survivor. Revert the reroute and the survivor
@@ -52,7 +52,7 @@ public class StartupCoverageTests
         // this was scored Killed on no evidence — the assertion that reverts the reroute.
         await Assert.That(StatusOf("n - 1")).IsEqualTo("Survived");
 
-        // Also hit by a named test (#387): tried warm first, and a cold run only for a survivor.
+        // Also hit by a named test: tried warm first, and a cold run only for a survivor.
         var nodes = Harness.ReportMutantNodes(report);
 
         string ReasonOf(string replacement) =>
@@ -71,11 +71,11 @@ public class StartupCoverageTests
         await Assert.That(r.StdOut).Contains(
             "6 mutant(s) also hit outside any test ran warm first: 2 killed there and again in a fresh worker, 4 went on to a cold");
 
-        // A survivor exists; with no break threshold the run still exits 0 (#394).
+        // A survivor exists; with no break threshold the run still exits 0.
         await Assert.That(r.ExitCode).IsEqualTo(0);
     }
 
-    /// <summary>A warm-first kill has to repeat in a fresh worker (#387). The named test here fails
+    /// <summary>A warm-first kill has to repeat in a fresh worker. The named test here fails
     /// from its second run in any process, the shape of state a lane's earlier mutant left behind,
     /// so one worker fails it for the mutant that follows and a fresh one doesn't. Keep the first
     /// reading and the warm-first mutant is falsely Killed.</summary>

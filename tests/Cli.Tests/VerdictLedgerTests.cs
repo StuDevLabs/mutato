@@ -118,7 +118,7 @@ public class VerdictLedgerTests
         run.Record(2, MutantStatus.Survived, 5);
         run.Record(3, MutantStatus.Killed, 5, "cooperative timeout"); // inferred, not observed
         run.Record(4, MutantStatus.Killed, 5);
-        run.Record(5, MutantStatus.Pending, 5); // a hard kill held for a reading alone after the audit (#858)
+        run.Record(5, MutantStatus.Pending, 5); // a hard kill held for a reading alone after the audit
 
         var audit = new VerdictLedger();
         audit.Record(1, MutantStatus.Killed); // agrees
@@ -181,9 +181,8 @@ public class VerdictLedgerTests
     [Test]
     public async Task Stryker_json_scores_the_same_as_the_console_with_unverified_survivors()
     {
-        // #769: the JSON marked unverified first-touch survivors Survived, so a Stryker-schema reader (the dashboard,
-        // mutation-testing-elements) scored them: Humanizer read 82.9% against the console's 85.6%. Score the JSON
-        // the way the elements metrics do and it must match the outcome, on both of its scores.
+        // A Stryker-schema reader (the dashboard, mutation-testing-elements) must not score unverified first-touch
+        // survivors. Score the JSON the way the elements metrics do and it must match the outcome, on both of its scores.
         var dir = Directory.CreateTempSubdirectory("verdict-ledger-json-score");
         try
         {
@@ -224,7 +223,7 @@ public class VerdictLedgerTests
     [Test]
     public async Task Stryker_json_traces_each_kill_to_its_test_and_reason()
     {
-        // #467: a disputed kill must be traceable from the report alone — killedBy in the same
+        // A disputed kill must be traceable from the report alone — killedBy in the same
         // id space as coveredBy (so the viewer links them), and statusReason saying why.
         var dir = Directory.CreateTempSubdirectory("verdict-ledger-killed-by");
         try
@@ -269,8 +268,8 @@ public class VerdictLedgerTests
     [Test]
     public async Task First_touch_mutants_left_warm_are_marked_in_both_reports()
     {
-        // #567: the run said "N left in warm lanes … verdicts NOT reproducible" and then marked
-        // none of them, so a reader couldn't tell which survivors to distrust. The caveat leads
+        // A run that says "N left in warm lanes … verdicts NOT reproducible" marks them, so a
+        // reader can tell which survivors to distrust. The caveat leads
         // the statusReason (it qualifies everything after it); the HTML carries a flag for its badge.
         var dir = Directory.CreateTempSubdirectory("verdict-ledger-first-touch");
         try
@@ -284,7 +283,7 @@ public class VerdictLedgerTests
             ledger.Record(3, MutantStatus.Killed, killedBy: "T.A", reason: "warm lane: T.A — boom");
             var outcome = ledger.Snapshot(catalog, new HashSet<int> { 1, 2 });
 
-            // #682: the two survivors are not verified, so they leave the survivor count and the score; the kill stays.
+            // The two survivors are not verified, so they leave the survivor count and the score; the kill stays.
             await Assert.That(outcome.Survived).IsEqualTo(0);
             await Assert.That(outcome.Unverified).IsEqualTo(2);
             await Assert.That(outcome.Killed).IsEqualTo(1);
@@ -296,7 +295,7 @@ public class VerdictLedgerTests
             var byId = json["files"]!.AsObject()
                 .SelectMany(f => f.Value!["mutants"]!.AsArray())
                 .ToDictionary(m => m!["id"]!.GetValue<string>(), m => m!);
-            // #769: Ignored, so a Stryker-schema reader leaves them out of its score as the console does; the verdict
+            // Ignored, so a Stryker-schema reader leaves them out of its score as the console does; the verdict
             // they would have had leads the statusReason, as a data mutant's does.
             await Assert.That(byId["1"]["status"]!.GetValue<string>()).IsEqualTo("Ignored");
             await Assert.That(byId["1"]["statusReason"]!.GetValue<string>())

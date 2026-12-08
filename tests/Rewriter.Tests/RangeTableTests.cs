@@ -1,10 +1,9 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// A long <c>||</c> chain of constant ranges on one operand is a data table (#613): two
+/// A long <c>||</c> chain of constant ranges on one operand is a data table: two
 /// DataTable mutants stand for it instead of a Comparison, Logical and Equality mutant per term.
-/// Markdig's generated RFC 3454 bidi tables (23 and 293 ranges) gave 1,966 of its 3,124
-/// survivors. A chain that is a condition rather than a table keeps its per-term mutants.
+/// Generated tables such as RFC 3454's bidi ranges are this shape. A chain that is a condition rather than a table keeps its per-term mutants.
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class RangeTableTests
@@ -33,7 +32,7 @@ public class RangeTableTests
         }
         """;
 
-    // Nine ranges (one past the threshold), then two points: the shape of Markdig's tables.
+    // Nine ranges (one past the threshold), then two points: the shape of a generated table.
     private const string Table = """
             public static bool IsRtl(int c)
             {

@@ -8,13 +8,13 @@ namespace Engine.Tests;
 /// persisted at <c>obj/mutato/mutants.json</c> is reused — so a second unchanged run skips
 /// re-instrumentation entirely. This pins all three edges:
 ///  - unchanged run  -> reuses the instrumented assembly + catalog (and says so),
-///  - flag change    -> busts the stamp and re-instruments (the historical "stale catalog
-///                      from a previous --filter run" silent poison),
+///  - flag change    -> busts the stamp and re-instruments (else a stale catalog from a
+///                      previous --filter run silently poisons it),
 ///  - source edit    -> recompiles through the wrapper even though the stamp matches.
 ///
 /// Runs against a SCRATCH COPY of KnownVerdicts: these tests churn cache state and one
 /// edits a source file, so working on the shared tree would poison parallel siblings
-/// (and a mid-test crash used to leave the fixture dirty).
+/// (and a mid-test crash would leave the fixture dirty).
 /// </summary>
 public class InstrumentCacheTests
 {

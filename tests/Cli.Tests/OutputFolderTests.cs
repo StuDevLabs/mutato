@@ -6,7 +6,7 @@ namespace Cli.Tests;
 
 /// <summary>
 /// The copies of the tests' output folder the run's test processes start in, and how the coverage pass tells a suite
-/// that writes into its folder from one that doesn't (#880).
+/// that writes into its folder from one that doesn't.
 /// </summary>
 public class OutputFolderTests
 {

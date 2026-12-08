@@ -1,23 +1,22 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Five rewriter shapes from the second Dec 6 sweep (#849) whose instrumented code did not
-/// compile, so the backstop dropped their mutants or reverted the file (CppAst.NET lost 19% of
-/// its candidates). Each source is cut down from the real site:
+/// Five rewriter shapes whose instrumented code did not compile, so the backstop dropped their
+/// mutants or reverted the file. Each source is cut down from a real site:
 ///
-/// 1. <b><c>|</c> → <c>&amp;</c> on a user type that defines only <c>|</c></b> (CS0019): Irony's
-///    <c>BOOLEAN.Rule = TRUE_KEYWORD | FALSE_KEYWORD;</c> in CppAst.NET, and XenoAtom.Terminal.UI's
-///    <c>Style</c>, whose only <c>&amp;</c> takes a <c>TextStyle</c>, with <c>|=</c> too.
+/// 1. <b><c>|</c> → <c>&amp;</c> on a user type that defines only <c>|</c></b> (CS0019): a grammar's
+///    <c>BOOLEAN.Rule = TRUE_KEYWORD | FALSE_KEYWORD;</c>, and a <c>Style</c> whose only
+///    <c>&amp;</c> takes a <c>TextStyle</c>, with <c>|=</c> too.
 /// 2. <b>Removing a call whose <c>&amp;local</c> argument is the local's first write</b> (CS0165):
-///    CppAst.NET's <c>clang.tokenize(tu, range, &amp;tokens, &amp;size)</c>. Taking a local's address
+///    <c>clang.tokenize(tu, range, &amp;tokens, &amp;size)</c>. Taking a local's address
 ///    assigns it for definite assignment, just as an <c>out</c> argument does.
 /// 3. <b>An injected <c>global::</c> in an interpolation hole</b> (CS0103): the await guard wraps
 ///    <c>{t.Result}</c> as <c>{global::Mutato.MutantContext.GuardSync(t).Result}</c>, and csc reads
-///    the hole as <c>global</c> plus the format string <c>:Mutato…</c> (akka.net, TestBase).
-/// 4. <b>A mutant in an interpolation alignment</b> (CS0150): kalk's
+///    the hole as <c>global</c> plus the format string <c>:Mutato…</c>.
+/// 4. <b>A mutant in an interpolation alignment</b> (CS0150):
 ///    <c>{"…",-(columnWidth * 2 + alignStandard + 1)}</c>, where the alignment must be constant.
 /// 5. <b><c>x is T</c> → <c>x is not T</c> where a member named <c>T</c> shadows the type</b>
-///    (CS0150, CS9135): akka.net's <c>message is OnComplete</c> beside an <c>OnComplete()</c> method,
+///    (CS0150, CS9135): <c>message is OnComplete</c> beside an <c>OnComplete()</c> method,
 ///    and <c>e is TryPull</c> beside <c>TryPull()</c>. The <c>is</c> operator binds its right side as a
 ///    type, but <c>is not T</c> is a pattern, whose bare name binds as an expression first.
 ///

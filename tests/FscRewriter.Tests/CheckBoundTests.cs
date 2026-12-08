@@ -3,11 +3,10 @@ using System.Text.Json;
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// #285's acceptance surface: neither gate that judges a mutated compile can wait for ever.
+/// Neither gate that judges a mutated compile can wait for ever.
 ///
-/// <para>The defect was availability, not correctness — FSharp.Stats spent 2h19m in the
-/// in-process check and then 9h58m in one <c>fsc</c> probe, with no output either time, on a
-/// library whose plain build is 20s. Both bounds here are WATCHDOGS: expiry stands the phase
+/// <para>The risk is availability, not correctness: an unbounded in-process check or
+/// <c>fsc</c> probe can run for hours with no output. Both bounds here are WATCHDOGS: expiry stands the phase
 /// down or bails the run, and neither can convict an arm, so no value of either bound can
 /// change which mutants exist. That is what these fixtures pin — not the numbers, which are
 /// three orders of magnitude clear of anything the corpus does, but the two branches, and
@@ -98,10 +97,10 @@ public class CheckBoundTests
     }
 
     [Test]
-    public async Task Zero_restores_the_unbounded_check_so_the_pre_285_engine_stays_reachable()
+    public async Task A_check_bound_of_zero_leaves_the_front_run_unbounded()
     {
-        // The A/B, and the way the old cliff stays reachable from a fixture — the same shape
-        // and the same reason as MUTATO_FSHARP_NO_BISECT (#237) and NO_FRONTRUN (#240).
+        // The switch keeps the unbounded path reachable from a fixture, like
+        // MUTATO_FSHARP_NO_BISECT and NO_FRONTRUN.
         var r = Snippets.RunWrapper(AttributableArm,
             extraEnv: Env(("MUTATO_FSHARP_CHECK_BOUND_MS", "0")));
         var dump = string.Join("\n", r.Log) + "\n" + r.Output;
@@ -132,7 +131,7 @@ public class CheckBoundTests
 
         // A bail is fail-open by construction — the user's build compiles the ORIGINAL
         // sources — and the record has to say so rather than leaving a catalog behind that
-        // describes an assembly nobody built (#238).
+        // describes an assembly nobody built.
         await Assert.That(r.Catalog).IsEmpty().Because(dump);
         await Assert.That(rec.Outcome).IsEqualTo("bail").Because(dump);
         await Assert.That(rec.Reason).Contains("probe").Because(dump);

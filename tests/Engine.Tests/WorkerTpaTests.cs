@@ -2,9 +2,8 @@ namespace Engine.Tests;
 
 /// <summary>
 /// Inside the worker, TRUSTED_PLATFORM_ASSEMBLIES must list what `dotnet test` gives the suite: the framework plus the
-/// suite's deps closure (#766). The worker is `dotnet exec Mutato.Cli.dll`, so the host fills TPA from MUTATO's
-/// deps.json, and a suite that builds a Roslyn compilation from it (most source-generator and analyzer suites) cannot
-/// see its own target: Moq.AutoMocker's generator tests went 96/154 red at baseline. The fixture compiles a snippet
+/// suite's deps closure. Filled from MUTATO's deps.json instead, it hides the suite's own target from a suite that
+/// builds a Roslyn compilation from it (most source-generator and analyzer suites). The fixture compiles a snippet
 /// against its target through TPA, in the warm worker (baseline) and in a cold one-shot (the .cctor mutant's run).
 /// </summary>
 [NotInParallel("fixture:TpaCompile")]

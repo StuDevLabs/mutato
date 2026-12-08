@@ -5,9 +5,8 @@ namespace Engine.Tests;
 
 /// <summary>
 /// Guard gating + coverage-recording overhead. Guards exist to kill runaway MUTANTS;
-/// on the baseline (no active mutant) they must be inert and close to free — Brighter
-/// paid 49 baseline failures (guards firing) and a ~48-test timing-window cascade
-/// (Hit() lock convoy) before both were fixed.
+/// on the baseline (no active mutant) they must be inert and close to free: a guard that
+/// fires fails baseline tests, and a Hit() lock convoy cascades into timing-window failures.
 /// </summary>
 // Pure correctness (guards inert at baseline — a parity run, no wall-clock assertion),
 // so a fixture lane suffices; only HotLoopCoverage below measures time.

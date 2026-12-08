@@ -1,11 +1,10 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// Must-zero sentinels for the selection surface (#352). Selection inputs combine
+/// Must-zero sentinels for the selection surface. Selection inputs combine
 /// conjunctively — operator gating × <c>--filter</c> × <c>--files</c> × <c>--since</c> ×
 /// coverage — so an input that never reaches the engine is invisible in a normal run: the
-/// output just looks like the other filters did the work. That is how <c>--files</c> stayed
-/// a silent no-op on the F# front end for a whole release (#230).
+/// output just looks like the other filters did the work.
 ///
 /// <para>Zero is the one value that can't be faked. Each input gets a case passing the value
 /// that MUST produce no mutants, and a positive companion that must produce a known
@@ -85,7 +84,7 @@ public class SelectionSentinelTests
         await Assert.That(sel.Rows).IsEmpty().Because("selected: " + string.Join("; ", sel.Rows));
         // The scope the CLI echoes is the receipt that the value was carried, not dropped —
         // "no mutants" alone is also what a target with nothing to mutate prints. An empty catalog stops the run
-        // before the baseline (#822).
+        // before the baseline.
         await Assert.That(mutate.StdOut).Contains($"no mutants in {scopeLabel} — nothing to mutate");
         await Assert.That(mutate.Merged).DoesNotContain("baseline green");
         await Assert.That(mutate.Merged).DoesNotContain("no mutant catalog").Because(
@@ -124,11 +123,10 @@ public class SelectionSentinelTests
     [Test]
     public async Task Files_matching_no_file_selects_nothing()
     {
-        // Regression for #352's first catch: this used to exit 1 under "single-pass build
-        // produced no mutant catalog — the target's compile was skipped as up-to-date",
-        // because the empty catalog the wrapper writes for an empty scope was gated on
-        // --since alone. The advice in that message (rerun, or pass --tests) could never fix
-        // it, and the glob — the actual cause — was never mentioned.
+        // An empty --files scope must not exit 1 under "single-pass build produced no mutant
+        // catalog — the target's compile was skipped as up-to-date": the wrapper writes an empty
+        // catalog for any empty scope, not only --since's. That message's advice (rerun, or pass
+        // --tests) can't fix it, and it never names the glob.
         await AssertSelectedNothing(Run("--files", NoFile), NoFile);
     }
 
@@ -161,7 +159,7 @@ public class SelectionSentinelTests
             "CallRemoval");
         await AssertOpensOnly(Run("--call-removal"), "call-removal", "CallRemoval", "GuardRemoval",
             "AssignmentRemoval");
-        // Clamp's guard is forced TRUE only: forced false it is guard removal (#357, #453).
+        // Clamp's guard is forced TRUE only: forced false it is guard removal.
         await AssertOpensOnly(Run("--force-conditionals"), "force-conditionals", "ForcedConditional", "GuardRemoval",
             "CallRemoval");
         await AssertOpensOnly(Run("--math-methods"), "math-methods", "Math", "DateTime", "GuardRemoval",

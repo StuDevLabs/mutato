@@ -152,8 +152,8 @@ public class SinceScopeTests
 
     /// <summary>
     /// The config file is a second, independent binding of the same input, and a `since` key
-    /// that parses into a field nobody reads narrows nothing while the run still looks right
-    /// — #352's shape. Both halves run here rather than borrowing
+    /// that parses into a field nobody reads narrows nothing while the run still looks right.
+    /// Both halves run here rather than borrowing
     /// <see cref="Clean_tree_passes_without_building"/> for the must-zero: that one passes
     /// `--since HEAD` on the command line, so it proves the FLAG binds and would stay green
     /// against a key that never reached the run plan. Neither run below passes a scoping
@@ -202,8 +202,8 @@ public class SinceScopeTests
     [Test]
     public async Task Full_run_after_scoped_run_is_not_served_the_scoped_catalog()
     {
-        // The instrument cache regression that motivated the stamp's `since:` line — a
-        // scoped run persists a SUBSET catalog; a following full run must not reuse it.
+        // The stamp's `since:` line: a scoped run persists a SUBSET catalog; a following full
+        // run must not reuse it.
         var dir = SetUpRepo("since-then-full");
         AppendNewMethod(dir);
         var json = Path.Combine(dir, "report.json");

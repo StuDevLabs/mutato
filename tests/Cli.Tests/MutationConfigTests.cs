@@ -6,7 +6,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The config loader's #224 shape: `.mutato/config.json` with keys that share the CLI
+/// The config loader's shape: `.mutato/config.json` with keys that share the CLI
 /// flag names (plural for a list), every list an array, and the .mutato-aware path anchor (a committed config points at sources relative to
 /// the REPO ROOT, not to siblings of itself inside .mutato/). Only happy paths run here —
 /// the malformed-config arms call Environment.Exit, which would take the test host down.

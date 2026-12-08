@@ -210,7 +210,7 @@ public class InstrumentationRequestTests
         (string Field, InstrumentationRequest Variant)[] variants =
         [
             ("OnlyAssembly", baseline with { OnlyAssembly = "Other.dll" }),
-            // Another framework's compile numbers its mutants differently (#605).
+            // Another framework's compile numbers its mutants differently.
             ("OnlyTargetFramework", baseline with { OnlyTargetFramework = ".NETStandard,Version=v2.0" }),
             ("TypeFilter", baseline with { TypeFilter = "Other.Ns" }),
             ("FileGlobs", baseline with { FileGlobs = "*.cs" }),
@@ -260,7 +260,7 @@ public class InstrumentationRequestTests
     [Test]
     public async Task Flags_the_front_end_cannot_act_on_are_declared_not_dropped()
     {
-        // --force-conditionals is honoured by BOTH front-ends (#453), so it is set here and
+        // --force-conditionals is honoured by BOTH front-ends, so it is set here and
         // must appear in neither list below.
         var req = Full() with
         {
@@ -268,13 +268,12 @@ public class InstrumentationRequestTests
         };
 
         // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/GATED; the C#-only knobs must surface,
-        // and config-only ignore-methods (#466) by its key, as it has no flag.
+        // and config-only ignore-methods by its key, as it has no flag.
         // --since is deliberately absent: the CLI re-filters line-level after
         // instrumentation, so on F# it is wasted work, not a wrong answer.
         // --guard-removal, --assignment-removal, --call-removal, --linq-unwrap, --math-methods,
-        // --date-time-units, --numeric-unary and --for-increments ride along because they are csc rows
-        // (#357, #361, #418, #415, #419, #420, #417, #527) — on an F# target they buy nothing, exactly as an fsc row buys
-        // nothing on a C# one. --pattern-constants is on neither list: both front-ends honour it.
+        // --date-time-units, --numeric-unary and --for-increments ride along because they are csc rows:
+        // on an F# target they buy nothing, exactly as an fsc row buys nothing on a C# one. --pattern-constants is on neither list: both front-ends honour it.
         // --no-await-guard and --no-optimize (both set in Full) are on neither: fsc-mutato weaves no
         // await guard and doesn't optimize, so off is what it already does; optimize, on by default, is
         // not reported either, or every F# run would warn about a switch nobody set.
@@ -320,10 +319,8 @@ public class InstrumentationRequestTests
     {
         // Whatever order the flags arrive in, the wire form is declaration order — the
         // order the CLI has always emitted, so existing cache stamps stay byte-stable.
-        // Each csc row was appended LAST in the enum when it landed (guard-removal, #357;
-        // assignment-removal, #361; call-removal, #418; linq-unwrap, #415; math-methods, #419;
-        // date-time-units, #420; numeric-unary, #417; for-increments, #527), so adding it could not shift any
-        // existing name's position in the CSV and every cache stamp written before it still matches.
+        // Each csc row is appended LAST in the enum, so adding one can't shift any existing name's
+        // position in the CSV and every cache stamp written before it still matches.
         var parsed = GatedOperators.Parse(
             "for-increments,numeric-unary,date-time-units,math-methods,linq-unwrap,call-removal,assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
 

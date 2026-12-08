@@ -4,10 +4,9 @@ using System.Text.RegularExpressions;
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// #237's acceptance surface: an error the blame loop cannot pin on any recorded span no
-/// longer costs the whole file or the whole project. The bisect removes halves of the live
-/// arm set and re-asks, so the answer comes from the compiler rather than from a theory of
-/// blame — #204's decision, and the only one of its candidates with a statable cost.
+/// An error the blame loop cannot pin on any recorded span does not cost the whole file or
+/// the whole project. The bisect removes halves of the live arm set and re-asks, so the
+/// answer comes from the compiler rather than from a theory of blame, at a statable cost.
 ///
 /// <para>Both scopes are here. FILE scope is entered when removing the blamed file's arms
 /// makes the project check clean, which is what proves the culprit is in there; PROJECT
@@ -20,11 +19,11 @@ namespace FscRewriter.Tests;
 /// <para>Every snippet here manufactures its unattributable error with a <c>#line</c>
 /// directive, which is the suite's established instrument for "a diagnostic at coordinates
 /// no span covers" (see <see cref="BlameFrontRunTests"/>). The field instances are not
-/// reducible to a snippet — Fantomas.Core's are a generic binding whose swap moves its
-/// inferred signature and is blamed at a consumer four files away — but the recovery path
+/// reducible to a snippet — a generic binding whose swap moves its inferred signature is
+/// blamed at a consumer files away — but the recovery path
 /// cannot tell the two apart: all it ever sees is a diagnostic it cannot attribute.</para>
 ///
-/// <para>A directive-bearing file is generated code by default (#244), so these run through
+/// <para>A directive-bearing file is generated code by default, so these run through
 /// the wrapper BINARY under <c>MUTATO_FSHARP_MUTATE_GENERATED=1</c>. That also keeps the
 /// typed tier's process-global out of this suite — the guilty arm below is `+` between two
 /// string-typed variables, which the typed screen removes at COLLECTION.</para>
@@ -38,7 +37,7 @@ public class RecoveryBisectTests
         new() { ["MUTATO_FSHARP_MUTATE_GENERATED"] = "1", ["MUTATO_FSHARP_NO_BISECT"] = "1" };
 
     // Innocent, in the same compilation, and compiled FIRST. Two jobs: it is what a
-    // whole-project bail used to take down with the guilty file, and — because it holds live
+    // whole-project bail would take down with the guilty file, and — because it holds live
     // arms of its own — it is what makes FILE scope narrower than PROJECT scope here. Without
     // it the two scopes would be the same set and the log line would prove nothing.
     private const string Innocent = """
@@ -74,8 +73,7 @@ public class RecoveryBisectTests
 
     // Two guilty sites, each redirected to line 1, so neither half of a split is clean on its
     // own and the bisect has to recurse into BOTH. Independent culprits are the normal case
-    // rather than a pathology — that is what "40 errors, of which 4 were attributable" looks
-    // like on Fantomas.Core.
+    // rather than a pathology — a real project's errors are mostly unattributable.
     private const string TwoCulprits = """
         namespace Probe
 
@@ -101,8 +99,8 @@ public class RecoveryBisectTests
 
     // fsyacc's grammar-naming directive: the path is not in the compilation at all, so the
     // error is blamed on a file the loop has never heard of. That is the PROJECT-scope case —
-    // the one #204 named after T2a's row-14 `FS0193`, blamed in a `Core.fs` holding no
-    // mutants — and the one that used to bail the whole run to pass-through.
+    // like an `FS0193` blamed in a file holding no mutants — and the one that would
+    // otherwise bail the whole run to pass-through.
     private const string BlamedOutsideTheProject = """
         namespace Probe
 
@@ -230,8 +228,7 @@ public class RecoveryBisectTests
         await Assert.That(rec.Outcome).IsEqualTo("ok").Because(dump);
         await Assert.That(rec.Collected - rec.Kept).IsEqualTo(1).Because(dump);
 
-        // The blast radius was the whole claim of #244's bail fixture: the hand-written file
-        // never had a bad arm and lost every mutant anyway. It keeps them now.
+        // The blast radius: the hand-written file never had a bad arm, so it keeps its mutants.
         await Assert.That(Parse(r.Catalog).Any(m => Path.GetFileName(m.File) == "Snippet.fs"))
             .IsTrue().Because($"the innocent file still went down with the guilty arm:\n{dump}");
         await Assert.That(r.ExitCode).IsEqualTo(0).Because(dump);
@@ -248,7 +245,7 @@ public class RecoveryBisectTests
         await Assert.That(r.Log.Any(l => l.Contains("pass budget") && l.Contains("exhausted")))
             .IsTrue().Because($"ten independent culprits did not exhaust the budget:\n{dump}");
 
-        // #204's rule, and the difference between a degradation and a cliff: running out of
+        // The rule, and the difference between a degradation and a cliff: running out of
         // passes drops the block still under SUSPICION, then re-checks — it does not fall
         // back to the maximal move the whole mechanism exists to avoid.
         await Assert.That(r.Log.Any(l => l.Contains("BAIL to pass-through"))).IsFalse().Because(dump);
@@ -266,9 +263,8 @@ public class RecoveryBisectTests
     }
 
     /// <summary>
-    /// The A/B the mechanism has to survive, and the shape every switch in this front-end
-    /// takes: with the bisect off the same snippet takes the pre-#237 maximal move, so the
-    /// pair is evidence rather than a fixture asserting its own default.
+    /// The shape every switch in this front-end takes: with the bisect off the same snippet
+    /// takes the maximal move, so the pair is evidence rather than a fixture asserting its own default.
     /// </summary>
     [Test]
     public async Task The_off_switch_reproduces_the_maximal_move()
@@ -287,7 +283,7 @@ public class RecoveryBisectTests
         // Off: the front-run stands down all-or-nothing and the probe behind it BAILS THE
         // WHOLE PROJECT — and which of the two maximal moves it takes is itself a finding.
         // The two blame loops match a diagnostic's file by different keys: the front-run
-        // reads ORIGINAL paths (its snapshot serves mutated text by version, #210), while the
+        // reads ORIGINAL paths (its snapshot serves mutated text by version), while the
         // probe matches the RELOCATED copy under `obj/mutato/…`. A `#line` naming the original
         // therefore reads as "unattributable in Snippet.fs" in process and as "error outside
         // mutated files" out of it — so the innocent `Lib.fs` went down too, which is the
@@ -309,8 +305,7 @@ public class RecoveryBisectTests
 
     /// <summary>
     /// The pass counter has to be honest, because it is the only thing that prices the
-    /// mechanism on a real target — #237's acceptance asks for the measured pass count and
-    /// wall delta, and a bisect that under-reported its own passes would make that number a
+    /// mechanism on a real target, and a bisect that under-reported its own passes would make that number a
     /// fiction. A one-culprit narrowing over a known-clean remainder needs no confirming
     /// pass at all, which is the cheapest the routine can ever be.
     /// </summary>

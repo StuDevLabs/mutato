@@ -3,9 +3,8 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// #571: mutato builds every project into bin/mutato-&lt;config&gt;, so a custom target that
-/// hardcodes bin/$(Configuration) (Markdig's SpecFileGen step runs
-/// <c>dotnet ../SpecFileGen/bin/$(Configuration)/$(TargetFramework)/SpecFileGen.dll</c>) fails
+/// Mutato builds every project into bin/mutato-&lt;config&gt;, so a custom target that
+/// hardcodes bin/$(Configuration) (say <c>dotnet ../Gen/bin/$(Configuration)/$(TargetFramework)/Gen.dll</c>) fails
 /// on a fresh clone. The failed build says so only when the path it missed is under
 /// bin/&lt;config&gt; while mutato's copy exists under bin/mutato-&lt;config&gt;.
 /// </summary>
@@ -24,7 +23,7 @@ public class OutputRedirectHintTests
         return path;
     }
 
-    // Markdig df722d0's error, verbatim apart from the clone root.
+    // A real error, verbatim apart from the clone root.
     string MarkdigError(string configuration = "Debug") =>
         $"{dir}/src/Markdig.Tests/Markdig.Tests.csproj(49,5): error MSB3073: The command \"dotnet "
         + $"{dir}/src/Markdig.Tests/../SpecFileGen/bin/{configuration}/net10.0/SpecFileGen.dll\" exited with code 1. "
@@ -50,9 +49,8 @@ public class OutputRedirectHintTests
     [Test]
     public async Task The_command_builds_the_project_mutato_built_once_for_every_missing_path()
     {
-        // #614: Parlot's test build reads two hardcoded outputs. Naming each owner took two rounds,
-        // since MSBuild reports one before it gets to the other; a plain build of the test
-        // project writes both.
+        // A test build that reads two hardcoded outputs: MSBuild reports one before it gets to the
+        // other, and a plain build of the test project writes both.
         Touch("src/Parlot/Parlot.csproj");
         Touch("src/Parlot/bin/mutato-Debug/netstandard2.0/Parlot.dll");
         Touch("src/Samples/Samples.csproj");
@@ -86,7 +84,7 @@ public class OutputRedirectHintTests
     [Test]
     public async Task An_owner_the_built_project_does_not_reference_keeps_its_own_build()
     {
-        // Markdig's shape: the test build runs SpecFileGen's output by path, with no reference to it.
+        // The test build runs a generator's output by path, with no reference to it.
         Touch("src/SpecFileGen/SpecFileGen.csproj");
         Touch("src/SpecFileGen/bin/mutato-Debug/net10.0/SpecFileGen.dll");
         var tests = Touch("src/Markdig.Tests/Markdig.Tests.csproj");
@@ -109,8 +107,8 @@ public class OutputRedirectHintTests
     [Test]
     public async Task A_copied_build_time_input_says_a_plain_build_brings_it_unmutated()
     {
-        // lunet b828d95 (#857): Lunet.Api.DotNet copies the extractor's output as Content from a hardcoded
-        // ..\Lunet.Api.DotNet.Extractor\bin\$(Configuration)\… path. A plain build of the tests writes it, but what the
+        // A project copies the extractor's output as Content from a hardcoded ..\Extractor\bin\$(Configuration)\…
+        // path. A plain build of the tests writes it, but what the
         // build copies is then the plain build: a test that runs the copy runs no mutant of the extractor.
         Touch("src/Lunet.Api.DotNet.Extractor/Lunet.Api.DotNet.Extractor.csproj");
         Touch("src/Lunet.Api.DotNet.Extractor/bin/mutato-Debug/netstandard2.0/Lunet.Api.DotNet.Extractor.dll");

@@ -3,11 +3,9 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// #856: on akka.net a run of 40 found suites stopped after 45 minutes, in the coverage pass of suite 5, on one
-/// network-timing test. A red baseline still stops the run, found suite or named (Stu: the user fixes it or does
-/// something explicit about it, mutato never carries on for them), but the failure now names the failing tests and the
-/// user's explicit choices last. And each target's "instrumentation kept …" warning is said once, not once per suite
-/// build (47 copies on akka).
+/// A red baseline stops the run, found suite or named (the user fixes it or does something explicit about it, mutato
+/// never carries on for them), and the failure names the failing tests and the user's explicit choices last. Each
+/// target's "instrumentation kept …" warning is said once, not once per suite build.
 /// </summary>
 public class RedSuiteTests
 {
@@ -91,7 +89,7 @@ public class RedSuiteTests
         var said = new HashSet<string>();
         const string streams = "/akka/src/core/Akka.Streams/Akka.Streams.csproj";
 
-        // Keyed by the target, not its catalog: --shared-output gives each build its own temp catalog (#856 review).
+        // Keyed by the target, not its catalog: --shared-output gives each build its own temp catalog.
         var first = BuildTooling.UnsaidRecoveryLines(rec, streams, "net8.0", said);
         await Assert.That(first).IsNotEmpty();
         await Assert.That(first[0]).Contains("instrumentation kept 9,464 of 9,632");

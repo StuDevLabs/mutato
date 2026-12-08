@@ -1,7 +1,7 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// A lazy static (Pidgin's <c>Parser.ReturnUnit</c>, #569): <c>if (_unit == null) _unit = …</c>. The check runs on
+/// A lazy static: <c>if (_unit == null) _unit = …</c>. The check runs on
 /// every call, so the second unmutated pass sees it and the first-touch scan never flags it, but only its first
 /// evaluation decides anything. csc-mutato routes the pattern's mutants cold at rewrite time, where the mutant is
 /// active before the field is first filled. <c>--no-recheck</c> keeps the measured scan out of it, as in

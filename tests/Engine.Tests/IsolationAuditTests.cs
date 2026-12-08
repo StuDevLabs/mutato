@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Engine.Tests;
 
 /// <summary>
-/// The isolation audit (#170) re-runs mutants that have already been scored, so its one
+/// The isolation audit re-runs mutants that have already been scored, so its one
 /// non-negotiable property is that it changes nothing it observes: same mutant set, same
 /// verdicts, same exit code as the identical run without it. A regression here would be
 /// especially nasty — the audit exists to make results trustworthy, so an audit that
@@ -71,7 +71,7 @@ public class IsolationAuditTests
     /// story — inferred, not observed — and would not even have reached the evidence list had the
     /// inference been recorded; one that reads <c>audit:res</c> with <c>failed &gt; 0</c> means a
     /// covering test genuinely reported a failure with a mutant this fixture pins as a survivor,
-    /// which is the open half of #301 and a much sharper thing to hand to #320. The rows carry the
+    /// which is a real isolation leak. The rows carry the
     /// passed/failed counts, so they separate the two; the note alone cannot. Both passes append
     /// here — the audit's rows are tagged <c>audit:</c> — so a failure shows the pair side by
     /// side.</para>

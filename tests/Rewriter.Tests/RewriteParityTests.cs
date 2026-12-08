@@ -11,7 +11,7 @@ namespace Rewriter.Tests;
 // and here that failure is a named diagnostic list instead of a reverted fixture.
 
 /// <summary>
-/// Statement schemata shape (the Brighter dangling-else incident): brace-less
+/// Statement schemata shape (the dangling-else defect): brace-less
 /// if/else, for, while and using bodies must still CARRY their statement-family
 /// mutants (a rewriter that dodged the construct would pass parity while silently
 /// losing operators), and instrumentation must not change inactive behaviour.
@@ -103,8 +103,7 @@ public class BracelessIfElseTests
         """;
 
     // One observable transcript across every corpus method — the dangling-else bug
-    // shows up here as a baseline (ActiveId == 0) divergence, exactly like the 48
-    // Brighter tests did, without a test suite in the loop.
+    // shows up here as a baseline (ActiveId == 0) divergence, without a test suite in the loop.
     private static string Probe(Assembly asm)
     {
         var sb = new StringBuilder();
@@ -186,7 +185,7 @@ public class OutVarCallTests
     public async Task No_removal_mutant_for_out_var_statements_and_file_keeps_its_mutants()
     {
         var r = Snippets.Rewrite(Source);
-        // The compile check is the old CS0103 net: a removal that shrank x's scope
+        // The compile check is the CS0103 net: a removal that shrank x's scope
         // fails right here, with the diagnostic named.
         await Snippets.AssertMutatedCompiles(r);
 
@@ -294,7 +293,7 @@ public class DataTableTests
 }
 
 /// <summary>
-/// LINQ sibling-swap arity rules (Brighter InternalBus, CS1501) and the result-type
+/// LINQ sibling-swap arity rules (CS1501) and the result-type
 /// trap (Count -> LongCount through a var local -> distant CS0266/CS1503).
 /// </summary>
 public class LinqEdgesTests
@@ -385,7 +384,7 @@ public class GenericTypeFilterTests
             typeFilter: Mutato.TypeFilter.For("GenericTypeFilter.Box"));
         await Snippets.AssertMutatedCompiles(r);
 
-        // The generic type is reachable (was 0 rows before the fix)…
+        // The generic type is reachable…
         await Assert.That(r.Catalog).Contains(m => m.MethodName == "AtLeast" && m.Category == "Comparison");
         await Assert.That(r.Catalog).Contains(m => m.MethodName == "Grow" && m.Category == "Arithmetic");
         // …and the filter still scopes: the non-generic sibling is excluded (a match-all
@@ -395,7 +394,7 @@ public class GenericTypeFilterTests
 }
 
 /// <summary>
-/// Compound-assignment swap type-gate (#96/#106): the swap is only emitted where the
+/// Compound-assignment swap type-gate: the swap is only emitted where the
 /// SWAPPED operator compiles — numeric `n += 1` still swaps, string concat and a type
 /// with `operator +` but no `operator -` are suppressed (both would be CS0019).
 /// </summary>
@@ -442,7 +441,7 @@ public class CompoundSwapGateTests
     public async Task Compound_swap_is_type_gated_to_operands_where_the_swapped_operator_compiles()
     {
         var r = Snippets.Rewrite(Source);
-        // The old revert-verification: a gate regression re-emits a CS0019 mutant and
+        // Revert verification: a gate regression re-emits a CS0019 mutant and
         // fails right here with the diagnostic named.
         await Snippets.AssertMutatedCompiles(r);
 
@@ -456,7 +455,7 @@ public class CompoundSwapGateTests
 }
 
 /// <summary>
-/// Literal-in-constant-slot gate for `goto case &lt;const&gt;;` (#96/#97, G-96b/G-97):
+/// Literal-in-constant-slot gate for `goto case &lt;const&gt;;`:
 /// an IsActive() runtime switch in a constant-required slot is CS0150. The ordinary-slot
 /// literal must still mutate (the gate must not over-fire).
 /// </summary>
@@ -499,10 +498,10 @@ public class GotoCaseConstSlotTests
 }
 
 /// <summary>
-/// The CE probe (docs/wayfinder/CE-NOISE-AUDIT.md, #99/#109): one source file per
+/// The CE probe (docs/wayfinder/CE-NOISE-AUDIT.md): one source file per
 /// classic compile-error class, swept under every config with the backstop OFF.
 /// AssertMutatedCompiles IS the "zero CE" assertion; the catalog assertions pin that
-/// the probe is LIVE and that the shipped gates (G-96a, G-96b) stay closed.
+/// the probe is LIVE and that the shipped gates (compound swap, constant slot) stay closed.
 /// </summary>
 public class CeProbeSentinelTests
 {
@@ -657,7 +656,7 @@ public class CeProbeSentinelTests
         // The operator set actually fired: an empty sweep would also be "zero CE".
         await Assert.That(r.Catalog).IsNotEmpty();
 
-        // G-96a — compound-assignment swap is type-gated: the numeric swap still fires,
+        // Compound-assignment swap is type-gated: the numeric swap still fires,
         // no swap is offered on a string operand.
         await Assert.That(r.Catalog).Contains(m => m.Category == "Assignment" && m.Replacement == "n -= 3;");
         await Assert.That(r.Catalog).DoesNotContain(m => m.Category == "Assignment" && m.Replacement.Contains('"'));
@@ -670,7 +669,7 @@ public class CeProbeSentinelTests
         await Assert.That(r.Catalog).Contains(m => m.MethodName == "NumCompare" && m.Category == "Comparison");
 
         // No-operator classes are avoided at EMISSION: NoOperator.cs only ever carries
-        // numeric Literal mutants and the Return family's `return 0` (#412) in its ordinary
+        // numeric Literal mutants and the Return family's `return 0` in its ordinary
         // int return slots, in any config. In particular the struct-returning MakeMoney gets
         // no `return null` (CS0037), and async Compute's mutant is its awaited int, never
         // the Task (CS4016).
@@ -681,7 +680,7 @@ public class CeProbeSentinelTests
 
         if (config == "numeric-literals")
         {
-            // G-96b / const-slot guard: numeric-literal mutation fires in the ordinary
+            // Const-slot guard: numeric-literal mutation fires in the ordinary
             // return slot (`Attributed() => 42`) but in NO constant-required slot in
             // ConstContext.cs — const field, case/goto-case labels, default parameter.
             await Assert.That(r.Catalog).Contains(
@@ -693,7 +692,7 @@ public class CeProbeSentinelTests
 }
 
 /// <summary>
-/// The G-99C escape (#99/#108): LINQ query syntax over an IQueryable has no lambda
+/// The IQueryable escape: LINQ query syntax over an IQueryable has no lambda
 /// SYNTAX node, so an IsActive() schema would land inside a provider-translated expression
 /// tree — a runtime NotSupportedException the compile backstop cannot see. The guard
 /// must suppress ONLY the IQueryable clause; the byte-identical IEnumerable clause
@@ -767,7 +766,7 @@ public class IQueryableEscapeTests
 }
 
 /// <summary>
-/// Per-file rewrite isolation (#101/G-101): a throw inside one file's rewrite must be
+/// Per-file rewrite isolation: a throw inside one file's rewrite must be
 /// contained to that file (WARN + leave unmutated) — siblings stay fully mutated and
 /// the catalog survives. Plus the named C#-14 edge shapes flowing through untouched.
 /// </summary>

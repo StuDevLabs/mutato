@@ -73,7 +73,7 @@ public class KnownVerdictsTests
         var expected = Harness.ParseRows(File.ReadAllText(expectedFile));
         await AssertSameVerdicts(expected, actual, r, verdictLog);
 
-        // Piggybacked (#467): every kill is traceable from the report. Each Killed mutant says why,
+        // Piggybacked: every kill is traceable from the report. Each Killed mutant says why,
         // and a test named in killedBy is one of the mutant's own covering tests, in the same id
         // space coveredBy uses — the viewer links the two by id.
         var nodes = Harness.ReportMutantNodes(report);
@@ -89,7 +89,7 @@ public class KnownVerdictsTests
             await Assert.That(by.All(cov.Contains)).IsTrue().Because(m.ToJsonString());
         }
 
-        // Piggybacked (#646): testFiles names each test the mutants refer to, once, by its class and method — with
+        // Piggybacked: testFiles names each test the mutants refer to, once, by its class and method — with
         // none of the digit-only segments a TUnit id carries.
         var testFiles = JsonNode.Parse(File.ReadAllText(report))!["testFiles"]!.AsObject();
         var named = testFiles.SelectMany(f => f.Value!["tests"]!.AsArray())
@@ -102,7 +102,7 @@ public class KnownVerdictsTests
             StringComparison.Ordinal)
             || n.Split('.').Any(seg => seg.All(char.IsDigit)))).IsEmpty();
 
-        // Survivors exist by design; with no break threshold a completed run exits 0 (#394).
+        // Survivors exist by design; with no break threshold a completed run exits 0.
         await Assert
             .That(expected.Any(m => m.Status == "Survived"))
             .IsTrue()
@@ -156,14 +156,9 @@ public class KnownVerdictsTests
 
     /// <summary>The mutant's row(s) from MUTATO_VERDICT_LOG, attached to a verdict mismatch.
     /// The summary ledger cannot tell a real kill from a fabricated one; the log's `kind`
-    /// column can (`res` vs `coop-timeout` / `hard-kill` / `under-ran`). CI has flaked this
-    /// assertion in the inflating direction — Survived read as Killed — five times across the
-    /// three tests that share this path, most recently on an engine that already carries the
-    /// rerun-drift fix. Exactly one of the five named its mechanism, and only because it
-    /// happened to land in the `--audit` test, whose second pass reported the kill as a
-    /// cooperative timeout; the other four carried nothing that could tell a fabricated kill
-    /// from a real one (#301). Cold (.cctor) mutants never reach the warm log, so an empty
-    /// result is normal for those.</summary>
+    /// column can (`res` vs `coop-timeout` / `hard-kill` / `under-ran`), so a mismatch in the
+    /// inflating direction — Survived read as Killed — names its mechanism. Cold (.cctor) mutants never reach the warm
+    /// log, so an empty result is normal for those.</summary>
     static IEnumerable<string> VerdictRowsFor(string? verdictLog, ReportMutant m)
     {
         if (verdictLog is null || !File.Exists(verdictLog))

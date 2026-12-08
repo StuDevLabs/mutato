@@ -3,7 +3,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The test selection (#548): which classes' tests a run uses, decided by mutato from each host's discovery, and
+/// The test selection: which classes' tests a run uses, decided by mutato from each host's discovery, and
 /// handed to a bare cold exec only as the exact class names it resolved to.
 /// </summary>
 public class TestSelectionTests
@@ -222,7 +222,7 @@ public class TestSelectionTests
     public abstract class AbstractFixture;
 
     /// <summary>A pattern no class in the run's test assemblies matches is named, so a typo, or a TUnit test id given
-    /// as a class (NCalc's slow-test hint, #647), doesn't go unnoticed: an exclude that matches nothing leaves nothing
+    /// as a class (as a slow-test hint names them), doesn't go unnoticed: an exclude that matches nothing leaves nothing
     /// out, and runs without a word otherwise.</summary>
     [Test]
     public async Task The_patterns_that_match_no_class_are_named_as_the_flags_spell_them()

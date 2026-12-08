@@ -105,7 +105,7 @@ public class TestHostRegistryTests
     [Arguments(3, 14, "nunit")]
     [Arguments(4, 6, "nunit")]
     [Arguments(5, 0, "nunit")]
-    [Arguments(3, 13, "vstest")] // before NUnit's hashed id filter (#663): the adapter keeps it
+    [Arguments(3, 13, "vstest")] // before NUnit's hashed id filter: the adapter keeps it
     public async Task Nunit_routes_to_its_in_process_host_from_the_floor_up(int major, int minor, string expected)
     {
         var dir = TempDir("NUnit3.TestAdapter.dll");
@@ -126,7 +126,7 @@ public class TestHostRegistryTests
         WriteAssembly(mixed, "nunit.framework", new Version(4, 6, 0, 0));
         await Assert.That(TestHostRegistry.Resolve(mixed, null)).IsEqualTo("vstest");
 
-        // An unreadable marker is no evidence of a version: the adapter host, as before.
+        // An unreadable marker is no evidence of a version: the adapter host.
         await Assert.That(TestHostRegistry.Resolve(TempDir("nunit.framework.dll", "NUnit3.TestAdapter.dll"), null))
             .IsEqualTo("vstest");
     }
@@ -160,11 +160,10 @@ public class TestHostRegistryTests
         {
             await Assert.That(TestHostRegistry.IsKnown(h)).IsTrue();
         }
-        // The old warm chain ended in a silent catch-all to xUnit: a stale --host string ran
-        // the wrong host without a word. Unknown now means unknown.
+        // No silent catch-all to xUnit: a stale --host string must not run the wrong host.
         await Assert.That(TestHostRegistry.IsKnown("nunit2")).IsFalse();
         await Assert.That(TestHostRegistry.IsKnown("xunit-v2")).IsFalse();
-        // The isolated MTP host's spike-era name went before the first release.
+        // An unreleased name for the isolated MTP host.
         await Assert.That(TestHostRegistry.IsKnown("mtp-isolated")).IsFalse();
     }
 
@@ -288,7 +287,7 @@ public class TestHostRegistryTests
     }
 
     [Test]
-    [Arguments( // MSTest 2.x: the layout that crashed KaosCombinatorics (#762)
+    [Arguments( // MSTest 2.x: the layout that crashed a worker before READY
         "Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll",
         new[]
         {
@@ -310,7 +309,7 @@ public class TestHostRegistryTests
         string[] dependencies)
     {
         // A name that merely contains "testadapter" matched PlatformServices too. Loading it ahead of the adapter
-        // bound MSTest 2.x's ITestSource to the wrong copy, and the worker died before READY (#762). Only the
+        // bound MSTest 2.x's ITestSource to the wrong copy, and the worker died before READY. Only the
         // adapter itself goes on the load list; its dependencies resolve through the adapter's own references.
         var dir = TempDir([.. dependencies, adapter]);
         var found = TestHostRegistry.AdapterFiles(dir).Select(Path.GetFileName).ToArray();
@@ -322,7 +321,7 @@ public class TestHostRegistryTests
     public async Task Adapter_files_come_back_in_name_order_whatever_the_directory_order()
     {
         // The load order followed directory enumeration, which changes as the build rewrites the output dir, so the
-        // same suite loaded its adapters in a different order from run to run (#762).
+        // same suite loaded its adapters in a different order from run to run.
         string[] sorted =
         [
             "Alpha.TestAdapter.dll",

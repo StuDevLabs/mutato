@@ -3,10 +3,8 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// #828: SageFs's integration tests start the SageFs host from its conventional output path,
-/// bin/Debug/net11.0/SageFs. Mutato builds every project into bin/mutato-Debug/, so on a fresh clone
-/// 501 tests failed at the baseline and the report named 7 of them, with no word on why. A red
-/// baseline whose failures name a missing bin/&lt;config&gt;/ path that mutato built under
+/// Integration tests may start a host from its conventional output path, bin/Debug/net11.0/Host, where
+/// mutato builds every project into bin/mutato-Debug/. A red baseline whose failures name a missing bin/&lt;config&gt;/ path that mutato built under
 /// bin/mutato-&lt;config&gt;/ says so, and failures that mostly share a tag or a class say that in one line.
 /// </summary>
 public class BaselineFailureHintTests
@@ -24,7 +22,7 @@ public class BaselineFailureHintTests
         return path;
     }
 
-    // SageFs dd09e94's failure detail, verbatim apart from the clone root and the job's temp dir.
+    // A real failure detail, verbatim apart from the clone root and the job's temp dir.
     string SageFsFailure(string test = "Confirming build keeps the REPL") =>
         $"[Integration] {test}.WHY — a confirming build used to replace the worker, and a binding made in the REPL "
         + $"went with it — An error occurred trying to start process '{dir}/SageFs/bin/Debug/net11.0/SageFs' with "
@@ -82,7 +80,7 @@ public class BaselineFailureHintTests
     public async Task No_hint_when_the_path_exists_or_mutato_built_nothing_there()
     {
         var tests = SageFsLayout();
-        // SharpYaml's variant: the tests want a project mutato never builds.
+        // The tests want a project mutato never builds.
         var unbuilt = $"Smoke — Could not find file '{dir}/Smoke/bin/Debug/net10.0/Smoke.dll'.";
         await Assert.That(BaselineFailures.OutputRedirectHint([unbuilt], "Debug", dir, tests)).IsNull();
 
@@ -158,7 +156,7 @@ public class BaselineFailureHintTests
     [Test]
     public async Task Most_failures_sharing_a_leading_tag_say_so_in_one_line()
     {
-        // SageFs: 499 of the 501 are [Integration]; the other two fail on their own.
+        // 499 of the 501 are [Integration]; the other two fail on their own.
         var failed = Failed(499, i => $"[Integration] case {i}.WHY — it runs the real daemon")
             .Concat(Failed(2, i => $"ExpectoExecutor reflected bodies.case {i}"))
             .ToList();

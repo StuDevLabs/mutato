@@ -63,7 +63,7 @@ public class SnapshotCollisionTests
         await Assert.That(Leftovers()).IsEmpty().Because("a run removes the snapshot files it left\n" + all);
     }
 
-    // The A/B that proves the fixture bites. If nothing is falsely killed here, the test above has
+    // The control that proves the fixture bites. If nothing is falsely killed here, the test above has
     // stopped exercising a collision.
     [Test]
     public async Task Without_the_recheck_a_collision_falsely_kills_an_equivalent_mutant()

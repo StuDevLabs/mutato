@@ -3,15 +3,14 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// Which tests the warm sweep's predicted time goes to (#573). A test costs its measured baseline once for every
+/// Which tests the warm sweep's predicted time goes to. A test costs its measured baseline once for every
 /// mutant it covers, so a fuzz test covering a parser's every mutant can be most of a run, and the run should say so
-/// after the coverage pass, not leave it to be found by stack-sampling a worker (CsvHelper's FuzzTests, Markdig's
-/// nesting stress test).
+/// after the coverage pass, not leave it to be found by stack-sampling a worker.
 /// <para>
-/// Ranked by class, the unit <c>--exclude-test-class</c> takes: on CsvHelper no single test holds more than 5% of the
-/// warm time, because each seeded theory row is its own test, while two classes of them hold 76%. Named only when the
-/// class is SLOW as well as large: Scriban's <c>TestParser</c> holds a third of its warm time at 2.5 ms a run, and is
-/// the suite doing its job, not a test to leave out.
+/// Ranked by class, the unit <c>--exclude-test-class</c> takes: when each seeded theory row is its own test, no single
+/// test holds much of the warm time while their class does. Named only when the class is SLOW as well as large: a
+/// parser's test class holding a third of the warm time at 2.5 ms a run is the suite doing its job, not a test to
+/// leave out.
 /// </para>
 /// </summary>
 public class WarmTimeShareTests
@@ -134,7 +133,7 @@ public class WarmTimeShareTests
     [Test]
     public async Task A_large_but_fast_class_is_the_suite_doing_its_job()
     {
-        // Scriban: TestParser holds a third of the warm time at 2.5 ms a covering run. Leaving it out would leave
+        // TestParser holds a third of the warm time at 2.5 ms a covering run. Leaving it out would leave
         // the parser untested, so it isn't named, and a slow class behind it still is.
         await Assert.That(Named(G("TestParser", 0.34, runMs: 2.5), G("Rewriter", 0.17, runMs: 1.5))).IsEqualTo("");
         await Assert.That(Named(G("TestParser", 0.34, runMs: 2.5), G("Stress", 0.25), G("Fuzz", 0.10)))

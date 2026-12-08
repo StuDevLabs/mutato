@@ -3,10 +3,8 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// #857: a warm hard-kill's status reason says which of its three causes ended it: a crash (with its exit code or
-/// signal), silence past the inactivity window, or the whole budget run out. It used to list all three ("crashed, went
-/// silent, or overran its budget"); in CppAst.NET and Extism most were crashes (an exception in a native callback ends
-/// the process). Read from what <see cref="Orchestrator.HardKillOverrun"/> reads.
+/// A warm hard-kill's status reason says which of its three causes ended it: a crash (with its exit code or
+/// signal), silence past the inactivity window, or the whole budget run out. Read from what <see cref="Orchestrator.HardKillOverrun"/> reads.
 /// </summary>
 public class HardKillCauseTests
 {
@@ -31,7 +29,7 @@ public class HardKillCauseTests
     [Test]
     public async Task Signals_are_named_by_the_platforms_own_numbers()
     {
-        // Linux and macOS agree on the common ones, but not on 7 and 10 (CodeRabbit, #857).
+        // Linux and macOS agree on the common ones, but not on 7 and 10.
         await Assert.That(Orchestrator.SignalName(7, macOS: false)).IsEqualTo("SIGBUS");
         await Assert.That(Orchestrator.SignalName(7, macOS: true)).IsEqualTo("SIGEMT");
         await Assert.That(Orchestrator.SignalName(10, macOS: true)).IsEqualTo("SIGBUS");
@@ -70,7 +68,7 @@ public class HardKillCauseTests
         // No progress lines, no silence window: only the budget ends the read.
         await Assert.That(Cause(null, 10_400, prg: false))
             .IsEqualTo("the worker overran its 10000 ms budget + 2000 ms grace");
-        // Stuck with no test running: the suite's set-up or teardown, which no budget counts (#820).
+        // Stuck with no test running: the suite's set-up or teardown, which no budget counts.
         await Assert.That(Cause(null, 2_000, endedIdle: true)).IsEqualTo(
             "the worker went silent with no test running (in the suite's set-up or teardown)");
     }

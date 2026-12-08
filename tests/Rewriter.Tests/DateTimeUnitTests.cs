@@ -3,7 +3,7 @@ using Mutato;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// <c>DateTime</c>/<c>TimeSpan</c> unit swaps (#420), category <c>DateTime</c>: the instance
+/// <c>DateTime</c>/<c>TimeSpan</c> unit swaps, category <c>DateTime</c>: the instance
 /// adders on <c>System.DateTime</c> and <c>System.DateTimeOffset</c>
 /// (<c>AddDays↔AddHours</c>, <c>AddMinutes↔AddSeconds</c>, <c>AddMilliseconds→AddSeconds</c>,
 /// <c>AddYears↔AddMonths</c>) and the static <c>TimeSpan</c> factories

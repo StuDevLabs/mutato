@@ -7,8 +7,8 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// A target source file the test project also compiles (#572: FluentValidation's test project has
-/// <c>&lt;Compile Include="..\FluentValidation\Internal\ExtensionsInternal.cs"/&gt;</c>). Its tests exercise
+/// A target source file the test project also compiles through a
+/// <c>&lt;Compile Include="..\Lib\Internal.cs"/&gt;</c>. Its tests exercise
 /// their own copy, so a target mutant in that file they check reads as untested. The test assembly's PDB lists
 /// every file it was compiled from; a target file among them is the warning.
 /// </summary>

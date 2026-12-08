@@ -5,8 +5,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The coverage pass's file artifacts, parsed and partitioned in-process — previously
-/// reachable only by running a whole mutation sweep. Pins the sidecar tolerance (a missing
+/// The coverage pass's file artifacts, parsed and partitioned in-process. Pins the sidecar tolerance (a missing
 /// .time/.budget file or a malformed row must not lose the run) and the partition rule
 /// (empty-uid rows and absent ids both score NoCoverage right at the split).
 /// </summary>
@@ -39,7 +38,7 @@ public class CoverageMapTests
         }
     }
 
-    /// <summary>#821: a coverage pass that saw no test reach any mutant, which a green baseline must not score.
+    /// <summary>A coverage pass that saw no test reach any mutant, which a green baseline must not score.
     /// A row with no uid is a mutant recorded by nothing; "*" (code run outside any test) is still reached.</summary>
     [Test]
     [Arguments(new string[0], true)]
@@ -109,7 +108,7 @@ public class CoverageMapTests
     public async Task Load_reads_display_names_and_unescapes_them()
     {
         var cov = Temp("1\tu1");
-        // A name carries whatever its arguments do: the worker escapes tabs and line breaks (#501).
+        // A name carries whatever its arguments do: the worker escapes tabs and line breaks.
         File.WriteAllLines(cov + ".names", ["u1\tAdd(\"a\\tb\")", "no-tab-row"]);
         try
         {
@@ -128,7 +127,7 @@ public class CoverageMapTests
     public async Task Load_reads_the_class_each_test_belongs_to()
     {
         var cov = Temp("1\tu1");
-        // Written by hosts that know a case's class (#573): VSTest's ManagedType, xUnit v3's TestClassName.
+        // Written by hosts that know a case's class: VSTest's ManagedType, xUnit v3's TestClassName.
         File.WriteAllLines(cov + ".classes", ["u1\tMarkdig.Tests.TestStress", "no-tab-row"]);
         try
         {
@@ -187,7 +186,7 @@ public class CoverageMapTests
         }
     }
 
-    /// <summary>#825: a mutant the coverage pass saw run under a type initializer is credited only to the test that
+    /// <summary>A mutant the coverage pass saw run under a type initializer is credited only to the test that
     /// triggered it, while every later test reads the value that code cached. It runs warm first on its named tests, and
     /// a survivor goes on to a cold full-suite run. One the first-touch scan found is that scan's to decide.</summary>
     [Test]

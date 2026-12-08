@@ -5,7 +5,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// Several targets in one run, the config and plan side (ADR 0002, #630). <c>project</c> takes a string or an array
+/// Several targets in one run, the config and plan side (ADR 0002). <c>project</c> takes a string or an array
 /// and a one-target config writes back as the string it always was; a run's targets must all be reached by a suite,
 /// each built in one pass, and told apart by file name; each keeps its own history file; and their histories read as
 /// one, with the suite named alike for every target.

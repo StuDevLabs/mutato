@@ -8,8 +8,8 @@ namespace Rewriter.Tests;
 
 /// <summary>
 /// The source csc-mutato injects into every instrumented compile has to compile under the
-/// target's own <c>LangVersion</c>, whatever that is (#607: Cronos pins 9.0, and the
-/// file-scoped namespace failed the compile with CS8773, so the run scored 0 mutants). The
+/// target's own <c>LangVersion</c>, whatever that is (under a pinned 9.0 a file-scoped namespace
+/// fails the compile with CS8773, and the run scores 0 mutants). The
 /// floor is C# 7.3: the SDK's default for netstandard2.0 and .NET Framework, so any such
 /// library that never sets <c>LangVersion</c> compiles there.
 /// </summary>
@@ -79,8 +79,8 @@ public class InjectedSourceTests
     public async Task The_injected_runtime_calls_no_reflection_a_trimming_guard_flags()
     {
         // The injected copy compiles into the target, so a library's own IL scan for reflection outside
-        // [RequiresUnreferencedCode] methods (LocalStack's AOT guard, #826) reads mutato's code as the
-        // library's: its baseline went red only under mutato. A modern target's symbols: the pre-.NET 5
+        // [RequiresUnreferencedCode] methods (an AOT guard test) reads mutato's code as the
+        // library's, and its baseline goes red only under mutato. A modern target's symbols: the pre-.NET 5
         // stack probe still binds Unsafe.ByteOffset by reflection, where no Unsafe can be compiled against.
         var injected = new RuntimeVisibilityRewriter()
             .Visit(CSharpSyntaxTree.ParseText(Injected.Source, Snippets.ParseOpts).GetRoot())!
@@ -109,7 +109,7 @@ public class InjectedSourceTests
         await Assert.That(calls).IsEmpty();
     }
 
-    // What IL scanners for trimming safety flag (LocalStack's list), plus binding a method by reflection.
+    // What IL scanners for trimming safety flag, plus binding a method by reflection.
     private static bool IsReflection(string call)
     {
         var dot = call.LastIndexOf('.');

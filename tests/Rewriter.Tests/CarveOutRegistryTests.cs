@@ -1,7 +1,7 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// The carve-out registry (#409, roadmap F1 + F2): one list of never-asserted contexts,
+/// The carve-out registry (roadmap F1 + F2): one list of never-asserted contexts,
 /// consulted by the String literal operator (a carved call's string arguments get no
 /// mutant) and by BlockRemoval (a carved void call is not removed). Each context is
 /// checked from both sides, against a look-alike user type with the same member names

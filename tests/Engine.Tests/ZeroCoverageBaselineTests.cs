@@ -1,11 +1,11 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// #821 — a green baseline whose coverage pass recorded no mutant at all must not score. Fixie's VSTest adapter runs
-/// the tests in a child process of its own, so mutato's in-process coverage never saw the code run: "baseline green
-/// (173 tests)", every mutant NoCoverage, 0.0%, exit 0, read as "this suite tests nothing". The run can't tell that
+/// A green baseline whose coverage pass recorded no mutant at all must not score. An adapter that runs the tests in a
+/// child process of its own hides the code from mutato's in-process coverage: every mutant NoCoverage, 0.0%, read as
+/// "this suite tests nothing". The run can't tell that
 /// from a suite that never calls its target, which is what the ZeroCoverage fixture is: either way it refuses, as it
-/// refuses a baseline that ran no tests (#362), and says what to check.
+/// refuses a baseline that ran no tests, and says what to check.
 /// </summary>
 [NotInParallel("fixture:ZeroCoverage")]
 public class ZeroCoverageBaselineTests

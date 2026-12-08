@@ -4,7 +4,7 @@ using Mutato.Cli;
 
 namespace Cli.Tests;
 
-/// <summary>#806: a run's temp files live in its own directory, which goes when the run ends, and a run that died
+/// <summary>A run's temp files live in its own directory, which goes when the run ends, and a run that died
 /// without ending has its directory deleted by the next run.</summary>
 public class RunTempTests
 {

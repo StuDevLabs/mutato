@@ -1,7 +1,7 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// `mutato init` in a repo where the targets or suites need choosing (ADR 0002, #633). Interactively that's two
+/// `mutato init` in a repo where the targets or suites need choosing (ADR 0002). Interactively that's two
 /// checklists, targets then suites (ProjectPicker.ResolveSets); these runs are redirected, which is the other half —
 /// the suggestion printed as one ready-to-paste command, with the suite → target table to edit it from.
 /// </summary>

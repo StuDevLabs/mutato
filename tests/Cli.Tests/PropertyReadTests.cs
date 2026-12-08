@@ -50,7 +50,7 @@ public class PropertyReadTests
     }
 
     [Test]
-    // The stdout of a broken evaluation, verbatim — this used to reach JsonNode.Parse and
+    // The stdout of a broken evaluation, verbatim: it must not reach JsonNode.Parse and
     // surface as "'M' is an invalid start of a value" from inside System.Text.Json.
     [Arguments("MSBUILD : error MSB4025: The project file could not be loaded.")]
     [Arguments("MSBUILD : error MSB1009: Project file does not exist.\nSwitch: /tmp/nope.csproj")]

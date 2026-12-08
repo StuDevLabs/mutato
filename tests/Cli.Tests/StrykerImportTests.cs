@@ -6,7 +6,6 @@ namespace Cli.Tests;
 /// `mutato init`'s Stryker.NET import, as the pure parse + map it is: what carries over into
 /// `.mutato/config.json` and — just as important — that every other key comes back in
 /// <see cref="StrykerImport.Mapping.NotImported"/>, so nothing a repo wrote down is lost silently.
-/// The Html2Markdown shape is the real-world file that motivated it.
 /// </summary>
 public class StrykerImportTests
 {
@@ -95,7 +94,7 @@ public class StrykerImportTests
     [Test]
     public async Task Ignore_methods_carry_over_verbatim_and_an_empty_list_is_no_setting()
     {
-        // fennecs' list (docs/REALWORLD-FENNECS.md): the globs mean the same in mutato.
+        // The globs mean the same in mutato.
         var m = Map(
             """
             { "stryker-config": { "ignore-methods": [
@@ -170,7 +169,7 @@ public class StrykerImportTests
         await Assert.That(DroppedKeys(ancestor)).IsEquivalentTo(["mutate \"Retry/*.cs\""]);
     }
 
-    /// <summary>Several targets (#633): the globs are relative to one project's folder and files would scope every
+    /// <summary>Several targets: the globs are relative to one project's folder and files would scope every
     /// target alike, so they aren't mapped at all; "everything" needs no folder and says nothing.</summary>
     [Test]
     public async Task Without_one_project_to_anchor_on_the_mutate_globs_are_not_mapped()

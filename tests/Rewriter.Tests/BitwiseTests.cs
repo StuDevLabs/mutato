@@ -1,12 +1,12 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Bitwise (#417) — the shift and exclusive-or family on integral operands: <c>&lt;&lt;</c> ↔
+/// Bitwise — the shift and exclusive-or family on integral operands: <c>&lt;&lt;</c> ↔
 /// <c>&gt;&gt;</c> (<c>&gt;&gt;&gt;</c> → <c>&lt;&lt;</c>), <c>^</c> → <c>&amp;</c> and
 /// <c>|</c>, <c>&amp;</c> → <c>^</c>, and the compound forms <c>^=</c>,
 /// <c>&lt;&lt;=</c>, <c>&gt;&gt;=</c>, <c>&gt;&gt;&gt;=</c>. What is pinned here:
 ///
-/// 1. <b>It is default-on</b> (measured in E50, docs/wayfinder/UNARY-BITWISE.md), and
+/// 1. <b>It is default-on</b> (docs/wayfinder/UNARY-BITWISE.md), and
 ///    the <c>&amp;</c> ↔ <c>|</c> swap and Assignment's <c>&amp;=</c> ↔ <c>|=</c> keep their rows:
 ///    on an integral <c>&amp;</c> the new <c>^</c> joins the same schema as its <c>|</c>. On integral and
 ///    enum operands that swap is reported as Bitwise too; on bools it is Logical's.
@@ -163,7 +163,7 @@ public class BitwiseTests
         }
         """;
 
-    // The #417 rows: the & <-> | swap, reported as Bitwise on integral operands too, is pinned on its own below.
+    // The Bitwise rows: the & <-> | swap, reported as Bitwise on integral operands too, is pinned on its own below.
     private static IEnumerable<Mutant> Bitwise(Rewritten r, string method) =>
         r.In(method).Where(m => m.Category == "Bitwise" && m.Symbol is not ("&  ->  |" or "|  ->  &"));
 
@@ -182,7 +182,7 @@ public class BitwiseTests
         await Expect("Unsigned", ">>>  ->  << => x << n");
         await Expect("Xor", "^  ->  & => a & b", "^  ->  | => a | b");
         await Expect("And", "&  ->  ^ => a ^ b");
-        // | gains no ^: on disjoint bit fields the two agree (E50)
+        // | gains no ^: on disjoint bit fields the two agree
         await Expect("Or");
         await Expect("Bytes", "^  ->  & => a & b", "^  ->  | => a | b");
         await Expect("Paired", "^  ->  & => i & 1", "^  ->  | => i | 1");

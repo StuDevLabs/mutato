@@ -3,14 +3,14 @@ using System.Text.Json.Nodes;
 namespace Engine.Tests;
 
 /// <summary>
-/// A clean replay's fresh read that can't speak for the whole suite (#683), on the BuiltUpState fixture: Unmark's mutant
+/// A clean replay's fresh read that can't speak for the whole suite, on the BuiltUpState fixture: Unmark's mutant
 /// runs first in the lane and leaves marks behind, so the Recycle mutant's warm kill fails its clean replay too and is
 /// re-decided in a fresh worker. There its one covering test passes, but the item it leaves in the pool fails a later
-/// test that doesn't cover it, as Handlebars' never-cleared pooled dictionary fails tests that never reach the clear.
+/// test that doesn't cover it, as a never-cleared pooled dictionary fails tests that never reach the clear.
 /// The fresh read can't tell that from a leftover, so a cold full-suite run decides, and kills it.
 ///
-/// Revert check: before #683 the Recycle mutant read Survived, "fresh worker, re-decided after its failing test failed
-/// again with no mutant active: all 1 covering test(s) passed".
+/// Revert check: without the cold run the Recycle mutant reads Survived, "fresh worker, re-decided after its failing
+/// test failed again with no mutant active: all 1 covering test(s) passed".
 /// </summary>
 public class BuiltUpStateTests
 {

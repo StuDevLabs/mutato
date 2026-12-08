@@ -78,7 +78,7 @@ public class ActivationTests
         // ran. So pin each arm against an independently-computed oracle rather than against
         // "something changed". `sumLt` also puts a one-arm site INSIDE a three-arm chain:
         // the inner schema sits in the outer one's else arm (the outer arms copy it as
-        // written, #853), and must stay selectable from there.
+        // written), and must stay selectable from there.
         var r = Snippets.Rewrite("""
             namespace Probe
 
@@ -160,7 +160,7 @@ public class ActivationTests
     [Test]
     public async Task The_active_mutants_ticks_are_counted_through_the_shared_cells()
     {
-        // The spin watch (#854) reads, through the host's C# copy, how fast the active mutant's own code runs: the F#
+        // The spin watch reads, through the host's C# copy, how fast the active mutant's own code runs: the F#
         // copy inside the snippet must tick the same cell. Another mutant's point never ticks it.
         var r = Snippets.Rewrite(Calc);
         var mutated = r.LoadMutated();
@@ -182,7 +182,7 @@ public class ActivationTests
     [Test]
     public async Task The_active_mutants_reach_is_recorded_through_the_shared_cells()
     {
-        // The unreached recheck (#569) reads, through the host's C# copy, whether the active mutant's own IsActive ran:
+        // The unreached recheck reads, through the host's C# copy, whether the active mutant's own IsActive ran:
         // the F# copy inside the snippet must set the same cells, or every F# survivor would read as untested.
         var r = Snippets.Rewrite(Calc);
         var mutated = r.LoadMutated();

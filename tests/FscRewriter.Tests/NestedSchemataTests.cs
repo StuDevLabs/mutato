@@ -1,16 +1,14 @@
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// #853: a nested site's schemata must not be copied into its parent's mutated arms.
+/// A nested site's schemata must not be copied into its parent's mutated arms.
 ///
-/// <para>SageTUI's <c>Buffer.fs</c> carries one <c>||</c> chain of ~50 comparisons (a Unicode
-/// width table). Each <c>||</c> is a site whose slice is the whole chain to its left, so the
-/// sites nest ~50 deep. Copying every child's schema into every arm of its parent made the
-/// rendered text grow by a factor of (arms + 1) per level: fsc-mutato ran out of memory
-/// building the string, failed open to the original sources, and left no catalog, which the
-/// CLI then misreported as a compile skipped as up to date.</para>
+/// <para>A Unicode width table written as one <c>||</c> chain of ~50 comparisons nests its
+/// sites ~50 deep, since each <c>||</c>'s slice is the whole chain to its left. Copying every
+/// child's schema into every arm of its parent grows the rendered text by a factor of
+/// (arms + 1) per level, until fsc-mutato runs out of memory and leaves no catalog.</para>
 ///
-/// <para>Those copies were dead code. Only one mutant is active at a time, so inside a parent's
+/// <para>Those copies would be dead code. Only one mutant is active at a time, so inside a parent's
 /// arm every child is dormant and takes its <c>else</c> branch, the original text; and coverage
 /// is recorded only in the baseline pass, when no arm is taken at all. A child's schema keeps
 /// the one place it can run: the parent's <c>else</c> arm. Deferred code is the exception, as
@@ -19,7 +17,7 @@ namespace FscRewriter.Tests;
 public class NestedSchemataTests
 {
     /// <summary>A left-nested <c>||</c> chain of <paramref name="operands"/> comparisons, the
-    /// shape of SageTUI's <c>RuneWidth.getColumnWidth</c> guard.</summary>
+    /// shape of a Unicode width guard.</summary>
     private static string Chain(int operands) => $$"""
         namespace Probe
 
@@ -53,7 +51,7 @@ public class NestedSchemataTests
     [Test]
     public async Task A_fifty_operand_chain_instruments_every_arm_and_each_one_is_live()
     {
-        // SageTUI's depth. Before #853 this ran fsc-mutato out of memory.
+        // A real width table's depth, deep enough to run out of memory if schemata were copied.
         const int operands = 50;
         var r = Snippets.Rewrite(Chain(operands));
         var rec = r.Recovery ?? throw new InvalidOperationException(r.Dump());

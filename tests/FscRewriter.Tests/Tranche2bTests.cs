@@ -1,7 +1,7 @@
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// Tranche 2 of <c>docs/ROADMAP-MUTATORS-FSHARP.md</c> (#189), rows 12 and 13 — the two
+/// Tranche 2 of <c>docs/ROADMAP-MUTATORS-FSHARP.md</c>, rows 12 and 13 — the two
 /// operand-swap rows: composition-operand swap (<c>f &gt;&gt; g</c> → <c>g &gt;&gt; f</c>) and
 /// same-type argument swap. Both are whole-span rows that re-spell a slice rather than
 /// replace it, so both inherit tranche 1's phantom trap and tranche 2's type-identity law —
@@ -140,7 +140,7 @@ public class Tranche2bTests
     [Test]
     public async Task The_pinned_guard_reaches_a_chains_inner_link_and_a_computation_expression_return()
     {
-        // Two positions the single-App pinned guard used to miss, each escaping the same way
+        // Two positions a single-App pinned guard would miss, each escaping the same way
         // `compose` does. A nested composition — `f >> g >> h` is `(f >> g) >> h` — flows into
         // the binding's inferred signature through EVERY `>>`, not just the outermost; screening
         // only the outer App left the inner `f >> g` collectable and emitted. A computation
@@ -180,7 +180,7 @@ public class Tranche2bTests
         // A named argument is ORDER-INSENSITIVE by language rule, so a swap that moves one is
         // an equivalent mutant by construction. The screen is per PAIR rather than per
         // argument list: `Compare("a", "b", ignoreCase = true)` keeps the one real swap it
-        // has and never touches the named slot. Same shape #209 screens one level down, where
+        // has and never touches the named slot. The same shape is screened one level down, where
         // the `=` itself is not an equality test.
         var r = Snippets.Collect("""
             namespace Probe
@@ -226,12 +226,10 @@ public class Tranche2bTests
         // composition swap mis-types the site, an argument swap mis-types what the site
         // PRODUCES, and F# blames the consumer.
         //
-        // This is Giraffe's `Routing.fs:55` reduced. The swap fixes the type arguments of a
+        // A web router's routing table, reduced. The swap fixes the type arguments of a
         // `Dictionary<_, _>` declared on the line above, so blind it compiles to an error on the
         // LOOKUP below — inside no mutant's span, so the backstop can only revert the whole
-        // file. Measured on the whole library, blind: 709 collected / 236 dropped (33%) /
-        // four probe passes / two whole-file reverts, for a net LOSS against the 515 the
-        // tranche started from. An exact same-type test needs the typed tier (#211, M6c).
+        // file, a net loss. An exact same-type test needs the typed tier (M6c).
         var r = Snippets.Rewrite("""
             namespace Probe
 

@@ -4,7 +4,7 @@ using static Cli.Tests.ExitCodeTests;
 namespace Cli.Tests;
 
 /// <summary>
-/// #685, SmartFormat: two tests, each re-adding a key to a static dictionary, failed the second unmutated pass, and
+/// Two tests, each re-adding a key to a static dictionary, failed the second unmutated pass, and
 /// the run said "NO verdict in this run is reproducible" although ground truth agreed with it everywhere but the
 /// static cache. A leak whose failures stay in <see cref="RecheckLeak.ContainedAtMost"/> classes names them, says
 /// which mutants it puts most at risk, and offers the flag that leaves them out; one that spreads keeps the strong wording.
@@ -101,7 +101,7 @@ public class RecheckLeakTests
             RecheckFile($"{Time}.Fallback(False)\t"), cov)).IsNull();
         // Fewer tests ran the second time: the missing ones may be anywhere.
         await Assert.That(RecheckLeak.Read(12, Failed(1), RecheckFile($"{Time}.Fallback(False)\t"), cov)).IsNull();
-        // A clean pass, or no list of failures (a worker from before #685).
+        // A clean pass, or no list of failures (a worker that writes none).
         await Assert.That(RecheckLeak.Read(10, Failed(0), RecheckFile(), cov)).IsNull();
         await Assert.That(RecheckLeak.Read(10, Failed(1), Path.Combine(dir, "none"), cov)).IsNull();
     }
@@ -129,7 +129,7 @@ public class RecheckLeakTests
         await Assert.That(TrustNotes.For(audit: null, scan, leakSpreads: true).Single())
             .Contains("no verdict in this report is reproducible");
 
-        // Spread: the run disowns every verdict, as before.
+        // Spread: the run disowns every verdict.
         var spread = new FirstTouchScan(new BaselineOutcomeView(Passed: 10, Failed(2), RecheckFile: null),
             pass1: new(), warm: [], cold: [], workers: 1, coldRunMs: 0);
         await Assert.That(TrustNotes.For(audit: null, spread).Single())

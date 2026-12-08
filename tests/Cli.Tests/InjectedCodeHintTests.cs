@@ -3,7 +3,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// A red baseline whose failure names mutato's injected runtime (#826): csc-mutato and fsc-mutato compile
+/// A red baseline whose failure names mutato's injected runtime: csc-mutato and fsc-mutato compile
 /// <c>Mutato.MutantContext</c> into the code under test, so a test that scans the library's own assembly (an AOT or
 /// trimming guard reading its IL, a reflection or "no new types" check) finds mutato's code there. The failure alone
 /// reads as the user's own regression; the hint says whose code the test found.
@@ -13,7 +13,7 @@ public class InjectedCodeHintTests
     [Test]
     public async Task A_failure_naming_the_injected_runtime_says_the_test_inspected_the_instrumented_assembly()
     {
-        // LocalStack's AOT guard, as the sweep's baseline reported it.
+        // An AOT guard's failure, as a real baseline reported it.
         var hint = Orchestrator.InjectedCodeHint([
             "Other.Tests.Flaky — Assert.Equal() Failure",
             "LocalStack.Client.Extensions.Tests.ReflectionFreeAssemblyTests.Libraries_Should_Call_Runtime_Reflection_Only_From_RequiresUnreferencedCode_Methods — "

@@ -3,7 +3,7 @@ using System.Reflection;
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// Tranche 3 of <c>docs/ROADMAP-MUTATORS-FSHARP.md</c> (#190), rows 15-17 — the BCL surface.
+/// Tranche 3 of <c>docs/ROADMAP-MUTATORS-FSHARP.md</c>, rows 15-17 — the BCL surface.
 /// F# calls the same BCL C# does, so these are the C# roadmap's string-method and
 /// <c>Math</c>/<c>DateTime</c> rows plus the one BCL table the C# front-end has shipped
 /// (<c>LinqSwaps</c>), reached through the two spellings F# gives a BCL call: an instance
@@ -13,7 +13,7 @@ namespace FscRewriter.Tests;
 /// the table has an arity- and type-matching sibling for each of the original's overloads, so
 /// a compiling original guarantees a compiling swap. The two places that closure fails are
 /// what the absence tests below pin: <c>Any() → All()</c> (closed only above zero arguments)
-/// and <c>Math.Round ↔ Math.Truncate</c> (closed only AT one argument, #419). The C# copies of
+/// and <c>Math.Round ↔ Math.Truncate</c> (closed only AT one argument). The C# copies of
 /// the <c>Math</c> and <c>DateTime</c> tables are <c>SiblingSwap.Math</c> and
 /// <c>SiblingSwap.DateTime</c>, pinned by the C# rewriter's <c>MathMethodTests</c> and
 /// <c>DateTimeUnitTests</c>.
@@ -158,11 +158,10 @@ public class Tranche3Tests
         // just one lost mutant, because the recovery of last resort is the whole file.
         //
         //  * `Enumerable.All` always takes a predicate while `Any` has both forms, so
-        //    `xs.Any()` has no swap and `xs.Any(p)` does. This is the same defect the C# table
-        //    fixed with an exact arity match after `Any()` → `All()` emitted uncompilable
-        //    calls on Brighter; untyped, the only arity fact in reach is the `()` argument.
+        //    `xs.Any()` has no swap and `xs.Any(p)` does. The C# table guards the same
+        //    defect with an exact arity match; untyped, the only arity fact in reach is the `()` argument.
         //  * `Math.Round` has 1-, 2- and 3-argument overloads and `Math.Truncate` only the
-        //    1-argument form, so a tupled `Round(x, 2)` has no swap (#419; the one-argument
+        //    1-argument form, so a tupled `Round(x, 2)` has no swap (the one-argument
         //    form is `Round_and_Truncate_swap_only_at_one_argument`'s). `Math.Floor ↔
         //    Math.Ceiling` beside it is closed, and carries its mutant, which is what pins this
         //    as an arity rule rather than a blanket "no `Math` here".
@@ -193,7 +192,7 @@ public class Tranche3Tests
     [Test]
     public async Task Round_and_Truncate_swap_only_at_one_argument()
     {
-        // #419 added `Round ↔ Truncate` to the static `Math` table on both front-ends. Both
+        // `Round ↔ Truncate` is in the static `Math` table on both front-ends. Both
         // one-argument overloads (`float`, `decimal`) have a twin; `digits` and
         // `MidpointRounding` do not, so a tupled argument is refused at collection time
         // rather than left to the backstop, which on F# would take the whole file. So is a

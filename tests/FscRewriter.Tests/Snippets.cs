@@ -27,7 +27,7 @@ internal sealed record FsRecoveryLoss(string Reason, int Dropped, bool Reverted,
 
 internal sealed record FsRecoveryFile(string File, int Collected, int Kept, FsRecoveryLoss[] Losses);
 
-/// <summary>The recovery sidecar (#238) — what the run collected against what it kept, and
+/// <summary>The recovery sidecar — what the run collected against what it kept, and
 /// which gate took the difference.</summary>
 internal sealed record FsRecovery(string Outcome, string Reason, int Collected, int Kept, FsRecoveryFile[] Files)
 {
@@ -99,7 +99,7 @@ internal static class Snippets
     /// `(dropped N, …)` tally, so the obvious substring is true even on a perfectly clean
     /// run.
     ///
-    /// <para>The front-run (#240) belongs here for the same reason it belongs anywhere:
+    /// <para>The front-run belongs here for the same reason it belongs anywhere:
     /// most uses of this predicate are NEGATIVE — "this row is screened at collection, so
     /// nothing reached a gate" — and a type gate this list did not know about would let
     /// every one of them pass while arms were being dropped.</para>
@@ -160,11 +160,11 @@ internal static class Snippets
     /// <param name="signature">
     /// Optional `Snippet.fsi`, placed immediately before the implementation in argv exactly
     /// as MSBuild orders a signature/implementation pair. fsc pairs the two by directory +
-    /// basename, so this is what exercises the mirroring in <c>buildArgv</c> (#210).
+    /// basename, so this is what exercises the mirroring in <c>buildArgv</c>.
     /// </param>
     /// <param name="extraSources">
     /// Additional source files compiled BEFORE `Snippet.fs` (F# compile order — an extra
-    /// module cannot reference the snippet). What multi-file scoping tests (#230) key on.
+    /// module cannot reference the snippet). What multi-file scoping tests key on.
     /// </param>
     /// <remarks>
     /// Every source — the snippet, its signature, and every extra — may spell

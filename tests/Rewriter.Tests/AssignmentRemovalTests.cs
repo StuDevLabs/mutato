@@ -3,10 +3,10 @@ using Mutato;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Assignment removal (#361) — the operator that DELETES a simple assignment statement.
+/// Assignment removal — the operator that DELETES a simple assignment statement.
 /// Three things are pinned here, and the middle one is what lets the row ship at all:
 ///
-/// 1. <b>It is closed by default.</b> A gated row must never turn itself on (#191).
+/// 1. <b>It is closed by default.</b> A gated row must never turn itself on.
 /// 2. <b>It cannot produce CS0165.</b> The schema makes the statement conditional, so a
 ///    local assigned only there would be "possibly unassigned" at every later read. The
 ///    operator asks Roslyn's definite-assignment analysis instead of guessing from syntax:
@@ -14,9 +14,8 @@ namespace Rewriter.Tests;
 ///    afterwards. The shapes that would break the argument if it were wrong — a local
 ///    assigned once and then read, an <c>out</c> parameter, a chained write, a
 ///    <c>stackalloc</c> — are compiled here rather than reasoned about.
-/// 3. <b>The target kind and the enclosing member are carried on the mutant.</b> #361's
-///    V hypothesis is about constructor parameter-to-field writes and its N worry is
-///    about never-read options fields; the two have to be scorable apart.
+/// 3. <b>The target kind and the enclosing member are carried on the mutant.</b> Constructor
+///    parameter-to-field writes and never-read options fields have to be scorable apart.
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class AssignmentRemovalTests

@@ -3,12 +3,11 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The sweep's time-left estimate (#573). Warm progress is weighed by each mutant's predicted cost rather than
+/// The sweep's time-left estimate. Warm progress is weighed by each mutant's predicted cost rather than
 /// counted, because the warm queue runs longest-first: a count-based rate taken early reads the slowest mutants as
 /// typical and overstates the rest of the run many times over. Cold runs overlap the warm lanes, so time left is
 /// whichever of the two halves finishes last; while the lanes run, the cold runs share the CPU and crawl, and speed
-/// up to their own estimate once the lanes drain (a scoped Scriban run: an estimate that kept the crawl said 5 m with
-/// 2.9 m to go). Light mutants can cost far more than predicted (#610), so a per-mutant floor holds the estimate up,
+/// up to their own estimate once the lanes drain. Light mutants can cost far more than predicted, so a per-mutant floor holds the estimate up,
 /// and it is only firm while the recent pace bears it out; <see cref="SweepEtaReplayTests"/> replays whole sweeps.
 /// </summary>
 public class SweepEtaTests
@@ -220,8 +219,8 @@ public class SweepEtaTests
     [Test]
     public async Task A_pass_after_the_sweep_counts_until_it_ends()
     {
-        // #772: NodaTime's snapshot pass reran 283 survivors in fresh workers for 16 minutes after the last cold run,
-        // and the line read "<1m left" throughout.
+        // A snapshot pass that reruns survivors in fresh workers long after the last cold run must not read
+        // "<1m left" throughout.
         var eta = new SweepEta(Predicted((1, 100)), coldCount: 0, coldRunMs: 0, coldSlots: 1);
         eta.WarmFinished(1, lane: 0, nowMs: 0);
         eta.WarmPhaseDone(nowMs: 20_000);

@@ -1,12 +1,11 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// A suite discovery found that can't run is left out of a run of several, and the rest are scored (#765). Given only
-/// the target, the run finds Lib.Tests, Lib.Broken.Tests (a compile error: Mapster's CS7027 suite, as far as a run can
-/// tell) and Lib.NoRunner.Tests (IsTestProject, and no test runner beside it). Lib.AotTests, a console app named like a
-/// suite with no test framework (Tomlyn.AotTests' shape), isn't found at all. The same broken suite named with
-/// --test-project still stops the run. Lib.Red.Tests builds and binds, and one of its tests fails: a red baseline is
-/// never left out for the user, found or named, and stops the run naming the user's choices (#856); the found run here
+/// A suite discovery found that can't run is left out of a run of several, and the rest are scored. Given only
+/// the target, the run finds Lib.Tests, Lib.Broken.Tests (a compile error) and Lib.NoRunner.Tests (IsTestProject, and
+/// no test runner beside it). Lib.AotTests, a console app named like a suite with no test framework, isn't found at
+/// all. The same broken suite named with --test-project still stops the run. Lib.Red.Tests builds and binds, and one of its tests fails: a red baseline is
+/// never left out for the user, found or named, and stops the run naming the user's choices; the found run here
 /// takes one of them, --exclude-test-class.
 ///
 /// Revert check: without the soft build failure the run ends at BUILD FAILED; settling the host after the join instead
@@ -28,7 +27,7 @@ public class LeftOutSuitesTests
         var scratch = Harness.ScratchDir("left-out-found");
         var report = Path.Combine(scratch, "report.json");
 
-        // The user's explicit choice for the red suite (#856): its failing class left out.
+        // The user's explicit choice for the red suite: its failing class left out.
         var r = Harness.Mutate("LeftOutSuites", "--project", Lib, "--exclude-test-class", "Lib.Red.Tests.RedTests",
             "--json", report, "--workers", "2");
 

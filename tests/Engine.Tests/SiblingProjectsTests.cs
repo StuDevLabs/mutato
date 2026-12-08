@@ -1,11 +1,10 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// Two project files in one folder (#680, Humanizer's three analyzer projects, one per Roslyn version). A
-/// normal build keeps their restores apart (here artifacts output, artifacts/obj/&lt;project&gt;/), but
-/// mutato's isolation sets BaseIntermediateOutputPath to one relative path for the whole graph, so both
-/// restored into the same obj/mutato/project.assets.json. The last restore won, and the other project
-/// compiled against assets for the wrong framework: NETSDK1005 here, a wall of CS0518 in Humanizer.
+/// Two project files in one folder (say, one analyzer project per Roslyn version). A normal build keeps their
+/// restores apart (here artifacts output, artifacts/obj/&lt;project&gt;/), but mutato's isolation sets
+/// BaseIntermediateOutputPath to one relative path for the whole graph, so both would restore into the same
+/// obj/mutato/project.assets.json and one would compile against the wrong framework's assets (NETSDK1005).
 /// </summary>
 public class SiblingProjectsTests
 {

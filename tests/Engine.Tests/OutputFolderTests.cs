@@ -1,9 +1,9 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// Each test process starts in a copy of the tests' output folder (#880). Before, every process shared the build
-/// output: a file one mutant's run left there failed the next process's test, and the mutant that happened to run
-/// then was scored Killed, even in the fresh worker that re-decides a kill.
+/// Each test process starts in a copy of the tests' output folder. Were it shared, a file
+/// one mutant's run left there would fail the next process's test, and the mutant running then would score Killed,
+/// even in the fresh worker that re-decides a kill.
 /// </summary>
 public class OutputFolderTests
 {

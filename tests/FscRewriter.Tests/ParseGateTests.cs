@@ -1,19 +1,18 @@
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// #236's acceptance surface: the parse gate NARROWS instead of discarding.
+/// The parse gate NARROWS instead of discarding.
 ///
 /// <para>Every shape here breaks the parse the way the corpus does — the offside rule —
 /// by the simpler of its two routes in. A splice widens the line it sits on; when that
 /// line carries a construct which continues below, the continuation is suddenly to the
 /// LEFT of a context that just moved right, and fsc refuses it. Nothing about the M3
 /// re-indent is involved, which is what makes it constructible in six lines. The other
-/// route is the re-indent itself, and it is what `CodePrinter.fs`' one guilty arm rides
-/// (#263) — reproducing that needs the defect it is filed against, so it stays there.</para>
+/// route is the re-indent itself, which <c>LayoutTests</c> covers.</para>
 ///
 /// <para>Both routes are why the multi-line cut is a PRIOR and not a verdict. It is a
-/// good prior — the corpus's only live culprit is in fact multi-line — and it was still
-/// paying 24 innocent arms to catch one guilty one.</para>
+/// good prior — the corpus's only live culprit is in fact multi-line — but on its own it
+/// pays many innocent arms to catch one guilty one.</para>
 ///
 /// <para>Each fixture asserts on the SET the gate keeps, not just its size: the guilty
 /// arms go, every innocent arm stays catalogued, compiles (<see cref="Snippets.Rewrite"/>
@@ -24,8 +23,7 @@ public class ParseGateTests
 {
     // The guilty arms are MULTI-LINE — `(xs |> List.length) > 0` straddles two lines, and
     // its second line carries `then match n with` over arms aligned below. The innocent
-    // arms include a multi-line site of their own, which is what the old fixed pivot ate:
-    // 6 mutants before, 7 now.
+    // arms include a multi-line site of their own, which a fixed pivot drops: 7 must stay.
     private const string GuiltyMultiLine = """
         namespace Probe
 
@@ -44,9 +42,7 @@ public class ParseGateTests
 
     // Two independent culprits, one on each side of the pivot: the multi-line `&&` site
     // and the single-line `b` operand forcing that shares its closing line. Neither half
-    // is clean alone, so the bisect has to recurse into BOTH — the old gate cut the
-    // multi-line half, re-parsed, still failed, and reverted the file: 0 mutants before,
-    // 10 now.
+    // is clean alone, so the bisect has to recurse into BOTH, or the file reverts: 10 must stay.
     private const string TwoCulprits = """
         namespace Probe
 
@@ -64,9 +60,8 @@ public class ParseGateTests
         """;
 
     // The guilty arms are SINGLE-LINE (`n > 0` on the `if` line), so the multi-line pivot
-    // is clean and the bisect must recurse the other way. This is the shape the old gate
-    // was worst at: it dropped the innocent multi-line arm, re-parsed, still failed, and
-    // reverted the file — 0 mutants before, 7 now.
+    // is clean and the bisect must recurse the other way, not drop the innocent multi-line
+    // arm and revert the file: 7 must stay.
     private const string GuiltySingleLine = """
         namespace Probe
 

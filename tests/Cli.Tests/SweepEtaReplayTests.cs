@@ -3,9 +3,9 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The sweep's time left, replayed over whole sweeps (#610). A run's heavy head says nothing of what its light tail
-/// costs: on NodaTime the tail pays a clean replay and often a fresh worker per mutant that no prediction counts,
-/// and the projection from predicted cost read "&lt;1m left" with half the mutants queued. Each replay feeds
+/// The sweep's time left, replayed over whole sweeps. A run's heavy head says nothing of what its light tail
+/// costs: a tail can pay a clean replay and often a fresh worker per mutant that no prediction counts, so a
+/// projection from predicted cost alone reads "&lt;1m left" with half the mutants queued. Each replay feeds
 /// <see cref="SweepEta"/> a whole sweep's finishes and checks every reading against the time the sweep actually had
 /// left: a firm one within <see cref="Factor"/>× of it either way, and one that isn't firm never a confident time
 /// and never far over it (beside the queue it reads as the prediction's, not a promise).
@@ -14,11 +14,11 @@ public class SweepEtaReplayTests
 {
     private const double Factor = 4;
 
-    /// <summary>A scoped NodaTime sweep (Duration, LocalTime, Period, GregorianYearMonthDayCalculator, ValueCursor,
+    /// <summary>A scoped sweep (Duration, LocalTime, Period, GregorianYearMonthDayCalculator, ValueCursor,
     /// FormatHelper; 1,444 warm mutants, 4 lanes), from its MUTATO_TRACE: per 30 s of the sweep, the warm mutants
     /// that finished and their mean predicted cost. The warm phase ended at 1,643.6 s. 95% of the predicted work was
-    /// done by 930 s, with 1,170 mutants still queued and 12 minutes to go: the old projection said "&lt;1m" from
-    /// 880 s on.</summary>
+    /// done by 930 s, with 1,170 mutants still queued and 12 minutes to go: a projection from predicted cost alone
+    /// says "&lt;1m" from 880 s on.</summary>
     private static readonly (int EndS, int Finished, double PredictedMs)[] ScopedNodaTime =
     [
         (60, 6, 25079), (90, 4, 25077), (120, 5, 25075), (150, 4, 24367), (180, 2, 24131), (210, 6, 24051),
@@ -91,7 +91,7 @@ public class SweepEtaReplayTests
     /// <summary>Every 5 s of the sweep while a twentieth of its warm mutants are still queued (past that, the drain's
     /// last few runs are the whole story) and over a minute is left: the reading against the time actually left.
     /// From 15% of the way in: before that the lanes' start-up, and the work of the first wide mutants still in
-    /// flight, weigh on the rate and read high, as they always have (#573); that is not what this is about.</summary>
+    /// flight, weigh on the rate and read high; that is not what this is about.</summary>
     private static List<Check> Replay((Dictionary<int, double> Predicted, List<Finish> Finishes, double EndMs) sweep)
     {
         var (predicted, finishes, endMs) = sweep;
@@ -161,7 +161,7 @@ public class SweepEtaReplayTests
     [Arguments(3_000, 16)]
     public async Task A_tail_that_pays_a_fixed_cost_per_mutant_is_never_read_as_nearly_done(int tailMs, int lanes)
     {
-        // NodaTime's shape: a heavy head that costs what it was predicted to, then thousands of mutants predicted at
+        // A heavy head that costs what it was predicted to, then thousands of mutants predicted at
         // milliseconds that each pay ~3 s of lane time (a replay, often a fresh worker) the prediction never saw.
         var predicted = Enumerable.Repeat(20_000.0, 300)
             .Concat(Enumerable.Range(0, 300).Select(i => 2_000.0 - 5 * i))
@@ -181,8 +181,7 @@ public class SweepEtaReplayTests
     [Arguments(16)]
     public async Task A_tail_that_costs_what_it_was_predicted_to_keeps_its_estimate(int lanes)
     {
-        // Markdig's shape, where the projection was right all along: costs track the prediction to the end. Firm or
-        // not, the number itself stays close.
+        // Costs track the prediction to the end. Firm or not, the number itself stays close.
         var predicted = Enumerable.Range(0, 12_000).Select(i => 40_000.0 / (1 + i / 20.0)).ToArray();
         var checks = Replay(Simulate(predicted, p => 0.6 * p + 20, lanes));
         await AssertSane(checks);

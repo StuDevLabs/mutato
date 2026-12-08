@@ -2,9 +2,9 @@ namespace Rewriter.Tests;
 
 /// <summary>
 /// A static table whose entries are constant expressions (enum flags OR-ed together, a shifted constant) is data,
-/// like a table of literals: one collapsed DataTable mutant, not a Bitwise mutant per entry. AsmArm64's generated
-/// register table (<c>Arm64SystemRegisterKind.MRS | Arm64SystemRegisterKind.MSR</c> ×1,375) produced one cold .cctor
-/// mutant per row, 1,731 of the run's 3,263 survivors (#827).
+/// like a table of literals: one collapsed DataTable mutant, not a Bitwise mutant per entry. A generated
+/// register table (<c>Arm64SystemRegisterKind.MRS | Arm64SystemRegisterKind.MSR</c> per row) would otherwise give one
+/// cold .cctor mutant per row.
 /// </summary>
 public class ConstantEntryTableTests
 {

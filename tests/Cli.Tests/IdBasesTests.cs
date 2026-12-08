@@ -5,7 +5,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The run's id bases (ADR 0002) and the stale builds they exist to catch (#628). Each target numbers its mutants from
+/// The run's id bases (ADR 0002) and the stale builds they exist to catch. Each target numbers its mutants from
 /// 1, so the bases are packed end to end in the run's order; a single target sits at 0, so its ids are its catalog's.
 /// The runtime half (each copy adding its base, a copy the map doesn't name failing) is in Rewriter.Tests' IdBaseTests.
 /// </summary>
@@ -68,7 +68,7 @@ public class IdBasesTests
 
         await Assert.That(Cache(dll).CanReuse).IsTrue();
 
-        // Another target's run recompiled it plain (#628): the stamp and catalog are unchanged, the assembly isn't.
+        // Another target's run recompiled it plain: the stamp and catalog are unchanged, the assembly isn't.
         File.SetLastWriteTimeUtc(dll, File.GetLastWriteTimeUtc(InstrumentCache.StampPath(dir, "Debug")).AddSeconds(1));
         await Assert.That(Cache(dll).CanReuse).IsFalse();
 

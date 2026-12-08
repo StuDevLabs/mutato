@@ -3,8 +3,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// #857: <c>--files</c> takes repeats as well as commas, as <c>--test-class</c> does. Before, a second
-/// <c>--files</c> stopped the parse ("Option '--files' expects a single argument but 2 were provided").
+/// <c>--files</c> takes repeats as well as commas, as <c>--test-class</c> does.
 /// </summary>
 public class FilesOptionTests
 {
