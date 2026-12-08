@@ -1778,7 +1778,7 @@ internal static partial class Orchestrator
         bool Reuse,
         /// <summary>Weave the await guard: on unless --no-await-guard or config await-guard: false.</summary>
         bool AwaitGuard,
-        /// <summary>Precompile the suite before the run (<see cref="Cli.Precompile"/>): on unless --no-precompile or
+        /// <summary>Precompile the suite before the run (<see cref="Build.Precompile"/>): on unless --no-precompile or
         /// config precompile: false, and never in a folder mutato didn't build into (--tests, --shared-output).</summary>
         bool Precompile,
         /// <summary>Compile the instrumented C# projects with /optimize+ (<see cref="InstrumentationRequest.Optimize"/>):

@@ -9,7 +9,7 @@ no external css/js/fonts. So the report is one self-contained HTML file.
 
 **Generation-time highlighting, browser-time interaction.**
 
-- `src/Mutato.Cli/HtmlReport.cs` — builds a JSON payload from the in-memory
+- `src/Mutato.Cli/Records/HtmlReport.cs` — builds a JSON payload from the in-memory
   catalog: per-file **prehighlighted source lines** (Roslyn lexer classification →
   `<span class="kw|st|nm|cm|ty|pp">`), mutant spans wrapped with status classes
   and a `data-m`/`data-line` click hook, a survivor indicator button after each

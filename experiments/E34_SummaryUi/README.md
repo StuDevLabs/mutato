@@ -9,7 +9,7 @@ phases render as right-scaled bar charts with aligned number columns, phases
 carrying their % of wall, so "where did the mutants land" and "where did the
 time go" are one-glance reads.
 
-The shipped renderer is `SummaryRenderer` in `src/Mutato.Cli/RunSummary.cs`
+The shipped renderer is `SummaryRenderer` in `src/Mutato.Cli/Presentation/RunSummary.cs`
 (per-mutant detail lives in the HTML report, not stdout). This project stays as
 a preview harness — it renders that same renderer with sample data (a rough
 54.5% hang-heavy run and a clean 92.7% run), so future summary tweaks can be

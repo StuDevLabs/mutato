@@ -108,7 +108,7 @@ public class VerdictEpochTests
            The source that decides a mutant's verdict has changed since VerdictEpoch.SourcePin was set (#668).
            The files are listed in tests/Cli.Tests/VerdictSource.cs; comments and layout don't count.
 
-           In src/Mutato.Cli/VerdictEpoch.cs:
+           In src/Mutato.Cli/History/VerdictEpoch.cs:
            - if this change can alter the verdict of a mutant whose key it leaves alone (a guard, a host, a budget,
              the code the rewriter emits around a mutant, how a kill or a hang is classified):
                  Value = {VerdictEpoch.Value + 1} and SourcePin = "{hash}"
