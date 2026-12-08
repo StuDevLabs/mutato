@@ -209,8 +209,8 @@ public class ScoreSummaryTests
         var row = Row(Lines(s), "trust");
 
         await Assert.That(row).IsNotNull();
-        await Assert.That(row!).Contains("26 hard kill(s) re-scored alone");
-        await Assert.That(row!).Contains("2 with no test of theirs started");
+        await Assert.That(row!).Contains("26 kill(s) re-scored alone, 11 flipped to survived");
+        await Assert.That(row!).Contains("26 hard-killed (2 before any test of theirs started)");
         await Assert.That(row!).Contains("11 survived, 15 killed by a failing test, 0 hung again");
         await Assert.That(Row(Lines(Summary(Outcome(18, 25), null)), "trust")).IsNull();
         // Some held kills never ran again (the streak stop): the row says how many did.
@@ -219,7 +219,7 @@ public class ScoreSummaryTests
             Alone = new AloneRescoreTally(7, 0, 0, 0, 5, 0, 2)
         }),
             "trust");
-        await Assert.That(stopped!).Contains("7 hard kill(s) held, 5 re-scored alone");
+        await Assert.That(stopped!).Contains("7 kill(s) held, 5 re-scored alone, 0 flipped to survived");
     }
 
     [Test]

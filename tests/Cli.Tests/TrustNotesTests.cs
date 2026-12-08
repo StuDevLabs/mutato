@@ -141,6 +141,9 @@ public class TrustNotesTests
         var squeezed = TrustNotes.For(null, scan, null, new WarmRecycles(Drift: 0, Burst: 0, Requeued: 8));
         await Assert.That(squeezed).Count().IsEqualTo(1);
         await Assert.That(squeezed[0]).Contains("8 mutant(s) timed out and were re-scored once");
+        // #854: a second timeout beside other lanes isn't a kept kill; a reading alone decides it.
+        await Assert.That(squeezed[0]).Contains(AloneRescore.AfterRequeue);
+        await Assert.That(squeezed[0]).DoesNotContain("any that timed out again kept its Killed.");
     }
 
     [Test]

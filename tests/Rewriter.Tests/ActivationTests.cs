@@ -113,6 +113,41 @@ public class ActivationTests
         await Assert.That(capped).IsEqualTo((false, true, (int?)1)).Because(r.Dump());
     }
 
+    /// <summary>The spin watch (#854) asks how fast the active mutant's own code runs: a tick each time its point runs,
+    /// and one every 64th pass of a woven loop while a mutant is active. Another mutant's point never ticks it.</summary>
+    [Test]
+    public async Task The_active_mutants_own_point_and_every_64th_loop_pass_tick()
+    {
+        var r = Snippets.Rewrite(Calc);
+        var mutated = r.LoadMutated();
+        var addMutant = r.Catalog.First(m => m.MethodName == "Add");
+
+        var ticks = Activation.With(addMutant.Id, () =>
+        {
+            var t0 = Mutato.MutantContext.MutantTicks;
+            Snippets.Call(mutated, "Probe.Calc", "Add", [1, 2]);
+            Snippets.Call(mutated, "Probe.Calc", "Add", [3, 4]);
+            var own = Mutato.MutantContext.MutantTicks - t0;
+            Snippets.Call(mutated, "Probe.Calc", "Big", [9]);
+            var other = Mutato.MutantContext.MutantTicks - t0 - own;
+            var t1 = Mutato.MutantContext.MutantTicks;
+            for (long i = 1; i <= 128; i++)
+            {
+                Mutato.MutantContext.LoopStep(i);
+            }
+            return (own, other, loop: Mutato.MutantContext.MutantTicks - t1);
+        });
+        await Assert.That(ticks).IsEqualTo((2L, 0L, 2L)).Because(r.Dump());
+
+        // No mutant active: the loop guard is inert and ticks nothing.
+        var before = Mutato.MutantContext.MutantTicks;
+        for (long i = 1; i <= 128; i++)
+        {
+            Mutato.MutantContext.LoopStep(i);
+        }
+        await Assert.That(Mutato.MutantContext.MutantTicks - before).IsEqualTo(0L);
+    }
+
     [Test]
     public async Task Selecting_one_mutant_leaves_every_other_mutation_point_original()
     {

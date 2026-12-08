@@ -80,8 +80,9 @@ module internal MutantContext =
     // and reads them through its own copy. SeenOnly/Seen: the second unmutated pass records only which mutants ran.
     // TestGen/GenMemo: on a host that signals its test boundaries (TestChanged, #562), a mutant is recorded once per
     // test. RunningTest: the test a serial host is running, for a hit off the test's async flow. Reached/ReachTests/
-    // ReachHits: the active mutant's reach (#569).
-    let private seenOnly, seen, runningTest, testGen, genMemo, reached, reachTests, reachHits =
+    // ReachHits: the active mutant's reach (#569). MutantTicks: how often the active mutant's code ran, for the spin
+    // watch (#854); the F# copy weaves no loop guard, so only its point ticks.
+    let private seenOnly, seen, runningTest, testGen, genMemo, reached, reachTests, reachHits, mutantTicks =
         lock (String.Intern "Mutato.MutantState.v2") (fun () ->
             let cell name (fresh: 'T) : 'T =
                 match cells.TryGetValue name with
@@ -97,7 +98,8 @@ module internal MutantContext =
             cell "GenMemo" (Array.zeroCreate<int[]> 1),
             cell "Reached" (Array.zeroCreate<bool> 1),
             cell "ReachTests" (Array.zeroCreate<HashSet<string>> 1),
-            cell "ReachHits" (Array.zeroCreate<int> 1))
+            cell "ReachHits" (Array.zeroCreate<int> 1),
+            cell "MutantTicks" (Array.zeroCreate<int64> 1))
 
     // Mirrors the C# MutantContext.ReachHitCap.
     let private reachHitCap = 1 <<< 16
@@ -266,7 +268,9 @@ module internal MutantContext =
         let active = activeId.[0] = id
 
         if active then
-            // The C# copy's Reach: read before the write, and tests attributed up to the cap.
+            // The C# copy's Reach: a tick, read before the write, and tests attributed up to the cap.
+            mutantTicks.[0] <- mutantTicks.[0] + 1L
+
             if not (Volatile.Read(&reached.[0])) then
                 Volatile.Write(&reached.[0], true)
 

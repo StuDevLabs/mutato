@@ -30,7 +30,7 @@ public sealed record RunSummary(
     RecheckLeak? Leak = null,
     // Warm runs hard-killed with no test running, when every warm run was (#820): no score.
     int SystemicHardKills = 0,
-    // Hard kills held back as no verdict and re-scored alone (#858).
+    // Timeout kills held back as no verdict and re-scored alone (#858, #854).
     AloneRescoreTally Alone = default)
 {
     /// <summary>What the score line says instead of a number when every warm run was hard-killed with no test running
@@ -178,7 +178,7 @@ public static class SummaryRenderer
                     + "container that won't start or stop), not on a mutant, so their kills are no result and the run gives "
                     + "no score; `dotnet test` on the suite shows whether its fixtures run"));
         }
-        // #858: verdicts this run took from a second reading, alone, rather than from a hard kill.
+        // #858, #854: verdicts this run took from a second reading, alone, rather than from a timeout beside other lanes.
         if (s.Alone.Held > 0)
         {
             yield return ("trust", $"{C(color, Gold, s.Alone.Lead)} "

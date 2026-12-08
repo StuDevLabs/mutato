@@ -585,9 +585,10 @@ public sealed class LiveRunUi : RunUi
     public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
     {
         _eta?.WarmFinished(m.Id, lane, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
+        var (timeout, hard) = Tallied(status, coopTimeout, hardKill);
         Post(() =>
         {
-            CountOutcome(status, coopTimeout || hardKill);
+            CountOutcome(status, timeout || hard);
             SetLane(lane, null);
         });
     }
