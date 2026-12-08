@@ -30,6 +30,8 @@ judgement calls a reviewer should hold a diff to.
 
 ## Tests
 
+- A regression test is named after the bug it pins (`Shared_bin_folder_is_copied_per_process`), not its
+  issue number.
 - A regression lands in the **cheapest** suite that can hold it: a `Rewriter.Tests` snippet
   before an `Engine.Tests` fixture.
 - A test that pins line numbers or counts says in a comment what moves them.
@@ -50,7 +52,7 @@ judgement calls a reviewer should hold a diff to.
 The code says what. A comment says why the code is the way it is **now**, in a sentence or two.
 
 - If a comment explains what a block does, rename or extract the block instead.
-- `src/` comments carry no issue, PR or experiment numbers (`#123`, `E56`), dates, benchmark figures, or the names
+- Code and tests carry no issue, PR or experiment numbers (`#123`, `E56`), dates, benchmark figures, or the names
   of repos a trial ran on. Those go in the commit message, the issue, or `docs/`.
 - No history: not "used to", "before the fix", "after the A/B". Git has it.
 - A design note longer than a few lines goes in `CONTEXT.md`, an ADR, or `ARCHITECTURE.md`.

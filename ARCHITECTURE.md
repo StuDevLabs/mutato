@@ -128,16 +128,15 @@ Every step is a separate PR with no behaviour change, except 6 and 7.
 6. **Sweep and Verdicts** (#723): `Lane` + `MutantDecision`, then the cold phase.
 7. **Effects at the edges**: process exits and console writes move to `Commands` and `Presentation`.
 
+## Decided
+
+- **Enforcement:** an assembly boundary at the worker seam (step 3). Everywhere else, namespaces plus one test
+  that checks the dependency direction above.
+- **Issue numbers:** none in code, tests included. A regression test is named after the bug it pins, not the issue
+  number.
+
 ## Open questions
 
-- **Enforcement.** Pick one:
-  - Namespaces plus one test that checks the dependency direction above. Cheap, and easy to undo.
-  - An assembly per module. The compiler enforces it, but each assembly needs its own `InternalsVisibleTo` for
-    the tests.
-
-  My suggestion: assemblies only at the worker seam (step 3), namespaces plus a test everywhere else.
-- **Issue numbers in tests.** Zero in `src/`. Should a regression test be allowed to name the issue it pins, in
-  its name or one comment line?
 - **`Mutato` (core lib).** It holds `Mutant`, `VerdictLedger`, the Stryker report schema and the Stryker dashboard
   client, and only `Mutato.Cli` references it. Fold it into `Verdicts` and `Records`, or keep it as the model
   library?
