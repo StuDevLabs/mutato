@@ -293,7 +293,7 @@ internal sealed class WorkerPool : IDisposable
             return $"can't start a worker: {name} {version} isn't installed{where}. Workers run the tests on the runtime "
                 + "their runtimeconfig asks for; install that .NET runtime (`dotnet --list-runtimes` lists what is).";
         }
-        if (workerStderr?.Contains(WarmHostLoop.DiscoveredNoTests, StringComparison.Ordinal) != true)
+        if (workerStderr?.Contains(WorkerExit.DiscoveredNoTests, StringComparison.Ordinal) != true)
         {
             return "worker failed to start";
         }

@@ -255,7 +255,7 @@ internal readonly record struct BindNotice(int Count, string Assembly)
 /// just before `COVERED`, when the whole suite has run and every library it uses has loaded; the
 /// coverage reader reads any line, so it collects these on the way to the reply it is waiting for.
 /// The detail comes last because it contains spaces.</summary>
-internal sealed record QuirkNotice(string Quirk, SuiteQuirks.Outcome Outcome, string Detail)
+internal sealed record QuirkNotice(string Quirk, QuirkOutcome Outcome, string Detail)
 {
     public string Format() => $"QUIRK {Quirk} {Outcome.ToString().ToLowerInvariant()} {Detail}";
 
@@ -268,7 +268,7 @@ internal sealed record QuirkNotice(string Quirk, SuiteQuirks.Outcome Outcome, st
 
         var f = line.Split(' ', 4);
         return f.Length == 4 && f[1].Length > 0
-            && Enum.TryParse<SuiteQuirks.Outcome>(f[2], ignoreCase: true, out var outcome)
+            && Enum.TryParse<QuirkOutcome>(f[2], ignoreCase: true, out var outcome)
             && Enum.IsDefined(outcome)
             ? new QuirkNotice(f[1], outcome, f[3])
             : null;
@@ -581,4 +581,24 @@ internal static class WorkerProtocol
             }
         }
     }
+}
+
+/// <summary>How a quirk went, ordered by severity: a library loaded into two contexts reports its worst outcome.</summary>
+internal enum QuirkOutcome
+{
+    Applied,
+    Unsupported,
+    Failed
+}
+
+/// <summary>What a worker's exit says to the parent.</summary>
+internal static class WorkerExit
+{
+    /// <summary>A test overstayed its own budget and didn't observe the cooperative kill: a hang the worker inferred,
+    /// not a crash.</summary>
+    public const int Overstay = 87;
+
+    /// <summary>The worker's last words when discovery came back empty, which the parent reads to say so plainly
+    /// instead of "worker failed to start".</summary>
+    public const string DiscoveredNoTests = "discovered 0 tests in ";
 }

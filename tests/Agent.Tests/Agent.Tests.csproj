@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Agent.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" Version="1.90.6" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- In-process tests of the worker side: the warm loop and the hosts, which only the agent compiles. -->
+    <ProjectReference Include="..\..\src\Mutato.Agent\Mutato.Agent.csproj" />
+  </ItemGroup>
+
+</Project>

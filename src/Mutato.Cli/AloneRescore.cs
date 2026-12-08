@@ -56,7 +56,7 @@ internal static class AloneRescore
             return true;
         }
 
-        if (exitCode is { } code && code != WarmHostLoop.OverstayExitCode && !Orchestrator.KilledFromOutside(code))
+        if (exitCode is { } code && code != WorkerExit.Overstay && !Orchestrator.KilledFromOutside(code))
         {
             return false;
         }
@@ -92,7 +92,7 @@ internal static class AloneRescore
     /// ceiling (no exit code yet), ended by the watchdog (87), or killed from outside. A crash of the worker's own (a
     /// stack overflow's 134) is counted apart; both confirm the kill (<see cref="AloneStreak"/>).</summary>
     public static bool IsHang(int? exitCode) => exitCode is not { } code
-        || code == WarmHostLoop.OverstayExitCode || Orchestrator.KilledFromOutside(code);
+        || code == WorkerExit.Overstay || Orchestrator.KilledFromOutside(code);
 
     /// <summary>Whether held kills the re-score never read keep the kill they were first read with: only once
     /// <see cref="StreakToStop"/> in a row were killed again alone, which says the suite's kills are real. Not when the

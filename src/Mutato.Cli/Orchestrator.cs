@@ -970,7 +970,7 @@ internal static partial class Orchestrator
     }
 
     /// <summary>What a warm hard-kill is measured against, by which limit ended it (<paramref name="exitCode"/>
-    /// null while the worker still runs). A worker that exited <see cref="WarmHostLoop.OverstayExitCode"/> ended itself
+    /// null while the worker still runs). A worker that exited <see cref="WorkerExit.Overstay"/> ended itself
     /// when a test overstayed its own budget: <paramref name="overstay"/>, the least any covering test's budget leaves
     /// over its baseline. One killed from outside (<see cref="KilledFromOutside"/>) says nothing, since a busy machine
     /// does that too: a memory cap kills the largest process. Any other exit is a crash the mutant caused (a stack
@@ -984,7 +984,7 @@ internal static partial class Orchestrator
     {
         if (exitCode is { } code)
         {
-            return code == WarmHostLoop.OverstayExitCode ? overstay ?? 0
+            return code == WorkerExit.Overstay ? overstay ?? 0
                 : KilledFromOutside(code) ? 0
                     : HistoryEntry.MaxOverrun;
         }
@@ -1015,7 +1015,7 @@ internal static partial class Orchestrator
     {
         if (exitCode is { } code)
         {
-            return code == WarmHostLoop.OverstayExitCode
+            return code == WorkerExit.Overstay
                 ? $"a test overstayed its own budget, and the worker ended itself (exit code {code})"
                 : code == int.MinValue
                     ? "the worker exited, with an exit code that can't be read"
@@ -3359,7 +3359,7 @@ internal static partial class Orchestrator
         // unique-prefix check) leaves the suite unable to run twice in one process — the failure the
         // second pass exists to measure. Run it then even unasked: the alternative is warm verdicts
         // falsely Killed with nothing on the page saying so.
-        var unappliedQuirk = quirks.FirstOrDefault(q => q.Outcome != SuiteQuirks.Outcome.Applied);
+        var unappliedQuirk = quirks.FirstOrDefault(q => q.Outcome != QuirkOutcome.Applied);
         var recheck = RecheckPolicy.Runs(recheckMode, suiteSw.Elapsed);
         var recheckSkipped = recheckMode == RecheckMode.Auto && !recheck;
         // A quirk that couldn't be applied always runs the pass: that is a suite this build may not be able to run twice.
@@ -5645,7 +5645,7 @@ internal static partial class Orchestrator
                             Overrun: overrun);
                         // What a busy machine had to slow the run by to end it so: the overstaying test's own
                         // margin when the worker named it, the run's otherwise.
-                        var margin = exitCode == WarmHostLoop.OverstayExitCode && worker.LastRunOverstayed is { } named
+                        var margin = exitCode == WorkerExit.Overstay && worker.LastRunOverstayed is { } named
                             && budget.TryOverstayOverrunOf(named, tmo, out var own)
                             ? own
                             : overrun;

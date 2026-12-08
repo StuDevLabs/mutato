@@ -620,9 +620,9 @@ public class RunHistoryTests
         await Assert.That(Orchestrator.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, null, 8))
             .IsEqualTo(0);
         // The worker ended itself on a test that overstayed its own budget: what that budget leaves over the test.
-        await Assert.That(Orchestrator.HardKillOverrun(WarmHostLoop.OverstayExitCode, true, 1_900, 300_000, 1_500,
+        await Assert.That(Orchestrator.HardKillOverrun(WorkerExit.Overstay, true, 1_900, 300_000, 1_500,
             80_000, 5, 8)).IsEqualTo(8);
-        await Assert.That(Orchestrator.HardKillOverrun(WarmHostLoop.OverstayExitCode, true, 1_900, 300_000, 1_500,
+        await Assert.That(Orchestrator.HardKillOverrun(WorkerExit.Overstay, true, 1_900, 300_000, 1_500,
             80_000, 5, null)).IsEqualTo(0);
         // Killed from outside, as a memory cap on a busy machine does: says nothing.
         await Assert.That(Orchestrator.HardKillOverrun(137, true, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);

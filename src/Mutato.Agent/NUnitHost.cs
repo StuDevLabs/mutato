@@ -41,9 +41,6 @@ internal sealed class NUnitHost : ITestHost
 
     private NUnitHost(NUnitSuite suite) => this.suite = suite;
 
-    /// <summary>The oldest nunit.framework this host drives; older suites take the VSTest host.</summary>
-    internal static readonly Version Floor = new(3, 14);
-
     public static NUnitHost Create(string testDll, TestSelection? selection)
     {
         // Loading the suite runs its data sources (TestCaseSource, ValueSource, fixture arguments), and here

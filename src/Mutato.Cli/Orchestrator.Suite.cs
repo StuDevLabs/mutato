@@ -518,7 +518,7 @@ internal static partial class Orchestrator
             ui.BaselineResult(baseline.Failed == 0 && baseline.Passed > 0, baseline.Passed, baseline.Failed,
                 baseline.Cases);
             // Said once, plainly: mutato changed how a test library behaves inside its own hosts.
-            foreach (var q in baseline.Quirks.Where(q => q.Outcome == SuiteQuirks.Outcome.Applied))
+            foreach (var q in baseline.Quirks.Where(q => q.Outcome == QuirkOutcome.Applied))
             {
                 ui.Note(
                     $"  quirks    : {q.Detail} — snapshot-name uniqueness check relaxed so warm lanes can rerun tests");
@@ -934,7 +934,7 @@ internal static partial class Orchestrator
                     + "being credited → warm first on their named tests, cold only if they survive");
             }
             RecheckUnanswered = ((Plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
-                    q => q.Outcome != SuiteQuirks.Outcome.Applied))
+                    q => q.Outcome != QuirkOutcome.Applied))
                 && !FirstTouch.Ran;
             if (RecheckUnanswered)
             {

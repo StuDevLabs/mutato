@@ -1,7 +1,7 @@
 using Mutato;
 using Mutato.Cli;
 
-namespace Cli.Tests;
+namespace Agent.Tests;
 
 /// <summary>
 /// The warm protocol loop driven against a fake ITestHost — the first in-process coverage
@@ -645,8 +645,6 @@ public class WarmHostLoopTests
             await Serve(host, "COVER " + covFile, "BYE");
 
             await Assert.That(await File.ReadAllLinesAsync(covFile + ".skip")).IsEquivalentTo(new[] { "B" });
-            var data = CoverageMap.Load(covFile);
-            await Assert.That(data.Skipped).IsEquivalentTo(new[] { "B" });
         }
         finally
         {
@@ -747,13 +745,18 @@ public class WarmHostLoopTests
             };
             await Serve(host, "COVER " + covFile, "BYE");
 
-            var data = CoverageMap.Load(covFile);
-            await Assert.That(data.Map[11]).IsEquivalentTo(new[] { "A" });
-            await Assert.That(data.Map[12]).IsEquivalentTo(new[] { "A" });
-            await Assert.That(data.Map[13]).IsEquivalentTo(new[] { CoverageMap.Sentinel });
+            // Each line is a mutant id and the uids that hit it; "*" is a hit with no test running, "~" marks off-flow.
+            var hits = File.ReadLines(covFile)
+                .Select(l => l.Split('\t'))
+                .ToDictionary(
+                    sp => int.Parse(sp[0]),
+                    sp => string.Join(",", sp.Skip(1).Where(u => u.Length > 0).Order()));
+            const string offFlow = MutantContext.OffFlow;
+            await Assert.That(hits[11]).IsEqualTo(string.Join(",", new[] { "A", offFlow }.Order()));
+            await Assert.That(hits[12]).IsEqualTo(string.Join(",", new[] { "A", offFlow }.Order()));
+            await Assert.That(hits[13]).IsEqualTo("*");
             // Hit both ways: it keeps the "*" that owes a cold run, as well as the off-flow mark.
-            await Assert.That(data.Map[14]).IsEquivalentTo(new[] { "A", CoverageMap.Sentinel });
-            await Assert.That(data.OffFlow).IsEquivalentTo(new[] { 11, 12, 14 });
+            await Assert.That(hits[14]).IsEqualTo(string.Join(",", new[] { "*", "A", offFlow }.Order()));
         }
         finally
         {

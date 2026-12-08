@@ -10,7 +10,7 @@ Before adding, gating, measuring or shipping a C# mutation operator, read `docs/
 
 ### Tests
 
-Four TUnit suites: `dotnet test --project tests/<Suite>` (or `dotnet run --project tests/<Suite>`). `Rewriter.Tests` and `Cli.Tests` take seconds to a minute; run `FscRewriter.Tests` (~1.5 min on 16 cores, ~2.5 on 4; peaks ~8G of fsc processes) and `Engine.Tests` (~8 min) through `job run` (`~/.claude/docs/long-jobs.md`), and tee their output to a file so a missed summary line never costs a rerun.
+Five TUnit suites: `dotnet test --project tests/<Suite>` (or `dotnet run --project tests/<Suite>`). `Rewriter.Tests`, `Agent.Tests` and `Cli.Tests` take seconds to a minute; run `FscRewriter.Tests` (~1.5 min on 16 cores, ~2.5 on 4; peaks ~8G of fsc processes) and `Engine.Tests` (~8 min) through `job run` (`~/.claude/docs/long-jobs.md`), and tee their output to a file so a missed summary line never costs a rerun.
 
 ### Where code goes, and comments
 

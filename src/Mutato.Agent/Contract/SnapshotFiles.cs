@@ -29,7 +29,7 @@ internal static partial class SnapshotFiles
     private const string Marker = ".received.";
 
     /// <summary>The same switch that turns off <see cref="SuiteQuirks"/>, for the same A/B use.</summary>
-    public static bool RecheckEnabled => SuiteQuirks.Enabled;
+    public static bool RecheckEnabled => QuirkSwitches.Enabled;
 
     /// <summary>The snapshot file a failure message names, without its directory, or null. Read from
     /// the whole message, before the protocol's cap: Shouldly's names the file past that cap. Two runs

@@ -93,7 +93,7 @@ internal static class Doctor
         if (nunit is { } nu)
         {
             frameworks++;
-            if (nu >= NUnitHost.Floor)
+            if (nu >= TestHostRegistry.NUnitFloor)
             {
                 found.Add(new(DoctorLevel.Ok,
                     $"NUnit {V(nu)}: mutato drives NUnit in process (--host nunit), without the VSTest adapter"));
@@ -103,11 +103,11 @@ internal static class Doctor
                 found.Add(Pkg("NUnit3TestAdapter") is null
                     ? new(DoctorLevel.Problem,
                         $"NUnit {V(nu)} with no NUnit3TestAdapter: mutato has no runner it can drive this suite with",
-                        Fix: $"upgrade NUnit to {NUnitHost.Floor.ToString(2)} or later (4.x preferred)")
+                        Fix: $"upgrade NUnit to {TestHostRegistry.NUnitFloor.ToString(2)} or later (4.x preferred)")
                     : new(DoctorLevel.Warn,
-                        $"NUnit {V(nu)}: older than {NUnitHost.Floor.ToString(2)}, so it runs through the VSTest adapter, "
+                        $"NUnit {V(nu)}: older than {TestHostRegistry.NUnitFloor.ToString(2)}, so it runs through the VSTest adapter, "
                         + "about 50–70 ms per run slower than mutato's in-process NUnit host",
-                        Fix: $"upgrade NUnit to {NUnitHost.Floor.ToString(2)} or later (4.x preferred)"));
+                        Fix: $"upgrade NUnit to {TestHostRegistry.NUnitFloor.ToString(2)} or later (4.x preferred)"));
             }
         }
 

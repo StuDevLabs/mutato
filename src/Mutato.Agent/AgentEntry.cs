@@ -57,7 +57,7 @@ internal static class AgentEntry
         // Main is empty. Hosts without one take the bare-exec path in the orchestrator's cold phase.
         if (cold)
         {
-            return await TestHostRegistry.RunColdAsync(hostKind, testPath, selection);
+            return await HostFactory.RunColdAsync(hostKind, testPath, selection);
         }
 
         // Before the host loads the suite: a warm lane reruns tests in one process, so libraries that refuse a second
@@ -67,7 +67,7 @@ internal static class AgentEntry
         // The warm loop: preamble first (stdout claimed for IPC before any host code runs), then the host (discovery,
         // and for tunit the fallback decision), then the one protocol loop.
         var ipc = WarmHostLoop.Preamble();
-        var (testHost, hostName, fallbackReason) = await TestHostRegistry.CreateWarmHostAsync(
+        var (testHost, hostName, fallbackReason) = await HostFactory.CreateWarmHostAsync(
             hostKind,
             testPath,
             selection);

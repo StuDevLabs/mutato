@@ -1,6 +1,6 @@
 using Mutato.Cli;
 
-namespace Cli.Tests;
+namespace Agent.Tests;
 
 /// <summary>
 /// The NUnit host's reading of NUnit's own XML: which explored cases a run may select, the ids that stay

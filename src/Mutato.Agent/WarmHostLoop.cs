@@ -73,10 +73,6 @@ internal readonly record struct HostRunOutcome(bool? CancelledOverride = null, b
 /// </summary>
 internal static class WarmHostLoop
 {
-    /// <summary>The worker's exit when a test overstayed its own budget and didn't observe the cooperative kill: a hang
-    /// it inferred, not a crash.</summary>
-    public const int OverstayExitCode = 87;
-
     /// <summary>What a RUN's budget is armed to while no test runs: far enough never to fire, so it stands
     /// paused until the next start arms what is left.</summary>
     private const int PausedMs = int.MaxValue;
@@ -618,7 +614,7 @@ internal static class WarmHostLoop
                             await Task.Delay(500).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
                             {
-                                Environment.Exit(OverstayExitCode);
+                                Environment.Exit(WorkerExit.Overstay);
                             }
 
                             return;
@@ -700,10 +696,6 @@ internal static class WarmHostLoop
         MutantContext.ReachedTests() is { } reached ? sink.PassedReach(reached) : null,
         MutantContext.ReachCapped);
 
-    /// <summary>What the worker's last words say when discovery came back empty: the parent reads it
-    /// (<see cref="WorkerPool.StartFailure"/>) to say so plainly instead of "worker failed to start".</summary>
-    internal const string DiscoveredNoTests = "discovered 0 tests in ";
-
     /// <summary>For a host that counts its cases at discovery: a 0-case baseline would score everything Survived, so
     /// with none the worker dies before READY, naming <paramref name="host"/> on the line
     /// <see cref="WorkerPool.StartFailure"/> reads.</summary>
@@ -714,7 +706,7 @@ internal static class WarmHostLoop
             return;
         }
 
-        Console.Error.WriteLine($"{host} {DiscoveredNoTests}{Path.GetFileName(testDll)}"
+        Console.Error.WriteLine($"{host} {WorkerExit.DiscoveredNoTests}{Path.GetFileName(testDll)}"
             + (selection is null ? "" : $" for {selection.Describe()}"));
         Environment.Exit(1);
     }

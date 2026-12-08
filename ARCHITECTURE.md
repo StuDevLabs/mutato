@@ -23,9 +23,9 @@ The catalog file is the compiler seam's contract, yet its shape is written out t
 in `CscWrapper/Catalog.cs`, the F# writer, and `WrapMutant` in `BuildTooling.cs`. It should be one definition in
 `Shared`, beside `InstrumentationRequest`, with the F# writer checked against it by a parity test.
 
-The worker seam is only half real. 18 files of worker code live in `src/Mutato.Cli/` and are link-compiled into the
-agent (`Mutato.Agent.csproj`). They also compile into the CLI, so nothing stops parent code from calling a host, and
-nothing in the folder says which side a file runs on.
+The worker's code lives in `src/Mutato.Agent/` and compiles only there, so CLI code can't call a host. What both
+sides must agree on is in `src/Mutato.Agent/Contract/`, which the CLI compiles in as linked source: the CLI ships no
+reference to the agent, and the agent carries nothing extra into the suite's process.
 
 ## The CLI process today
 
@@ -53,11 +53,12 @@ what moves out of `Orchestrator`.
 | **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. The only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `BuildProgress` | 5,310 |
 | **Tracing** | The opt-in run trace. | `RunTrace` | `RunTrace` `RunTraceListener` | 784 |
 | **Model** | The in-memory mutant: identity, source span, status. Everything may reference it. | `Mutant`, `MutantStatus`, `SourceInfo` | `Mutato/Mutant` | 164 |
-| **Worker contract** | What both sides of the worker seam must agree on. | protocol records, exit codes, host registry | `WorkerProtocol` `TestSelection` `TestHosts` `ColdBudget` `SuitePass` | 1,707 |
+| **Worker contract** | What both sides of the worker seam must agree on. Lives in `src/Mutato.Agent/Contract/`. | protocol records, exit codes, host registry | `WorkerProtocol` `TestSelection` `TestHostRegistry` `ColdBudget` `SuitePass` `SnapshotFiles` `AssemblyAttributes` `QuirkSwitches` | 1,813 |
 | **Infra** | Small file and process helpers. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` | 496 |
 
-**Worker side** (moves out of `src/Mutato.Cli/`): `WarmHostLoop` `RunSink` `CarriedExceptions` `SuiteQuirks`
-`BindMissOdometer` `SnapshotFiles` `IsolatedMtpHost` `AssemblyAttributes` and the five hosts. That's 2,622 lines.
+**Worker side** (`src/Mutato.Agent/`, outside the CLI): `AgentEntry` `HostFactory` `WarmHostLoop` `RunSink`
+`CarriedExceptions` `SuiteQuirks` `BindMissOdometer` `IsolatedMtpHost` and the five hosts. Its tests are
+`tests/Agent.Tests`.
 
 ### Dependency direction
 
@@ -94,7 +95,7 @@ These fix the inconsistencies that make the surfaces look accidental.
 
 `Settings`, `Info`, `Helper`, `Manager` and `Util` are not used. A file holds one concept and is named after its
 main type. Today `ColdBudget.cs` also holds `ColdVerdict` (the cold exit codes, part of the worker contract), and
-`RunState.cs`, `SuitePass.cs` and `TestHosts.cs` have no type of their name.
+`RunState.cs` and `SuitePass.cs` have no type of their name.
 
 **Effects at the edges.**
 - Only `Commands` ends the process. Today `BuildTooling` calls `Environment.Exit` five times and `MutationConfig`

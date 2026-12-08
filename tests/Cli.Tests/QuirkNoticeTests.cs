@@ -10,7 +10,7 @@ public class QuirkNoticeTests
     [Test]
     public async Task Round_trips_with_a_detail_containing_spaces()
     {
-        var notice = new QuirkNotice(SuiteQuirks.VerifyUniquePrefix, SuiteQuirks.Outcome.Unsupported,
+        var notice = new QuirkNotice(QuirkSwitches.VerifyUniquePrefix, QuirkOutcome.Unsupported,
             "Verify 13.0.0 has no public VerifierSettings.DisableRequireUniquePrefix()");
 
         var line = notice.Format();
@@ -21,7 +21,7 @@ public class QuirkNoticeTests
     [Test]
     public async Task Every_outcome_round_trips()
     {
-        foreach (var outcome in Enum.GetValues<SuiteQuirks.Outcome>())
+        foreach (var outcome in Enum.GetValues<QuirkOutcome>())
         {
             var notice = new QuirkNotice("q", outcome, "d");
             await Assert.That(QuirkNotice.Parse(notice.Format())).IsEqualTo(notice);

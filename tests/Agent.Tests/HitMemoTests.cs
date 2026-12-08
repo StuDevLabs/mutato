@@ -1,7 +1,7 @@
 using Mutato;
 using Mutato.Cli;
 
-namespace Cli.Tests;
+namespace Agent.Tests;
 
 /// <summary>
 /// The coverage pass's per-hit cost. A schema in a hot loop calls <see cref="MutantContext.Hit"/>
