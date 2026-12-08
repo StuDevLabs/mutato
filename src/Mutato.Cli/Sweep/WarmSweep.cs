@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Threading.Channels;
 using Mutato.Cli.Coverage;
-using Mutato.Cli.History;
 using Mutato.Cli.Model;
 using Mutato.Cli.Presentation;
 using Mutato.Cli.Tracing;
@@ -1960,7 +1959,7 @@ internal sealed class WarmSweep
             // Anything else the read ends in after a warm pass (a failure no test is named for, a timeout, an
             // under-run, no answer at all) has no test to check, so it can't stand as a kill either.
             var freshEnd = killRecheck
-                ? RunHistory.FreshRead(res is not null, res?.Failed ?? 0, res?.Cancelled ?? false,
+                ? MutantDecision.FreshRead(res is not null, res?.Failed ?? 0, res?.Cancelled ?? false,
                     res is { } read && read.UnderRan(tests.Length), res?.KilledBy is not null)
                 : FreshReadEnd.Passed;
             bool killRecheckToCold = killRecheck && coldQueue is not null && !abort.IsCancellationRequested
@@ -1996,7 +1995,7 @@ internal sealed class WarmSweep
                     poisonedBy ??= recheckKiller;
                 }
                 killRecheckToCold = KillRecheckControlFails
-                    || !RunHistory.KillRecheckStands(replayPassed, passesAlone);
+                    || !MutantDecision.KillRecheckStands(replayPassed, passesAlone);
             }
             // A file read's tests aren't the suite's: one can fail after another whatever the mutant does, where a test
             // the read left out would have reset what the first left behind. Neither a clean replay nor the test
@@ -2030,7 +2029,7 @@ internal sealed class WarmSweep
             bool freshUnvetted = killRecheck && !killRecheckToCold && freshEnd != FreshReadEnd.Passed
                 && abort.IsCancellationRequested
                 && !(freshEnd == FreshReadEnd.NamedKill
-                    && RunHistory.KillStandsOnAbort(
+                    && MutantDecision.KillStandsOnAbort(
                         replayPassed,
                         KillRecheckControlFails,
                         fileRead,

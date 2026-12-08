@@ -224,30 +224,30 @@ public class FirstTouchMarkTests
     public async Task A_fresh_read_kill_stands_only_with_a_run_showing_the_test_needed_the_mutant()
     {
         // The clean replay passed in the fresh worker: the test needed the mutant to fail.
-        await Assert.That(RunHistory.KillRecheckStands(replayPassed: true, passesAloneUnmutated: false)).IsTrue();
+        await Assert.That(MutantDecision.KillRecheckStands(replayPassed: true, passesAloneUnmutated: false)).IsTrue();
         // The replay failed there (the mutant built a cache in that worker), but the test passes alone in a new worker
         // with no mutant: the mutant failed it. The first-touch case the read exists for.
-        await Assert.That(RunHistory.KillRecheckStands(replayPassed: false, passesAloneUnmutated: true)).IsTrue();
+        await Assert.That(MutantDecision.KillRecheckStands(replayPassed: false, passesAloneUnmutated: true)).IsTrue();
         // It fails alone with no mutant too (it needs a sibling's setup): no evidence, so a cold run decides.
-        await Assert.That(RunHistory.KillRecheckStands(replayPassed: false, passesAloneUnmutated: false)).IsFalse();
+        await Assert.That(MutantDecision.KillRecheckStands(replayPassed: false, passesAloneUnmutated: false)).IsFalse();
     }
 
     [Test]
     public async Task An_aborted_fresh_read_kill_stands_only_with_the_vetting_it_already_has()
     {
         // A passing clean replay vouches for a recheck's kill whatever comes after it.
-        await Assert.That(RunHistory.KillStandsOnAbort(replayPassed: true, controlFails: false, fileRead: false,
+        await Assert.That(MutantDecision.KillStandsOnAbort(replayPassed: true, controlFails: false, fileRead: false,
             fileControlClean: false)).IsTrue();
         // A first-touch file read also needs its file's tests to have passed with no mutant active: an abort after
         // the replay passed but before that control ran leaves it Pending.
-        await Assert.That(RunHistory.KillStandsOnAbort(replayPassed: true, controlFails: false, fileRead: true,
+        await Assert.That(MutantDecision.KillStandsOnAbort(replayPassed: true, controlFails: false, fileRead: true,
             fileControlClean: false)).IsFalse();
-        await Assert.That(RunHistory.KillStandsOnAbort(replayPassed: true, controlFails: false, fileRead: true,
+        await Assert.That(MutantDecision.KillStandsOnAbort(replayPassed: true, controlFails: false, fileRead: true,
             fileControlClean: true)).IsTrue();
         // No passing replay, or a control set to fail: nothing vouches for it on the way out.
-        await Assert.That(RunHistory.KillStandsOnAbort(replayPassed: false, controlFails: false, fileRead: true,
+        await Assert.That(MutantDecision.KillStandsOnAbort(replayPassed: false, controlFails: false, fileRead: true,
             fileControlClean: true)).IsFalse();
-        await Assert.That(RunHistory.KillStandsOnAbort(replayPassed: true, controlFails: true, fileRead: false,
+        await Assert.That(MutantDecision.KillStandsOnAbort(replayPassed: true, controlFails: true, fileRead: false,
             fileControlClean: false)).IsFalse();
     }
 
@@ -289,7 +289,7 @@ public class FirstTouchMarkTests
     public async Task Only_a_named_kill_of_a_fresh_read_can_stand_and_only_a_clean_pass_survives()
     {
         static FreshReadEnd Read(bool answered = true, int failed = 0, bool cancelled = false, bool underRan = false,
-            bool named = false) => RunHistory.FreshRead(answered, failed, cancelled, underRan, named);
+            bool named = false) => MutantDecision.FreshRead(answered, failed, cancelled, underRan, named);
 
         await Assert.That(Read()).IsEqualTo(FreshReadEnd.Passed);
         // A named test failed: the clean replay, or its vet, decides whether the kill stands.

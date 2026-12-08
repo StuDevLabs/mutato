@@ -29,7 +29,7 @@ reference to the agent, and the agent carries nothing extra into the suite's pro
 
 ## The CLI process today
 
-`Mutato.Cli` holds 43,008 of the 67,026 lines in `src/`, in one folder and namespace per module below. `Run/`'s
+`Mutato.Cli` holds 43,007 of the 67,025 lines in `src/`, in one folder and namespace per module below. `Run/`'s
 `Orchestrator.cs` and `Orchestrator.Suite.cs` are 2,681 lines of that, with `DriveLaneAsync` at about 1,060 lines.
 Every other module has some code inside them.
 
@@ -46,9 +46,9 @@ what moves out of `Orchestrator`.
 | **Scope** | Which mutants are in: `--since`, `--files`, filters. | `MutantScope From(...)` | `GitScope` `AbbreviatedHash` `LineDiff` `GitDirs` | 1,015 |
 | **Build** | Instrumented builds, the catalog, output-folder copies, precompile. | `SuiteBuild.Run(RunPlan) → BuildOutput`, `RunBuild.Join` | `SuiteBuild` `RunBuild` `BuildTooling` `BuildTimeline` `InstrumentCache` `InstrumentationRecovery` `Precompile` `OutputFolder*` | 4,068 |
 | **Coverage** | The baseline and coverage passes, and routing each mutant (warm, cold, first-touch, uncovered). | `CoverAsync(Suite, RunBuild) → SuiteCoverage` | `CoverageMap` `FirstTouchScan` `BaselineFailures` `RecheckLeak` `SharedFailures` `IsolationAudit` `SuiteBaseline` `SuiteRoutes` + `SuiteRun.CoverAsync`/`Mine` | 1,900 |
-| **History** | Remembering verdicts between runs, and saying when one may be reused. | `Priors For(MutantKey)`, `Reuse(...)`, `Save(...)` | `RunHistory` `HistoryStore` `TestCodeFingerprint` `VerdictEpoch` `IdBases` `RecheckMemory` `HistoryReuse` + `MergeObserved` | 4,014 |
+| **History** | Remembering verdicts between runs, and saying when one may be reused. | `Priors For(MutantKey)`, `Reuse(...)`, `Save(...)` | `RunHistory` `HistoryStore` `TestCodeFingerprint` `VerdictEpoch` `IdBases` `RecheckMemory` `HistoryReuse` + `MergeObserved` | 3,975 |
 | **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `SweepAsync(SuiteCoverage, Priors) → readings` | `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` `WarmSweep` (with `DriveLaneAsync`) `WarmKills` `HeldKill` `SnapshotKill` `SweepStats` `ColdSweep` `ColdPhaseOutcome` `Rechecks` (the audit, shared-failure, snapshot and alone passes) | 7,561 |
-| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle(WarmReading) → Settlement`, `SuiteVerdicts.Merge` | `MutantDecision` (a warm reading, answered or not) `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `VerdictLedger` + the rest of the policy inside `DriveLaneAsync` | 1,087 |
+| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle(WarmReading) → Settlement`, `SuiteVerdicts.Merge` | `MutantDecision` (a warm reading, answered or not) `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `VerdictLedger` + the rest of the policy inside `DriveLaneAsync` | 1,120 |
 | **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `ReportSchema` `ReportTests` `MutantPresenter` `RunReport` `ReportContext` | 4,742 |
 | **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. The only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `BuildProgress` | 5,310 |
 | **Tracing** | The opt-in run trace. | `RunTrace` | `RunTrace` `RunTraceListener` | 784 |
@@ -146,7 +146,9 @@ Every step is a separate PR with no behaviour change, except 7 and 8.
    so it moves in step 7.
 7. **Typed hand-offs, Sweep and Verdicts** (#723): routing first (`SuiteRoutes.Route` returns where each mutant is
    read, with its own tests), then `Lane` + `MutantDecision`, then the cold phase. `MutantDecision.Settle` and
-   `SettleUnanswered` decide a warm reading, answered or not; the fresh-read vetting and the recheck plan follow.
+   `SettleUnanswered` decide a warm reading, answered or not, and the fresh-read vetting rules (`FreshRead`,
+   `KillRecheckStands`, `KillStandsOnAbort`) sit beside them. The lane still sequences the vetting's control runs
+   and plans which rechecks run.
 8. **Effects at the edges**: process exits and console writes move to `Commands` and `Presentation`.
 
 ## Decided

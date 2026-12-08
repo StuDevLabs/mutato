@@ -190,6 +190,14 @@ internal sealed record Settlement(Settled Kind, Verdict Verdict, string Trace)
     }
 }
 
+/// <summary>How a fresh read of last run's kill ended (<see cref="MutantDecision.FreshRead"/>).</summary>
+internal enum FreshReadEnd : byte
+{
+    Passed,
+    NamedKill,
+    Unvouched,
+}
+
 /// <summary>
 /// Turns a warm lane's readings into a verdict, with no I/O: the lane runs the worker and the rechecks, then asks this
 /// what to record and what to do next.
@@ -204,6 +212,31 @@ internal static class MutantDecision
     public static bool IsDeadlineKill(RunResult r) =>
         IsGuardKill(r) || r is { Cancelled: false, Failed: > 0 }
         && r.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) == true;
+
+    /// <summary>Whether a kill in the fresh read of a survivor the history saw killed last run stands: its
+    /// failing test passed a clean replay in that worker with no mutant active, or passes alone twice in a new worker with
+    /// no mutant active. A replay in the same worker can fail because the mutant built a cache there; a test that also
+    /// fails alone fails whatever the mutant does (it needs a sibling's setup), so a cold full-suite run decides.</summary>
+    public static bool KillRecheckStands(bool replayPassed, bool passesAloneUnmutated) =>
+        replayPassed || passesAloneUnmutated;
+
+    /// <summary>Whether a fresh read's named kill stands when the run aborts before the rest of its vetting runs: only
+    /// with a clean replay that passed, and for a first-touch file read, only once its file's tests also passed
+    /// in the read's order with no mutant active, since a passing replay doesn't rule out one test failing after
+    /// another. Anything else is left Pending.</summary>
+    public static bool KillStandsOnAbort(bool replayPassed, bool controlFails, bool fileRead, bool fileControlClean) =>
+        replayPassed && !controlFails && (!fileRead || fileControlClean);
+
+    /// <summary>How a fresh read of a survivor the history saw killed last run ended, for what decides it: it
+    /// passed, so the survivor stands; a named test failed, which the clean replay or its vet then checks
+    /// (<see cref="KillRecheckStands"/>); or anything else, with no test to check (a failure no test is named for, a
+    /// timeout, covering tests that under-ran, a worker that answered nothing), so a cold full-suite run decides.
+    /// </summary>
+    public static FreshReadEnd FreshRead(bool answered, int failed, bool cancelled, bool underRan, bool killerNamed) =>
+        !answered ? FreshReadEnd.Unvouched
+            : failed == 0 && !cancelled ? (underRan ? FreshReadEnd.Unvouched : FreshReadEnd.Passed)
+                : failed > 0 && !cancelled && killerNamed ? FreshReadEnd.NamedKill
+                    : FreshReadEnd.Unvouched;
 
     /// <summary>Whether a warm timeout is withdrawn and re-run once later in the sweep: yes, the first time,
     /// unless a fresh read's timeout went on to a cold full-suite run, which decides it; a warm rerun as well would

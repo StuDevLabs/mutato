@@ -21,14 +21,6 @@ internal enum HistoryRoute : byte
     Cold = 3,
 }
 
-/// <summary>How a fresh read of last run's kill ended (<see cref="RunHistory.FreshRead"/>).</summary>
-internal enum FreshReadEnd : byte
-{
-    Passed,
-    NamedKill,
-    Unvouched,
-}
-
 /// <summary>What a run concluded about a mutant: a kill a test scored, a kill by hanging (a timeout or a run
 /// that never answered — inferred, never watched), or a survivor.</summary>
 internal enum HistoryVerdict : byte
@@ -588,31 +580,6 @@ internal sealed class RunHistory
             || (e.Route == route
                 ? e.Covering == covering
                 : e.Route == HistoryRoute.Cold && e.Covering == coldCovering && src.Suite == suite));
-
-    /// <summary>Whether a kill in the fresh read of a survivor <see cref="KilledLastRun"/> picked stands: its
-    /// failing test passed a clean replay in that worker with no mutant active, or passes alone twice in a new worker with
-    /// no mutant active. A replay in the same worker can fail because the mutant built a cache there; a test that also
-    /// fails alone fails whatever the mutant does (it needs a sibling's setup), so a cold full-suite run decides.</summary>
-    public static bool KillRecheckStands(bool replayPassed, bool passesAloneUnmutated) =>
-        replayPassed || passesAloneUnmutated;
-
-    /// <summary>Whether a fresh read's named kill stands when the run aborts before the rest of its vetting runs: only
-    /// with a clean replay that passed, and for a first-touch file read, only once its file's tests also passed
-    /// in the read's order with no mutant active, since a passing replay doesn't rule out one test failing after
-    /// another. Anything else is left Pending.</summary>
-    public static bool KillStandsOnAbort(bool replayPassed, bool controlFails, bool fileRead, bool fileControlClean) =>
-        replayPassed && !controlFails && (!fileRead || fileControlClean);
-
-    /// <summary>How a fresh read of a survivor <see cref="KilledLastRun"/> picked ended, for what decides it: it
-    /// passed, so the survivor stands; a named test failed, which the clean replay or its vet then checks
-    /// (<see cref="KillRecheckStands"/>); or anything else, with no test to check (a failure no test is named for, a
-    /// timeout, covering tests that under-ran, a worker that answered nothing), so a cold full-suite run decides.
-    /// </summary>
-    public static FreshReadEnd FreshRead(bool answered, int failed, bool cancelled, bool underRan, bool killerNamed) =>
-        !answered ? FreshReadEnd.Unvouched
-            : failed == 0 && !cancelled ? (underRan ? FreshReadEnd.Unvouched : FreshReadEnd.Passed)
-                : failed > 0 && !cancelled && killerNamed ? FreshReadEnd.NamedKill
-                    : FreshReadEnd.Unvouched;
 
     /// <summary>The route and covering key the history records a verdict under: as the run planned, unless a fresh read
     /// sent it on to a cold full-suite run, which the whole suite decided, so it is a cold verdict, reusable only
