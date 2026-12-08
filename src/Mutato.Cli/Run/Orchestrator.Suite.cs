@@ -77,10 +77,7 @@ internal static partial class Orchestrator
         }
         /// <summary>The mutants this suite's sweep would run as routed, before anything is reused or dropped: what a
         /// survivor's history entry records as decided by it.</summary>
-        public HashSet<int> Runs
-        {
-            get; private set;
-        } = [];
+        public HashSet<int> Runs => Routes.Runs;
         /// <summary>The coverage pass and routing, then the sweep, in wall time, for the summary's line per suite.
         /// </summary>
         public TimeSpan CoverWall
@@ -202,14 +199,13 @@ internal static partial class Orchestrator
         {
             get; private set;
         }
-        public List<Mutant> Warm
+        /// <summary>Where this suite reads each mutant, once <see cref="Route"/> has run.</summary>
+        public SuiteRoutes Routes
         {
             get; private set;
-        } = [];
-        public List<Mutant> Cold
-        {
-            get; private set;
-        } = [];
+        } = SuiteRoutes.None();
+        public List<Mutant> Warm => Routes.Warm;
+        public List<Mutant> Cold => Routes.Cold;
         public LoadedHistory? History
         {
             get; private set;
@@ -237,23 +233,10 @@ internal static partial class Orchestrator
         {
             get; private set;
         } = [];
-        public FirstTouchScan FirstTouch
-        {
-            get; private set;
-        } = null!;
-        public List<Mutant> WarmFirst
-        {
-            get; private set;
-        } = [];
-        public List<Mutant> OffFlow
-        {
-            get; private set;
-        } = [];
-        /// <summary>The mutants in <see cref="WarmFirst"/> for a hit under a type initializer alone.</summary>
-        public HashSet<int> TypeInitFirst
-        {
-            get; private set;
-        } = [];
+        public FirstTouchScan FirstTouch => Routes.FirstTouch;
+        public List<Mutant> WarmFirst => Routes.WarmFirst;
+        public List<Mutant> OffFlow => Routes.OffFlow;
+        public HashSet<int> TypeInitFirst => Routes.TypeInitFirst;
         public bool RecheckUnanswered
         {
             get; private set;
@@ -264,26 +247,14 @@ internal static partial class Orchestrator
         {
             get;
         } = new();
-        public List<Mutant> WarmCovered
-        {
-            get; private set;
-        } = [];
-        public int NoCoverage
-        {
-            get; private set;
-        }
+        public List<Mutant> WarmCovered => Routes.WarmCovered;
+        public int NoCoverage => Routes.NoCoverage;
         public TimeSpan TCoverage
         {
             get; private set;
         }
-        public Dictionary<int, HistoryRoute> RouteOf
-        {
-            get;
-        } = new();
-        public HashSet<int> WarmFirstRouted
-        {
-            get; private set;
-        } = [];
+        public Dictionary<int, HistoryRoute> RouteOf => Routes.RouteOf;
+        public HashSet<int> WarmFirstRouted => Routes.WarmFirstRouted;
 
         // ---- the sweep ---------------------------------------------------------------------------------------------
         public ReuseOutcome? Reuse
@@ -808,58 +779,8 @@ internal static partial class Orchestrator
                         : ""));
             }
 
-            // Type-initialization code: .cctor bodies and initializers by name, plus the helpers only
-            // they reach (StaticInitReach in csc-mutato). Each runs once per process, before any warm
-            // mutant is active, so a warm lane would report it Survived without ever running it.
-            // A lazy static initialization (LazyStaticInit) runs its check on every call, but only
-            // the first decides anything, and a warm lane has made that one before the mutant is active.
-            Cold = catalog.Where(m => m.RunsOncePerProcess).ToList();
-            Warm = catalog.Where(m => !m.RunsOncePerProcess).ToList();
-            var (warm, cold) = (Warm, Cold);
-
-            // A static-init-only helper is routed cold by inference, unlike a .cctor body, so it only
-            // needs the cold run if the coverage pass saw it execute. One it never saw (a branch
-            // initialization never takes, a type no test touches) stays warm, where it is scored
-            // NoCoverage: a green cold run would call it a survivor though the site never ran.
-            // Initialization during discovery still counts: coverage records it under "*".
-            // A lazy static initialization is routed the same way, by syntax, and owes the same coverage.
-            // In a run with several suites a .cctor body owes it too (ADR 0002): a suite whose tests never load the type
-            // would pay a full-suite cold run for it and score a survivor it never ran.
-            var unrunHelpers = cold.Where(
-                m => (Several || m.IsStaticInit || m.IsLazyInit) && !coverage.Map.ContainsKey(m.Id)).ToList();
-            if (unrunHelpers.Count > 0)
-            {
-                var back = unrunHelpers.ToHashSet();
-                cold.RemoveAll(back.Contains);
-                warm.AddRange(unrunHelpers);
-            }
-
-            // "*" is the runtime's process sentinel: the mutant executed where no test was
-            // attributable — fixture construction, ASP.NET host startup, TestServer request
-            // threads (the ambient test context doesn't flow there). No uid list can re-run
-            // that context: a warm host matches nothing on "*", runs zero tests, and the
-            // passed-count gate can only guess. Like .cctor mutants these are not warm-schedulable — replay each
-            // against the FULL suite in a fresh process (the cold phase), where startup
-            // re-executes and the verdict is observed, not inferred.
-            //
-            // That reasoning needs the mutant to have ONLY "*". One that also has named covering tests
-            // can be run warm against those first: a test failing there is an observed kill, so
-            // only a mutant that gets through them still owes the cold run that replays "*".
-            var starCovered = warm.Where(
-                m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel)).ToList();
-            if (starCovered.Count > 0)
-            {
-                var starOnly = starCovered.Where(m => coverage.Map[m.Id].Length == 1).ToList();
-                var reroute = starOnly.ToHashSet();
-                warm.RemoveAll(reroute.Contains);
-                cold.AddRange(starOnly);
-                ui.Note(
-                    $"  {starCovered.Count} mutant(s) covered outside any test context (fixture/app-startup) → {starOnly.Count} cold full-suite runs, "
-                    + $"{starCovered.Count - starOnly.Count} warm first on their named tests, cold only if they survive");
-            }
-
-            // The run history: what earlier runs learned about each mutant. Read before the first-touch
-            // scan, which takes the marks earlier runs left.
+            // The run history: what earlier runs learned about each mutant. Read before routing, whose first-touch
+            // scan takes the marks earlier runs left.
             // Named by the file of the first target this suite reaches.
             History = (Plan.HistoryPaths?[Reach[0]] ?? Plan.HistoryPath) is { } historyPath && historyFile is not null
                 && historyKeys is not null
@@ -888,15 +809,6 @@ internal static partial class Orchestrator
                 .Concat(coverage.Names.Uids).Distinct()
                 .Select(coverage.Names.NameOf).Append(CoverageMap.Sentinel + "\0" + AllCodeOf(k)))).ToArray();
 
-            // 2b. First-touch-only reroute. Diff the two unmutated coverage passes: a mutant
-            // covered in pass 1 and absent in pass 2 lives in code that executes ONCE per process —
-            // behind a static memo, a Lazy<T>, one-time registration. A warm lane can never evaluate it
-            // honestly, because by the time the lane reaches it some earlier mutant has already filled
-            // the cache: the mutation goes inert (a false Survivor), and the leftovers it froze go on to
-            // falsely kill the equivalent mutants that share the lane. This generalises the .cctor
-            // reroute above from a NAME CHECK to a MEASUREMENT, so it also catches the cases a name
-            // cannot see. The fix is the same: evaluate them in a fresh process, where they are the
-            // first toucher and the verdict is observed rather than inferred.
             ColdBudget = ColdBudget.For(baseline.SuiteWallMs);
             // The history's answer names mutants by key; this run's ids for them.
             IReadOnlySet<int>? rememberedFirstTouch = null;
@@ -914,37 +826,8 @@ internal static partial class Orchestrator
                         && history.File.Entries.TryGetValue(key, out var e)
                         && RunHistory.MarkedFirstTouch(e, FirstTouchKeyOf(m), HistoryHost, SetupOf(m)))
                     .Select(m => m.Id).ToHashSet();
-            FirstTouch = new FirstTouchScan(
-                RecheckView,
-                coverage.Map,
-                warm,
-                cold,
-                Plan.Workers,
-                ColdBudget.EstimatedRunMs,
-                rememberedFirstTouch,
-                MarkedFirstTouch);
-            FirstTouch.Apply(ui);
-
-            // After the scan: one it just moved cold is decided there and has nothing to confirm.
-            // Off-flow kills still repeat in a fresh worker, as warm-first ones do: this is pooled-context
-            // code, where a lane's leftovers are likeliest to show.
-            (WarmFirst, OffFlow) = CoverageMap.RouteByAttribution(
-                warm,
-                EnvKnobs.TypeInitFirst.Value == "0" ? coverage with { TypeInit = new HashSet<int>() } : coverage,
-                FirstTouch.AllFirstTouch);
-            if (OffFlow.Count > 0)
-            {
-                ui.Note(
-                    $"  {OffFlow.Count} mutant(s) hit off their test's async flow, attributed to the test running then → warm, no cold run");
-            }
-            TypeInitFirst = WarmFirst.Where(m => coverage.TypeInit.Contains(m.Id)
-                && !(coverage.Map.TryGetValue(m.Id, out var tests) && tests.Contains(CoverageMap.Sentinel)))
-                .Select(m => m.Id).ToHashSet();
-            if (TypeInitFirst.Count > 0)
-            {
-                ui.Note($"  {TypeInitFirst.Count} mutant(s) also ran under a type initializer, whose result other tests read without "
-                    + "being credited → warm first on their named tests, cold only if they survive");
-            }
+            Routes = SuiteRoutes.Route(catalog, coverage, Several, RecheckView, Plan.Workers, ColdBudget.EstimatedRunMs,
+                rememberedFirstTouch, MarkedFirstTouch, typeInitFirst: EnvKnobs.TypeInitFirst.Value != "0", ui, Ledger);
             RecheckUnanswered = ((Plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
                     q => q.Outcome != QuirkOutcome.Applied))
                 && !FirstTouch.Ran;
@@ -956,30 +839,17 @@ internal static partial class Orchestrator
                     "  ! --recheck: the second unmutated pass did not complete — no idempotence check, no first-touch scan");
             }
 
-            WarmCovered = CoverageMap.MarkCoverage(warm, coverage.Map, Ledger);
             TCoverage = sw.Elapsed;
-            NoCoverage = warm.Count - WarmCovered.Count;
             if (ui.WantsCoverage)
             {
                 // Named tests only: the sentinel is code run outside any test, which routes a mutant but is no test.
                 var reached = WarmCovered.Select(m => m.Id).ToHashSet();
                 ui.CoverageKnown(
-                    warm.Where(m => !reached.Contains(m.Id)).Select(m => m.Id).ToList(),
+                    Warm.Where(m => !reached.Contains(m.Id)).Select(m => m.Id).ToList(),
                     catalog.Where(m => coverage.Map.ContainsKey(m.Id)).ToDictionary(
                         m => m.Id,
                         m => coverage.Map[m.Id].Count(t => t != CoverageMap.Sentinel)));
             }
-
-            WarmFirstRouted = WarmFirst.Select(m => m.Id).ToHashSet();
-            foreach (var m in WarmCovered)
-            {
-                RouteOf[m.Id] = WarmFirstRouted.Contains(m.Id) ? HistoryRoute.WarmFirst : HistoryRoute.Warm;
-            }
-            foreach (var m in cold)
-            {
-                RouteOf[m.Id] = HistoryRoute.Cold;
-            }
-            Runs = WarmCovered.Concat(cold).Select(m => m.Id).ToHashSet();
         }
 
         /// <summary>Before the sweep: an earlier suite killed these, so this one doesn't run them (ADR 0002).</summary>
