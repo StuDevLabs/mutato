@@ -1,7 +1,7 @@
 namespace Mutato;
 
 /// <summary>
-/// The gated mutation operators (#191): rows that clear the rubric's law-gates but fail a
+/// The gated mutation operators: rows that clear the rubric's law-gates but fail a
 /// Stage-2 noise/value floor, so each ships behind its own opt-in flag. A closed set with
 /// ONE canonical name per row — the CLI flag (<c>--collection-literals</c>), the config's
 /// <c>operators</c> entry (<c>collection-literals</c>) and the wire CSV (<c>MUTATO_GATED</c>) are all the same
@@ -100,18 +100,10 @@ internal static class GatedOperators
 
     /// <summary>Whether <paramref name="frontEnd"/> actually acts on a row. Not decoration:
     /// the CLI warns up front about a flag the target's wrapper ignores
-    /// (<see cref="InstrumentationRequest.UnhonouredBy"/>), and until #357 every gated row
-    /// was fsc-only, so that warning could be written as one blanket "C# honours none of
-    /// them". <see cref="GuardRemoval"/> is the first csc row, so the question is now
-    /// per-operator and has to be answered here — beside the name — rather than inferred at
-    /// the warning site. <see cref="AssignmentRemoval"/> (#361) is the second csc row and
-    /// <see cref="CallRemoval"/> (#418) the third; <see cref="LinqUnwrap"/> (#415) follows. <see cref="ForceConditionals"/> (#453) is the
-    /// first row both front-ends honour, which is why this is a predicate over a pair rather
-    /// than one front-end per row; <see cref="PatternConstants"/> is the second, its C# half
-    /// mirroring the F# one's name and semantics. <see cref="MathMethods"/> (#419) and
-    /// <see cref="DateTimeUnits"/> (#420) are csc rows: F# ships its copy of both tables
-    /// default-on, ungated. <see cref="NumericUnary"/> (#417) is a csc row, and so is
-    /// <see cref="ForIncrements"/> (#527).</summary>
+    /// (<see cref="InstrumentationRequest.UnhonouredBy"/>), so the question is per-operator
+    /// and is answered here, beside the name, rather than inferred at the warning site. Some
+    /// rows one front-end honours and some both, so this is a predicate over a pair rather
+    /// than one front-end per row.</summary>
     public static bool HonouredBy(GatedOperator op, InstrumentationFrontEnd frontEnd) => op switch
     {
         GatedOperator.ForceConditionals or GatedOperator.PatternConstants => true,
@@ -128,7 +120,7 @@ internal static class GatedOperators
 
     /// <summary>Inverse of <see cref="Csv"/>. Unknown names are dropped — same outcome as
     /// the F# consumer, where a set-membership check simply never hits them; either way the
-    /// defaults stay closed (#191's contract: a gated row must never turn itself on).</summary>
+    /// defaults stay closed (a gated row must never turn itself on).</summary>
     public static IReadOnlySet<GatedOperator> Parse(string? csv)
     {
         var on = new HashSet<GatedOperator>();

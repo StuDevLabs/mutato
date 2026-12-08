@@ -3,7 +3,7 @@
   <!-- The in-process xUnit v3 3.x driver: Mutato.XunitDriver's source, built against the FIRST 3.x release. The agent
        loads it where the suite's own xUnit is the only xUnit, binding each reference by name, so this version is
        a floor: any 3.x suite binds its own copy, and an API missing from it fails at the call. Keep it at 3.0.0
-       (renovate.json excludes it). The 4.x build is Mutato.XunitDriver; one source, two majors (#729). -->
+       (renovate.json excludes it). The 4.x build is Mutato.XunitDriver; one source, two majors. -->
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

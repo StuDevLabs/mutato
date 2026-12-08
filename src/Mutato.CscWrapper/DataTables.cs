@@ -6,7 +6,7 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 sealed partial class SchemataRewriter
 {
     // ======================================================================
-    //  Static data tables (A3) — see docs/DATA-TABLE-MUTANTS.md
+    //  Static data tables — see docs/DATA-TABLE-MUTANTS.md
     // ======================================================================
     // A large `static readonly` collection of literals (stop-word list, lookup table,
     // denylist) is DATA, not logic: mutating each element to "" produces N noisy,
@@ -160,21 +160,21 @@ sealed partial class SchemataRewriter
     // unary-signed literal, a constant expression, an object creation or tuple whose arguments and initializer
     // values are themselves data (new("string", format: "date"), new(), ("AElig", 0xC6, null)), or a dictionary/indexer entry
     // `[key] = value` whose VALUE is data (the key is table structure, not mutated content).
-    // This lets A3 collapse lookup tables of small record/struct values, not just tables of
+    // So lookup tables of small record/struct values collapse too, not just tables of
     // bare literals — a static `Dictionary<K, V>` of `new(...)` entries is data, not logic.
     private bool IsDataEntry(ExpressionSyntax e) => e switch
     {
         LiteralExpressionSyntax => true, // string / numeric / bool / char / null
-        // string.Empty is "" spelled as a field (#528): data wherever "" is.
+        // string.Empty is "" spelled as a field: data wherever "" is.
         MemberAccessExpressionSyntax ma when IsStringEmpty(ma) => true,
         PrefixUnaryExpressionSyntax { Operand: LiteralExpressionSyntax } u when u.IsKind(
             SyntaxKind.UnaryMinusExpression) || u.IsKind(SyntaxKind.UnaryPlusExpression) => true,
-        // A tuple of data (`("AElig", 0xC6, null)`, #804) is the same record as `new Entry("AElig", 0xC6, null)`.
+        // A tuple of data (`("AElig", 0xC6, null)`) is the same record as `new Entry("AElig", 0xC6, null)`.
         TupleExpressionSyntax t => t.Arguments.All(a => IsDataEntry(a.Expression)),
         // `[key] = value` dictionary/indexer initializer (ImplicitElementAccess LHS). Property
         // initializers (`Prop = x`, an IdentifierName LHS) are deliberately NOT matched.
-        // A value that names a member (a reference, an enum member, a const, a constant collection: #684,
-        // #804, #827) also needs data keys: a computed key (`[prefix + "a"] = Kind.A`) is logic the collapse
+        // A value that names a member (a reference, an enum member, a const, a constant collection)
+        // also needs data keys: a computed key (`[prefix + "a"] = Kind.A`) is logic the collapse
         // would hide. Data spelled without a name keeps accepting any key.
         AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax lhs } a =>
             (IsDataEntry(a.Right) && NamesNoMember(a.Right))
@@ -187,9 +187,8 @@ sealed partial class SchemataRewriter
         BaseObjectCreationExpressionSyntax oc =>
             (oc.ArgumentList is null || oc.ArgumentList.Arguments.All(a => IsDataEntry(a.Expression)))
             && (oc.Initializer is null || oc.Initializer.Expressions.All(IsDataEntry)),
-        // Anything else the compiler folds to a constant is a literal spelled as an expression (#827): enum flags
-        // OR-ed together (AsmArm64's `Arm64SystemRegisterKind.MRS | Arm64SystemRegisterKind.MSR` ×1,375), a shifted
-        // or negated const, an enum member. It holds no logic a test of the table could reach other than the value
+        // Anything else the compiler folds to a constant is a literal spelled as an expression: enum flags
+        // OR-ed together, a shifted or negated const, an enum member. It holds no logic a test of the table could reach other than the value
         // itself; an entry that reads a static readonly field is not constant and keeps its per-entry mutants.
         _ => _model.GetConstantValue(e).HasValue,
     };
@@ -202,12 +201,12 @@ sealed partial class SchemataRewriter
                 && _model.GetSymbolInfo(n).Symbol is not (ITypeSymbol or INamespaceSymbol));
 
     // The VALUE of a keyed entry (`[key] = value`, or an Add-style entry after its key) is data
-    // when it is data, or a plain reference to a static member or static method (#684: SmartFormat's
-    // PluralRules, `{ "az", Singular }` ×149). Such an entry holds no logic of its own; the member
+    // when it is data, or a plain reference to a static member or static method
+    // (`{ "az", Singular }`). Such an entry holds no logic of its own; the member
     // it names keeps its own mutants. A reference is a bare name or a dotted chain of names, with
     // no call, index or `?.` in it. Locals, parameters and instance state are runtime values, not
     // data, so a table naming them keeps its per-key mutants. A constant collection of such values
-    // (#804: Starling's `["flex"] = [PropertyId.FlexGrow, PropertyId.FlexShrink, PropertyId.FlexBasis]`)
+    // (`["flex"] = [PropertyId.FlexGrow, PropertyId.FlexShrink, PropertyId.FlexBasis]`)
     // is data too: a collection expression or an unsized array creation whose every element is a
     // datum or a static reference (an enum member, a const). It is not itself a table entry: a
     // collection of collections stays per-element.
@@ -258,15 +257,13 @@ sealed partial class SchemataRewriter
     // Where a large literal collection is treated as DATA rather than logic:
     //   (a) a field or auto-property initializer: static (the classic reference table — its
     //       initializer runs in the .cctor, so these are the expensive cold mutants) or instance
-    //       (#770: sqids' settable `HashSet<string> BlockList { get; set; } = [ … ]`, 559 words; it
-    //       runs once per instance, but its entries are the same reference data), OR
+    //       (it runs once per instance, but its entries are the same reference data), OR
     //   (b) a collection the author DECLARED immutable by target type (ReadOnlySpan<T>,
     //       IReadOnlyList<T>, ImmutableArray<T>, FrozenSet<T>, …) — "effectively immutable"
     //       by construction, so it can't be an accumulator/buffer, wherever it lives.
     //   (c) a table factory: the collection is the whole body of a member that returns it, its only
     //       statement `return <table>;` or its expression body `=> <table>`. The member is the
-    //       table spelled as a call (Markdig's EmojiMapping.GetDefaultEmojiShortcodeToUnicode(),
-    //       1,603 pairs), so its entries are as much data as a static initializer's.
+    //       table spelled as a call, so its entries are as much data as a static initializer's.
     // A bare `int[]`/`List<T>` local that merely HAPPENS never to be mutated is NOT covered:
     // proving that needs whole-method flow analysis, and mutable-typed locals are a weaker
     // proxy for reference data (more likely an algorithm table whose entries are tested).

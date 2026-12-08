@@ -1,13 +1,11 @@
 using System.Text.Json;
 
-// ---------- recovery record (#430) — the catalog's missing denominator ----------
+// ---------- recovery record — the catalog's missing denominator ----------
 //
-// The catalog is a flat array of SURVIVING mutants, so everything the backstop throws away
-// left no trace but a MUTATO_LOG line. On Dekaf the backstop reverted RecordAccumulator.cs
-// whole (CS1028) and took 2,559 of ~5,600 candidates with it; the score was quoted against
-// the rest, and the scope line still named the lost file.
+// The catalog is a flat array of SURVIVING mutants, so without this record everything the
+// backstop throws away leaves no trace but a MUTATO_LOG line.
 //
-// The same `<catalog>.recovery` sidecar fsc-mutato writes (#238), field for field, so the
+// The same `<catalog>.recovery` sidecar fsc-mutato writes, field for field, so the
 // CLI's InstrumentationRecovery reads both front-ends unchanged. A sidecar rather than a
 // catalog field for the reason the F# side gives: the catalog is a JSON array at the top
 // level, and there is no additive change to one.

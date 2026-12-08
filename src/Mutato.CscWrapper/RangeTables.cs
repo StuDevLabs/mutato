@@ -4,28 +4,25 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 /// <summary>
-/// Range tables (#613, category <c>DataTable</c>). A long <c>||</c> chain of constant ranges on
+/// Range tables (category <c>DataTable</c>). A long <c>||</c> chain of constant ranges on
 /// one operand is a data table spelled as code:
 /// <code>
 /// c >= 0x05D0 &amp;&amp; c &lt;= 0x05EA || c >= 0x05F0 &amp;&amp; c &lt;= 0x05F4 || … || c == 0x05BE || …
 /// </code>
-/// Markdig's two generated RFC 3454 bidi tables (<c>CharHelper.IsRightToLeft</c> and
-/// <c>IsLeftToRight</c>, 23 and 293 ranges) gave 1,962 of its 3,124 survivors, every one a flip
-/// of one range edge or of one <c>&amp;&amp;</c>/<c>||</c>. No suite pins every edge of a Unicode
-/// table, the same reason a large static literal collection is collapsed (A3,
-/// docs/DATA-TABLE-MUTANTS.md), so such a chain is collapsed the same way: its per-term mutants
+/// A generated table (the RFC 3454 bidi ones, say) yields a survivor for every range edge and every
+/// <c>&amp;&amp;</c>/<c>||</c>. No suite pins every edge of a Unicode
+/// table, the same reason a large static literal collection is collapsed
+/// (docs/DATA-TABLE-MUTANTS.md), so such a chain is collapsed the same way: its per-term mutants
 /// are not emitted, and two mutants stand for the table.
 /// <list type="bullet">
 /// <item><c>range table (N ranges) -> (1 entry)</c>: only the first term is left, so every
-/// member past it reads false. A3's "table gutted to one entry".</item>
+/// member past it reads false.</item>
 /// <item><c>range table (N ranges) -> true</c>: every value is a member, so a test that checks a
 /// non-member reads true.</item>
 /// </list>
-/// Those are the two directions the killed per-term mutants took on the corpus: every kill
-/// inside a table of 11 or more ranges was a mutant that made the predicate wrong for many
-/// values (<c>&amp;&amp; -> ||</c>, <c>|| -> &amp;&amp;</c>, <c>&lt;= -> ></c>,
-/// <c>== -> !=</c>), and none was an edge flip (<c>>= -> ></c>, <c>&lt;= -> &lt;</c>): 0 kills of
-/// 651 edge mutants. <c>--data-detail</c> restores the per-term mutants as data coverage, as it
+/// Those are the two directions killed per-term mutants take: a mutant that makes the predicate
+/// wrong for many values (<c>&amp;&amp; -> ||</c>, <c>|| -> &amp;&amp;</c>, <c>&lt;= -> ></c>,
+/// <c>== -> !=</c>), never an edge flip (<c>>= -> ></c>, <c>&lt;= -> &lt;</c>). <c>--data-detail</c> restores the per-term mutants as data coverage, as it
 /// does for a collection table.
 ///
 /// The shape is held tight so a condition is never taken for a table: every term of the chain
@@ -35,13 +32,11 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 /// plain name, member or constant-indexed element; and more than
 /// <see cref="RangeTableMinRanges"/> terms are ranges (points don't count toward it). One term
 /// that is anything else (a call, a second operand, a nested <c>||</c> under an <c>&amp;&amp;</c>)
-/// and the chain mutates term by term as before.
+/// and the chain mutates term by term.
 ///
-/// The threshold is read off the corpus (docs/wayfinder/RANGE-TABLES.md): across 88 repos,
-/// every chain written as logic (ASCII letter, digit and hex classes) has 2 or 3 ranges, and its
-/// tests pin real edges (32 edge kills in 14 chains on the sweep's targets); the smallest table
-/// has 11 (Shouldly's <c>IsRtlChar</c>). Anything from 4 to 11 separates them; the collection
-/// tables' bound is reused so one number says where data starts.
+/// The threshold (docs/wayfinder/RANGE-TABLES.md): a chain written as logic (ASCII letter, digit
+/// and hex classes) has 2 or 3 ranges and tests that pin real edges, and a table has 11 or more.
+/// The collection tables' bound falls between, so one number says where data starts.
 /// </summary>
 sealed partial class SchemataRewriter
 {

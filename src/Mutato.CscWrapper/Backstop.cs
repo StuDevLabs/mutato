@@ -12,10 +12,10 @@ using Microsoft.CodeAnalysis.Text;
 /// occasionally-uncompilable code (LINQ return-type changes, target-typing, ...) without
 /// hand-proving each one — the real csc invocation that follows is then guaranteed to succeed.
 /// Every arm it drops and every file it reverts is entered in the <see cref="RecoveryLedger"/>,
-/// so the losses reach the CLI rather than only MUTATO_LOG (#430).
+/// so the losses reach the CLI rather than only MUTATO_LOG.
 /// <para>The source generators run again on every pass, over the mutated sources, because the
-/// real csc runs them there too: a generator that copies a method body (Zomp.SyncMethodGenerator's
-/// sync twins on FluentValidation, #564) compiles whatever the rewrite left in that body a second
+/// real csc runs them there too: a generator that copies a method body (a sync-twin
+/// generator) compiles whatever the rewrite left in that body a second
 /// time, in a generated tree. A mutant that breaks only the copy is pinned on its IsActive id there as
 /// anywhere. An error the copy can't pin is traced to the source files that declare its type:
 /// their await guard goes first (in a sync twin <c>await Guard(x)</c> loses its await and is a type
@@ -93,8 +93,7 @@ static class Backstop
         // absent HERE but present in the real csc build (which runs the generator). Without
         // this subtraction the backstop attributes those CS0103s to mutation, fails to pin
         // them on an IsActive() id, and reverts the whole file — silently dropping every valid
-        // mutant in it (first seen on Humanizer's ByteSize referencing a .yml-generated
-        // LocaleNumberFormattingOverrides). Signature-match by (file, id, message) so it
+        // mutant in it. Signature-match by (file, id, message) so it
         // survives the line/column shifts the rewrite introduces.
         //
         // Computed LAZILY: it needs a full extra bind of the baseline compilation, so a clean
@@ -159,9 +158,7 @@ static class Backstop
 
             // Only errors located inside a file WE rewrote, or in generator output (which may
             // copy one), are ours to fix. Binding the WHOLE
-            // program and filtering beats binding just the rewritten trees: measured on
-            // Polly.Core (65 of 178 trees mutated), per-tree semantic models took 1146-1252ms
-            // against 634-651ms for GetDiagnostics(), because the compilation-wide bind
+            // program and filtering beats binding just the rewritten trees, because the compilation-wide bind
             // parallelises across trees and the per-tree walk doesn't. Don't "optimise" this.
             var rawErrors = comp.GetDiagnostics()
                 .Where(d => d.Severity == DiagnosticSeverity.Error
@@ -500,9 +497,7 @@ sealed record GeneratorRun(GeneratorDriver Driver, IReadOnlyList<SyntaxTree> Tre
 
 /// <summary>
 /// Maps a backstop error in a rewritten file back to the user's source, so the recovery record
-/// names a line the user can open (#849: TestBase's <c>HttpResponseMessageShoulds.cs(40,110)</c> was
-/// reported in a 39-line file, and kalk's <c>MiscModule.cs(243,273)</c> on a line holding only
-/// <c>{</c>). The rewrite builds new nodes only where it changes something and carries every other
+/// names a line the user can open, not one of the rewritten file's. The rewrite builds new nodes only where it changes something and carries every other
 /// subtree over as it was, so a rewritten token or node that is incrementally identical to exactly
 /// one pristine one is that source, at the same offset. Where the error sits in a new node (a
 /// mutated copy, injected code), the nearest original code before it anchors the answer: the

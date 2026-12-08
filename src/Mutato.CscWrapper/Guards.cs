@@ -226,9 +226,8 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
     // so such a member keeps its arrow body: its mutants still run, without the recursion
     // guard, which is hardening rather than correctness. The same goes for a directive inside
     // the arrow clause: the conversion drops the `=>` token and resets the expression's leading
-    // trivia, so an `#endif` closing an `#if` around the constraint clause (CsvHelper's CsvRow)
-    // or an `#if` splitting the body (CsvValue's `=> #if NET false; #else … #endif`) was lost,
-    // and the backstop reverted the whole file.
+    // trivia, so an `#endif` closing an `#if` around the constraint clause or an `#if`
+    // splitting the body (`=> #if NET false; #else … #endif`) would be lost.
     private static bool Blockable(ArrowExpressionClauseSyntax arrow, SyntaxToken semicolon) =>
         !semicolon.LeadingTrivia.Any(t => t.IsDirective) && !arrow.DescendantTrivia().Any(t => t.IsDirective);
 

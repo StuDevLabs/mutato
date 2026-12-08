@@ -5,11 +5,11 @@ using Mutato;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 /// <summary>
-/// The pattern rows. Pattern operators (#416, category <c>Pattern</c>, default-on) flip a
+/// The pattern rows. Pattern operators (category <c>Pattern</c>, default-on) flip a
 /// pattern test: <c>x is P</c> ↔ <c>x is not P</c>, and the combinators <c>and</c> ↔
 /// <c>or</c>. Measured on four targets (docs/wayfinder/PATTERN-OPERATORS.md), they survive
 /// below the shipped set's rate. <c>--pattern-constants</c> (category <c>PatternConstant</c>,
-/// gated, #454) is the
+/// gated) is the
 /// C# half of the F# row of the same name: a string or char constant inside a pattern is
 /// blanked (<c>"b"</c> → <c>""</c>, <c>'b'</c> → <c>'\0'</c>).
 ///
@@ -96,8 +96,7 @@ sealed partial class SchemataRewriter
         // Bound on the pristine operand, like every other mutant, and on the pattern csc will
         // lex from the text: the binary `is` binds its right side as a type, but a bare name in
         // a pattern binds as an expression first, so a member of that name shadows the type
-        // there. A method makes it an error (#849: akka.net's `message is OnComplete` beside
-        // `OnComplete()`, CS0150; `e is TryPull` beside `TryPull()`, CS9135); a constant binds,
+        // there. A method makes it an error (CS0150, CS9135); a constant binds,
         // and the flip would test the constant. Unless the name, read as an expression, is the
         // type, the type is spelled in full.
         if (_model.GetTypeInfo(type).Type is not { TypeKind: not TypeKind.Error } tested)
@@ -236,9 +235,7 @@ sealed partial class SchemataRewriter
     // `and` -> `or` would make it so.
     //
     // `or` -> `and` between constants is refused: `"a" and "b"` never matches, so on a
-    // k-way chain it is one always-false mutant offered k - 1 times. Measured on Shouldly,
-    // where four of them survived beside the seven blanked constants of the same untested
-    // list (docs/wayfinder/PATTERN-OPERATORS.md).
+    // k-way chain it is one always-false mutant offered k - 1 times.
     private IEnumerable<PatternSlot> PatternSlots(PatternSyntax root, bool designationsOutside)
     {
         foreach (var b in root.DescendantNodesAndSelf().OfType<BinaryPatternSyntax>())

@@ -3,13 +3,12 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 /// <summary>
-/// Code inside a lazy initialization of a static field (#569): <c>F ??= init</c>,
+/// Code inside a lazy initialization of a static field: <c>F ??= init</c>,
 /// <c>F ?? (F = init)</c>, <c>if (F == null) { F = init; }</c> and the early-return
 /// <c>if (F != null) return F; F = init;</c> or <c>…; return F = init;</c> (the check, its exit and the fall-through assignment). The null check runs on every call, so the second
 /// coverage pass sees it and the first-touch scan never flags it; but only its first evaluation
 /// decides anything. Once the field is filled, a warm worker takes the same path whatever the
-/// mutant does, so a mutant there is inert and falsely survives (Pidgin's
-/// <c>if (_returnUnit == null)</c> flipped to <c>!=</c>). Routed cold, the mutant is active before
+/// mutant does, so a mutant there is inert and falsely survives. Routed cold, the mutant is active before
 /// the field is first filled.
 /// <para>
 /// Narrow on purpose, because a false hit costs a full-suite cold run per mutant: only a static
@@ -22,7 +21,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// The factory of a <c>System.Lazy</c> built during type initialization
 /// (<c>static readonly Lazy&lt;T&gt; F = new(() =&gt; …)</c>) is the same shape in a library type: it runs
 /// once per process, on the first <c>Value</c>. It is not part of type initialization, so the
-/// rewriter no longer names it <c>.cctor</c> (#608), and it is routed cold from here instead.
+/// rewriter doesn't name it <c>.cctor</c>; it is routed cold from here instead.
 /// </para>
 /// </summary>
 static class LazyStaticInit

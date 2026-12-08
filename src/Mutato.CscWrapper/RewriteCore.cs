@@ -69,7 +69,7 @@ static class RewriteCore
             // ARBITRARY user syntax, so an unforeseen Roslyn shape that throws here must be
             // contained to THIS file — WARN + leave it unmutated — not unwind to the top-level
             // catch, which drops the WHOLE project to original-source passthrough without writing
-            // the catalog (-> the orchestrator turns the empty catalog into exit 1, no report). #101.
+            // the catalog (-> the orchestrator turns the empty catalog into exit 1, no report).
             var catalogMark = catalog.Count;
             try
             {
@@ -95,7 +95,7 @@ static class RewriteCore
                     newRoot = new GuardRewriter().Visit(newRoot)!;
                 }
 
-                // Last: bracket type initialization (#825), in a file without mutants too, since a static default instance
+                // Last: bracket type initialization, in a file without mutants too, since a static default instance
                 // runs initializers that may live anywhere.
                 if (options.TypeInitBrackets)
                 {

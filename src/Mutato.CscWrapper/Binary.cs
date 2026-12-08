@@ -11,7 +11,7 @@ sealed partial class SchemataRewriter
 
     public override SyntaxNode? VisitBinaryExpression(BinaryExpressionSyntax node)
     {
-        // A long || chain of constant ranges is a data table (#613, RangeTables.cs). A directive
+        // A long || chain of constant ranges is a data table (RangeTables.cs). A directive
         // inside it would leave the collapse unemitted (Schemata), so that chain mutates per term.
         if (AsRangeTable(node) is { } table && ExprMutable(node) && !HasInnerDirective(node))
         {
@@ -71,7 +71,7 @@ sealed partial class SchemataRewriter
         // zero (`n * 0` -> `/`, CS0020) is a compile error rather than a mutant.
         ops.RemoveAll(op => FoldsToError(node, op));
         // A user type's & / | / && / || swap compiles only if the type has the counterpart
-        // (#849: Irony's BnfTerm defines `|` alone, CS0019 on `TRUE_KEYWORD | FALSE_KEYWORD`).
+        // (a type may define `|` alone: CS0019).
         // == and != always come in pairs (CS0216), and the numeric rows never see a user type.
         if (node.Kind() is SyntaxKind.BitwiseAndExpression or SyntaxKind.BitwiseOrExpression
                 or SyntaxKind.LogicalAndExpression or SyntaxKind.LogicalOrExpression
@@ -85,7 +85,7 @@ sealed partial class SchemataRewriter
             return rewritten;
         }
 
-        // Bitwise (#417): its rows join the same schema as the & <-> | swap, after it, so
+        // Bitwise: its rows join the same schema as the & <-> | swap, after it, so
         // the shipped rows keep their shape.
         // csc lexes the schema's text, so a bare binary operand of a Bitwise swap is
         // parenthesised: ^ -> & binds tighter than the ^ it replaces.
@@ -252,12 +252,11 @@ sealed partial class SchemataRewriter
     private bool IsUserDefinedOperator(ExpressionSyntax node) =>
         _model.GetSymbolInfo(node).Symbol is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator };
 
-    // Bitwise (#417) on integral operands only: bool & / | / ^ are Logical's (it already swaps
+    // Bitwise on integral operands only: bool & / | / ^ are Logical's (it already swaps
     // & <-> | there), and enums and nullables are left out like the numeric rows leave them.
     // A shift's count is an int whatever the left operand is. `|` gains no `^`: integral `|`
     // packs disjoint bit fields (`tag | (n << 2)`, `(x >> 15) | (x << 17)`), where the two
-    // agree, and on Snappier 10 of its 19 covered mutants survived, nearly all of them that
-    // equivalent (E50). Logical's `|` -> `&` stays the site's mutant.
+    // agree, so its survivors are nearly all equivalent. Logical's `|` -> `&` stays the site's mutant.
     private List<SyntaxKind> BitwiseCandidates(BinaryExpressionSyntax node)
     {
         var swaps = node.Kind() switch
@@ -308,11 +307,10 @@ sealed partial class SchemataRewriter
 
     // The compound swap is syntax-only, so the SWAPPED operator must actually compile for
     // the operand types. `+=` is defined on string (concat) and delegates, but the swapped
-    // `-=` is not → CS0019 (mutato's default-on CE source, #96). Arithmetic swaps therefore
+    // `-=` is not → CS0019. Arithmetic swaps therefore
     // require numeric operands on both sides, mirroring BinaryCandidates' semantic gate.
     // Built-in `&=`/`|=` swap within one type domain (bool/integral/enum); on a user type the
-    // counterpart must exist, as MutateBinary asks of `&`/`|` (#849: XenoAtom's Style has `|`
-    // for two Styles but `&` only for a Style and a TextStyle).
+    // counterpart must exist, as MutateBinary asks of `&`/`|`.
     private bool CompoundOperandsValid(AssignmentExpressionSyntax asn, SyntaxKind swapKind)
     {
         if (swapKind is SyntaxKind.AndAssignmentExpression or SyntaxKind.OrAssignmentExpression)

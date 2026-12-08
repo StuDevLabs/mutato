@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
-// The await guard (#540). Every wait on a task in target code goes through
+// The await guard. Every wait on a task in target code goes through
 // MutantContext.Guard, which hands the task straight back unless a mutant is active and a
 // deadline armed, and otherwise completes with MutationTimeoutException when the deadline
 // fires, so a mutant that leaves a task forever incomplete unwinds in-process instead of
@@ -25,7 +25,7 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 // (`h?.Pending.Result`: `.Pending` is no expression on its own), and waits in test code.
 // Known gap: `await t.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing)` is guarded, but
 // SuppressThrowing swallows the guard's fault along with any other, so at the deadline that
-// await just returns and the code after it runs on (Polly's HedgingExecutionContext). The
+// await just returns and the code after it runs on. The
 // GuardFired count still marks the run a timeout if no test then fails.
 //
 // On by default; --no-await-guard (InstrumentationRequest.AwaitGuard, in the instrument-cache

@@ -33,8 +33,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
     // A static literal collection of at least this many elements is treated as DATA:
     // its per-element string/numeric mutants are collapsed into ONE "table gutted"
-    // higher-order mutant (A3). Below the threshold, tables mutate element-by-element
-    // as before — the dilution/cost only bites on large tables.
+    // higher-order mutant. Below the threshold, tables mutate element-by-element:
+    // the dilution/cost only bites on large tables.
     private const int DataTableMinElements = 8;
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
@@ -71,8 +71,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
     // csc lexes a hole up to its first top-level `:` and reads the rest as a format string, so
     // a hole rewritten to `{global::Mutato.MutantContext.GuardSync(t).Result}` is the name
-    // `global` with format `:Mutato…` (CS0103, #849: akka.net's SourceRefImpl.cs, TestBase's
-    // HttpResponseMessageShoulds.cs). A rewritten hole is parenthesised, whatever put the
+    // `global` with format `:Mutato…` (CS0103). A rewritten hole is parenthesised, whatever put the
     // `::` or `?:` in it.
     public override SyntaxNode? VisitInterpolation(InterpolationSyntax node)
     {
@@ -146,8 +145,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     {
         // A schema repeats the site once per arm. A directive inside the site (`a || b #if NET
         // || c #endif`, an operand split across #if/#else) would repeat with it and unbalance
-        // the file (CS1027), and the backstop could only revert the whole file: CsvHelper's
-        // CsvWriter.cs lost all 791 mutants that way. Leave such a site alone; the operands
+        // the file (CS1027), and the backstop could only revert the whole file. Leave such a site alone; the operands
         // inside it are separate sites and keep their own mutants.
         if (HasInnerDirective(original))
         {
@@ -198,9 +196,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // A mutant's arm runs only while that mutant is active, and only one mutant is active at a
     // time, so every schema nested in the arm would take its original branch there: keep only
     // that branch. Without this, each arm copies its operands WITH their schemata, and a chain
-    // of n mutated operators doubles n times. Shouldly's IsRtlChar, eleven `c >= a && c <= b`
-    // ranges joined by `||`, wove to 1.9 MB of IL that took 0.8 s to JIT on an idle box; each
-    // fresh worker paid it inside a 1 s test budget and was hard-killed (E537). Rewrites that
+    // of n mutated operators doubles n times, enough IL for a fresh worker's JIT alone to blow
+    // its test budget. Rewrites that
     // are not schemata (the guards) stay. No id changes: ids are
     // assigned before the arm is built, and the arm loses only other mutants' copies.
     // Deferred code is the exception: a lambda or query clause built in the arm can be kept
@@ -271,7 +268,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // { if (!IsActive(id)) { statement } } — statement runs UNLESS this mutant is active
     // (outer block for the same dangling-else reason as StmtSwitch). Typed on
     // StatementSyntax, not ExpressionStatementSyntax: BlockRemoval removes a void CALL and
-    // guard removal (#357) removes a whole `if`, and the schema is the same either way.
+    // guard removal removes a whole `if`, and the schema is the same either way.
     private StatementSyntax StmtGuard(StatementSyntax loc, StatementSyntax original,
         string category, string symbol)
     {
@@ -300,12 +297,11 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             LazyStaticInit.Covers(loc, _model, _staticInit)));
     }
 
-    // The report groups a fluent overload's Return survivors (#575): `return this;`, or an extension method handing
-    // back its receiver (`return rule;` in FluentValidation's DefaultValidatorOptions). Each `→ null` survives where
-    // no test chains a call after that overload, so a fluent API yields one near-identical survivor per overload:
-    // 17 of Stateless's 76 survivors and 22 of FluentValidation's 164. The value matches Mutato.MutantIdioms.
+    // The report groups a fluent overload's Return survivors: `return this;`, or an extension method handing
+    // back its receiver. Each `→ null` survives where no test chains a call after that overload, so a fluent API
+    // yields one near-identical survivor per overload. The value matches Mutato.MutantIdioms.
     // Only the `→ null` replacement: a receiver of a value type or string (`this int n` returning `n`) gets `0` or `""`,
-    // an ordinary mutant the report shouldn't fold under "fluent return → null" (CodeRabbit).
+    // an ordinary mutant the report shouldn't fold under "fluent return → null".
     private string? Idiom(SyntaxNode loc, string category, string replacement)
     {
         if (category != "Return" || replacement != "null" || loc is not ExpressionSyntax e)
@@ -374,8 +370,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _typeMatches(Describe(node).Type) && !InConstantContext(node) && !InExpressionTree(node);
 
     // `M(out x)` assigns x, and so does `M(&x)`: taking a local's address counts as definitely
-    // assigning it (#849: CppAst.NET's `clang.tokenize(tu, range, &tokens, &size)`, the only
-    // write to `tokens`, removed as a statement, then CS0165 at `tokens[0]`).
+    // assigning it.
     private static bool WritesThrough(SyntaxNode d) =>
         d is ArgumentSyntax { RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword }
         || d.IsKind(SyntaxKind.AddressOfExpression);
@@ -414,8 +409,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // <paramref name="nonNull"/>, the site is a comparison with a constant whose other operand
     // is that `?.` access: a variable its non-null branch always assigns doesn't count, since
     // the comparison is false on null whichever constant it has, so `== true` -> `== false`
-    // still holds only when the call ran. (Real-world: Humanizer's
-    // TokenMapWordsToNumberConverter.cs, the two `== -> !=` mutants lost to the backstop.)
+    // still holds only when the call ran.
     private bool ValueDecidesAssignment(SyntaxNode site, ConditionalAccessExpressionSyntax? nonNull = null)
     {
         if (!site.DescendantNodes().Any(d => WritesThrough(d) || d is AssignmentExpressionSyntax))
@@ -465,7 +459,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
             // Query syntax over an IQueryable source compiles its clauses (where / select /
             // let / orderby / join conditions) to an expression tree with NO lambda syntax
-            // node, so the lambda branch above never catches it (G-99C, #99/#108). The LINQ
+            // node, so the lambda branch above never catches it. The LINQ
             // provider must TRANSLATE that tree, so an injected IsActive() schema is a runtime
             // NotSupportedException the compile backstop never sees — it poisons the very
             // baseline. Suppress mutation of any expression inside a query whose source binds
@@ -524,14 +518,13 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 case CaseSwitchLabelSyntax:
                 case ConstantPatternSyntax:
                 case RelationalPatternSyntax:
-                // `{x,-(width * 2 + 1)}`: an interpolation's alignment is a constant (CS0150, #849:
-                // kalk's MiscModule.cs).
+                // `{x,-(width * 2 + 1)}`: an interpolation's alignment is a constant (CS0150).
                 case InterpolationAlignmentClauseSyntax:
                     return true;
                 // `goto case <const>;` requires a compile-time constant target — an IsActive()
                 // schema in that slot is CS0150 "constant value expected". The `case` label
                 // above is CaseSwitchLabelSyntax; the goto-case form is a GotoStatementSyntax
-                // the ancestor-walk otherwise never matches (#96/#97, G-96b/G-97).
+                // the ancestor-walk otherwise never matches.
                 case GotoStatementSyntax g when g.IsKind(SyntaxKind.GotoCaseStatement):
                     return true;
                 case ParameterSyntax p when p.Default is not null:
@@ -582,7 +575,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         };
         // ".cctor" routes a mutant cold, so it is only for code that runs during type initialization.
         // A lambda or local function a static initializer only builds runs at call time, every time
-        // (Superpower's `IntegerInt64 { get; } = input => …`, #608): it keeps the member's own name
+        // (`IntegerInt64 { get; } = input => …`): it keeps the member's own name
         // and is scored warm. StaticInitReach decides both, so the two cannot drift. Instance
         // initializers need no such split: ".ctor" is only a name, and routes nothing.
         if (nested && method == ".cctor" && !StaticInitReach.RunsDuringTypeInit(node, _model))

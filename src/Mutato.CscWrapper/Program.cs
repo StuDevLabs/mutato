@@ -27,7 +27,7 @@ var traceStarted = DateTime.UtcNow;
 var traceClock = Stopwatch.StartNew();
 var trace = new Dictionary<string, object> { ["wrapper"] = "csc", ["instrumented"] = false };
 
-// The recovery record (#430): set once this compile is known to be the target's, so every
+// The recovery record: set once this compile is known to be the target's, so every
 // exit from then on — instrumented, nothing in scope, or failed open — leaves one behind.
 string? catPath = null;
 RecoveryLedger? ledger = null;
@@ -79,9 +79,7 @@ try
         // glob matching no file, a --since diff touching none, a project whose only sources
         // are generated — and the CLI must be able to tell it apart from "the compile never
         // ran", which is what a MISSING catalog means (its stale-build error). Reaching this
-        // line at all means the wrapper ran, so the empty catalog is the honest answer;
-        // gating it on --since alone made an over-narrow --files report as an engine failure,
-        // under a message blaming obj state that no rerun could fix (#352).
+        // line at all means the wrapper ran, so the empty catalog is the honest answer.
         if (request.CatalogPath.Length > 0)
         {
             try
@@ -109,7 +107,7 @@ try
     // on one directory. Falls back to a temp dir if that path is unusable for any reason.
     var mutantDir = MutantSourceDir(parsed.OutputDirectory);
 
-    // Optional type filter (e.g. "Polly.Retry.RetryHelper") — only mutate matching
+    // Optional type filter (e.g. "MyLib.Retry.RetryHelper") — only mutate matching
     // declaring types. Comma-separated prefixes; empty = mutate everything (see
     // TypeFilter for the generic-type stripping).
     var typeMatches = TypeFilter.For(request.TypeFilter);
@@ -193,12 +191,11 @@ try
     trace["real_compile_ms"] = phase.ElapsedMilliseconds;
 
     // The LAST fail-open. Everything upstream — the backstop above all — exists to
-    // guarantee the rewritten compile succeeds, and until now that guarantee had no net
-    // under it: if it was ever wrong the build simply broke, because the wrapper had
-    // already returned. A failed mutated compile is now a slow pass-through instead.
+    // guarantee the rewritten compile succeeds; if that is ever wrong, a failed mutated
+    // compile is a slow pass-through rather than a broken build.
     //
     // An error in the injected runtime is mutato's own, never a mutant's or the target's
-    // (#607: a target pinned below the runtime's language version). Named first, ahead of
+    // (a target pinned below the runtime's language version). Named first, ahead of
     // whatever else failed, so the bail says whose fault it was.
     var injectedError = code == 0 || runtime.InjectedPath is null
         ? null
@@ -297,12 +294,12 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
         return null;
     }
 
-    // The same assembly compiled for another framework passes through too (#605): a test project can reach a
-    // multi-targeted target twice (Parlot.Tests -> a netstandard2.0 source generator -> Parlot), and that
-    // second compile's mutant ids diverge from the first #if on — instrumented, it overwrote the catalog of the
-    // build the tests load. Matched on the compile's own TargetFrameworkAttribute, not its output path. Either
+    // The same assembly compiled for another framework passes through too: a test project can reach a
+    // multi-targeted target twice (through a netstandard2.0 source generator, say), and that second compile's
+    // mutant ids diverge from the first #if on, so instrumented it would overwrite the catalog of the build the
+    // tests load. Matched on the compile's own TargetFrameworkAttribute, not its output path. Either
     // way the compile goes in the ledger the CLI reads after the build. A compile with no attribute to read is
-    // instrumented as before; the ledger still shows the CLI if a second one shared its catalog.
+    // instrumented; the ledger still shows the CLI if a second one shared its catalog.
     var framework = TargetCompiles.FrameworkOf(parsed.SourceFiles.Select(sf => Path.GetFullPath(sf.Path, baseDir)));
     trace["framework"] = framework;
     var compiledDll = parsed.OutputFileName is { } built
@@ -351,7 +348,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
     var allSources = parsed.SourceFiles.Select(sf => Path.GetFullPath(sf.Path, baseDir)).ToList();
     var userSources = allSources.Where(IsUserSource).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    // Files from NuGet packages (a source-only package's contentFiles, #645) are compiled but never mutated: the code
+    // Files from NuGet packages (a source-only package's contentFiles) are compiled but never mutated: the code
     // is the package's, nobody in the repo can act on its survivors. Recorded beside the catalog for the CLI's one-line
     // note; the record is rewritten (or cleared) on every compile, like the generated-files sidecar below.
     var packageSources = PackageSources.Find(userSources);
@@ -371,7 +368,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
     // the CLI for the run-summary one-liner (the per-file names also go to the verbose log).
     if (!request.IncludeGenerated)
     {
-        // Out of how many sources: the CLI warns when the skip takes most or all of the target (#822).
+        // Out of how many sources: the CLI warns when the skip takes most or all of the target.
         var sources = userSources.Count;
         var skippedGenerated = userSources.Where(GeneratedSources.IsGenerated).ToList();
         userSources.ExceptWith(skippedGenerated);
@@ -396,7 +393,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
 
     // Optional file-glob scope (--files, e.g. "Window*.cs" or "**/Retry/*.cs"): restrict
     // mutation to source files whose name or path matches. Complements MUTATO_FILTER for
-    // libraries that put everything in one partial type (LINQ/Humanizer-shape) where a
+    // libraries that put everything in one partial type (LINQ-shape) where a
     // type-prefix can't sub-scope. Comma-separated; empty = every user source.
     var fileGlobs = FileGlob.Split(request.FileGlobs);
     if (fileGlobs.Length > 0)
@@ -480,7 +477,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
 // number of MutantContext copies coexist safely — they all alias the same corlib
 // state cells (see MutantContext's class doc) — so the host and the opt-in hooks just
 // use their own copies. The reference mode (MUTATO_RUNTIME set -> /reference a
-// shared Mutato.Runtime.dll) is kept as an escape hatch; the CLI no longer sets it.
+// shared Mutato.Runtime.dll) is kept as an escape hatch; the CLI doesn't set it.
 // Decided up-front so the compile backstop can resolve MutantContext.IsActive too.
 (string? InjectedPath, string? Dll, SyntaxTree? Tree, List<MetadataReference> BackstopRefs) WireRuntime(
     CSharpParseOptions parseOptions, string mutantDir, List<MetadataReference> refs)
@@ -608,7 +605,7 @@ string WriteResponseFile(string rspToken, Dictionary<string, string> rewrittenMa
 // A bail forwards the original argv, so any catalog on disk describes a DIFFERENT assembly
 // than the one about to be built — this run's, or a previous run's, since MSBuild may
 // recompile a target whose cache stamp still matched. Deleting it is what keeps the
-// recovery record's word good (#238): the sidecar says "bail", and there is no survivor
+// recovery record's word good: the sidecar says "bail", and there is no survivor
 // list beside it to contradict that. Best-effort throughout — a bail is already the
 // fail-open path, and nothing here may break the build it is rescuing.
 void Bail(string reason)

@@ -4,7 +4,7 @@ namespace Mutato;
 
 /// <summary>
 /// The <c>--files</c> glob rule, shared by the wrapper (which scopes the instrumented sources with it) and the CLI
-/// (which filters a run's survivors with it, #641), so a glob means the same thing to both: it matches a file's name,
+/// (which filters a run's survivors with it), so a glob means the same thing to both: it matches a file's name,
 /// or the end of its path at a folder boundary. <c>*</c> stays within a folder, <c>**</c> crosses them (<c>**/</c> matches
 /// no folder too), <c>?</c> is one
 /// character; case is ignored.

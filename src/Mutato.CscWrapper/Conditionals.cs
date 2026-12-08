@@ -6,11 +6,10 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 sealed partial class SchemataRewriter
 {
-    // Conditional forcing (#453) — replace a condition with `true` and with `false`, the C#
+    // Conditional forcing — replace a condition with `true` and with `false`, the C#
     // half of fsc-mutato's gated row and the same category name. Every site carries its
-    // sub-shape in the symbol (`force ternary false (bare)`), because the roadmap's blanket V
-    // verdict was never split and the measurement disposed each sub-shape on its own
-    // (docs/wayfinder/FORCE-CONDITIONALS.md). ONE sub-shape is default-on: a ternary whose
+    // sub-shape in the symbol (`force ternary false (bare)`), because each sub-shape is
+    // decided on its own (docs/wayfinder/FORCE-CONDITIONALS.md). ONE sub-shape is default-on: a ternary whose
     // condition is a bare bool (`ctx.IsInList ? a : b`). No shipped operator offers any
     // mutant there, its survivors run at the shipped set's rate and half are plain test gaps.
     // Every other sub-shape stays behind --force-conditionals: a comparison, negation,

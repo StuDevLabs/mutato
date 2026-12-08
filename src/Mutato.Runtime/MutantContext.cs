@@ -1,6 +1,6 @@
 // This file is INJECTED as source into arbitrary target compilations, so it compiles at the
 // oldest language version a target may pin: C# 7.3, the SDK default for netstandard2.0 and
-// .NET Framework (#607). The project pins that LangVersion so a newer feature fails here first.
+// .NET Framework. The project pins that LangVersion so a newer feature fails here first.
 // No file-scoped namespace, nullable annotations, `??=`, `is not`, property patterns or
 // target-typed `new()`; explicit usings, since a target may not enable implicit ones.
 using System;
@@ -56,8 +56,8 @@ namespace Mutato
         private static readonly bool[] _reached; // the active mutant's own IsActive ran since the host's last BeginReach
         private static readonly HashSet<string>[] _reachTests; // box: the tests it ran in; null = not tracked
         private static readonly int[] _reachHits; // its hits since BeginReach, counted up to ReachHitCap
-        private static readonly long[] _mutantTicks; // the active mutant's code running, for the spin watch (#854)
-        private static readonly int[] _typeInitActive; // type initializers running now, process-wide (#825)
+        private static readonly long[] _mutantTicks; // the active mutant's code running, for the spin watch
+        private static readonly int[] _typeInitActive; // type initializers running now, process-wide
         // ... on this async flow: work a type initializer starts and waits for (Task.Run, Parallel.For) runs under it too
         private static readonly AsyncLocal<int> _typeInitDepth;
         private static readonly bool[][] _typeInitMarked; // box: mutantId -> TypeInit already recorded this pass
@@ -247,7 +247,7 @@ namespace Mutato
         /// the test's own flow. Not a test id.</summary>
         public const string OffFlow = "~";
 
-        /// <summary>Recorded beside the tests of a mutant the coverage pass saw run under a type initializer (#825). Not
+        /// <summary>Recorded beside the tests of a mutant the coverage pass saw run under a type initializer. Not
         /// a test id.</summary>
         public const string TypeInit = "^";
 
@@ -256,7 +256,7 @@ namespace Mutato
         /// in a static) each time that id changes: when a test starts and when it ends. Between two calls
         /// every hit would resolve to the same test, so once a mutant is recorded, <see cref="Hit"/> skips
         /// resolving the test at all and compares one int. That is most of the coverage pass on a
-        /// byte-level loop (#562). A host whose test id lives on the test's async flow (TUnit, xUnit v3,
+        /// byte-level loop. A host whose test id lives on the test's async flow (TUnit, xUnit v3,
         /// MTP) must not call it: hits there are attributed one by one. <see cref="ClearCoverage"/> turns
         /// it off until the host's next call.
         /// </summary>
@@ -319,7 +319,7 @@ namespace Mutato
             return true;
         }
 
-        // ---- Reach of the active mutant (#569) ----------------------------------------------------
+        // ---- Reach of the active mutant ----------------------------------------------------
         // A warm survivor is only a survivor if its covering tests ran its code. They reached it in the coverage pass,
         // but a warm worker can have cached what that code builds (a pattern cache, a lazily built table, a memo filled
         // under an earlier mutant), so this time the tests pass without running it at all. A host clears these before
@@ -356,7 +356,7 @@ namespace Mutato
             }
         }
 
-        /// <summary>How often the active mutant's own code has run in this process, never reset (#854): one tick each time
+        /// <summary>How often the active mutant's own code has run in this process, never reset: one tick each time
         /// its point runs, and one every 64th pass of a woven loop while a mutant is active. Counted without a lock, so a
         /// few ticks on threads racing each other can be lost: it is read as a rate, how fast the mutant's code is
         /// running, which tells a mutant that spins from a lane busy with the suite's own threads.</summary>
@@ -368,7 +368,7 @@ namespace Mutato
 
         // Out of line, so IsActive stays small at every other point. Read before the write: the point can sit in a hot
         // loop, and a store on every pass would bounce the cache line between the threads running it. The tick is the
-        // one store every pass makes; the stack-signals spike measured no cost from it on Polly or Humanizer (#854).
+        // one store every pass makes.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static void Reach()
         {
@@ -458,17 +458,12 @@ namespace Mutato
         /// throws when the ambient test context is unavailable on a pooled thread).</summary>
         // Per-thread dedup memo (indexed by mutant id, grown on demand): a schema inside a hot loop
         // hits the SAME (mutant, test) thousands of times per pass, and taking the global
-        // _gate for each one convoys the instrumented code against the test thread — on
-        // Brighter that slowed the message pump enough to fail ~48 timing-window baseline
-        // tests. Attribution stays exact (the resolver still runs per hit); only the
-        // already-recorded lock round-trip is elided. One slot per mutant id, not a 256-slot
-        // direct-mapped cache: a hot loop that hits more than 256 schemata (CsvHelper's reader,
-        // 5,820 mutants) thrashed the shared slots and took the lock on nearly every hit, which made
-        // the coverage pass 15x slower than the plain suite. A null test slot means "not seen"
-        // (ResolveTest never returns null). A host that signals its test boundaries (TestChanged)
-        // bypasses this memo for the cheaper per-generation one (_genMemo): in the Debug build a target
-        // is instrumented in, these thread statics, the epoch check and the resolver cost ~35 ns a
-        // hit, and the generation check ~3 ns.
+        // _gate for each one convoys the instrumented code against the test thread, enough to
+        // fail timing-sensitive tests. Attribution stays exact (the resolver still runs per hit); only the
+        // already-recorded lock round-trip is elided. One slot per mutant id, not a direct-mapped cache:
+        // a hot loop over more schemata than the cache has slots would take the lock on nearly every hit.
+        // A null test slot means "not seen" (ResolveTest never returns null). A host that signals its
+        // test boundaries (TestChanged) bypasses this memo for the cheaper per-generation one (_genMemo).
         [ThreadStatic]
         private static string[] _memoTests;
         // The memo says a pair is in the coverage map, which stops being true when the map is cleared.
@@ -614,7 +609,7 @@ namespace Mutato
             }
         }
 
-        // A hit on a type initializer's async flow while it runs (#825), on its own thread or in work it started and waits
+        // A hit on a type initializer's async flow while it runs, on its own thread or in work it started and waits
         // for, marks the mutant TypeInit: a static field's value built there is kept for the process, so every later test
         // reads what this code built without running it, and isn't credited with it. Work that outlives the initializer
         // keeps the flow's depth but is marked only while some initializer runs. Once per mutant and pass; the hit then
@@ -670,7 +665,7 @@ namespace Mutato
         }
 
         /// <summary>
-        /// Runs a static field or property initializer of the target as part of its type's initialization (#825):
+        /// Runs a static field or property initializer of the target as part of its type's initialization:
         /// csc-mutato wraps each one in this call, so a mutant hit while it runs is marked <see cref="TypeInit"/>.
         /// </summary>
         public static T RunTypeInit<T>(Func<T> init)
@@ -686,7 +681,7 @@ namespace Mutato
             }
         }
 
-        /// <summary>Opens a static constructor body of the target (#825); csc-mutato closes it with
+        /// <summary>Opens a static constructor body of the target; csc-mutato closes it with
         /// <see cref="ExitTypeInit"/> in a <c>finally</c>.</summary>
         public static void EnterTypeInit()
         {
@@ -946,7 +941,7 @@ namespace Mutato
         {
             get
             {
-                // The armed timestamp first, then the source, as before the C# 7.3 rewrite: a
+                // The armed timestamp first, then the source: a
                 // re-arm disposes the old source before it publishes the new timestamp, so reading
                 // the source first would widen the window for a disposed one paired with a live arm.
                 if (_deadlineTs[0] == 0)
@@ -997,7 +992,7 @@ namespace Mutato
             }
         }
 
-        // ---- Await guard (#540) ------------------------------------------------
+        // ---- Await guard ------------------------------------------------
         // The weaver rewrites `await x` (x a Task, Task<T>, ValueTask or ValueTask<T>) in target
         // code to `await MutantContext.Guard(x)`, keeping any `.ConfigureAwait(..)` on the result,
         // and wraps the receiver of `t.GetAwaiter().GetResult()`, `t.Wait()` and `t.Result` on a
@@ -1110,8 +1105,7 @@ namespace Mutato
         // One promise per guarded wait, completed INLINE by whichever comes first: the task (its
         // result, fault or cancellation copied as-is) or the deadline (MutationTimeoutException).
         // No async method and no ConfigureAwait hop: a continuation on the promise runs where it
-        // would have run on the task. (WaitAsync inside two async wrappers was tried first: on Polly
-        // the extra hops cost 18% of every survivor run, E537.)
+        // would have run on the task.
         private static System.Threading.Tasks.Task GuardCore(System.Threading.Tasks.Task task,
             CancellationTokenSource owner) =>
             new GuardPromise<bool>(task, owner).Task;
@@ -1185,8 +1179,8 @@ namespace Mutato
                 {
                     // The task's own OperationCanceledException, the very object, so `await` throws
                     // what it threw on the bare task: TrySetCanceled would make a new
-                    // TaskCanceledException, and code that checks which exception it got (Kevlar's
-                    // timeout and caller-cancellation tests) would see a mutant that isn't there. The
+                    // TaskCanceledException, and code that checks which exception it got (timeout
+                    // and caller-cancellation tests) would see a mutant that isn't there. The
                     // promise reads as faulted rather than cancelled, but only the guarded `await`
                     // ever sees it, and an OCE escaping an async method still cancels it.
                     try
@@ -1214,10 +1208,10 @@ namespace Mutato
         // killed, host survives. It measures the live stack, so — unlike a depth counter — there
         // is nothing to reset and no leak on exception unwinding.
         //
-        // Its line sits PAST the runtime's (#644). RuntimeHelpers.EnsureSufficientExecutionStack
+        // Its line sits PAST the runtime's. RuntimeHelpers.EnsureSufficientExecutionStack
         // throws InsufficientExecutionStackException with a fixed reserve left on the thread (128 KB
-        // on 64-bit CoreCLR, 64 KB on 32-bit). Libraries call it to guard their own recursion
-        // (NCalc's visitors), and their tests expect that exception. Were the guard to throw at the
+        // on 64-bit CoreCLR, 64 KB on 32-bit). Libraries call it to guard their own recursion,
+        // and their tests expect that exception. Were the guard to throw at the
         // same line, a mutant that removes the library's call would hide behind the guard's
         // identical exception and survive; were it to throw its own type there, it would preempt
         // the library's check and falsely kill every mutant those tests cover. So the guard lets a
@@ -1233,7 +1227,7 @@ namespace Mutato
         // that mark, the runtime's line is there. A thread that first reaches the guard already
         // past it (deep in unwoven code), whose stack is too small for the reserve to be the full one,
         // or that runs on a runtime whose reserve isn't confirmed (only CoreCLR's is), keeps the
-        // runtime's own exception, the old behaviour.
+        // runtime's own exception.
         //
         // The guard never lets a woven entry past its own line: one there throws, its own exception
         // or the runtime's. So the least stack left at a woven entry that goes on is the reserve less
@@ -1243,14 +1237,13 @@ namespace Mutato
         //
         // The cost per call is one stack-address probe and one compare; the runtime's check runs
         // only when the thread reaches a new low, and only calls below the runtime's line take the
-        // slow path that watches the band (#563 measured the guard's per-call cost).
+        // slow path that watches the band.
         //
-        // The deadline checkpoint is paced like LoopStep's: every 64th call on a thread (#563).
-        // The clock read is ~20 ns, most of the cost of a tiny hot helper (a bit-flag getter,
-        // CsvHelper's MatchBytes), and the run is still stopped within 64 calls of its deadline.
+        // The deadline checkpoint is paced like LoopStep's: every 64th call on a thread.
+        // The clock read is most of the cost of a tiny hot helper (a bit-flag getter),
+        // and the run is still stopped within 64 calls of its deadline.
         // The counter is per thread: a shared one bounces its cache line between cores and
-        // costs more than the clock read under parallel tests (#563 microbench: 40 ns/call on 8
-        // threads, against 13 for this). The stack probe stays on every call, since a skipped
+        // costs more than the clock read under parallel tests. The stack probe stays on every call, since a skipped
         // probe could let 63 frames past the limit.
         [ThreadStatic]
         private static int _guardTick;
@@ -1279,16 +1272,16 @@ namespace Mutato
         [ThreadStatic]
         private static long _stackLine;
 
-        // _stackMark while the guard's own exception unwinds on this thread (#683), so every guarded call takes the
+        // _stackMark while the guard's own exception unwinds on this thread, so every guarded call takes the
         // slow path until one is back above the guard's line. A finally or catch runs as deep as the throw, and a
         // guarded call there, with no watched step leading to it, would otherwise get the runtime's exception, which
-        // replaces the guard's in flight: a test expecting the library's own exception then passes (Fluid's
-        // RenderAsync releases its scope in a finally). The guard already judged this descent; it holds to that.
+        // replaces the guard's in flight: a test expecting the library's own exception then passes. The guard already
+        // judged this descent; it holds to that.
         private const long Unwinding = long.MaxValue;
 
         // The run that parked the mark: its mutant, test generation and test. Only that run's calls are held to its unwind; a
         // later run on the same thread (a pool thread, the next mutant) whose first guarded call is already past the
-        // line meets the guard as before.
+        // line meets the guard as usual.
         [ThreadStatic]
         private static int _unwindingId;
 
@@ -1451,8 +1444,8 @@ namespace Mutato
 
         // The reserve is confirmed only for CoreCLR, whose Thread::SetStackLimits keeps 128 KB below the
         // line on 64-bit and 64 KB on 32-bit (MinExecutionStackSize), on every OS. .NET Framework's and
-        // Mono's are not confirmed, so there the guard keeps the runtime's line, as it always did.
-        // No reflection (#826): this copy compiles into the target, and a library's own IL scan for
+        // Mono's are not confirmed, so there the guard keeps the runtime's line.
+        // No reflection: this copy compiles into the target, and a library's own IL scan for
         // Type.GetType outside [RequiresUnreferencedCode] reads it as the library's. .NET Framework and
         // classic Mono name their corlib mscorlib; Mono on .NET 5+ shares CoreLib's name but its
         // collectors have one or two generations, not CoreCLR's three. NativeAOT passes both, but a

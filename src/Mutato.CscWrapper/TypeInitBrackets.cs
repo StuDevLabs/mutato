@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 /// <summary>
-/// Brackets the target's type initialization (#825): each static field and auto-property initializer becomes
+/// Brackets the target's type initialization: each static field and auto-property initializer becomes
 /// <c>MutantContext.RunTypeInit&lt;T&gt;(() =&gt; init)</c>, and each static constructor body runs between
 /// <c>EnterTypeInit()</c> and a <c>finally</c> that calls <c>ExitTypeInit()</c>. The coverage pass marks a mutant
 /// hit inside a bracket, whatever file the mutant lives in: a static field's value built there is kept for the

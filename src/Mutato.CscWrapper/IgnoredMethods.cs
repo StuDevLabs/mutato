@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-// The user's own carve-outs (`ignore-methods` in .mutato/config.json, #466): calls the
+// The user's own carve-outs (`ignore-methods` in .mutato/config.json): calls the
 // project has declared out of the suite's scope, such as its own throw helpers. A matched
 // call is treated like the registry's Carve.Invariant: no mutant anywhere inside it, and
 // removing it is not a mutant either.

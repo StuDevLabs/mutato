@@ -59,8 +59,8 @@ internal sealed record InstrumentationRequest
     /// TargetFrameworkMoniker (<c>.NETCoreApp,Version=v10.0</c>), the value the wrapper reads back off each
     /// compile's TargetFrameworkAttribute (<c>TargetCompiles.FrameworkOf</c>). A test project can reach a
     /// multi-targeted target a second time through another reference (a netstandard2.0 source generator or test
-    /// helper), and that compile used to write the same catalog: the report then read the other framework's
-    /// mutant ids (#605). A compile for another framework passes through. Empty = any framework.</summary>
+    /// helper), and that compile must not write the same catalog. A compile for another framework passes through.
+    /// Empty = any framework.</summary>
     public string OnlyTargetFramework
     {
         get; init;
@@ -98,7 +98,7 @@ internal sealed record InstrumentationRequest
         get; init;
     }
 
-    /// <summary>The gated operators that are ON (#191). One field for the whole set: the
+    /// <summary>The gated operators that are ON. One field for the whole set: the
     /// CLI spells them separately, they travel together as one CSV.</summary>
     public IReadOnlySet<GatedOperator> Gated
     {
@@ -111,14 +111,14 @@ internal sealed record InstrumentationRequest
         get; init;
     }
 
-    /// <summary>ignore-methods (#466): Stryker-style method globs whose calls get no
+    /// <summary>ignore-methods: Stryker-style method globs whose calls get no
     /// mutants. Empty = none. C# only.</summary>
     public IReadOnlyList<string> IgnoreMethods
     {
         get; init;
     } = [];
 
-    /// <summary>The await guard (#540): every wait on a task in target code goes through
+    /// <summary>The await guard: every wait on a task in target code goes through
     /// <c>MutantContext.Guard</c>, so a mutant that leaves a task forever incomplete unwinds
     /// in-process when its deadline fires instead of being hard-killed. On by default;
     /// --no-await-guard (or config <c>await-guard: false</c>) turns it off. It adds no mutant,
@@ -130,8 +130,8 @@ internal sealed record InstrumentationRequest
     } = true;
 
     /// <summary>Compile the instrumented target with optimizations (<c>/optimize+</c>), keeping its configuration's
-    /// defines. Debug code runs every IsActive/Hit call and the target's own code unoptimized: Markdig's test bodies took
-    /// ~1.8 ms a test instrumented against 0.18 ms plain, and an optimized assembly is also one precompile takes.
+    /// defines. Debug code runs every IsActive/Hit call and the target's own code unoptimized, and an optimized
+    /// assembly is also one precompile takes.
     /// Only the compiles the wrapper instruments change; the tests' own assemblies stay as built. It changes the
     /// woven assembly, so it is in the stamp. On by default; --no-optimize (or config <c>optimize: false</c>) turns it
     /// off. C# only: an F# target builds as its configuration says, which is what off does, so it isn't reported as
@@ -432,8 +432,7 @@ internal sealed record InstrumentationRequest
     /// <summary>The user-facing flags set on this request that <paramref name="frontEnd"/>
     /// cannot act on — measured against each wrapper's source (which keys it reads), not
     /// inferred. The CLI turns these into up-front warnings: a flag the wrapper ignores must
-    /// say so, not report success (docs/REALWORLD-FANTOMAS.md: --files printed 883 mutants
-    /// in a file fsc-mutato never scoped to — the wrapper honours it since #230).
+    /// say so, not report success.
     ///
     /// SinceFiles is deliberately not reported for fsc: the wrapper ignores
     /// MUTATO_SINCE_FILES, but the CLI re-filters the catalog line-level after
@@ -465,9 +464,7 @@ internal sealed record InstrumentationRequest
             }
         }
         // Each gated row names the front-ends that act on it (GatedOperators.HonouredBy);
-        // set on any other target it buys nothing. Asked
-        // per-operator rather than "csc honours no gated row", which was true only while
-        // every row was F#-only (--guard-removal, #357, is the first csc one).
+        // set on any other target it buys nothing.
         flags.AddRange(GatedOperators.All
             .Where(op => Gated.Contains(op) && !GatedOperators.HonouredBy(op, frontEnd))
             .Select(op => "--" + GatedOperators.Name(op)));

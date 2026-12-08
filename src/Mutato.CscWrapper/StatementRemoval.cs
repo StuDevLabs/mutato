@@ -31,7 +31,7 @@ sealed partial class SchemataRewriter
                 $"{asn.Left} {CompoundText(swapKind)} {asn.Right};");
         }
 
-        // Bitwise compound swap (#417): x ^= y -> x &= y / x |= y, x <<= n <-> x >>= n.
+        // Bitwise compound swap: x ^= y -> x &= y / x |= y, x <<= n <-> x >>= n.
         if (node.Expression is AssignmentExpressionSyntax bAsn && BitwiseCompound(bAsn) is
             {
                 Count: > 0
@@ -45,7 +45,7 @@ sealed partial class SchemataRewriter
         }
 
         // Increment/decrement swap: x++ <-> x-- as a statement. Inside an expression, and in a for
-        // initializer or incrementor, it is ExpressionIncrement's (#527).
+        // initializer or incrementor, it is ExpressionIncrement's.
         if (node.Expression is PostfixUnaryExpressionSyntax post && UnarySwap(post.Kind()) is { } postKind)
         {
             var rwPost = (PostfixUnaryExpressionSyntax)rw.Expression;
@@ -68,7 +68,7 @@ sealed partial class SchemataRewriter
         // shrink x's scope and break every later use (CS0103 far from the schema). Not a call
         // that only writes diagnostics either (logging, Trace, Debug.Write*,
         // GC.SuppressFinalize): nothing observable is left to kill, so the carve-out registry
-        // (F2) skips it, unless its operands do work of their own. So is a declared invariant
+        // skips it, unless its operands do work of their own. So is a declared invariant
         // (Debug.Assert, ThrowIf*): asserting it holds is not the suite's job.
         if (node.Expression is InvocationExpressionSyntax inv
             && _model.GetSymbolInfo(inv).Symbol is IMethodSymbol m && m.ReturnsVoid
@@ -79,19 +79,17 @@ sealed partial class SchemataRewriter
             return StmtGuard(node, rw, "BlockRemoval", $"remove {m.Name}()");
         }
 
-        // Call removal (#418) — the same rule past void: a call statement whose result is
+        // Call removal — the same rule past void: a call statement whose result is
         // discarded (`list.Remove(x);`, `sb.Append(y);`, `dict.TryAdd(k, v);`). Gated behind
         // --call-removal. The refusals are BlockRemoval's, through the same registry. It keys
         // on the statement, so a fluent chain `sb.A().B();` is one mutant, and a void call has
         // already returned above, so the two never both emit. `await M();`, `x?.M();` and
         // `=> M()` are not invocation statements and are never reached.
         //
-        // Gated on N by composition, measured (docs/wayfinder/CALL-REMOVAL.md): 9.6% of covered
-        // survive against the shipped set's 17.9%, but 19 of 30 survivors repeat state another
-        // statement already establishes (a pool that clears on Rent AND Return, a reader
-        // advanced to the token it is on), which no registry context can spell. Fluent calls
-        // returning their receiver survive least (3.2%), but 4 of their 7 survivors are that
-        // same class, so return type is not the split that would promote a subset.
+        // Gated on N by composition (docs/wayfinder/CALL-REMOVAL.md): most survivors repeat state
+        // another statement already establishes (a pool that clears on Rent AND Return, a reader
+        // advanced to the token it is on), which no registry context can spell, and return type
+        // doesn't split off a subset that could be promoted.
         if (_gated.Contains(GatedOperator.CallRemoval) && node.Expression is InvocationExpressionSyntax call
             && _model.GetSymbolInfo(call).Symbol is IMethodSymbol cm && !cm.ReturnsVoid
             && !DeclaresVariable(node.Expression)
@@ -101,19 +99,14 @@ sealed partial class SchemataRewriter
             return StmtGuard(node, rw, "CallRemoval", $"remove {cm.Name}()");
         }
 
-        // Assignment removal (#361) — DELETE a simple assignment statement: `_x = x;`,
+        // Assignment removal — DELETE a simple assignment statement: `_x = x;`,
         // `this.Prop = value;`, `items[i] = v;`. Gated behind --assignment-removal. This is
-        // the largest shape no shipped operator reaches (#354: 12.4 sites/kLOC at the median
-        // target, present in 38 of 38), because a bare `x = y;` carries no operator and no
-        // literal for any expression-position schema to key on.
+        // the largest shape no shipped operator reaches, because a bare `x = y;` carries no
+        // operator and no literal for any expression-position schema to key on.
         //
-        // Gated on a close-call N, measured (docs/wayfinder/ASSIGNMENT-REMOVAL.md): it
-        // survives at the shipped set's own rate (18.4% vs 15.8% on Shouldly, 2.8% vs 9.2% on
-        // OpenMcdf), but on Shouldly 14 of its 27 survivors are one idiom — a parameter
-        // re-normalised only to appear in a failure message — which is F1's family in a slot
-        // the carve-out registry cannot spell. V is not in doubt: 26/27 and 5/9 survivors sit
-        // at sites no shipped mutant touches, and a ctor parameter-to-field write is killed
-        // by anything that then uses the object.
+        // Gated on a close-call N (docs/wayfinder/ASSIGNMENT-REMOVAL.md): many survivors are one
+        // idiom — a parameter re-normalised only to appear in a failure message — in a slot the
+        // carve-out registry cannot spell.
         //
         // The general jump-removal row is parked behind CS0161; this shape cannot trip it,
         // but it has a hazard of its own — CS0165. The schema makes the statement
@@ -132,10 +125,8 @@ sealed partial class SchemataRewriter
 
     // Is deleting this assignment a type-valid mutant, and what is it an assignment TO?
     // Returns the catalog label (`ctor field`, `setter field`, `local`, `element`, …) or
-    // null when the site is refused. The label is not decoration: #361's V question is
-    // whether a constructor parameter-to-field write is the strong case the audited sample
-    // suggested, and the N question is whether never-read options fields are the noise, so
-    // the target kind and the enclosing member have to be scorable apart.
+    // null when the site is refused. The label is not decoration: the target kind and the
+    // enclosing member have to be scorable apart.
     private string? AssignmentRemovable(ExpressionStatementSyntax stmt, AssignmentExpressionSyntax asn)
     {
         // Only a plain target. A deconstruction `(a, b) = …`, `this = …` in a struct, or
@@ -298,17 +289,16 @@ sealed partial class SchemataRewriter
             && SymbolEqualityComparer.Default.Equals(ctor.ContainingType, type);
     }
 
-    // Guard-clause removal (#357) — DELETE an else-less `if` whose whole body is a jump:
+    // Guard-clause removal — DELETE an else-less `if` whose whole body is a jump:
     // `if (x is null) throw new ArgumentNullException(…);`, `if (!Enabled) return;`. Gated
-    // behind --guard-removal on the NOISE floor, measured: survivors run at roughly twice
-    // the shipped set's rate on both targets #357 scored, and a fast-path guard — one whose
+    // behind --guard-removal on the NOISE floor: survivors run well above the shipped set's
+    // rate, and a fast-path guard — one whose
     // two paths agree by design — is an equivalent no syntactic carve-out can spot.
     //
     // This is not the mutant that flipping the condition already gives. A negated guard
     // fires on VALID input, so any happy-path test through the method kills it; the guard
     // REMOVED never fires, so the only test that can kill it is one that feeds invalid
-    // input and asserts the rejection. The two are killed by disjoint populations, which is
-    // why "76.5% of guards are already reachable" (#354) measures reach and not value.
+    // input and asserts the rejection. The two are killed by disjoint populations.
     //
     // Flow-validity — the CS0161 blocker parked on the general jump/return/throw removal
     // row — cannot fire on this shape. The schema KEEPS the original statement and makes it
@@ -319,7 +309,7 @@ sealed partial class SchemataRewriter
     {
         var rw = (IfStatementSyntax)base.VisitIfStatement(node)!;
 
-        // Force-FALSE on the guard shape IS guard removal (#357) — the same behaviour minus
+        // Force-FALSE on the guard shape IS guard removal — the same behaviour minus
         // the condition's evaluation — so it belongs to --guard-removal and is never offered
         // here, with that flag on or off: one site, one operator.
         var guardShaped = node.Else is null && GuardJump(node.Statement) is not null;
@@ -352,21 +342,16 @@ sealed partial class SchemataRewriter
             return rw;
         }
 
-        // Guard proper vs mid-algorithm early exit. #354 expected the V case to be much
-        // stronger for preconditions; #357 measured it and it is NOT — pooled 31% vs 25%
-        // survival, and the two targets contradict each other (22/5 against 38/34), so the
-        // split is a property of the target, not of the shape. Both are emitted. The label
-        // is kept because it costs nothing and it is what made the negative result
-        // visible — drop it and the next ticket re-asks the same question blind.
+        // Guard proper vs mid-algorithm early exit. Both are emitted: which survives more is a
+        // property of the target, not of the shape. The label costs nothing and keeps that
+        // question answerable.
         var position = InOpeningRun(node) ? "guard" : "early-exit";
         return StmtGuard(node, rw, "GuardRemoval", $"remove {jump} {position}");
     }
 
     // The then-branch is a bare throw/return, or a block holding exactly one — the two
     // spellings of the guard-clause idiom. A multi-statement block is a real branch body,
-    // not a precondition, and is deliberately excluded. Same shape #354's counter measured
-    // (experiments/E38_SiteHistogram, `Jump`), so what this emits is directly comparable to
-    // its 11,088 sites.
+    // not a precondition, and is deliberately excluded.
     private static string? GuardJump(StatementSyntax s) =>
         (s is BlockSyntax { Statements.Count: 1 } b ? b.Statements[0] : s) switch
         {
@@ -376,8 +361,7 @@ sealed partial class SchemataRewriter
         };
 
     // One of the first three statements of the enclosing method / accessor / local function
-    // / lambda body — "guard position". Ported from the #354 counter so the emitted split
-    // matches the measured one.
+    // / lambda body — "guard position".
     private static bool InOpeningRun(StatementSyntax s)
     {
         if (s.Parent is not BlockSyntax block

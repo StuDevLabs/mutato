@@ -47,7 +47,7 @@ namespace Mutato.MtpDriver;
 /// </summary>
 public sealed class TUnitSessionDriver : IMutatoTUnitDriver
 {
-    // Below this a session's own cost (about 1 ms on Kevlar) dominates, so cheap tests share one.
+    // Below this a session's own cost (about 1 ms) dominates, so cheap tests share one.
     private const double MinimumSessionMs = 5;
 
     // Each test's last measured duration, from the coverage pass and every run since.
@@ -102,8 +102,8 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
 
         // TUnit registers every test context it builds in a static map and removes one only when its test
         // finishes running. A test a session builds but never runs (all of discovery; the rest of a
-        // selected test's class under a uid filter) stays registered, and pins its whole session: about
-        // 5 MB per session on Kevlar, which made every forced GC in a long-lived worker slower. Optional:
+        // selected test's class under a uid filter) stays registered, and pins its whole session, which
+        // makes every forced GC in a long-lived worker slower. Optional:
         // a TUnit without the map, or with another shape, just keeps its contexts.
         _contextRegistry = core.GetType("TUnit.Core.TestContext")?.GetField(
             "_testContextsByGuid",
@@ -226,7 +226,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             // TUnit before 1.76 throws when its own fail-fast stops the run, and drops the failing test's
-            // result on the way (fixed upstream in #7115). The test still in progress is the one that failed.
+            // result on the way. The test still in progress is the one that failed.
             bus.FailFastTornDown();
         }
         catch (OperationCanceledException)

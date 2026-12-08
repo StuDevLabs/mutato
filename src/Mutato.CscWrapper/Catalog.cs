@@ -15,9 +15,9 @@ record Mutant(
     // A hash of the code of the member the mutant sits in (see SchemataRewriter.MemberHash): the run history
     // reuses a verdict only while it is unchanged.
     string? Member = null,
-    // A recurring shape the reports group survivors by (Mutato.MutantIdioms, #575): "fluent-return" for a Return
+    // A recurring shape the reports group survivors by (Mutato.MutantIdioms): "fluent-return" for a Return
     // mutant of `return this` or of an extension method returning its receiver. Null otherwise.
     string? Idiom = null,
-    // True when the mutant sits in a lazy initialization of a static field (LazyStaticInit, #569): only the first
+    // True when the mutant sits in a lazy initialization of a static field (LazyStaticInit): only the first
     // evaluation decides anything, and a warm worker has made it before the mutant is active, so it is routed cold.
     bool LazyInit = false);

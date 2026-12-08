@@ -6,11 +6,10 @@ using Xunit.Sdk;
 namespace Mutato;
 
 /// <summary>
-/// An xUnit v3 suite's runner settings as its own Microsoft.Testing.Platform entry point loads them (#679): the
+/// An xUnit v3 suite's runner settings as its own Microsoft.Testing.Platform entry point loads them: the
 /// suite's xunit.runner.json first, then the <c>"xUnit"</c> section of <c>&lt;assembly&gt;.testconfig.json</c> over
-/// it, key by key. A suite on MTP keeps its settings in testconfig.json (Humanizer pins
-/// <c>parallelizeTestCollections: false</c> there), so a host that read only xunit.runner.json ran its collections in
-/// parallel and the baseline went red.
+/// it, key by key. A suite on MTP keeps its settings in testconfig.json, so a host that read only xunit.runner.json
+/// could run its collections in parallel and go red.
 /// <para>
 /// A port of xUnit's <c>Xunit.MicrosoftTestingPlatform.TestConfig.Parse</c> (src/common/MicrosoftTestingPlatform),
 /// which reads MTP's <c>IConfiguration</c>, over MTP's JSON configuration provider: the file MTP loads without

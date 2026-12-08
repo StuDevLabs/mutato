@@ -13,10 +13,7 @@ module Mutato.FscWrapper.Program
 // it: this one reads ONLY / CATALOG / FILTER / FILES / GATED / TARGETS, while SINCE_FILES /
 // NUMERIC / DATA_DETAIL / INCLUDE_GENERATED are csc-mutato-only — the CLI warns up front when
 // a flag the target's front-end ignores is set (UnhonouredBy), so an unread key can never
-// report success (the --files-on-F# no-op of REALWORLD-FANTOMAS.md, closed by #230).
-// The prefix was `CSC_MUT_` until 2026-08-04, from when csc-mutato was the only front-end;
-// it never meant "C#", and the F#-only knob MUTATO_FSHARP_TYPES made the misnomer actively
-// misleading. These are internal to the CLI↔wrapper pair, which ship together — not a
+// report success. These are internal to the CLI↔wrapper pair, which ship together — not a
 // user-facing contract.
 
 open System
@@ -73,7 +70,7 @@ let private runCapturing (argv: string[]) =
 
 /// Forward an EXPANDED arg list through a fresh response file (the list carries every
 /// -r: and can outgrow the Windows command line). The rsp sits in the mutant dir beside
-/// the rewritten sources it references — the PR #180 self-containment contract.
+/// the rewritten sources it references — the mutant dir is self-contained.
 ///
 /// Written one arg per line, VERBATIM: fsc's rsp reader takes a whole line as a single
 /// argument and never splits on whitespace, so `-r:C:\Program Files\…` is already safe
@@ -183,14 +180,9 @@ let main argv =
                     compileMs <- phase.ElapsedMilliseconds
 
                     // The LAST fail-open. Everything upstream — the parse gate, the backstop, the
-                    // bail paths — exists to guarantee the forwarded argv compiles, and until now
-                    // that guarantee had no net under it: if it was ever wrong, the user's build
-                    // simply broke, with no recovery, because the wrapper had already returned.
-                    //
-                    // A failed mutated compile is now just a slow pass-through. That costs one
-                    // wasted compile in the case that used to be fatal, and it is what makes it
-                    // safe to judge mutants with anything other than a byte-identical rehearsal of
-                    // the forwarded compile.
+                    // bail paths — exists to guarantee the forwarded argv compiles; if that is ever
+                    // wrong, a failed mutated compile is just a slow pass-through rather than a
+                    // broken user build.
                     //
                     // Guarded on actually having rewritten something: when RewriteCore bailed, the
                     // forwarded argv IS the original, so a retry would just fail again — the user's
@@ -223,8 +215,8 @@ let main argv =
         with ex ->
             // NEVER break the build: on any wrapper failure, compile the ORIGINAL sources.
             log.AppendLine $"[fsc-mutato] ERROR {ex}" |> ignore
-            // Said as a bail (#853): without a record the CLI saw only a missing catalog, and
-            // read it as a compile skipped as up to date.
+            // Said as a bail: without a record the CLI sees only a missing catalog, and reads
+            // it as a compile skipped as up to date.
             RewriteCore.WriteWrapperBail targetCatalog $"wrapper error: {ex.GetType().Name}: {ex.Message}"
             passthrough argv
     finally

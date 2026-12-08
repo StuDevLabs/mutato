@@ -15,13 +15,12 @@ sealed partial class SchemataRewriter
             // Skip the argument to ConfigureAwait(...): flipping continueOnCapturedContext has no
             // observable behavioural difference in a test host (no captured SynchronizationContext),
             // so it is an equivalent-mutant factory — on async-heavy code it dominates the survivor
-            // list and depresses the score with noise no assertion can catch. (Real-world:
-            // EnumerableAsyncProcessor, 53 of 96 survivors were ConfigureAwait(false)->true.)
+            // list and depresses the score with noise no assertion can catch.
             // Skip an infinite loop's condition too: reachability reads `while (true)` as a
             // constant, and a method whose only exits are returns inside the loop compiles only
             // because the loop's end is unreachable. An IsActive() ternary is not constant, so the
             // method falls off its end (CS0161) on its NAME, where no mutant can be blamed and
-            // the backstop reverts the whole file. (Real-world: Dekaf, a CAS-retry loop.)
+            // the backstop reverts the whole file.
             if (IsConfigureAwaitArgument(node) || IsLoopCondition(node) || !ExprMutable(node)
                 || OperandOfValueDecidingSite(node))
             {
@@ -43,8 +42,6 @@ sealed partial class SchemataRewriter
             // (CarveOuts.cs: exception ctors, ILogger.Log*, Debug / Trace): no assertion checks
             // the wording, so blanking it is an equivalent-mutant factory that dominates the
             // survivor list on guard-heavy code — same failure mode as ConfigureAwait above.
-            // (Real-world: Polly.Specs, 56 of 114 survivors were exception-message strings;
-            // Polly.Core, all 14 String survivors were exception / Debug.Assert messages.)
             if (CarveOuts.IsCarvedArgument(node, _model) || !ExprMutable(node))
             {
                 return node;
@@ -82,7 +79,7 @@ sealed partial class SchemataRewriter
         return base.VisitLiteralExpression(node);
     }
 
-    // string.Empty -> the marker "" gets (#528): the field spelling of the same value, so
+    // string.Empty -> the marker "" gets: the field spelling of the same value, so
     // `return string.Empty;` scores as `return "";` does. Same carve-outs as a
     // literal. Being a static readonly field, not a constant, it never sits in a constant
     // context; what a literal never meets is a nameof, a ref / in slot (the ternary is not a
