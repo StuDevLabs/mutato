@@ -1,0 +1,250 @@
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+using Mutato.Cli.Build;
+using Mutato.Cli.History;
+using Mutato.Cli.Infra;
+using Mutato.Cli.Presentation;
+using Mutato.Cli.Setup;
+using Mutato.Cli.Sweep;
+using Mutato.Cli.Tracing;
+
+namespace Mutato.Cli.Coverage;
+
+/// <param name="SuiteWallMs">Measured wall time of the first (coverage) pass — one whole suite
+/// run, unmutated. This is what a cold one-shot has to redo per mutant, so it is what
+/// <see cref="ColdBudget"/> is sized from; see there for why the sum of per-test durations is
+/// not a substitute.</param>
+/// <param name="Cases">The test cases the worker announced it would run (READY): what the baseline progress
+/// line counts against, 0 when the host can't count them up front. <see cref="Passed"/> counts results.</param>
+internal sealed record BaselineOutcome(int Passed, int Failed, string CovFile,
+    RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks,
+    bool RecheckSkipped = false, string? WorkerHost = null, TimeSpan SuiteCpu = default, long WorkerPeakBytes = 0,
+    RecheckRecord? RememberedRecheck = null, int Cases = 0, long FirstPassPeakBytes = 0);
+
+/// <summary>The suite's unmutated run before the sweep: the coverage pass, the optional second pass, and what a red
+/// one tells the user.</summary>
+internal static partial class SuiteBaseline
+{
+    /// <summary>What a red baseline leaves the user to choose, the last lines of the run's failure: the failing
+    /// tests by Class.Method (a test's cases are one name), then the explicit ways on — fix them, leave their classes out
+    /// with --exclude-test-class, or, in a run of several suites, name the suites to run without this one. A red suite
+    /// always stops the run.
+    /// </summary>
+    /// <param name="failed">The failed tests the coverage pass listed (<see cref="BaselineFailures.ReadFailed"/>), which
+    /// can be fewer than <paramref name="failedCount"/>.</param>
+    public static List<string> RedChoices(string suite, int failedCount,
+        IReadOnlyList<BaselineFailures.FailedTest> failed, bool several)
+    {
+        const int named = 3;
+        // Class.Method: xUnit's name is qualified, TUnit's is the method's alone.
+        static string Short(BaselineFailures.FailedTest t)
+        {
+            var name = t.Name.IndexOf('(') is > 0 and var paren ? t.Name[..paren] : t.Name;
+            if (t.Class is not { Length: > 0 } cls)
+            {
+                return name;
+            }
+            var simple = cls[(cls.LastIndexOf('.') + 1)..];
+            return name.StartsWith(cls + ".", StringComparison.Ordinal) ? $"{simple}.{name[(cls.Length + 1)..]}"
+                : name.StartsWith(simple + ".", StringComparison.Ordinal) ? name
+                    : $"{simple}.{name}";
+        }
+
+        var lines = new List<string>();
+        var shorts = failed.Select(Short).ToList();
+        var shown = shorts.Distinct(StringComparer.Ordinal).Take(named).ToList();
+        if (shown.Count > 0)
+        {
+            var more = failedCount - shorts.Count(shown.Contains);
+            lines.Add($"failing in {suite}: {string.Join(", ", shown)}{(more > 0 ? $", and {more:N0} more" : "")}");
+        }
+
+        var tests = failedCount == 1 ? "test" : "tests";
+        lines.Add(
+            $"the run stops on a red baseline. To go on, choose one and rerun (--baseline-only re-checks without mutating):");
+        lines.Add($"  - fix the failing {tests}");
+        var classes = failed.Select(t => t.Class).OfType<string>().Where(c => c.Length > 0)
+            .Distinct(StringComparer.Ordinal).ToList();
+        lines.Add(failed.Count == failedCount && failed.All(t => t.Class is { Length: > 0 }) && classes is [var only]
+            ? $"  - leave them out: --exclude-test-class {ProjectPicker.Quote(only)}"
+            : classes.Count > 0
+                ? $"  - leave them out: --exclude-test-class <class> for each class they are in ("
+                    + string.Join(", ", classes.Take(named)) + (classes.Count > named ? ", …" : "") + ")"
+                : $"  - leave them out: --exclude-test-class <class> for each class they are in");
+        if (several)
+        {
+            lines.Add($"  - leave {suite} out: name the suites to run with --test-project");
+        }
+        return lines;
+    }
+
+    // The types csc-mutato and fsc-mutato compile into the code under test, as a failure would name them.
+    [GeneratedRegex(@"(?<![\w.])Mutato\.(MutantContext|Mutation(Loop|Stack|Timeout|Envelope)Exception)\b")]
+    private static partial Regex InjectedType();
+
+    // The injected runtime failing in the test, rather than being found by it: its frame in a stack trace, its type
+    // initializer, or one of its exceptions thrown.
+    [GeneratedRegex(
+        @"\bat Mutato\.MutantContext\.|type initializer for 'Mutato\.|(?<![\w.])Mutato\.Mutation(Loop|Stack|Timeout|Envelope)Exception:")]
+    private static partial Regex InjectedRuntimeFailed();
+
+    // A red baseline whose failure names the injected runtime. Usually the test scanned the library's own
+    // assembly (an AOT or trimming guard reading its IL, a reflection or "no new types" check) and found mutato's code
+    // compiled into it; on its own the failure reads as the user's regression. When that code failed instead, it is
+    // mutato's bug, and a test to keep.
+    public static string? InjectedCodeHint(IEnumerable<string> failures)
+    {
+        if (failures.FirstOrDefault(f => InjectedType().IsMatch(f)) is not { } failure)
+        {
+            return null;
+        }
+
+        var test = RunTrace.FailedTestIn(failure) ?? "a failing test";
+        return InjectedRuntimeFailed().IsMatch(failure)
+            ? $"{test} failed in mutato's injected runtime (Mutato.MutantContext), not in your code. If `dotnet test` "
+              + "passes it, that is a mutato bug: please report it."
+            : $"{test} names mutato's injected runtime (Mutato.MutantContext): the test inspected the instrumented "
+              + "assembly and found the code mutato compiles into it, not yours. If `dotnet test` passes it, leave it "
+              + "out with --exclude-test-class <its class>.";
+    }
+
+    /// <summary>The coverage pass on a single worker: run the whole suite once against the
+    /// instrumented (but inert) target, recording the baseline verdict and which tests cover
+    /// each mutant (written to the returned CovFile + its sidecars — see LoadCoverage).
+    /// Null (after saying why, with the worker's stderr) when the worker fails to start, or the suite
+    /// crashes or hangs it.</summary>
+    /// <param name="remembered">The run history's answer for the second pass, by the host the worker reports:
+    /// when it gives one, the default pass isn't run.</param>
+    public static async Task<BaselineOutcome?> RunAsync(WorkerPool pool, RunUi ui, string testDir,
+        RecheckMode recheckMode, Activity? run, int attempt, Func<string?, RecheckRecord?>? remembered = null,
+        (string? Project, TestSelection? Selection) suite = default)
+    {
+        ui.BaselineStarted();
+        var firstPhase = RunTrace.Phase(run, "coverage.first", attempt: attempt);
+        // What the coverage worker's own copy of the tests' folder holds before it starts: read again after the
+        // pass, it says whether the suite writes there. The copy is held here, not by the worker, so a worker
+        // killed mid-pass doesn't take it before it is read.
+        using var covFolder = pool.Folder.Fresh();
+        var folderBefore = OutputFolderPrint.Take(covFolder.Dir);
+        var covWorker = await pool.SpawnAsync(why: "coverage", folder: covFolder);
+        if (covWorker is null)
+        {
+            firstPhase?.Stop();
+            await ui.StopAsync();
+            Console.Error.WriteLine(WorkerPool.StartFailure(pool.LastStartStderr, suite.Project, suite.Selection,
+                Environment.CurrentDirectory));
+            return null;
+        }
+        var covFile = RunTemp.Current.NewFile("coverage");
+        // Time the COVER round-trip only: this is the one honest measurement of "how long does this
+        // suite take to run once", and the cold phase's budgets are sized from it. Started after the
+        // spawn (the worker's own startup is not suite time) and stopped before the optional --recheck
+        // pass, so a second pass cannot double it.
+        var suiteSw = System.Diagnostics.Stopwatch.StartNew();
+        var cpuBefore = covWorker.Usage()?.Cpu;
+        await covWorker.SendAsync($"COVER {covFile}");
+        // The worker streams throttled "PRG <completed>" heartbeats while the suite runs —
+        // surface them as baseline progress (this pass runs the WHOLE suite; on slow suites
+        // it is minutes of otherwise-dead air). QUIRK lines arrive just before COVERED.
+        var quirks = new List<QuirkNotice>();
+
+        void Progress(int done) => ui.BaselineProgress(done, covWorker.TestCount);
+
+        var firstPassSilence = SuiteSilence.FirstPass;
+        var firstObserver = RunTrace.ObservePass(firstPhase);
+        var firstPass = await covWorker.ReadSuitePassAsync(
+            CoverageResult.Parse, firstPassSilence, Progress, quirks.Add, firstObserver is null
+                ? null
+                : firstObserver.Line);
+        var cov = firstPass.Reply;
+        suiteSw.Stop();
+        // How busy the suite kept a core, which sizes the default lane count (LaneSizing).
+        var afterFirst = covWorker.Usage();
+        var suiteCpu = afterFirst is { } first && cpuBefore is { } before ? first.Cpu - before : default;
+        firstObserver?.Finish(firstPass, firstPassSilence, cov?.Passed, cov?.Failed, covFile + ".fail",
+            covWorker.ReportedHost, attempt);
+        // The second unmutated pass rides the SAME worker, before BYE: the point is a
+        // process that has already run the suite once, and a fresh worker would defeat that.
+        RecheckResult? recheckResult = null;
+        string? recheckFile = null;
+        // A suite quirk that could not be applied (SuiteQuirks: e.g. a Verify too old to relax its
+        // unique-prefix check) leaves the suite unable to run twice in one process — the failure the
+        // second pass exists to measure. Run it then even unasked: the alternative is warm verdicts
+        // falsely Killed with nothing on the page saying so.
+        var unappliedQuirk = quirks.FirstOrDefault(q => q.Outcome != QuirkOutcome.Applied);
+        var recheck = RecheckPolicy.Runs(recheckMode, suiteSw.Elapsed);
+        var recheckSkipped = recheckMode == RecheckMode.Auto && !recheck;
+        // A quirk that couldn't be applied always runs the pass: that is a suite this build may not be able to run twice.
+        var rememberedRecheck = recheck && unappliedQuirk is null && cov is { Failed: 0 } && remembered is not null
+            ? remembered(covWorker.ReportedHost)
+            : null;
+        if (rememberedRecheck is not null)
+        {
+            recheck = false;
+            run?.SetTag("recheck_remembered", rememberedRecheck.CleanStreak);
+        }
+        if (recheckSkipped && unappliedQuirk is null && cov is { Failed: 0 })
+        {
+            ui.Note($"  ! recheck : skipped — the coverage pass took {suiteSw.Elapsed.TotalSeconds:F0}s, and the second pass would"
+                  + $" add as much again (default runs it only under {RecheckPolicy.AutoCeiling.TotalSeconds:F0}s). Mutants that"
+                  + " only execute on first touch may read as false survivors; --recheck runs it anyway");
+        }
+        if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 })
+        {
+            ui.RecheckStarted(recheck
+                ? "  second unmutated pass (recheck; --no-recheck skips it): re-running the suite in the same process …"
+                : $"  second unmutated pass (as --recheck): {unappliedQuirk!.Detail} — checking the suite can run twice in one process …");
+            recheckFile = RunTemp.Current.NewFile("recheck");
+            var secondPhase = RunTrace.Phase(run, "coverage.second", attempt: attempt);
+            try
+            {
+                await covWorker.SendAsync($"RECHECK {recheckFile}");
+                var secondPassSilence = SuiteSilence.SecondPass(suiteSw.Elapsed);
+                var secondObserver = RunTrace.ObservePass(secondPhase);
+                var secondPass = await covWorker.ReadSuitePassAsync(
+                    RecheckResult.Parse, secondPassSilence, Progress,
+                    observe: secondObserver is null ? null : secondObserver.Line);
+                recheckResult = secondPass.Reply;
+                secondObserver?.Finish(secondPass, secondPassSilence, recheckResult?.Passed, recheckResult?.Failed,
+                    recheckFile + ".fail", covWorker.ReportedHost, attempt);
+                if (secondPass.Hung)
+                {
+                    covWorker.Kill("hung");
+                    ui.Note($"  ! second unmutated pass hung and its worker was killed: "
+                        + SuiteSilence.Describe(secondPassSilence, secondPass.Running));
+                }
+            }
+            catch { /* a dead worker on the second pass must not lose the first pass's coverage */ }
+            finally
+            {
+                secondPhase?.Stop();
+            }
+        }
+        if (firstPass.Hung)
+        {
+            covWorker.Kill("hung");
+        }
+
+        // Both passes have run in the worker's copy, so what they wrote is there to see.
+        if (cov is not null)
+        {
+            pool.Folder.Writes = OutputFolderPrint.Diff(folderBefore, OutputFolderPrint.Take(covFolder.Dir));
+        }
+
+        // Read after the first pass too: a second pass that hangs kills the worker, and its peak with it.
+        var peakBytes = Math.Max(afterFirst?.PeakBytes ?? 0, covWorker.Usage()?.PeakBytes ?? 0);
+        await covWorker.ByeAsync();
+        if (cov is not { } c)
+        {
+            await ui.StopAsync();
+            Console.Error.WriteLine(firstPass.Hung
+                ? $"coverage pass hung and its worker was killed: {SuiteSilence.Describe(firstPassSilence, firstPass.Running)}. Worker stderr:"
+                : "coverage pass crashed — the warm host died running the suite. Worker stderr:");
+            Console.Error.WriteLine(await covWorker.StderrTailAsync() ?? "  (no stderr captured)");
+            return null;
+        }
+        return new BaselineOutcome(c.Passed, c.Failed, covFile, recheckResult, recheckFile,
+            suiteSw.Elapsed.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost, suiteCpu, peakBytes,
+            rememberedRecheck, covWorker.TestCount, afterFirst?.PeakBytes ?? 0);
+    }
+}

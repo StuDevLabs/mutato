@@ -16,7 +16,7 @@ public class RedSuiteTests
     [Test]
     public async Task A_red_baseline_names_its_failing_tests_and_the_users_choices()
     {
-        var lines = Orchestrator.RedBaselineChoices("Akka.Remote.Tests", failedCount: 1, [AkkaFailure], several: true);
+        var lines = SuiteBaseline.RedChoices("Akka.Remote.Tests", failedCount: 1, [AkkaFailure], several: true);
 
         await Assert.That(lines).IsEquivalentTo(new[]
         {
@@ -33,7 +33,7 @@ public class RedSuiteTests
     public async Task A_lone_suite_has_no_other_suites_to_name()
     {
         // TUnit names a test by its method alone: the class's own name leads it.
-        var lines = Orchestrator.RedBaselineChoices("Lib.Red.Tests", failedCount: 1,
+        var lines = SuiteBaseline.RedChoices("Lib.Red.Tests", failedCount: 1,
             [new("Always_fails", "Lib.Red.Tests.RedTests")], several: false);
 
         await Assert.That(lines[0]).IsEqualTo("failing in Lib.Red.Tests: RedTests.Always_fails");
@@ -44,7 +44,7 @@ public class RedSuiteTests
     [Test]
     public async Task Many_failures_name_the_first_few_and_the_classes_they_are_in()
     {
-        var lines = Orchestrator.RedBaselineChoices("Db.Tests", failedCount: 11_177,
+        var lines = SuiteBaseline.RedChoices("Db.Tests", failedCount: 11_177,
         [
             new("Db.Tests.OrderFixture.Saves(id: 1)", "Db.Tests.OrderFixture"),
             new("Db.Tests.OrderFixture.Saves(id: 2)", "Db.Tests.OrderFixture"),
@@ -65,13 +65,13 @@ public class RedSuiteTests
     public async Task One_class_among_a_partial_list_is_not_named_as_the_only_one()
     {
         // The worker listed one failure of two: the other may be in another class.
-        var lines = Orchestrator.RedBaselineChoices("Akka.Remote.Tests", failedCount: 2, [AkkaFailure], several: true);
+        var lines = SuiteBaseline.RedChoices("Akka.Remote.Tests", failedCount: 2, [AkkaFailure], several: true);
         await Assert.That(lines[0]).EndsWith(", and 1 more");
         await Assert.That(lines).Contains("  - leave them out: --exclude-test-class <class> for each class they are in "
             + "(Akka.Remote.Tests.Transport.DotNettyTransportShutdownSpec)");
 
         // No failure list to read: no names, the choices all the same.
-        var bare = Orchestrator.RedBaselineChoices("Db.Tests", failedCount: 2, [], several: false);
+        var bare = SuiteBaseline.RedChoices("Db.Tests", failedCount: 2, [], several: false);
         await Assert.That(bare[0]).StartsWith("the run stops on a red baseline.");
         await Assert.That(bare).Contains("  - leave them out: --exclude-test-class <class> for each class they are in");
     }

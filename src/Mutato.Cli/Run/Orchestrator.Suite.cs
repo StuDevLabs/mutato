@@ -512,7 +512,7 @@ internal static partial class Orchestrator
         {
             // A red baseline stays red on every host. Retrying it on another host would only hide a test
             // that is flaky or depends on parallel timing, and the mutant runs would meet that test again.
-            if (await RunBaselineAsync(Pool, ui, TestDir, Plan.Recheck, run, attempt: 1, rememberedRecheck,
+            if (await SuiteBaseline.RunAsync(Pool, ui, TestDir, Plan.Recheck, run, attempt: 1, rememberedRecheck,
                     (Plan.TestsProject, Plan.Selection)) is not { } baseline)
             {
                 return abort.Aborted ? 130 : 1;
@@ -590,7 +590,7 @@ internal static partial class Orchestrator
                     Console.Error.WriteLine(hint);
                 }
                 // Last, so it is what the user reads: what they can do about it. The run never does it for them.
-                foreach (var l in RedBaselineChoices(Name, baseline.Failed, BaselineFailures.ReadFailed(
+                foreach (var l in SuiteBaseline.RedChoices(Name, baseline.Failed, BaselineFailures.ReadFailed(
                     baseline.CovFile),
                              Several))
                 {
@@ -602,7 +602,7 @@ internal static partial class Orchestrator
         }
 
         private static string? InjectedCodeHintIn(string failFile) =>
-            File.Exists(failFile) ? InjectedCodeHint(File.ReadLines(failFile)) : null;
+            File.Exists(failFile) ? SuiteBaseline.InjectedCodeHint(File.ReadLines(failFile)) : null;
 
         /// <summary>Before its coverage pass, in a run with several suites and a test selection: a suite with no class
         /// the selection matches has nothing to run, and is passed by (ADR 0002). One whose matching classes hold no test
