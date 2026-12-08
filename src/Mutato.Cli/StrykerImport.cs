@@ -15,7 +15,7 @@ namespace Mutato.Cli;
 //   * the options sit under a single "stryker-config" root object; JSON comments are allowed;
 //   * relative paths (test-projects, solution) resolve against that run directory, which for a
 //     default-named file is the file's own directory — so that is the anchor used here.
-public static class StrykerImport
+internal static class StrykerImport
 {
     /// <summary>Stryker.NET's default config names, in its order of precedence.</summary>
     public static readonly string[] DefaultFileNames = [

@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using Mutato;
+using Mutato.Cli;
 
 namespace Cli.Tests;
 

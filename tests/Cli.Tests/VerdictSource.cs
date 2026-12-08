@@ -10,7 +10,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Cli.Tests;
 
 /// <summary>
-/// The source that can change a mutant's verdict once its key is fixed (#668), and its hash, which
+/// The source that can change a mutant's verdict once its key is fixed, and its hash, which
 /// <see cref="Mutato.Cli.VerdictEpoch.SourcePin"/> pins. Changes to the mutants themselves (operators, spans,
 /// replacements) need no place here: they re-key the mutant through <c>MutantKeys</c>. Nor does what a gate already
 /// keys on (the host, the setup's target framework, configuration and selection), or what only moves speed or what is
@@ -29,7 +29,7 @@ internal static partial class VerdictSource
         "src/Mutato.FscWrapper/",
         "src/Shared/InstrumentationRequest.cs",
         "src/Shared/TargetCompiles.cs",
-        // The xUnit runner settings both xUnit drivers load (xunit.runner.json and testconfig.json, #679).
+        // The xUnit runner settings both xUnit drivers load (xunit.runner.json and testconfig.json).
         "src/Shared/XunitTestConfig.cs",
         // The worker: the agent, its hosts and drivers and their protocol: VSTest, xUnit v3 (both majors), MTP, TUnit,
         // NUnit.
@@ -50,7 +50,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/BindMissOdometer.cs",
         "src/Mutato.Cli/WorkerProtocol.cs",
         "src/Mutato.Cli/WorkerPool.cs",
-        // The folder each test process starts in, and whether the suite writes into it (#880).
+        // The folder each test process starts in, and whether the suite writes into it.
         "src/Mutato.Cli/OutputFolder.cs",
         "src/Mutato.Cli/OutputFolderPrint.cs",
         "src/Mutato.Cli/RunSink.cs",
@@ -86,7 +86,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/TestCodeFingerprint.cs",
         "src/Mutato.Cli/TestSelection.cs",
         "src/Mutato.Cli/SuiteVerdicts.cs",
-        "src/Mutato/VerdictLedger.cs",
+        "src/Mutato.Cli/VerdictLedger.cs",
     ];
 
     /// <summary>The repo checkout these tests were built from.</summary>

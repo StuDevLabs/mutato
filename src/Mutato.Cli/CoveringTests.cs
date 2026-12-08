@@ -54,7 +54,8 @@ internal sealed record GroupedTest
 
 /// <summary>
 /// Covering-test lists, grouped by suite and class: each test is its short name, and the class is said once, rather
-/// than one namespace over and over that an agent pays for and a person reads past.
+/// than one namespace over and over that an agent pays for and a person reads past. A test whose class is unknown keeps
+/// its whole name.
 /// </summary>
 internal static class CoveringTests
 {

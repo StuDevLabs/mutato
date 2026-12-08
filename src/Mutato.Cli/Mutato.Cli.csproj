@@ -5,9 +5,7 @@
     <!-- The orchestrator's runtime only: the tests run in their own app on their own runtime, with the net8.0 agent
          (src/Mutato.Agent) as the guest. -->
     <TargetFramework>net10.0</TargetFramework>
-    <!-- AssemblyName defaults to Mutato.Cli (not lowercase "mutato"): on case-insensitive
-         filesystems that would collide with the engine's Mutato.dll. The installed command
-         is still `mutato` via ToolCommandName, so the DLL name is not load-bearing. -->
+    <!-- The installed command is `mutato` via ToolCommandName; the DLL name is not load-bearing. -->
     <RootNamespace>Mutato.Cli</RootNamespace>
     <!-- Explicit, and load-bearing: the source-only server-mode client package (below) ships a
          build/*.props that defaults LangVersion to 12.0 when the consumer has not chosen one
@@ -54,7 +52,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Mutato\Mutato.csproj" />
     <!-- The csc-mutato compiler wrapper (the instrumentation front-end). Referencing it
          drops csc-mutato + its runtimeconfig beside mutato, so the CLI can point
          MSBuild's CscToolPath at its own directory (no wrapper flag needed). -->

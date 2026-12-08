@@ -34,7 +34,7 @@ namespace Mutato.Cli;
 /// out, so the plain output stays byte-identical.
 /// </para>
 /// </summary>
-public sealed class LiveRunUi : RunUi
+internal sealed class LiveRunUi : RunUi
 {
     private const int LocationWidth = 30;
     private const int OperatorWidth = 17;

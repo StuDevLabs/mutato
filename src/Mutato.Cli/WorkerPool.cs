@@ -12,7 +12,7 @@ namespace Mutato.Cli;
 // before the suite's Main, loads the instrumented target in-process and streams line-oriented commands/results over
 // stdio. SpawnAsync hands back a live Worker, or null (having surfaced the worker's stderr) if it dies before
 // signalling READY.
-public sealed class WorkerPool : IDisposable
+internal sealed class WorkerPool : IDisposable
 {
     readonly string tests;
     readonly string self;
@@ -602,7 +602,7 @@ public sealed class WorkerPool : IDisposable
 // when the worker streams throttled "PRG <completed>" heartbeats (so a hang shows up as
 // silence between lines, not a stalled total budget); TestCount is the up-front case count
 // (0 when the host can't count, e.g. MTP).
-public sealed class Worker
+internal sealed class Worker
 {
     readonly Process process;
     readonly Task<string> stderr;

@@ -73,7 +73,6 @@ code — the weirdness is the point. The catalog and the layering policy live in
 | `src/Mutato.CscWrapper/` | The `csc-mutato` compiler wrapper: csc hook, `SchemataRewriter`, `GuardRewriter`, `Backstop`. |
 | `src/Mutato.FscWrapper/` | `fsc-mutato` — the F# instrumentation front-end (MVP). |
 | `src/Mutato.Cli/` | The `mutato` CLI: orchestrator (instrument → coverage → warm pool + cold `.cctor` + respawn), hosts, reports, terminal UI. |
-| `src/Mutato/` | Reporting/presentation: `Mutant`, `MutantPresenter`, `ReportSchema`, `LiveDashboard`. |
 | `src/Mutato.HostContract/`<br>`src/Mutato.MtpDriver/` | The corlib-only boundary between the MTP warm host and the framework driver, so the driver can bind whatever MTP version the suite ships. |
 | `src/Mutato.Runtime/` | The dependency-free runtime (`MutantContext`); its source is embedded into `csc-mutato` and injected into targets. |
 | `src/Mutato.Testing/` | The optional test-side hook library (`MutationTesting`, `MutationTimeGuard`) + the `/t:Mutate` target. |

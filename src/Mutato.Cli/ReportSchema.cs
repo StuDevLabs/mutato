@@ -1,14 +1,14 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Mutato;
+namespace Mutato.Cli;
 
 /// <summary>
 /// Emits the standard mutation-testing report schema (the JSON the official
 /// <c>mutation-test-report-app</c> viewer and the Stryker dashboard consume).
 /// Schema: https://github.com/stryker-mutator/mutation-testing-elements
 /// </summary>
-public static class ReportSchema
+internal static class ReportSchema
 {
     /// <summary>schemaVersion is "1"/"2" only — NOT the package version.</summary>
     public const string SchemaVersion = "1";
@@ -37,10 +37,10 @@ public static class ReportSchema
 
     /// <summary>Build the full report JSON for the mutants that mapped to source. Statuses come
     /// from the <paramref name="outcome"/>'s verdicts — the same snapshot every other sink reads. <paramref name="tests"/>
-    /// names the tests <c>killedBy</c> and <c>coveredBy</c> refer to, as the schema's <c>testFiles</c> (#646).
+    /// names the tests <c>killedBy</c> and <c>coveredBy</c> refer to, as the schema's <c>testFiles</c>.
     /// <paramref name="targetOf"/> names each mutant's target in a run with several (null with one): the schema keys
     /// files by path alone, so a source file compiled into several targets (a linked file) lists each target's mutants
-    /// side by side, and each says which it is (#857).</summary>
+    /// side by side, and each says which it is.</summary>
     public static string BuildReport(
         RunOutcome outcome,
         int? high = null, int? low = null,
@@ -95,9 +95,9 @@ public static class ReportSchema
                     // A linked file's rows say which target each is in where a viewer shows them; the schema has no
                     // field for it.
                     ["description"] = linked ? $"{m.Symbol} (in {targetOf!(m)})" : m.Symbol,
-                    // Static-data-table entries (--data-detail) and unverified first-touch survivors (#682) are
+                    // Static-data-table entries (--data-detail) and unverified first-touch survivors are
                     // reported as Ignored so the Stryker viewer/dashboard leaves them out of the score, exactly as we
-                    // do (#769); the real Killed/Survived outcome is preserved in statusReason.
+                    // do; the real Killed/Survived outcome is preserved in statusReason.
                     ["status"] = m.IsData || unverified ? "Ignored" : Status(verdict.Status),
                     ["location"] = location,
                 };
@@ -106,14 +106,14 @@ public static class ReportSchema
                 {
                     node["target"] = targetOf(m);
                 }
-                // Provenance (#467): the test that scored a kill, in the id space coveredBy uses so
+                // Provenance: the test that scored a kill, in the id space coveredBy uses so
                 // the viewer links the two, and a line on which path decided the verdict and why.
                 if (verdict.KilledBy is { } killer)
                 {
                     node["killedBy"] = new JsonArray(killer);
                 }
                 // Most specific first: why an Ignored mutant is ignored (its data or unverified marker, with the
-                // verdict it would have had), then a caveat on the verdict (#567), then the path that decided it.
+                // verdict it would have had), then a caveat on the verdict, then the path that decided it.
                 string?[] reasons =
                 [
                     m.IsData ? $"data-coverage: {Status(verdict.Status)}" : null,

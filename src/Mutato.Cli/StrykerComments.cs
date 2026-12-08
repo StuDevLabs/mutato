@@ -17,7 +17,7 @@ namespace Mutato.Cli;
 //   // Stryker restore all|Mutator[,Mutator…]
 // `once` applies to the next syntax node; otherwise the region runs to the next restore, or
 // to the end of the file.
-public static class StrykerComments
+internal static class StrykerComments
 {
     static readonly Regex Comment = new(
         @"^//\s*Stryker\s+(?<verb>disable|restore)\s*(?<once>once\b)?\s*(?<what>[^:]*?)\s*(?::\s*(?<why>.*?))?\s*$",

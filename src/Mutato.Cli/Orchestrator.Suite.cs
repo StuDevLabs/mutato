@@ -6,7 +6,7 @@ using Mutato;
 
 namespace Mutato.Cli;
 
-public static partial class Orchestrator
+internal static partial class Orchestrator
 {
     /// <summary>
     /// One suite of a run and everything it scores with (ADR 0002): its test assembly and host, its worker pool, its

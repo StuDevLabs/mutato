@@ -8,7 +8,7 @@ namespace Mutato.Cli;
 /// the common gitdir of a linked worktree, and <c>objects/info/alternates</c>. Anything unusual is refused, not
 /// worked around: a full hash skips this lookup, so a refusal costs the user a few more digits.
 /// </summary>
-public static class AbbreviatedHash
+internal static class AbbreviatedHash
 {
     /// <summary>Git's own floor: shorter prefixes are never read as object names.</summary>
     public const int MinLength = 4;

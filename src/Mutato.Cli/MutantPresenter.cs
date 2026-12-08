@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Mutato;
+namespace Mutato.Cli;
 
 /// <summary>
 /// Presents mutants as code: the source line with an exact before/after diff,
@@ -8,7 +8,7 @@ namespace Mutato;
 /// (The IL-era token-matching heuristics are gone — the source front-end knows
 /// the exact edit, so the diff is exact by construction.)
 /// </summary>
-public static class MutantPresenter
+internal static class MutantPresenter
 {
     public static string StatusTag(MutantStatus s) => s switch
     {
@@ -59,7 +59,7 @@ public static class MutantPresenter
             .GroupBy(m => m.Source?.File ?? "(no source)")
             .OrderBy(g => g.Key);
 
-        // A file's fluent-return survivors print as one entry (#575): they are the same gap once per overload.
+        // A file's fluent-return survivors print as one entry: they are the same gap once per overload.
         var grouped = MutantIdioms.FluentGroups(mutants.Where(m => outcome.StatusOf(m) == MutantStatus.Survived))
             .ToDictionary(g => g.Key, g => g.ToList());
         foreach (var file in byFile)

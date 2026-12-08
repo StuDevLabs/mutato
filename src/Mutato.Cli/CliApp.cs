@@ -6,7 +6,7 @@ namespace Mutato.Cli;
 // The mutato command line. `mutato` runs the mutate pipeline; `mutato init` sets a repo
 // up. The warm workers are not mutato processes: see WorkerPool and the agent (src/Mutato.Agent).
 // Parsing lives here (System.CommandLine); the work lives in Orchestrator / InitCommand.
-public static class CliApp
+internal static class CliApp
 {
     public static Task<int> RunAsync(string[] args) =>
         // Ctrl-C is owned by the orchestrator's AbortSignal (graceful abort: stop scheduling,

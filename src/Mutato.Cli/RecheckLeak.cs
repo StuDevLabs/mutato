@@ -19,7 +19,7 @@ namespace Mutato.Cli;
 /// <param name="Tests">How many tests failed.</param>
 /// <param name="Mutants">How many mutants the failed tests cover in the coverage pass.</param>
 /// <param name="Covered">How many mutants any test covers.</param>
-public sealed record RecheckLeak(IReadOnlyList<(string Class, int Tests)> Classes, int Tests, int Mutants,
+internal sealed record RecheckLeak(IReadOnlyList<(string Class, int Tests)> Classes, int Tests, int Mutants,
     int Covered)
 {
     /// <summary>The most classes a leak can fail in and still read as confined to them. A class is the unit

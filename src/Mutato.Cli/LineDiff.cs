@@ -1,14 +1,14 @@
 namespace Mutato.Cli;
 
 /// <summary>Inclusive 1-based line range on the NEW (worktree) side of a diff.</summary>
-public readonly record struct LineRange(int Start, int End);
+internal readonly record struct LineRange(int Start, int End);
 
 // Myers line diff for --since: given a file's content at the merge-base and in the
 // worktree, produce the NEW-side line ranges that were added or modified. Deletion-only
 // edits contribute no range — a mutant sitting NEAR deleted lines is not "changed code".
 // Only ranges are computed (never a patch), so this stays a few hundred lines of pure code
 // instead of a dependency.
-public static class LineDiff
+internal static class LineDiff
 {
     // Both sides are split with the same rule: '\n' separators, one trailing '\r' trimmed
     // per line. That makes the diff CRLF-insensitive, so an autocrlf worktree diffed

@@ -1,11 +1,10 @@
 using System.Text.Json.Nodes;
-using Mutato;
+using Mutato.Cli;
 
 namespace Cli.Tests;
 
 /// <summary>
-/// #857: a source file compiled into several targets (XenoAtom.Interop links <c>UTF8Marshaler.cs</c> into every binding
-/// assembly) has the same file, line and operator once per target. The Stryker JSON keys files by path, so each row
+/// A source file compiled into several targets (linked into every binding assembly, say) has the same file, line and operator once per target. The Stryker JSON keys files by path, so each row
 /// names its target: a <c>target</c> field on every mutant of a run with several (the schema allows extra fields), and,
 /// for a linked file, in the <c>description</c> a viewer shows. The HTML lists each target's files under it already
 /// (ADR 0002).

@@ -1,22 +1,22 @@
 using System.Collections.Concurrent;
 
-namespace Mutato;
+namespace Mutato.Cli;
 
 /// <summary>One mutant's scored outcome: the status, the wall time the deciding run took, and —
 /// when the verdict was inferred from a budget rather than observed from a test — the reason.
 /// <see cref="KilledBy"/> is the test whose failure scored a kill and <see cref="Reason"/> says, in
-/// a line, which path decided the verdict and on what evidence (#467) — the report's provenance,
+/// a line, which path decided the verdict and on what evidence — the report's provenance,
 /// never an input to the score. <see cref="Overrun"/>, on a hang, is how many whole times its tests' unmutated
 /// time the deciding run ran (0 when unknown), so the run history can tell one far past that time from one a busy
-/// machine could have caused (#612).
+/// machine could have caused.
 /// The default value reads as an unscored <see cref="MutantStatus.Pending"/>, which is exactly
 /// what an unrecorded mutant is.</summary>
-public readonly record struct Verdict(MutantStatus Status, long Millis, string? InferredReason,
+internal readonly record struct Verdict(MutantStatus Status, long Millis, string? InferredReason,
     string? KilledBy = null, string? Reason = null, int Overrun = 0, bool DeadlineEnded = false)
 {
     // DeadlineEnded: a warm kill whose failure came from a deadline guard stopping a wait (a guard kill, or a failure
     // naming MutationTimeoutException), not from an assertion. Read only by the reports that say how far a verdict can
-    // be trusted (#641): unlike InferredReason it moves nothing in the run history or the isolation audit.
+    // be trusted: unlike InferredReason it moves nothing in the run history or the isolation audit.
     /// <summary>Scored on the conservative "an untrusted run is not a survivor" principle (a hang
     /// past its budget, a cooperative timeout, an under-ran covering set) rather than on a watched
     /// test result. Timing-dependent by construction — the isolation audit must not read a flip in
@@ -31,7 +31,7 @@ public readonly record struct Verdict(MutantStatus Status, long Millis, string? 
 /// M cold subprocesses), the isolation audit had to snapshot-and-rollback the shared objects to
 /// run its second pass, and the report re-derived every number by rescanning the catalog.
 /// </summary>
-public sealed class VerdictLedger
+internal sealed class VerdictLedger
 {
     // Keyed by mutant id. Each mutant is decided by exactly one phase (uncovered -> coverage mark,
     // warm -> its lane, cold/rerouted -> its one-shot subprocess), so writers never contend on a
@@ -60,7 +60,7 @@ public sealed class VerdictLedger
 /// run but scored as "data coverage", not adequacy: excluded from <see cref="Scored"/>, the
 /// score and the survivors, and counted in <see cref="DataKilled"/>/<see cref="DataDenom"/>.
 /// </summary>
-public sealed record RunOutcome(
+internal sealed record RunOutcome(
     IReadOnlyList<Mutant> Catalog,
     IReadOnlyDictionary<int, Verdict> Verdicts,
     int Scored, int Killed, int Survived, int NoCoverage, int Pending,
@@ -73,7 +73,7 @@ public sealed record RunOutcome(
 
     /// <param name="firstTouchLeftWarm">The mutants a sweep left in a warm lane though they only run on first touch
     /// (<see cref="FirstTouchLeftWarm"/>): a survivor among them is counted in <see cref="Unverified"/>, not in
-    /// <see cref="Survived"/> or the score (#682).</param>
+    /// <see cref="Survived"/> or the score.</param>
     public static RunOutcome From(
         IReadOnlyList<Mutant> catalog,
         IReadOnlyDictionary<int, Verdict> verdicts,
@@ -135,7 +135,7 @@ public sealed record RunOutcome(
         "first touch only, left in a warm lane past the reroute budget: this verdict depends on what ran before it in "
         + "the same worker, so it may not reproduce";
 
-    /// <summary>Mutants that only execute on first touch but were left in a warm lane, past the reroute budget (#567):
+    /// <summary>Mutants that only execute on first touch but were left in a warm lane, past the reroute budget:
     /// a later one finds the cache already filled and goes inert, the first one can freeze a mutated cache that kills
     /// whatever follows. Every report marks them so a reader knows which to distrust. A kill among them stands in the
     /// score; a survivor doesn't (<see cref="Unverified"/>). Set only through <see cref="From"/>, so the counts always
@@ -146,16 +146,15 @@ public sealed record RunOutcome(
     } = new HashSet<int>();
 
     /// <summary>Survivors in <see cref="FirstTouchLeftWarm"/>: left out of <see cref="Survived"/>, the score and
-    /// <see cref="Survivors"/>, and shown apart, much as NoCoverage is (#682). On the Nov 2026 sweep only 1 of 6
-    /// checked by hand was really a survivor, against 140 of 142 unlabelled ones: an earlier mutant in the same worker
-    /// had filled the cache it would have changed.</summary>
+    /// <see cref="Survivors"/>, and shown apart, much as NoCoverage is. Most are not real survivors: an earlier mutant
+    /// in the same worker had filled the cache it would have changed.</summary>
     public int Unverified
     {
         get; private init;
     }
 
     /// <summary>The files holding the most NoCoverage mutants, most first: where a test would reach the most
-    /// untested mutants (#575). Keyed by source path, or by declaring type for a mutant without one.</summary>
+    /// untested mutants. Keyed by source path, or by declaring type for a mutant without one.</summary>
     public IReadOnlyList<(string File, int Count)> UntestedByFile() =>
         [.. Catalog
                 .Where(m => !m.IsData && StatusOf(m) == MutantStatus.NoCoverage)

@@ -1,15 +1,15 @@
-namespace Mutato;
+namespace Mutato.Cli;
 
-/// <summary>A test as the reports name it (#646): <see cref="Id"/> is the id <c>killedBy</c> and <c>coveredBy</c> use,
+/// <summary>A test as the reports name it: <see cref="Id"/> is the id <c>killedBy</c> and <c>coveredBy</c> use,
 /// <see cref="Name"/> what to call it to a person.</summary>
-public sealed record ReportTest(string Id, string Name);
+internal sealed record ReportTest(string Id, string Name);
 
 /// <summary>
 /// The tests a run's reports can name, by the file the Stryker schema files them under (<c>testFiles</c>): one per
 /// suite, keyed by its name, since a host says which class a test is in but not which source file. Each test is named
 /// once here, and the mutants refer to it by id, so a name costs its bytes once and not once per mutant it covers.
 /// </summary>
-public sealed class ReportTests
+internal sealed class ReportTests
 {
     private readonly Dictionary<string, (string File, string Name)> byId = new(StringComparer.Ordinal);
 

@@ -46,7 +46,7 @@ namespace Mutato.Cli;
 /// </para>
 /// Thread-safe: the plain UI reports from the lane threads.
 /// </summary>
-public sealed class SweepEta
+internal sealed class SweepEta
 {
     /// <summary>The least sweep time before warm progress reads as a rate: lanes are still spawning and
     /// JIT-ing before it.</summary>

@@ -10,7 +10,7 @@ namespace Mutato.Cli;
 ///     directory is created with a SELF-HIDING .gitignore (`*`) and git never sees it.
 ///     Init later upgrades exactly that variant to the committable one.
 /// </summary>
-public static class MutatoDir
+internal static class MutatoDir
 {
     public const string Name = ".mutato";
     public const string ConfigFileName = "config.json";

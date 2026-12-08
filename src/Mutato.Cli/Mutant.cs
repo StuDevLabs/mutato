@@ -1,6 +1,6 @@
-namespace Mutato;
+namespace Mutato.Cli;
 
-public enum MutantStatus
+internal enum MutantStatus
 {
     Pending,
     Killed,
@@ -11,7 +11,7 @@ public enum MutantStatus
 }
 
 /// <summary>Exact source location + text for a mutant (the rewritten node's span).</summary>
-public sealed record SourceInfo(
+internal sealed record SourceInfo(
     string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText)
 {
     public string Where => $"{System.IO.Path.GetFileName(File)}:{StartLine}:{StartColumn}";
@@ -32,7 +32,7 @@ public sealed record SourceInfo(
 /// <see cref="VerdictLedger"/>, keyed by <see cref="Id"/> — this type is the
 /// immutable identity those verdicts point at.
 /// </summary>
-public sealed class Mutant
+internal sealed class Mutant
 {
     public required int Id
     {
@@ -86,7 +86,7 @@ public sealed class Mutant
     }
 
     /// <summary>
-    /// The mutant sits in a lazy initialization of a static field (<c>F ??= …</c>, <c>if (F == null) F = …</c>, #569).
+    /// The mutant sits in a lazy initialization of a static field (<c>F ??= …</c>, <c>if (F == null) F = …</c>).
     /// The check runs on every call, but only its first evaluation decides anything, and a warm worker has made that
     /// before the mutant is active. Routed to the cold phase with the <c>.cctor</c> mutants.
     /// </summary>
@@ -108,7 +108,7 @@ public sealed class Mutant
     /// <summary>
     /// A recurring shape the rewriter recognised at the mutation site (<see cref="MutantIdioms"/>), so the reports
     /// can group its survivors instead of listing each one: a class of fluent overloads yields one near-identical
-    /// survivor per overload (#575). Null for an ordinary mutant. Never part of the score.
+    /// survivor per overload. Null for an ordinary mutant. Never part of the score.
     /// </summary>
     public string? Idiom
     {
@@ -147,7 +147,7 @@ public sealed class Mutant
 }
 
 /// <summary>The values of <see cref="Mutant.Idiom"/>.</summary>
-public static class MutantIdioms
+internal static class MutantIdioms
 {
     /// <summary>A Return mutant of <c>return this</c>, or of an extension method returning its receiver
     /// (<c>return rule;</c>): a fluent overload handing back what it was called on. Each survives where no test
