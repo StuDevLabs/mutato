@@ -13,7 +13,8 @@ namespace Mutato.Cli.Scope;
 internal static class RunScope
 {
     /// <summary>The mutants of <paramref name="catalog"/> the run's scope leaves in. <paramref name="stop"/> is the
-    /// exit code the run ends with, after saying why, when it leaves none; null when it goes on.</summary>
+    /// exit code the run ends with, after saying why, when it leaves none; null when it goes on, which under
+    /// --baseline-only it does with none left, so a caller goes by <paramref name="stop"/>, not the count.</summary>
     public static IReadOnlyList<Mutant> Narrow(RunPlan plan, IReadOnlyList<Mutant> catalog,
         IReadOnlyList<BuildOutput> builds, out int? stop)
     {
