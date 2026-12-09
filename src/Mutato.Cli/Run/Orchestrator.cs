@@ -96,7 +96,7 @@ internal static partial class Orchestrator
 
         // Ctrl-C = graceful abort from here on: stop scheduling, finish in-flight work,
         // report the partial results (exit 130). A second Ctrl-C kills outright.
-        using var abort = new AbortSignal();
+        using var abort = new AbortSignal(CursorGuard.RestoreNow);
         // A detached run cancelled before this process could hear the interrupt (it started after the signal) reads the
         // request here, and stops before building anything.
         if (RunReporter.Current is { CancelRequested: true })

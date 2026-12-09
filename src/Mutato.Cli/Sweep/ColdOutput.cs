@@ -1,3 +1,5 @@
+using Mutato.Cli.Tracing;
+
 namespace Mutato.Cli.Sweep;
 
 /// <summary>
@@ -15,6 +17,27 @@ internal sealed record ColdOutput(int? Total, int? Failed, int? Succeeded, int? 
     /// <summary>Tests that ran, the same count a cold worker reports: passed plus failed, without skipped.
     /// </summary>
     public int? Executed => Total - (Skipped ?? 0);
+
+    /// <summary>What the trace tags of a bare exec's <paramref name="stdout"/>: null when it gave none.</summary>
+    public static RunTrace.PrintedTests? ForTrace(string? stdout)
+    {
+        if (stdout is null)
+        {
+            return null;
+        }
+        try
+        {
+            var o = Parse(stdout);
+            return new RunTrace.PrintedTests(o.Executed, o.Succeeded, o.Failed, o.FirstFailed, o.StoppedByFailFast,
+                o.LastActive);
+        }
+        catch (Exception e)
+        {
+            // This reads whatever a suite printed, and a trace must never fail a run.
+            return new RunTrace.PrintedTests(null, null, null, null, false, null,
+                Unreadable: $"couldn't read the output ({e.GetType().Name})");
+        }
+    }
 
     /// <summary>
     /// Why a fail-fast bare exec that exited 0 must still be re-run without fail-fast, or null when its

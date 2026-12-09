@@ -133,7 +133,7 @@ internal static class ColdSweep
                         var fresh = ColdDecision.FreshKill(known.Uid, known.Detail, known.How);
                         ledger.Record(m.Id, fresh.Status, killedBy: fresh.KilledBy, reason: fresh.Reason(route(m)));
                         coldSpan?.SetTag("status", nameof(MutantStatus.Killed));
-                        RunTrace.EndColdAdmission(admissionSpan, slotWait, default);
+                        RunTrace.EndColdAdmission(admissionSpan, slotWait, default, default, default);
                         if (!quiet)
                         {
                             ui.ColdFinished(m, MutantStatus.Killed);
@@ -144,7 +144,8 @@ internal static class ColdSweep
 
                 var admissionWait = await admission.AdmitAsync(abort);
                 admitted = true;
-                RunTrace.EndColdAdmission(admissionSpan, slotWait, admissionWait);
+                RunTrace.EndColdAdmission(admissionSpan, slotWait, admissionWait.Turn, admissionWait.Cpu,
+                    admissionWait.Memory);
                 if (abort.IsCancellationRequested)
                 {
                     return; // not started — stays Pending (unscored)
@@ -364,7 +365,7 @@ internal static class ColdSweep
                     {
                         RunTrace.EndColdAttempt(attempt, verdict.Status, hardKilled, hardKilled ? null : cp.ExitCode,
                             abort.IsCancellationRequested, ran, named?.Uid, named?.Detail, stalled,
-                            !viaWorker && so.IsCompletedSuccessfully ? so.Result : null);
+                            ColdOutput.ForTrace(!viaWorker && so.IsCompletedSuccessfully ? so.Result : null));
                     }
                     if (verdict.KilledBy is not null)
                     {

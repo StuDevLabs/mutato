@@ -309,15 +309,7 @@ internal readonly record struct LaneCount(int Started, int BetweenWorkers);
 
 /// <summary>Where one cold run's admission spent its time: behind other runs waiting their turn, and over
 /// the CPU or memory budget.</summary>
-internal readonly record struct AdmissionWait(TimeSpan Turn, TimeSpan Cpu, TimeSpan Memory)
-{
-    /// <summary>Whichever held this run up most, counting the wait for a slot before admission.</summary>
-    public string LimitedBy(TimeSpan slotWait)
-    {
-        var worst = new[] { (slotWait, "slot"), (Turn, "turn"), (Cpu, "cpu"), (Memory, "memory") }.MaxBy(w => w.Item1);
-        return worst.Item1 >= TimeSpan.FromMilliseconds(1) ? worst.Item2 : "none";
-    }
-}
+internal readonly record struct AdmissionWait(TimeSpan Turn, TimeSpan Cpu, TimeSpan Memory);
 
 /// <summary>
 /// CPU and memory used by the run's own test processes. Own processes rather than the whole machine

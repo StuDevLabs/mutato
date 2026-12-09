@@ -288,9 +288,9 @@ public class ColdAdmissionTests
     {
         static TimeSpan ms(double value) => TimeSpan.FromMilliseconds(value);
 
-        await Assert.That(new AdmissionWait(ms(0), ms(0), ms(0)).LimitedBy(ms(0))).IsEqualTo("none");
-        await Assert.That(new AdmissionWait(ms(1), ms(5), ms(2)).LimitedBy(ms(0))).IsEqualTo("cpu");
-        await Assert.That(new AdmissionWait(ms(1), ms(5), ms(9)).LimitedBy(ms(0))).IsEqualTo("memory");
-        await Assert.That(new AdmissionWait(ms(1), ms(5), ms(9)).LimitedBy(ms(20))).IsEqualTo("slot");
+        await Assert.That(RunTrace.LimitedBy(ms(0), ms(0), ms(0), ms(0))).IsEqualTo("none");
+        await Assert.That(RunTrace.LimitedBy(ms(0), ms(1), ms(5), ms(2))).IsEqualTo("cpu");
+        await Assert.That(RunTrace.LimitedBy(ms(0), ms(1), ms(5), ms(9))).IsEqualTo("memory");
+        await Assert.That(RunTrace.LimitedBy(ms(20), ms(1), ms(5), ms(9))).IsEqualTo("slot");
     }
 }
