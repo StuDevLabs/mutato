@@ -31,7 +31,17 @@ internal sealed class Suite : IDisposable
         Count = count;
     }
 
-    /// <summary>The suite as the run's reports name it (<see cref="SuiteVerdicts.Names"/>).</summary>
+    /// <summary>The names a run gives its suites: each test project's name, or its path within the checkout where two
+    /// share a name.</summary>
+    public static IReadOnlyList<string> Names(IReadOnlyList<string> testsProjects)
+    {
+        var names = testsProjects.Select(p => Path.GetFileNameWithoutExtension(p)).ToList();
+        return names.Select((n, i) => names.Count(o => string.Equals(o, n, StringComparison.OrdinalIgnoreCase)) > 1
+            ? HistoryStore.SuiteId(testsProjects[i])
+            : n).ToList();
+    }
+
+    /// <summary>The suite as the run's reports name it (<see cref="Names"/>).</summary>
     public string Name
     {
         get;

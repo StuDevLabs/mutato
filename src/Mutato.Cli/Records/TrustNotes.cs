@@ -2,8 +2,9 @@ using Mutato.Cli.Build;
 using Mutato.Cli.Coverage;
 using Mutato.Cli.History;
 using Mutato.Cli.Sweep;
+using Mutato.Cli.Verdicts;
 
-namespace Mutato.Cli.Verdicts;
+namespace Mutato.Cli.Records;
 
 /// <summary>Everything a run learned about whether its own verdicts can be believed,
 /// as plain sentences for the HTML report's trust banner. Empty when nothing is suspect — the

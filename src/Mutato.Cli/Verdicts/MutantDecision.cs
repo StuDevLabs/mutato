@@ -103,7 +103,14 @@ internal sealed record UnansweredReading(
 /// <param name="Cause">Which of crash, silence or budget ended it, in words.</param>
 /// <param name="Overrun">How many whole times its tests' unmutated time the limit that ended it allowed.</param>
 /// <param name="Margin">What a busy machine had to slow the run by to end it so.</param>
-internal readonly record struct HardKill(int? ExitCode, string Cause, int Overrun, int Margin);
+internal readonly record struct HardKill(int? ExitCode, string Cause, int Overrun, int Margin)
+{
+    /// <summary>Whether a worker's exit code says something outside it ended it: a signal another process sends
+    /// (SIGKILL, as a memory cap does, SIGTERM, SIGINT, SIGHUP: 128 + the signal on Unix), a kill on Windows (-1), or a
+    /// code that couldn't be read.</summary>
+    public static bool KilledFromOutside(int exitCode) =>
+        exitCode is 128 + 9 or 128 + 15 or 128 + 2 or 128 + 1 or -1 or int.MinValue;
+}
 
 /// <summary>How a warm reading was settled.</summary>
 internal enum Settled

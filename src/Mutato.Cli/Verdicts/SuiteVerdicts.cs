@@ -1,4 +1,3 @@
-using Mutato.Cli.History;
 using Mutato.Cli.Model;
 
 namespace Mutato.Cli.Verdicts;
@@ -72,16 +71,6 @@ internal static class SuiteVerdicts
 
     /// <summary>A test as a run with several suites names it in its reports: prefixed by its suite.</summary>
     public static string Named(string suite, string test) => $"{suite}: {test}";
-
-    /// <summary>The names a run gives its suites: each test project's name, or its path within the checkout where two
-    /// share a name.</summary>
-    public static IReadOnlyList<string> Names(IReadOnlyList<string> testsProjects)
-    {
-        var names = testsProjects.Select(p => Path.GetFileNameWithoutExtension(p)).ToList();
-        return names.Select((n, i) => names.Count(o => string.Equals(o, n, StringComparison.OrdinalIgnoreCase)) > 1
-            ? HistoryStore.SuiteId(testsProjects[i])
-            : n).ToList();
-    }
 
     /// <summary>The run's verdicts over several suites (ADR 0002): each mutant's merged from the suites that had a say
     /// on it (<see cref="Merge"/>), a kill naming its suite. <paramref name="suites"/> are those that took part.

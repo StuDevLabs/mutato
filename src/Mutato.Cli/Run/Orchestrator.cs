@@ -157,7 +157,7 @@ internal static partial class Orchestrator
 
         var names = suitePlans.Count == 1
             ? [Path.GetFileNameWithoutExtension(builds[0].Tests)]
-            : SuiteVerdicts.Names(suitePlans.Select(p => p.TestsProject!).ToList());
+            : Suite.Names(suitePlans.Select(p => p.TestsProject!).ToList());
         // Each suite tests the targets it reaches (ADR 0002), by their place in the run's order.
         var suites = suitePlans.Select((p, k) => new SuiteRun(new Suite(p, builds[k].Tests, suiteBases[k], targets,
             Enumerable.Range(0, targets.Count).Where(i => p.SuiteTargets is not { } reached

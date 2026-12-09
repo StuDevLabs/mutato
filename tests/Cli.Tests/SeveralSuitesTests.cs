@@ -290,7 +290,7 @@ public class SeveralSuitesTests : IDisposable
     [Test]
     public async Task Suites_are_named_by_project_and_by_path_where_two_share_a_name()
     {
-        var names = SuiteVerdicts.Names([
+        var names = Suite.Names([
             Path.Combine(_root, "a", "Lib.Tests.csproj"),
             Path.Combine(_root, "b", "Lib.Tests.csproj"),
             Path.Combine(_root, "c", "Other.Tests.csproj"),
