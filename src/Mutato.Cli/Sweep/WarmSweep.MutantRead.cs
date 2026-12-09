@@ -1,0 +1,1166 @@
+using System.Diagnostics;
+using Mutato.Cli.Model;
+using Mutato.Cli.Tracing;
+using Mutato.Cli.Verdicts;
+
+namespace Mutato.Cli.Sweep;
+
+internal sealed partial class WarmSweep
+{
+    /// <summary>What a lane does once a mutant's read is over.</summary>
+    private enum AfterRead : byte
+    {
+        /// <summary>Settled on an answered run: the worker it ended in is checked before the next mutant.</summary>
+        CheckWorker,
+
+        /// <summary>Left unscored, or settled on no answer with its worker replaced already.</summary>
+        NextMutant,
+
+        /// <summary>No worker to carry on in, or the run is aborting: the lane ends.</summary>
+        EndLane,
+    }
+
+    /// <summary>
+    /// One mutant's read in a lane, in the order <see cref="DecideAsync"/> runs it: the first run, a carried failure
+    /// redone, a kill's re-read and a survivor's fresh read (<see cref="RecheckPlan"/>), the clean replay, the
+    /// shared-failure re-decision, the vetting of a fresh read's kill, and the verdict (<see cref="MutantDecision"/>).
+    /// Then <see cref="KeepOrRecycleWorkerAsync"/> says whether the worker it ended in runs the next mutant.
+    /// A phase that moves the mutant to a fresh worker returns false when none started: the mutant is left unscored
+    /// and the lane ends.
+    /// </summary>
+    private sealed class MutantRead
+    {
+        private readonly WarmSweep sweep;
+        private readonly Lane lane;
+        private readonly Mutant m;
+        private readonly string[] covering;
+        private readonly MutantPriors priors;
+        private readonly Stopwatch clock = new();
+        private Activity? span;
+
+        // The budgets the mutant's runs get: its covering tests', or its file's for a file read.
+        private int tmo, inact, envelope;
+
+        // What a hang's deciding run is measured against: the tests' own time, when the coverage pass measured all
+        // of them. 0 (unknown) never counts a hang as far past it.
+        private long expectedMs;
+        private (string Uid, int BudgetMs)[] tests = [];
+
+        // The tests the mutant's last run ran, for the drift watch's prediction.
+        private string[] ranUids;
+
+        // The worker the mutant runs in, what it held before, and what right after its last run there:
+        // before any clean replay in it, and read again when the mutant moves to a fresh worker, so
+        // the pair comes from one process and from the mutant's runs alone.
+        private Worker? sizedWorker;
+        private (long Bytes, long PeakBytes)? sizeBefore, sizeAfter;
+
+        // When the deciding run started. The drift watch measures that run alone, not the passed-count gate's
+        // re-check, which doubles the wall without the worker having slowed at all, nor a control run after it.
+        private long lastRunAt;
+        private long lastRunMs;
+
+        // The reading the verdict is settled on: each recheck replaces it.
+        private RunResult? res;
+
+        private int carriedFrom;
+        private bool seenBefore;
+        private KillReread reread;
+        private SurvivorPlan survivor;
+
+        // The warm pass a file read starts from, which stands again if the read's tests fail with no mutant active.
+        private RunResult? warmPass;
+        private (string Uid, int BudgetMs)[] warmTests = [];
+        private int warmTmo;
+        private bool fileReadVoided, fileControlClean;
+
+        private bool cleanReplayed, replaySkippedTrusted, replayPassed, cleanReplayToCold;
+
+        // The test whose replay failed with no mutant active after a kill decided fresh: the mutant poisoned its
+        // worker, which goes before the next mutant runs in it.
+        private string? poisonedBy;
+        private bool sharedRedecided;
+
+        private FreshReadEnd freshEnd;
+        private bool freshReadToCold, unreachedFreshToCold, freshUnvetted;
+        private string path = "";
+        private Settlement? settled;
+
+        public MutantRead(WarmSweep sweep, Lane lane, Mutant m)
+        {
+            this.sweep = sweep;
+            this.lane = lane;
+            this.m = m;
+            covering = sweep.covTests[m.Id];
+            ranUids = covering;
+            priors = sweep.PriorsOf(m);
+            tmo = sweep.budget.AdaptiveMs(covering);
+            inact = sweep.budget.InactivityMs(covering);
+            envelope = sweep.budget.EnvelopeCeiling(covering);
+            expectedMs = ExpectedMs(covering);
+        }
+
+        // The first reading was redone in a fresh worker: a carried failure, or a kill's re-read.
+        private bool RedoneFresh => carriedFrom > 0 || reread != KillReread.None;
+
+        // A warm survivor's fresh read, of whichever kind.
+        private bool FreshRead => survivor.Read != SurvivorRead.None;
+        private bool UnreachedRecheck => survivor.Read == SurvivorRead.Unreached;
+        private bool FirstTouchRead => survivor.Read == SurvivorRead.FirstTouch;
+        private bool FileRead => survivor.FileRead;
+
+        public async Task<AfterRead> DecideAsync()
+        {
+            Start();
+            if (!await StartInFreshWorkerIfDueAsync())
+            {
+                return AfterRead.EndLane;
+            }
+
+            // Nothing ran in this worker before this mutant: what its tests find cached, the mutant built.
+            var ranFresh = !ReferenceEquals(lane.Worker, lane.LastSized);
+            SizeBefore();
+            res = await RunGatedAsync();
+            if (!await RedoCarriedFailureAsync())
+            {
+                return AfterRead.EndLane;
+            }
+
+            PlanKillReread();
+            if (!await RereadKillOfLastSurvivorAsync())
+            {
+                return AfterRead.EndLane;
+            }
+
+            PlanSurvivorRead(ranFresh);
+            if (!await ReadSurvivorFreshAsync()
+                || !await RereadKillFreshAsync()
+                || !await ReplayKillerCleanAsync()
+                || !await RedecideSharedFailureAsync()
+                || !await VetFreshReadAsync())
+            {
+                return AfterRead.EndLane;
+            }
+
+            return await SettleAsync();
+        }
+
+        private long ExpectedMs(string[] uids) =>
+            sweep.budget.TryPredictedMs(uids, out var ms) ? Math.Max(1, (long)Math.Round(ms)) : 0;
+
+        private int? OverstayOverrun() => sweep.budget.TryOverstayOverrun(covering, tmo, out var o) ? o : null;
+
+        private void Start()
+        {
+            sweep.BudgetOf[m.Id] = tmo;
+            span = RunTrace.WarmMutant(
+                sweep.TracePhase,
+                m,
+                lane.Number,
+                sweep.SweepTag,
+                tmo,
+                inact,
+                envelope,
+                covering.Length,
+                sweep.budget.PredictedMs(covering));
+            if (!sweep.auditPass)
+            {
+                sweep.ui.WarmStarted(lane.Number, m);
+            }
+
+            clock.Start();
+            tests = sweep.budget.PerTestBudgets(covering, tmo);
+            lastRunAt = Stopwatch.GetTimestamp();
+        }
+
+        // A shared-failure recheck, and the alone re-score, decide each mutant where nothing has run
+        // before it: a lane's first worker is, any later one is replaced first.
+        private async Task<bool> StartInFreshWorkerIfDueAsync()
+        {
+            if (!FreshWorkerEach(sweep.sweepKind) || !ReferenceEquals(lane.Worker, lane.LastSized)
+                || await MoveToFreshWorkerAsync(sweep.SweepTag))
+            {
+                return true;
+            }
+
+            if (sweep.sweepKind == SweepKind.AloneRescore)
+            {
+                sweep.AloneNotStarted.TryAdd(m.Id, 0);
+            }
+
+            return false;
+        }
+
+        private void ObserveMutant()
+        {
+            if (!sweep.auditPass && sizeBefore is { } ran && sizeAfter is { } after)
+            {
+                sweep.Memory.Observe(m.Id, ran, after, sweep.classesOf(m));
+            }
+        }
+
+        // No RES (null) is hard-killed when the read settles, and the worker replaced.
+        private async Task<RunResult?> RunOnceAsync()
+        {
+            var result = await sweep.RunOnAsync(lane.Worker, m.Id, tmo, inact, envelope, tests, span, lane.Number);
+            if (!sweep.auditPass && result is { Failed: > 0, Cancelled: false, CarriedFrom: 0, KilledBy: { } by })
+            {
+                sweep.TallyKiller(m, by);
+            }
+
+            return result;
+        }
+
+        // Passed-count gate: before trusting a would-be Survivor, the
+        // covering tests must actually have run. A completed zero-failure run that
+        // matched fewer tests than covered the mutant is re-run ONCE for a definitive
+        // count — a transient drop then heals, while a persistent shortfall (real
+        // test-id drift) is scored when the read settles, never a clean survivor.
+        // A first-touch file read isn't re-run in its worker: the tests already ran there, and in an order-dependent
+        // suite running them twice can fail with no mutant. Its under-run goes to a cold full-suite run instead.
+        private async Task<RunResult?> RunGatedAsync(bool retryUnderRun = true)
+        {
+            var once = await RunOnceAsync();
+            if (retryUnderRun && once is { } first && first.UnderRan(tests.Length))
+            {
+                Interlocked.Increment(ref sweep.Requeued);
+                // That first result is itself a completed-but-unmeasurable run, so it breaks
+                // any timeout burst before the re-check begins: this worker plainly still
+                // finishes work, and without this a re-check that times out could combine
+                // with timeouts from BEFORE the completed run and fire a false recycle.
+                lane.Drift.CompletedUnmeasurable();
+                lastRunAt = Stopwatch.GetTimestamp();
+                once = await RunOnceAsync();
+            }
+
+            sizeAfter = ReferenceEquals(lane.Worker, sizedWorker) && lane.Worker.Usage() is { } u
+                ? (u.Bytes, u.PeakBytes)
+                : null;
+            return once;
+        }
+
+        private void SizeBefore()
+        {
+            sizedWorker = lane.Worker;
+            sizeAfter = null;
+            // So the peak read after the mutant is the mutant's own, not the worker's over its life.
+            lane.Worker.ResetPeak();
+            sizeBefore = lane.Worker.Usage() is { } u ? (u.Bytes, u.PeakBytes) : null;
+            if (!sweep.auditPass && sizeBefore is { } fresh && !ReferenceEquals(lane.Worker, lane.LastSized))
+            {
+                sweep.Memory.ObserveFresh(fresh.Bytes);
+            }
+
+            lane.LastSized = lane.Worker;
+        }
+
+        // Retire this worker and carry on in a fresh one, where no earlier mutant has run.
+        // False when there is no fresh one to carry on in, and the mutant stays unscored.
+        // The mutant's reading in the worker it ran in is kept before that one goes; the fresh one is
+        // read again if it reruns the mutant, and not at all (runsMutant: false) if it only checks a test
+        // with no mutant active.
+        private async Task<bool> MoveToFreshWorkerAsync(string why, bool runsMutant = true)
+        {
+            if (ReferenceEquals(lane.Worker, sizedWorker))
+            {
+                ObserveMutant();
+            }
+
+            sizedWorker = null;
+            sizeBefore = sizeAfter = null;
+
+            if (!await lane.ReplaceWorkerAsync(why, midMutant: true))
+            {
+                sweep.ledger.Record(m.Id, MutantStatus.Pending, clock.ElapsedMilliseconds);
+                span?.Stop();
+                return false;
+            }
+
+            if (runsMutant)
+            {
+                SizeBefore();
+            }
+            else
+            {
+                lane.LastSized = lane.Worker;
+            }
+
+            lastRunAt = Stopwatch.GetTimestamp();
+            return true;
+        }
+
+        // Carried-exception contamination: the run failed, and an exception it threw was
+        // first thrown in an EARLIER run in this worker, usually another mutant's — a
+        // cached failure, so the reading belongs to that run, not this one. Retire the worker (its cache is
+        // poisoned for every later mutant too) and re-decide this mutant immediately in a
+        // fresh one, where it is the first toucher. Not a requeue: the tail of the shared
+        // queue lands on another warm lane, which has likely cached the same failure.
+        private async Task<bool> RedoCarriedFailureAsync()
+        {
+            if (!RecheckPlan.IsCarried(res))
+            {
+                return true;
+            }
+
+            carriedFrom = res!.Value.CarriedFrom;
+            Interlocked.Increment(ref sweep.CarriedRedecided);
+            if (!sweep.auditPass && Interlocked.Exchange(ref sweep.carriedWarned, 1) == 0)
+            {
+                sweep.ui.Note(
+                    $"  ! lane {lane.Number}: mutant #{m.Id} failed on an exception first thrown in an earlier run of mutant #{carriedFrom} — a failure cached in this worker. The worker is replaced and the mutant re-decided in the fresh one.");
+            }
+
+            if (!await MoveToFreshWorkerAsync("carried-exception"))
+            {
+                return false;
+            }
+
+            res = await RunGatedAsync();
+            if (res is { } again && again.Failed == 0 && !again.Cancelled && !again.UnderRan(tests.Length))
+            {
+                Interlocked.Increment(ref sweep.CarriedOverturned);
+            }
+
+            return true;
+        }
+
+        private void PlanKillReread()
+        {
+            seenBefore = RecheckPlan.SeenBefore(res, priors);
+            if (seenBefore && (priors.RereadKill || priors.WarmFirst))
+            {
+                Interlocked.Increment(ref sweep.KillsTrusted);
+            }
+
+            reread = RecheckPlan.ForKill(res, priors, carriedFrom > 0, sweep.abort.IsCancellationRequested);
+        }
+
+        private async Task<bool> RereadKillOfLastSurvivorAsync()
+        {
+            if (reread != KillReread.Survivor)
+            {
+                return true;
+            }
+
+            Interlocked.Increment(ref sweep.SurvivorRechecks);
+            if (!await MoveToFreshWorkerAsync("survivor-recheck"))
+            {
+                return false;
+            }
+
+            res = await RunGatedAsync();
+            if (res is { Failed: 0, Cancelled: false })
+            {
+                Interlocked.Increment(ref sweep.SurvivorKillsOverturned);
+            }
+
+            return true;
+        }
+
+        /// <param name="ranFresh">The first reading ran in a worker nothing ran in before, as it was before any
+        /// recheck moved the mutant.</param>
+        private void PlanSurvivorRead(bool ranFresh)
+        {
+            survivor = RecheckPlan.ForSurvivor(res, tests.Length, priors, sweep.sweepKind, carriedFrom > 0, ranFresh,
+                sweep.abort.IsCancellationRequested, UnreachedRecheckOn, FirstTouchReadOn, covering,
+                () => sweep.FileTests(m));
+            if (survivor.Unread)
+            {
+                // Kept out of the history, so a later run reads it rather than reusing a pass that tested nothing.
+                sweep.Unread.TryAdd(m.Id, 0);
+            }
+
+            if (UnreachedRecheck)
+            {
+                Interlocked.Increment(ref sweep.UnreachedRechecks);
+                if (res!.Value.Reach.NeverRan)
+                {
+                    Interlocked.Increment(ref sweep.UnreachedNever);
+                }
+            }
+
+            (warmTests, warmTmo) = (tests, tmo);
+            if (survivor.FileTests is { } fileSet)
+            {
+                if (FirstTouchRead)
+                {
+                    Interlocked.Increment(ref sweep.FirstTouchReads);
+                }
+
+                if (fileSet.Length > tests.Length)
+                {
+                    Interlocked.Increment(ref sweep.FirstTouchReadsWidened);
+                }
+
+                // The file's order for every file read, so its control runs the same tests in the same order.
+                tmo = sweep.budget.AdaptiveMs(fileSet);
+                inact = sweep.budget.InactivityMs(fileSet);
+                envelope = sweep.budget.EnvelopeCeiling(fileSet);
+                expectedMs = ExpectedMs(fileSet);
+                tests = sweep.budget.PerTestBudgets(fileSet, tmo);
+                ranUids = fileSet;
+                span?.SetTag("first_touch_read", tests.Length);
+            }
+
+            warmPass = res;
+        }
+
+        private async Task<bool> ReadSurvivorFreshAsync()
+        {
+            if (!FreshRead)
+            {
+                return true;
+            }
+
+            if (!UnreachedRecheck && !FirstTouchRead)
+            {
+                Interlocked.Increment(ref sweep.KillRechecks);
+            }
+
+            if (!await MoveToFreshWorkerAsync(FirstTouchRead ? "first-touch-read"
+                    : UnreachedRecheck ? "unreached-recheck" : "kill-recheck"))
+            {
+                return false;
+            }
+
+            res = await RunGatedAsync(retryUnderRun: !FileRead);
+            if ((UnreachedRecheck || FirstTouchRead) && res is
+                {
+                    Failed: 0,
+                    Cancelled: false,
+                    Reach.NeverRan: true
+                })
+            {
+                Interlocked.Increment(ref FirstTouchRead ? ref sweep.FirstTouchReadNever
+                    : ref sweep.UnreachedFreshNever);
+            }
+
+            return true;
+        }
+
+        private async Task<bool> RereadKillFreshAsync()
+        {
+            if (reread is not (KillReread.WarmFirst or KillReread.OffFlow))
+            {
+                return true;
+            }
+
+            var warmFirst = reread == KillReread.WarmFirst;
+            Interlocked.Increment(ref warmFirst ? ref sweep.WarmFirstRechecks : ref sweep.OffFlowRechecks);
+            if (!await MoveToFreshWorkerAsync(warmFirst ? "warm-first-recheck" : "off-flow-recheck"))
+            {
+                return false;
+            }
+
+            res = await RunGatedAsync();
+            return true;
+        }
+
+        // Clean replay: the kill's failing test runs again in this worker with no mutant active. A pass
+        // means the test needed the mutant to fail. A failure on a first warm reading means something this
+        // worker holds fails it whatever the mutant does, usually an object an earlier mutant was active
+        // while it was built and cached, which then fails every later mutant's run of that test. Neither
+        // the message nor the killer tells such a kill apart, and only a run with no mutant does, so the
+        // worker is replaced and the mutant re-decided in a fresh one.
+        // A kill decided in a fresh worker stands either way, but a failed replay means the mutant poisoned
+        // that worker itself, so it is replaced before the next mutant runs in it.
+        private async Task<bool> ReplayKillerCleanAsync()
+        {
+            if (!CleanReplayOn || sweep.sweepKind != SweepKind.Scoring || sweep.abort.IsCancellationRequested
+                || res is not { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } killer }
+                || !sweep.replayable.GetValueOrDefault(killer, true))
+            {
+                return true;
+            }
+
+            var decidedFresh = RedoneFresh || FreshRead;
+            if (!decidedFresh && (seenBefore || (sweep.replayTrusted.Contains(m.Id)
+                    && sweep.knownKillers.TryGetValue(m.Id, out var knownBy) && Array.IndexOf(knownBy, killer) >= 0)))
+            {
+                // The history saw this kill by this test last run, under the same code, tests and engine. A
+                // seenBefore kill is counted in KillsTrusted already.
+                if (!seenBefore)
+                {
+                    Interlocked.Increment(ref sweep.CleanReplaysTrusted);
+                    replaySkippedTrusted = true;
+                }
+
+                return true;
+            }
+
+            if (await ReplaysCleanAsync(killer))
+            {
+                replayPassed = true;
+                return true;
+            }
+
+            if (decidedFresh)
+            {
+                Interlocked.Increment(ref sweep.CleanReplayRecycles);
+                poisonedBy = killer;
+                return true;
+            }
+
+            Interlocked.Increment(ref sweep.CleanReplayFails);
+            cleanReplayed = true;
+            if (!await MoveToFreshWorkerAsync("clean-replay-failed"))
+            {
+                return false;
+            }
+
+            res = await RunGatedAsync();
+            if (res is { Failed: 0, Cancelled: false } && !res.Value.UnderRan(tests.Length))
+            {
+                // Every covering test passed here, yet the warm worker held something that failed the
+                // killer with no mutant active. Usually an earlier mutant built it, and the fresh pass
+                // says so. But the mutant can build it too, a little on every run of its code, as
+                // a pooled dictionary that is never cleared does: the damage shows only
+                // in tests that run after enough of it, which the covering tests alone may not be (the
+                // baseline reaches that code once in ten returns, so the tests it breaks don't cover
+                // it). Only the whole suite tells the two apart, so a cold full-suite run decides, as it
+                // does a fresh read's unvouched kill.
+                if (sweep.coldQueue is not null && !sweep.auditPass && !sweep.abort.IsCancellationRequested)
+                {
+                    cleanReplayToCold = true;
+                }
+                else
+                {
+                    Interlocked.Increment(ref sweep.CleanReplayOverturned);
+                }
+            }
+            else if (res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } again }
+                && !sweep.abort.IsCancellationRequested)
+            {
+                // Killed again where nothing ran before it. Replay once more: a failure now is this
+                // mutant's own doing, and the worker goes before the next mutant inherits it.
+                if (sweep.replayable.GetValueOrDefault(again, true) && !await ReplaysCleanAsync(again))
+                {
+                    Interlocked.Increment(ref sweep.CleanReplayRecycles);
+                    poisonedBy = again;
+                }
+            }
+
+            return true;
+        }
+
+        // The failing test alone, with no mutant active, in this worker: true when it passed there.
+        private async Task<bool> ReplaysCleanAsync(string killer)
+        {
+            Interlocked.Increment(ref sweep.CleanReplays);
+            var replayStart = Stopwatch.GetTimestamp();
+            var one = tests.Where(x => x.Uid == killer).Take(1).ToArray();
+            if (one.Length == 0)
+            {
+                one = [(killer, tmo)];
+            }
+
+            var clean = await sweep.RunOnAsync(
+                lane.Worker,
+                0,
+                tmo,
+                inact,
+                envelope,
+                one,
+                span,
+                alone: "clean-replay");
+            Interlocked.Add(ref sweep.CleanReplayMs, (long)Stopwatch.GetElapsedTime(replayStart).TotalMilliseconds);
+            // The drift watch times the deciding run alone: a replay after it isn't the worker slowing.
+            lastRunAt += Stopwatch.GetTimestamp() - replayStart;
+
+            return clean is { Failed: 0, Cancelled: false } replayed
+                && !replayed.UnderRan(1);
+        }
+
+        // A failure another mutant's kill already had word for word: the same test, the same whole
+        // message, from another file or this worker. Usually the test covers both and fails alike, but it can be
+        // a line from an earlier run's teardown in the same worker, written into a console a test was
+        // capturing, which neither the carried-exception watch nor the clean replay sees. So such a kill is
+        // re-decided in a fresh worker, and the fresh reading says whether the failure can be trusted
+        // (SharedFailures). Fresh readings vouch for theirs; a kill the history trusts, or one decided fresh, is
+        // not re-decided. MUTATO_SHARED_FAILURES=0 turns it off.
+        private async Task<bool> RedecideSharedFailureAsync()
+        {
+            if (!sweep.SharedFailuresOn || sweep.sweepKind != SweepKind.Scoring
+                || m.Source?.File is not { } sharedFile
+                || res is not
+                {
+                    Failed: > 0,
+                    Cancelled: false,
+                    GuardKill: false,
+                    KilledBy: { } sharedKiller,
+                    MessageHash: { } sharedHash
+                })
+            {
+                return true;
+            }
+
+            // Not a survivor's fresh read: its kill has a vet of its own to pass.
+            var firstReading = !FreshRead && !seenBefore && !replaySkippedTrusted && poisonedBy is null;
+            if (sweep.abort.IsCancellationRequested)
+            {
+                // No fresh worker on the way out. A kill with a failure already in doubt goes with the ones
+                // handed back, which the run withdraws, so it is left unscored rather than Killed.
+                if (firstReading && !RedoneFresh && !cleanReplayed
+                    && sweep.sharedFailures.TakeOnAbort(sharedKiller, sharedHash, m, sharedFile, lane.Worker.TraceId))
+                {
+                    sweep.SharedSuspects.Add(m);
+                }
+
+                return true;
+            }
+
+            if (RedoneFresh || cleanReplayed)
+            {
+                sweep.sharedFailures.Vouch(sharedKiller, sharedHash);
+                return true;
+            }
+
+            if (!firstReading
+                || !sweep.sharedFailures.Redecide(sharedKiller, sharedHash, m, sharedFile, lane.Worker.TraceId))
+            {
+                return true;
+            }
+
+            Interlocked.Increment(ref sweep.SharedRedecided);
+            sharedRedecided = true;
+            if (!await MoveToFreshWorkerAsync("shared-failure"))
+            {
+                return false;
+            }
+
+            res = await RunGatedAsync();
+            if (res is { Failed: 0, Cancelled: false } passed && !passed.UnderRan(tests.Length))
+            {
+                Interlocked.Increment(ref sweep.SharedOverturned);
+                foreach (var taken in sweep.sharedFailures.Overturned(sharedKiller, sharedHash))
+                {
+                    sweep.SharedSuspects.Add(taken);
+                }
+            }
+            else if (res is
+                {
+                    Failed: > 0,
+                    Cancelled: false,
+                    KilledBy: { } freshKiller,
+                    MessageHash: { } freshHash
+                }
+                && freshKiller == sharedKiller && freshHash == sharedHash)
+            {
+                sweep.sharedFailures.Vouch(sharedKiller, sharedHash);
+            }
+
+            // As for any kill decided in a fresh worker: the kill stands, but a replay of its test that
+            // fails with no mutant active means the mutant poisoned this worker, which goes before the next
+            // mutant inherits it.
+            if (CleanReplayOn && !sweep.abort.IsCancellationRequested
+                && res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } freshFailed }
+                && sweep.replayable.GetValueOrDefault(freshFailed, true) && !await ReplaysCleanAsync(freshFailed))
+            {
+                Interlocked.Increment(ref sweep.CleanReplayRecycles);
+                poisonedBy ??= freshFailed;
+            }
+
+            return true;
+        }
+
+        // The fresh read of a survivor is the one fresh reading that turns a warm pass into a kill, so its
+        // kill stands only with a run that shows the test needed the mutant. A clean replay that passed in this
+        // worker shows it. One that failed, or didn't run, can't: the mutant may have built a cache in this worker
+        // (the first-touch case the read exists for), or the test may fail alone in a fresh worker whatever runs
+        // (it needs a sibling's setup). The clean-replay vet tells them apart, and decides the kill here rather
+        // than after it: the test alone, twice, in a new worker with no mutant active, once per test per run. A
+        // test that fails there leaves the mutant to a cold full-suite run.
+        // Anything else the read ends in after a warm pass (a failure no test is named for, a timeout, an
+        // under-run, no answer at all) has no test to check, so it can't stand as a kill either.
+        private async Task<bool> VetFreshReadAsync()
+        {
+            freshEnd = FreshRead
+                ? MutantDecision.FreshRead(res is not null, res?.Failed ?? 0, res?.Cancelled ?? false,
+                    res is { } read && read.UnderRan(tests.Length), res?.KilledBy is not null)
+                : FreshReadEnd.Passed;
+            freshReadToCold = FreshRead && sweep.coldQueue is not null && !sweep.abort.IsCancellationRequested
+                && freshEnd == FreshReadEnd.Unvouched;
+            // An unreached survivor whose point didn't run in the fresh worker either: no cache explains
+            // that, so its covering tests are the wrong ones, and passing them again tested nothing. The coverage
+            // pass credited the point to them, but it ran under another test, or only after one: a host that
+            // reported test boundaries late (NUnit3TestAdapter 3.10 charged a test's hits to the one before it), or
+            // a test that reaches the code only when another ran first. Only the whole suite runs what reached it.
+            unreachedFreshToCold = sweep.coldQueue is not null && !sweep.abort.IsCancellationRequested
+                && (survivor.UnreachedFirstFresh
+                    || (UnreachedRecheck && freshEnd == FreshReadEnd.Passed && res is { Reach.NeverRan: true }));
+            freshReadToCold |= unreachedFreshToCold;
+            if (FreshRead && sweep.coldQueue is not null && !sweep.abort.IsCancellationRequested
+                && freshEnd == FreshReadEnd.NamedKill && res is { KilledBy: { } recheckKiller }
+                && (!replayPassed || KillRecheckControlFails)
+                && !await VetKillerAloneAsync(recheckKiller))
+            {
+                return false;
+            }
+
+            if (FreshRead && !freshReadToCold && FileRead && !sweep.abort.IsCancellationRequested
+                && freshEnd == FreshReadEnd.NamedKill)
+            {
+                await ControlFileReadAsync();
+            }
+
+            // The run is aborting before a fresh read's failure was vetted: nothing vouches for the kill and no cold
+            // run will decide it, so it is left unscored rather than Killed once its path is named.
+            freshUnvetted = FreshRead && !freshReadToCold && freshEnd != FreshReadEnd.Passed
+                && sweep.abort.IsCancellationRequested
+                && !(freshEnd == FreshReadEnd.NamedKill
+                    && MutantDecision.KillStandsOnAbort(
+                        replayPassed,
+                        KillRecheckControlFails,
+                        FileRead,
+                        fileControlClean));
+            if (FreshRead && !freshReadToCold && !freshUnvetted && res is { } freshRun
+                && (freshRun.Failed > 0 || freshRun.Cancelled))
+            {
+                // A file read's kill rests on tests the covering key the history keeps it under doesn't hold: the
+                // killer, or a sibling that set up what the killer read. An edit to one would leave a reused kill
+                // standing, so the history records the kill without its test, and the next run reads it again.
+                if (FileRead)
+                {
+                    sweep.UnnamedKills.TryAdd(m.Id, 0);
+                }
+
+                Interlocked.Increment(ref FirstTouchRead ? ref sweep.FirstTouchReadKills
+                    : ref UnreachedRecheck ? ref sweep.UnreachedOverturned : ref sweep.KillRechecksOverturned);
+            }
+
+            return true;
+        }
+
+        // The fresh read's killer, unless its clean replay vouched for it: whether it passes alone in a new worker
+        // with no mutant active, which decides whether the kill stands or goes to a cold run.
+        private async Task<bool> VetKillerAloneAsync(string killer)
+        {
+            if (!sweep.replayable.TryGetValue(killer, out var passesAlone))
+            {
+                if (!await MoveToFreshWorkerAsync("kill-recheck-control", runsMutant: false))
+                {
+                    return false;
+                }
+
+                var ok = await sweep.ReplaysCleanTwiceAsync(lane.Worker, killer, span);
+                if (ok is { } vetted && sweep.replayable.TryAdd(killer, vetted) && !vetted)
+                {
+                    Interlocked.Increment(ref sweep.CleanReplayUnreplayable);
+                }
+
+                passesAlone = ok == true;
+                // Those runs built what the test caches with no mutant active: the worker goes before the next
+                // mutant finds it built.
+                poisonedBy ??= killer;
+            }
+
+            freshReadToCold = KillRecheckControlFails || !MutantDecision.KillRecheckStands(replayPassed, passesAlone);
+            return true;
+        }
+
+        // A file read's tests aren't the suite's: one can fail after another whatever the mutant does, where a test
+        // the read left out would have reset what the first left behind. Neither a clean replay nor the test
+        // passing alone rules that out, so the file's tests also run once, in the read's order, in a worker of
+        // their own with no mutant active. A failure there voids the read: the warm pass stands, unverified, as
+        // it would without the read, rather than sending every mutant of the file to a cold run.
+        private async Task ControlFileReadAsync()
+        {
+            var controlStart = Stopwatch.GetTimestamp();
+            var clean = await sweep.fileSetClean.GetOrAdd(
+                    FileOf(m),
+                    _ => new(() => sweep.FileRunsCleanAsync(survivor.FileTests!, span)))
+                .Value;
+            // The drift watch times the deciding run alone, as it does past a clean replay.
+            lastRunAt += Stopwatch.GetTimestamp() - controlStart;
+            span?.SetTag("first_touch_read_control", clean);
+            fileControlClean = clean;
+            if (!clean)
+            {
+                Interlocked.Increment(ref sweep.FirstTouchReadsVoided);
+                (res, tests, tmo) = (warmPass, warmTests, warmTmo);
+                fileReadVoided = true;
+                // The warm pass tested nothing, and a survivor is reused on sight: the next run reads it again.
+                sweep.Unread.TryAdd(m.Id, 0);
+            }
+        }
+
+        private void TraceVerdict(MutantStatus verdict, string decision, int passed, int failed,
+            bool requeued = false) =>
+            RunTrace.WarmVerdict(span, verdict, decision, passed, failed, clock.ElapsedMilliseconds, path, requeued);
+
+        private FreshReads FreshReadFlags() =>
+            new(freshReadToCold, survivor.UnreachedFirstFresh, unreachedFreshToCold, FirstTouchRead, UnreachedRecheck);
+
+        private bool BesideSpin() => sweep.BesideSpin(lane.Number, clock.Elapsed);
+
+        private async Task<AfterRead> SettleAsync()
+        {
+            clock.Stop();
+            lastRunMs = (long)Stopwatch.GetElapsedTime(lastRunAt).TotalMilliseconds;
+            // Which path decided this verdict, for the report's statusReason: a mutant
+            // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
+            path = VerdictReason.WarmPath(sweep.sweepKind, reread, survivor.Read, cleanReplayed, sharedRedecided,
+                carriedFrom, fileReadVoided, seenBefore || replaySkippedTrusted, sweep.requeuedOnce.ContainsKey(m.Id));
+
+            if (freshUnvetted)
+            {
+                sweep.ledger.Record(m.Id, MutantStatus.Pending, clock.ElapsedMilliseconds);
+                TraceVerdict(MutantStatus.Pending, "kill-recheck-aborted", 0, 0);
+                return AfterRead.NextMutant;
+            }
+
+            if (res is not { } r)
+            {
+                return await SettleUnansweredAsync();
+            }
+
+            SettleAnswered(r);
+            return AfterRead.CheckWorker;
+        }
+
+        // How a worker that returned no answer ended, and what that measures. Waits on its exit code.
+        private HardKill MeasureHardKill()
+        {
+            var worker = lane.Worker;
+            var exitCode = worker.ExitCodeWithin(WarmKills.CrashExitWaitMs);
+            var ranMs = worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs;
+            // A run killed with no test running is measured by nothing: it was stuck in the suite's
+            // set-up or teardown, which no budget counts, so the history can't reuse it as a hang. One
+            // killed in a test is measured by the time its tests ran, as the worker's budget is.
+            var overrun = worker.Prg && worker.LastRunEndedIdle && exitCode is null
+                ? 0
+                : WarmKills.HardKillOverrun(exitCode, worker.Prg, ranMs, tmo, inact,
+                    expectedMs, sweep.budget.TrySlowestMs(covering, out var slowestMs) ? slowestMs : null,
+                    OverstayOverrun());
+            // What a busy machine had to slow the run by to end it so: the overstaying test's own
+            // margin when the worker named it, the run's otherwise.
+            var margin = exitCode == WorkerExit.Overstay && worker.LastRunOverstayed is { } named
+                && sweep.budget.TryOverstayOverrunOf(named, tmo, out var own)
+                ? own
+                : overrun;
+            // No RES at all: which of crash, silence or budget ended it, as the overrun reads it.
+            return new HardKill(exitCode,
+                WarmKills.HardKillCause(exitCode, worker.Prg, worker.LastRunEndedIdle, ranMs, tmo, inact,
+                    ResGraceMs), overrun, margin);
+        }
+
+        private async Task<AfterRead> SettleUnansweredAsync()
+        {
+            if (sweep.abort.IsCancellationRequested)
+            {
+                // The run is aborting — a terminal-delivered Ctrl-C SIGINTs the whole
+                // process group, so the worker's death is the abort, not the mutant.
+                // Leave it Pending (unscored), don't respawn.
+                sweep.ledger.Record(m.Id, MutantStatus.Pending, clock.ElapsedMilliseconds);
+                span?.Stop();
+                lane.Worker.Kill("abort");
+                return AfterRead.EndLane;
+            }
+
+            var unanswered = MutantDecision.SettleUnanswered(
+                new UnansweredReading(sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),
+                    lane.Worker.Prg, lane.Worker.LastRunStarted, sweep.LanesMax > 1, path,
+                    clock.ElapsedMilliseconds),
+                MeasureHardKill, BesideSpin);
+            switch (unanswered.Kind)
+            {
+                case Settled.ToCold:
+                    TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
+                    sweep.DeferToCold(m, unanswered.Verdict.Millis, ref sweep.ColdCounter(unanswered.Cold),
+                        unanswered.ColdVerdict);
+                    break;
+                case Settled.Held:
+                    sweep.ledger.Record(m.Id, unanswered.Verdict);
+                    sweep.HeldForAlone[m.Id] = new HeldKill(m, envelope, unanswered.NoTest, unanswered.Margin,
+                        unanswered.HeldKill, Hard: true, unanswered.Spun);
+                    TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
+                    break;
+                case Settled.NoTestTwice:
+                    sweep.ledger.Record(m.Id, unanswered.Verdict);
+                    Interlocked.Increment(ref sweep.NoTestTwice);
+                    sweep.ReadAlone(m, confirmed: false);
+                    TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
+                    break;
+                default:
+                    sweep.ledger.Record(m.Id, unanswered.Verdict);
+                    if (sweep.sweepKind == SweepKind.AloneRescore)
+                    {
+                        Interlocked.Increment(ref unanswered.Hung ? ref sweep.AloneHung : ref sweep.AloneCrashed);
+                        sweep.ReadAlone(m, confirmed: true);
+                    }
+
+                    Interlocked.Increment(ref sweep.CrashKilled);
+                    TraceVerdict(MutantStatus.Killed, unanswered.Trace, 0, 0);
+                    sweep.HardKills.Add((m, envelope));
+                    break;
+            }
+
+            if (!sweep.auditPass && unanswered.Kind != Settled.NoTestTwice)
+            {
+                sweep.ui.WarmFinished(lane.Number, m, unanswered.Verdict.Status, coopTimeout: false, hardKill: true);
+            }
+
+            return await lane.ReplaceWorkerAsync("hard-kill", midMutant: false)
+                ? AfterRead.NextMutant
+                : AfterRead.EndLane;
+        }
+
+        private void SettleAnswered(RunResult r)
+        {
+            Interlocked.Add(ref sweep.WarmMs, clock.ElapsedMilliseconds);
+            var settlement = MutantDecision.Settle(
+                new WarmReading(r, tests.Length, sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),
+                    cleanReplayToCold, lane.Worker.Prg, lane.Worker.LastRunStarted,
+                    sweep.requeuedOnce.ContainsKey(m.Id), sweep.HeldForAlone.ContainsKey(m.Id), sweep.LanesMax > 1,
+                    path, tmo, clock.ElapsedMilliseconds,
+                    WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun())),
+                BesideSpin);
+            settled = settlement;
+            if (settlement.Hung)
+            {
+                Interlocked.Increment(ref sweep.AloneHung);
+            }
+
+            if (settlement.CountsTimeout)
+            {
+                Interlocked.Increment(ref sweep.TimeoutKilled);
+            }
+
+            var status = settlement.Verdict.Status;
+            switch (settlement.Kind)
+            {
+                case Settled.ToCold:
+                    TraceVerdict(status, settlement.Trace, r.Passed, r.Failed);
+                    if (settlement.Cold == ColdReason.CleanReplay)
+                    {
+                        sweep.CleanReplayCold.TryAdd(m.Id, 0);
+                    }
+
+                    sweep.DeferToCold(
+                        m,
+                        settlement.Verdict.Millis,
+                        ref sweep.ColdCounter(settlement.Cold),
+                        settlement.ColdVerdict);
+                    break;
+                case Settled.Held:
+                    sweep.ledger.Record(m.Id, settlement.Verdict);
+                    sweep.HeldForAlone[m.Id] = new HeldKill(m, envelope, NoTest: false, settlement.Margin, settlement.HeldKill,
+                        Hard: false, settlement.Spun);
+                    TraceVerdict(status, settlement.Trace, r.Passed, r.Failed);
+                    break;
+                default:
+                    if (settlement.Kind == Settled.NoTestTwice)
+                    {
+                        Interlocked.Increment(ref sweep.NoTestTwice);
+                    }
+                    else if (settlement.Kind == Settled.UnderRan)
+                    {
+                        Interlocked.Increment(ref sweep.UnderRanKilled);
+                        if (sweep.sweepKind == SweepKind.AloneRescore)
+                        {
+                            Interlocked.Increment(ref sweep.AloneUnderRan);
+                        }
+                    }
+
+                    sweep.ledger.Record(m.Id, settlement.Verdict);
+                    TraceVerdict(status, settlement.Trace, r.Passed, r.Failed,
+                        requeued: settlement.Kind == Settled.Scored && span is not null && r.Cancelled
+                        && !sweep.requeuedOnce.ContainsKey(m.Id));
+                    if (settlement.SnapshotKill)
+                    {
+                        sweep.SnapshotKills[m.Id] = new SnapshotKill(m,
+                            r.KilledBy is { } uid ? [(uid, r.SnapshotFile!)] : [], SuiteFinished: false);
+                    }
+
+                    break;
+            }
+
+            if (!sweep.auditPass)
+            {
+                sweep.ui.WarmFinished(lane.Number, m, status, r.Cancelled && !freshReadToCold, hardKill: false);
+            }
+
+            // Alone, the read confirmed the kill unless it survived or stayed unscored.
+            if (sweep.sweepKind == SweepKind.AloneRescore)
+            {
+                sweep.ReadAlone(m, confirmed: status == MutantStatus.Killed);
+            }
+        }
+
+        /// <summary>After an answered verdict: whether the worker it ended in runs the next mutant, or is replaced
+        /// first. False when its replacement didn't start, and the lane ends.</summary>
+        public async Task<bool> KeepOrRecycleWorkerAsync()
+        {
+            var r = res!.Value;
+            if (ReferenceEquals(lane.Worker, sizedWorker))
+            {
+                ObserveMutant();
+            }
+
+            var held = sweep.MeasureLane(lane.Worker, lane.Number);
+            if (r.Cancelled)
+            {
+                RequeueTimeoutOnce();
+            }
+
+            var recycle = WatchDrift(r);
+
+            // A lane holding more than its share of the memory is replaced between mutants, as a drifting
+            // one is, so a cold run beside it still fits.
+            var overMemory = recycle == DriftVerdict.None && poisonedBy is null && sweep.LaneCeilingBytes > 0
+                && held > sweep.LaneCeilingBytes;
+            if (overMemory)
+            {
+                Interlocked.Increment(ref sweep.MemoryRecycles);
+                if (!sweep.auditPass && Interlocked.Exchange(ref sweep.memoryRecycleWarned, 1) == 0)
+                {
+                    sweep.ui.Note(
+                        $"  ! lane {lane.Number}: worker recycled — it held {MemoryPlan.Gb(held!.Value)} after its last "
+                        + $"mutant, over a lane's share of the memory ({MemoryPlan.Gb(sweep.LaneCeilingBytes)}). "
+                        + "Between mutants, so scored verdicts stand.");
+                }
+            }
+
+            // A voided first-touch read's worker ran the file's tests with the mutant active, tests that fail in that
+            // order with none: it goes before the next mutant finds what they left.
+            if (recycle == DriftVerdict.None && poisonedBy is null && !overMemory && !fileReadVoided)
+            {
+                return true;
+            }
+
+            // Loud on first fire only — one line per run, not per recycle. The trust
+            // note and the counters carry the totals.
+            if (recycle != DriftVerdict.None && !sweep.auditPass
+                && Interlocked.Exchange(ref sweep.recycleWarned, 1) == 0)
+            {
+                sweep.ui.Note(recycle == DriftVerdict.SustainedDrift
+                    ? $"  ! lane {lane.Number}: worker recycled — its reruns had drifted, getting steadily slower against what the coverage pass predicted. No budget was stretched; scored verdicts stand."
+                    : $"  ! lane {lane.Number}: worker recycled — {DriftDetector.BurstK} consecutive mutants timed out in it, which is the worker's problem and not theirs. Each is re-scored once, outside that process.");
+            }
+
+            var why = recycle switch
+            {
+                DriftVerdict.SustainedDrift => "recycle-drift",
+                DriftVerdict.TimeoutBurst => "recycle-burst",
+                _ when overMemory => "recycle-memory",
+                _ when poisonedBy is null && fileReadVoided => "first-touch-read-voided",
+                _ => "clean-replay-poisoned",
+            };
+            if (!await lane.ReplaceWorkerAsync(why, midMutant: false,
+                    ownFolder: poisonedBy is { } vetting && !sweep.replayable.ContainsKey(vetting)))
+            {
+                return false;
+            }
+
+            if (poisonedBy is { } vet && !sweep.replayable.ContainsKey(vet))
+            {
+                // The replacement worker has run nothing yet: the test's two runs there say whether its replay
+                // can speak for a worker at all. Then it goes too, passed or not: those runs built whatever the
+                // test caches with no mutant active, and the next mutant must find nothing built, or a mutant
+                // seen only while a cache is built (as this one was) would pass.
+                var ok = await sweep.ReplaysCleanTwiceAsync(lane.Worker, vet, span);
+                if (ok is false && sweep.replayable.TryAdd(vet, false))
+                {
+                    Interlocked.Increment(ref sweep.CleanReplayUnreplayable);
+                }
+                else if (ok is true)
+                {
+                    sweep.replayable.TryAdd(vet, true);
+                }
+
+                return await lane.ReplaceWorkerAsync("clean-replay-vet", midMutant: false);
+            }
+
+            return true;
+        }
+
+        // Requeue-once, UNCONDITIONALLY. Split from recycle because the
+        // two treat different diseases: drift belongs to a WORKER and recycling
+        // cures it, while a contention squeeze — budgets sized on a quiet machine
+        // and spent on a busy one — belongs to the MACHINE, and recycling there
+        // spends more of the resource that is already short. Requeue is the only
+        // remedy that reaches contention we did not create (a shared CI runner),
+        // where no internal gate can help. Placement at the TAIL is the work: it
+        // moves the mutant past the window the squeeze occupied.
+        //
+        // ONCE, so a genuine hang costs one confirmation rerun and never a loop —
+        // it re-times-out wherever it lands next and keeps its Killed. Which timeouts
+        // are requeued is the decision's (Settlement.Requeue).
+        private void RequeueTimeoutOnce()
+        {
+            if (!settled!.Requeue || !sweep.requeuedOnce.TryAdd(m.Id, 0))
+            {
+                return;
+            }
+
+            Interlocked.Increment(ref sweep.TimeoutRequeues);
+            // The requeue WITHDRAWS this mutant's timeout verdict, so the timeout it
+            // was counted for when it settled goes with it — the rerun
+            // re-counts it if it times out again. Without this the summary's
+            // "(N by timeout)" double-counts every requeued hang, and on a squeeze it
+            // attributes a timeout to a mutant that ends up Survived. The UI tallies
+            // already unwind in WarmRequeued.
+            Interlocked.Decrement(ref sweep.TimeoutKilled);
+            // And the VERDICT goes with the counter. Withdrawing it from the counters
+            // alone would leave the ledger holding a Killed nobody stands behind: if
+            // the rerun never happens — Ctrl-C drains the queue, or a burst recycle
+            // cannot spawn the replacement lane — the report would score that
+            // withdrawn reading rather than leaving the mutant unscored. Pending is
+            // the honest state, and it is outside the score's denominator. Recorded
+            // BEFORE the enqueue, so the only writer that can follow it is the rerun.
+            sweep.ledger.Record(m.Id, MutantStatus.Pending, clock.ElapsedMilliseconds);
+            if (!sweep.auditPass)
+            {
+                sweep.ui.WarmRequeued(lane.Number, m);
+                if (Interlocked.Exchange(ref sweep.requeueWarned, 1) == 0)
+                {
+                    sweep.ui.Note(
+                        $"  ! lane {lane.Number}: mutant #{m.Id} timed out and is re-scored once later in the sweep — a budget spent under contention looks exactly like a hang, and only the second reading tells them apart. No budget was moved.");
+                }
+            }
+
+            sweep.queue.Enqueue(m);
+        }
+
+        // The drift watch. Budgets never move, so this
+        // is what NOTICES: a worker whose reruns are quietly GROWING away from the
+        // coverage pass's timings is retired before it starts squeezing the mutants
+        // behind it. Growth, not height: a flat multiplier is contention, which belongs to
+        // the machine and which recycling only makes worse.
+        private DriftVerdict WatchDrift(RunResult r)
+        {
+            if (r.Cancelled)
+            {
+                // The burst rule keeps RECYCLE and nothing else. Consecutive timeouts on
+                // distinct mutants with nothing completing between are the worker's problem,
+                // not theirs — the drift signature in the regime where the budget ceiling
+                // sits too close to healthy cost for a completed run to reveal it first.
+                if (lane.Drift.CoopTimeout(m.Id))
+                {
+                    Interlocked.Increment(ref sweep.BurstRecycles);
+                    return DriftVerdict.TimeoutBurst;
+                }
+
+                return DriftVerdict.None;
+            }
+
+            if (r.UnderRan(tests.Length) || MutantDecision.IsGuardKill(r))
+            {
+                // A guard kill ran until the watchdog fired its deadline, so its elapsed is the
+                // watchdog's, not the worker's pace, and far above its prediction. Read
+                // as a rerun, a few in one window would recycle healthy workers.
+                lane.Drift.CompletedUnmeasurable();
+                return DriftVerdict.None;
+            }
+
+            if (lane.Drift.Completed(lastRunMs,
+                    sweep.budget.TryPredictedMs(ranUids, out var predicted) ? predicted : null))
+            {
+                Interlocked.Increment(ref sweep.DriftRecycles);
+                return DriftVerdict.SustainedDrift;
+            }
+
+            return DriftVerdict.None;
+        }
+    }
+}
