@@ -294,6 +294,13 @@ pattern (`*.Integration.*`, `*SlowTests`). `mutato doctor` tells you when a
 project uses categories, and `mutato doctor --run` lists the slowest tests with an
 `exclude-test-classes` line to paste.
 
+A run says so too, after its coverage pass, with the `--exclude-test-class` flag
+that leaves them out. It names slow test classes that take most of the time
+spent rerunning tests against mutants, and slow test classes that reach no
+mutant at all. A test of the second kind, such as one that publishes an app,
+never runs against a single mutant, yet the coverage pass and every cold
+full-suite run still wait for it.
+
 Leaving a test out costs some coverage: a mutant only it would have caught is
 reported as a survivor (or as not covered). That's usually the right trade. A
 survivor in code that only an end-to-end test exercises is worth a unit test
