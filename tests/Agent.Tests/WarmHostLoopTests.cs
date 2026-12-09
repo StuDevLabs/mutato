@@ -18,8 +18,26 @@ public class WarmHostLoopTests
     {
         public int ActiveIdWhenPrepared = -1;
         public int ActiveIdWhenRun = -1;
+        public readonly List<int> PreparedActiveIds = new();
+        public int ThreadResets;
+        public bool SupportsThreadReset;
 
-        public void PrepareRun() => ActiveIdWhenPrepared = MutantContext.ActiveId;
+        public void PrepareRun()
+        {
+            ActiveIdWhenPrepared = MutantContext.ActiveId;
+            PreparedActiveIds.Add(MutantContext.ActiveId);
+        }
+
+        public bool ResetExecutionThread()
+        {
+            if (!SupportsThreadReset)
+            {
+                return false;
+            }
+
+            ThreadResets++;
+            return true;
+        }
 
         public int TestCount
         {
@@ -894,5 +912,257 @@ public class WarmHostLoopTests
 
         await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(22, 0, 1, cancelled: false, "A", "same text"));
+    }
+
+    [Test]
+    public async Task Inline_clean_replay_runs_the_killer_with_mutant_zero_and_keeps_timings_separate()
+    {
+        var activeIds = new List<int>();
+        var host = new FakeHost
+        {
+            OnRunTests = async (uids, _, _, sink, _) =>
+            {
+                activeIds.Add(MutantContext.ActiveId);
+                if (MutantContext.ActiveId == 7)
+                {
+                    sink.Result(uids[0], passed: true, 1.5, null);
+                    sink.Result(uids[1], passed: false, 2.5, "B — boom");
+                }
+                else
+                {
+                    await Task.Delay(30);
+                    sink.Result(uids[0], passed: true, 10.0, null);
+                }
+                return default;
+            },
+        };
+        var lines = await Serve(host,
+            RunCommand.Format(7, 30_000, 500, 0, new[] { ("A", 500), ("B", 500) }, cleanReplay: true), "BYE");
+
+        await Assert.That(host.PreparedActiveIds).IsEquivalentTo(new[] { 0, 0 });
+        await Assert.That(host.Calls.Count).IsEqualTo(2);
+        await Assert.That(host.Calls[1].Uids).IsEquivalentTo(new[] { "B" });
+        await Assert.That(activeIds).IsEquivalentTo(new[] { 7, 0 });
+
+        var res = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That((res.Passed, res.Failed, res.KilledBy)).IsEqualTo((1, 1, "B"));
+        await Assert.That(res.RunMs!.Value).IsGreaterThanOrEqualTo(0);
+        await Assert.That(res.TestMs).IsEqualTo(4.0);
+        await Assert.That(res.CleanReplay).IsNotNull();
+        await Assert.That(res.CleanReplay!.Value.Passed).IsTrue();
+        await Assert.That(res.CleanReplay.Value.Ms).IsGreaterThanOrEqualTo(20.0);
+    }
+
+    [Test]
+    public async Task Inline_clean_replay_reports_failure_when_the_killer_fails_unmutated_or_underruns()
+    {
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.Result(uids[0], passed: false, 1.0, "still broken");
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host,
+            RunCommand.Format(8, 30_000, 500, 0, new[] { ("A", 500) }, cleanReplay: true), "BYE");
+
+        var res = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That(res.CleanReplay).IsNotNull();
+        await Assert.That(res.CleanReplay!.Value.Passed).IsFalse();
+
+        // An unmutated replay that reports no verdict under-runs and reads as failed too.
+        var underrunHost = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                if (MutantContext.ActiveId == 9)
+                {
+                    sink.Result(uids[0], passed: false, 1.0, "boom");
+                }
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var underrunLines = await Serve(underrunHost,
+            RunCommand.Format(9, 30_000, 500, 0, new[] { ("A", 500) }, cleanReplay: true), "BYE");
+        var underrunRes = RunResult.Parse(
+            underrunLines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That(underrunRes.CleanReplay).IsNotNull();
+        await Assert.That(underrunRes.CleanReplay!.Value.Passed).IsFalse();
+    }
+
+    [Test]
+    public async Task Inline_clean_replay_is_skipped_for_survivors_guard_kills_and_carried_failures()
+    {
+        // Survivor: no replay.
+        var survivorHost = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.Result(uids[0], passed: true, 1.0, null);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var survivorLines = await Serve(survivorHost,
+            RunCommand.Format(10, 30_000, 500, 0, new[] { ("A", 500) }, cleanReplay: true), "BYE");
+        await Assert.That(survivorHost.Calls.Count).IsEqualTo(1);
+        await Assert.That(RunResult.Parse(survivorLines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!
+            .Value.CleanReplay).IsNull();
+
+        // Guard kill: no replay.
+        var guardHost = new FakeHost
+        {
+            OnRunTests = async (uids, _, _, sink, _) =>
+            {
+                MutantContext.ArmDeadline(1);
+                await Task.Delay(20);
+                try
+                {
+                    MutantContext.Checkpoint();
+                }
+                catch (Exception e) when (e.GetType().Name == "MutationTimeoutException") { }
+                sink.Result(uids[0], passed: false, 1.0, "deadline");
+                return default;
+            },
+        };
+        var guardLines = await Serve(guardHost,
+            RunCommand.Format(11, 30_000, 500, 0, new[] { ("A", 500) }, cleanReplay: true), "BYE");
+        await Assert.That(guardHost.Calls.Count).IsEqualTo(1);
+        await Assert.That(RunResult.Parse(guardLines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!
+            .Value.CleanReplay).IsNull();
+
+        // Carried exception: no replay on the second mutant.
+        CarriedExceptions.Install();
+        var cached = new Lazy<int>(() => throw new InvalidOperationException("cached"));
+        var carriedHost = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                try
+                {
+                    _ = cached.Value;
+                    sink.Result(uids[0], passed: true, 1.0, null);
+                }
+                catch (InvalidOperationException e)
+                {
+                    sink.Result(uids[0], passed: false, 1.0, e.Message);
+                }
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var carriedLines = await Serve(carriedHost,
+            RunCommand.Format(41, 30_000, 500, 0, new[] { ("A", 500) }),
+            RunCommand.Format(42, 30_000, 500, 0, new[] { ("A", 500) }, cleanReplay: true), "BYE");
+        var second = carriedLines.Select(RunResult.Parse).Where(r => r is not null).Last()!.Value;
+        await Assert.That(second.CarriedFrom).IsEqualTo(41);
+        await Assert.That(second.CleanReplay).IsNull();
+        await Assert.That(carriedHost.Calls.Count).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Inline_clean_replay_thread_reset_requires_clean_control_and_clean_kill_confirmation()
+    {
+        // Thread-local poisoning caused by THIS mutant: fails on dirty thread, passes unmutated on a fresh thread,
+        // and still fails cleanly with the mutant active on another fresh thread -> accepted and thread retired.
+        FakeHost ownPoisonHost = null!;
+        ownPoisonHost = new FakeHost
+        {
+            SupportsThreadReset = true,
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                var passes = MutantContext.ActiveId == 0 && ownPoisonHost.ThreadResets > 0;
+                sink.Result(uids[0], passed: passes, 1.0, passes ? null : "broken");
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var ownLines = await Serve(ownPoisonHost,
+            RunCommand.Format(51, 30_000, 500, 0, new[] { ("A", 500) }, cleanReplay: true), "BYE");
+        var ownRes = RunResult.Parse(ownLines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That(ownPoisonHost.ThreadResets).IsEqualTo(3);
+        await Assert.That(ownPoisonHost.Calls.Count).IsEqualTo(4);
+        await Assert.That(ownRes.CleanReplay!.Value.Passed).IsTrue();
+
+        // Thread-local poisoning left by an EARLIER mutant: deciding run and first replay fail on the dirty thread,
+        // fresh unmutated control passes, and fresh mutated confirmation ALSO passes -> rejected as failed replay so
+        // the sweep replaces the worker and re-decides the mutant.
+        FakeHost earlierPoisonHost = null!;
+        earlierPoisonHost = new FakeHost
+        {
+            SupportsThreadReset = true,
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                var passes = earlierPoisonHost.ThreadResets > 0;
+                sink.Result(uids[0], passed: passes, 1.0, passes ? null : "stale tls");
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var earlierLines = await Serve(earlierPoisonHost,
+            RunCommand.Format(53, 30_000, 500, 0, new[] { ("A", 500) }, cleanReplay: true), "BYE");
+        var earlierRes = RunResult.Parse(earlierLines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!
+            .Value;
+        await Assert.That(earlierPoisonHost.ThreadResets).IsEqualTo(2);
+        await Assert.That(earlierPoisonHost.Calls.Count).IsEqualTo(4);
+        await Assert.That(earlierRes.CleanReplay!.Value.Passed).IsFalse();
+
+        // Process-wide poisoning: fails even unmutated on a fresh thread, so confirmation is skipped and replay fails.
+        var staticHost = new FakeHost
+        {
+            SupportsThreadReset = true,
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.Result(uids[0], passed: false, 1.0, "poisoned static");
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var staticLines = await Serve(staticHost,
+            RunCommand.Format(52, 30_000, 500, 0, new[] { ("A", 500) }, cleanReplay: true), "BYE");
+        var staticRes = RunResult.Parse(staticLines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That(staticHost.ThreadResets).IsEqualTo(1);
+        await Assert.That(staticHost.Calls.Count).IsEqualTo(3);
+        await Assert.That(staticRes.CleanReplay!.Value.Passed).IsFalse();
+    }
+
+    [Test]
+    public async Task Inline_clean_replay_exception_still_emits_the_deciding_res_with_failed_replay()
+    {
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                if (MutantContext.ActiveId == 60)
+                {
+                    sink.Result(uids[0], passed: false, 1.0, "boom");
+                    return Task.FromResult(default(HostRunOutcome));
+                }
+
+                throw new InvalidOperationException("replay crashed");
+            },
+        };
+        var lines = await Serve(host,
+            RunCommand.Format(60, 30_000, 500, 0, new[] { ("A", 500) }, cleanReplay: true), "BYE");
+        var res = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That((res.MutantId, res.Failed, res.KilledBy)).IsEqualTo((60, 1, "A"));
+        await Assert.That(res.CleanReplay).IsNotNull();
+        await Assert.That(res.CleanReplay!.Value.Passed).IsFalse();
+    }
+
+    [Test]
+    public async Task Inline_clean_replay_caps_its_timeout_to_the_inactivity_window()
+    {
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.Result(uids[0], passed: MutantContext.ActiveId == 0, 1.0,
+                    MutantContext.ActiveId == 0 ? null : "boom");
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        await Serve(host,
+            RunCommand.Format(61, 10_000, 1_500, 0, new[] { ("A", 8_000) }, cleanReplay: true), "BYE");
+
+        await Assert.That(host.Calls.Count).IsEqualTo(2);
+        await Assert.That(host.Calls[0].TimeoutMs).IsEqualTo(10_000);
+        await Assert.That(host.Calls[1].TimeoutMs).IsEqualTo(1_500);
     }
 }

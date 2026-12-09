@@ -8,20 +8,21 @@ namespace Mutato.Cli;
 //
 //   commands (orchestrator -> worker):
 //     COVER <covfile> · RECHECK <covfile> · STATS · BYE
-//     RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[\x1f perTestBudgetMs[\x1f s]]>...
-//                                                  (s: the test skipped itself in the coverage pass)
+//     RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling> [r]\t<uid[\x1f perTestBudgetMs[\x1f s]]>...
+//                                                  (r: clean-replay the killer inline;
+//                                                   s: the test skipped itself in the coverage pass)
 //   replies (worker -> orchestrator):
 //     READY <cases> PRG [<host>[\t<fallback reason>]]  (the host the worker really built; see ReadyLine)
 //     COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
 //     RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
-//     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom> [<runMs> <testMs> [<messageHash>
-//         [<skipped> [<passedTests>]]]]
+//     RES <mutantId> <passed> <failed> <cancelled(0|1|2)> <carriedFrom> [<runMs> <testMs> [<messageHash>
+//         [<skipped> [<passedTests> [<reach> [<cleanReplay>]]]]]]
 //         [\t<killedByUid>\t<detail>[\t<snapshotFile>]]
 //                                                  (the tail names the first failing test;
 //                                                   carriedFrom: see CarriedExceptions,
-//                                                   runMs/testMs/messageHash/skipped/passedTests: see RunResult, optional on
-//                                                   read, "-" for one absent before a present one;
-//                                                   carriedFrom also optional on read)
+//                                                   runMs/testMs/messageHash/skipped/passedTests/reach/cleanReplay:
+//                                                   see RunResult, optional on read, "-" for one absent before a
+//                                                   present one; carriedFrom also optional on read)
 //     PRG <n>                                      (heartbeat; consumed inline by the readers)
 //     PRG <id> idle                                (a RUN with no test running: set-up, teardown)
 //     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
@@ -46,13 +47,22 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
         get; init;
     } = new HashSet<string>();
 
+    /// <summary>When true, a clean kill immediately replays its first failing test with no mutant active inside
+    /// the worker and reports the outcome on the same <c>RES</c> line.</summary>
+    public bool CleanReplay
+    {
+        get; init;
+    }
+
     /// <summary>Per-test budget sentinel: the producer always sends one, but a missing or
     /// malformed budget parses to 0 = "no per-test watchdog for this uid".</summary>
     public const int NoBudget = 0;
 
     public static string Format(int mutantId, int timeoutMs, int inactivityMs, double envelopeCeiling,
-        IEnumerable<(string Uid, int BudgetMs)> tests, IReadOnlySet<string>? skippedInBaseline = null) =>
+        IEnumerable<(string Uid, int BudgetMs)> tests, IReadOnlySet<string>? skippedInBaseline = null,
+        bool cleanReplay = false) =>
         $"RUN {mutantId} {timeoutMs} {inactivityMs} {envelopeCeiling.ToString(CultureInfo.InvariantCulture)}"
+        + (cleanReplay ? " r" : "")
         + string.Concat(tests.Select(t => $"\t{t.Uid}\u001f{t.BudgetMs}"
             + (skippedInBaseline?.Contains(t.Uid) == true ? "\u001fs" : "")));
 
@@ -74,6 +84,7 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
         int inactivityMs = head.Length > 3 && int.TryParse(head[3], out var i) ? i : 0;
         double envelope = head.Length > 4
             && double.TryParse(head[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var e) ? e : 0;
+        bool cleanReplay = head.Length > 5 && head[5] == "r";
         var tests = new List<(string, int)>(parts.Length - 1);
         var skipped = new HashSet<string>(StringComparer.Ordinal);
         for (int p = 1; p < parts.Length; p++)
@@ -93,7 +104,11 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
             }
         }
 
-        return new RunCommand(id, timeoutMs, inactivityMs, envelope, tests) { SkippedInBaseline = skipped };
+        return new RunCommand(id, timeoutMs, inactivityMs, envelope, tests)
+        {
+            SkippedInBaseline = skipped,
+            CleanReplay = cleanReplay,
+        };
     }
 }
 
@@ -117,7 +132,7 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled,
     string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, string? SnapshotFile = null,
     double? RunMs = null, double? TestMs = null, string? MessageHash = null, bool GuardKill = false,
-    int Skipped = 0, int? PassedTests = null, Reach Reach = default)
+    int Skipped = 0, int? PassedTests = null, Reach Reach = default, CleanReplayOutcome? CleanReplay = null)
 {
     public static RunResult? Parse(string? line)
     {
@@ -143,7 +158,8 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
                 GuardKill: f.Length > 4 && f[4] == "2",
                 Skipped: f.Length > 9 && int.TryParse(f[9], out var skipped) ? skipped : 0,
                 PassedTests: f.Length > 10 && int.TryParse(f[10], out var tests) ? tests : null,
-                Reach: f.Length > 11 ? Reach.Parse(f[11]) : default)
+                Reach: f.Length > 11 ? Reach.Parse(f[11]) : default,
+                CleanReplay: f.Length > 12 ? CleanReplayOutcome.Parse(f[12]) : null)
             : null;
     }
 
@@ -201,6 +217,22 @@ internal readonly record struct Reach(int UnreachedTests)
             : field.Length > 1 && field[0] == 'P' && int.TryParse(field.AsSpan(1), NumberStyles.None,
                 CultureInfo.InvariantCulture, out var n) && n > 0 ? new Reach(n)
                 : Ran;
+}
+
+/// <summary>Outcome of an inline clean-replay run inside the worker right after a clean kill: whether the failing
+/// test passed with no mutant active, and how many milliseconds the replay itself took (separate from the deciding
+/// run's <see cref="RunResult.RunMs"/> and <see cref="RunResult.TestMs"/>).</summary>
+internal readonly record struct CleanReplayOutcome(bool Passed, double Ms)
+{
+    /// <summary>The RES field: <c>P&lt;ms&gt;</c> when the replay passed, <c>F&lt;ms&gt;</c> when it failed.</summary>
+    public string Field => FormattableString.Invariant($"{(Passed ? 'P' : 'F')}{Ms:F1}");
+
+    public static CleanReplayOutcome? Parse(string field) =>
+        field.Length > 1 && field[0] is 'P' or 'F'
+        && double.TryParse(field.AsSpan(1), NumberStyles.Float, CultureInfo.InvariantCulture, out var ms)
+        && double.IsFinite(ms) && ms >= 0
+            ? new CleanReplayOutcome(field[0] == 'P', ms)
+            : null;
 }
 
 /// <summary>The `READY` line: the case count (0 when the host can't count up front, e.g. MTP), and which
@@ -368,16 +400,16 @@ internal static class WorkerProtocol
     public static string FormatRes(int mutantId, int passed, int failed, bool cancelled,
         string? killedBy = null, string? detail = null, int carriedFrom = 0,
         double? runMs = null, double? testMs = null, string? messageHash = null, bool guardKill = false,
-        int skipped = 0, int? passedTests = null, Reach reach = default) =>
+        int skipped = 0, int? passedTests = null, Reach reach = default, CleanReplayOutcome? cleanReplay = null) =>
         $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : guardKill ? 2 : 0)} {carriedFrom}"
-        + ResTail(runMs, testMs, messageHash, skipped, passedTests, reach)
+        + ResTail(runMs, testMs, messageHash, skipped, passedTests, reach, cleanReplay)
         + (killedBy is null && detail is null ? "" : $"\t{OneField(killedBy)}\t{OneField(detail, MaxDetailChars)}")
         + (SnapshotFiles.NameIn(detail) is { } snapshot ? "\t" + snapshot : "");
 
     // The optional positional fields after carriedFrom: each "-" when absent but a later one is present, and
     // the absent ones at the end left off.
     private static string ResTail(double? runMs, double? testMs, string? messageHash, int skipped, int? passedTests,
-        Reach reach)
+        Reach reach, CleanReplayOutcome? cleanReplay)
     {
         bool timed = runMs is not null && testMs is not null;
         string?[] fields =
@@ -388,6 +420,7 @@ internal static class WorkerProtocol
             skipped > 0 ? skipped.ToString(CultureInfo.InvariantCulture) : null,
             passedTests?.ToString(CultureInfo.InvariantCulture),
             reach.Field,
+            cleanReplay?.Field,
         ];
         var last = Array.FindLastIndex(fields, f => f is not null);
         return string.Concat(fields.Take(last + 1).Select(f => " " + (f ?? "-")));
