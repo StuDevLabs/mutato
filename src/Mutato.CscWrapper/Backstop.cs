@@ -2,6 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
+using Mutato;
 
 /// <summary>
 /// The compile-error backstop — the source-level analog of the engine's ILVerify
@@ -25,7 +26,7 @@ static class Backstop
 {
     public static int Prune(CSharpCompilation baseComp, Dictionary<string, SyntaxTree> mutated,
         IReadOnlyList<MetadataReference> refs, CSharpCompilationOptions options,
-        SyntaxTree? runtimeTree, List<Mutant> catalog, Action<string> log, RecoveryLedger? ledger = null,
+        SyntaxTree? runtimeTree, List<CatalogMutant> catalog, Action<string> log, RecoveryLedger? ledger = null,
         GeneratorRun? generators = null)
     {
         int startCount = catalog.Count;
@@ -286,7 +287,7 @@ static class Backstop
     // Applies one pass's verdicts: unguards, then reverts, then prunes the dropped mutants, entering each loss in
     // the ledger.
     private static void Apply(Dictionary<int, Diagnostic> badIds, Dictionary<string, Diagnostic> revertFiles,
-        Dictionary<string, Diagnostic> unguardFiles, Dictionary<string, SyntaxTree> mutated, List<Mutant> catalog,
+        Dictionary<string, Diagnostic> unguardFiles, Dictionary<string, SyntaxTree> mutated, List<CatalogMutant> catalog,
         RecoveryLedger? ledger, Action<string> log, Func<Diagnostic, (string Full, string Where)> describe)
     {
         foreach (var (f, why) in unguardFiles)

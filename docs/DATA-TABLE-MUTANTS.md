@@ -297,7 +297,7 @@ data table" is already known at rewrite time.
   first element) and **do not recurse into the elements** (so no per-element mutants). Mirrors the
   existing `InConstantContext` ancestor-walk and the opt-in numeric-literal mutator
   (`--numeric-literals` / `CSC_MUT_NUMERIC`).
-- **Bucket (B1):** a `Data` flag on the catalog record threaded rewriter → `WrapMutant` →
+- **Bucket (B1):** a `Data` flag on the catalog record threaded rewriter → `CatalogMutant` →
   CLI `Mutant`; scoring (`Program.cs`) counts only `!Data` toward killed/survived; a
   `data coverage` summary line aggregates the `Data` mutants; the Stryker JSON emits them as
   `Ignored` with a `statusReason` preserving the real Killed/Survived outcome, so external

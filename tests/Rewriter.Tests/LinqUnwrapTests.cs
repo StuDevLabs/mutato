@@ -98,7 +98,7 @@ public class LinqUnwrapTests
         }
         """;
 
-    private static IEnumerable<Mutant> Unwrapped(Rewritten r, string method) =>
+    private static IEnumerable<CatalogMutant> Unwrapped(Rewritten r, string method) =>
         r.In(method).Where(m => m.Category == "LinqUnwrap");
 
     [Test]
@@ -145,7 +145,7 @@ public class LinqUnwrapTests
     [Test]
     public async Task The_shipped_rows_do_not_move_when_the_gate_opens()
     {
-        static string[] Rows(IEnumerable<Mutant> ms) => ms
+        static string[] Rows(IEnumerable<CatalogMutant> ms) => ms
             .Select(m => $"{m.MethodName} {m.Category} {m.Symbol} {m.StartLine}:{m.StartColumn} {m.Replacement}")
             .Order().ToArray();
 

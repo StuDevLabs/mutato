@@ -124,7 +124,7 @@ public class NumericUnaryTests
         }
         """;
 
-    private static IEnumerable<Mutant> NewRows(Rewritten r, string method) =>
+    private static IEnumerable<CatalogMutant> NewRows(Rewritten r, string method) =>
         r.In(method).Where(m => m.Category == "Unary" && m.Symbol != "!x -> x");
 
     [Test]

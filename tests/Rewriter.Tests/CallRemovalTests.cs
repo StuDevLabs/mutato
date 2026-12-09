@@ -157,7 +157,7 @@ public class CallRemovalTests
         }
         """;
 
-    private static IEnumerable<Mutant> Removals(Rewritten r, string method) =>
+    private static IEnumerable<CatalogMutant> Removals(Rewritten r, string method) =>
         r.In(method).Where(m => m.Category == "CallRemoval");
 
     [Test]

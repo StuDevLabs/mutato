@@ -122,7 +122,7 @@ public class ExpressionIncrementTests
         }
         """;
 
-    private static IEnumerable<Mutant> NewRows(Rewritten r, string method) =>
+    private static IEnumerable<CatalogMutant> NewRows(Rewritten r, string method) =>
         r.In(method).Where(m => m.Category == "Update" && m.Symbol.Contains('('));
 
     [Test]

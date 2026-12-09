@@ -28,7 +28,7 @@ static class RewriteCore
     /// Untouched files (no mutant and no type initializer to bracket) are absent from the returned map. <paramref name="ledger"/>, when
     /// given, is told what each file offered — and what a faulted file took back with it.
     /// </summary>
-    public static (Dictionary<string, SyntaxTree> MutatedTrees, List<Mutant> Catalog) Rewrite(
+    public static (Dictionary<string, SyntaxTree> MutatedTrees, List<CatalogMutant> Catalog) Rewrite(
         CSharpCompilation comp,
         IEnumerable<string> userSources,
         IReadOnlyDictionary<string, SyntaxTree> pathToTree,
@@ -37,7 +37,7 @@ static class RewriteCore
         Action<string> log,
         RecoveryLedger? ledger = null)
     {
-        var catalog = new List<Mutant>();
+        var catalog = new List<CatalogMutant>();
         var nextId = 1;
         var ignoredMethods = new IgnoredMethods(options.IgnoreMethods ?? []);
         var mutatedTrees = new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
