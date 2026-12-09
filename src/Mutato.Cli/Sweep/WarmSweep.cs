@@ -906,7 +906,8 @@ internal sealed partial class WarmSweep
     /// <summary>One RUN of <paramref name="tests"/> in <paramref name="worker"/> with <paramref name="mutantId"/>
     /// active (0: none), traced under <paramref name="parent"/>: its RES, or null when the worker gave none.</summary>
     private async Task<RunResult?> RunOnAsync(Worker worker, int mutantId, int tmo, int inact, int envelope,
-        (string Uid, int BudgetMs)[] tests, Activity? parent, int lane = 0, string? alone = null)
+        (string Uid, int BudgetMs)[] tests, Activity? parent, int lane = 0, string? alone = null,
+        bool cleanReplay = false)
     {
         var span = RunTrace.WarmRun(parent, mutantId, lane, worker);
         span?.SetTag("alone", alone);
@@ -918,14 +919,20 @@ internal sealed partial class WarmSweep
         var sent = false;
         try
         {
-            await worker.SendAsync(RunCommand.Format(mutantId, tmo, inact, envelope, tests, baseline.Skipped));
+            await worker.SendAsync(RunCommand.Format(mutantId, tmo, inact, envelope, tests, baseline.Skipped,
+                cleanReplay: cleanReplay));
             sent = true;
+            // When inline clean-replay is requested, the outer ceiling holds both the deciding run and the replay's
+            // budget; the inactivity window still catches a silent hang on either.
+            var runBudget = cleanReplay ? (long)tmo * 2 : tmo;
             var line = worker.Prg
                 // The worker's budget counts only the time a test runs, so the ceiling holds the suite's
                 // set-up as well.
-                ? await worker.ReadResRollingAsync($"RES {mutantId} ", budget.SetupMs + tmo + ResGraceMs,
+                ? await worker.ReadResRollingAsync($"RES {mutantId} ",
+                    (int)Math.Min((long)budget.SetupMs + runBudget + ResGraceMs, int.MaxValue),
                     inact + ResGraceMs)
-                : await worker.ReadUntilAsync($"RES {mutantId} ", tmo + ResGraceMs); // outer = budget + grace
+                : await worker.ReadUntilAsync($"RES {mutantId} ",
+                    (int)Math.Min(runBudget + ResGraceMs, int.MaxValue)); // outer = budget + grace
             result = RunResult.Parse(line);
             CountRun(worker, mutantId, result is not null);
             return result;

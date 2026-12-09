@@ -178,11 +178,14 @@ def show_trace(path):
         unanswered = [s for s in runs if s['tags'].get('no_reply')]
         run_ms = sum(s['tags']['run_ms'] for s in timed)
         test_ms = sum(s['tags']['test_ms'] for s in timed)
+        replay_ms = sum(s['tags'].get('replay_ms', 0.0) for s in timed)
+        inline_replays = sum(1 for s in timed if 'replay_ms' in s['tags'])
         wall_ms = sum(s['dur'] for s in timed)
+        replay_note = f", inline replay {replay_ms / 1000:.1f} s ({inline_replays})" if inline_replays else ""
         # Reported test time sums each test, so tests that overlap can add up to more than the worker's wall.
         print(f"  warm: {len(runs)} runs, {sum(s['dur'] for s in runs) / 1000:.0f} lane-s: "
-              f"in the worker {run_ms / 1000:.0f} s (tests report {test_ms / 1000:.0f} s), "
-              f"dispatch {(wall_ms - run_ms) / 1000:.0f} s, "
+              f"in the worker {run_ms / 1000:.0f} s (tests report {test_ms / 1000:.0f} s){replay_note}, "
+              f"dispatch {(wall_ms - run_ms - replay_ms) / 1000:.0f} s, "
               f"no reply {sum(s['dur'] for s in unanswered) / 1000:.0f} s ({len(unanswered)} runs)")
     workers = named(spans, 'mutato.worker')
     if workers:

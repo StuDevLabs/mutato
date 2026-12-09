@@ -120,7 +120,7 @@ internal sealed partial class WarmSweep
             // Nothing ran in this worker before this mutant: what its tests find cached, the mutant built.
             var ranFresh = !ReferenceEquals(lane.Worker, lane.LastSized);
             SizeBefore();
-            res = await RunGatedAsync();
+            res = await RunGatedAsync(cleanReplay: CanInlineReplayFirst());
             if (!await RedoCarriedFailureAsync())
             {
                 return AfterRead.EndLane;
@@ -199,10 +199,33 @@ internal sealed partial class WarmSweep
             }
         }
 
+        private bool AllReplayable() =>
+            sweep.replayable.IsEmpty || tests.All(t => sweep.replayable.GetValueOrDefault(t.Uid, true));
+
+        // Request an inline clean-replay on the first warm reading only when a clean kill here would actually be
+        // replayed (not re-read fresh first, not already trusted by history, and no covering test known unreplayable).
+        private bool CanInlineReplayFirst() =>
+            CleanReplayOn && sweep.sweepKind == SweepKind.Scoring
+            && !(priors.WarmFirst && !priors.TypeInitFirst)
+            && !priors.RereadKill && !priors.SurvivedLastRun
+            && !priors.TrustedKill && !sweep.replayTrusted.Contains(m.Id)
+            && AllReplayable();
+
+        // Request an inline clean-replay on a fresh re-read whenever clean-replay is on and all covering tests are
+        // replayable: a fresh kill is never skipped by history trust.
+        private bool CanInlineReplayFresh() =>
+            CleanReplayOn && sweep.sweepKind == SweepKind.Scoring && AllReplayable();
+
         // No RES (null) is hard-killed when the read settles, and the worker replaced.
-        private async Task<RunResult?> RunOnceAsync()
+        private async Task<RunResult?> RunOnceAsync(bool cleanReplay = false)
         {
-            var result = await sweep.RunOnAsync(lane.Worker, m.Id, tmo, inact, envelope, tests, span, lane.Number);
+            var result = await sweep.RunOnAsync(lane.Worker, m.Id, tmo, inact, envelope, tests, span, lane.Number,
+                cleanReplay: cleanReplay);
+            if (result is { CleanReplay: { } inline })
+            {
+                // The drift watch times the deciding run alone: an inline replay after it isn't the worker slowing.
+                lastRunAt += (long)(inline.Ms * Stopwatch.Frequency / 1000.0);
+            }
             if (!sweep.auditPass && result is { Failed: > 0, Cancelled: false, CarriedFrom: 0, KilledBy: { } by })
             {
                 sweep.TallyKiller(m, by);
@@ -218,9 +241,9 @@ internal sealed partial class WarmSweep
         // test-id drift) is scored when the read settles, never a clean survivor.
         // A first-touch file read isn't re-run in its worker: the tests already ran there, and in an order-dependent
         // suite running them twice can fail with no mutant. Its under-run goes to a cold full-suite run instead.
-        private async Task<RunResult?> RunGatedAsync(bool retryUnderRun = true)
+        private async Task<RunResult?> RunGatedAsync(bool retryUnderRun = true, bool cleanReplay = false)
         {
-            var once = await RunOnceAsync();
+            var once = await RunOnceAsync(cleanReplay);
             if (retryUnderRun && once is { } first && first.UnderRan(tests.Length))
             {
                 Interlocked.Increment(ref sweep.Runs.Requeued);
@@ -230,7 +253,7 @@ internal sealed partial class WarmSweep
                 // with timeouts from BEFORE the completed run and fire a false recycle.
                 lane.Drift.CompletedUnmeasurable();
                 lastRunAt = Stopwatch.GetTimestamp();
-                once = await RunOnceAsync();
+                once = await RunOnceAsync(cleanReplay);
             }
 
             sizeAfter = ReferenceEquals(lane.Worker, sizedWorker) && lane.Worker.Usage() is { } u
@@ -315,7 +338,7 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
-            res = await RunGatedAsync();
+            res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
             if (res is { } again && again.Failed == 0 && !again.Cancelled && !again.UnderRan(tests.Length))
             {
                 Interlocked.Increment(ref sweep.Reads.Redecided.CarriedOverturned);
@@ -348,7 +371,7 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
-            res = await RunGatedAsync();
+            res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
             if (res is { Failed: 0, Cancelled: false })
             {
                 Interlocked.Increment(ref sweep.Reads.History.SurvivorsOverturned);
@@ -430,7 +453,7 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
-            res = await RunGatedAsync(retryUnderRun: !FileRead);
+            res = await RunGatedAsync(retryUnderRun: !FileRead, cleanReplay: CanInlineReplayFresh());
             if ((UnreachedRecheck || FirstTouchRead) && res is
                 {
                     Failed: 0,
@@ -459,7 +482,7 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
-            res = await RunGatedAsync();
+            res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
             return true;
         }
 
@@ -495,7 +518,7 @@ internal sealed partial class WarmSweep
                 return true;
             }
 
-            if (await ReplaysCleanAsync(killer))
+            if (await ReplayCleanOrConsumeAsync(killer))
             {
                 replayPassed = true;
                 return true;
@@ -515,7 +538,7 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
-            res = await RunGatedAsync();
+            res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
             if (res is { Failed: 0, Cancelled: false } && !res.Value.UnderRan(tests.Length))
             {
                 // Every covering test passed here, yet the warm worker held something that failed the
@@ -540,7 +563,7 @@ internal sealed partial class WarmSweep
             {
                 // Killed again where nothing ran before it. Replay once more: a failure now is this
                 // mutant's own doing, and the worker goes before the next mutant inherits it.
-                if (sweep.replayable.GetValueOrDefault(again, true) && !await ReplaysCleanAsync(again))
+                if (sweep.replayable.GetValueOrDefault(again, true) && !await ReplayCleanOrConsumeAsync(again))
                 {
                     Interlocked.Increment(ref sweep.Reads.Replay.Recycles);
                     poisonedBy = again;
@@ -548,6 +571,20 @@ internal sealed partial class WarmSweep
             }
 
             return true;
+        }
+
+        // Consumes the worker's inline clean-replay outcome when the deciding RUN already ran it; otherwise falls back
+        // to a separate RUN 0 in this worker.
+        private Task<bool> ReplayCleanOrConsumeAsync(string killer)
+        {
+            if (res is { CleanReplay: { } inline })
+            {
+                Interlocked.Increment(ref sweep.Reads.Replay.Replays);
+                Interlocked.Add(ref sweep.Reads.Replay.Ms, (long)Math.Round(inline.Ms));
+                return Task.FromResult(inline.Passed);
+            }
+
+            return ReplaysCleanAsync(killer);
         }
 
         // The failing test alone, with no mutant active, in this worker: true when it passed there.
@@ -635,7 +672,7 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
-            res = await RunGatedAsync();
+            res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
             if (res is { Failed: 0, Cancelled: false } passed && !passed.UnderRan(tests.Length))
             {
                 Interlocked.Increment(ref sweep.Reads.Redecided.SharedOverturned);
@@ -661,7 +698,8 @@ internal sealed partial class WarmSweep
             // mutant inherits it.
             if (CleanReplayOn && !sweep.abort.IsCancellationRequested
                 && res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } freshFailed }
-                && sweep.replayable.GetValueOrDefault(freshFailed, true) && !await ReplaysCleanAsync(freshFailed))
+                && sweep.replayable.GetValueOrDefault(freshFailed, true) && !await ReplayCleanOrConsumeAsync(
+                    freshFailed))
             {
                 Interlocked.Increment(ref sweep.Reads.Replay.Recycles);
                 poisonedBy ??= freshFailed;

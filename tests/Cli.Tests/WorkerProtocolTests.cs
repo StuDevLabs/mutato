@@ -393,4 +393,31 @@ public class WorkerProtocolTests
         await Assert.That(RunResult.Parse("RES 9 3 1 0 0")!.Value.RunMs).IsNull();
         await Assert.That(RunResult.Parse("RES 9 3 1 0 0 1.0 2.0")!.Value.MessageHash).IsNull();
     }
+
+    [Test]
+    public async Task Run_command_and_res_round_trip_inline_clean_replay()
+    {
+        var line = RunCommand.Format(3, 30_000, 500, 0, new[] { ("A", 100) }, cleanReplay: true);
+        await Assert.That(line).IsEqualTo($"RUN 3 30000 500 0 r\tA{Us}100");
+        var cmd = RunCommand.Parse(line)!;
+        await Assert.That(cmd.CleanReplay).IsTrue();
+        await Assert.That(cmd.Tests).IsEquivalentTo(new[] { ("A", 100) });
+        await Assert.That(RunCommand.Parse($"RUN 3 30000 500 0\tA{Us}100")!.CleanReplay).IsFalse();
+
+        var passed = WorkerProtocol.FormatRes(9, 0, 1, cancelled: false, "A", "boom", runMs: 12.3, testMs: 5.5,
+            messageHash: "abc", cleanReplay: new CleanReplayOutcome(Passed: true, Ms: 1.4));
+        await Assert.That(passed).StartsWith("RES 9 0 1 0 0 12.3 5.5 abc - - - P1.4\t");
+        var parsedPassed = RunResult.Parse(passed)!.Value;
+        await Assert.That(parsedPassed.CleanReplay).IsEqualTo(new CleanReplayOutcome(Passed: true, Ms: 1.4));
+        await Assert.That(parsedPassed.KilledBy).IsEqualTo("A");
+
+        var failed = WorkerProtocol.FormatRes(9, 0, 1, cancelled: false, "A", "boom", runMs: 12.3, testMs: 5.5,
+            cleanReplay: new CleanReplayOutcome(Passed: false, Ms: 0.7));
+        await Assert.That(RunResult.Parse(failed)!.Value.CleanReplay)
+            .IsEqualTo(new CleanReplayOutcome(Passed: false, Ms: 0.7));
+
+        await Assert.That(RunResult.Parse("RES 9 0 1 0 0 12.3 5.5 abc")!.Value.CleanReplay).IsNull();
+        await Assert.That(RunResult.Parse("RES 9 0 1 0 0 12.3 5.5 abc - - - -")!.Value.CleanReplay).IsNull();
+        await Assert.That(RunResult.Parse("RES 9 0 1 0 0 12.3 5.5 abc - - - X1.0")!.Value.CleanReplay).IsNull();
+    }
 }

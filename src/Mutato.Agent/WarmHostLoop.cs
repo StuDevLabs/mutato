@@ -38,6 +38,11 @@ internal interface ITestHost
     {
     }
 
+    /// <summary>Discard the host's current test-execution thread and run subsequent tests on a fresh thread, so a
+    /// failing mutant that left <c>[ThreadStatic]</c> state corrupted does not poison the worker. Returns true when
+    /// the host swapped threads, allowing a failed inline clean-replay to retry once on the fresh thread.</summary>
+    bool ResetExecutionThread() => false;
+
     /// <summary>One full suite pass (COVER / RECHECK). Never fail-fast — the baseline must
     /// run everything.</summary>
     Task RunAllAsync(RunSink sink, CancellationToken ct);
@@ -394,18 +399,21 @@ internal static class WarmHostLoop
         // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on
         // INACTIVITY (silence) instead of waiting out the full total budget.
         long prgLast = 0;
-        // Bail on first failure: ONE failing covering test kills the mutant, so the remaining
-        // covering tests are pure waste. Cancelling the token stops the framework (where it
-        // honours cancellation) and poisoning the woven deadline makes tests already in
-        // flight throw at their next checkpoint. `bailed` keeps the RES cancelled-flag
-        // honest — a bail is a normal kill, not a coop-timeout.
-        bool bailed = false;
-        // The run's first failure came after a woven guard threw: the deadline ended it, not an assertion.
-        // Read at the first failure, before the bail's own ArmDeadline(1) fires guards of its own.
-        bool guardFirst = false;
 
-        async Task<(HostRunOutcome Outcome, RunSink Sink, bool TokenCancelled)> RunOnce(bool failFast)
+        async Task<(HostRunOutcome Outcome, RunSink Sink, bool TokenCancelled, bool Bailed, bool GuardFirst)> RunOnce(
+            string[] runUids, HashSet<string> runRequested, Dictionary<string, int> runCaseBudget, bool failFast,
+            bool reportTicks, Action? onOverstayExit)
         {
+            // Bail on first failure: ONE failing covering test kills the mutant, so the remaining
+            // covering tests are pure waste. Cancelling the token stops the framework (where it
+            // honours cancellation) and poisoning the woven deadline makes tests already in
+            // flight throw at their next checkpoint. `bailed` keeps the RES cancelled-flag
+            // honest — a bail is a normal kill, not a coop-timeout.
+            bool bailed = false;
+            // The run's first failure came after a woven guard threw: the deadline ended it, not an assertion.
+            // Read at the first failure, before the bail's own ArmDeadline(1) fires guards of its own.
+            bool guardFirst = false;
+
             // Total budget on the token (cooperative: a hung mutant that honours it unwinds
             // and the worker stays warm; a truly-stuck native wait rides the orchestrator's
             // outer timeout instead) + the same budget on the woven deadline checkpoints, so
@@ -518,7 +526,7 @@ internal static class WarmHostLoop
             var guardsAtStart = MutantContext.GuardFiredCount;
             var sink = new RunSink
             {
-                Requested = requestedUids,
+                Requested = runRequested,
                 SkipCredit = cmd.SkippedInBaseline,
                 OnFirstFailure = () =>
                 {
@@ -529,7 +537,7 @@ internal static class WarmHostLoop
                 OnCaseStarting = (uid, _) =>
                 {
                     Started(uid);
-                    if (caseBudget.TryGetValue(uid, out var b))
+                    if (runCaseBudget.TryGetValue(uid, out var b))
                     {
                         inflight[uid] = (Environment.TickCount64, b);
                     }
@@ -590,7 +598,7 @@ internal static class WarmHostLoop
 
                             // How fast the mutant's code is running, for the spin watch. Under the gate too, so
                             // no line follows the run's result.
-                            if (!stopped && now - ticksLast >= WorkerProtocol.TicksMs)
+                            if (reportTicks && !stopped && now - ticksLast >= WorkerProtocol.TicksMs)
                             {
                                 ticksLast = now;
                                 WorkerProtocol.Ticks(ipc, cmd.MutantId, now, MutantContext.MutantTicks);
@@ -609,11 +617,15 @@ internal static class WarmHostLoop
                             // of riding the mutant's total budget. Grace is verdict-neutral
                             // (hard-kill and coop kill both score Killed). Named first, so a hard kill is
                             // measured against this test's own time.
-                            WorkerProtocol.Overstay(ipc, cmd.MutantId, kv.Key);
+                            if (onOverstayExit is null)
+                            {
+                                WorkerProtocol.Overstay(ipc, cmd.MutantId, kv.Key);
+                            }
                             Poison();
                             await Task.Delay(500).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
                             {
+                                onOverstayExit?.Invoke();
                                 Environment.Exit(WorkerExit.Overstay);
                             }
 
@@ -626,7 +638,7 @@ internal static class WarmHostLoop
             HostRunOutcome outcome = default;
             try
             {
-                outcome = await host.RunTestsAsync(uids, cmd.TimeoutMs, failFast, sink, cts.Token);
+                outcome = await host.RunTestsAsync(runUids, cmd.TimeoutMs, failFast, sink, cts.Token);
             }
             catch (OperationCanceledException) { }
             finally
@@ -639,11 +651,12 @@ internal static class WarmHostLoop
                 MutantContext.EnvelopeCeiling = 0;
                 wdStop.Cancel();
             }
-            return (outcome, sink, cts.IsCancellationRequested);
+            return (outcome, sink, cts.IsCancellationRequested, bailed, guardFirst);
         }
 
         var guardsBefore = MutantContext.GuardFiredCount;
-        var (outcome, rsink, tokenCancelled) = await RunOnce(failFast: true);
+        var (outcome, rsink, tokenCancelled, bailed, guardFirst) = await RunOnce(
+            uids, requestedUids, caseBudget, failFast: true, reportTicks: true, onOverstayExit: null);
         var testMs = rsink.TestMillis;
         // A fail-fast abort can tear the session down before the failing test's result
         // reaches the sink — the failure is dropped from BOTH the message stream and
@@ -660,7 +673,8 @@ internal static class WarmHostLoop
             && outcome.CancelledOverride != true && !outcome.FrameworkSawFailure
             && rsink.Failed == 0 && rsink.AccountedTests < requested)
         {
-            (outcome, rsink, tokenCancelled) = await RunOnce(failFast: false);
+            (outcome, rsink, tokenCancelled, bailed, guardFirst) = await RunOnce(
+                uids, requestedUids, caseBudget, failFast: false, reportTicks: true, onOverstayExit: null);
             testMs += rsink.TestMillis;
         }
 
@@ -682,12 +696,83 @@ internal static class WarmHostLoop
             guardFirst = true;
         }
         int carriedFrom = CarriedExceptions.EndRun();
-        ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
-            rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,
-            System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds, testMs,
-            rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null,
-            guardKill: guardFirst && failed > 0 && !cancelled, skipped: rsink.CreditedSkips, passedTests: rsink.PassedTests,
-            reach: cmd.MutantId == 0 ? Reach.Ran : ReachOf(rsink)));
+        var runMs = System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds;
+        var guardKill = guardFirst && failed > 0 && !cancelled;
+        var reach = cmd.MutantId == 0 ? Reach.Ran : ReachOf(rsink);
+        var messageHash = rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null;
+
+        int resWritten = 0;
+
+        void WriteRes(CleanReplayOutcome? replay)
+        {
+            if (Interlocked.Exchange(ref resWritten, 1) == 0)
+            {
+                ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
+                    rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom, runMs, testMs, messageHash,
+                    guardKill: guardKill, skipped: rsink.CreditedSkips, passedTests: rsink.PassedTests,
+                    reach: reach, cleanReplay: replay));
+            }
+        }
+
+        CleanReplayOutcome? cleanReplay = null;
+        if (cmd.CleanReplay && cmd.MutantId != 0
+            && failed > 0 && !cancelled && !guardKill && carriedFrom == 0
+            && rsink.FirstFailedUid is { } killer)
+        {
+            var replayStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            MutantContext.ActiveId = 0;
+            host.PrepareRun();
+            CarriedExceptions.BeginRun(0);
+            var replayBudget = caseBudget.TryGetValue(killer, out var kb) ? kb : cmd.TimeoutMs;
+            var replayBudgets = replayBudget > RunCommand.NoBudget
+                ? new Dictionary<string, int>(StringComparer.Ordinal) { [killer] = replayBudget }
+                : new Dictionary<string, int>(StringComparer.Ordinal);
+            var replayUids = new[] { killer };
+            var replayRequested = new HashSet<string>(StringComparer.Ordinal) { killer };
+
+            void OnReplayOverstay() => WriteRes(new CleanReplayOutcome(Passed: false,
+                System.Diagnostics.Stopwatch.GetElapsedTime(replayStarted).TotalMilliseconds));
+
+            async Task<bool> RunReplayOnceAsync()
+            {
+                var replayGuardsBefore = MutantContext.GuardFiredCount;
+                var (rOutcome, rSink, rTokenCancelled, rBailed, _) = await RunOnce(
+                    replayUids, replayRequested, replayBudgets, failFast: true, reportTicks: false,
+                    onOverstayExit: OnReplayOverstay);
+                if (host.FailFastMayDropFailure
+                    && rOutcome.CancelledOverride != true && !rOutcome.FrameworkSawFailure
+                    && rSink.Failed == 0 && rSink.AccountedTests < 1)
+                {
+                    (rOutcome, rSink, rTokenCancelled, rBailed, _) = await RunOnce(
+                        replayUids, replayRequested, replayBudgets, failFast: false, reportTicks: false,
+                        onOverstayExit: OnReplayOverstay);
+                }
+
+                bool rCancelled = (rOutcome.CancelledOverride ?? rTokenCancelled) && !rBailed;
+                int rFailed = rSink.Failed > 0 ? rSink.Failed : rOutcome.FrameworkSawFailure ? 1 : 0;
+                if (rFailed == 0 && MutantContext.GuardFiredCount != replayGuardsBefore)
+                {
+                    rCancelled = true;
+                }
+
+                return rFailed == 0 && !rCancelled && rSink.AccountedTests >= 1;
+            }
+
+            var rPassed = await RunReplayOnceAsync();
+            // A failing mutant that threw before cleaning up a [ThreadStatic] buffer leaves only this thread
+            // corrupted, not the worker's process-wide state. Retiring the thread and retrying once tells the two
+            // apart without respawning the worker process.
+            if (!rPassed && host.ResetExecutionThread())
+            {
+                rPassed = await RunReplayOnceAsync();
+            }
+
+            CarriedExceptions.EndRun();
+            cleanReplay = new CleanReplayOutcome(rPassed,
+                System.Diagnostics.Stopwatch.GetElapsedTime(replayStarted).TotalMilliseconds);
+        }
+
+        WriteRes(cleanReplay);
     }
 
     // Whether the mutant's own point ran in this run, read once its tests are done.
