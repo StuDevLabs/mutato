@@ -176,8 +176,13 @@ public class ModuleDependencyTests
         var implicitUsings = CSharpSyntaxTree.ParseText(string.Concat(
             new[]
             {
-                "System", "System.IO", "System.Linq", "System.Collections.Generic", "System.Net.Http",
-                "System.Threading", "System.Threading.Tasks",
+                "System",
+                "System.IO",
+                "System.Linq",
+                "System.Collections.Generic",
+                "System.Net.Http",
+                "System.Threading",
+                "System.Threading.Tasks",
             }.Select(n => $"global using {n};")), options);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Where(p => !Path.GetFileNameWithoutExtension(p).Equals("Cli.Tests", StringComparison.OrdinalIgnoreCase))

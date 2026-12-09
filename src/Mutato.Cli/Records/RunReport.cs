@@ -288,7 +288,9 @@ internal static class RunReport
                 TrustNotesOf(),
                 ctx.TargetOf,
                 ctx.Tests,
-                noScore: sweep.Runs.SystemicHardKills > 0 ? RunSummary.SystemicNoteFor(sweep.Runs.SystemicHardKills) : null));
+                noScore: sweep.Runs.SystemicHardKills > 0
+                    ? RunSummary.SystemicNoteFor(sweep.Runs.SystemicHardKills)
+                    : null));
             RunReporter.Current?.ReportWritten(hf);
         }
         // A detached run also keeps every mutant in a form its queries read: handle, change, verdict, tests.

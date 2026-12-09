@@ -884,7 +884,8 @@ internal sealed partial class WarmSweep
                     sweep.ledger.Record(m.Id, unanswered.Verdict);
                     if (sweep.sweepKind == SweepKind.AloneRescore)
                     {
-                        Interlocked.Increment(ref unanswered.Hung ? ref sweep.Runs.AloneHung : ref sweep.Runs.AloneCrashed);
+                        Interlocked.Increment(
+                            ref unanswered.Hung ? ref sweep.Runs.AloneHung : ref sweep.Runs.AloneCrashed);
                         sweep.ReadAlone(m, confirmed: true);
                     }
 

@@ -96,11 +96,8 @@ internal sealed partial class WarmSweep
     // fresh worker, where no earlier mutant has filled a cache the mutant would build.
     private readonly IReadOnlySet<int> killedLastRun;
 
-
     /// <summary>The unreached recheck is on unless MUTATO_UNREACHED_RECHECK=0.</summary>
     public static readonly bool UnreachedRecheckOn = EnvKnobs.UnreachedRecheck.Value != "0";
-
-
 
     /// <summary>The first-touch read is on unless MUTATO_FIRST_TOUCH_READ=0.</summary>
     public static readonly bool FirstTouchReadOn = EnvKnobs.FirstTouchRead.Value != "0";
