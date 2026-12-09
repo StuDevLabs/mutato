@@ -1,7 +1,13 @@
 # Architecture
 
-**Status: draft for discussion.** It maps the code as it is (main `fc936a67`, Dec 8 2026) onto the modules it
-should have. Once agreed, it is the map that a fix lands against, and moving code toward it is the cleanup.
+This is the agreed map of the code's modules: a fix lands against it, and moving code toward it is the cleanup. Its
+order of work is done. What it still asks for and isn't built:
+
+- the test that checks the dependency direction, and with it the end of the rule breaks listed under that diagram;
+- a stats record per module, in place of `WarmSweep`'s counters;
+- the file names under **Names** that don't match their types;
+- a map of its own for each hotspot under **Outside this map**;
+- one definition of the recovery record beside the catalog (see **Processes**).
 
 Vocabulary is from the `codebase-design` skill: a **module** has an **interface** (everything a caller must know)
 and an implementation. It is **deep** when a lot of behaviour sits behind a small interface. Domain terms
@@ -19,9 +25,11 @@ project boundaries enforce today.
 | **Mutated target**: the code under test, plus the injected runtime | `Mutato.Runtime` | state cells set by the worker |
 | **Worker**: the suite's own process, driving one framework | `Mutato.Agent`, `Mutato.HostContract`, the four `*Driver` projects | `WorkerProtocol` on stdio, cold exit codes |
 
-The catalog file is the compiler seam's contract, yet its shape is written out three times: the `Mutant` record
-in `CscWrapper/Catalog.cs`, the F# writer, and `WrapMutant` in `BuildTooling.cs`. It should be one definition in
-`Shared`, beside `InstrumentationRequest`, with the F# writer checked against it by a parity test.
+The catalog file is the compiler seam's contract, defined once: `CatalogMutant` in `Shared/MutantCatalog.cs`, beside
+`InstrumentationRequest`. The C# wrapper writes it and the CLI reads it. The F# writer keeps its own record, which
+leaves out the fields the F# front-end never sets, and a parity test in `FscRewriter.Tests` holds it to
+`CatalogMutant`. The recovery record beside the catalog (`<catalog>.recovery`) is still written out three times: in
+the C# wrapper's `Recovery.cs`, in the F# writer, and in the CLI's `InstrumentationRecovery`.
 
 The worker's code lives in `src/Mutato.Agent/` and compiles only there, so CLI code can't call a host. What both
 sides must agree on is in `src/Mutato.Agent/Contract/`, which the CLI compiles in as linked source: the CLI ships no
