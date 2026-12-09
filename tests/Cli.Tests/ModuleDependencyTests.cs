@@ -57,7 +57,7 @@ public class ModuleDependencyTests
     public async Task Every_module_is_in_the_table()
     {
         var folders = Directory.EnumerateDirectories(Path.Combine(VerdictSource.RepoRoot, Cli))
-            .Where(d => Directory.EnumerateFiles(d, "*.cs").Any())
+            .Where(d => Directory.EnumerateFiles(d, "*.cs", SearchOption.AllDirectories).Any())
             .Select(d => Path.GetFileName(d))
             .Where(d => d is not ("bin" or "obj"))
             .Order(StringComparer.Ordinal)
@@ -90,7 +90,7 @@ public class ModuleDependencyTests
             {
                 var (to, what) = node switch
                 {
-                    UsingDirectiveSyntax { Name: { } name } => (ModuleOf(name.ToString()), $"using {name}"),
+                    UsingDirectiveSyntax { Name: { } name } => (Imported(model, name), $"using {name}"),
                     SimpleNameSyntax name when !name.Ancestors().OfType<UsingDirectiveSyntax>().Any() =>
                         Referenced(model, name),
                     _ => (null, ""),
@@ -134,6 +134,16 @@ public class ModuleDependencyTests
             ? (ModuleOf(ns.ToDisplayString()), symbol is INamedTypeSymbol ? type!.Name : $"{type!.Name}.{symbol!.Name}")
             : (null, "");
     }
+
+    /// <summary>The module a using directive brings in: a namespace, or the type of a <c>using static</c> or an
+    /// alias. Bound rather than read as text, so <c>global::</c> and aliases can't hide it.</summary>
+    private static string? Imported(SemanticModel model, NameSyntax name) =>
+        model.GetSymbolInfo(name).Symbol switch
+        {
+            INamespaceSymbol ns => ModuleOf(ns.ToDisplayString()),
+            INamedTypeSymbol type => ModuleOf(type.ContainingNamespace.ToDisplayString()),
+            _ => null,
+        };
 
     /// <summary>The module a namespace is: <c>Mutato.Cli.Sweep</c> and below are <c>Sweep</c>.</summary>
     private static string? ModuleOf(string ns)
