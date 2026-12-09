@@ -65,6 +65,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/Coverage/SuiteRoutes.cs",
         "src/Mutato.Cli/Sweep/SweepBudget.cs",
         "src/Mutato.Cli/Sweep/WarmSweep.cs",
+        "src/Mutato.Cli/Sweep/WarmSweep.MutantRead.cs",
         "src/Mutato.Cli/Sweep/WarmKills.cs",
         "src/Mutato.Cli/Sweep/ColdSweep.cs",
         "src/Mutato.Cli/Sweep/ColdPhaseOutcome.cs",
