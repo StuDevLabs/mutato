@@ -32,33 +32,33 @@ internal sealed class FirstTouchShelf
             return false;
         }
 
-        if (Volatile.Read(ref tally.Voided) != 0)
+        lock (tally)
         {
-            return true;
+            return tally.Voided
+                || (tally.PendingControls == 0 && Shelved(tally.Misses, tally.Kills, tally.MissStreak));
         }
-
-        if (Volatile.Read(ref tally.PendingControls) > 0)
-        {
-            return false;
-        }
-
-        return Shelved(
-            Volatile.Read(ref tally.Misses),
-            Volatile.Read(ref tally.Kills),
-            Volatile.Read(ref tally.MissStreak));
     }
 
     /// <summary>Marks a candidate kill in <paramref name="file"/> as waiting on the file's control run, so concurrent
     /// misses don't shelve the file before that kill finishes vetting.</summary>
-    public void BeginControl(string file) =>
-        Interlocked.Increment(ref files.GetOrAdd(file, static _ => new()).PendingControls);
+    public void BeginControl(string file)
+    {
+        var tally = files.GetOrAdd(file, static _ => new());
+        lock (tally)
+        {
+            tally.PendingControls++;
+        }
+    }
 
     /// <summary>Matches <see cref="BeginControl"/> once the file's control run finishes.</summary>
     public void EndControl(string file)
     {
         if (files.TryGetValue(file, out var tally))
         {
-            Interlocked.Decrement(ref tally.PendingControls);
+            lock (tally)
+            {
+                tally.PendingControls--;
+            }
         }
     }
 
@@ -66,22 +66,34 @@ internal sealed class FirstTouchShelf
     public void RecordKill(string file)
     {
         var tally = files.GetOrAdd(file, static _ => new());
-        Interlocked.Increment(ref tally.Kills);
-        Interlocked.Exchange(ref tally.MissStreak, 0);
+        lock (tally)
+        {
+            tally.Kills++;
+            tally.MissStreak = 0;
+        }
     }
 
     /// <summary>Records a surviving (non-killing) first-touch read in <paramref name="file"/>.</summary>
     public void RecordMiss(string file)
     {
         var tally = files.GetOrAdd(file, static _ => new());
-        Interlocked.Increment(ref tally.Misses);
-        Interlocked.Increment(ref tally.MissStreak);
+        lock (tally)
+        {
+            tally.Misses++;
+            tally.MissStreak++;
+        }
     }
 
     /// <summary>Marks <paramref name="file"/> shelved after its file tests failed in the read's order with no mutant
     /// active, so no kill from that read can stand.</summary>
-    public void RecordVoided(string file) =>
-        Volatile.Write(ref files.GetOrAdd(file, static _ => new()).Voided, 1);
+    public void RecordVoided(string file)
+    {
+        var tally = files.GetOrAdd(file, static _ => new());
+        lock (tally)
+        {
+            tally.Voided = true;
+        }
+    }
 
     private sealed class FileTally
     {
@@ -89,6 +101,6 @@ internal sealed class FirstTouchShelf
         public int Kills;
         public int MissStreak;
         public int PendingControls;
-        public int Voided;
+        public bool Voided;
     }
 }

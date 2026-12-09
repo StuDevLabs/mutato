@@ -91,11 +91,30 @@ public class FirstTouchShelfTests
     }
 
     [Test]
-    public async Task A_voided_file_shelves_immediately_without_affecting_other_files()
+    public async Task Recording_a_kill_before_ending_control_never_exposes_a_shelved_window()
     {
         var shelf = new FirstTouchShelf();
+        shelf.BeginControl("Vetting.cs");
+        for (var i = 0; i < FirstTouchShelf.ShelveAfter; i++)
+        {
+            shelf.RecordMiss("Vetting.cs");
+        }
+
+        await Assert.That(shelf.IsShelved("Vetting.cs")).IsFalse();
+        shelf.RecordKill("Vetting.cs");
+        shelf.EndControl("Vetting.cs");
+        await Assert.That(shelf.IsShelved("Vetting.cs")).IsFalse();
+    }
+
+    [Test]
+    public async Task A_voided_file_shelves_immediately_even_while_a_control_is_pending()
+    {
+        var shelf = new FirstTouchShelf();
+        shelf.BeginControl("BrokenOrder.cs");
         shelf.RecordVoided("BrokenOrder.cs");
 
+        await Assert.That(shelf.IsShelved("BrokenOrder.cs")).IsTrue();
+        shelf.EndControl("BrokenOrder.cs");
         await Assert.That(shelf.IsShelved("BrokenOrder.cs")).IsTrue();
         await Assert.That(shelf.IsShelved("Healthy.cs")).IsFalse();
     }
@@ -147,10 +166,17 @@ public class FirstTouchShelfTests
         await Assert.That(sum.Shelved).IsEqualTo(42);
 
         var noteWithShelved = string.Join("\n", sum.Notes());
-        await Assert.That(noteWithShelved).Contains("42 not tried after earlier reads in their files yielded no kills");
+        await Assert.That(noteWithShelved)
+            .Contains("42 not tried, their files shelved after repeated misses or a failed file control");
 
         var noteWithoutShelved = string.Join("\n", (a with { Shelved = 0 }).Notes());
         await Assert.That(noteWithoutShelved).DoesNotContain("not tried");
+
+        var shelvedOnly = string.Join("\n",
+            new FreshReadStats.FirstTouchReads { Shelved = 5, Voided = 1 }.Notes());
+        await Assert.That(shelvedOnly).Contains("5 survivor(s)");
+        await Assert.That(shelvedOnly).Contains("1 voided");
+        await Assert.That(shelvedOnly).Contains("they stay unverified");
 
         using var activity = new Activity("test");
         sum.Tag(activity);

@@ -143,9 +143,18 @@ internal struct FreshReadStats
                         ? $"; {Never} didn't run their own code there"
                         : "")
                     + (Shelved > 0
-                        ? $"; {Shelved} not tried after earlier reads in their files yielded no kills"
+                        ? $"; {Shelved} not tried, their files shelved after repeated misses or a failed file control"
                         : "")
                     + "; the rest stay unverified";
+            }
+            else if (Shelved > 0)
+            {
+                yield return $"  1st-touch : {Shelved} survivor(s) among the first-touch mutants left warm not tried, "
+                    + "their files shelved after repeated misses or a failed file control"
+                    + (Voided > 0
+                        ? $" ({Voided} voided, their file's tests failing in that order with no mutant active too)"
+                        : "")
+                    + "; they stay unverified";
             }
         }
 
