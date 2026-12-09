@@ -112,6 +112,9 @@ internal struct FreshReadStats
         /// active, so the warm pass stands.</summary>
         public int Voided;
 
+        /// <summary>Survivors skipped without a fresh worker after their file's earlier reads yielded no kills.</summary>
+        public int Shelved;
+
         public readonly FirstTouchReads Plus(in FirstTouchReads o) => new()
         {
             Reads = Reads + o.Reads,
@@ -120,6 +123,7 @@ internal struct FreshReadStats
             Kills = Kills + o.Kills,
             ToCold = ToCold + o.ToCold,
             Voided = Voided + o.Voided,
+            Shelved = Shelved + o.Shelved,
         };
 
         public readonly IEnumerable<string> Notes()
@@ -138,6 +142,9 @@ internal struct FreshReadStats
                     + (Never > 0
                         ? $"; {Never} didn't run their own code there"
                         : "")
+                    + (Shelved > 0
+                        ? $"; {Shelved} not tried after earlier reads in their files yielded no kills"
+                        : "")
                     + "; the rest stay unverified";
             }
         }
@@ -146,6 +153,7 @@ internal struct FreshReadStats
         {
             run.SetTag("first_touch_reads", Reads);
             run.SetTag("first_touch_read_killed", Kills);
+            run.SetTag("first_touch_read_shelved", Shelved);
         }
     }
 

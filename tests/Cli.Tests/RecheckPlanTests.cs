@@ -18,9 +18,10 @@ public class RecheckPlanTests
 
     private static SurvivorPlan ForSurvivor(RunResult? res, MutantPriors p = default,
         SweepKind kind = SweepKind.Scoring, bool carried = false, bool ranFresh = false, bool aborting = false,
-        bool unreachedOn = true, bool firstTouchOn = true, string[]? file = null) =>
+        bool unreachedOn = true, bool firstTouchOn = true, string[]? file = null, bool firstTouchShelved = false) =>
         RecheckPlan.ForSurvivor(res, coveringTests: 2, p, kind, carried, ranFresh, aborting, unreachedOn, firstTouchOn,
-            Own, () => file ?? throw new InvalidOperationException("the file's tests were asked for"));
+            Own, () => file ?? throw new InvalidOperationException("the file's tests were asked for"),
+            firstTouchShelved);
 
     [Test]
     public async Task A_failure_first_thrown_in_an_earlier_run_is_carried()
@@ -161,6 +162,38 @@ public class RecheckPlanTests
         var killed = ForSurvivor(Passed, leftWarm with { KilledLastRun = true }, firstTouchOn: false);
         await Assert.That(killed.Read).IsEqualTo(SurvivorRead.LastRunKill);
         await Assert.That(killed.FileRead).IsFalse();
+    }
+
+    [Test]
+    public async Task A_shelved_first_touch_survivor_is_kept_unread_without_asking_for_file_tests()
+    {
+        var leftWarm = new MutantPriors(FirstTouchLeftWarm: true);
+
+        var plan = ForSurvivor(Passed, leftWarm, firstTouchShelved: true);
+        await Assert.That(plan).IsEqualTo(Nothing with { Unread = true, FirstTouchShelved = true });
+        await Assert.That(plan.Read).IsEqualTo(SurvivorRead.None);
+        await Assert.That(plan.FileRead).IsFalse();
+    }
+
+    [Test]
+    public async Task A_last_run_kill_is_not_shelved_even_when_its_file_is_shelved()
+    {
+        var killedLeftWarm = new MutantPriors(FirstTouchLeftWarm: true, KilledLastRun: true);
+        string[] file = ["T.A", "T.B", "T.C"];
+
+        var plan = ForSurvivor(Passed, killedLeftWarm, file: file, firstTouchShelved: true);
+        await Assert.That(plan.Read).IsEqualTo(SurvivorRead.LastRunKill);
+        await Assert.That(plan.FileTests).IsEquivalentTo(file);
+        await Assert.That(plan.Unread).IsFalse();
+        await Assert.That(plan.FirstTouchShelved).IsFalse();
+    }
+
+    [Test]
+    public async Task A_non_first_touch_survivor_ignores_first_touch_shelving()
+    {
+        await Assert.That(ForSurvivor(Passed, firstTouchShelved: true)).IsEqualTo(Nothing);
+        await Assert.That(ForSurvivor(Passed with { Reach = new Reach(1) }, firstTouchShelved: true).Read)
+            .IsEqualTo(SurvivorRead.Unreached);
     }
 
     private static readonly SurvivorPlan Nothing = new(SurvivorRead.None, null, false, false);

@@ -361,13 +361,20 @@ internal sealed partial class WarmSweep
         /// recheck moved the mutant.</param>
         private void PlanSurvivorRead(bool ranFresh)
         {
+            var firstTouchShelved = priors.FirstTouchLeftWarm && sweep.firstTouchShelf.IsShelved(FileOf(m));
             survivor = RecheckPlan.ForSurvivor(res, tests.Length, priors, sweep.sweepKind, carriedFrom > 0, ranFresh,
                 sweep.abort.IsCancellationRequested, UnreachedRecheckOn, FirstTouchReadOn, covering,
-                () => sweep.FileTests(m));
+                () => sweep.FileTests(m), firstTouchShelved);
             if (survivor.Unread)
             {
                 // Kept out of the history, so a later run reads it rather than reusing a pass that tested nothing.
                 sweep.Unread.TryAdd(m.Id, 0);
+            }
+
+            if (survivor.FirstTouchShelved)
+            {
+                Interlocked.Increment(ref sweep.Reads.FirstTouch.Shelved);
+                span?.SetTag("first_touch_read_shelved", true);
             }
 
             if (UnreachedRecheck)
@@ -724,8 +731,17 @@ internal sealed partial class WarmSweep
                     sweep.UnnamedKills.TryAdd(m.Id, 0);
                 }
 
+                if (FirstTouchRead)
+                {
+                    sweep.firstTouchShelf.RecordKill(FileOf(m));
+                }
+
                 Interlocked.Increment(ref FirstTouchRead ? ref sweep.Reads.FirstTouch.Kills
                     : ref UnreachedRecheck ? ref sweep.Reads.Unreached.Overturned : ref sweep.Reads.History.KillsOverturned);
+            }
+            else if (FirstTouchRead && !freshReadToCold && !freshUnvetted && freshEnd == FreshReadEnd.Passed)
+            {
+                sweep.firstTouchShelf.RecordMiss(FileOf(m));
             }
 
             return true;
@@ -765,11 +781,25 @@ internal sealed partial class WarmSweep
         // it would without the read, rather than sending every mutant of the file to a cold run.
         private async Task ControlFileReadAsync()
         {
+            var file = FileOf(m);
             var controlStart = Stopwatch.GetTimestamp();
-            var clean = await sweep.fileSetClean.GetOrAdd(
-                    FileOf(m),
-                    _ => new(() => sweep.FileRunsCleanAsync(survivor.FileTests!, span)))
-                .Value;
+            sweep.firstTouchShelf.BeginControl(file);
+            bool clean;
+            try
+            {
+                clean = await sweep.fileSetClean.GetOrAdd(
+                        file,
+                        _ => new(() => sweep.FileRunsCleanAsync(survivor.FileTests!, span)))
+                    .Value;
+                if (!clean)
+                {
+                    sweep.firstTouchShelf.RecordVoided(file);
+                }
+            }
+            finally
+            {
+                sweep.firstTouchShelf.EndControl(file);
+            }
             // The drift watch times the deciding run alone, as it does past a clean replay.
             lastRunAt += Stopwatch.GetTimestamp() - controlStart;
             span?.SetTag("first_touch_read_control", clean);
