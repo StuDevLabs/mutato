@@ -2,19 +2,21 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
+using Mutato;
 
 namespace FscRewriter.Tests;
 
-internal sealed record FsMutant(
-    int Id, string DeclaringType, string MethodName, string Category, string Symbol,
-    string Replacement, string File, int StartLine, int StartColumn, int EndLine, int EndColumn,
-    string LineText, bool Data, string? Member = null)
+internal static class CatalogSymbol
 {
-    /// <summary>The original operator token ("+", "&amp;&amp;", …) or literal from the
-    /// "a  ->  b" symbol. Split on the LAST delimiter: a String literal on the left can
-    /// itself contain "  ->  ", but the replacement on the right never does.</summary>
-    public string Op => Symbol[..Symbol.LastIndexOf("  ->  ", StringComparison.Ordinal)];
-    public string To => Symbol[(Symbol.LastIndexOf("  ->  ", StringComparison.Ordinal) + 6)..];
+    extension(CatalogMutant m)
+    {
+        /// <summary>The original operator token ("+", "&amp;&amp;", …) or literal from the
+        /// "a  ->  b" symbol. Split on the LAST delimiter: a String literal on the left can
+        /// itself contain "  ->  ", but the replacement on the right never does.</summary>
+        public string Op => m.Symbol[..m.Symbol.LastIndexOf("  ->  ", StringComparison.Ordinal)];
+
+        public string To => m.Symbol[(m.Symbol.LastIndexOf("  ->  ", StringComparison.Ordinal) + 6)..];
+    }
 }
 
 /// <summary>
@@ -40,7 +42,7 @@ internal sealed record FsRecovery(string Outcome, string Reason, int Collected, 
 /// <summary>A catalog and the rewrite log that produced it — everything a test needs when its
 /// claim is about which sites carry which mutants and nothing else. <see cref="Snippets.Collect"/>
 /// returns one directly; <see cref="Rewritten"/> extends it with the dlls.</summary>
-internal record Catalogued(IReadOnlyList<FsMutant> Catalog, IReadOnlyList<string> Log)
+internal record Catalogued(IReadOnlyList<CatalogMutant> Catalog, IReadOnlyList<string> Log)
 {
     /// <summary>The snippet's scratch directory: its rewritten sources sit in <c>mutants/</c> under it.</summary>
     public string Dir
@@ -63,7 +65,7 @@ internal record Catalogued(IReadOnlyList<FsMutant> Catalog, IReadOnlyList<string
 }
 
 internal sealed record Rewritten(
-    IReadOnlyList<FsMutant> Catalog,
+    IReadOnlyList<CatalogMutant> Catalog,
     string PristineDll,
     string MutatedDll,
     IReadOnlyList<string> Log,
@@ -206,8 +208,7 @@ internal static class Snippets
         Compile(dotnet, fscDll, dir, "mutated.rsp", mutArgv,
             "mutated snippet failed to compile — the backstop let an invalid schemata through");
 
-        var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<FsMutant>)[]
-            : JsonSerializer.Deserialize<List<FsMutant>>(File.ReadAllText(catalogPath))!;
+        var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<CatalogMutant>)[] : MutantCatalog.Read(catalogPath);
         var recoveryPath = catalogPath + ".recovery";
         var recovery = !File.Exists(recoveryPath) ? null
             : JsonSerializer.Deserialize<FsRecovery>(File.ReadAllText(recoveryPath));
@@ -255,8 +256,7 @@ internal static class Snippets
                 $"snippet does not parse, so nothing was collected from it:\n{string.Join("\n", unparsed)}");
         }
 
-        var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<FsMutant>)[]
-            : JsonSerializer.Deserialize<List<FsMutant>>(File.ReadAllText(catalogPath))!;
+        var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<CatalogMutant>)[] : MutantCatalog.Read(catalogPath);
         return new Catalogued(catalog, log) { Dir = dir };
     }
 

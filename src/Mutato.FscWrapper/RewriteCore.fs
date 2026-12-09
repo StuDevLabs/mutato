@@ -232,7 +232,11 @@ let internal isSeqType (t: FSharpType) =
     with _ ->
         false
 
-// ---------- catalog transport (matches the CLI's WrapMutant shape exactly) ----------
+// ---------- catalog transport ----------
+//
+// Shared's `CatalogMutant` up to `Member`: the reader defaults the fields left out. Written as
+// an F# record so the catalog's JSON keeps exactly these keys; FscRewriter.Tests' CatalogParityTests
+// holds the two together.
 
 type CatalogMutant =
     {

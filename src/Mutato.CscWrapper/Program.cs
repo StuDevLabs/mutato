@@ -84,7 +84,7 @@ try
         {
             try
             {
-                File.WriteAllText(request.CatalogPath, "[]");
+                MutantCatalog.Write(request.CatalogPath, []);
                 RecoveryLedger.Write(request.CatalogPath, ledger.Build([]));
             }
             catch { }
@@ -170,9 +170,7 @@ try
     // Emit the mutant catalog (path resolved above) and its recovery record.
     if (catPath is not null)
     {
-        File.WriteAllText(
-            catPath,
-            JsonSerializer.Serialize(catalog, new JsonSerializerOptions { WriteIndented = true }));
+        MutantCatalog.Write(catPath, catalog);
         RecoveryLedger.Write(catPath, ledger.Build(catalog));
         Log($"[csc-mutato] {catalog.Count} mutants -> {catPath}");
     }

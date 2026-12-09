@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Mutato;
 
 namespace FscRewriter.Tests;
 
@@ -154,8 +155,8 @@ public class RecoveryBisectTests
 
         """));
 
-    private static IReadOnlyList<FsMutant> Parse(string catalog) =>
-        catalog == "" ? [] : JsonSerializer.Deserialize<List<FsMutant>>(catalog)!;
+    private static IReadOnlyList<CatalogMutant> Parse(string catalog) =>
+        catalog == "" ? [] : JsonSerializer.Deserialize<List<CatalogMutant>>(catalog)!;
 
     private static string Dump(
         (int ExitCode, string Output, IReadOnlyList<string> Log, string Catalog, FsRecovery? Recovery) r) =>

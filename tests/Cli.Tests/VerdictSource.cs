@@ -24,10 +24,12 @@ internal static partial class VerdictSource
         // The runtime the mutated code calls and its guards, and the hooks package's build files.
         "src/Mutato.Runtime/",
         "src/Mutato.Testing/",
-        // The rewriters: the code they emit around each mutant, and the request that steers them.
+        // The rewriters: the code they emit around each mutant, the request that steers them, and the catalog that
+        // routes each mutant.
         "src/Mutato.CscWrapper/",
         "src/Mutato.FscWrapper/",
         "src/Shared/InstrumentationRequest.cs",
+        "src/Shared/MutantCatalog.cs",
         "src/Shared/TargetCompiles.cs",
         // The xUnit runner settings both xUnit drivers load (xunit.runner.json and testconfig.json).
         "src/Shared/XunitTestConfig.cs",

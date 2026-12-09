@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -49,7 +51,7 @@ public class RangeTableTests
             }
         """;
 
-    private static IEnumerable<Mutant> Tables(Rewritten r, string method) =>
+    private static IEnumerable<CatalogMutant> Tables(Rewritten r, string method) =>
         r.In(method).Where(m => m.Category == "DataTable");
 
     [Test]

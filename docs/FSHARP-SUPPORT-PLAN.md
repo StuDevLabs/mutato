@@ -201,7 +201,7 @@ Phases 4 (runtime port) and 5 (CLI breadth) landed as a working MVP on this bran
   `dotnet <dll>`): the promoted E36 rewrite core speaking the same `CSC_MUT_*` env
   contract as csc-mutato (ONLY/CATALOG/LOG/FILTER/NO_BACKSTOP + `MUTATO_REAL_FSC`), with
   DeclaringType/MethodName attribution (manual module/type scope walk + binding scopes
-  from the generic walk, innermost-range wins) and the CLI's exact WrapMutant catalog
+  from the generic walk, innermost-range wins) and the catalog's `CatalogMutant`
   schema. Fail-open passthrough on any wrapper error, like csc-mutato.
 - **Injected runtime** = `InjectedMutantContext.fs`, an F# port of the cells-v2
   rendezvous SUBSET the F# schemata need (Sel/Hit + `MUTANT_ACTIVE_ID` cold seeding):

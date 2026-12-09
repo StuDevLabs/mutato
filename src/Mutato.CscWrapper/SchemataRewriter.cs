@@ -17,7 +17,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly SemanticModel _model;
     private readonly string _file;
     private readonly Func<int> _nextId;
-    private readonly List<Mutant> _catalog;
+    private readonly List<CatalogMutant> _catalog;
     private readonly Func<string, bool> _typeMatches;
     private readonly bool _numericLiterals;
     private readonly bool _dataDetail;
@@ -37,7 +37,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // the dilution/cost only bites on large tables.
     private const int DataTableMinElements = 8;
 
-    public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
+    public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<CatalogMutant> catalog,
         RewriteOptions options, StaticInitReach staticInit, IgnoredMethods ignoredMethods)
     {
         _model = model;
@@ -290,7 +290,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     {
         var span = loc.GetLocation().GetLineSpan();
         var lineText = loc.SyntaxTree.GetText().Lines[span.StartLinePosition.Line].ToString();
-        _catalog.Add(new Mutant(id, type, method, category, symbol, replacement, _file,
+        _catalog.Add(new CatalogMutant(id, type, method, category, symbol, replacement, _file,
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
             span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable,
             _staticInit.Covers(loc, _model), MemberHash(loc), Idiom(loc, category, replacement),

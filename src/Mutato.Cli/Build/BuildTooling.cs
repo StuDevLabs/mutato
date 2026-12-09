@@ -759,8 +759,7 @@ internal sealed class BuildTooling
 
     public static IReadOnlyList<Mutant> LoadCatalog(string catFile)
     {
-        var raw = JsonSerializer.Deserialize<List<WrapMutant>>(File.ReadAllText(catFile))!;
-        return raw.Select(w => new Mutant
+        return MutantCatalog.Read(catFile).Select(w => new Mutant
         {
             Id = w.Id,
             DeclaringType = w.DeclaringType,
@@ -1523,7 +1522,3 @@ internal sealed class BuildTooling
         }
     }
 }
-
-record WrapMutant(int Id, string DeclaringType, string MethodName, string Category, string Symbol, string Replacement,
-    string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText, bool Data = false,
-    bool StaticInit = false, string? Member = null, string? Idiom = null, bool LazyInit = false);

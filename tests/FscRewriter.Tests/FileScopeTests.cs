@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Mutato;
 
 namespace FscRewriter.Tests;
 
@@ -26,7 +27,7 @@ public class FileScopeTests
             let minus (a: int) (b: int) = a - b
         """;
 
-    private static IReadOnlyList<string> Files(IEnumerable<FsMutant> catalog) =>
+    private static IReadOnlyList<string> Files(IEnumerable<CatalogMutant> catalog) =>
         catalog.Select(m => Path.GetFileName(m.File)).Distinct().Order().ToList();
 
     [Test]
@@ -74,7 +75,7 @@ public class FileScopeTests
             extraSources: [(ExtraName, Extra)]);
 
         await Assert.That(exit).IsEqualTo(0).Because(output);
-        var rows = JsonSerializer.Deserialize<List<FsMutant>>(catalog)!;
+        var rows = JsonSerializer.Deserialize<List<CatalogMutant>>(catalog)!;
         await Assert.That(Files(rows).SequenceEqual(["Snippet.fs"])).IsTrue()
             .Because(string.Join("\n", log));
     }

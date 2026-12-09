@@ -16,14 +16,14 @@ namespace Rewriter.Tests;
 /// Replacement — never on line numbers or console text.
 /// </summary>
 internal sealed record Rewritten(
-    IReadOnlyList<Mutant> Catalog,
+    IReadOnlyList<CatalogMutant> Catalog,
     CSharpCompilation Pristine,
     CSharpCompilation Mutated,
     IReadOnlyList<string> Log,
     RecoveryRecord Recovery)
 {
     /// <summary>Catalog rows in a given method, by simple method name.</summary>
-    public IEnumerable<Mutant> In(string methodName) => Catalog.Where(m => m.MethodName == methodName);
+    public IEnumerable<CatalogMutant> In(string methodName) => Catalog.Where(m => m.MethodName == methodName);
 
     /// <summary>Human-readable catalog dump for assertion failure messages.</summary>
     public string Dump() => string.Join("\n", Catalog.Select(m =>

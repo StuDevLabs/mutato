@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -19,7 +21,7 @@ public class StaticLambdaRoutingTests
         return r;
     }
 
-    private static async Task<List<Mutant>> At(Rewritten r, string lineFragment)
+    private static async Task<List<CatalogMutant>> At(Rewritten r, string lineFragment)
     {
         var rows = r.Catalog.Where(m => m.LineText.Contains(lineFragment)).ToList();
         await Assert.That(rows).IsNotEmpty().Because($"'{lineFragment}' should carry mutants:\n{r.Dump()}");

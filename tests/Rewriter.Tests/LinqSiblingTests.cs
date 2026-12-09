@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -107,14 +109,14 @@ public class LinqSiblingTests
         }
         """;
 
-    private static IEnumerable<Mutant> Linq(Rewritten r, string method) =>
+    private static IEnumerable<CatalogMutant> Linq(Rewritten r, string method) =>
         r.In(method).Where(m => m.Category == "Linq");
 
     private static readonly string[] NewNames =
         ["MaxBy", "MinBy", "Order", "OrderDescending", "SkipLast", "TakeLast", "Append", "Prepend",
          "Union", "Intersect", "Concat", "Except", "Count"];
 
-    private static bool IsNewRow(Mutant m) =>
+    private static bool IsNewRow(CatalogMutant m) =>
         m.Category == "Linq" && NewNames.Any(n => m.Symbol.StartsWith(n + "() -> ", StringComparison.Ordinal));
 
     [Test]
@@ -184,7 +186,8 @@ public class LinqSiblingTests
         var r = Snippets.Rewrite(Source);
         await Snippets.AssertMutatedCompiles(r);
 
-        static string[] Rows(IEnumerable<Mutant> ms) => ms.Select(m => $"{m.MethodName} {m.Symbol} {m.Replacement}")
+        static string[] Rows(IEnumerable<CatalogMutant> ms) => ms.Select(
+                m => $"{m.MethodName} {m.Symbol} {m.Replacement}")
             .Order().ToArray();
 
         await Assert.That(Rows(r.Catalog.Where(m => m.Category == "Linq" && !IsNewRow(m)))).IsEquivalentTo(new[]

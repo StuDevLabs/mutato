@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -164,7 +166,7 @@ public class BitwiseTests
         """;
 
     // The Bitwise rows: the & <-> | swap, reported as Bitwise on integral operands too, is pinned on its own below.
-    private static IEnumerable<Mutant> Bitwise(Rewritten r, string method) =>
+    private static IEnumerable<CatalogMutant> Bitwise(Rewritten r, string method) =>
         r.In(method).Where(m => m.Category == "Bitwise" && m.Symbol is not ("&  ->  |" or "|  ->  &"));
 
     [Test]

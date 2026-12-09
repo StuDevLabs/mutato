@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Mutato;
 
 // ---------- recovery record — the catalog's missing denominator ----------
 //
@@ -85,7 +86,7 @@ sealed class RecoveryLedger
     /// <summary><paramref name="bailReason"/> empty means the instrumentation stands;
     /// otherwise nothing was instrumented at all, so every file's Kept is zero whatever its
     /// candidates survived.</summary>
-    public RecoveryRecord Build(IEnumerable<Mutant> catalog, string bailReason = "")
+    public RecoveryRecord Build(IEnumerable<CatalogMutant> catalog, string bailReason = "")
     {
         var kept = catalog.GroupBy(m => m.File, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);

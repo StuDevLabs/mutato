@@ -21,7 +21,7 @@
          internal and ships as an exe, so source-linking (not IVT / a reference) is what
          guarantees the tests drive byte-identical rewrite code. Program.cs (the rsp/env
          adapter) and Generators.cs (analyzer loading) stay out — the harness replaces them. -->
-    <Compile Include="..\..\src\Mutato.CscWrapper\Catalog.cs" Link="Rewrite\Catalog.cs" />
+    <Compile Include="..\..\src\Shared\MutantCatalog.cs" Link="Shared\MutantCatalog.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\SchemataRewriter.cs" Link="Rewrite\SchemataRewriter.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Binary.cs" Link="Rewrite\Binary.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Literals.cs" Link="Rewrite\Literals.cs" />

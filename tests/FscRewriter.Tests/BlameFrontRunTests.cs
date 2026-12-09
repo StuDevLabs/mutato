@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Mutato;
 
 namespace FscRewriter.Tests;
 
@@ -282,7 +283,7 @@ public class BlameFrontRunTests
         await Assert.That(off.ExitCode).IsEqualTo(0).Because(off.Output);
 
         static string Ids(string catalog) => string.Join(",", JsonSerializer
-            .Deserialize<List<FsMutant>>(catalog)!
+            .Deserialize<List<CatalogMutant>>(catalog)!
             .Select(m => $"{m.Id}:{m.Category}:{m.Symbol}@{m.StartLine},{m.StartColumn}"));
 
         await Assert.That(Ids(on.Catalog)).IsEqualTo(Ids(off.Catalog)).Because(

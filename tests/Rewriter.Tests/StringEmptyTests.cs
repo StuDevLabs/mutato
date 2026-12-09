@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -159,7 +161,7 @@ public class StringEmptyTests
         }
         """;
 
-    private static IEnumerable<Mutant> EmptyRows(Rewritten r, string method) =>
+    private static IEnumerable<CatalogMutant> EmptyRows(Rewritten r, string method) =>
         r.In(method).Where(m => m.Category == "String" && m.Symbol.Contains("Empty"));
 
     [Test]
