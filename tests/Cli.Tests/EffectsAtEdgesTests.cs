@@ -1,4 +1,6 @@
-using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Cli.Tests;
 
@@ -21,8 +23,11 @@ public class EffectsAtEdgesTests
 
     /// <summary>A write to the console, a hand on one of its writers, or a process exit. Reading the console (its width,
     /// whether input is redirected, Ctrl-C) is not an effect.</summary>
-    private static readonly Regex Effect =
-        new(@"\b(Console\.(?:Write|WriteLine|Error|Out|SetOut|SetError)|Environment\.Exit|Environment\.FailFast)\b");
+    private static readonly HashSet<string> Effects =
+    [
+        "Console.Write", "Console.WriteLine", "Console.Error", "Console.Out", "Console.SetOut", "Console.SetError",
+        "Environment.Exit", "Environment.FailFast",
+    ];
 
     [Test]
     public async Task Only_Commands_and_Presentation_write_to_the_terminal_or_end_the_process()
@@ -39,21 +44,32 @@ public class EffectsAtEdgesTests
                 continue;
             }
 
-            var lines = File.ReadAllLines(path);
-            for (var i = 0; i < lines.Length; i++)
+            // The syntax tree, not the text: a comment or a string that mentions an effect is not one.
+            var root = CSharpSyntaxTree.ParseText(File.ReadAllText(path)).GetRoot();
+            foreach (var node in root.DescendantNodes())
             {
-                var code = CodeOf(lines[i]);
-                foreach (Match m in Effect.Matches(code))
+                var effect = node switch
                 {
-                    var effect = m.Groups[1].Value;
-                    if (Allowed.Contains((file, effect)))
-                    {
-                        allowedSeen.Add((file, effect));
-                        continue;
-                    }
-
-                    found.Add($"{file}:{i + 1}: {effect}");
+                    MemberAccessExpressionSyntax access => $"{LastName(access.Expression)}.{access.Name.Identifier.Text}",
+                    // With the type imported, the effect is a bare call: the import is what gives it away.
+                    UsingDirectiveSyntax { StaticKeyword.RawKind: not 0, Name: { } name } when LastName(
+                        name) is "Console" or "Environment" => $"using static {name}",
+                    _ => null,
+                };
+                if (effect is null || (!Effects.Contains(effect) && !effect.StartsWith(
+                        "using static",
+                        StringComparison.Ordinal)))
+                {
+                    continue;
                 }
+
+                if (Allowed.Contains((file, effect)))
+                {
+                    allowedSeen.Add((file, effect));
+                    continue;
+                }
+
+                found.Add($"{file}:{node.GetLocation().GetLineSpan().StartLinePosition.Line + 1}: {effect}");
             }
         }
 
@@ -63,16 +79,13 @@ public class EffectsAtEdgesTests
             .Because("an allowed effect that is gone comes off the list");
     }
 
-    /// <summary>The line without a trailing <c>//</c> comment, or empty for a doc or line comment.</summary>
-    private static string CodeOf(string line)
+    /// <summary>The last identifier of a (possibly qualified) name: <c>Console</c> for <c>global::System.Console</c>.</summary>
+    private static string LastName(SyntaxNode name) => name switch
     {
-        var trimmed = line.TrimStart();
-        if (trimmed.StartsWith("//", StringComparison.Ordinal) || trimmed.StartsWith('*'))
-        {
-            return "";
-        }
-
-        var comment = line.IndexOf("//", StringComparison.Ordinal);
-        return comment < 0 ? line : line[..comment];
-    }
+        MemberAccessExpressionSyntax m => m.Name.Identifier.Text,
+        QualifiedNameSyntax q => q.Right.Identifier.Text,
+        AliasQualifiedNameSyntax a => a.Name.Identifier.Text,
+        SimpleNameSyntax n => n.Identifier.Text,
+        _ => "",
+    };
 }
