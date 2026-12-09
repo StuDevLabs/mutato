@@ -62,18 +62,17 @@ internal sealed class GitScope
         Changed = changed;
     }
 
-    /// <summary>Null after printing an actionable error (no repo, unknown ref, no merge
-    /// base) — the caller exits 1 without building anything.</summary>
-    public static GitScope? Compute(string sinceRef, string anchorDir)
+    /// <summary>The changes since <paramref name="sinceRef"/>. Refuses the run (<see cref="ExitException"/>) with an
+    /// actionable error when it can't say (no repo, unknown ref, no merge base), before anything is built.</summary>
+    public static GitScope Compute(string sinceRef, string anchorDir)
     {
         try
         {
             return ComputeAsync(sinceRef, anchorDir).GetAwaiter().GetResult();
         }
-        catch (Exception e)
+        catch (Exception e) when (e is not ExitException)
         {
-            Console.Error.WriteLine($"--since {sinceRef}: {e.Message}{LayoutHint(anchorDir)}");
-            return null;
+            throw ExitException.Refused($"--since {sinceRef}: {e.Message}{LayoutHint(anchorDir)}");
         }
     }
 
@@ -141,37 +140,26 @@ internal sealed class GitScope
         return c;
     }
 
-    static async Task<GitScope?> ComputeAsync(string sinceRef, string anchorDir)
+    static async Task<GitScope> ComputeAsync(string sinceRef, string anchorDir)
     {
         var repoRoot = GitDirs.FindRoot(PathCanon.Full(anchorDir));
         if (repoRoot is null)
         {
-            Console.Error.WriteLine($"--since: no git repository found walking up from {anchorDir}");
-            return null;
+            throw ExitException.Refused($"--since: no git repository found walking up from {anchorDir}");
         }
 
         using var repo = await Repository.Factory.OpenStructureAsync(repoRoot);
         var head = await GetHeadCommitAsync(repo, repoRoot);
         if (head is null)
         {
-            Console.Error.WriteLine("--since: repository has no commits yet (unborn HEAD)");
-            return null;
+            throw ExitException.Refused("--since: repository has no commits yet (unborn HEAD)");
         }
 
         var target = await ResolveCommitAsync(repo, GitDirs.GitDirOf(repoRoot), sinceRef);
-        if (target is null)
-        {
-            return null; // ResolveCommitAsync printed why
-        }
-
-        var mergeBase = await FindMergeBaseAsync(target, head);
-        if (mergeBase is null)
-        {
-            Console.Error.WriteLine(
+        var mergeBase = await FindMergeBaseAsync(target, head)
+            ?? throw ExitException.Refused(
                 $"--since {sinceRef}: no common ancestor with HEAD — shallow clone? "
               + "(git fetch --unshallow, or actions/checkout with fetch-depth: 0)");
-            return null;
-        }
 
         // Candidate changed paths (repo-relative, git-style '/'): worktree-vs-HEAD deltas
         // from a disk scan, plus base-vs-HEAD committed deltas from a hash-only tree
@@ -283,7 +271,7 @@ internal sealed class GitScope
     // abbreviated to at least 4 hex digits), HEAD — each with optional ~N / ^N suffixes.
     // Anything fancier needs real rev-parse machinery. As in git, a ref of the same name
     // beats an abbreviated hash.
-    static async Task<Commit?> ResolveCommitAsync(StructuredRepository repo, string? gitDir, string sinceRef)
+    static async Task<Commit> ResolveCommitAsync(StructuredRepository repo, string? gitDir, string sinceRef)
     {
         var (baseName, ops) = SplitRevOps(sinceRef);
         Commit? commit = null;
@@ -314,23 +302,16 @@ internal sealed class GitScope
 
         if (commit is null && gitDir is not null && AbbreviatedHash.IsCandidate(baseName))
         {
-            var (resolved, ok) = await ResolveAbbreviatedAsync(repo, gitDir, baseName);
-            if (!ok)
-            {
-                return null; // ResolveAbbreviatedAsync printed why
-            }
-
-            commit = resolved;
+            commit = await ResolveAbbreviatedAsync(repo, gitDir, baseName);
         }
 
         if (commit is null)
         {
-            Console.Error.WriteLine(
+            throw ExitException.Refused(
                 $"--since: unknown ref '{baseName}' — supported forms: branch (main, origin/main), "
               + $"tag, commit hash (full or at least {AbbreviatedHash.MinLength} hex digits), HEAD, "
               + "each with optional ~N/^N (e.g. main~2). "
               + "If the ref lives on a remote, fetch it first: git fetch origin <ref>.");
-            return null;
         }
 
         foreach (var (parentIndex, count) in ops)
@@ -354,20 +335,14 @@ internal sealed class GitScope
             }
         }
 
-        if (commit is null)
-        {
-            Console.Error.WriteLine($"--since {sinceRef}: ran out of history applying ~/^ suffixes");
-        }
-
-        return commit;
+        return commit ?? throw ExitException.Refused($"--since {sinceRef}: ran out of history applying ~/^ suffixes");
     }
 
     /// <summary>The one commit an abbreviated hash names. Like git reading a commit-ish, objects that aren't
-    /// commits (blobs, trees) don't count against it. Not ok, after printing why, when two or more commits
-    /// share the prefix; ok with no commit when nothing matches, so the caller reports an unknown ref. A match that
-    /// can't be read throws: it might be a second commit, so the prefix can't be called unique without it.</summary>
-    static async Task<(Commit? Commit, bool Ok)> ResolveAbbreviatedAsync(StructuredRepository repo, string gitDir,
-        string prefix)
+    /// commits (blobs, trees) don't count against it. Refuses the run when two or more commits share the prefix;
+    /// null when nothing matches, so the caller reports an unknown ref. A match that can't be read throws: it might be
+    /// a second commit, so the prefix can't be called unique without it.</summary>
+    static async Task<Commit?> ResolveAbbreviatedAsync(StructuredRepository repo, string gitDir, string prefix)
     {
         var commits = new List<Hash>();
         foreach (var hex in AbbreviatedHash.Expand(gitDir, prefix))
@@ -393,19 +368,15 @@ internal sealed class GitScope
             }
         }
 
-        switch (commits.Count)
+        return commits.Count switch
         {
-            case 0:
-                return (null, true);
-            case 1:
-                return (await repo.GetCommitAsync(commits[0]), true);
-            default:
-                Console.Error.WriteLine(
-                    $"--since: short hash '{prefix}' is ambiguous — it matches {commits.Count} commits ("
-                  + string.Join(", ", commits.Select(h => h.ToString()[..12]))
-                  + "). Give more digits, or the full commit hash.");
-                return (null, false);
-        }
+            0 => null,
+            1 => await repo.GetCommitAsync(commits[0]),
+            _ => throw ExitException.Refused(
+                $"--since: short hash '{prefix}' is ambiguous — it matches {commits.Count} commits ("
+              + string.Join(", ", commits.Select(h => h.ToString()[..12]))
+              + "). Give more digits, or the full commit hash.")
+        };
     }
 
     // "main~2^2~1" → ("main", [(1,2), (2,1), (1,1)]): ~N = N primary-parent steps,

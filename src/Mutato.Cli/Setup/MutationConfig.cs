@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Mutato.Cli.History;
+using Mutato.Cli.Infra;
+using Mutato.Cli.Presentation;
 
 namespace Mutato.Cli.Setup;
 
@@ -214,7 +216,7 @@ internal sealed class MutationConfig
         out string? loadedFrom,
         TextWriter? diag = null)
     {
-        diag ??= Console.Error;
+        diag ??= Out.Errors;
         loadedFrom = null;
         string? path;
         if (explicitPath is not null)
@@ -222,8 +224,7 @@ internal sealed class MutationConfig
             path = Path.GetFullPath(explicitPath);
             if (!File.Exists(path))
             {
-                Console.Error.WriteLine($"config not found: {path}");
-                Environment.Exit(1);
+                throw ExitException.Refused($"config not found: {path}");
             }
         }
         else
@@ -242,20 +243,14 @@ internal sealed class MutationConfig
         }
         catch (JsonException e)
         {
-            Console.Error.WriteLine($"invalid config {path}: {e.Message}");
-            Environment.Exit(1);
-            throw; // unreachable
+            throw ExitException.Refused($"invalid config {path}: {e.Message}");
         }
 
         // A key renamed before the first release fails rather than warning: ignoring `project` would let the
         // run auto-discover a different target than the config names.
         if (cfg.RenamedKeyErrors() is { Count: > 0 } renamed)
         {
-            foreach (var error in renamed)
-            {
-                Console.Error.WriteLine($"invalid config {path}: {error}");
-            }
-            Environment.Exit(1);
+            throw ExitException.Refused(renamed.Select(error => $"invalid config {path}: {error}"));
         }
 
         // Unknown keys and operator names warn instead of silently doing nothing (or failing on a config

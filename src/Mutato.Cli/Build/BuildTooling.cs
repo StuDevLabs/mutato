@@ -601,55 +601,54 @@ internal sealed class BuildTooling
         return compiles;
     }
 
-    /// <summary>More than one compile of the target was instrumented in one build, and
-    /// each wrote the one catalog, so it describes whichever finished last, not necessarily the assembly the
-    /// tests load. Says so and returns true; the caller refuses the run rather than report verdicts against
-    /// mutants that may not be the ones that ran.</summary>
-    internal static bool SayCompeting(IReadOnlyList<TargetCompile> compiles, string targetFileName)
+    /// <summary>More than one compile of the target was instrumented in one build, and each wrote the one catalog,
+    /// so it describes whichever finished last, not necessarily the assembly the tests load. Returns the refusal, or
+    /// null when the compiles don't compete; the caller refuses the run rather than report verdicts against mutants
+    /// that may not be the ones that ran.</summary>
+    internal static string? Competing(IReadOnlyList<TargetCompile> compiles, string targetFileName)
     {
         if (TargetCompiles.CompetingOutputs(compiles) is not { Count: > 0 } outputs)
         {
-            return false;
+            return null;
         }
 
-        // The run ends here: the setup it kept for the cards prints first, above the reason.
-        SetupLog.FlushUnclaimed();
-        Console.Error.WriteLine($"the build instrumented {outputs.Count} compiles of {targetFileName}, and they share one "
-            + "mutant catalog: it describes whichever finished last, which may not be the build the tests load:");
-        foreach (var c in compiles.Where(c => c.Instrumented))
-        {
-            Console.Error.WriteLine($"  {c.Output} ({(c.Framework.Length > 0 ? c.Framework : "framework unknown")})");
-        }
-
-        Console.Error.WriteLine("  their frameworks could not be told apart (no TargetFrameworkAttribute, or the same one); "
-            + "test through a project that reaches the target once");
-        return true;
+        return string.Join(Environment.NewLine, [
+            $"the build instrumented {outputs.Count} compiles of {targetFileName}, and they share one "
+            + "mutant catalog: it describes whichever finished last, which may not be the build the tests load:",
+            .. compiles
+                .Where(c => c.Instrumented)
+                .Select(c => $"  {c.Output} ({(c.Framework.Length > 0 ? c.Framework : "framework unknown")})"),
+            "  their frameworks could not be told apart (no TargetFrameworkAttribute, or the same one); "
+            + "test through a project that reaches the target once",
+        ]);
     }
 
-    /// <summary>The wrapper bailed to pass-through: nothing was instrumented and the
-    /// assembly built clean. Says so, rather than leaving the caller to infer a missing
-    /// catalog — which is what an empty project also looks like.</summary>
-    public static void SayBailed(InstrumentationRecovery bail)
+    /// <summary>The wrapper bailed to pass-through: nothing was instrumented and the assembly built clean. The
+    /// refusal says so, rather than leaving the reader to infer a missing catalog — which is what an empty project
+    /// also looks like.</summary>
+    public static string Bailed(InstrumentationRecovery bail)
     {
-        Console.Error.WriteLine($"instrumentation bailed to pass-through — {bail.Reason}");
-        // A wrapper that failed in itself records no files: what it collected went with the failure.
-        Console.Error.WriteLine(bail.Collected == 0 && bail.Files.Length == 0
-            ? "  the target built UNMUTATED, so there is nothing to score."
-            : $"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; " +
-              "the target built UNMUTATED, so there is nothing to score.");
+        List<string> said =
+        [
+            $"instrumentation bailed to pass-through — {bail.Reason}",
+            // A wrapper that failed in itself records no files: what it collected went with the failure.
+            bail.Collected == 0 && bail.Files.Length == 0
+                ? "  the target built UNMUTATED, so there is nothing to score."
+                : $"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; "
+                  + "the target built UNMUTATED, so there is nothing to score.",
+        ];
         if (ExplainBail(bail.Reason) is { } why)
         {
-            Console.Error.WriteLine($"  {why}");
+            said.Add($"  {why}");
         }
 
-        foreach (var f in bail
+        said.AddRange(bail
             .Files
             .SelectMany(f => f.Losses.Select(l => (f, l)))
             .Where(x => x.l.Diagnostic.Length > 0)
-            .Take(5))
-        {
-            Console.Error.WriteLine($"    {Path.GetFileName(f.f.File)}: {f.l.Diagnostic}");
-        }
+            .Take(5)
+            .Select(x => $"    {Path.GetFileName(x.f.File)}: {x.l.Diagnostic}"));
+        return string.Join(Environment.NewLine, said);
     }
 
     /// <summary>What the wrapper's verdict means, for the verdicts whose wording is worth
@@ -720,8 +719,9 @@ internal sealed class BuildTooling
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
         TargetCompiles.Reset(catFile);
         BuildViaWrapper(proj, projTf, request.ToEnvironment(), noIncremental: !cache.CanReuse);
-        if (SayCompeting(TakeCompiles(catFile), request.OnlyAssembly))
+        if (Competing(TakeCompiles(catFile), request.OnlyAssembly) is { } competing)
         {
+            SetupLog.Refuse(competing);
             cache.Invalidate(); // the overwritten catalog must not be reused by an unchanged next run
             return null;
         }
@@ -731,7 +731,7 @@ internal sealed class BuildTooling
         {
             // The build SUCCEEDED — it just built an unmutated assembly. Say so, or a missing
             // catalog reads as a mutato bug rather than as the engine failing open.
-            SayBailed(bailed);
+            SetupLog.Refuse(Bailed(bailed));
             return null;
         }
 
@@ -865,11 +865,10 @@ internal sealed class BuildTooling
         if (progress is { Aborted: true })
         {
             TryDelete(errorsFile);
-            Console.WriteLine("  build aborted.");
-            Environment.Exit(130);
+            throw ExitException.Aborted("  build aborted.");
         }
 
-        FailBuild(proj, exitCode, stdout, stderr, errorsFile);
+        throw FailBuild(proj, exitCode, stdout, stderr, errorsFile);
     }
 
     // One MSBuild invocation with csc redirected through csc-mutato. The wrapper's
@@ -993,7 +992,7 @@ internal sealed class BuildTooling
     // itself flagged, and a pointer to the full captured output parked on disk. A target that
     // simply won't build (its own compile error, a shallow-clone versioning task that throws,
     // …) then reads as such, instead of a wall of MSBuild output ending in a terse line.
-    void FailBuild(string proj, int exitCode, string stdout, string stderr, string errorsFile)
+    ExitException FailBuild(string proj, int exitCode, string stdout, string stderr, string errorsFile)
     {
         var full = (stdout + Environment.NewLine + stderr).TrimEnd();
 
@@ -1025,14 +1024,10 @@ internal sealed class BuildTooling
             throw new BuildFailedException(proj, FirstError(shown), logPath);
         }
 
-        Console.Error.WriteLine();
-        Console.Error.WriteLine($"── BUILD FAILED ──  {Path.GetFileName(proj)}  (exit {exitCode})");
-        Console.Error.WriteLine();
-        Console.Error.WriteLine(shown);
+        List<string> said = ["", $"── BUILD FAILED ──  {Path.GetFileName(proj)}  (exit {exitCode})", "", shown];
         if (ExecToolErrors(errors, full) is { } toolErrors)
         {
-            Console.Error.WriteLine();
-            Console.Error.WriteLine(toolErrors);
+            said.AddRange(["", toolErrors]);
         }
         // The hint reads MSBuild's error diagnostics only: raw output can name a bin/<config>/
         // path in an informational line, and a build that failed without an error diagnostic
@@ -1040,17 +1035,15 @@ internal sealed class BuildTooling
         if (isolation.Length > 0
             && OutputRedirectHint(errors, Configuration, Environment.CurrentDirectory, proj) is { } hint)
         {
-            Console.Error.WriteLine();
-            Console.Error.WriteLine(hint);
+            said.AddRange(["", hint]);
         }
 
         if (logPath.Length > 0)
         {
-            Console.Error.WriteLine();
-            Console.Error.WriteLine($"  full build log: {logPath}");
+            said.AddRange(["", $"  full build log: {logPath}"]);
         }
 
-        Environment.Exit(1);
+        return ExitException.Refused(said);
     }
 
     /// <summary>The lines a command MSBuild ran printed as its own errors, when the build failed on that command:
@@ -1148,12 +1141,11 @@ internal sealed class BuildTooling
         }
         if (!read.Evaluated)
         {
-            FailPropertyRead(proj, null, TfmProps, read.ExitCode, read.Stdout, read.Stderr);
+            throw PropertyReadFailed(proj, null, TfmProps, read.ExitCode, read.Stdout, read.Stderr);
         }
         if (read.Tfms.Length == 0)
         {
-            Console.Error.WriteLine($"could not detect a TargetFramework for {proj}");
-            Environment.Exit(1);
+            throw ExitException.Refused($"could not detect a TargetFramework for {proj}");
         }
         return read.Tfms;
     }
@@ -1196,7 +1188,7 @@ internal sealed class BuildTooling
         var (ok, values, exitCode, stdout, stderr) = ReadProps(proj, projTf, names);
         if (!ok)
         {
-            FailPropertyRead(proj, projTf, names, exitCode, stdout, stderr);
+            throw PropertyReadFailed(proj, projTf, names, exitCode, stdout, stderr);
         }
 
         return values!;
@@ -1279,7 +1271,7 @@ internal sealed class BuildTooling
     }
 
     // Same contract as FailBuild: say which read broke and hand back MSBuild's own words.
-    static void FailPropertyRead(
+    static ExitException PropertyReadFailed(
         string proj,
         string? projTf,
         string[] names,
@@ -1288,12 +1280,13 @@ internal sealed class BuildTooling
         string stderr)
     {
         var tf = projTf is null ? "" : $" ({projTf})";
-        Console.Error.WriteLine();
-        Console.Error.WriteLine($"── PROPERTY READ FAILED ──  {Path.GetFileName(proj)}{tf}  (exit {exitCode})");
-        Console.Error.WriteLine($"   reading: {string.Join(", ", names)}");
-        Console.Error.WriteLine();
-        Console.Error.WriteLine((stdout + Environment.NewLine + stderr).Trim());
-        Environment.Exit(1);
+        return ExitException.Refused([
+            "",
+            $"── PROPERTY READ FAILED ──  {Path.GetFileName(proj)}{tf}  (exit {exitCode})",
+            $"   reading: {string.Join(", ", names)}",
+            "",
+            (stdout + Environment.NewLine + stderr).Trim()
+        ]);
     }
 
     // The csc-mutato wrapper ships beside the CLI (a project reference drops the apphost +
@@ -1305,8 +1298,7 @@ internal sealed class BuildTooling
             : Directory.Exists(overridePath) ? Path.Combine(overridePath, exe) : overridePath;
         if (!File.Exists(p))
         {
-            Console.Error.WriteLine($"csc-mutato not found: {p}");
-            Environment.Exit(1);
+            throw ExitException.Refused($"csc-mutato not found: {p}");
         }
         return p;
     }

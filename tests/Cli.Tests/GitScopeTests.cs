@@ -436,7 +436,7 @@ public class GitScopeTests
         Commit(dir, "base");
         var head = GitOut(dir, "rev-parse", "HEAD");
 
-        await Assert.That(GitScope.Compute(head[..3], dir)).IsNull();
+        await Refused(() => GitScope.Compute(head[..3], dir), $"--since: unknown ref '{head[..3]}'");
     }
 
     [Test]
@@ -497,7 +497,7 @@ public class GitScopeTests
             .First(g => g.Count() > 1)
             .Key;
 
-        await Assert.That(GitScope.Compute(shared, dir)).IsNull();
+        await Refused(() => GitScope.Compute(shared, dir), $"--since: short hash '{shared}' is ambiguous");
     }
 
     [Test]
@@ -562,7 +562,7 @@ public class GitScopeTests
         var missing = (head[0] == '0' ? "1" : "0") + head[1..7]; // differs from HEAD's in the first digit
 
         await Assert.That(AbbreviatedHash.Expand(Path.Combine(dir, ".git"), missing)).IsEmpty();
-        await Assert.That(GitScope.Compute(missing, dir)).IsNull();
+        await Refused(() => GitScope.Compute(missing, dir), $"--since: unknown ref '{missing}'");
     }
 
     [Test]
@@ -617,7 +617,7 @@ public class GitScopeTests
         await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..6]))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("pass the full commit hash");
-        await Assert.That(GitScope.Compute("HEAD", dir)).IsNull();
+        await Refused(() => GitScope.Compute("HEAD", dir), "--since HEAD: ");
         await Assert.That(GitScope.LayoutHint(dir)).Contains(idx).And.Contains("git index-pack --index-version=2");
 
         File.SetAttributes(idx, FileAttributes.Normal);
@@ -646,22 +646,30 @@ public class GitScopeTests
     }
 
     [Test]
-    public async Task Unknown_ref_returns_null()
+    public async Task Unknown_ref_is_refused()
     {
         var dir = NewRepo("unknown-ref");
         Write(dir, "A.cs", Lines("class A { }"));
         Commit(dir, "base");
 
-        await Assert.That(GitScope.Compute("no-such-branch", dir)).IsNull();
+        await Refused(() => GitScope.Compute("no-such-branch", dir), "--since: unknown ref 'no-such-branch'");
     }
 
     [Test]
-    public async Task Outside_a_repo_returns_null()
+    public async Task Outside_a_repo_is_refused()
     {
         var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "not-a-repo");
         Directory.CreateDirectory(dir);
 
-        await Assert.That(GitScope.Compute("main", dir)).IsNull();
+        await Refused(() => GitScope.Compute("main", dir), "--since: no git repository found");
+    }
+
+    /// <summary>The run is refused with 1 before anything is built, with a message that starts as given.</summary>
+    private static async Task Refused(Func<GitScope> compute, string startsWith)
+    {
+        var stop = await Assert.That(compute).Throws<ExitException>();
+        await Assert.That(stop!.ExitCode).IsEqualTo(1);
+        await Assert.That(stop.Message).StartsWith(startsWith);
     }
 
     [Test]

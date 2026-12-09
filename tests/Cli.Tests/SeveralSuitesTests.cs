@@ -69,8 +69,7 @@ public class SeveralSuitesTests : IDisposable
     [Test]
     public async Task A_test_project_that_is_not_an_array_of_strings_is_a_config_error()
     {
-        // Through the deserializer: Load exits the process on a malformed config. A JsonException is what it reports as
-        // "invalid config"; anything else would escape as a crash.
+        // A malformed config stops the command with 1, naming the file; anything else would escape as a crash.
         foreach (var bad in new[]
         {
             """{ "test-projects": 3 }""",
@@ -78,8 +77,19 @@ public class SeveralSuitesTests : IDisposable
             """{ "test-projects": ["a.csproj", true] }"""
         })
         {
-            await Assert.That(() => JsonSerializer.Deserialize(bad, ConfigJsonContext.Default.MutationConfig))
-                .Throws<JsonException>().Because(bad);
+            var path = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllText(path, bad);
+                var stop = await Assert.That(() => MutationConfig.Load(path, Path.GetTempPath(), out _))
+                    .Throws<ExitException>().Because(bad);
+                await Assert.That(stop!.ExitCode).IsEqualTo(1);
+                await Assert.That(stop.Message).StartsWith($"invalid config {path}:");
+            }
+            finally
+            {
+                File.Delete(path);
+            }
         }
         await Assert.That(JsonSerializer.Deserialize("""{ "test-projects": ["a.csproj", "b.csproj"] }""",
             ConfigJsonContext.Default.MutationConfig)!.TestProjects).IsEquivalentTo(["a.csproj", "b.csproj"]);

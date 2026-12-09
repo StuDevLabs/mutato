@@ -163,7 +163,7 @@ internal sealed class RunReporter : IDisposable
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                Console.Error.WriteLine($"  ! run status not written: {e.Message}");
+                Out.Warn($"  ! run status not written: {e.Message}");
             }
         }
     }
@@ -181,7 +181,7 @@ internal sealed class RunReporter : IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Console.Error.WriteLine($"  ! run results not written: {e.Message}");
+            Out.Warn($"  ! run results not written: {e.Message}");
         }
     }
 

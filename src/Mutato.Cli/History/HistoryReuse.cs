@@ -328,7 +328,7 @@ internal static class HistoryReuse
         try
         {
             if (HistoryStore.Save(history.Path, observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), source,
-                    Console.Error, suites, firstTouchKeys, reusedMarks) is { } next)
+                    Out.Errors, suites, firstTouchKeys, reusedMarks) is { } next)
             {
                 // Through the UI's report tail, so an interactive run files it with the run's other notes.
                 ui.Report($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
@@ -336,7 +336,7 @@ internal static class HistoryReuse
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            Console.Error.WriteLine($"  ! history not written to {history.Path}: {e.Message}");
+            Out.Warn($"  ! history not written to {history.Path}: {e.Message}");
         }
     }
 }

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Mutato.Cli.Build;
+using Mutato.Cli.Presentation;
 
 namespace Mutato.Cli.Tracing;
 
@@ -93,7 +94,7 @@ internal sealed class RunTraceListener : IDisposable
             RunTrace.Build = new BuildTimeline();
         }
 
-        return new RunTraceListener(trace, verdicts, Console.Error);
+        return new RunTraceListener(trace, verdicts, Out.Errors);
     }
 
     private static T? Open<T>(string path, string variable, Func<string, T> open) where T : class
@@ -105,7 +106,7 @@ internal sealed class RunTraceListener : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException
             or NotSupportedException)
         {
-            Console.Error.WriteLine($"  ! {variable}: can't write {path} ({e.Message}); carrying on without it");
+            Out.Warn($"  ! {variable}: can't write {path} ({e.Message}); carrying on without it");
             return null;
         }
     }
