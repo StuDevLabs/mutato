@@ -72,28 +72,26 @@ Each module has a folder and a namespace (`Mutato.Cli.<Module>`).
 ### Dependency direction
 
 ```
-Commands ──► Run ──► Setup, Scope, Build, Coverage, History, Sweep, Records
+Commands ──► Run ──► Setup, Scope, Build, Coverage, History, Sweep, Records, Presentation
                          │
                          ▼
-              Verdicts, Worker contract, Infra, Tracing
-
-Presentation: reached only through IRunUi, passed in by Commands.
+              Verdicts, Tracing, Infra, Model
 ```
 
 - No module references `Commands` or `Run`.
-- `Verdicts` references nothing but `Model` and the worker's `RunResult`, a plain record. That keeps verdict policy
-  unit-testable without a worker.
+- The modules of a run's phases may reference each other and the row below. `Presentation` is one of them: a module
+  speaks to the user through the run's UI (`IRunUi`), or through `SetupLog` and `Out` before the run UI exists or
+  after it stops (§ Effects at the edges), and `Presentation` renders the other modules' records.
+- `Verdicts` references nothing but `Model`. That keeps verdict policy unit-testable without a worker.
+- `Tracing` references `Model`, `Infra`, and `Presentation`'s `Out` for its own warnings. `Infra` and `Model`
+  reference no module.
+- The worker contract and `src/Shared` are open to every module: `Verdicts` reads the worker's `RunResult` and its
+  exit codes.
 - `Sweep` asks `Verdicts` what to do next. It doesn't decide.
 - The worker side references `Worker contract` and `HostContract` only.
 
-Where today's `using` lines break these rules, which is what steps 6 to 8 untangle:
-
-- `Run` is reached from `Commands` (allowed) and from `Sweep` (`WorkerPool`).
-- `Commands` is reached from `Run`, `Records`, `Setup` and `Presentation`.
-- `Verdicts` reaches `Build`, `Coverage`, `History` and `Sweep`: `TrustNotes` reads every module's counters,
-  and `AloneRescore` drives a lane.
-- `Presentation` is reached directly from `Build`, `Coverage`, `Setup`, `Records` and `Infra` (`AbortSignal`).
-- `Tracing` reaches `Build` and `Sweep`.
+`ModuleDependencyTests` checks the CLI's side of this. It compiles the CLI and fails on any name that binds to a
+module its row doesn't allow, with the file, the line, both modules and the name.
 
 ## Conventions
 
@@ -168,7 +166,7 @@ Every step is a separate PR with no behaviour change, except 7 and 8.
 ## Decided
 
 - **Enforcement:** an assembly boundary at the worker seam (step 4). Everywhere else, namespaces plus one test
-  that checks the dependency direction above.
+  that checks the dependency direction above (`ModuleDependencyTests`).
 - **Issue numbers:** none in code, tests included. A regression test is named after the bug it pins, not the issue
   number.
 - **The `Mutato` library** goes: its files move into the CLI's modules (step 2), and the dashboard code is deleted.
