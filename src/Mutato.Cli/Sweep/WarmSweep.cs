@@ -2022,36 +2022,8 @@ internal sealed class WarmSweep
             long lastRunMs = (long)Stopwatch.GetElapsedTime(lastRunAt).TotalMilliseconds;
             // Which path decided this verdict, for the report's statusReason: a mutant
             // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
-            var path = cleanReplayed
-                ? "fresh worker, re-decided after its failing test failed again with no mutant active"
-                : sharedRedecided || sweepKind == SweepKind.SharedFailureRecheck
-                    ? "fresh worker, re-decided after failing word for word as another mutant's kill did"
-                    : carriedFrom > 0
-                        ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
-                        : warmFirstRecheck
-                            ? "fresh worker, a warm-first kill read a second time"
-                            : offFlowRecheck
-                                ? "fresh worker, a kill hit off its test's flow read a second time"
-                                : survivorRecheck
-                                    ? "fresh worker, a kill of last run's survivor read a second time"
-                                    : fileReadVoided
-                                        ? "warm lane, a first-touch survivor left warm whose file read failed with no mutant active too"
-                                        : firstTouchRead
-                                            ? "fresh worker, a first-touch survivor left warm read a second time with its file's tests"
-                                            : unreachedRecheck
-                                                ? "fresh worker, a survivor whose own code didn't run in its warm run read a second time"
-                                                : killRecheck
-                                                    ? "fresh worker, a survivor of last run's kill read a second time"
-                                                    : seenBefore || replaySkippedTrusted
-                                                        ? "warm lane, the kill the run history saw last run, by the same test"
-                                                        : requeuedOnce.ContainsKey(m.Id)
-                                                            ? "warm lane, re-scored after a cooperative timeout"
-                                                            : sweepKind == SweepKind.SnapshotRecheck
-                                                                ? "warm lane, re-decided alone after failing on a snapshot file"
-                                                                : sweepKind == SweepKind.AloneRescore
-                                                                    ? "warm lane, re-scored alone after a timeout kill "
-                                                                    + "beside other lanes or before any test started"
-                                                                    : "warm lane";
+            var path = VerdictReason.WarmPath(sweepKind, reread, survivor.Read, cleanReplayed, sharedRedecided,
+                carriedFrom, fileReadVoided, seenBefore || replaySkippedTrusted, requeuedOnce.ContainsKey(m.Id));
 
             void TraceVerdict(
                 MutantStatus verdict,
