@@ -8,7 +8,6 @@ using Mutato.Cli.Build;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Presentation;
-using Mutato.Cli.Run;
 using Mutato.Cli.Tracing;
 
 namespace Mutato.Cli.Sweep;

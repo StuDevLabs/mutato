@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Reflection;
-using Mutato.Cli.Commands;
 using Mutato.Cli.Infra;
 
 namespace Mutato.Cli.Presentation;

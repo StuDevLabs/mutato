@@ -30,22 +30,6 @@ internal static class InitCommand
         Skip
     }
 
-    /// <summary>What the Stryker config at <paramref name="strykerConfig"/> says about the defaults: the project it names
-    /// and its test-projects as full paths. Null for no config, a YAML one, or one that doesn't parse.</summary>
-    internal static ProjectPicker.StrykerHint? StrykerHint(string? strykerConfig)
-    {
-        if (strykerConfig is not { } rs || StrykerImport.IsYaml(rs)
-            || StrykerImport.Parse(File.ReadAllText(rs), out _) is not { } options)
-        {
-            return null;
-        }
-        var named = StrykerImport.Map(options, "");
-        var dir = Path.GetDirectoryName(rs)!;
-        return new ProjectPicker.StrykerHint(
-            named.ProjectName,
-            [.. named.TestProjects.Select(t => Path.GetFullPath(Path.Combine(dir, t.Replace('\\', '/'))))]);
-    }
-
     public static int Run(IReadOnlyList<string>? projects, IReadOnlyList<string>? testsProjects, string? source, bool addHooks,
         bool plain, string cwd, string? mascot = null, StrykerMode stryker = StrykerMode.Ask, string? strykerPath = null,
         bool yes = false)
@@ -100,7 +84,7 @@ internal static class InitCommand
         // A Stryker config beside init that names its project / test-projects shapes the defaults: its project is
         // the checked target when it names one, its test-projects the checked suites. Never a flag. Not with --no-stryker.
         var rootStryker = explicitStryker ?? StrykerImport.Find(cwd);
-        var hint = stryker != StrykerMode.Skip ? StrykerHint(rootStryker) : null;
+        var hint = stryker != StrykerMode.Skip ? ProjectPicker.StrykerHint.From(rootStryker) : null;
 
         // init's other options, for the command it prints in place of a prompt.
         var flags = (addHooks ? " --hooks" : "")

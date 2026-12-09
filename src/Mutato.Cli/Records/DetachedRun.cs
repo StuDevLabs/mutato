@@ -1,7 +1,8 @@
 using System.Diagnostics;
 using System.Reflection;
-using Mutato.Cli.Commands;
+using Mutato.Cli.History;
 using Mutato.Cli.Infra;
+using Mutato.Cli.Setup;
 using Mutato.Cli.Verdicts;
 
 namespace Mutato.Cli.Records;
@@ -19,6 +20,51 @@ namespace Mutato.Cli.Records;
 /// </summary>
 internal static class DetachedRun
 {
+    /// <summary>The flags that scope what a run mutates. A detached run given none of them, here or in the config, is
+    /// scoped to the working tree's changes against the default branch.</summary>
+    public sealed record ScopeFlags(string? Since, string? Files, string? Filter, bool All, string? Config);
+
+    /// <summary>What a detached run should add to its flags for scope, and how to describe it; a refusal when no
+    /// scope can be found.</summary>
+    internal static (IReadOnlyList<string> Extra, string Label, string? Refusal) DefaultScope(string repoDir,
+        ScopeFlags flags)
+    {
+        var config = MutationConfig.TryPeek(flags.Config, repoDir);
+        if (config?.RenamedKeyErrors() is { Count: > 0 } renamed)
+        {
+            // The run would refuse it on load; say so now rather than hand back the id of a run that fails at once.
+            return ([], "", $"the config uses renamed keys ({string.Join("; ", renamed)})");
+        }
+        var since = flags.Since ?? config?.Since;
+        var files = flags.Files ?? (config?.Files is { Length: > 0 } globs ? string.Join(',', globs) : null);
+        var filter = flags.Filter ?? config?.Filter;
+        if (since is not null || files is not null || filter is not null)
+        {
+            var label = (filter, files) switch
+            {
+                ({ } f, { } g) => $"{f} in {g}",
+                ({ } f, null) => f,
+                (null, { } g) => g,
+                _ => null,
+            };
+            if (since is not null)
+            {
+                label = label is null ? $"changed since {since}" : $"{label}, changed since {since}";
+            }
+            return ([], label!, null);
+        }
+
+        if (flags.All)
+        {
+            return ([], "all types", null);
+        }
+
+        return HistoryStore.DefaultBranch(repoDir) is { } branch
+            ? (["--since", branch], $"changed since {branch} (the default scope)", null)
+            : ([], "", "no default branch found to scope the run to (a detached run with no scope mutates only the "
+                + "changes against it). Pass --since <ref>, --files or --filter, or --all for the whole repo.");
+    }
+
     /// <summary>How long <c>mutato cancel</c> waits for a run to wind down before killing what's left of it.</summary>
     public static readonly TimeSpan CancelGrace = TimeSpan.FromSeconds(60);
 

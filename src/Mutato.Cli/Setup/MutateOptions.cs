@@ -1,4 +1,4 @@
-namespace Mutato.Cli.Commands;
+namespace Mutato.Cli.Setup;
 
 // The raw, as-parsed CLI values for a mutate run. Nullable throughout so "unset" stays
 // distinguishable from "set to the default" — the orchestrator merges these with the

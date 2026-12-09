@@ -1,4 +1,3 @@
-using Mutato.Cli.Commands;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Presentation;
 using XenoAtom.Ansi;
@@ -201,7 +200,24 @@ internal static class ProjectPicker
 
     /// <summary>A Stryker config's say in the defaults: the project file it names, and its test-projects as full
     /// paths.</summary>
-    public sealed record StrykerHint(string? Project, IReadOnlyList<string> Suites);
+    public sealed record StrykerHint(string? Project, IReadOnlyList<string> Suites)
+    {
+        /// <summary>What the Stryker config at <paramref name="strykerConfig"/> says about the defaults: the project it
+        /// names and its test-projects as full paths. Null for no config, a YAML one, or one that doesn't parse.</summary>
+        internal static StrykerHint? From(string? strykerConfig)
+        {
+            if (strykerConfig is not { } rs || StrykerImport.IsYaml(rs)
+                || StrykerImport.Parse(File.ReadAllText(rs), out _) is not { } options)
+            {
+                return null;
+            }
+            var named = StrykerImport.Map(options, "");
+            var dir = Path.GetDirectoryName(rs)!;
+            return new StrykerHint(
+                named.ProjectName,
+                [.. named.TestProjects.Select(t => Path.GetFullPath(Path.Combine(dir, t.Replace('\\', '/'))))]);
+        }
+    }
 
     /// <summary>
     /// Resolve the targets and suites to set up (ADR 0002): the targets first, then the suites that reach them, each a
@@ -359,7 +375,7 @@ internal static class ProjectPicker
         // Init's own answer under --yes: it prompts for nothing and, when it settles nothing, says so only in what it
         // writes to err, which the candidates below replace.
         var stryker = StrykerImport.Find(root);
-        var hint = InitCommand.StrykerHint(stryker);
+        var hint = StrykerHint.From(stryker);
         if (ResolveSets(root, null, null, plain: true, TextWriter.Null, hint, yes: true) is { } defaults)
         {
             // The config gets the credit only where it changed the pick: under --yes it can shape the defaults

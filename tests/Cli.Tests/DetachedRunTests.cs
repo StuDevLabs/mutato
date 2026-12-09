@@ -169,24 +169,24 @@ public class DetachedRunTests
         File.WriteAllText(
             Path.Combine(gitDir, "refs", "remotes", "origin", "HEAD"),
             "ref: refs/remotes/origin/trunk\n");
-        var none = new RunCommands.ScopeFlags(null, null, null, false, null);
+        var none = new DetachedRun.ScopeFlags(null, null, null, false, null);
 
-        var (extra, label, refusal) = RunCommands.DefaultScope(dir, none);
+        var (extra, label, refusal) = DetachedRun.DefaultScope(dir, none);
 
         await Assert.That(refusal).IsNull();
         await Assert.That(extra).IsEquivalentTo(["--since", "origin/trunk"]);
         await Assert.That(label).Contains("origin/trunk");
 
         // A scope given, here or in the config, or --all, is left as it is.
-        await Assert.That(RunCommands.DefaultScope(dir, none with { Files = "Parser*.cs" }).Extra).IsEmpty();
-        await Assert.That(RunCommands.DefaultScope(dir, none with { All = true }).Label).IsEqualTo("all types");
+        await Assert.That(DetachedRun.DefaultScope(dir, none with { Files = "Parser*.cs" }).Extra).IsEmpty();
+        await Assert.That(DetachedRun.DefaultScope(dir, none with { All = true }).Label).IsEqualTo("all types");
         Directory.CreateDirectory(Path.Combine(dir, MutatoDir.Name));
         File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "since": "release" }""");
-        await Assert.That(RunCommands.DefaultScope(dir, none).Label).IsEqualTo("changed since release");
+        await Assert.That(DetachedRun.DefaultScope(dir, none).Label).IsEqualTo("changed since release");
 
         // A config the run would refuse on load is refused at the start, before a run id is handed out.
         File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "since": "release", "project": ["src/A.csproj"] }""");
-        await Assert.That(RunCommands.DefaultScope(dir, none).Refusal!).Contains("'project' was renamed to 'projects'");
+        await Assert.That(DetachedRun.DefaultScope(dir, none).Refusal!).Contains("'project' was renamed to 'projects'");
     }
 
     [Test]
@@ -194,12 +194,12 @@ public class DetachedRunTests
     {
         var gitDir = Path.Combine(dir, ".git");
         Directory.CreateDirectory(Path.Combine(gitDir, "refs", "heads"));
-        var none = new RunCommands.ScopeFlags(null, null, null, false, null);
+        var none = new DetachedRun.ScopeFlags(null, null, null, false, null);
 
-        await Assert.That(RunCommands.DefaultScope(dir, none).Refusal).IsNotNull();
+        await Assert.That(DetachedRun.DefaultScope(dir, none).Refusal).IsNotNull();
 
         File.WriteAllText(Path.Combine(gitDir, "packed-refs"), $"{new string('a', 40)} refs/heads/main\n");
-        await Assert.That(RunCommands.DefaultScope(dir, none).Extra).IsEquivalentTo(["--since", "main"]);
+        await Assert.That(DetachedRun.DefaultScope(dir, none).Extra).IsEquivalentTo(["--since", "main"]);
     }
 
     [Test]

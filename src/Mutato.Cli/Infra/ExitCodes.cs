@@ -1,6 +1,4 @@
-using Mutato.Cli.Verdicts;
-
-namespace Mutato.Cli.Commands;
+namespace Mutato.Cli.Infra;
 
 // What a mutate run's exit code means — the table `--help`, the README and the docs
 // site print. Survivors alone are never a failure: they are the normal output of mutation
@@ -44,12 +42,4 @@ internal static class ExitCodes
     /// a positive break in <see cref="IsBelowBreak"/> with no score to show.</summary>
     public static bool UnverifiedOnly(int killed, int survived, int noCoverage, int unverified) =>
         unverified > 0 && killed + survived + noCoverage == 0;
-
-    /// <summary>The exit code for a run that reached the report. An abort wins over the gate:
-    /// a partial score says nothing about whether the full run would have cleared it.</summary>
-    public static int ForReport(RunOutcome outcome, bool aborted, int? thresholdBreak) =>
-        aborted ? Aborted
-            : IsBelowBreak(outcome.Killed, outcome.Survived, outcome.NoCoverage, thresholdBreak,
-                outcome.Unverified) ? BelowBreak
-                : Completed;
 }

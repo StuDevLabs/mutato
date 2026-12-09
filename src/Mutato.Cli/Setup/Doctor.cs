@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using Mutato.Cli.Commands;
 
 namespace Mutato.Cli.Setup;
 

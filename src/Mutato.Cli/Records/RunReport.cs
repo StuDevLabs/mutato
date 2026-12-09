@@ -1,4 +1,4 @@
-using Mutato.Cli.Commands;
+using Mutato.Cli.Infra;
 using Mutato.Cli.Model;
 using Mutato.Cli.Presentation;
 using Mutato.Cli.Setup;
@@ -303,13 +303,21 @@ internal static class RunReport
         // Every warm run stuck with no test running, so nothing here is a result: 1, as an empty baseline exits.
         return sweep.SystemicHardKills > 0 && !ctx.Aborted
             ? ExitCodes.NoResult
-            : ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak);
+            : ExitCode(outcome, ctx.Aborted, plan.ThresholdBreak);
 
         IReadOnlyList<string> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
             ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked,
             // Contained only when one suite failed its second pass, as the summary row says.
             leakSpreads: failing.Count > 1, systemicHardKills: sweep.SystemicHardKills, alone: sweep.Alone);
     }
+
+    /// <summary>The exit code for a run that reached the report. An abort wins over the gate:
+    /// a partial score says nothing about whether the full run would have cleared it.</summary>
+    public static int ExitCode(RunOutcome outcome, bool aborted, int? thresholdBreak) =>
+        aborted ? ExitCodes.Aborted
+            : ExitCodes.IsBelowBreak(outcome.Killed, outcome.Survived, outcome.NoCoverage, thresholdBreak,
+                outcome.Unverified) ? ExitCodes.BelowBreak
+                : ExitCodes.Completed;
 
     private static void WriteArtifact(string path, string content)
     {
