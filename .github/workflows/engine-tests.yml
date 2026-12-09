@@ -105,8 +105,18 @@ jobs:
   # nothing Linux missed outside one two-day window in early August; dropping it from PRs left
   # the per-main-push lane at 55% of all Depot usage across the org (88 jobs, 28 Oct-27 Nov
   # 2026). Nightly caps it at one run a day, and none on days main didn't change.
+  #
+  # The engine suite runs fixture-keyed parallel pipelines (EnginePipelineLimit: 3/4 of the
+  # cores, capped at 6), so cores are the bottleneck: on 4 vCPUs it holds 3 lanes busy for all
+  # but the last ~30 s, with no test over a minute. 8 vCPUs (6 lanes) is not the cheap win
+  # 2 -> 4 was: on #759 every test ran ~40% slower at 6 lanes, so the suite took 471 s vs
+  # ~650 s for ~45% more vCPU-minutes. Splitting it across 4-vCPU runners instead keeps each
+  # test at its 3-lane speed and only repeats the per-runner setup (checkout, fixture
+  # restore, build: ~1.5 min). Linux runs it as ENGINE_SHARDS jobs; the macOS nightly stays
+  # one job, since every extra macOS runner repeats that setup at 20x the Linux minute and
+  # nobody waits on the nightly.
   engine:
-    name: engine (${{ matrix.platform }})
+    name: engine (${{ matrix.platform }}${{ matrix.platform == 'linux' && format(', {0}/2', matrix.shard) || '' }})
     needs: macos-gate
     # The gate only runs on the nightly, so every other event sees it skipped.
     if: ${{ !cancelled() && (needs.macos-gate.result == 'skipped' || needs.macos-gate.outputs.run == 'true') }}
@@ -114,14 +124,17 @@ jobs:
       fail-fast: false
       matrix:
         platform: ${{ fromJSON(github.event_name == 'schedule' && '["macos"]' || github.event_name == 'workflow_dispatch' && '["linux", "macos"]' || '["linux"]') }}
-    # The engine suite runs fixture-keyed parallel pipelines (EnginePipelineLimit: 3/4 of
-    # the cores, capped at 6), so cores are the bottleneck: on 4 vCPUs it held 3 lanes busy
-    # for all but its serial tail. 8 vCPUs (6 lanes) is not the cheap win 2 -> 4 was: on
-    # #759 every test ran ~40% slower at 6 lanes, so the suite took 471 s vs ~650 s for
-    # ~45% more vCPU-minutes.
+        # One entry per Linux shard. Keep this list, ENGINE_SHARDS below and the "/2" in the
+        # job name in sync.
+        shard: [1, 2]
+        exclude:
+          - platform: macos
+            shard: 2
     runs-on: ${{ matrix.platform == 'macos' && 'depot-macos-latest' || 'depot-ubuntu-latest-4' }}
     timeout-minutes: 30
-    env: &tunit-env
+    env:
+      ENGINE_SHARDS: ${{ matrix.platform == 'linux' && 2 || 1 }}
+      ENGINE_SHARD: ${{ matrix.shard }}
       # TUnit writes an HTML report + a JSON sidecar per suite. Suites that are separate
       # STEPS of one job can't share a summary block (GitHub closes a step's summary file
       # when the step ends, so TUnit's cooperative merge can't rewrite an earlier step's
@@ -183,10 +196,45 @@ jobs:
             done
             exit $rc' _ {}
 
+      # Shards split the suite by test class: the *Tests classes declared in
+      # tests/Engine.Tests, sorted, dealt round-robin (on the 2026-12-09 timings that splits
+      # 1,997 s of tests 1,047/949 s; 3 ways, 663/718/616). The last shard takes every class
+      # NOT dealt to the others rather than its own list, so a class this grep misses (an
+      # indented one, or one not named *Tests) still runs there instead of nowhere.
+      - name: Pick this shard's test classes
+        if: env.ENGINE_SHARDS != '1'
+        run: |
+          mapfile -t classes < <(grep -ho '^\(public \|internal \)\?\(sealed \|static \|abstract \|partial \)*class [A-Za-z0-9_]*Tests\b' tests/Engine.Tests/*.cs \
+            | awk '{print $NF}' | LC_ALL=C sort -u)
+          mine=() others=()
+          for i in "${!classes[@]}"; do
+            k=$(( i % ENGINE_SHARDS + 1 ))
+            [ "$k" = "$ENGINE_SHARDS" ] && continue
+            if [ "$k" = "$ENGINE_SHARD" ]; then mine+=("(${classes[$i]})"); else others+=("(!${classes[$i]})"); fi
+          done
+          if [ "$ENGINE_SHARD" = "$ENGINE_SHARDS" ]; then
+            # Every class dealt to an earlier shard is in "others" here.
+            filter=$(IFS='&'; echo "/*/*/${others[*]}/*")
+          else
+            filter=$(IFS='|'; echo "/*/*/${mine[*]}/*")
+          fi
+          echo "Shard $ENGINE_SHARD/$ENGINE_SHARDS: $filter"
+          echo "ENGINE_FILTER=$filter" >> "$GITHUB_ENV"
+
       # TUnit runs on Microsoft.Testing.Platform: the test projects are executable
       # test hosts, run directly (not via `dotnet test`'s VSTest args like --logger).
       - name: Engine regression suite
-        run: dotnet run --project tests/Engine.Tests/Engine.Tests.csproj -c Debug
+        run: dotnet run --project tests/Engine.Tests/Engine.Tests.csproj -c Debug -- ${ENGINE_FILTER:+--treenode-filter "$ENGINE_FILTER"}
+
+      # Every shard writes the same sidecar name (Engine.Tests-<hash>), and the report job
+      # downloads them all into one folder, so suffix each with its shard first.
+      - name: Name report sidecars by shard
+        if: ${{ !cancelled() }}
+        run: |
+          for f in "$TUNIT_AGGREGATE_DIR"/*.tunit-report.json; do
+            [ -e "$f" ] || continue
+            mv "$f" "${f%.tunit-report.json}-shard$ENGINE_SHARD.tunit-report.json"
+          done
 
       # !cancelled() rather than always(): a failing suite is exactly the run you want the
       # report for, but a cancelled one has nothing worth merging.
@@ -194,7 +242,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: tunit-sidecars-engine-${{ matrix.platform }}
+          name: tunit-sidecars-engine${{ matrix.shard }}-${{ matrix.platform }}
           path: ${{ env.TUNIT_AGGREGATE_DIR }}/*.tunit-report.json
           if-no-files-found: ignore
           retention-days: 1
@@ -209,7 +257,11 @@ jobs:
         platform: ${{ fromJSON(github.event_name == 'schedule' && '["macos"]' || github.event_name == 'workflow_dispatch' && '["linux", "macos"]' || '["linux"]') }}
     runs-on: ${{ matrix.platform == 'macos' && 'depot-macos-latest' || 'depot-ubuntu-latest-4' }}
     timeout-minutes: 20
-    env: *tunit-env
+    env:
+      # As the engine job's env above explains.
+      TUNIT_AGGREGATE_REPORTS: defer
+      TUNIT_AGGREGATE_DIR: ${{ github.workspace }}/test-reports
+      TUNIT_DISABLE_ARTIFACT_UPLOAD: true
     steps:
       - uses: actions/checkout@v7
 
