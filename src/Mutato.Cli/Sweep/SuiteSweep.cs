@@ -207,6 +207,13 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         {
             ui.Note(slowTests);
         }
+        // And the slow tests no warm run sees, which the coverage pass and every cold run pay for.
+        var idle = IdleTests.Find(coverage.CaseMs, coverage.Map.Values, u => WarmTimeShare.ClassOf(u, coverage));
+        if (IdleTests.Note(idle, baseline.SuiteWallMs, cold.Count + warmFirst.Count > 0, coverage.Names)
+            is { } idleTests)
+        {
+            ui.Note(idleTests);
+        }
         // And what memory holds the lanes to, where it holds them down or could, with the class last run
         // found growing them.
         if (memory.Note() is { } memoryNote)
