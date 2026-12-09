@@ -30,8 +30,9 @@ reference to the agent, and the agent carries nothing extra into the suite's pro
 ## The CLI process today
 
 `Mutato.Cli` holds 43,007 of the 67,025 lines in `src/`, in one folder and namespace per module below. `Run/`'s
-`Orchestrator.cs` and `Orchestrator.Suite.cs` are 2,681 lines of that, with `DriveLaneAsync` at about 1,060 lines.
-Every other module has some code inside them.
+`Orchestrator.cs` and `Orchestrator.Suite.cs` are 2,688 lines of that, and every other module has some code inside
+them. In `Sweep/`, `MutantRead` (1,135 lines) reads one warm mutant in named phases, and `DriveLaneAsync` only runs
+its lane's worker through the queue.
 
 ## Modules in the CLI process
 
