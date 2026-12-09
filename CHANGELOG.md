@@ -4,7 +4,11 @@ All notable changes to the packages (`dotnet-mutato`, `Mutato.Testing`, `Mutato.
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
-## Unreleased
+## 0.9.2 (2026-12)
+
+```bash
+dotnet tool update -g dotnet-mutato
+```
 
 - **A red baseline says what you can do about it.** The run still stops on any failing test, in
   any test project, but now names the failing tests (`Class.Method`) and ends with your choices:
@@ -86,7 +90,53 @@ version may change the command line, the config file or the report.
   mutant's own code ran more than 100,000 times a second, for a second) is held whatever the
   worker's exit code, and always read alone. `trust` says how many were re-read and how many
   flipped to survived. (#854)
-- The first run after this update reuses no verdicts from earlier runs.
+- **Each test process runs in a copy of the tests' output folder**, so a suite that writes into
+  its own folder can't fail another process's tests with a file it left behind or wrote at the same
+  time. On MailMerge, 20 of 82 cold kills were false for that reason. A copy is a clone on APFS,
+  btrfs and xfs, and costs nothing; the setup notes say when the suite writes into its folder.
+  (#880)
+- **Set-up time doesn't count against a warm run's budget.** A class fixture that starts a
+  database container no longer gets every warm run hard-killed before a test starts, and a sweep
+  in which no warm run gets past set-up gives no score and says why. (#820)
+- **Old NUnit adapters (3.9 to 3.14) credit coverage to the right test**, and a survivor whose
+  mutant ran in none of its covering tests in a fresh worker is decided by a cold full-suite run
+  instead of standing as Survived. (#855)
+- **A mutant hit while a type is initialized is routed warm first**: a `static readonly` field
+  built under whichever test read it first no longer credits only that test. (#825)
+- **Calls to `Dispose()`, `Dispose(bool)` and `DisposeAsync()` get no mutants**, like
+  `Debug.Assert`: a suite rarely sees a resource released, so these survivors only penalised code
+  that follows the dispose pattern.
+- **Verify 33.9+ runs assert-only and fail-fast** in every suite process: a kill writes no
+  `.received.` file beside your sources, and `AutoVerify` can no longer accept a mutant's output
+  as the new snapshot. Older Verify works as before. (#818)
+- **Discovery picks better defaults.** With no flags, several suites build for the framework they
+  share; a found suite that can't run (one that targets only .NET Framework) is left out before
+  anything builds; projects under `samples/`, `fixtures/`, `docs/` and similar folders, `*.Testing`
+  helpers, and projects outside a solution that lists tests are harnesses, not targets; a suite
+  that takes its target as a package ranks last, and one that references no project is never a
+  default; an assertion package alone (`xunit.assert`, `TUnit.Assertions`) is no test framework;
+  and ties go to the target the rest of the repo builds on most. (#823, #824, #852)
+- **A green baseline that reached no mutant stops the run** instead of scoring 0% with exit 0
+  (scoped runs still score it as NoCoverage), and Fixie, whose adapter runs the tests out of
+  process, is refused by name before the build. (#821)
+- **A red baseline says more about why:** the native library a test couldn't load and where a copy
+  is (#850); a path under `bin/<Config>/` the tests read that mutato built into
+  `bin/mutato-<Config>/`, and what most of the failures share (#828); and a test that inspected the
+  instrumented assembly and found mutato's code in it (#826). The injected runtime also no longer
+  uses reflection, which a reflection-free assembly scan flagged.
+- **A suite with several VSTest adapters runs each test on its own adapter**: an NUnit suite that
+  also referenced MSTest.TestAdapter 1.1 crashed. (#851)
+- **NUnit before 3.14 can write to stderr** without its messages echoing back into the capture
+  and growing with each round. (#819)
+- **Five C# shapes that produced instrumented code that didn't compile** (a swapped `|`/`&` on a
+  type that defines only one, `&local` as the only write, `.Result` in an interpolation hole,
+  interpolation alignments, `is` against a name that is also a method) no longer lose their
+  mutants or revert the file. (#849)
+- **F#: a long `||` chain no longer runs fsc-mutato out of memory**, and a wrapper that fails says
+  why instead of compiling the original sources silently. (#853)
+- Updated Roslyn to 5.12.0 and FSharp.Compiler.Service to 43.13.404.
+
+The first run after this update reuses no verdicts from earlier runs.
 
 ## 0.9.1 (2026-12)
 
