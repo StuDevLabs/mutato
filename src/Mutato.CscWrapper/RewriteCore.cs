@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -23,6 +24,13 @@ sealed record RewriteOptions(
 
 static class RewriteCore
 {
+    private sealed class FileRewriteResult
+    {
+        public SyntaxNode? NewRoot;
+        public List<CatalogMutant>? Catalog;
+        public Exception? Error;
+    }
+
     /// <summary>
     /// First pass: rewrite each user file into an in-memory mutated tree.
     /// Untouched files (no mutant and no type initializer to bracket) are absent from the returned map. <paramref name="ledger"/>, when
@@ -38,16 +46,32 @@ static class RewriteCore
         RecoveryLedger? ledger = null)
     {
         var catalog = new List<CatalogMutant>();
-        var nextId = 1;
-        var ignoredMethods = new IgnoredMethods(options.IgnoreMethods ?? []);
         var mutatedTrees = new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
+        var files = new List<(string Path, SyntaxTree Tree)>();
+        foreach (var abs in userSources)
+        {
+            if (pathToTree.TryGetValue(abs, out var tree))
+            {
+                files.Add((abs, tree));
+            }
+        }
+
+        if (files.Count == 0)
+        {
+            return (mutatedTrees, catalog);
+        }
+
+        var ignoredMethods = new IgnoredMethods(options.IgnoreMethods ?? []);
+        var modelCache = new ConcurrentDictionary<SyntaxTree, SemanticModel>();
+        var scopeTrees = files.Select(f => f.Tree).ToHashSet();
+
         // Whole-compilation, computed once: a helper's callers can live in any file. A routing
         // refinement only, so a failure here costs the refinement (everything stays warm, recheck
         // still backstops), never the rewrite.
         var staticInit = StaticInitReach.None;
         try
         {
-            staticInit = StaticInitReach.Compute(comp);
+            staticInit = StaticInitReach.Compute(comp, scopeTrees, modelCache);
         }
         catch (Exception ex)
         {
@@ -57,20 +81,18 @@ static class RewriteCore
         {
             log($"[csc-mutato] {staticInit.Count} function(s) reached only from static initializers -> cold");
         }
-        foreach (var abs in userSources)
-        {
-            if (!pathToTree.TryGetValue(abs, out var tree))
-            {
-                continue;
-            }
 
-            // Per-file rewrite boundary (mirrors Generators.Run's per-analyzer isolation,
-            // Generators.cs:39-45,74-78). This loop is the one place hand-written visitors walk
-            // ARBITRARY user syntax, so an unforeseen Roslyn shape that throws here must be
-            // contained to THIS file — WARN + leave it unmutated — not unwind to the top-level
-            // catch, which drops the WHOLE project to original-source passthrough without writing
-            // the catalog (-> the orchestrator turns the empty catalog into exit 1, no report).
-            var catalogMark = catalog.Count;
+        // Per-file rewrite boundary: each file rewrites independently with local IDs starting at 1,
+        // then IDs are shifted sequentially in userSources order so the catalog and trees remain
+        // byte-identical regardless of thread scheduling. An unforeseen Roslyn shape that throws
+        // is contained to its file — WARN + leave it unmutated — rather than dropping the project.
+        var results = new FileRewriteResult?[files.Count];
+
+        void RewriteFile(int i)
+        {
+            var (abs, tree) = files[i];
+            var localCatalog = new List<CatalogMutant>();
+            var localNextId = 1;
             try
             {
                 if (options.FaultFile is not null && string.Equals(
@@ -81,16 +103,15 @@ static class RewriteCore
                     throw new InvalidOperationException("injected rewrite fault (FaultFile)");
                 }
 
-                var model = comp.GetSemanticModel(tree);
-                var rewriter = new SchemataRewriter(model, abs, () => nextId++, catalog, options, staticInit,
+                var model = modelCache.GetOrAdd(tree, static (t, c) => c.GetSemanticModel(t), comp);
+                var origRoot = tree.GetRoot();
+                var rewriter = new SchemataRewriter(model, abs, () => localNextId++, localCatalog, options, staticInit,
                     ignoredMethods);
-                var newRoot = rewriter.Visit(tree.GetRoot())!;
-                var mutated = newRoot.ToFullString() != tree.ToString();
-                // Second pass: weave loop/recursion guards into the mutated methods (parity
-                // with the retired IL weave's hazard hardening). Keys off the IsActive() markers so
-                // only scopes that actually contain a mutation are guarded — same blast radius
-                // as "woven methods", so the loop budget never fires on an un-mutated hot loop.
-                if (mutated && options.Guards)
+                var newRoot = rewriter.Visit(origRoot)!;
+                var mutated = localCatalog.Count > 0 || !ReferenceEquals(newRoot, origRoot);
+                // Second pass: weave loop/recursion guards into the mutated methods. Keys off the
+                // IsActive() markers so only scopes that actually contain a mutation are guarded.
+                if (localCatalog.Count > 0 && options.Guards)
                 {
                     newRoot = new GuardRewriter().Visit(newRoot)!;
                 }
@@ -104,35 +125,98 @@ static class RewriteCore
                     newRoot = bracketed;
                 }
 
-                if (!mutated)
+                if (mutated)
                 {
-                    continue; // untouched
+                    results[i] = new FileRewriteResult { NewRoot = newRoot, Catalog = localCatalog };
                 }
-                mutatedTrees[abs] = CSharpSyntaxTree.Create(
-                    (CSharpSyntaxNode)newRoot,
-                    parseOptions,
-                    abs,
-                    Encoding.UTF8);
-                ledger?.Collect(abs, catalog.Count - catalogMark);
             }
             catch (Exception ex)
             {
-                // Roll back any mutants this file contributed before the throw — otherwise they
-                // orphan the catalog as phantom NoCoverage "survivors" (their IsActive() schema never
-                // reaches a compiled tree). Leave the file unmutated and carry on; sibling files
-                // still populate the catalog and the run reports normally.
-                if (catalog.Count > catalogMark)
+                results[i] = new FileRewriteResult { Catalog = localCatalog, Error = ex };
+            }
+        }
+
+        if (files.Count == 1)
+        {
+            RewriteFile(0);
+        }
+        else
+        {
+            Parallel.For(0, files.Count, RewriteFile);
+        }
+
+        var nextId = 1;
+        var offsets = new int[files.Count];
+        for (var i = 0; i < files.Count; i++)
+        {
+            var r = results[i];
+            if (r is null)
+            {
+                continue;
+            }
+
+            var abs = files[i].Path;
+            if (r.Error is { } ex)
+            {
+                // Roll back any mutants this file contributed before the throw so they never
+                // orphan the catalog as phantom NoCoverage survivors.
+                var lost = r.Catalog?.Count ?? 0;
+                if (lost > 0)
                 {
-                    // The count is what the rewriter had offered when it threw, not what the
-                    // whole file holds — a floor, but a loss the record must still carry.
-                    var lost = catalog.Count - catalogMark;
-                    catalog.RemoveRange(catalogMark, lost);
                     ledger?.Collect(abs, lost);
                     ledger?.AddLoss(abs, "rewriter", lost, reverted: true, $"{ex.GetType().Name}: {ex.Message}");
                 }
 
-                mutatedTrees.Remove(abs);
                 log($"[csc-mutato] rewrite skipped {Path.GetFileName(abs)}: {ex.GetType().Name} {ex.Message}");
+                continue;
+            }
+
+            var localCatalog = r.Catalog!;
+            var offset = nextId - 1;
+            offsets[i] = offset;
+            nextId += localCatalog.Count;
+            foreach (var m in localCatalog)
+            {
+                catalog.Add(offset == 0 ? m : m with { Id = m.Id + offset });
+            }
+
+            ledger?.Collect(abs, localCatalog.Count);
+        }
+
+        var finalTrees = new SyntaxTree?[files.Count];
+
+        void FinalizeFile(int i)
+        {
+            var r = results[i];
+            if (r is null || r.Error is not null || r.NewRoot is not { } root)
+            {
+                return;
+            }
+
+            var finalRoot = offsets[i] > 0 && r.Catalog!.Count > 0
+                ? SchemataRewriter.OffsetMutantIds(root, offsets[i])
+                : root;
+            finalTrees[i] = CSharpSyntaxTree.Create(
+                (CSharpSyntaxNode)finalRoot,
+                parseOptions,
+                files[i].Path,
+                Encoding.UTF8);
+        }
+
+        if (files.Count == 1)
+        {
+            FinalizeFile(0);
+        }
+        else
+        {
+            Parallel.For(0, files.Count, FinalizeFile);
+        }
+
+        for (var i = 0; i < files.Count; i++)
+        {
+            if (finalTrees[i] is { } tree)
+            {
+                mutatedTrees[files[i].Path] = tree;
             }
         }
 

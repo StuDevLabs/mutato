@@ -401,4 +401,53 @@ public class StaticInitRoutingTests
         await Assert.That(inLambdas.All(m => !m.StaticInit)).IsTrue().Because(r.Dump());
         await AssertRouted(r, "Get", cold: false);
     }
+
+    [Test]
+    public async Task Scoped_rewrite_keeps_partial_class_transitive_static_init_routing_and_deterministic_ids()
+    {
+        var sources = new Dictionary<string, string>
+        {
+            ["PartA.cs"] = """
+                namespace Probe;
+                public static partial class Split
+                {
+                    private static readonly int Seed = Relay(2);
+                    private static int Relay(int n) => Leaf(n) + 1;
+                    public static int Get() => Seed;
+                }
+                """,
+            ["PartB.cs"] = """
+                namespace Probe;
+                public static partial class Split
+                {
+                    private static int Leaf(int n) => n * 3 + 1;
+                }
+                """,
+            ["Other.cs"] = """
+                namespace Probe;
+                public static class Other
+                {
+                    public static int Add(int a, int b) => a + b;
+                    public static int Sub(int a, int b) => a - b;
+                }
+                """,
+        };
+
+        var scoped = Snippets.Rewrite(sources, scopeFiles: ["PartB.cs"]);
+        await Snippets.AssertMutatedCompiles(scoped);
+        await AssertRouted(scoped, "Leaf", cold: true);
+
+        var run1 = Snippets.Rewrite(sources);
+        var run2 = Snippets.Rewrite(sources);
+        await Snippets.AssertMutatedCompiles(run1);
+        await Assert.That(run1.Catalog.SequenceEqual(run2.Catalog)).IsTrue();
+        await Assert.That(run1.Catalog.Select(m => m.Id).SequenceEqual(Enumerable.Range(1, run1.Catalog.Count)))
+            .IsTrue();
+
+        var faulted = Snippets.Rewrite(sources, faultFile: "PartB.cs");
+        await Snippets.AssertMutatedCompiles(faulted);
+        await Assert.That(faulted.Catalog.Select(m => m.Id).SequenceEqual(Enumerable.Range(1, faulted.Catalog.Count)))
+            .IsTrue();
+        await Assert.That(faulted.In("Add")).IsNotEmpty();
+    }
 }

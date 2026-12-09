@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -142,72 +143,206 @@ sealed class StaticInitReach
 
     private static readonly Ctx Unknown = new(false, null);
 
-    public static StaticInitReach Compute(CSharpCompilation comp)
+    private sealed class ReferencePassResult
     {
-        var models = new Dictionary<SyntaxTree, SemanticModel>();
+        public readonly Dictionary<IMethodSymbol, List<Ctx>> Callers = new(SymbolEqualityComparer.Default);
+        public readonly HashSet<IMethodSymbol> Escaped = new(SymbolEqualityComparer.Default);
+        public readonly HashSet<string> Spelled = new(StringComparer.Ordinal);
+    }
+
+    public static StaticInitReach Compute(
+        CSharpCompilation comp,
+        IReadOnlySet<SyntaxTree>? scopeTrees = null,
+        ConcurrentDictionary<SyntaxTree, SemanticModel>? modelCache = null)
+    {
+        var models = modelCache ?? new ConcurrentDictionary<SyntaxTree, SemanticModel>();
 
         SemanticModel ModelOf(SyntaxTree t) =>
-            models.TryGetValue(t, out var m) ? m : models[t] = comp.GetSemanticModel(t);
+            models.GetOrAdd(t, static (tree, c) => c.GetSemanticModel(tree), comp);
 
-        // 1. Candidates: the functions that could qualify at all, judged by their declarations.
-        var candidates = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
-        foreach (var tree in comp.SyntaxTrees)
+        List<IMethodSymbol> CollectFromTree(SyntaxTree tree)
         {
+            var found = new List<IMethodSymbol>();
+            SemanticModel? model = null;
             foreach (var decl in tree.GetRoot().DescendantNodes())
             {
                 switch (decl)
                 {
-                    case MethodDeclarationSyntax or LocalFunctionStatementSyntax:
-                        if (ModelOf(tree).GetDeclaredSymbol(decl) is IMethodSymbol m && Eligible(m))
+                    case LocalFunctionStatementSyntax:
+                        model ??= ModelOf(tree);
+                        if (model.GetDeclaredSymbol(decl) is IMethodSymbol lf && Eligible(lf))
                         {
-                            candidates.Add(m);
+                            found.Add(lf);
                         }
                         break;
-                    case PropertyDeclarationSyntax p:
-                        if (ModelOf(tree).GetDeclaredSymbol(p) is { } prop && EligibleProperty(prop))
+                    case MethodDeclarationSyntax md when MaybeEligibleMethod(md):
+                        model ??= ModelOf(tree);
+                        if (model.GetDeclaredSymbol(md) is IMethodSymbol m && Eligible(m))
                         {
-                            foreach (var acc in new[] { prop.GetMethod, prop.SetMethod })
+                            found.Add(m);
+                        }
+                        break;
+                    case PropertyDeclarationSyntax p when MaybeEligibleProperty(p):
+                        model ??= ModelOf(tree);
+                        if (model.GetDeclaredSymbol(p) is { } prop && EligibleProperty(prop))
+                        {
+                            if (prop.GetMethod is { DeclaredAccessibility: Accessibility.Private } get
+                                && get.GetAttributes().IsEmpty)
                             {
-                                if (acc is not null && acc.DeclaredAccessibility == Accessibility.Private
-                                    && acc.GetAttributes().IsEmpty)
-                                {
-                                    candidates.Add(acc);
-                                }
+                                found.Add(get);
+                            }
+
+                            if (prop.SetMethod is { DeclaredAccessibility: Accessibility.Private } set
+                                && set.GetAttributes().IsEmpty)
+                            {
+                                found.Add(set);
                             }
                         }
                         break;
                 }
             }
+
+            return found;
         }
+
+        void CollectInto(SyntaxTree[] trees, HashSet<IMethodSymbol> target)
+        {
+            if (trees.Length == 0)
+            {
+                return;
+            }
+
+            if (trees.Length == 1)
+            {
+                foreach (var c in CollectFromTree(trees[0]))
+                {
+                    target.Add(c);
+                }
+
+                return;
+            }
+
+            var perTree = new List<IMethodSymbol>[trees.Length];
+            Parallel.For(0, trees.Length, i => perTree[i] = CollectFromTree(trees[i]));
+            foreach (var list in perTree)
+            {
+                foreach (var c in list)
+                {
+                    target.Add(c);
+                }
+            }
+        }
+
+        // 1. Candidates: the functions that could qualify at all, judged by their declarations.
+        // When scoped to a subset of trees (e.g. --files / --since), only candidates in those
+        // trees can ever be queried by Covers; include partial-type sibling trees of any candidate
+        // found so transitive calls through another file of the same type stay sound.
+        var allTrees = comp.SyntaxTrees;
+        var scoped = scopeTrees is not null && scopeTrees.Count < allTrees.Length;
+        var candidates = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+        CollectInto(scoped ? scopeTrees!.ToArray() : allTrees.ToArray(), candidates);
         if (candidates.Count == 0)
         {
             return None;
         }
 
+        if (scoped)
+        {
+            var extraTrees = new HashSet<SyntaxTree>();
+            foreach (var c in candidates)
+            {
+                if (OutermostType(c) is { } outer)
+                {
+                    foreach (var r in outer.DeclaringSyntaxReferences)
+                    {
+                        if (!scopeTrees!.Contains(r.SyntaxTree))
+                        {
+                            extraTrees.Add(r.SyntaxTree);
+                        }
+                    }
+                }
+            }
+
+            if (extraTrees.Count > 0)
+            {
+                CollectInto(extraTrees.ToArray(), candidates);
+            }
+        }
+
         // 2. Every reference to a candidate: a direct call records its caller's context;
         // anything else (method group, nameof, a name a string literal also spells) disqualifies.
-        var names = candidates.Select(NameOf).ToHashSet(StringComparer.Ordinal);
-        var callers = new Dictionary<IMethodSymbol, List<Ctx>>(SymbolEqualityComparer.Default);
-        var escaped = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
-        var spelled = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var tree in comp.SyntaxTrees)
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var spelledTargets = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var c in candidates)
         {
+            var name = NameOf(c);
+            names.Add(name);
+            spelledTargets.Add(name);
+            spelledTargets.Add(c.Name);
+        }
+
+        var passResults = new ReferencePassResult[allTrees.Length];
+
+        void ScanTree(int i)
+        {
+            var tree = allTrees[i];
+            var res = new ReferencePassResult();
+            SemanticModel? model = null;
             foreach (var node in tree.GetRoot().DescendantNodes())
             {
                 switch (node)
                 {
                     case LiteralExpressionSyntax lit when lit.IsKind(SyntaxKind.StringLiteralExpression):
-                        spelled.Add(lit.Token.ValueText);
+                        if (spelledTargets.Contains(lit.Token.ValueText))
+                        {
+                            res.Spelled.Add(lit.Token.ValueText);
+                        }
                         continue;
                     case InterpolatedStringTextSyntax text:
-                        spelled.Add(text.TextToken.ValueText);
+                        if (spelledTargets.Contains(text.TextToken.ValueText))
+                        {
+                            res.Spelled.Add(text.TextToken.ValueText);
+                        }
                         continue;
-                    case SimpleNameSyntax name when names.Contains(name.Identifier.ValueText):
-                        Reference(name, ModelOf(tree), candidates, callers, escaped);
+                    case SimpleNameSyntax name when names.Contains(name.Identifier.ValueText)
+                        && !IsNonReferenceName(name):
+                        model ??= ModelOf(tree);
+                        Reference(name, model, candidates, res.Callers, res.Escaped);
                         continue;
                 }
             }
+
+            passResults[i] = res;
         }
+
+        if (allTrees.Length == 1)
+        {
+            ScanTree(0);
+        }
+        else
+        {
+            Parallel.For(0, allTrees.Length, ScanTree);
+        }
+
+        var callers = new Dictionary<IMethodSymbol, List<Ctx>>(SymbolEqualityComparer.Default);
+        var escaped = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+        var spelled = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var res in passResults)
+        {
+            foreach (var (fn, ctxs) in res.Callers)
+            {
+                if (!callers.TryGetValue(fn, out var list))
+                {
+                    callers[fn] = list = new List<Ctx>(ctxs.Count);
+                }
+
+                list.AddRange(ctxs);
+            }
+
+            escaped.UnionWith(res.Escaped);
+            spelled.UnionWith(res.Spelled);
+        }
+
         foreach (var c in candidates)
         {
             if (spelled.Contains(NameOf(c)) || spelled.Contains(c.Name))
@@ -245,6 +380,99 @@ sealed class StaticInitReach
 
         return new StaticInitReach(only);
     }
+
+    private static INamedTypeSymbol? OutermostType(ISymbol s)
+    {
+        var t = s.ContainingType;
+        while (t?.ContainingType is { } parent)
+        {
+            t = parent;
+        }
+
+        return t;
+    }
+
+    // Syntax pre-filter matching Eligible(IMethodSymbol): avoids GetDeclaredSymbol on public,
+    // internal, protected, virtual/override/abstract/extern/partial, extension, explicit-interface,
+    // attributed, and pattern-named methods.
+    private static bool MaybeEligibleMethod(MethodDeclarationSyntax m)
+    {
+        if (m.ExplicitInterfaceSpecifier is not null
+            || m.AttributeLists.Count > 0
+            || PatternNames.Contains(m.Identifier.ValueText))
+        {
+            return false;
+        }
+
+        if (m.ParameterList.Parameters.Count > 0
+            && m.ParameterList.Parameters[0].Modifiers.Any(SyntaxKind.ThisKeyword))
+        {
+            return false;
+        }
+
+        var hasPrivate = false;
+        foreach (var mod in m.Modifiers)
+        {
+            switch (mod.Kind())
+            {
+                case SyntaxKind.PublicKeyword:
+                case SyntaxKind.InternalKeyword:
+                case SyntaxKind.ProtectedKeyword:
+                case SyntaxKind.VirtualKeyword:
+                case SyntaxKind.AbstractKeyword:
+                case SyntaxKind.OverrideKeyword:
+                case SyntaxKind.ExternKeyword:
+                case SyntaxKind.PartialKeyword:
+                    return false;
+                case SyntaxKind.PrivateKeyword:
+                    hasPrivate = true;
+                    break;
+            }
+        }
+
+        // Interface members default to public unless explicitly marked private.
+        return hasPrivate || m.Parent is not InterfaceDeclarationSyntax;
+    }
+
+    private static bool MaybeEligibleProperty(PropertyDeclarationSyntax p)
+    {
+        if (p.ExplicitInterfaceSpecifier is not null
+            || p.AttributeLists.Count > 0
+            || PatternNames.Contains(p.Identifier.ValueText))
+        {
+            return false;
+        }
+
+        var hasPrivate = false;
+        foreach (var mod in p.Modifiers)
+        {
+            switch (mod.Kind())
+            {
+                case SyntaxKind.PublicKeyword:
+                case SyntaxKind.InternalKeyword:
+                case SyntaxKind.ProtectedKeyword:
+                case SyntaxKind.VirtualKeyword:
+                case SyntaxKind.AbstractKeyword:
+                case SyntaxKind.OverrideKeyword:
+                case SyntaxKind.ExternKeyword:
+                    return false;
+                case SyntaxKind.PrivateKeyword:
+                    hasPrivate = true;
+                    break;
+            }
+        }
+
+        return hasPrivate || p.Parent is not InterfaceDeclarationSyntax;
+    }
+
+    // Syntax positions that only ever name types, namespaces, or parameters, never a method or
+    // property call/reference.
+    private static bool IsNonReferenceName(SimpleNameSyntax name) => name.Parent switch
+    {
+        QualifiedNameSyntax or UsingDirectiveSyntax or BaseNamespaceDeclarationSyntax
+            or NameColonSyntax or AttributeSyntax => true,
+        _ => false,
+    };
 
     private static string NameOf(IMethodSymbol m) => m.AssociatedSymbol?.Name ?? m.Name;
 
@@ -298,51 +526,95 @@ sealed class StaticInitReach
             MemberBindingExpressionSyntax mb => mb,
             _ => name,
         };
-        var inNameOf = InNameOf(expr, model);
 
-        IEnumerable<IMethodSymbol?> called;
         switch (info.Symbol)
         {
             case IMethodSymbol m:
-                if (inNameOf || expr.Parent is not InvocationExpressionSyntax inv || inv.Expression != expr)
+                var orig = m.OriginalDefinition;
+                if (!candidates.Contains(orig))
                 {
-                    Escape(m.OriginalDefinition);
                     return;
                 }
-                called = [m.OriginalDefinition];
-                break;
+
+                if (InNameOf(expr, model) || expr.Parent is not InvocationExpressionSyntax inv || inv.Expression != expr)
+                {
+                    escaped.Add(orig);
+                    return;
+                }
+
+                AddCaller(callers, orig, Context(expr, model));
+                return;
             case IPropertySymbol p:
                 p = p.OriginalDefinition;
-                if (inNameOf)
+                var getCand = p.GetMethod is { } g && candidates.Contains(g);
+                var setCand = p.SetMethod is { } s && candidates.Contains(s);
+                if (!getCand && !setCand)
                 {
-                    Escape(p.GetMethod);
-                    Escape(p.SetMethod);
                     return;
                 }
-                called = expr.Parent switch
+
+                if (InNameOf(expr, model))
                 {
-                    AssignmentExpressionSyntax a when a.Left == expr =>
-                        a.IsKind(SyntaxKind.SimpleAssignmentExpression) ? [p.SetMethod] : [p.GetMethod, p.SetMethod],
+                    if (getCand)
+                    {
+                        escaped.Add(p.GetMethod!);
+                    }
+
+                    if (setCand)
+                    {
+                        escaped.Add(p.SetMethod!);
+                    }
+
+                    return;
+                }
+
+                var ctx = Context(expr, model);
+                switch (expr.Parent)
+                {
+                    case AssignmentExpressionSyntax a when a.Left == expr:
+                        if (!a.IsKind(SyntaxKind.SimpleAssignmentExpression) && getCand)
+                        {
+                            AddCaller(callers, p.GetMethod!, ctx);
+                        }
+
+                        if (setCand)
+                        {
+                            AddCaller(callers, p.SetMethod!, ctx);
+                        }
+
+                        break;
                     // Only ++/-- write back; -P, !P, ~P and P! just read it.
-                    PrefixUnaryExpressionSyntax u when u.IsKind(SyntaxKind.PreIncrementExpression)
-                        || u.IsKind(SyntaxKind.PreDecrementExpression) => [p.GetMethod, p.SetMethod],
-                    PostfixUnaryExpressionSyntax u when u.IsKind(SyntaxKind.PostIncrementExpression)
-                        || u.IsKind(SyntaxKind.PostDecrementExpression) => [p.GetMethod, p.SetMethod],
-                    _ => [p.GetMethod],
-                };
-                break;
+                    case PrefixUnaryExpressionSyntax u when u.IsKind(SyntaxKind.PreIncrementExpression)
+                        || u.IsKind(SyntaxKind.PreDecrementExpression):
+                    case PostfixUnaryExpressionSyntax pu when pu.IsKind(SyntaxKind.PostIncrementExpression)
+                        || pu.IsKind(SyntaxKind.PostDecrementExpression):
+                        if (getCand)
+                        {
+                            AddCaller(callers, p.GetMethod!, ctx);
+                        }
+
+                        if (setCand)
+                        {
+                            AddCaller(callers, p.SetMethod!, ctx);
+                        }
+
+                        break;
+                    default:
+                        if (getCand)
+                        {
+                            AddCaller(callers, p.GetMethod!, ctx);
+                        }
+
+                        break;
+                }
+
+                return;
             default:
                 return;
         }
 
-        var ctx = Context(expr, model);
-        foreach (var c in called)
-        {
-            if (c is not null && candidates.Contains(c))
-            {
-                (callers.TryGetValue(c, out var list) ? list : callers[c] = []).Add(ctx);
-            }
-        }
+        static void AddCaller(Dictionary<IMethodSymbol, List<Ctx>> map, IMethodSymbol fn, Ctx c) =>
+            (map.TryGetValue(fn, out var list) ? list : map[fn] = []).Add(c);
 
         void Escape(IMethodSymbol? m)
         {

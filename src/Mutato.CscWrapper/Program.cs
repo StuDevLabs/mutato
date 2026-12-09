@@ -153,7 +153,7 @@ try
         trace["backstop_ms"] = phase.ElapsedMilliseconds;
     }
 
-    var rewrittenMap = WriteMutatedSources(mutatedTrees, mutantDir, baseDir);
+    var rewrittenMap = WriteMutatedSources(mutatedTrees, pathToTree, mutantDir, baseDir);
 
     // MUTATO_FAULT_BAIL is test-only fault injection (never set in normal runs) for the two
     // bail paths below, which the backstop otherwise keeps out of reach: `compile` plants an
@@ -419,34 +419,48 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
 {
     var parseOptions = parsed.ParseOptions;
     var phase = Stopwatch.StartNew();
-    var trees = new List<SyntaxTree>();
-    var pathToTree = new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
-    foreach (var abs in allSources)
+    var parsedTrees = new SyntaxTree?[allSources.Count];
+    Parallel.For(0, allSources.Count, i =>
     {
+        var abs = allSources[i];
         if (!File.Exists(abs))
         {
-            continue;
+            return;
         }
 
         var text = Microsoft.CodeAnalysis.Text.SourceText.From(File.ReadAllText(abs), Encoding.UTF8);
-        var tree = CSharpSyntaxTree.ParseText(text, parseOptions, abs);
-        trees.Add(tree);
-        pathToTree[abs] = tree;
+        parsedTrees[i] = CSharpSyntaxTree.ParseText(text, parseOptions, abs);
+    });
+
+    var trees = new List<SyntaxTree>(allSources.Count);
+    var pathToTree = new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
+    for (var i = 0; i < allSources.Count; i++)
+    {
+        if (parsedTrees[i] is { } tree)
+        {
+            trees.Add(tree);
+            pathToTree[allSources[i]] = tree;
+        }
     }
 
-    var refs = parsed.MetadataReferences
-        .Select(r =>
+    var rawRefs = parsed.MetadataReferences;
+    var loadedRefs = new MetadataReference?[rawRefs.Length];
+    Parallel.For(0, rawRefs.Length, i =>
+    {
+        try
         {
-            try
-            {
-                return MetadataReference.CreateFromFile(r.Reference);
-            }
-            catch
-            {
-                return null;
-            }
-        })
-        .Where(r => r is not null)!.Cast<MetadataReference>().ToList();
+            loadedRefs[i] = MetadataReference.CreateFromFile(rawRefs[i].Reference);
+        }
+        catch { }
+    });
+    var refs = new List<MetadataReference>(rawRefs.Length);
+    foreach (var r in loadedRefs)
+    {
+        if (r is not null)
+        {
+            refs.Add(r);
+        }
+    }
 
     // CRUCIAL: compile under the REAL assembly name AND with the real signing key
     // resolvable (the parsed options carry /keyfile, but reading it needs a strong-name
@@ -508,14 +522,15 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
 }
 
 // Write the cleaned mutated files; returns original abs -> mutated abs.
-Dictionary<string, string> WriteMutatedSources(Dictionary<string, SyntaxTree> mutatedTrees, string mutantDir,
-    string baseDir)
+Dictionary<string, string> WriteMutatedSources(Dictionary<string, SyntaxTree> mutatedTrees,
+    IReadOnlyDictionary<string, SyntaxTree> pathToTree, string mutantDir, string baseDir)
 {
     var rewrittenMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     foreach (var (abs, mt) in mutatedTrees)
     {
         var newText = mt.ToString();
-        if (newText == File.ReadAllText(abs))
+        var origText = pathToTree.TryGetValue(abs, out var origTree) ? origTree.ToString() : File.ReadAllText(abs);
+        if (newText == origText)
         {
             continue; // fully pruned -> keep original
         }

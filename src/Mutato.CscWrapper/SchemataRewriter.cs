@@ -353,11 +353,25 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // The call every schema selects on. LoopWrapper.IsActiveCall and the backstop recognise exactly this name.
     internal const string IsActiveName = "global::Mutato.MutantContext.IsActive";
 
+    // Marks the numeric literal token inside every emitted IsActive(id) call so parallel
+    // per-file rewrites can shift local IDs to deterministic global IDs without re-walking strings.
+    internal static readonly SyntaxAnnotation MutantIdToken = new("mutato-id");
+
+    private static readonly ExpressionSyntax IsActiveExpr = ParseExpression(IsActiveName);
+
     private static ExpressionSyntax IsActive(int id) =>
-        InvocationExpression(ParseExpression(IsActiveName),
+        InvocationExpression(IsActiveExpr,
             ArgumentList(SingletonSeparatedList(Argument(LiteralExpression(
                 SyntaxKind.NumericLiteralExpression,
-                Literal(id))))));
+                Literal(id).WithAdditionalAnnotations(MutantIdToken))))));
+
+    internal static SyntaxNode OffsetMutantIds(SyntaxNode root, int offset) =>
+        offset == 0
+            ? root
+            : root.ReplaceTokens(
+                root.GetAnnotatedTokens(MutantIdToken),
+                (orig, _) => Literal((int)orig.Value! + offset).WithTriviaFrom(orig));
+
     private static ExpressionSyntax ParenNoTrivia(ExpressionSyntax e) => ParenthesizedExpression(e.WithoutTrivia());
 
     // ======================================================================

@@ -415,6 +415,9 @@ sealed class LoopWrapper : CSharpSyntaxRewriter
     // The emitted name exactly, not a suffix: a user's own `UserMutantContext.IsActive(1)` is not a schema, and
     // the backstop would otherwise prune its conditional along with mutant 1's.
     public static bool IsActiveCall(SyntaxNode n) =>
-        n is InvocationExpressionSyntax inv &&
-        inv.Expression.ToString() == SchemataRewriter.IsActiveName;
+        n is InvocationExpressionSyntax
+        {
+            Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "IsActive" } expr
+        }
+        && expr.ToString() == SchemataRewriter.IsActiveName;
 }

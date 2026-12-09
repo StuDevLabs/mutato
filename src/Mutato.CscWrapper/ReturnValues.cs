@@ -31,8 +31,10 @@ sealed partial class SchemataRewriter
 
         // Tell the guard pass, which has no semantic model, whether this body is a value. It
         // turns a mutated body into a block and must choose `return e;` or `e;`, and syntax
-        // alone cannot read an aliased task type (`using IntTask = Task<int>;`).
-        return node.Parent is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax
+        // alone cannot read an aliased task type (`using IntTask = Task<int>;`). Only attach
+        // when the body actually changed so untouched trees stay reference-identical.
+        return !ReferenceEquals(rw, node)
+            && node.Parent is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax
             && _model.GetDeclaredSymbol(node.Parent) is IMethodSymbol fn
             ? rw.WithAdditionalAnnotations(GuardRewriter.ArrowReturns(
                 !fn.ReturnsVoid && !(fn.IsAsync && fn.ReturnType is not INamedTypeSymbol { Arity: 1 })))

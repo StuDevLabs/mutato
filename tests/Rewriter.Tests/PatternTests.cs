@@ -514,4 +514,44 @@ public class PatternReviewTests
         await Assert.That(Rows(r, "Read")).IsEquivalentTo(new[] { "Pattern | is -> is not | not true" })
             .Because(r.Dump());
     }
+
+    private const string TypeTestCompatibility = """
+        namespace Probe;
+
+        public sealed class Alpha { }
+        public sealed class Beta { }
+
+        public static class Api
+        {
+            public static int IncompatibleValue(int n) { if (n is string) return 1; return 0; }
+            public static int IncompatibleSealed(Alpha a) { if (a is Beta) return 1; return 0; }
+            public static int DynamicPattern(object o) { if (o is dynamic) return 1; return 0; }
+            public static int NullableMatch(int? n) { if (n is int) return 1; return 0; }
+            public static int NullableMismatch(int? n) { if (n is string) return 1; return 0; }
+            public static int SameReferenceType(string? s) { if (s is string) return 1; return 0; }
+            public static int MaxBound(int n) { if (n is <= int.MaxValue) return 1; return 0; }
+            public static int FloatMinBound(double d) { if (d is >= double.MinValue) return 1; return 0; }
+        }
+        """;
+
+    [Test]
+    public async Task Type_test_and_relational_flips_respect_pattern_compatibility_and_bounds()
+    {
+        var r = Snippets.Rewrite(TypeTestCompatibility);
+        await Snippets.AssertMutatedCompiles(r);
+
+        await Assert.That(Rows(r, "IncompatibleValue")).IsEmpty().Because(r.Dump());
+        await Assert.That(Rows(r, "IncompatibleSealed")).IsEmpty().Because(r.Dump());
+        await Assert.That(Rows(r, "DynamicPattern")).IsEmpty().Because(r.Dump());
+        await Assert.That(Rows(r, "NullableMismatch")).IsEmpty().Because(r.Dump());
+        await Assert.That(Rows(r, "MaxBound")).IsEmpty().Because(r.Dump());
+
+        await Assert.That(Rows(r, "NullableMatch")).IsEquivalentTo(new[] { "Pattern | is -> is not | not int" })
+            .Because(r.Dump());
+        await Assert.That(Rows(r, "SameReferenceType")).IsEquivalentTo(new[] { "Pattern | is -> is not | not string" })
+            .Because(r.Dump());
+        await Assert.That(Rows(r, "FloatMinBound"))
+            .IsEquivalentTo(new[] { "Pattern | is -> is not | not >= double.MinValue" })
+            .Because(r.Dump());
+    }
 }

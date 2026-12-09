@@ -77,7 +77,7 @@ sealed partial class SchemataRewriter
                 or SyntaxKind.LogicalAndExpression or SyntaxKind.LogicalOrExpression
             && IsUserDefinedOperator(node))
         {
-            ops.RemoveAll(op => !Binds(node, BinaryExpression(op, node.Left, node.Right)));
+            ops.RemoveAll(op => !UserOperatorSwapBinds(node, op));
         }
 
         if (ops.Count == 0 && bitwiseOps.Count == 0)
@@ -315,11 +315,59 @@ sealed partial class SchemataRewriter
     {
         if (swapKind is SyntaxKind.AndAssignmentExpression or SyntaxKind.OrAssignmentExpression)
         {
-            return !IsUserDefinedOperator(asn) || Binds(asn, AssignmentExpression(swapKind, asn.Left, asn.Right));
+            return !IsUserDefinedOperator(asn) || UserCompoundSwapBinds(asn, swapKind);
         }
         var lt = _model.GetTypeInfo(asn.Left).ConvertedType;
         var rt = _model.GetTypeInfo(asn.Right).ConvertedType;
         return IsNumeric(lt) && IsNumeric(rt);
+    }
+
+    // Speculative binding for user-defined & / | / && / || swaps without cloning the compilation.
+    private bool UserOperatorSwapBinds(BinaryExpressionSyntax node, SyntaxKind op)
+    {
+        if (_model.GetSymbolInfo(node).Symbol is not IMethodSymbol orig)
+        {
+            return false;
+        }
+
+        var swapped = BinaryExpression(op, node.Left, node.Right);
+        if (_model.GetSpeculativeSymbolInfo(node.SpanStart, swapped, SpeculativeBindingOption.BindAsExpression)
+                .Symbol is not IMethodSymbol bound)
+        {
+            return false;
+        }
+
+        if (op is SyntaxKind.LogicalAndExpression or SyntaxKind.LogicalOrExpression)
+        {
+            // User-defined && / || requires operator & / | whose parameters and return type all match
+            // the declaring type (CS0217); operator true/false come in pairs (CS0216), so the original
+            // && / || already establishes both exist on orig.ReturnType.
+            return bound.MethodKind == MethodKind.UserDefinedOperator
+                && bound.Parameters.Length == 2
+                && SymbolEqualityComparer.Default.Equals(bound.ReturnType, orig.ReturnType)
+                && SymbolEqualityComparer.Default.Equals(bound.Parameters[0].Type, bound.ReturnType)
+                && SymbolEqualityComparer.Default.Equals(bound.Parameters[1].Type, bound.ReturnType);
+        }
+
+        var expectedType = _model.GetTypeInfo(node).Type;
+        return SymbolEqualityComparer.Default.Equals(bound.ReturnType, orig.ReturnType)
+            || (expectedType is not null
+                && _model.Compilation.ClassifyConversion(bound.ReturnType, expectedType).IsImplicit);
+    }
+
+    private bool UserCompoundSwapBinds(AssignmentExpressionSyntax asn, SyntaxKind swapKind)
+    {
+        var swapped = AssignmentExpression(swapKind, asn.Left, asn.Right);
+        if (_model.GetSpeculativeSymbolInfo(asn.SpanStart, swapped, SpeculativeBindingOption.BindAsExpression)
+                .Symbol is not IMethodSymbol bound)
+        {
+            return false;
+        }
+
+        var lhsType = _model.GetTypeInfo(asn.Left).Type;
+        return lhsType is not null
+            && (SymbolEqualityComparer.Default.Equals(bound.ReturnType, lhsType)
+                || _model.Compilation.ClassifyConversion(bound.ReturnType, lhsType).IsImplicit);
     }
 
     private static SyntaxKind? CompoundSwap(SyntaxKind k) => k switch
