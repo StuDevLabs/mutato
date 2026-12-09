@@ -146,6 +146,84 @@ public class HitMemoTests
             await Assert.That(MutantContext.Coverage[7]).IsEquivalentTo(new[] { "a", "b" });
         });
 
+    /// <summary>The schemata's call records coverage only while recording, and answers only for the active mutant.
+    /// </summary>
+    [Test]
+    public async Task IsActive_records_only_while_recording_and_answers_for_the_active_mutant() =>
+        await Recording(async host =>
+        {
+            host.Enter("A");
+            MutantContext.BeginReach(perTest: false);
+            MutantContext.ActiveId = 41;
+            try
+            {
+                MutantContext.Recording = false;
+                var quiet = (MutantContext.IsActive(40), MutantContext.IsActive(41));
+                await Assert.That(MutantContext.Coverage.ContainsKey(40)).IsFalse();
+                await Assert.That(host.Resolved).IsEqualTo(0);
+
+                MutantContext.Recording = true;
+                var recorded = (MutantContext.IsActive(40), MutantContext.IsActive(41));
+
+                await Assert.That(quiet).IsEqualTo((false, true));
+                await Assert.That(recorded).IsEqualTo((false, true));
+                await Assert.That(MutantContext.Coverage[40]).IsEquivalentTo(new[] { "A" });
+                await Assert.That(MutantContext.Coverage[41]).IsEquivalentTo(new[] { "A" });
+            }
+            finally
+            {
+                MutantContext.ActiveId = 0;
+            }
+        });
+
+    /// <summary>The active mutant's reach resolves the test of every hit, up to the cap, and every hit ticks.</summary>
+    [Test]
+    public async Task The_active_mutants_reach_resolves_every_hit_up_to_the_cap() =>
+        await Reaching(async host =>
+        {
+            MutantContext.BeginReach(perTest: true);
+            var ticks = MutantContext.MutantTicks;
+            host.Current = "A";
+            MutantContext.IsActive(7);
+            host.Current = "B";
+            for (var i = 0; i < MutantContext.ReachHitCap; i++)
+            {
+                MutantContext.IsActive(7);
+            }
+            host.Current = "C";
+            MutantContext.IsActive(7);
+
+            await Assert.That(host.Resolved).IsEqualTo(MutantContext.ReachHitCap);
+            await Assert.That(MutantContext.ReachCapped).IsTrue();
+            await Assert.That(MutantContext.ReachedTests()).IsEquivalentTo(new[] { "A", "B" });
+            await Assert.That(MutantContext.MutantTicks - ticks).IsEqualTo(MutantContext.ReachHitCap + 2);
+
+            MutantContext.BeginReach(perTest: true);
+            MutantContext.IsActive(7);
+            await Assert.That(MutantContext.ReachCapped).IsFalse();
+            await Assert.That(MutantContext.ReachedTests()).IsEquivalentTo(new[] { "C" });
+        });
+
+    private static async Task Reaching(Func<Host, Task> body)
+    {
+        var original = MutantContext.CurrentTestResolver;
+        var host = new Host();
+        MutantContext.ClearCoverage();
+        MutantContext.CurrentTestResolver = host.Resolve;
+        MutantContext.ActiveId = 7;
+        try
+        {
+            await body(host);
+        }
+        finally
+        {
+            MutantContext.ActiveId = 0;
+            MutantContext.BeginReach(perTest: false);
+            MutantContext.CurrentTestResolver = original;
+            MutantContext.ClearCoverage();
+        }
+    }
+
     // Past the memo's range: marked without the per-mutant memo.
     private const int Huge = 300_000;
 
