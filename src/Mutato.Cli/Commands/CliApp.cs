@@ -256,7 +256,7 @@ internal static class CliApp
             {
                 return RunCommands.StartDetached(
                     RunCommands.ForwardedArgs(pr, detach, all),
-                    new RunCommands.ScopeFlags(pr.GetValue(since), Joined(pr.GetValue(files)), pr.GetValue(filter),
+                    new DetachedRun.ScopeFlags(pr.GetValue(since), Joined(pr.GetValue(files)), pr.GetValue(filter),
                         pr.GetValue(all), pr.GetValue(config)));
             }
             if (pr.GetValue(all))

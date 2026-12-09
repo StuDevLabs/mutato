@@ -72,7 +72,7 @@ internal static class Rechecks
         }
 
         await auditSweep.RunAsync(plan.Workers);
-        return (IsolationAudit.Compare(sample, ledger, auditLedger), auditSweep.Stats().Recycles);
+        return (IsolationAudit.Compare(sample, ledger, auditLedger), auditSweep.Runs.Recycles);
     }
 
     private const int ColdRecheckSlots = 4;
@@ -98,7 +98,7 @@ internal static class Rechecks
         var recheck = new WarmSweep(pool, ui, coverage, suspects, plan.TimeoutSec, suiteWallMs, abort, ledger,
             SweepKind.SharedFailureRecheck)
         { TracePhase = phase };
-        await recheck.RunAsync(Math.Clamp(sweep.LanesMax, 1, suspects.Count));
+        await recheck.RunAsync(Math.Clamp(sweep.Runs.LanesMax, 1, suspects.Count));
         // Its kills that named a snapshot file are decided again with the sweep's, after this.
         foreach (var (id, kill) in recheck.SnapshotKills)
         {
@@ -177,13 +177,13 @@ internal static class Rechecks
         var killed = status.Count(x => x == MutantStatus.Killed);
         sweep.AloneTally = new AloneRescoreTally(held.Count, noTest,
             Survived: status.Count(x => x == MutantStatus.Survived),
-            TestKilled: killed - rescore.AloneHung - rescore.AloneCrashed - rescore.AloneUnderRan,
-            HungAgain: rescore.AloneHung,
+            TestKilled: killed - rescore.Runs.AloneHung - rescore.Runs.AloneCrashed - rescore.Runs.AloneUnderRan,
+            HungAgain: rescore.Runs.AloneHung,
             Unscored: status.Count(x => x == MutantStatus.Pending),
             Kept: kept,
             NotRead: held.Count - read.Count - kept,
-            Crashed: rescore.AloneCrashed,
-            UnderRan: rescore.AloneUnderRan,
+            Crashed: rescore.Runs.AloneCrashed,
+            UnderRan: rescore.Runs.AloneUnderRan,
             TimedOut: timedOut,
             Spun: spun);
         ui.Note(

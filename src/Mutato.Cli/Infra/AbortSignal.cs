@@ -1,5 +1,3 @@
-using Mutato.Cli.Presentation;
-
 namespace Mutato.Cli.Infra;
 
 /// <summary>
@@ -19,7 +17,9 @@ internal sealed class AbortSignal : IDisposable
     private readonly ConsoleCancelEventHandler _handler;
     private int _presses;
 
-    public AbortSignal()
+    /// <param name="onKill">Runs before a second Ctrl-C ends the process, which is a signal death: no ProcessExit, no
+    /// unwinding, so nothing else can give the cursor back.</param>
+    public AbortSignal(Action onKill)
     {
         _handler = (_, e) =>
         {
@@ -30,9 +30,9 @@ internal sealed class AbortSignal : IDisposable
             }
             else
             {
-                // e.Cancel stays false -> default termination, which is a signal death: no
-                // ProcessExit, no unwinding — nothing else can give the cursor back, or delete the run's temp files.
-                CursorGuard.RestoreNow();
+                // e.Cancel stays false -> default termination, which is a signal death: nothing else can delete the
+                // run's temp files.
+                onKill();
                 RunTemp.End();
             }
         };

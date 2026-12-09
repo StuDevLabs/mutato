@@ -1,9 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
-using Mutato.Cli.Tracing;
 using XenoAtom.MsBuildPipeLogger;
 
-namespace Mutato.Cli.Build;
+namespace Mutato.Cli.Tracing;
 
 /// <summary>
 /// What a traced build did, as <see cref="RunTrace"/> spans. Exists only when a trace file is being

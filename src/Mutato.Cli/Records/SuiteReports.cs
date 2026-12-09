@@ -17,13 +17,7 @@ internal static class SuiteReports
     /// <summary>The cold full-suite runs the swept suites made: those routed cold, and those a warm read sent on.
     /// </summary>
     public static int ColdRuns(IReadOnlyList<SuiteRun> swept) =>
-        swept.Sum(s => s.Coverage.Cold.Count + s.Sweep!.Warm.ColdConfirmations + s.Sweep.Warm.KillRechecksToCold
-            + s.Sweep.Warm.UnreachedToCold + s.Sweep.Warm.UnreachedFreshNeverToCold + s
-            .Sweep
-            .Warm
-            .UnreachedFirstFreshToCold
-            + s.Sweep.Warm.FirstTouchReadToCold
-            + s.Sweep.Warm.CleanReplaysToCold);
+        swept.Sum(s => s.Coverage.Cold.Count + s.Sweep!.Warm.Runs.ColdConfirmations + s.Sweep.Warm.Reads.ToCold);
 
     /// <summary>The run's totals on its trace span. <paramref name="suites"/> is how many suites scored, in a run with
     /// several.</summary>
@@ -39,30 +33,19 @@ internal static class SuiteReports
             run.SetTag("pending", outcome.Pending);
             run.SetTag("score", outcome.Score);
             run.SetTag("aborted", aborted);
-            run.SetTag("respawns", stats.Respawns);
-            run.SetTag("hard_kills", stats.CrashKilled);
-            run.SetTag("coop_timeouts", stats.TimeoutKilled);
-            run.SetTag("requeues", stats.Recycles.Requeued);
-            run.SetTag("drift_recycles", stats.Recycles.Drift);
-            run.SetTag("burst_recycles", stats.Recycles.Burst);
+            run.SetTag("respawns", stats.Runs.Respawns);
+            run.SetTag("hard_kills", stats.Runs.CrashKilled);
+            run.SetTag("coop_timeouts", stats.Runs.TimeoutKilled);
+            run.SetTag("requeues", stats.Runs.Recycles.Requeued);
+            run.SetTag("drift_recycles", stats.Runs.Recycles.Drift);
+            run.SetTag("burst_recycles", stats.Runs.Recycles.Burst);
             run.SetTag("cold_runs", coldRuns);
-            run.SetTag("lanes_max", stats.LanesMax);
+            run.SetTag("lanes_max", stats.Runs.LanesMax);
             run.SetTag("cold_stalled", coldOutcome.Stalled);
             run.SetTag("cold_deadline", coldOutcome.Deadline);
             run.SetTag("cold_bail_rechecks", coldOutcome.BailRechecks);
             run.SetTag("cold_count_confirmed", coldOutcome.CountConfirmed);
-            run.SetTag("known_kills", sweeps.Sum(s => s.Warm.KnownKills));
-            run.SetTag("known_kill_misses", sweeps.Sum(s => s.Warm.KnownKillMisses));
-            run.SetTag("probe_kills", sweeps.Sum(s => s.Warm.ProbeKills));
-            run.SetTag("probe_misses", sweeps.Sum(s => s.Warm.ProbeMisses));
-            run.SetTag("probe_shelved", sweeps.Sum(s => s.Warm.ProbeShelved));
-            run.SetTag("untrusted_killers", sweeps.Sum(s => s.Warm.KnownKillersUntrusted));
-            run.SetTag("unreached_rechecks", sweeps.Sum(s => s.Warm.UnreachedRechecks));
-            run.SetTag("unreached_killed", sweeps.Sum(s => s.Warm.UnreachedOverturned));
-            run.SetTag("unreached_fresh_never_cold",
-                sweeps.Sum(s => s.Warm.UnreachedFreshNeverToCold + s.Warm.UnreachedFirstFreshToCold));
-            run.SetTag("first_touch_reads", sweeps.Sum(s => s.Warm.FirstTouchReads));
-            run.SetTag("first_touch_read_killed", sweeps.Sum(s => s.Warm.FirstTouchReadKills));
+            sweeps.Select(s => s.Warm.Reads).Aggregate(default(FreshReadStats), (a, b) => a.Plus(b)).Tag(run);
             if (suites is { } count)
             {
                 run.SetTag("suites", count);
@@ -124,7 +107,7 @@ internal static class SuiteReports
                     several ? s.Name : null)))));
         if (targets.Count > 1)
         {
-            ReportTargets(ui, targets, outcome, scored: stats.SystemicHardKills == 0);
+            ReportTargets(ui, targets, outcome, scored: stats.Runs.SystemicHardKills == 0);
         }
         if (several)
         {

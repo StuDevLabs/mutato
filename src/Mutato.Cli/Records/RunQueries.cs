@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using Mutato.Cli.Commands;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Setup;
@@ -354,7 +353,7 @@ internal static class RunQueries
                 })],
             Problem = problem,
             Candidates = candidates,
-            DefaultScope = RunCommands.DefaultScope(repoDir, new RunCommands.ScopeFlags(null, null, null, false, null))
+            DefaultScope = DetachedRun.DefaultScope(repoDir, new DetachedRun.ScopeFlags(null, null, null, false, null))
                 is var (_, label, refusal) && refusal is null ? label : refusal,
             RunInProgress = holder is null ? null : new RunRef
             {

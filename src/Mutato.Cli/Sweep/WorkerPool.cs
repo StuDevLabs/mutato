@@ -8,7 +8,6 @@ using Mutato.Cli.Build;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Presentation;
-using Mutato.Cli.Run;
 using Mutato.Cli.Tracing;
 
 namespace Mutato.Cli.Sweep;
@@ -608,7 +607,7 @@ internal sealed class WorkerPool : IDisposable
 // when the worker streams throttled "PRG <completed>" heartbeats (so a hang shows up as
 // silence between lines, not a stalled total budget); TestCount is the up-front case count
 // (0 when the host can't count, e.g. MTP).
-internal sealed class Worker
+internal sealed class Worker : ITracedWorker
 {
     readonly Process process;
     readonly Task<string> stderr;
@@ -630,7 +629,7 @@ internal sealed class Worker
     }
 
     /// <summary>This worker's number in the run trace.</summary>
-    internal int TraceId
+    public int TraceId
     {
         get;
     }
@@ -722,7 +721,7 @@ internal sealed class Worker
     }
 
     /// <summary>The next RUN command's place in this worker's life, counted from 1.</summary>
-    internal int NextRunSequence() => Interlocked.Increment(ref runs);
+    public int NextRunSequence() => Interlocked.Increment(ref runs);
 
     // Once: a worker asked to leave can be killed for overstaying, and the first reason is the real one.
     void EndSpan(string reason)

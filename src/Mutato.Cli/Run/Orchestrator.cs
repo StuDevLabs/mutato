@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Mutato.Cli.Build;
-using Mutato.Cli.Commands;
 using Mutato.Cli.Coverage;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
@@ -97,7 +96,7 @@ internal static partial class Orchestrator
 
         // Ctrl-C = graceful abort from here on: stop scheduling, finish in-flight work,
         // report the partial results (exit 130). A second Ctrl-C kills outright.
-        using var abort = new AbortSignal();
+        using var abort = new AbortSignal(CursorGuard.RestoreNow);
         // A detached run cancelled before this process could hear the interrupt (it started after the signal) reads the
         // request here, and stops before building anything.
         if (RunReporter.Current is { CancelRequested: true })
@@ -158,7 +157,7 @@ internal static partial class Orchestrator
 
         var names = suitePlans.Count == 1
             ? [Path.GetFileNameWithoutExtension(builds[0].Tests)]
-            : SuiteVerdicts.Names(suitePlans.Select(p => p.TestsProject!).ToList());
+            : Suite.Names(suitePlans.Select(p => p.TestsProject!).ToList());
         // Each suite tests the targets it reaches (ADR 0002), by their place in the run's order.
         var suites = suitePlans.Select((p, k) => new SuiteRun(new Suite(p, builds[k].Tests, suiteBases[k], targets,
             Enumerable.Range(0, targets.Count).Where(i => p.SuiteTargets is not { } reached
@@ -392,7 +391,7 @@ internal static partial class Orchestrator
         var exitCode = SuiteReports.Write(ui, outcome, plan, suites, scored, catalog, keyCatalog, targets, stats,
             coldOutcome, coldRuns, displayName, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
             abort.Aborted, recovery, observed.Reuse);
-        RunObservations.Save(ui, observed, plan, targets, catalog, scored, stats.SystemicHardKills);
+        RunObservations.Save(ui, observed, plan, targets, catalog, scored, stats.Runs.SystemicHardKills);
         return exitCode;
     }
 

@@ -223,7 +223,7 @@ internal sealed partial class WarmSweep
             var once = await RunOnceAsync();
             if (retryUnderRun && once is { } first && first.UnderRan(tests.Length))
             {
-                Interlocked.Increment(ref sweep.Requeued);
+                Interlocked.Increment(ref sweep.Runs.Requeued);
                 // That first result is itself a completed-but-unmeasurable run, so it breaks
                 // any timeout burst before the re-check begins: this worker plainly still
                 // finishes work, and without this a re-check that times out could combine
@@ -303,7 +303,7 @@ internal sealed partial class WarmSweep
             }
 
             carriedFrom = res!.Value.CarriedFrom;
-            Interlocked.Increment(ref sweep.CarriedRedecided);
+            Interlocked.Increment(ref sweep.Reads.Redecided.Carried);
             if (!sweep.auditPass && Interlocked.Exchange(ref sweep.carriedWarned, 1) == 0)
             {
                 sweep.ui.Note(
@@ -318,7 +318,7 @@ internal sealed partial class WarmSweep
             res = await RunGatedAsync();
             if (res is { } again && again.Failed == 0 && !again.Cancelled && !again.UnderRan(tests.Length))
             {
-                Interlocked.Increment(ref sweep.CarriedOverturned);
+                Interlocked.Increment(ref sweep.Reads.Redecided.CarriedOverturned);
             }
 
             return true;
@@ -329,7 +329,7 @@ internal sealed partial class WarmSweep
             seenBefore = RecheckPlan.SeenBefore(res, priors);
             if (seenBefore && (priors.RereadKill || priors.WarmFirst))
             {
-                Interlocked.Increment(ref sweep.KillsTrusted);
+                Interlocked.Increment(ref sweep.Reads.History.Trusted);
             }
 
             reread = RecheckPlan.ForKill(res, priors, carriedFrom > 0, sweep.abort.IsCancellationRequested);
@@ -342,7 +342,7 @@ internal sealed partial class WarmSweep
                 return true;
             }
 
-            Interlocked.Increment(ref sweep.SurvivorRechecks);
+            Interlocked.Increment(ref sweep.Reads.History.Survivors);
             if (!await MoveToFreshWorkerAsync("survivor-recheck"))
             {
                 return false;
@@ -351,7 +351,7 @@ internal sealed partial class WarmSweep
             res = await RunGatedAsync();
             if (res is { Failed: 0, Cancelled: false })
             {
-                Interlocked.Increment(ref sweep.SurvivorKillsOverturned);
+                Interlocked.Increment(ref sweep.Reads.History.SurvivorsOverturned);
             }
 
             return true;
@@ -372,10 +372,10 @@ internal sealed partial class WarmSweep
 
             if (UnreachedRecheck)
             {
-                Interlocked.Increment(ref sweep.UnreachedRechecks);
+                Interlocked.Increment(ref sweep.Reads.Unreached.Rechecks);
                 if (res!.Value.Reach.NeverRan)
                 {
-                    Interlocked.Increment(ref sweep.UnreachedNever);
+                    Interlocked.Increment(ref sweep.Reads.Unreached.Never);
                 }
             }
 
@@ -384,12 +384,12 @@ internal sealed partial class WarmSweep
             {
                 if (FirstTouchRead)
                 {
-                    Interlocked.Increment(ref sweep.FirstTouchReads);
+                    Interlocked.Increment(ref sweep.Reads.FirstTouch.Reads);
                 }
 
                 if (fileSet.Length > tests.Length)
                 {
-                    Interlocked.Increment(ref sweep.FirstTouchReadsWidened);
+                    Interlocked.Increment(ref sweep.Reads.FirstTouch.Widened);
                 }
 
                 // The file's order for every file read, so its control runs the same tests in the same order.
@@ -414,7 +414,7 @@ internal sealed partial class WarmSweep
 
             if (!UnreachedRecheck && !FirstTouchRead)
             {
-                Interlocked.Increment(ref sweep.KillRechecks);
+                Interlocked.Increment(ref sweep.Reads.History.Kills);
             }
 
             if (!await MoveToFreshWorkerAsync(FirstTouchRead ? "first-touch-read"
@@ -431,8 +431,8 @@ internal sealed partial class WarmSweep
                     Reach.NeverRan: true
                 })
             {
-                Interlocked.Increment(ref FirstTouchRead ? ref sweep.FirstTouchReadNever
-                    : ref sweep.UnreachedFreshNever);
+                Interlocked.Increment(ref FirstTouchRead ? ref sweep.Reads.FirstTouch.Never
+                    : ref sweep.Reads.Unreached.FreshNever);
             }
 
             return true;
@@ -446,7 +446,7 @@ internal sealed partial class WarmSweep
             }
 
             var warmFirst = reread == KillReread.WarmFirst;
-            Interlocked.Increment(ref warmFirst ? ref sweep.WarmFirstRechecks : ref sweep.OffFlowRechecks);
+            Interlocked.Increment(ref warmFirst ? ref sweep.Runs.WarmFirstRechecks : ref sweep.Runs.OffFlowRechecks);
             if (!await MoveToFreshWorkerAsync(warmFirst ? "warm-first-recheck" : "off-flow-recheck"))
             {
                 return false;
@@ -481,7 +481,7 @@ internal sealed partial class WarmSweep
                 // seenBefore kill is counted in KillsTrusted already.
                 if (!seenBefore)
                 {
-                    Interlocked.Increment(ref sweep.CleanReplaysTrusted);
+                    Interlocked.Increment(ref sweep.Reads.Replay.Trusted);
                     replaySkippedTrusted = true;
                 }
 
@@ -496,12 +496,12 @@ internal sealed partial class WarmSweep
 
             if (decidedFresh)
             {
-                Interlocked.Increment(ref sweep.CleanReplayRecycles);
+                Interlocked.Increment(ref sweep.Reads.Replay.Recycles);
                 poisonedBy = killer;
                 return true;
             }
 
-            Interlocked.Increment(ref sweep.CleanReplayFails);
+            Interlocked.Increment(ref sweep.Reads.Replay.Fails);
             cleanReplayed = true;
             if (!await MoveToFreshWorkerAsync("clean-replay-failed"))
             {
@@ -525,7 +525,7 @@ internal sealed partial class WarmSweep
                 }
                 else
                 {
-                    Interlocked.Increment(ref sweep.CleanReplayOverturned);
+                    Interlocked.Increment(ref sweep.Reads.Replay.Overturned);
                 }
             }
             else if (res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } again }
@@ -535,7 +535,7 @@ internal sealed partial class WarmSweep
                 // mutant's own doing, and the worker goes before the next mutant inherits it.
                 if (sweep.replayable.GetValueOrDefault(again, true) && !await ReplaysCleanAsync(again))
                 {
-                    Interlocked.Increment(ref sweep.CleanReplayRecycles);
+                    Interlocked.Increment(ref sweep.Reads.Replay.Recycles);
                     poisonedBy = again;
                 }
             }
@@ -546,7 +546,7 @@ internal sealed partial class WarmSweep
         // The failing test alone, with no mutant active, in this worker: true when it passed there.
         private async Task<bool> ReplaysCleanAsync(string killer)
         {
-            Interlocked.Increment(ref sweep.CleanReplays);
+            Interlocked.Increment(ref sweep.Reads.Replay.Replays);
             var replayStart = Stopwatch.GetTimestamp();
             var one = tests.Where(x => x.Uid == killer).Take(1).ToArray();
             if (one.Length == 0)
@@ -563,7 +563,7 @@ internal sealed partial class WarmSweep
                 one,
                 span,
                 alone: "clean-replay");
-            Interlocked.Add(ref sweep.CleanReplayMs, (long)Stopwatch.GetElapsedTime(replayStart).TotalMilliseconds);
+            Interlocked.Add(ref sweep.Reads.Replay.Ms, (long)Stopwatch.GetElapsedTime(replayStart).TotalMilliseconds);
             // The drift watch times the deciding run alone: a replay after it isn't the worker slowing.
             lastRunAt += Stopwatch.GetTimestamp() - replayStart;
 
@@ -621,7 +621,7 @@ internal sealed partial class WarmSweep
                 return true;
             }
 
-            Interlocked.Increment(ref sweep.SharedRedecided);
+            Interlocked.Increment(ref sweep.Reads.Redecided.Shared);
             sharedRedecided = true;
             if (!await MoveToFreshWorkerAsync("shared-failure"))
             {
@@ -631,7 +631,7 @@ internal sealed partial class WarmSweep
             res = await RunGatedAsync();
             if (res is { Failed: 0, Cancelled: false } passed && !passed.UnderRan(tests.Length))
             {
-                Interlocked.Increment(ref sweep.SharedOverturned);
+                Interlocked.Increment(ref sweep.Reads.Redecided.SharedOverturned);
                 foreach (var taken in sweep.sharedFailures.Overturned(sharedKiller, sharedHash))
                 {
                     sweep.SharedSuspects.Add(taken);
@@ -656,7 +656,7 @@ internal sealed partial class WarmSweep
                 && res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } freshFailed }
                 && sweep.replayable.GetValueOrDefault(freshFailed, true) && !await ReplaysCleanAsync(freshFailed))
             {
-                Interlocked.Increment(ref sweep.CleanReplayRecycles);
+                Interlocked.Increment(ref sweep.Reads.Replay.Recycles);
                 poisonedBy ??= freshFailed;
             }
 
@@ -724,8 +724,8 @@ internal sealed partial class WarmSweep
                     sweep.UnnamedKills.TryAdd(m.Id, 0);
                 }
 
-                Interlocked.Increment(ref FirstTouchRead ? ref sweep.FirstTouchReadKills
-                    : ref UnreachedRecheck ? ref sweep.UnreachedOverturned : ref sweep.KillRechecksOverturned);
+                Interlocked.Increment(ref FirstTouchRead ? ref sweep.Reads.FirstTouch.Kills
+                    : ref UnreachedRecheck ? ref sweep.Reads.Unreached.Overturned : ref sweep.Reads.History.KillsOverturned);
             }
 
             return true;
@@ -745,7 +745,7 @@ internal sealed partial class WarmSweep
                 var ok = await sweep.ReplaysCleanTwiceAsync(lane.Worker, killer, span);
                 if (ok is { } vetted && sweep.replayable.TryAdd(killer, vetted) && !vetted)
                 {
-                    Interlocked.Increment(ref sweep.CleanReplayUnreplayable);
+                    Interlocked.Increment(ref sweep.Reads.Replay.Unreplayable);
                 }
 
                 passesAlone = ok == true;
@@ -776,7 +776,7 @@ internal sealed partial class WarmSweep
             fileControlClean = clean;
             if (!clean)
             {
-                Interlocked.Increment(ref sweep.FirstTouchReadsVoided);
+                Interlocked.Increment(ref sweep.Reads.FirstTouch.Voided);
                 (res, tests, tmo) = (warmPass, warmTests, warmTmo);
                 fileReadVoided = true;
                 // The warm pass tested nothing, and a survivor is reused on sight: the next run reads it again.
@@ -859,7 +859,7 @@ internal sealed partial class WarmSweep
 
             var unanswered = MutantDecision.SettleUnanswered(
                 new UnansweredReading(sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),
-                    lane.Worker.Prg, lane.Worker.LastRunStarted, sweep.LanesMax > 1, path,
+                    lane.Worker.Prg, lane.Worker.LastRunStarted, sweep.Runs.LanesMax > 1, path,
                     clock.ElapsedMilliseconds),
                 MeasureHardKill, BesideSpin);
             switch (unanswered.Kind)
@@ -877,7 +877,6 @@ internal sealed partial class WarmSweep
                     break;
                 case Settled.NoTestTwice:
                     sweep.ledger.Record(m.Id, unanswered.Verdict);
-                    Interlocked.Increment(ref sweep.NoTestTwice);
                     sweep.ReadAlone(m, confirmed: false);
                     TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
                     break;
@@ -885,11 +884,12 @@ internal sealed partial class WarmSweep
                     sweep.ledger.Record(m.Id, unanswered.Verdict);
                     if (sweep.sweepKind == SweepKind.AloneRescore)
                     {
-                        Interlocked.Increment(ref unanswered.Hung ? ref sweep.AloneHung : ref sweep.AloneCrashed);
+                        Interlocked.Increment(
+                            ref unanswered.Hung ? ref sweep.Runs.AloneHung : ref sweep.Runs.AloneCrashed);
                         sweep.ReadAlone(m, confirmed: true);
                     }
 
-                    Interlocked.Increment(ref sweep.CrashKilled);
+                    Interlocked.Increment(ref sweep.Runs.CrashKilled);
                     TraceVerdict(MutantStatus.Killed, unanswered.Trace, 0, 0);
                     sweep.HardKills.Add((m, envelope));
                     break;
@@ -907,23 +907,23 @@ internal sealed partial class WarmSweep
 
         private void SettleAnswered(RunResult r)
         {
-            Interlocked.Add(ref sweep.WarmMs, clock.ElapsedMilliseconds);
+            Interlocked.Add(ref sweep.Runs.WarmMs, clock.ElapsedMilliseconds);
             var settlement = MutantDecision.Settle(
                 new WarmReading(r, tests.Length, sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),
                     cleanReplayToCold, lane.Worker.Prg, lane.Worker.LastRunStarted,
-                    sweep.requeuedOnce.ContainsKey(m.Id), sweep.HeldForAlone.ContainsKey(m.Id), sweep.LanesMax > 1,
+                    sweep.requeuedOnce.ContainsKey(m.Id), sweep.HeldForAlone.ContainsKey(m.Id), sweep.Runs.LanesMax > 1,
                     path, tmo, clock.ElapsedMilliseconds,
                     WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun())),
                 BesideSpin);
             settled = settlement;
             if (settlement.Hung)
             {
-                Interlocked.Increment(ref sweep.AloneHung);
+                Interlocked.Increment(ref sweep.Runs.AloneHung);
             }
 
             if (settlement.CountsTimeout)
             {
-                Interlocked.Increment(ref sweep.TimeoutKilled);
+                Interlocked.Increment(ref sweep.Runs.TimeoutKilled);
             }
 
             var status = settlement.Verdict.Status;
@@ -949,16 +949,12 @@ internal sealed partial class WarmSweep
                     TraceVerdict(status, settlement.Trace, r.Passed, r.Failed);
                     break;
                 default:
-                    if (settlement.Kind == Settled.NoTestTwice)
+                    if (settlement.Kind == Settled.UnderRan)
                     {
-                        Interlocked.Increment(ref sweep.NoTestTwice);
-                    }
-                    else if (settlement.Kind == Settled.UnderRan)
-                    {
-                        Interlocked.Increment(ref sweep.UnderRanKilled);
+                        Interlocked.Increment(ref sweep.Runs.UnderRanKilled);
                         if (sweep.sweepKind == SweepKind.AloneRescore)
                         {
-                            Interlocked.Increment(ref sweep.AloneUnderRan);
+                            Interlocked.Increment(ref sweep.Runs.AloneUnderRan);
                         }
                     }
 
@@ -1011,7 +1007,6 @@ internal sealed partial class WarmSweep
                 && held > sweep.LaneCeilingBytes;
             if (overMemory)
             {
-                Interlocked.Increment(ref sweep.MemoryRecycles);
                 if (!sweep.auditPass && Interlocked.Exchange(ref sweep.memoryRecycleWarned, 1) == 0)
                 {
                     sweep.ui.Note(
@@ -1061,7 +1056,7 @@ internal sealed partial class WarmSweep
                 var ok = await sweep.ReplaysCleanTwiceAsync(lane.Worker, vet, span);
                 if (ok is false && sweep.replayable.TryAdd(vet, false))
                 {
-                    Interlocked.Increment(ref sweep.CleanReplayUnreplayable);
+                    Interlocked.Increment(ref sweep.Reads.Replay.Unreplayable);
                 }
                 else if (ok is true)
                 {
@@ -1093,14 +1088,14 @@ internal sealed partial class WarmSweep
                 return;
             }
 
-            Interlocked.Increment(ref sweep.TimeoutRequeues);
+            Interlocked.Increment(ref sweep.Runs.TimeoutRequeues);
             // The requeue WITHDRAWS this mutant's timeout verdict, so the timeout it
             // was counted for when it settled goes with it — the rerun
             // re-counts it if it times out again. Without this the summary's
             // "(N by timeout)" double-counts every requeued hang, and on a squeeze it
             // attributes a timeout to a mutant that ends up Survived. The UI tallies
             // already unwind in WarmRequeued.
-            Interlocked.Decrement(ref sweep.TimeoutKilled);
+            Interlocked.Decrement(ref sweep.Runs.TimeoutKilled);
             // And the VERDICT goes with the counter. Withdrawing it from the counters
             // alone would leave the ledger holding a Killed nobody stands behind: if
             // the rerun never happens — Ctrl-C drains the queue, or a burst recycle
@@ -1137,7 +1132,7 @@ internal sealed partial class WarmSweep
                 // sits too close to healthy cost for a completed run to reveal it first.
                 if (lane.Drift.CoopTimeout(m.Id))
                 {
-                    Interlocked.Increment(ref sweep.BurstRecycles);
+                    Interlocked.Increment(ref sweep.Runs.BurstRecycles);
                     return DriftVerdict.TimeoutBurst;
                 }
 
@@ -1156,7 +1151,7 @@ internal sealed partial class WarmSweep
             if (lane.Drift.Completed(lastRunMs,
                     sweep.budget.TryPredictedMs(ranUids, out var predicted) ? predicted : null))
             {
-                Interlocked.Increment(ref sweep.DriftRecycles);
+                Interlocked.Increment(ref sweep.Runs.DriftRecycles);
                 return DriftVerdict.SustainedDrift;
             }
 

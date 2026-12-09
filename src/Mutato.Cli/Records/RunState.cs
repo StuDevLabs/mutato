@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Mutato.Cli.Commands;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Setup;

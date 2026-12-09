@@ -1,4 +1,4 @@
-using Mutato.Cli.Commands;
+using Mutato.Cli.Infra;
 using Mutato.Cli.Model;
 using Mutato.Cli.Presentation;
 using Mutato.Cli.Setup;
@@ -43,12 +43,12 @@ internal static class RunReport
             ?? scans[0];
         ui.Verdicts(outcome);
         ui.Summary(new RunSummary(
-            Scored: outcome.Scored, Killed: outcome.Killed, TimeoutCoop: sweep.TimeoutKilled, TimeoutHard: sweep.CrashKilled,
+            Scored: outcome.Scored, Killed: outcome.Killed, TimeoutCoop: sweep.Runs.TimeoutKilled, TimeoutHard: sweep.Runs.CrashKilled,
             Survived: outcome.Survived, NoCoverage: outcome.NoCoverage,
             Score: outcome.Score, ThresholdBreak: plan.ThresholdBreak, ThresholdHigh: plan.Config.Thresholds?.High,
-            Workers: Math.Max(plan.Workers, sweep.LanesMax), Respawns: sweep.Respawns, WarmCovered: ctx.WarmCovered.Count,
-            MsPerMutant: ctx.WarmCovered.Count > sweep.CrashKilled
-                ? sweep.WarmMs / Math.Max(1, ctx.WarmCovered.Count - sweep.CrashKilled)
+            Workers: Math.Max(plan.Workers, sweep.Runs.LanesMax), Respawns: sweep.Runs.Respawns, WarmCovered: ctx.WarmCovered.Count,
+            MsPerMutant: ctx.WarmCovered.Count > sweep.Runs.CrashKilled
+                ? sweep.Runs.WarmMs / Math.Max(1, ctx.WarmCovered.Count - sweep.Runs.CrashKilled)
                 : 0,
             Cold: ctx.ColdCount,
             BuildS: t.Build.TotalSeconds, CoverageS: (t.Coverage - t.Build).TotalSeconds,
@@ -74,7 +74,7 @@ internal static class RunReport
             RecheckSkippedS: ctx.RecheckSkippedS,
             Unverified: outcome.Unverified,
             Leak: failing is [{ Leak: { } leak }] ? leak : null,
-            SystemicHardKills: sweep.SystemicHardKills,
+            SystemicHardKills: sweep.Runs.SystemicHardKills,
             Alone: sweep.Alone));
         if (ctx.Audit is { Clean: false } bad)
         {
@@ -125,20 +125,20 @@ internal static class RunReport
                     $"      #{d.Mutant.Id,-5} {d.Mutant.Location,-32} {d.First} → {d.Second}   ({d.InferredReason})");
             }
         }
-        if (sweep.Requeued > 0)
+        if (sweep.Runs.Requeued > 0)
         {
             // Passed-count gate: would-be survivors whose covering tests under-ran the coverage set
             // (test-id drift). Each was re-checked once; those still short were scored Killed,
             // not Survived. Surfaced so a systematic drift is visible, not a silent score shift.
             ui.Report(
-                $"  note      : {sweep.Requeued} would-be survivor(s) re-checked (covering tests under-ran); {sweep.UnderRanKilled} still short → scored Killed, not Survived (possible test-id drift)");
+                $"  note      : {sweep.Runs.Requeued} would-be survivor(s) re-checked (covering tests under-ran); {sweep.Runs.UnderRanKilled} still short → scored Killed, not Survived (possible test-id drift)");
         }
         // The drift watch fired. Said out loud because a silently-absorbed slowdown inflates
         // the score — and because these counters
         // are the surface the CI guard asserts stay at zero. Two lines, not one, because the two
         // halves fire independently: requeue-once is unconditional on a coop-timeout, so a
         // squeeze produces requeues with no recycle at all.
-        var rec = ctx.Sweep.Recycles;
+        var rec = ctx.Sweep.Runs.Recycles;
         if (rec.Drift + rec.Burst > 0)
         {
             ui.Report($"  note      : drift watch recycled {rec.Drift + rec.Burst} warm worker(s) mid-sweep "
@@ -182,15 +182,15 @@ internal static class RunReport
         {
             ui.Report(ctx.TypeInitFirst == 0
                 ? $"  note      : {warmFirst.Count} mutant(s) also hit outside any test ran warm first: "
-                    + $"{warmFirst.Count - ctx.Sweep.ColdConfirmations} killed there and again in a fresh worker, "
-                    + $"{ctx.Sweep.ColdConfirmations} went on to a cold full-suite run, the only thing that replays what ran "
-                    + $"outside a test ({ctx.Sweep.WarmFirstRechecks} kill(s) read twice)."
+                    + $"{warmFirst.Count - ctx.Sweep.Runs.ColdConfirmations} killed there and again in a fresh worker, "
+                    + $"{ctx.Sweep.Runs.ColdConfirmations} went on to a cold full-suite run, the only thing that replays what ran "
+                    + $"outside a test ({ctx.Sweep.Runs.WarmFirstRechecks} kill(s) read twice)."
                 // The type-initializer ones: a warm kill stands, and only the cold run runs every test that
                 // reads what the initializer built.
                 : $"  note      : {warmFirst.Count} mutant(s) also hit outside any test or run under a type initializer "
-                    + $"({ctx.TypeInitFirst}) ran warm first: {warmFirst.Count - ctx.Sweep.ColdConfirmations} killed there, "
-                    + $"{ctx.Sweep.ColdConfirmations} went on to a cold full-suite run, the only thing that replays what ran "
-                    + $"outside a test or every test that reads what an initializer built ({ctx.Sweep.WarmFirstRechecks} "
+                    + $"({ctx.TypeInitFirst}) ran warm first: {warmFirst.Count - ctx.Sweep.Runs.ColdConfirmations} killed there, "
+                    + $"{ctx.Sweep.Runs.ColdConfirmations} went on to a cold full-suite run, the only thing that replays what ran "
+                    + $"outside a test or every test that reads what an initializer built ({ctx.Sweep.Runs.WarmFirstRechecks} "
                     + "kill(s) read twice in a fresh worker).");
         }
         if (ctx.Cold.CountConfirmed > 0)
@@ -202,7 +202,7 @@ internal static class RunReport
         {
             ui.Report($"  note      : {offFlow.Count} mutant(s) hit where their test's async flow doesn't reach "
                 + "(a pool thread under ExecutionContext.SuppressFlow) were run warm on the test the host was running "
-                + $"then, with no cold run ({ctx.Sweep.OffFlowRechecks} kill(s) read twice in a fresh worker).");
+                + $"then, with no cold run ({ctx.Sweep.Runs.OffFlowRechecks} kill(s) read twice in a fresh worker).");
         }
         if (ctx.Cold.BailRechecks > 0)
         {
@@ -288,7 +288,9 @@ internal static class RunReport
                 TrustNotesOf(),
                 ctx.TargetOf,
                 ctx.Tests,
-                noScore: sweep.SystemicHardKills > 0 ? RunSummary.SystemicNoteFor(sweep.SystemicHardKills) : null));
+                noScore: sweep.Runs.SystemicHardKills > 0
+                    ? RunSummary.SystemicNoteFor(sweep.Runs.SystemicHardKills)
+                    : null));
             RunReporter.Current?.ReportWritten(hf);
         }
         // A detached run also keeps every mutant in a form its queries read: handle, change, verdict, tests.
@@ -297,19 +299,27 @@ internal static class RunReport
             reporter.WriteResults(RunResults.From(outcome, ctx.KeyCatalog ?? outcome.Catalog,
                 Directory.GetCurrentDirectory(), reportedCoverage ??= ctx.ReportedCoverage(),
                 ctx.Baselines ?? new Dictionary<string, double>(), ctx.Tests ?? ReportTests.None,
-                TrustNotesOf(), ctx.TargetOf, ctx.TargetFileName, sweep.TimeoutKilled + sweep.CrashKilled,
+                TrustNotesOf(), ctx.TargetOf, ctx.TargetFileName, sweep.Runs.TimeoutKilled + sweep.Runs.CrashKilled,
                 ctx.Aborted, divergent: ctx.Audit?.Divergences.Select(d => d.Mutant.Id).ToList()));
         }
         // Every warm run stuck with no test running, so nothing here is a result: 1, as an empty baseline exits.
-        return sweep.SystemicHardKills > 0 && !ctx.Aborted
+        return sweep.Runs.SystemicHardKills > 0 && !ctx.Aborted
             ? ExitCodes.NoResult
-            : ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak);
+            : ExitCode(outcome, ctx.Aborted, plan.ThresholdBreak);
 
         IReadOnlyList<string> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
-            ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked,
+            ctx.Sweep.Runs.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked,
             // Contained only when one suite failed its second pass, as the summary row says.
-            leakSpreads: failing.Count > 1, systemicHardKills: sweep.SystemicHardKills, alone: sweep.Alone);
+            leakSpreads: failing.Count > 1, systemicHardKills: sweep.Runs.SystemicHardKills, alone: sweep.Alone);
     }
+
+    /// <summary>The exit code for a run that reached the report. An abort wins over the gate:
+    /// a partial score says nothing about whether the full run would have cleared it.</summary>
+    public static int ExitCode(RunOutcome outcome, bool aborted, int? thresholdBreak) =>
+        aborted ? ExitCodes.Aborted
+            : ExitCodes.IsBelowBreak(outcome.Killed, outcome.Survived, outcome.NoCoverage, thresholdBreak,
+                outcome.Unverified) ? ExitCodes.BelowBreak
+                : ExitCodes.Completed;
 
     private static void WriteArtifact(string path, string content)
     {

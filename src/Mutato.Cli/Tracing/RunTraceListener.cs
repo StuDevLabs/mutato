@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using Mutato.Cli.Build;
 using Mutato.Cli.Presentation;
 
 namespace Mutato.Cli.Tracing;

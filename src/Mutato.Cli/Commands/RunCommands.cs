@@ -1,56 +1,12 @@
 using System.CommandLine;
 using System.Text.Json;
 using Mutato.Cli.History;
+using Mutato.Cli.Infra;
 using Mutato.Cli.Records;
 using Mutato.Cli.Setup;
 using Mutato.Cli.Sweep;
 
 namespace Mutato.Cli.Commands;
-
-/// <summary>A run's status as <c>mutato status --json</c> prints it: the run state, as it stands, with where to find
-/// the rest, and the end of the log when the run failed (usually the error).</summary>
-internal sealed record RunStatusView
-{
-    public required RunStatus Run
-    {
-        get; init;
-    }
-    public required bool Running
-    {
-        get; init;
-    }
-    public required string RunDir
-    {
-        get; init;
-    }
-    public required string Log
-    {
-        get; init;
-    }
-    public IReadOnlyList<string>? LogTail
-    {
-        get; init;
-    }
-    /// <summary>For a recheck: each mutant it was for, as the earlier run saw it and as this one does.</summary>
-    public IReadOnlyList<RecheckItem>? Recheck
-    {
-        get; init;
-    }
-
-    public static RunStatusView Of(string runDir, RunStatus status)
-    {
-        var live = RunStore.Live(status);
-        return new RunStatusView
-        {
-            Run = live,
-            Running = !RunPhase.IsFinal(live.Phase),
-            RunDir = runDir,
-            Log = RunStore.LogPath(runDir),
-            LogTail = live.Phase == RunPhase.Failed ? RunStore.LogTail(runDir) : null,
-            Recheck = MutantQueries.RecheckItems(runDir, live),
-        };
-    }
-}
 
 /// <summary>
 /// The detached-run commands: starting a run with <c>--detach</c>, and <c>status</c> and <c>cancel</c>, which
@@ -58,51 +14,6 @@ internal sealed record RunStatusView
 /// </summary>
 internal static class RunCommands
 {
-    /// <summary>The flags that scope what a run mutates. A detached run given none of them, here or in the config, is
-    /// scoped to the working tree's changes against the default branch.</summary>
-    public sealed record ScopeFlags(string? Since, string? Files, string? Filter, bool All, string? Config);
-
-    /// <summary>What a detached run should add to its flags for scope, and how to describe it; a refusal when no
-    /// scope can be found.</summary>
-    internal static (IReadOnlyList<string> Extra, string Label, string? Refusal) DefaultScope(string repoDir,
-        ScopeFlags flags)
-    {
-        var config = MutationConfig.TryPeek(flags.Config, repoDir);
-        if (config?.RenamedKeyErrors() is { Count: > 0 } renamed)
-        {
-            // The run would refuse it on load; say so now rather than hand back the id of a run that fails at once.
-            return ([], "", $"the config uses renamed keys ({string.Join("; ", renamed)})");
-        }
-        var since = flags.Since ?? config?.Since;
-        var files = flags.Files ?? (config?.Files is { Length: > 0 } globs ? string.Join(',', globs) : null);
-        var filter = flags.Filter ?? config?.Filter;
-        if (since is not null || files is not null || filter is not null)
-        {
-            var label = (filter, files) switch
-            {
-                ({ } f, { } g) => $"{f} in {g}",
-                ({ } f, null) => f,
-                (null, { } g) => g,
-                _ => null,
-            };
-            if (since is not null)
-            {
-                label = label is null ? $"changed since {since}" : $"{label}, changed since {since}";
-            }
-            return ([], label!, null);
-        }
-
-        if (flags.All)
-        {
-            return ([], "all types", null);
-        }
-
-        return HistoryStore.DefaultBranch(repoDir) is { } branch
-            ? (["--since", branch], $"changed since {branch} (the default scope)", null)
-            : ([], "", "no default branch found to scope the run to (a detached run with no scope mutates only the "
-                + "changes against it). Pass --since <ref>, --files or --filter, or --all for the whole repo.");
-    }
-
     /// <summary><c>mutato run --detach</c>: the flags as parsed (a response file expanded, <c>--x=y</c> split), minus
     /// the start's own options and any values given to them, so the run sees exactly the rest.</summary>
     internal static IReadOnlyList<string> ForwardedArgs(ParseResult pr, params Option[] startOnly)
@@ -127,17 +38,17 @@ internal static class RunCommands
     }
 
     /// <summary>Starts a detached run in <paramref name="repoDir"/> with the mutate flags <paramref name="args"/>,
-    /// scoped by default as <see cref="DefaultScope"/> says: the one start both the CLI and the MCP server use.</summary>
+    /// scoped by default as <see cref="DetachedRun.DefaultScope"/> says: the one start both the CLI and the MCP server use.</summary>
     public static (DetachedRun.StartResult Result, string Label) Start(string repoDir, IReadOnlyList<string> args,
-        ScopeFlags flags)
+        DetachedRun.ScopeFlags flags)
     {
-        var (extra, label, refusal) = DefaultScope(repoDir, flags);
+        var (extra, label, refusal) = DetachedRun.DefaultScope(repoDir, flags);
         return refusal is not null
             ? (new DetachedRun.StartResult(null, null, refusal), label)
             : (DetachedRun.Start(repoDir, [.. args, .. extra], label), label);
     }
 
-    public static int StartDetached(IReadOnlyList<string> args, ScopeFlags flags)
+    public static int StartDetached(IReadOnlyList<string> args, DetachedRun.ScopeFlags flags)
     {
         var repoDir = Directory.GetCurrentDirectory();
         var (result, label) = Start(repoDir, args, flags);

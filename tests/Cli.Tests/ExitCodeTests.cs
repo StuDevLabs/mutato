@@ -46,7 +46,7 @@ public class ExitCodeTests
     {
         // Hundreds of survivors at a healthy score, no thresholds set.
         await Assert.That(
-                ExitCodes.ForReport(Outcome(killed: 1474, survived: 573), aborted: false, thresholdBreak: null))
+                RunReport.ExitCode(Outcome(killed: 1474, survived: 573), aborted: false, thresholdBreak: null))
             .IsEqualTo(0);
     }
 
@@ -54,17 +54,17 @@ public class ExitCodeTests
     public async Task A_score_at_or_above_break_exits_0()
     {
         // 94% against Stryker's common break: 80.
-        await Assert.That(ExitCodes.ForReport(Outcome(94, 6), aborted: false, thresholdBreak: 80)).IsEqualTo(0);
+        await Assert.That(RunReport.ExitCode(Outcome(94, 6), aborted: false, thresholdBreak: 80)).IsEqualTo(0);
         // Exactly on the line clears it: break is "below this fails", as in Stryker.
-        await Assert.That(ExitCodes.ForReport(Outcome(80, 20), aborted: false, thresholdBreak: 80)).IsEqualTo(0);
+        await Assert.That(RunReport.ExitCode(Outcome(80, 20), aborted: false, thresholdBreak: 80)).IsEqualTo(0);
     }
 
     [Test]
     public async Task A_score_below_break_exits_2()
     {
-        await Assert.That(ExitCodes.ForReport(Outcome(79, 21), aborted: false, thresholdBreak: 80)).IsEqualTo(2);
+        await Assert.That(RunReport.ExitCode(Outcome(79, 21), aborted: false, thresholdBreak: 80)).IsEqualTo(2);
         // A 100% gate is "no survivors allowed", opt-in.
-        await Assert.That(ExitCodes.ForReport(Outcome(99, 1), aborted: false, thresholdBreak: 100)).IsEqualTo(2);
+        await Assert.That(RunReport.ExitCode(Outcome(99, 1), aborted: false, thresholdBreak: 100)).IsEqualTo(2);
     }
 
     [Test]
@@ -72,15 +72,15 @@ public class ExitCodeTests
     {
         // An empty scope has nothing to measure; uncovered mutants count as survived (0%) and fail the break gate.
         await Assert.That(
-            ExitCodes.ForReport(Outcome(0, 0, noCoverage: 5), aborted: false, thresholdBreak: 80)).IsEqualTo(2);
-        await Assert.That(ExitCodes.ForReport(RunOutcome.Empty, aborted: false, thresholdBreak: 80)).IsEqualTo(0);
+            RunReport.ExitCode(Outcome(0, 0, noCoverage: 5), aborted: false, thresholdBreak: 80)).IsEqualTo(2);
+        await Assert.That(RunReport.ExitCode(RunOutcome.Empty, aborted: false, thresholdBreak: 80)).IsEqualTo(0);
     }
 
     [Test]
     public async Task An_abort_exits_130_even_below_break()
     {
-        await Assert.That(ExitCodes.ForReport(Outcome(10, 90), aborted: true, thresholdBreak: 80)).IsEqualTo(130);
-        await Assert.That(ExitCodes.ForReport(Outcome(10, 0), aborted: true, thresholdBreak: null)).IsEqualTo(130);
+        await Assert.That(RunReport.ExitCode(Outcome(10, 90), aborted: true, thresholdBreak: 80)).IsEqualTo(130);
+        await Assert.That(RunReport.ExitCode(Outcome(10, 0), aborted: true, thresholdBreak: null)).IsEqualTo(130);
     }
 
     [Test]
@@ -91,7 +91,7 @@ public class ExitCodeTests
 
         var below = Outcome(79, 21);
         await Assert.That(ScoreLine(below, 80)).Contains("below break (80%) · exit 2");
-        await Assert.That(ExitCodes.ForReport(below, aborted: false, thresholdBreak: 80)).IsEqualTo(2);
+        await Assert.That(RunReport.ExitCode(below, aborted: false, thresholdBreak: 80)).IsEqualTo(2);
 
         var empty = RunOutcome.Empty;
         await Assert.That(ScoreLine(empty, 80)).Contains("no mutants");
@@ -103,7 +103,7 @@ public class ExitCodeTests
         var aborted = SummaryRenderer.Render(Summary(below, 80) with { Aborted = true }, color: false).First();
         await Assert.That(aborted).Contains("partial, exit 130");
         await Assert.That(aborted).DoesNotContain("exit 2");
-        await Assert.That(ExitCodes.ForReport(below, aborted: true, thresholdBreak: 80)).IsEqualTo(130);
+        await Assert.That(RunReport.ExitCode(below, aborted: true, thresholdBreak: 80)).IsEqualTo(130);
     }
 
     [Test]

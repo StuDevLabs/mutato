@@ -49,21 +49,21 @@ Each module has a folder and a namespace (`Mutato.Cli.<Module>`).
 
 | Module | Owns | Interface (sketch) | Today | Lines |
 |---|---|---|---|---|
-| **Commands** | Verbs, argument parsing, exit codes, printing a failure. The only module that ends the process. | `CliApp.BuildRoot()` | `CliApp` `Program` `ExitCodes` `MutateOptions` `RunCommands` `ProbeCommand` `DoctorCommand` `InitCommand` `McpServer` | 3,400 |
-| **Run** | The order of phases for one run, and nothing else: no policy, no counters, no output. | `RunAsync(RunPlan, IRunUi) → RunOutcome` | `Orchestrator` (`RunPlanAsync`, `ScoreAsync`) | 401 |
-| **Setup** | Which targets, suites, hosts and TFM a run uses: discovery, config, the init pickers, doctor. | `RunPlan.Resolve(MutateOptions)` | `ProjectDiscovery` `ProjectPicker` `MultiSelect` `MutationConfig` `MutatoDir` `Stryker*` `Doctor` `TfmPolicy` `SdkVersionComparer` `HostGate` `LinkedSources` `ServerModeProbe` `RunPlan` `Suite` (one suite of a run: its tests, targets, host, worker pool and ledger) | 6,165 |
-| **Scope** | Which mutants are in: `--since`, `--files`, filters. | `RunScope.Narrow(RunPlan, catalog)` | `GitScope` `AbbreviatedHash` `LineDiff` `GitDirs` `RunScope` | 1,109 |
-| **Build** | Instrumented builds, the catalog, output-folder copies, precompile. | `SuiteBuilds.Run(RunPlan) → BuiltSuites` | `SuiteBuilds` (every suite's build, and whether they make one run) `SuiteBuild` `RunBuild` `BuildTooling` `BuildTimeline` `InstrumentCache` `InstrumentationRecovery` `Precompile` `OutputFolder*` | 4,351 |
+| **Commands** | Verbs, argument parsing, printing a failure. The only module that ends the process. | `CliApp.BuildRoot()` | `CliApp` `Program` `RunCommands` `ProbeCommand` `DoctorCommand` `InitCommand` `McpServer` | 3,192 |
+| **Run** | The order of phases for one run, and nothing else: no policy, no counters, no output. | `RunAsync(RunPlan, IRunUi) → RunOutcome` | `Orchestrator` (`RunPlanAsync`, `ScoreAsync`) | 400 |
+| **Setup** | Which targets, suites, hosts and TFM a run uses: discovery, config, the init pickers, doctor. | `RunPlan.Resolve(MutateOptions)` | `ProjectDiscovery` `ProjectPicker` `MultiSelect` `MutationConfig` `MutatoDir` `Stryker*` `Doctor` `TfmPolicy` `SdkVersionComparer` `HostGate` `LinkedSources` `ServerModeProbe` `MutateOptions` (the parsed command line) `RunPlan` `Suite` (one suite of a run: its tests, targets, host, worker pool and ledger) | 6,237 |
+| **Scope** | Which mutants are in: `--since`, `--files`, filters. | `RunScope.Narrow(RunPlan, catalog)` | `GitScope` `AbbreviatedHash` `LineDiff` `GitDirs` `RunScope` | 1,110 |
+| **Build** | Instrumented builds, the catalog, output-folder copies, precompile. | `SuiteBuilds.Run(RunPlan) → BuiltSuites` | `SuiteBuilds` (every suite's build, and whether they make one run) `SuiteBuild` `RunBuild` `BuildTooling` `InstrumentCache` `InstrumentationRecovery` `Precompile` `OutputFolder*` | 4,151 |
 | **Coverage** | The baseline and coverage passes, and routing each mutant (warm, cold, first-touch, uncovered). | `SuiteCoverage.CoverAsync`, then `Route` | `SuiteCoverage` (the pass, its gates and refusals, memory sizing, routing) `CoverageMap` `FirstTouchScan` `BaselineFailures` `RecheckLeak` `SharedFailures` `IsolationAudit` `SuiteBaseline` `SuiteRoutes` | 2,288 |
 | **History** | Remembering verdicts between runs, and saying when one may be reused. | `SuiteHistory` (keys and priors), `RunObservations.Observe`/`Save` | `RunHistory` `HistoryStore` `TestCodeFingerprint` `VerdictEpoch` `IdBases` `RecheckMemory` `HistoryReuse` `SuiteHistory` (a suite's setup, what earlier runs left, what keys each mutant) `RunObservations` (what the run observed, over every suite) | 4,487 |
-| **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `new SuiteSweep(Suite, SuiteHistory, SuiteCoverage).RunAsync(...)` | `SuiteSweep` (one suite's sweep: reuse, the warm lanes, the cold phase beside them, the audit and rechecks) `SuiteRun` (a suite's phases as they hand each other on) `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` `WarmSweep` (its lanes read each mutant in a `MutantRead`) `WarmKills` `HeldKill` `SnapshotKill` `SweepStats` `ColdSweep` `ColdPhaseOutcome` `Rechecks` (the audit, shared-failure, snapshot and alone passes) | 8,367 |
-| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle(WarmReading) → Settlement`, `SuiteVerdicts.MergeRun` | `MutantDecision` (a warm reading, answered or not) `ColdDecision` (how a cold run ended) `RecheckPlan` `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `VerdictLedger` + the rest of the policy inside `MutantRead` | 1,489 |
-| **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `ReportSchema` `ReportTests` `MutantPresenter` `RunReport` `ReportContext` `SuiteReports` (the report over a run's suites, and the trace's totals) | 4,948 |
-| **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. With `Commands`, the only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `Out` `BuildProgress` | 5,326 |
-| **Tracing** | The opt-in run trace. | `RunTrace` | `RunTrace` `RunTraceListener` | 789 |
+| **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `new SuiteSweep(Suite, SuiteHistory, SuiteCoverage).RunAsync(...)` | `SuiteSweep` (one suite's sweep: reuse, the warm lanes, the cold phase beside them, the audit and rechecks) `SuiteRun` (a suite's phases as they hand each other on) `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` `WarmSweep` (its lanes read each mutant in a `MutantRead`) `WarmKills` `HeldKill` `SnapshotKill` `WarmRunStats` (how the warm runs went, frozen into `SweepStats`) `FreshReadStats` (the fresh reads, by what sent each mutant there) `SweepStats` `ColdSweep` `ColdPhaseOutcome` `Rechecks` (the audit, shared-failure, snapshot and alone passes) | 8,644 |
+| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons. | `MutantDecision.Settle(WarmReading) → Settlement`, `SuiteVerdicts.MergeRun` | `MutantDecision` (a warm reading, answered or not) `ColdDecision` (how a cold run ended) `RecheckPlan` `AloneRescore` `SuiteVerdicts` `VerdictReason` `VerdictLedger` + the rest of the policy inside `MutantRead` | 1,319 |
+| **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunStatusView` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `ReportSchema` `ReportTests` `MutantPresenter` `RunReport` `ReportContext` `TrustNotes` (the report's trust banner) `SuiteReports` (the report over a run's suites, and the trace's totals) | 5,194 |
+| **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. With `Commands`, the only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `Out` `BuildProgress` | 5,325 |
+| **Tracing** | The opt-in run trace. | `RunTrace` | `RunTrace` `RunTraceListener` `BuildTimeline` (a traced build) `ITracedWorker` | 1,002 |
 | **Model** | The in-memory mutant: identity, source span, status. Everything may reference it. | `Mutant`, `MutantStatus`, `SourceInfo` | `Mutant` `SweepKind` | 182 |
 | **Worker contract** | What both sides of the worker seam must agree on. Lives in `src/Mutato.Agent/Contract/`. | protocol records, exit codes, host registry | `WorkerProtocol` `TestSelection` `TestHostRegistry` `ColdBudget` `SuitePass` `SnapshotFiles` `AssemblyAttributes` `QuirkSwitches` | 1,813 |
-| **Infra** | Small file and process helpers. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` `ExitException` `Posix` | 549 |
+| **Infra** | Small file and process helpers, and what the exit codes mean. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` `ExitCodes` `ExitException` `Posix` | 594 |
 
 **Worker side** (`src/Mutato.Agent/`, outside the CLI): `AgentEntry` `HostFactory` `WarmHostLoop` `RunSink`
 `CarriedExceptions` `SuiteQuirks` `BindMissOdometer` `IsolatedMtpHost` and the five hosts. Its tests are
@@ -72,28 +72,26 @@ Each module has a folder and a namespace (`Mutato.Cli.<Module>`).
 ### Dependency direction
 
 ```
-Commands ──► Run ──► Setup, Scope, Build, Coverage, History, Sweep, Records
+Commands ──► Run ──► Setup, Scope, Build, Coverage, History, Sweep, Records, Presentation
                          │
                          ▼
-              Verdicts, Worker contract, Infra, Tracing
-
-Presentation: reached only through IRunUi, passed in by Commands.
+              Verdicts, Tracing, Infra, Model
 ```
 
 - No module references `Commands` or `Run`.
-- `Verdicts` references nothing but `Model` and the worker's `RunResult`, a plain record. That keeps verdict policy
-  unit-testable without a worker.
+- The modules of a run's phases may reference each other and the row below. `Presentation` is one of them: a module
+  speaks to the user through the run's UI (`IRunUi`), or through `SetupLog` and `Out` before the run UI exists or
+  after it stops (§ Effects at the edges), and `Presentation` renders the other modules' records.
+- `Verdicts` references nothing but `Model`. That keeps verdict policy unit-testable without a worker.
+- `Tracing` references `Model`, `Infra`, and `Presentation`'s `Out` for its own warnings. `Infra` and `Model`
+  reference no module.
+- The worker contract and `src/Shared` are open to every module: `Verdicts` reads the worker's `RunResult` and its
+  exit codes.
 - `Sweep` asks `Verdicts` what to do next. It doesn't decide.
 - The worker side references `Worker contract` and `HostContract` only.
 
-Where today's `using` lines break these rules, which is what steps 6 to 8 untangle:
-
-- `Run` is reached from `Commands` (allowed) and from `Sweep` (`WorkerPool`).
-- `Commands` is reached from `Run`, `Records`, `Setup` and `Presentation`.
-- `Verdicts` reaches `Build`, `Coverage`, `History` and `Sweep`: `TrustNotes` reads every module's counters,
-  and `AloneRescore` drives a lane.
-- `Presentation` is reached directly from `Build`, `Coverage`, `Setup`, `Records` and `Infra` (`AbortSignal`).
-- `Tracing` reaches `Build` and `Sweep`.
+`ModuleDependencyTests` checks the CLI's side of this. It compiles the CLI and fails on any name that binds to a
+module its row doesn't allow, with the file, the line, both modules and the name.
 
 ## Conventions
 
@@ -128,8 +126,11 @@ main type. Today `ColdBudget.cs` also holds `ColdVerdict` (the cold exit codes, 
 **State.**
 - A static class holds pure functions or constants. A module's mutable state lives in an instance that is
   passed in.
-- Each module owns a small stats record with its own summary line. This replaces `WarmSweep`'s ~45 public
-  counters, which are hand-summed in `SuiteReports`.
+- Each module owns a small stats record with its own summary line, which sums itself (`Plus`) so no caller adds
+  fields up by hand. The warm sweep counts into two structs of plain fields that a lane adds to with `Interlocked` on
+  the field: `WarmRunStats` (how its runs went, frozen into `SweepStats` for the report) and `FreshReadStats` (its
+  readings in a fresh worker, one part per reason: history, first-touch, unreached, clean replay, cold tries,
+  re-decided kills).
 - Types are `internal`. `public` means nothing in an executable.
 
 **Comments.** See `CODING_STANDARDS.md` § Comments.
@@ -168,7 +169,7 @@ Every step is a separate PR with no behaviour change, except 7 and 8.
 ## Decided
 
 - **Enforcement:** an assembly boundary at the worker seam (step 4). Everywhere else, namespaces plus one test
-  that checks the dependency direction above.
+  that checks the dependency direction above (`ModuleDependencyTests`).
 - **Issue numbers:** none in code, tests included. A regression test is named after the bug it pins, not the issue
   number.
 - **The `Mutato` library** goes: its files move into the CLI's modules (step 2), and the dashboard code is deleted.

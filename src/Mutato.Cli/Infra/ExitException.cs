@@ -13,12 +13,12 @@ internal sealed class ExitException(int exitCode, string message) : Exception(me
         get;
     } = exitCode;
 
-    /// <summary>A refusal: nothing trustworthy came of the run (<c>ExitCodes.NoResult</c>).</summary>
-    public static ExitException Refused(string message) => new(1, message);
+    /// <summary>A refusal: nothing trustworthy came of the run.</summary>
+    public static ExitException Refused(string message) => new(ExitCodes.NoResult, message);
 
     /// <summary>Lines said as one refusal.</summary>
     public static ExitException Refused(IEnumerable<string> lines) => Refused(string.Join(Environment.NewLine, lines));
 
-    /// <summary>Ctrl-C before anything was scored (<c>ExitCodes.Aborted</c>).</summary>
-    public static ExitException Aborted(string message) => new(130, message);
+    /// <summary>Ctrl-C before anything was scored.</summary>
+    public static ExitException Aborted(string message) => new(ExitCodes.Aborted, message);
 }

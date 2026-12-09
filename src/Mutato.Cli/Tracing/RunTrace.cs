@@ -1,8 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
-using Mutato.Cli.Build;
 using Mutato.Cli.Model;
-using Mutato.Cli.Sweep;
 
 namespace Mutato.Cli.Tracing;
 
@@ -186,7 +184,7 @@ internal static class RunTrace
 
     /// <summary>One RUN command. A mutant can have several, and <c>seq</c> counts them per worker
     /// because those readings are what show a worker going bad.</summary>
-    public static Activity? WarmRun(Activity? parent, int mutantId, int lane, Worker worker)
+    public static Activity? WarmRun(Activity? parent, int mutantId, int lane, ITracedWorker worker)
     {
         if (!Source.HasListeners())
         {
@@ -240,19 +238,28 @@ internal static class RunTrace
 
     public static Activity? ColdAdmission(Activity? mutant) => mutant is null ? null : Start(ColdAdmissionName, mutant);
 
-    public static void EndColdAdmission(Activity? span, TimeSpan slotWait, AdmissionWait wait)
+    /// <summary>How long a cold run waited to be admitted: for a slot, its turn, room on the CPU and in memory.
+    /// </summary>
+    public static void EndColdAdmission(Activity? span, TimeSpan slot, TimeSpan turn, TimeSpan cpu, TimeSpan memory)
     {
         if (span is null)
         {
             return;
         }
 
-        span.SetTag("slot_ms", slotWait.TotalMilliseconds);
-        span.SetTag("turn_ms", wait.Turn.TotalMilliseconds);
-        span.SetTag("cpu_ms", wait.Cpu.TotalMilliseconds);
-        span.SetTag("memory_ms", wait.Memory.TotalMilliseconds);
-        span.SetTag("limited_by", wait.LimitedBy(slotWait));
+        span.SetTag("slot_ms", slot.TotalMilliseconds);
+        span.SetTag("turn_ms", turn.TotalMilliseconds);
+        span.SetTag("cpu_ms", cpu.TotalMilliseconds);
+        span.SetTag("memory_ms", memory.TotalMilliseconds);
+        span.SetTag("limited_by", LimitedBy(slot, turn, cpu, memory));
         span.Stop();
+    }
+
+    /// <summary>Whichever held a cold run up most, counting the wait for a slot before admission.</summary>
+    public static string LimitedBy(TimeSpan slot, TimeSpan turn, TimeSpan cpu, TimeSpan memory)
+    {
+        var worst = new[] { (slot, "slot"), (turn, "turn"), (cpu, "cpu"), (memory, "memory") }.MaxBy(w => w.Item1);
+        return worst.Item1 >= TimeSpan.FromMilliseconds(1) ? worst.Item2 : "none";
     }
 
     public static Activity? ColdAttempt(Activity? mutant, int id, bool failFast, bool viaWorker) =>
@@ -261,10 +268,11 @@ internal static class RunTrace
             : Start(ColdAttemptName, mutant, Tag("id", id), Tag("fail_fast", failFast),
                 Tag("runner", viaWorker ? "worker" : "bare-exec"));
 
-    /// <summary>How one cold attempt ended. <paramref name="stdout"/> is a bare exec's output, the only
+    /// <summary>How one cold attempt ended. <paramref name="printed"/> is what a bare exec's output says, the only
     /// account of itself it gives; a cold worker reports on stderr instead.</summary>
     public static void EndColdAttempt(Activity span, MutantStatus status, bool hardKilled, int? exitCode, bool aborting,
-        (int Passed, int Failed)? workerCount, string? killedBy, string? detail, string? stallLine, string? stdout)
+        (int Passed, int Failed)? workerCount, string? killedBy, string? detail, string? stallLine,
+        PrintedTests? printed)
     {
         span.SetTag("status", status.ToString());
         span.SetTag("exit_code", exitCode);
@@ -281,11 +289,11 @@ internal static class RunTrace
         span.SetTag("killed_by", killedBy);
         span.SetTag("detail", detail);
         span.SetTag("stall", stallLine);
-        TagTestsRun(span, workerCount, stdout);
+        TagTestsRun(span, workerCount, printed);
         span.Stop();
     }
 
-    private static void TagTestsRun(Activity span, (int Passed, int Failed)? workerCount, string? stdout)
+    private static void TagTestsRun(Activity span, (int Passed, int Failed)? workerCount, PrintedTests? printed)
     {
         if (workerCount is { } count)
         {
@@ -296,21 +304,15 @@ internal static class RunTrace
             return;
         }
 
-        if (stdout is null)
+        if (printed is not { } output)
         {
             span.SetTag("tests_missing", "the process never said how far it got");
             return;
         }
 
-        ColdOutput output;
-        try
+        if (output.Unreadable is { } unreadable)
         {
-            output = ColdOutput.Parse(stdout);
-        }
-        catch (Exception e)
-        {
-            // This reads whatever a suite printed, and a trace must never fail a run.
-            span.SetTag("tests_missing", $"couldn't read the output ({e.GetType().Name})");
+            span.SetTag("tests_missing", unreadable);
             return;
         }
 
@@ -331,6 +333,11 @@ internal static class RunTrace
                 : "no summary in the output");
         }
     }
+
+    /// <summary>What a bare exec's stdout says about the tests it ran, as the trace tags it: the counts, or
+    /// <paramref name="Unreadable"/>, why the output couldn't be read.</summary>
+    public readonly record struct PrintedTests(int? Executed, int? Succeeded, int? Failed, string? FirstFailed,
+        bool StoppedByFailFast, string? LastActive, string? Unreadable = null);
 
     /// <summary>What a coverage pass went through, and how it ended, for naming a hang. Fed each
     /// line the reader saw on its way to the reply, and adds no reader or timer of its own.</summary>

@@ -794,7 +794,7 @@ internal sealed class McpTools(string defaultDir)
         }
 
         var (result, label) = RunCommands.Start(repoDir, cli,
-            new RunCommands.ScopeFlags(since, files is null ? null : string.Join(',', files), filter, all, null));
+            new DetachedRun.ScopeFlags(since, files is null ? null : string.Join(',', files), filter, all, null));
         if (result.Refusal is { } why)
         {
             return ToolResult.Error(why);

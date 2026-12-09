@@ -1,4 +1,5 @@
 using Mutato.Cli.History;
+using Mutato.Cli.Verdicts;
 
 namespace Mutato.Cli.Sweep;
 
@@ -8,7 +9,7 @@ internal static class WarmKills
     /// <summary>What a warm hard-kill is measured against, by which limit ended it (<paramref name="exitCode"/>
     /// null while the worker still runs). A worker that exited <see cref="WorkerExit.Overstay"/> ended itself
     /// when a test overstayed its own budget: <paramref name="overstay"/>, the least any covering test's budget leaves
-    /// over its baseline. One killed from outside (<see cref="KilledFromOutside"/>) says nothing, since a busy machine
+    /// over its baseline. One killed from outside (<see cref="HardKill.KilledFromOutside"/>) says nothing, since a busy machine
     /// does that too: a memory cap kills the largest process. Any other exit is a crash the mutant caused (a stack
     /// overflow aborts), which no budget inferred and no load fakes: the most there is.
     /// A worker still running when it ran out its whole budget is measured by that budget against the covering tests'
@@ -21,7 +22,7 @@ internal static class WarmKills
         if (exitCode is { } code)
         {
             return code == WorkerExit.Overstay ? overstay ?? 0
-                : KilledFromOutside(code) ? 0
+                : HardKill.KilledFromOutside(code) ? 0
                     : HistoryEntry.MaxOverrun;
         }
 
@@ -49,7 +50,7 @@ internal static class WarmKills
                 ? $"a test overstayed its own budget, and the worker ended itself (exit code {code})"
                 : code == int.MinValue
                     ? "the worker exited, with an exit code that can't be read"
-                    : KilledFromOutside(code)
+                    : HardKill.KilledFromOutside(code)
                         ? $"the worker was killed from outside ({ExitText(code)})"
                         + (code == 128 + 9 && !OperatingSystem.IsWindows() ? ", as a memory cap does" : "")
                         : $"the worker crashed ({ExitText(code)})";
@@ -87,12 +88,6 @@ internal static class WarmKills
         15 => "SIGTERM",
         _ => null,
     };
-
-    /// <summary>Whether a worker's exit code says something outside it ended it: a signal another process sends
-    /// (SIGKILL, as a memory cap does, SIGTERM, SIGINT, SIGHUP: 128 + the signal on Unix), a kill on Windows (-1), or a
-    /// code that couldn't be read.</summary>
-    internal static bool KilledFromOutside(int exitCode) =>
-        exitCode is 128 + 9 or 128 + 15 or 128 + 2 or 128 + 1 or -1 or int.MinValue;
 
     /// <summary>What a warm cooperative timeout is measured against. One answered before its whole budget was
     /// cancelled by a test overstaying its own budget: <paramref name="overstay"/>

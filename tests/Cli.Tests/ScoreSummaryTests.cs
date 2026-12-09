@@ -78,7 +78,7 @@ public class ScoreSummaryTests
         // NoCoverage counts as survived: 67.4% is below an 80% break gate.
         await Assert.That(Lines(Stateless(brk: 80))[0]).IsEqualTo(
             "  score     67.4% · below break (80%) · exit 2");
-        await Assert.That(ExitCodes.ForReport(Outcome(655, 76, noCoverage: 241), aborted: false, thresholdBreak: 80))
+        await Assert.That(RunReport.ExitCode(Outcome(655, 76, noCoverage: 241), aborted: false, thresholdBreak: 80))
             .IsEqualTo(2);
     }
 
@@ -107,9 +107,9 @@ public class ScoreSummaryTests
         // A --since diff touching only uncovered lines scores 0% and fails a positive break gate.
         var uncovered = Outcome(0, 0, noCoverage: 5);
         await Assert.That(Lines(Summary(uncovered, null))[0]).IsEqualTo("  score     0.0%");
-        await Assert.That(ExitCodes.ForReport(uncovered, aborted: false, thresholdBreak: 80)).IsEqualTo(2);
+        await Assert.That(RunReport.ExitCode(uncovered, aborted: false, thresholdBreak: 80)).IsEqualTo(2);
         // Only an empty scope has nothing to measure.
-        await Assert.That(ExitCodes.ForReport(RunOutcome.Empty, aborted: false, thresholdBreak: 80)).IsEqualTo(0);
+        await Assert.That(RunReport.ExitCode(RunOutcome.Empty, aborted: false, thresholdBreak: 80)).IsEqualTo(0);
         await Assert.That(Lines(Summary(RunOutcome.Empty, 80))[0]).IsEqualTo("  score     0.0% · no mutants");
     }
 
@@ -331,7 +331,7 @@ public class ScoreSummaryTests
         await Assert.That((o.Killed, o.Survived, o.Unverified)).IsEqualTo((8, 2, 2));
         await Assert.That(o.Score).IsEqualTo(80);
         // The gate reads the same score: 8 of 12 would be below a break of 70.
-        await Assert.That(ExitCodes.ForReport(o, aborted: false, thresholdBreak: 70)).IsEqualTo(ExitCodes.Completed);
+        await Assert.That(RunReport.ExitCode(o, aborted: false, thresholdBreak: 70)).IsEqualTo(ExitCodes.Completed);
 
         var lines = Lines(Summary(o, null) with { Unverified = o.Unverified, HtmlPath = "report.html" });
         await Assert.That(Row(lines, "untrusted")).IsEqualTo(
@@ -353,9 +353,9 @@ public class ScoreSummaryTests
         var onlyUnverified = ledger.Snapshot(catalog.Skip(8).ToList(), new HashSet<int> { 9, 10, 11, 12 });
         await Assert.That((onlyUnverified.Killed, onlyUnverified.Survived, onlyUnverified.Unverified)).IsEqualTo(
             (0, 0, 4));
-        await Assert.That(ExitCodes.ForReport(onlyUnverified, aborted: false, thresholdBreak: 60))
+        await Assert.That(RunReport.ExitCode(onlyUnverified, aborted: false, thresholdBreak: 60))
             .IsEqualTo(ExitCodes.BelowBreak);
-        await Assert.That(ExitCodes.ForReport(onlyUnverified, aborted: false, thresholdBreak: 0))
+        await Assert.That(RunReport.ExitCode(onlyUnverified, aborted: false, thresholdBreak: 0))
             .IsEqualTo(ExitCodes.Completed);
         var gated = Summary(onlyUnverified, 60) with { Unverified = onlyUnverified.Unverified };
         await Assert.That(SummaryRenderer.ScoreStyle(gated))
