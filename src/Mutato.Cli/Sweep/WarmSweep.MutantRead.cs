@@ -361,13 +361,20 @@ internal sealed partial class WarmSweep
         /// recheck moved the mutant.</param>
         private void PlanSurvivorRead(bool ranFresh)
         {
+            var firstTouchShelved = priors.FirstTouchLeftWarm && sweep.firstTouchShelf.IsShelved(FileOf(m));
             survivor = RecheckPlan.ForSurvivor(res, tests.Length, priors, sweep.sweepKind, carriedFrom > 0, ranFresh,
                 sweep.abort.IsCancellationRequested, UnreachedRecheckOn, FirstTouchReadOn, covering,
-                () => sweep.FileTests(m));
+                () => sweep.FileTests(m), firstTouchShelved);
             if (survivor.Unread)
             {
                 // Kept out of the history, so a later run reads it rather than reusing a pass that tested nothing.
                 sweep.Unread.TryAdd(m.Id, 0);
+            }
+
+            if (survivor.FirstTouchShelved)
+            {
+                Interlocked.Increment(ref sweep.Reads.FirstTouch.Shelved);
+                span?.SetTag("first_touch_read_shelved", true);
             }
 
             if (UnreachedRecheck)
@@ -697,35 +704,61 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
+            var controlPending = false;
             if (FreshRead && !freshReadToCold && FileRead && !sweep.abort.IsCancellationRequested
                 && freshEnd == FreshReadEnd.NamedKill)
             {
-                await ControlFileReadAsync();
+                sweep.firstTouchShelf.BeginControl(FileOf(m));
+                controlPending = true;
             }
 
-            // The run is aborting before a fresh read's failure was vetted: nothing vouches for the kill and no cold
-            // run will decide it, so it is left unscored rather than Killed once its path is named.
-            freshUnvetted = FreshRead && !freshReadToCold && freshEnd != FreshReadEnd.Passed
-                && sweep.abort.IsCancellationRequested
-                && !(freshEnd == FreshReadEnd.NamedKill
-                    && MutantDecision.KillStandsOnAbort(
-                        replayPassed,
-                        KillRecheckControlFails,
-                        FileRead,
-                        fileControlClean));
-            if (FreshRead && !freshReadToCold && !freshUnvetted && res is { } freshRun
-                && (freshRun.Failed > 0 || freshRun.Cancelled))
+            try
             {
-                // A file read's kill rests on tests the covering key the history keeps it under doesn't hold: the
-                // killer, or a sibling that set up what the killer read. An edit to one would leave a reused kill
-                // standing, so the history records the kill without its test, and the next run reads it again.
-                if (FileRead)
+                if (controlPending)
                 {
-                    sweep.UnnamedKills.TryAdd(m.Id, 0);
+                    await ControlFileReadAsync();
                 }
 
-                Interlocked.Increment(ref FirstTouchRead ? ref sweep.Reads.FirstTouch.Kills
-                    : ref UnreachedRecheck ? ref sweep.Reads.Unreached.Overturned : ref sweep.Reads.History.KillsOverturned);
+                // The run is aborting before a fresh read's failure was vetted: nothing vouches for the kill and no cold
+                // run will decide it, so it is left unscored rather than Killed once its path is named.
+                freshUnvetted = FreshRead && !freshReadToCold && freshEnd != FreshReadEnd.Passed
+                    && sweep.abort.IsCancellationRequested
+                    && !(freshEnd == FreshReadEnd.NamedKill
+                        && MutantDecision.KillStandsOnAbort(
+                            replayPassed,
+                            KillRecheckControlFails,
+                            FileRead,
+                            fileControlClean));
+                if (FreshRead && !freshReadToCold && !freshUnvetted && res is { } freshRun
+                    && (freshRun.Failed > 0 || freshRun.Cancelled))
+                {
+                    // A file read's kill rests on tests the covering key the history keeps it under doesn't hold: the
+                    // killer, or a sibling that set up what the killer read. An edit to one would leave a reused kill
+                    // standing, so the history records the kill without its test, and the next run reads it again.
+                    if (FileRead)
+                    {
+                        sweep.UnnamedKills.TryAdd(m.Id, 0);
+                    }
+
+                    if (FirstTouchRead)
+                    {
+                        sweep.firstTouchShelf.RecordKill(FileOf(m));
+                    }
+
+                    Interlocked.Increment(ref FirstTouchRead ? ref sweep.Reads.FirstTouch.Kills
+                        : ref UnreachedRecheck ? ref sweep.Reads.Unreached.Overturned : ref sweep.Reads.History.KillsOverturned);
+                }
+                else if (FirstTouchRead && !freshReadToCold && !freshUnvetted && freshEnd == FreshReadEnd.Passed)
+                {
+                    sweep.firstTouchShelf.RecordMiss(FileOf(m));
+                }
+            }
+            finally
+            {
+                if (controlPending)
+                {
+                    sweep.firstTouchShelf.EndControl(FileOf(m));
+                }
             }
 
             return true;
@@ -765,9 +798,10 @@ internal sealed partial class WarmSweep
         // it would without the read, rather than sending every mutant of the file to a cold run.
         private async Task ControlFileReadAsync()
         {
+            var file = FileOf(m);
             var controlStart = Stopwatch.GetTimestamp();
             var clean = await sweep.fileSetClean.GetOrAdd(
-                    FileOf(m),
+                    file,
                     _ => new(() => sweep.FileRunsCleanAsync(survivor.FileTests!, span)))
                 .Value;
             // The drift watch times the deciding run alone, as it does past a clean replay.
@@ -776,6 +810,7 @@ internal sealed partial class WarmSweep
             fileControlClean = clean;
             if (!clean)
             {
+                sweep.firstTouchShelf.RecordVoided(file);
                 Interlocked.Increment(ref sweep.Reads.FirstTouch.Voided);
                 (res, tests, tmo) = (warmPass, warmTests, warmTmo);
                 fileReadVoided = true;

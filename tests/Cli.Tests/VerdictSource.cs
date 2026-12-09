@@ -84,6 +84,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/Sweep/DriftDetector.cs",
         "src/Mutato.Cli/Sweep/ColdOutput.cs",
         "src/Mutato.Cli/Sweep/ColdProbePlan.cs",
+        "src/Mutato.Cli/Sweep/FirstTouchShelf.cs",
         "src/Mutato.Cli/Coverage/FirstTouchScan.cs",
         "src/Mutato.Cli/Coverage/SharedFailures.cs",
         "src/Mutato.Cli/Verdicts/AloneRescore.cs",

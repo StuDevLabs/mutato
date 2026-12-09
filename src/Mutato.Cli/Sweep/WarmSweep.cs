@@ -112,6 +112,9 @@ internal sealed partial class WarmSweep
     // per file the first time a read's kill needs it.
     private readonly ConcurrentDictionary<string, Lazy<Task<bool>>> fileSetClean = new(StringComparer.Ordinal);
 
+    // Per-file tally for first-touch reads: shelves further reads for a file once its earlier ones yielded no kills.
+    private readonly FirstTouchShelf firstTouchShelf = new();
+
     /// <summary>Kills a first-touch read decided: they rest on the file's tests, which the covering key doesn't
     /// hold, so the history records them with no killer and they are never reused.</summary>
     public readonly ConcurrentDictionary<int, byte> UnnamedKills = new();
@@ -162,8 +165,8 @@ internal sealed partial class WarmSweep
     /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying.</summary>
     public readonly ConcurrentDictionary<int, byte> KnownKillerMissed = new();
     /// <summary>Survivors the unreached recheck or the first-touch read would have read again but didn't
-    /// settle: it was off, the run aborted first, or the read was voided. The history leaves them unrecorded, so a
-    /// later run reads them rather than reusing a verdict that tested nothing.</summary>
+    /// settle: it was off, shelved for that file, the run aborted first, or the read was voided. The history leaves
+    /// them unrecorded, so a later run reads them rather than reusing a verdict that tested nothing.</summary>
     public readonly ConcurrentDictionary<int, byte> Unread = new();
 
     /// <summary>How the runs went, frozen into a <see cref="SweepStats"/> by <see cref="Stats"/>.</summary>

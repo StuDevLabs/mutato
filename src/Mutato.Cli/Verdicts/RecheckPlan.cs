@@ -67,11 +67,13 @@ internal enum SurvivorRead : byte
 /// <param name="UnreachedFirstFresh">Read first in a fresh worker, and its point ran in none of its tests: nothing
 /// was cached to answer for it, so a cold full-suite run decides.</param>
 /// <param name="Unread">A pass that tested nothing and that no read will check: kept out of the history.</param>
+/// <param name="FirstTouchShelved">A first-touch survivor skipped because its file's earlier reads yielded no kills.</param>
 internal readonly record struct SurvivorPlan(
     SurvivorRead Read,
     string[]? FileTests,
     bool UnreachedFirstFresh,
-    bool Unread)
+    bool Unread,
+    bool FirstTouchShelved = false)
 {
     /// <summary>The read runs the file's tests rather than the mutant's own.</summary>
     public bool FileRead => FileTests is not null;
@@ -112,9 +114,10 @@ internal static class RecheckPlan
     /// <paramref name="ranFresh"/> whether the mutant's first read was in a fresh worker.</summary>
     /// <param name="ownTests">The tests covering the mutant.</param>
     /// <param name="fileTests">The tests covering a warm mutant in its file, asked only for a first-touch mutant.</param>
+    /// <param name="firstTouchShelved">Whether first-touch reads are shelved for the mutant's file.</param>
     public static SurvivorPlan ForSurvivor(RunResult? res, int coveringTests, MutantPriors p, SweepKind kind,
         bool carried, bool ranFresh, bool aborting, bool unreachedRecheckOn, bool firstTouchReadOn, string[] ownTests,
-        Func<string[]> fileTests)
+        Func<string[]> fileTests, bool firstTouchShelved = false)
     {
         var none = new SurvivorPlan(SurvivorRead.None, null, false, false);
         if (carried || p.WarmFirst || res is not { Failed: 0, Cancelled: false } pass || pass.UnderRan(coveringTests))
@@ -144,13 +147,22 @@ internal static class RecheckPlan
                 return lastRunKill ? none with { Read = SurvivorRead.LastRunKill } : none with { Unread = true };
             }
 
+            if (lastRunKill)
+            {
+                return new SurvivorPlan(SurvivorRead.LastRunKill, fileTests(), false, false);
+            }
+
+            if (firstTouchShelved)
+            {
+                return none with { Unread = true, FirstTouchShelved = true };
+            }
+
             var file = fileTests();
             // A mutant already decided in a fresh worker gains nothing from the same tests there again, in the same
             // order (an order-dependent suite can tell two orders apart).
-            return lastRunKill ? new SurvivorPlan(SurvivorRead.LastRunKill, file, false, false)
-                : !ranFresh || !file.SequenceEqual(ownTests, StringComparer.Ordinal)
-                    ? new SurvivorPlan(SurvivorRead.FirstTouch, file, false, false)
-                    : none;
+            return !ranFresh || !file.SequenceEqual(ownTests, StringComparer.Ordinal)
+                ? new SurvivorPlan(SurvivorRead.FirstTouch, file, false, false)
+                : none;
         }
 
         return lastRunKill ? none with { Read = SurvivorRead.LastRunKill } : none;
