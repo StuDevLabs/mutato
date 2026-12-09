@@ -1,3 +1,5 @@
+using Mutato.Cli.Model;
+
 namespace Mutato.Cli.Verdicts;
 
 /// <summary>
@@ -8,6 +10,57 @@ namespace Mutato.Cli.Verdicts;
 /// </summary>
 internal static class VerdictReason
 {
+    /// <summary>Which path decided a warm verdict, the start of its reason: a re-read or re-decided mutant says how,
+    /// or one re-scored after a withdrawn timeout would read as a plain run.</summary>
+    /// <param name="cleanReplayed">Its kill's test failed again with no mutant active, and it was re-decided fresh.</param>
+    /// <param name="sharedRedecided">Its kill failed word for word as another mutant's did, and it was re-decided.</param>
+    /// <param name="carriedFrom">The earlier mutant whose failure its first reading carried, or 0.</param>
+    /// <param name="fileReadVoided">Its file read's tests failed with no mutant active too: the warm pass stands.</param>
+    /// <param name="trustedKill">A kill the history saw last run by the same test, kept without a second read.</param>
+    /// <param name="requeued">Re-scored after a cooperative timeout.</param>
+    public static string WarmPath(SweepKind kind, KillReread reread, SurvivorRead survivor, bool cleanReplayed,
+        bool sharedRedecided, int carriedFrom, bool fileReadVoided, bool trustedKill, bool requeued)
+    {
+        if (cleanReplayed)
+        {
+            return "fresh worker, re-decided after its failing test failed again with no mutant active";
+        }
+        if (sharedRedecided || kind == SweepKind.SharedFailureRecheck)
+        {
+            return "fresh worker, re-decided after failing word for word as another mutant's kill did";
+        }
+        if (carriedFrom > 0)
+        {
+            return $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}";
+        }
+
+        return reread switch
+        {
+            KillReread.WarmFirst => "fresh worker, a warm-first kill read a second time",
+            KillReread.OffFlow => "fresh worker, a kill hit off its test's flow read a second time",
+            KillReread.Survivor => "fresh worker, a kill of last run's survivor read a second time",
+            _ when fileReadVoided =>
+                "warm lane, a first-touch survivor left warm whose file read failed with no mutant active too",
+            _ => survivor switch
+            {
+                SurvivorRead.FirstTouch =>
+                    "fresh worker, a first-touch survivor left warm read a second time with its file's tests",
+                SurvivorRead.Unreached =>
+                    "fresh worker, a survivor whose own code didn't run in its warm run read a second time",
+                SurvivorRead.LastRunKill => "fresh worker, a survivor of last run's kill read a second time",
+                _ when trustedKill => "warm lane, the kill the run history saw last run, by the same test",
+                _ when requeued => "warm lane, re-scored after a cooperative timeout",
+                _ => kind switch
+                {
+                    SweepKind.SnapshotRecheck => "warm lane, re-decided alone after failing on a snapshot file",
+                    SweepKind.AloneRescore =>
+                        "warm lane, re-scored alone after a timeout kill beside other lanes or before any test started",
+                    _ => "warm lane",
+                },
+            },
+        };
+    }
+
     /// <summary>A completed warm run's reason. Under-runs and hard kills are worded at their own
     /// record sites — neither has a <see cref="RunResult"/> that tells the story. A cancelled run
     /// names both budgets that can cancel it, because RES does not say which one did: the run's

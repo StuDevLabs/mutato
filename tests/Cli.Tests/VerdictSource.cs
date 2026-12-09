@@ -85,6 +85,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/Verdicts/SuiteVerdicts.cs",
         "src/Mutato.Cli/Verdicts/VerdictLedger.cs",
         "src/Mutato.Cli/Verdicts/MutantDecision.cs",
+        "src/Mutato.Cli/Verdicts/RecheckPlan.cs",
     ];
 
     /// <summary>The repo checkout these tests were built from.</summary>

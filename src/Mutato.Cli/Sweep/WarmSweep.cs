@@ -1392,6 +1392,12 @@ internal sealed class WarmSweep
         }
     }
 
+    /// <summary>What the history and the routing say about <paramref name="m"/>, for <see cref="RecheckPlan"/>.</summary>
+    private MutantPriors PriorsOf(Mutant m) =>
+        new(confirmCold.Contains(m.Id), rereadKills.Contains(m.Id), typeInitFirst.Contains(m.Id),
+            trustedKills.Contains(m.Id), knownKillers.GetValueOrDefault(m.Id), survivedLastRun.Contains(m.Id),
+            killedLastRun.Contains(m.Id), FirstTouchLeftWarm.Contains(m.Id));
+
     private async Task DriveLaneAsync(int lane, LaneGap gap)
     {
         // A worker started for an empty queue only holds up the sweep's end: a lane added as the queue drained.
@@ -1583,10 +1589,11 @@ internal sealed class WarmSweep
             // poisoned for every later mutant too) and re-decide this mutant immediately in a
             // fresh one, where it is the first toucher. Not a requeue: the tail of the shared
             // queue lands on another warm lane, which has likely cached the same failure.
+            var priors = PriorsOf(m);
             int carriedFrom = 0;
-            if (res is { } c && c.CarriedFrom > 0 && (c.Failed > 0 || c.Cancelled))
+            if (RecheckPlan.IsCarried(res))
             {
-                carriedFrom = c.CarriedFrom;
+                carriedFrom = res!.Value.CarriedFrom;
                 Interlocked.Increment(ref CarriedRedecided);
                 if (!auditPass && Interlocked.Exchange(ref carriedWarned, 1) == 0)
                 {
@@ -1605,30 +1612,15 @@ internal sealed class WarmSweep
                     Interlocked.Increment(ref CarriedOverturned);
                 }
             }
-            // A warm-first mutant's kill only stands if it repeats in a fresh worker. Its
-            // alternative is a cold run that can answer for itself, so nothing forces us to keep
-            // a reading an earlier mutant may have caused. Mutants here sit in pooled and
-            // teardown state, where a lane's leftovers are likeliest to show. A hard-kill is
-            // re-read too: its worker is gone either way, and the cold run costs a whole suite.
-            // ... unless the history saw this kill before, by the same test: the verdict is Killed whichever
-            // reading caused it, so a second one would only repeat what both runs observed.
-            bool seenBefore = res is { Failed: > 0, Cancelled: false, KilledBy: { } by } && trustedKills.Contains(
-                m.Id)
-                && knownKillers.TryGetValue(m.Id, out var known) && Array.IndexOf(known, by) >= 0;
-            if (seenBefore && (rereadKills.Contains(m.Id) || confirmCold.Contains(m.Id)))
+            bool seenBefore = RecheckPlan.SeenBefore(res, priors);
+            if (seenBefore && (priors.RereadKill || priors.WarmFirst))
             {
                 Interlocked.Increment(ref KillsTrusted);
             }
-            bool offFlowRecheck = carriedFrom == 0 && rereadKills.Contains(m.Id) && !seenBefore
-                && !abort.IsCancellationRequested && res is not { Failed: 0, Cancelled: false };
-            bool warmFirstRecheck = carriedFrom == 0 && confirmCold.Contains(m.Id) && !typeInitFirst.Contains(m.Id)
-                && !seenBefore
-                && !abort.IsCancellationRequested && res is not { Failed: 0, Cancelled: false };
-            // A kill of a mutant last run saw survive repeats in a fresh worker too: a lane's leftovers
-            // can fail whichever test runs next, and recorded, such a kill flips the mutant.
-            bool survivorRecheck = carriedFrom == 0 && !warmFirstRecheck && !offFlowRecheck
-                && survivedLastRun.Contains(m.Id) && !abort.IsCancellationRequested
-                && res is not { Failed: 0, Cancelled: false };
+            var reread = RecheckPlan.ForKill(res, priors, carriedFrom > 0, abort.IsCancellationRequested);
+            bool warmFirstRecheck = reread == KillReread.WarmFirst;
+            bool offFlowRecheck = reread == KillReread.OffFlow;
+            bool survivorRecheck = reread == KillReread.Survivor;
             if (survivorRecheck)
             {
                 Interlocked.Increment(ref SurvivorRechecks);
@@ -1643,35 +1635,16 @@ internal sealed class WarmSweep
                     Interlocked.Increment(ref SurvivorKillsOverturned);
                 }
             }
-            // A survivor of a mutant last run saw killed, under the same code and tests, repeats in a fresh worker:
-            // a cache an earlier mutant filled in this worker can hide what the mutant changes, which a
-            // second unmutated pass doesn't always see (which test fills it first moves between runs).
-            bool killRecheck = carriedFrom == 0 && !confirmCold.Contains(m.Id) && killedLastRun.Contains(m.Id)
-                && !abort.IsCancellationRequested && res is { Failed: 0, Cancelled: false } survived
-                && !survived.UnderRan(tests.Length);
-            // A survivor whose own mutation point didn't run while it was active, in any of its passing tests or
-            // in some of them: its covering tests reached it in the coverage pass, but this worker holds what that code
-            // builds (a pattern cache, a table filled on first use) from an earlier mutant's run, so those passes tested
-            // nothing. It is read again in a fresh worker, where the mutant is active before anything is cached, and a
-            // kill there is vetted as a kill recheck's is. The first-touch scan finds code that runs only once per
-            // process; this finds what it can't: a cache keyed on input, which other tests keep reaching, and a
-            // suite the scan stands down on. The first-touch mutants it left warm over its budget
-            // are left out: they're already out of the score as unverified, and a fresh read decides few of them,
-            // since their covering tests are whichever filled the cache first; the first-touch read decides them.
-            bool unreachedSurvivor = !killRecheck && sweepKind == SweepKind.Scoring && !FirstTouchLeftWarm.Contains(
-                m.Id)
-                && carriedFrom == 0 && !confirmCold.Contains(m.Id) && !ranFresh && !abort.IsCancellationRequested
-                && res is { Failed: 0, Cancelled: false } untested && !untested.UnderRan(tests.Length)
-                && untested.Reach.UnreachedTests != 0;
-            bool unreachedRecheck = unreachedSurvivor && UnreachedRecheckOn;
-            // The same survivor, its point not run in any of its tests, read first in a fresh worker: that was
-            // the fresh read, and nothing was cached to answer for the point, so a cold full-suite run decides it.
-            bool unreachedFirstFresh = !killRecheck && UnreachedRecheckOn && sweepKind == SweepKind.Scoring
-                && !FirstTouchLeftWarm.Contains(m.Id) && carriedFrom == 0 && !confirmCold.Contains(m.Id) && ranFresh
-                && !abort.IsCancellationRequested && res is { Failed: 0, Cancelled: false } firstRead
-                && !firstRead.UnderRan(tests.Length) && firstRead.Reach.NeverRan;
-            if (unreachedSurvivor && !UnreachedRecheckOn)
+            var survivor = RecheckPlan.ForSurvivor(res, tests.Length, priors, sweepKind, carriedFrom > 0, ranFresh,
+                abort.IsCancellationRequested, UnreachedRecheckOn, FirstTouchReadOn, covTests[m.Id], () => FileTests(m));
+            bool killRecheck = survivor.Read != SurvivorRead.None;
+            bool unreachedRecheck = survivor.Read == SurvivorRead.Unreached;
+            bool firstTouchRead = survivor.Read == SurvivorRead.FirstTouch;
+            bool fileRead = survivor.FileRead;
+            bool unreachedFirstFresh = survivor.UnreachedFirstFresh;
+            if (survivor.Unread)
             {
+                // Kept out of the history, so a later run reads it rather than reusing a pass that tested nothing.
                 Unread.TryAdd(m.Id, 0);
             }
             if (unreachedRecheck)
@@ -1681,41 +1654,11 @@ internal sealed class WarmSweep
                 {
                     Interlocked.Increment(ref UnreachedNever);
                 }
-
-                killRecheck = true;
-            }
-
-            // A survivor among the first-touch mutants the scan left warm over its reroute budget: the warm
-            // worker held what its code builds before it was active, so its pass tested nothing. It is read again in
-            // a fresh worker, where the mutant is active before anything is cached, with every test covering a
-            // warm mutant in its source file: its own covering tests are whichever filled the cache first, seldom
-            // the one that would see it. A kill there is vetted as a kill recheck's is. A survivor stays unverified:
-            // a suite whose tests depend on what ran before them passes a subset in a
-            // fresh worker that the whole suite would fail. A first-touch survivor the history saw
-            // killed is read again already (killedLastRun), and with the same tests, since its killer may be one
-            // only the file's tests hold.
-            bool firstTouchSurvivor = sweepKind == SweepKind.Scoring && FirstTouchReadOn
-                && FirstTouchLeftWarm.Contains(m.Id) && carriedFrom == 0 && !confirmCold.Contains(m.Id)
-                && !abort.IsCancellationRequested && res is { Failed: 0, Cancelled: false } leftWarm
-                && !leftWarm.UnderRan(tests.Length);
-            var fileSet = firstTouchSurvivor ? FileTests(m) : [];
-            // A mutant already decided in a fresh worker gains nothing from the same tests there again, in the same
-            // order (an order-dependent suite can tell two orders apart).
-            bool firstTouchRead = firstTouchSurvivor && !killRecheck
-                && (!ranFresh || !fileSet.SequenceEqual(covTests[m.Id], StringComparer.Ordinal));
-            bool fileRead = firstTouchRead || (firstTouchSurvivor && killRecheck);
-            // Off, or the run aborting before the read: the survivor is kept out of the history, so a later run reads
-            // it rather than reusing a pass that tested nothing.
-            if ((!FirstTouchReadOn || abort.IsCancellationRequested) && sweepKind == SweepKind.Scoring && !killRecheck
-                && FirstTouchLeftWarm.Contains(m.Id) && carriedFrom == 0 && !confirmCold.Contains(m.Id)
-                && res is { Failed: 0, Cancelled: false } unread && !unread.UnderRan(tests.Length))
-            {
-                Unread.TryAdd(m.Id, 0);
             }
             var (warmTests, warmTmo) = (tests, tmo);
             // The tests the mutant's last run ran, for the drift watch's prediction.
             var ranUids = covTests[m.Id];
-            if (fileRead)
+            if (survivor.FileTests is { } fileSet)
             {
                 if (firstTouchRead)
                 {
@@ -1735,7 +1678,6 @@ internal sealed class WarmSweep
                 tests = budget.PerTestBudgets(fileSet, tmo);
                 ranUids = fileSet;
                 mutantSpan?.SetTag("first_touch_read", tests.Length);
-                killRecheck = true;
             }
 
             // The warm pass a file read starts from, which stands again if the read's tests fail with no mutant active.
@@ -2009,7 +1951,7 @@ internal sealed class WarmSweep
                 var controlStart = Stopwatch.GetTimestamp();
                 var clean = await fileSetClean.GetOrAdd(
                         FileOf(m),
-                        _ => new(() => FileRunsCleanAsync(fileSet, mutantSpan)))
+                        _ => new(() => FileRunsCleanAsync(survivor.FileTests!, mutantSpan)))
                     .Value;
                 // The drift watch times the deciding run alone, as it does past a clean replay.
                 lastRunAt += Stopwatch.GetTimestamp() - controlStart;
@@ -2080,36 +2022,8 @@ internal sealed class WarmSweep
             long lastRunMs = (long)Stopwatch.GetElapsedTime(lastRunAt).TotalMilliseconds;
             // Which path decided this verdict, for the report's statusReason: a mutant
             // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
-            var path = cleanReplayed
-                ? "fresh worker, re-decided after its failing test failed again with no mutant active"
-                : sharedRedecided || sweepKind == SweepKind.SharedFailureRecheck
-                    ? "fresh worker, re-decided after failing word for word as another mutant's kill did"
-                    : carriedFrom > 0
-                        ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
-                        : warmFirstRecheck
-                            ? "fresh worker, a warm-first kill read a second time"
-                            : offFlowRecheck
-                                ? "fresh worker, a kill hit off its test's flow read a second time"
-                                : survivorRecheck
-                                    ? "fresh worker, a kill of last run's survivor read a second time"
-                                    : fileReadVoided
-                                        ? "warm lane, a first-touch survivor left warm whose file read failed with no mutant active too"
-                                        : firstTouchRead
-                                            ? "fresh worker, a first-touch survivor left warm read a second time with its file's tests"
-                                            : unreachedRecheck
-                                                ? "fresh worker, a survivor whose own code didn't run in its warm run read a second time"
-                                                : killRecheck
-                                                    ? "fresh worker, a survivor of last run's kill read a second time"
-                                                    : seenBefore || replaySkippedTrusted
-                                                        ? "warm lane, the kill the run history saw last run, by the same test"
-                                                        : requeuedOnce.ContainsKey(m.Id)
-                                                            ? "warm lane, re-scored after a cooperative timeout"
-                                                            : sweepKind == SweepKind.SnapshotRecheck
-                                                                ? "warm lane, re-decided alone after failing on a snapshot file"
-                                                                : sweepKind == SweepKind.AloneRescore
-                                                                    ? "warm lane, re-scored alone after a timeout kill "
-                                                                    + "beside other lanes or before any test started"
-                                                                    : "warm lane";
+            var path = VerdictReason.WarmPath(sweepKind, reread, survivor.Read, cleanReplayed, sharedRedecided,
+                carriedFrom, fileReadVoided, seenBefore || replaySkippedTrusted, requeuedOnce.ContainsKey(m.Id));
 
             void TraceVerdict(
                 MutantStatus verdict,
