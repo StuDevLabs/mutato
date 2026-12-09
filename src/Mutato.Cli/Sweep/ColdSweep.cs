@@ -130,8 +130,8 @@ internal static class ColdSweep
                     }
                     if (known is not null)
                     {
-                        ledger.Record(m.Id, MutantStatus.Killed, killedBy: known.Uid,
-                            reason: $"{route(m)}: {known.Detail ?? "a test failed"} ({known.How}, alone in a fresh process)");
+                        var fresh = ColdDecision.FreshKill(known.Uid, known.Detail, known.How);
+                        ledger.Record(m.Id, fresh.Status, killedBy: fresh.KilledBy, reason: fresh.Reason(route(m)));
                         coldSpan?.SetTag("status", nameof(MutantStatus.Killed));
                         RunTrace.EndColdAdmission(admissionSpan, slotWait, default);
                         if (!quiet)
@@ -161,15 +161,11 @@ internal static class ColdSweep
 
                 // What the last bare exec printed about itself, for the confirmation below.
                 ColdOutput? lastOutput = null;
-                // The limit that ended the last attempt, for a hang: the stall window, the deadline or the hard
-                // kill. 0 when none did.
-                var hangLimitMs = 0;
-                // One cold attempt. Factored out because an apparent SURVIVOR from a bailing run
-                // cannot be believed until its count or a plain re-run says so — see the confirmation below.
-                async Task<(MutantStatus Status, string? Inferred, string? KilledBy, string? Evidence, SnapshotKill? Snapshot)> RunOneAsync(
-                    bool withBail)
+                // One cold attempt: what its process did, settled into a verdict. Factored out because an apparent
+                // SURVIVOR from a bailing run cannot be believed until its count or a plain re-run says so — see the
+                // confirmation below.
+                async Task<(ColdSettlement Verdict, SnapshotKill? Snapshot)> RunOneAsync(bool withBail)
                 {
-                    hangLimitMs = 0;
                     // A copy of the tests' folder no other process has run in, removed once the attempt
                     // is over (after its process, which is disposed first).
                     using var folder = pool.Folder.Fresh();
@@ -300,66 +296,19 @@ internal static class ColdSweep
                     // abort-triggered kill stays Pending — the exit was ours, not a verdict.
                     using var killAt = CancellationTokenSource.CreateLinkedTokenSource(abort);
                     killAt.CancelAfter(budget.HardKillMs);
-                    MutantStatus status;
-                    string? inferred = null, evidence = null;
+                    // A non-zero exit during an abort is ambiguous — a terminal-delivered Ctrl-C SIGINTs the
+                    // subprocess too — and so is a kill the abort caused; ColdDecision reads both as no verdict.
+                    ColdReading reading;
                     var hardKilled = false;
                     try
                     {
                         await cp.WaitForExitAsync(killAt.Token);
-                        // A non-zero exit during an abort is ambiguous — a terminal-delivered
-                        // Ctrl-C SIGINTs the subprocess too — so it stays Pending, never a
-                        // claimed kill. Exit 0 (the full suite ran green) is still trustworthy.
-                        status = cp.ExitCode != 0
-                            ? abort.IsCancellationRequested ? MutantStatus.Pending : MutantStatus.Killed
-                            : MutantStatus.Survived;
-                        // A mutant that hung and gave up on itself is a HANG, not a plain kill. Same
-                        // verdict either way, but the report should say which — an anonymous cold kill
-                        // would make a slow cold tail unreadable.
-                        if (status == MutantStatus.Killed)
-                        {
-                            if (cp.ExitCode == ColdVerdict.Stalled)
-                            {
-                                outcome.CountStalled();
-                                inferred = "stalled (no test completed inside the stall window)";
-                                hangLimitMs = budget.StallMs;
-                                evidence = $"stalled — no test completed inside the {budget.StallMs} ms stall window";
-                            }
-                            else if (cp.ExitCode == ColdVerdict.Incomplete)
-                            {
-                                outcome.CountDeadline();
-                                inferred = "ran past the cold deadline";
-                                hangLimitMs = budget.DeadlineMs;
-                                evidence = $"ran past the {budget.DeadlineMs} ms cold deadline";
-                            }
-                            else
-                            {
-                                // The exit-code contract is our cold worker's; a bare exec's runner has
-                                // its own (MTP's 3 is an aborted session, not empty discovery), so only
-                                // the code both agree on — 2, a failed test — is read for one.
-                                evidence = cp.ExitCode switch
-                                {
-                                    ColdVerdict.TestFailed => "a test failed",
-                                    ColdVerdict.DiscoveryEmpty when TestHostRegistry.Info(effHost).ColdViaWorker =>
-                                        "discovery found no tests",
-                                    _ => $"the test run exited {cp.ExitCode}",
-                                };
-                            }
-                        }
-                        else if (status == MutantStatus.Survived)
-                        {
-                            evidence = "the full suite passed";
-                        }
+                        reading = new ColdReading(cp.ExitCode, abort.IsCancellationRequested, viaWorker, null);
                     }
                     catch (OperationCanceledException)
                     {
                         hardKilled = true;
-                        status = abort.IsCancellationRequested ? MutantStatus.Pending : MutantStatus.Killed;
-                        if (status == MutantStatus.Killed)
-                        {
-                            inferred = "hard-killed at the cold budget";
-                            hangLimitMs = budget.HardKillMs;
-                            evidence = $"hard-killed at the {budget.HardKillMs} ms cold budget";
-                        }
+                        reading = new ColdReading(null, abort.IsCancellationRequested, viaWorker, null);
                     }
                     // The attempt is decided. Kill the whole tree (best-effort) and BOUND the
                     // stdout/stderr drain: a child that outlived the one-shot still holding the
@@ -375,7 +324,7 @@ internal static class ColdSweep
                     // Only a green run is read, and only all of it: a drain cut short by the grace above
                     // may have lost the summary, and then there is nothing to read.
                     lastOutput = null;
-                    if (!viaWorker && status == MutantStatus.Survived && so.IsCompletedSuccessfully)
+                    if (!viaWorker && reading.ExitCode == 0 && so.IsCompletedSuccessfully)
                     {
                         try
                         {
@@ -390,47 +339,62 @@ internal static class ColdSweep
                     // its kill stays attributed to the exit code alone.
                     (string Uid, string? Detail, string? SnapshotFile)? named;
                     SnapshotKill? namedSnapshots;
+                    (int Passed, int Failed)? ran;
+                    string? stalled;
                     lock (killerGate)
                     {
                         named = killer;
+                        (ran, stalled) = (testsRun, stallLine);
                         namedSnapshots = snapshotFailures.Count > 0
                             ? new SnapshotKill(m, snapshotFailures.ToList(), suiteFinished)
                             : null;
-                        if (attempt is not null)
-                        {
-                            RunTrace.EndColdAttempt(attempt, status, hardKilled, hardKilled ? null : cp.ExitCode, abort.IsCancellationRequested,
-                                testsRun, named?.Uid, named?.Detail, stallLine,
-                                !viaWorker && so.IsCompletedSuccessfully ? so.Result : null);
-                        }
                     }
-                    if (status == MutantStatus.Killed && inferred is null && named is { } by)
+                    var verdict = ColdDecision.Settle(
+                        reading with { Killer = named is { } k ? (k.Uid, k.Detail) : null },
+                        budget);
+                    if (verdict.Hang == ColdHang.Stalled)
                     {
-                        return (status, null, by.Uid, by.Detail ?? "a test failed", namedSnapshots);
+                        outcome.CountStalled();
+                    }
+                    else if (verdict.Hang == ColdHang.Deadline)
+                    {
+                        outcome.CountDeadline();
+                    }
+                    if (attempt is not null)
+                    {
+                        RunTrace.EndColdAttempt(attempt, verdict.Status, hardKilled, hardKilled ? null : cp.ExitCode,
+                            abort.IsCancellationRequested, ran, named?.Uid, named?.Detail, stalled,
+                            !viaWorker && so.IsCompletedSuccessfully ? so.Result : null);
+                    }
+                    if (verdict.KilledBy is not null)
+                    {
+                        return (verdict, namedSnapshots);
                     }
                     // A bare exec names no test, but its runner prints the failure.
-                    var printed = status == MutantStatus.Killed && inferred is null && so.IsCompletedSuccessfully
+                    var printed = verdict.Unnamed && so.IsCompletedSuccessfully
                         && SnapshotFiles.NameIn(so.Result) is not null;
                     // ... and the test it failed on, which names the kill when it resolves to one of this run's tests.
                     // Read apart from lastOutput, which is only ever a green run's.
-                    string? printedKiller = null;
-                    if (!viaWorker && status == MutantStatus.Killed && inferred is null && uidOfPrinted is not null
-                        && so.IsCompletedSuccessfully)
+                    if (!viaWorker && verdict.Unnamed && uidOfPrinted is not null && so.IsCompletedSuccessfully)
                     {
                         try
                         {
-                            printedKiller = ColdOutput.Parse(so.Result).FirstFailed is { } ff ? uidOfPrinted(ff) : null;
+                            verdict = verdict with
+                            {
+                                KilledBy = ColdOutput.Parse(so.Result).FirstFailed is { } ff ? uidOfPrinted(ff) : null,
+                            };
                         }
                         catch (Exception)
                         {
                             // Unreadable output names nobody; the kill stands on the exit code.
                         }
                     }
-                    return (status, inferred, printedKiller, evidence, printed
+                    return (verdict, printed
                         ? new SnapshotKill(m, [], SuiteFinished: false)
                         : null);
                 }
 
-                var (status, inferred, killedBy, evidence, snapshot) = await RunOneAsync(withBail: execBail.Length > 0);
+                var (verdict, snapshot) = await RunOneAsync(withBail: execBail.Length > 0);
                 // The warm loop's invariant, spelled for a process (WarmHostLoop's fail-fast rerun,
                 // MtpHost.FailFastMayDropFailure): a fail-fast abort can tear the session down before
                 // the failing result reaches the consumer AND before the EXIT CODE reflects it, which
@@ -440,7 +404,7 @@ internal static class ColdSweep
                 // less certain (no summary, a short or different count) is re-run exhaustively. Kills
                 // (non-zero) are never ambiguous — a bail cannot invent a failure — so they are never
                 // re-run.
-                if (execBail.Length > 0 && status == MutantStatus.Survived && !abort.IsCancellationRequested)
+                if (execBail.Length > 0 && verdict.Status == MutantStatus.Survived && !abort.IsCancellationRequested)
                 {
                     var why = lastOutput is null ? "no test summary" : lastOutput.WhyRerun(baselinePassed);
                     coldSpan?.SetTag("bail_recheck", why ?? "skipped: the whole suite passed");
@@ -451,23 +415,25 @@ internal static class ColdSweep
                     else
                     {
                         outcome.CountBailRecheck(why);
-                        (status, inferred, killedBy, evidence, snapshot) = await RunOneAsync(withBail: false);
+                        (verdict, snapshot) = await RunOneAsync(withBail: false);
                     }
                 }
 
                 // A hang's limit against what a clean cold run is expected to take.
-                ledger.Record(m.Id, status, inferredReason: inferred, killedBy: killedBy,
-                    reason: evidence is null ? null : $"{route(m)}: {evidence}",
-                    overrun: inferred is null ? 0 : RunHistory.Overrun(hangLimitMs, budget.ExpectedRunMs));
-                coldSpan?.SetTag("status", status.ToString());
-                coldSpan?.SetTag("inferred", inferred);
+                ledger.Record(m.Id, verdict.Status, inferredReason: verdict.Inferred, killedBy: verdict.KilledBy,
+                    reason: verdict.Reason(route(m)),
+                    overrun: verdict.Inferred is null
+                        ? 0
+                        : RunHistory.Overrun(verdict.HangLimitMs(budget), budget.ExpectedRunMs));
+                coldSpan?.SetTag("status", verdict.Status.ToString());
+                coldSpan?.SetTag("inferred", verdict.Inferred);
                 if (snapshot is not null)
                 {
                     outcome.SnapshotKills.Add(snapshot);
                 }
                 if (!quiet)
                 {
-                    ui.ColdFinished(m, status);
+                    ui.ColdFinished(m, verdict.Status);
                 }
             }
             catch (OperationCanceledException) when (abort.IsCancellationRequested)
