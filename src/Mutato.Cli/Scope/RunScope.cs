@@ -1,0 +1,123 @@
+using Mutato.Cli.Build;
+using Mutato.Cli.Infra;
+using Mutato.Cli.Model;
+using Mutato.Cli.Presentation;
+using Mutato.Cli.Records;
+using Mutato.Cli.Setup;
+using Mutato.Cli.Verdicts;
+
+namespace Mutato.Cli.Scope;
+
+/// <summary>The mutants a run's scope leaves in once its build is done, and a scope that leaves none, which ends the
+/// run before the baseline.</summary>
+internal static class RunScope
+{
+    /// <summary>The mutants of <paramref name="catalog"/> the run's scope leaves in. <paramref name="stop"/> is the
+    /// exit code the run ends with, after saying why, when it leaves none; null when it goes on, which under
+    /// --baseline-only it does with none left, so a caller goes by <paramref name="stop"/>, not the count.</summary>
+    public static IReadOnlyList<Mutant> Narrow(RunPlan plan, IReadOnlyList<Mutant> catalog,
+        IReadOnlyList<BuildOutput> builds, out int? stop)
+    {
+        stop = null;
+        // --since line filter: csc-mutato already skipped unchanged FILES (via
+        // MUTATO_SINCE_FILES; fsc-mutato doesn't read it and instruments the whole
+        // project — this filter is what keeps --since CORRECT there, at the cost of
+        // wasted instrumentation). Drop mutants whose span misses the changed LINE
+        // ranges. Before the warm/cold partition and coverage, so every downstream
+        // phase — reroutes, sweep, report — sees only in-scope mutants.
+        if (plan.SinceScope is { } sinceScope)
+        {
+            var total = catalog.Count;
+            catalog = catalog.Where(m => m.Source is null
+                || sinceScope.IntersectsChangedLines(m.Source.File, m.Source.StartLine, m.Source.EndLine)).ToList();
+            SetupLog.Fact(SetupFact.Scope,
+                $"  --since {plan.Since}: {catalog.Count} of {total} mutants intersect the changed lines",
+                $"{catalog.Count:N0} of {total:N0} mutants intersect lines changed since {RunCards.Esc(plan.Since!)}");
+            if (catalog.Count == 0 && !plan.BaselineOnly)
+            {
+                stop = SinceNothingToMutate(plan, "no mutants in the changed lines",
+                    GeneratedInScope(GeneratedSkips(builds), plan.Files, sinceScope.ChangedFiles));
+                return catalog;
+            }
+        }
+        // A build that left nothing to mutate stops here, before the baseline. --baseline-only still runs: its point is
+        // the suite green-check, not the mutants.
+        if (catalog.Count == 0 && !plan.BaselineOnly)
+        {
+            stop = NothingToMutate(plan,
+                NothingToMutateWhy(GeneratedInScope(GeneratedSkips(builds), plan.Files, null), plan.ScopeLabel()));
+        }
+        return catalog;
+    }
+
+    /// <summary>--since found nothing to run: report the empty scope as a pass (exit 0).
+    /// An empty Stryker JSON is still written when asked for, so CI report parsers see a
+    /// well-formed artifact; the HTML report is skipped — this message is the artifact.</summary>
+    public static int SinceNothingToMutate(RunPlan plan, string why, int generated = 0)
+    {
+        var baseSha = plan.SinceScope!.BaseSha;
+        var mergeBase = baseSha[..Math.Min(12, baseSha.Length)];
+        // Changed files skipped as generated are the one cause a flag undoes.
+        var hint = generated > 0
+            ? $"; {generated} changed file(s) were skipped as generated: pass --include-generated to mutate them"
+            : "";
+        Out.Say($"  --since {plan.Since}: {why} since merge-base {mergeBase} — nothing to mutate{hint}.");
+        // A detached run's status says so too, or `status` reads a bare "completed".
+        RunReporter.Current?.NothingToMutate($"{why} since {plan.Since}, merge-base {mergeBase}{hint}");
+        return WriteEmptyReport(plan);
+    }
+
+    /// <summary>What each target's compile skipped as generated. A target an earlier suite built is read again by a
+    /// later one, and a per-run sidecar only the first time, so each target's fullest record stands.</summary>
+    private static List<GeneratedSkip> GeneratedSkips(IEnumerable<BuildOutput> builds) =>
+        builds.SelectMany(b => b.Parts)
+            .GroupBy(p => p.Project, PathCanon.Comparer)
+            .Select(g => g.Select(p => p.Generated).MaxBy(s => s.Files.Count)!)
+            .ToList();
+
+    /// <summary>How many of the skipped generated files the run's scope would otherwise have mutated: those
+    /// <paramref name="files"/> (--files) matches, and, under --since, those in <paramref name="changed"/>. A generated
+    /// file outside the scope is no reason the scope is empty, so it earns no --include-generated hint.</summary>
+    internal static int GeneratedInScope(IReadOnlyList<GeneratedSkip> skipped, string? files,
+        IReadOnlyCollection<string>? changed)
+    {
+        var globs = FileGlob.Split(files);
+        var changedSet = changed is null ? null : new HashSet<string>(changed, PathCanon.Comparer);
+        return skipped.SelectMany(s => s.Files)
+            .Distinct(PathCanon.Comparer)
+            .Count(f => (globs.Length == 0 || globs.Any(g => FileGlob.Matches(g, f)))
+                && (changedSet is null || changedSet.Contains(f)));
+    }
+
+    /// <summary>Why a build left no mutants: the generated files in scope it skipped, when there are any, since
+    /// that is the one a flag undoes; otherwise the scope that held none.</summary>
+    internal static string NothingToMutateWhy(int generated, string scope) =>
+        generated > 0
+            ? $"no mutants in {scope} after skipping {generated} generated file(s): pass --include-generated to mutate them"
+            : $"no mutants in {scope}";
+
+    /// <summary>A build that left no mutants: said, and the run ends completed with an empty report, as a --since run
+    /// with nothing changed does. An empty scope passes unmeasured (<c>ExitCodes.IsBelowBreak</c>).</summary>
+    private static int NothingToMutate(RunPlan plan, string why)
+    {
+        SetupLog.Urgent($"mutato: {why} — nothing to mutate, so the run stops before the baseline.");
+        RunReporter.Current?.NothingToMutate(why);
+        return WriteEmptyReport(plan);
+    }
+
+    private static int WriteEmptyReport(RunPlan plan)
+    {
+        if (plan.Json is { } jf)
+        {
+            if (Path.GetDirectoryName(jf) is { Length: > 0 } dir)
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            File.WriteAllText(jf, ReportSchema.BuildReport(RunOutcome.Empty));
+            Out.Say($"  Stryker JSON: {jf}");
+        }
+
+        return 0;
+    }
+}

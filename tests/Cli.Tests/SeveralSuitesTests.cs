@@ -217,11 +217,11 @@ public class SeveralSuitesTests : IDisposable
         IReadOnlyList<string> suites = ["/r/a/A.Tests.csproj", "/r/a/A.Aot.Tests.csproj", "/r/b/B.Tests.csproj"];
         var dirs = new Dictionary<int, string> { [0] = "/r/a/bin", [1] = "/r/a/bin", [2] = "/r/b/bin" };
 
-        await Assert.That(Orchestrator.LeftOutOverlap(suites, dirs, new HashSet<int> { 1 }))
+        await Assert.That(SuiteBuilds.LeftOutOverlap(suites, dirs, new HashSet<int> { 1 }))
             .Contains("A.Aot.Tests.csproj and A.Tests.csproj both build into /r/a/bin");
-        await Assert.That(Orchestrator.LeftOutOverlap(suites, dirs, new HashSet<int> { 2 })).IsNull();
+        await Assert.That(SuiteBuilds.LeftOutOverlap(suites, dirs, new HashSet<int> { 2 })).IsNull();
         // Both sharers left out: no kept suite loads what either built.
-        await Assert.That(Orchestrator.LeftOutOverlap(suites, dirs, new HashSet<int> { 0, 1 })).IsNull();
+        await Assert.That(SuiteBuilds.LeftOutOverlap(suites, dirs, new HashSet<int> { 0, 1 })).IsNull();
     }
 
     /// <summary>A found suite left out for its build says why in one line: MSBuild's first error, without the node

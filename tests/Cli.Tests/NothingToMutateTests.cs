@@ -13,14 +13,14 @@ public class NothingToMutateTests
     [Test]
     public async Task Skipped_generated_files_name_the_flag()
     {
-        await Assert.That(Orchestrator.NothingToMutateWhy(1, "all types")).IsEqualTo(
+        await Assert.That(RunScope.NothingToMutateWhy(1, "all types")).IsEqualTo(
             "no mutants in all types after skipping 1 generated file(s): pass --include-generated to mutate them");
     }
 
     [Test]
     public async Task Without_a_skip_the_scope_is_the_reason()
     {
-        await Assert.That(Orchestrator.NothingToMutateWhy(0, "Widget*.cs")).IsEqualTo("no mutants in Widget*.cs");
+        await Assert.That(RunScope.NothingToMutateWhy(0, "Widget*.cs")).IsEqualTo("no mutants in Widget*.cs");
     }
 
     [Test]
@@ -34,7 +34,7 @@ public class NothingToMutateTests
             new(["/r/a/A.cs"], 1),
         ];
 
-        await Assert.That(Orchestrator.GeneratedInScope(skipped, files: null, changed: null)).IsEqualTo(3);
+        await Assert.That(RunScope.GeneratedInScope(skipped, files: null, changed: null)).IsEqualTo(3);
     }
 
     [Test]
@@ -42,8 +42,8 @@ public class NothingToMutateTests
     {
         GeneratedSkip[] skipped = [new(["/r/src/Widgets.g.cs"], 3)];
 
-        await Assert.That(Orchestrator.GeneratedInScope(skipped, "**/NoSuchFile.cs", null)).IsEqualTo(0);
-        await Assert.That(Orchestrator.GeneratedInScope(skipped, "Widgets*.cs", null)).IsEqualTo(1);
+        await Assert.That(RunScope.GeneratedInScope(skipped, "**/NoSuchFile.cs", null)).IsEqualTo(0);
+        await Assert.That(RunScope.GeneratedInScope(skipped, "Widgets*.cs", null)).IsEqualTo(1);
     }
 
     [Test]
@@ -51,8 +51,8 @@ public class NothingToMutateTests
     {
         GeneratedSkip[] skipped = [new(["/r/src/A.g.cs", "/r/src/B.g.cs"], 4)];
 
-        await Assert.That(Orchestrator.GeneratedInScope(skipped, null, ["/r/src/B.g.cs", "/r/src/Calc.cs"]))
+        await Assert.That(RunScope.GeneratedInScope(skipped, null, ["/r/src/B.g.cs", "/r/src/Calc.cs"]))
             .IsEqualTo(1);
-        await Assert.That(Orchestrator.GeneratedInScope(skipped, null, ["/r/src/Calc.cs"])).IsEqualTo(0);
+        await Assert.That(RunScope.GeneratedInScope(skipped, null, ["/r/src/Calc.cs"])).IsEqualTo(0);
     }
 }

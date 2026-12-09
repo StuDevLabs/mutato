@@ -29,33 +29,33 @@ reference to the agent, and the agent carries nothing extra into the suite's pro
 
 ## The CLI process today
 
-`Mutato.Cli` holds 43,007 of the 67,025 lines in `src/`, in one folder and namespace per module below. `Run/`'s
-`Orchestrator.cs` and `Orchestrator.Suite.cs` are 2,688 lines of that, and every other module has some code inside
-them. In `Sweep/`, `MutantRead` (1,135 lines) reads one warm mutant in named phases, and `DriveLaneAsync` only runs
-its lane's worker through the queue.
+`Mutato.Cli` holds 43,780 of the 67,798 lines in `src/`, in one folder and namespace per module below. `Run/`'s
+`Orchestrator.cs` (396 lines) only orders the phases. Each suite goes through them as a `SuiteRun`: the `Suite` its
+build settled (Setup), its `SuiteHistory`, its `SuiteCoverage` and its `SuiteSweep`, each its own module's. In
+`Sweep/`, `MutantRead` (1,135 lines) reads one warm mutant in named phases, and `DriveLaneAsync` only runs its lane's
+worker through the queue.
 
 ## Modules in the CLI process
 
-Each module has a folder and a namespace (`Mutato.Cli.<Module>`). Lines are today's files only, not counting
-what moves out of `Orchestrator`.
+Each module has a folder and a namespace (`Mutato.Cli.<Module>`).
 
 | Module | Owns | Interface (sketch) | Today | Lines |
 |---|---|---|---|---|
-| **Commands** | Verbs, argument parsing, exit codes, printing a failure. The only module that ends the process. | `CliApp.BuildRoot()` | `CliApp` `Program` `ExitCodes` `MutateOptions` `RunCommands` `ProbeCommand` `DoctorCommand` `InitCommand` `McpServer` | 3,369 |
-| **Run** | The order of phases for one run, and nothing else: no policy, no counters, no output. | `RunAsync(RunPlan, IRunUi) → RunOutcome` | `Orchestrator` (`RunPlanAsync`, `ScoreAsync`) | 2,681 → <500 |
-| **Setup** | Which targets, suites, hosts and TFM a run uses: discovery, config, the init pickers, doctor. | `RunPlan.Resolve(MutateOptions)` | `ProjectDiscovery` `ProjectPicker` `MultiSelect` `MutationConfig` `MutatoDir` `Stryker*` `Doctor` `TfmPolicy` `SdkVersionComparer` `HostGate` `LinkedSources` `ServerModeProbe` `RunPlan` | 5,768 |
-| **Scope** | Which mutants are in: `--since`, `--files`, filters. | `MutantScope From(...)` | `GitScope` `AbbreviatedHash` `LineDiff` `GitDirs` | 1,015 |
-| **Build** | Instrumented builds, the catalog, output-folder copies, precompile. | `SuiteBuild.Run(RunPlan) → BuildOutput`, `RunBuild.Join` | `SuiteBuild` `RunBuild` `BuildTooling` `BuildTimeline` `InstrumentCache` `InstrumentationRecovery` `Precompile` `OutputFolder*` | 4,068 |
-| **Coverage** | The baseline and coverage passes, and routing each mutant (warm, cold, first-touch, uncovered). | `CoverAsync(Suite, RunBuild) → SuiteCoverage` | `CoverageMap` `FirstTouchScan` `BaselineFailures` `RecheckLeak` `SharedFailures` `IsolationAudit` `SuiteBaseline` `SuiteRoutes` + `SuiteRun.CoverAsync`/`Mine` | 1,900 |
-| **History** | Remembering verdicts between runs, and saying when one may be reused. | `Priors For(MutantKey)`, `Reuse(...)`, `Save(...)` | `RunHistory` `HistoryStore` `TestCodeFingerprint` `VerdictEpoch` `IdBases` `RecheckMemory` `HistoryReuse` + `MergeObserved` | 3,975 |
-| **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `SweepAsync(SuiteCoverage, Priors) → readings` | `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` `WarmSweep` (its lanes read each mutant in a `MutantRead`) `WarmKills` `HeldKill` `SnapshotKill` `SweepStats` `ColdSweep` `ColdPhaseOutcome` `Rechecks` (the audit, shared-failure, snapshot and alone passes) | 7,561 |
-| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle(WarmReading) → Settlement`, `SuiteVerdicts.Merge` | `MutantDecision` (a warm reading, answered or not) `RecheckPlan` `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `VerdictLedger` + the rest of the policy inside `MutantRead` | 1,120 |
-| **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `ReportSchema` `ReportTests` `MutantPresenter` `RunReport` `ReportContext` | 4,742 |
-| **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. With `Commands`, the only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `Out` `BuildProgress` | 5,310 |
-| **Tracing** | The opt-in run trace. | `RunTrace` | `RunTrace` `RunTraceListener` | 784 |
+| **Commands** | Verbs, argument parsing, exit codes, printing a failure. The only module that ends the process. | `CliApp.BuildRoot()` | `CliApp` `Program` `ExitCodes` `MutateOptions` `RunCommands` `ProbeCommand` `DoctorCommand` `InitCommand` `McpServer` | 3,400 |
+| **Run** | The order of phases for one run, and nothing else: no policy, no counters, no output. | `RunAsync(RunPlan, IRunUi) → RunOutcome` | `Orchestrator` (`RunPlanAsync`, `ScoreAsync`) | 401 |
+| **Setup** | Which targets, suites, hosts and TFM a run uses: discovery, config, the init pickers, doctor. | `RunPlan.Resolve(MutateOptions)` | `ProjectDiscovery` `ProjectPicker` `MultiSelect` `MutationConfig` `MutatoDir` `Stryker*` `Doctor` `TfmPolicy` `SdkVersionComparer` `HostGate` `LinkedSources` `ServerModeProbe` `RunPlan` `Suite` (one suite of a run: its tests, targets, host, worker pool and ledger) | 6,165 |
+| **Scope** | Which mutants are in: `--since`, `--files`, filters. | `RunScope.Narrow(RunPlan, catalog)` | `GitScope` `AbbreviatedHash` `LineDiff` `GitDirs` `RunScope` | 1,109 |
+| **Build** | Instrumented builds, the catalog, output-folder copies, precompile. | `SuiteBuilds.Run(RunPlan) → BuiltSuites` | `SuiteBuilds` (every suite's build, and whether they make one run) `SuiteBuild` `RunBuild` `BuildTooling` `BuildTimeline` `InstrumentCache` `InstrumentationRecovery` `Precompile` `OutputFolder*` | 4,351 |
+| **Coverage** | The baseline and coverage passes, and routing each mutant (warm, cold, first-touch, uncovered). | `SuiteCoverage.CoverAsync`, then `Route` | `SuiteCoverage` (the pass, its gates and refusals, memory sizing, routing) `CoverageMap` `FirstTouchScan` `BaselineFailures` `RecheckLeak` `SharedFailures` `IsolationAudit` `SuiteBaseline` `SuiteRoutes` | 2,288 |
+| **History** | Remembering verdicts between runs, and saying when one may be reused. | `SuiteHistory` (keys and priors), `RunObservations.Observe`/`Save` | `RunHistory` `HistoryStore` `TestCodeFingerprint` `VerdictEpoch` `IdBases` `RecheckMemory` `HistoryReuse` `SuiteHistory` (a suite's setup, what earlier runs left, what keys each mutant) `RunObservations` (what the run observed, over every suite) | 4,487 |
+| **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `new SuiteSweep(Suite, SuiteHistory, SuiteCoverage).RunAsync(...)` | `SuiteSweep` (one suite's sweep: reuse, the warm lanes, the cold phase beside them, the audit and rechecks) `SuiteRun` (a suite's phases as they hand each other on) `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` `WarmSweep` (its lanes read each mutant in a `MutantRead`) `WarmKills` `HeldKill` `SnapshotKill` `SweepStats` `ColdSweep` `ColdPhaseOutcome` `Rechecks` (the audit, shared-failure, snapshot and alone passes) | 8,401 |
+| **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle(WarmReading) → Settlement`, `SuiteVerdicts.MergeRun` | `MutantDecision` (a warm reading, answered or not) `RecheckPlan` `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `VerdictLedger` + the rest of the policy inside `MutantRead` | 1,384 |
+| **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `ReportSchema` `ReportTests` `MutantPresenter` `RunReport` `ReportContext` `SuiteReports` (the report over a run's suites, and the trace's totals) | 4,948 |
+| **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. With `Commands`, the only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `Out` `BuildProgress` | 5,326 |
+| **Tracing** | The opt-in run trace. | `RunTrace` | `RunTrace` `RunTraceListener` | 789 |
 | **Model** | The in-memory mutant: identity, source span, status. Everything may reference it. | `Mutant`, `MutantStatus`, `SourceInfo` | `Mutant` `SweepKind` | 182 |
 | **Worker contract** | What both sides of the worker seam must agree on. Lives in `src/Mutato.Agent/Contract/`. | protocol records, exit codes, host registry | `WorkerProtocol` `TestSelection` `TestHostRegistry` `ColdBudget` `SuitePass` `SnapshotFiles` `AssemblyAttributes` `QuirkSwitches` | 1,813 |
-| **Infra** | Small file and process helpers. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` `ExitException` `Posix` | 525 |
+| **Infra** | Small file and process helpers. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` `ExitException` `Posix` | 549 |
 
 **Worker side** (`src/Mutato.Agent/`, outside the CLI): `AgentEntry` `HostFactory` `WarmHostLoop` `RunSink`
 `CarriedExceptions` `SuiteQuirks` `BindMissOdometer` `IsolatedMtpHost` and the five hosts. Its tests are
@@ -121,7 +121,7 @@ main type. Today `ColdBudget.cs` also holds `ColdVerdict` (the cold exit codes, 
 - A static class holds pure functions or constants. A module's mutable state lives in an instance that is
   passed in.
 - Each module owns a small stats record with its own summary line. This replaces `WarmSweep`'s ~45 public
-  counters, which are hand-summed in `Orchestrator.Suite`.
+  counters, which are hand-summed in `SuiteReports`.
 - Types are `internal`. `public` means nothing in an executable.
 
 **Comments.** See `CODING_STANDARDS.md` § Comments.
@@ -151,7 +151,10 @@ Every step is a separate PR with no behaviour change, except 7 and 8.
    read, with its own tests), then `Lane` + `MutantDecision`, then the cold phase. `MutantDecision.Settle` and
    `SettleUnanswered` decide a warm reading, answered or not, and the fresh-read vetting rules (`FreshRead`,
    `KillRecheckStands`, `KillStandsOnAbort`) sit beside them. `RecheckPlan` picks the rechecks a reading gets
-   (`ForKill`, then `ForSurvivor`). The lane still runs them and sequences the vetting's control runs.
+   (`ForKill`, then `ForSurvivor`). The lane still runs them and sequences the vetting's control runs. Then `Run`
+   shrinks to the phase order: each suite's phases are `Suite` (Setup), `SuiteHistory`, `SuiteCoverage` and
+   `SuiteSweep`, and the run's end is `SuiteVerdicts.MergeRun`, `RunObservations` and `SuiteReports`. Left: the
+   cold phase's typed hand-off.
 8. **Effects at the edges**: process exits and console writes move to `Commands` and `Presentation`. Done.
 
 ## Decided
