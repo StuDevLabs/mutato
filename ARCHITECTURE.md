@@ -50,11 +50,11 @@ what moves out of `Orchestrator`.
 | **Sweep** | Lanes, workers, the cold phase, admission, budgets and memory: getting readings. | `SweepAsync(SuiteCoverage, Priors) → readings` | `WorkerPool` `LaneSizing` `CpuTopology` `MemoryLimit` `MemoryPlan` `ColdAdmission` `ColdProbePlan` `SweepBudget` `SpinWatch` `DriftDetector` `WarmTimeShare` `SweepEta` `TestHostEnv` `ColdOutput` `WarmSweep` (with `DriveLaneAsync`) `WarmKills` `HeldKill` `SnapshotKill` `SweepStats` `ColdSweep` `ColdPhaseOutcome` `Rechecks` (the audit, shared-failure, snapshot and alone passes) | 7,561 |
 | **Verdicts** | Turning readings and priors into a verdict, with no I/O: `MutantDecision` (#723), suite merge, reasons, trust notes. | `MutantDecision.Settle(WarmReading) → Settlement`, `SuiteVerdicts.Merge` | `MutantDecision` (a warm reading, answered or not) `AloneRescore` `SuiteVerdicts` `VerdictReason` `TrustNotes` `VerdictLedger` + the rest of the policy inside `DriveLaneAsync` | 1,120 |
 | **Records** | What a run leaves behind, and reading it back: results, state, detached runs, queries, HTML and JSON reports. | `RunResults` write/read, `RunQueries`, `MutantQueries` | `RunResults` `RunState` `RunQueries` `MutantQueries` `CoveringTests` `DetachedRun` `RunReporter` `HtmlReport` `ReportSchema` `ReportTests` `MutantPresenter` `RunReport` `ReportContext` | 4,742 |
-| **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. The only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `BuildProgress` | 5,310 |
+| **Presentation** | Everything the user sees during a run: terminal, GUI feed, mascot. With `Commands`, the only module that writes to the console. | `IRunUi` events | `RunUi` `LiveRunUi` `GuiRunUi` `GuiSession` `GuiFeed` `RunCards` `RunSummary` `Mascot*` `CursorGuard` `SetupLog` `Out` `BuildProgress` | 5,310 |
 | **Tracing** | The opt-in run trace. | `RunTrace` | `RunTrace` `RunTraceListener` | 784 |
 | **Model** | The in-memory mutant: identity, source span, status. Everything may reference it. | `Mutant`, `MutantStatus`, `SourceInfo` | `Mutant` `SweepKind` | 182 |
 | **Worker contract** | What both sides of the worker seam must agree on. Lives in `src/Mutato.Agent/Contract/`. | protocol records, exit codes, host registry | `WorkerProtocol` `TestSelection` `TestHostRegistry` `ColdBudget` `SuitePass` `SnapshotFiles` `AssemblyAttributes` `QuirkSwitches` | 1,813 |
-| **Infra** | Small file and process helpers. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` `Posix` | 525 |
+| **Infra** | Small file and process helpers. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` `ExitException` `Posix` | 525 |
 
 **Worker side** (`src/Mutato.Agent/`, outside the CLI): `AgentEntry` `HostFactory` `WarmHostLoop` `RunSink`
 `CarriedExceptions` `SuiteQuirks` `BindMissOdometer` `IsolatedMtpHost` and the five hosts. Its tests are
@@ -108,10 +108,12 @@ main type. Today `ColdBudget.cs` also holds `ColdVerdict` (the cold exit codes, 
 `RunState.cs` and `SuitePass.cs` have no type of their name.
 
 **Effects at the edges.**
-- Only `Commands` ends the process. Today `BuildTooling` calls `Environment.Exit` five times and `MutationConfig`
-  three. They should throw one exception type that carries the exit code and message, and `CliApp` should handle it.
-- Only `Presentation` writes to the terminal. Today `BuildTooling` has 25 `Console` writes, `Orchestrator` 33 and
-  `GitScope` 7.
+- Only `Commands` ends the process. A module that has to stop the run throws `ExitException`, which carries the
+  exit code and message, and `CliApp` prints the message and returns the code. The one exception is a second
+  Ctrl-C, which `AbortSignal` ends from the signal's own thread.
+- Only `Presentation` and `Commands` (a verb's own output) write to the terminal. Before the run UI exists, or after
+  it stops, a module says things through `SetupLog` (`Refuse` for a refusal that ends the run) or `Out`; during the
+  run, through the run's UI. `EffectsAtEdgesTests` checks both rules.
 - Environment variables are read only through `EnvKnobs`.
 
 **State.**
@@ -149,7 +151,7 @@ Every step is a separate PR with no behaviour change, except 7 and 8.
    `SettleUnanswered` decide a warm reading, answered or not, and the fresh-read vetting rules (`FreshRead`,
    `KillRecheckStands`, `KillStandsOnAbort`) sit beside them. The lane still sequences the vetting's control runs
    and plans which rechecks run.
-8. **Effects at the edges**: process exits and console writes move to `Commands` and `Presentation`.
+8. **Effects at the edges**: process exits and console writes move to `Commands` and `Presentation`. Done.
 
 ## Decided
 
