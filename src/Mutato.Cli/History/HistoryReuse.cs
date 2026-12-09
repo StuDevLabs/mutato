@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Mutato.Cli.Build;
 using Mutato.Cli.Coverage;
 using Mutato.Cli.Model;
 using Mutato.Cli.Presentation;
@@ -28,6 +29,27 @@ internal sealed record ReuseOutcome(HashSet<int> Reused, int Survivors, int Kill
 /// observed.</summary>
 internal static class HistoryReuse
 {
+    /// <summary>Every mutant's history key, each target's keyed against its own directory (ADR 0002), less any key two
+    /// targets share: a linked file at the same depth in both gives its mutants one key, and the entry under it can't
+    /// say which target's verdict it is.</summary>
+    public static Dictionary<int, ulong> KeysByTarget(
+        IReadOnlyList<Mutant> catalog,
+        IReadOnlyList<BuiltTarget> targets)
+    {
+        var byTarget = targets.Select((t, k) => MutantKeys.For(catalog.Where(
+            m => BuiltTarget.IndexOf(targets, m.Id) == k),
+            Path.GetDirectoryName(t.Project)!)).ToList();
+        if (byTarget.Count == 1)
+        {
+            return byTarget[0];
+        }
+
+        var shared = byTarget.SelectMany(keys => keys.Values.Distinct()).GroupBy(key => key)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        return byTarget.SelectMany(keys => keys).Where(kv => !shared.Contains(kv.Value))
+            .ToDictionary(kv => kv.Key, kv => kv.Value);
+    }
+
     /// <summary>Hashes every covering test's code once, so a reused verdict dies with an edit to a test and not
     /// only with a rename. Null when the test assembly can't be read.</summary>
     /// <param name="ui">Where to say what the hashing found; null to say nothing (a run with several targets hashes

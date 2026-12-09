@@ -57,7 +57,14 @@ internal static partial class VerdictSource
         // Scoring: budgets and timeouts, hang and kill classification, clean replay, the rechecks, the routing a
         // verdict comes out of, and the history rules that send a mutant to a fresh read.
         "src/Mutato.Cli/Run/Orchestrator.cs",
-        "src/Mutato.Cli/Run/Orchestrator.Suite.cs",
+        "src/Mutato.Cli/Sweep/SuiteRun.cs",
+        "src/Mutato.Cli/History/RunObservations.cs",
+        "src/Mutato.Cli/Build/SuiteBuilds.cs",
+        "src/Mutato.Cli/Scope/RunScope.cs",
+        "src/Mutato.Cli/Setup/Suite.cs",
+        "src/Mutato.Cli/History/SuiteHistory.cs",
+        "src/Mutato.Cli/Coverage/SuiteCoverage.cs",
+        "src/Mutato.Cli/Sweep/SuiteSweep.cs",
         "src/Mutato.Cli/Setup/RunPlan.cs",
         "src/Mutato.Cli/Setup/RunPlan.Resolve.cs",
         "src/Mutato.Cli/Coverage/CoverageMap.cs",

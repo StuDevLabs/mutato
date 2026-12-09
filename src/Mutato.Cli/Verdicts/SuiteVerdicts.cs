@@ -82,4 +82,57 @@ internal static class SuiteVerdicts
             ? HistoryStore.SuiteId(testsProjects[i])
             : n).ToList();
     }
+
+    /// <summary>The run's verdicts over several suites (ADR 0002): each mutant's merged from the suites that had a say
+    /// on it (<see cref="Merge"/>), a kill naming its suite. <paramref name="suites"/> are those that took part.
+    /// </summary>
+    public static RunOutcome MergeRun(IReadOnlyList<SuiteTally> suites, IReadOnlyList<Mutant> catalog)
+    {
+        var verdicts = new Dictionary<int, Verdict>();
+        foreach (var m in catalog)
+        {
+            // A mutant of a target only skipped suites reach was tested by none, as one no suite covers.
+            verdicts[m.Id] = suites.Any(s => s.Reaches(m))
+                ? Merge(
+                    suites.Where(s => s.Considers(m)).Select(s => (s.Name, s.Ledger[m.Id])).ToList(),
+                    named: true)
+                : new Verdict(MutantStatus.NoCoverage, 0, null,
+                    Reason: "no test project that reaches its target took part in the run");
+        }
+        // A survivor one suite left warm and another verified cold is verified.
+        return RunOutcome.From(catalog, verdicts, LeftWarm([.. suites.Select(s =>
+        {
+            var considered = catalog.Where(s.Considers).ToList();
+            return (
+                s.LeftWarm(),
+                (IReadOnlySet<int>)considered.Where(m => s.Ledger.StatusOf(m.Id) == MutantStatus.Survived)
+                    .Select(m => m.Id).ToHashSet(),
+                (IReadOnlySet<int>)considered.Where(m => IsKill(s.Ledger.StatusOf(m.Id)))
+                    .Select(m => m.Id).ToHashSet());
+        })]));
+    }
+
+    /// <summary>Each mutant's covering tests over every suite, each named with its suite (ADR 0002): two test assemblies
+    /// can share a test id.</summary>
+    public static Dictionary<int, string[]> MergeCoverage(
+        IEnumerable<(string Suite, Dictionary<int, string[]> Map)> suites)
+    {
+        var merged = new Dictionary<int, string[]>();
+        foreach (var (suite, map) in suites)
+        {
+            foreach (var (id, uids) in map)
+            {
+                merged[id] = [
+                    .. merged.GetValueOrDefault(id) ?? [],
+                    .. uids.Select(u => Named(suite, u))
+                ];
+            }
+        }
+        return merged;
+    }
 }
+
+/// <summary>One suite's say on the run's verdicts (<see cref="SuiteVerdicts.MergeRun"/>): the mutants it reaches, those
+/// it considered (no earlier suite killed them), its ledger, and the first-touch mutants it left warm.</summary>
+internal sealed record SuiteTally(string Name, Func<Mutant, bool> Reaches, Func<Mutant, bool> Considers,
+    VerdictLedger Ledger, Func<IReadOnlySet<int>> LeftWarm);

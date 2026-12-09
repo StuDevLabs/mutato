@@ -265,10 +265,10 @@ public class SeveralTargetsTests : IDisposable
             new(Path.Combine(_root, "B", "B.csproj"), "B.dll", 2, 1),
         };
 
-        var keys = Orchestrator.KeysByTarget(catalog, targets);
+        var keys = HistoryReuse.KeysByTarget(catalog, targets);
 
         await Assert.That(keys.Keys.Order().ToList()).IsEquivalentTo(new List<int> { 2 });
-        await Assert.That(Orchestrator.KeysByTarget(catalog.Take(2).ToList(), targets[..1]).Count).IsEqualTo(2);
+        await Assert.That(HistoryReuse.KeysByTarget(catalog.Take(2).ToList(), targets[..1]).Count).IsEqualTo(2);
     }
 
     [Test]
