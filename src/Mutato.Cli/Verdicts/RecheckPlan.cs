@@ -1,0 +1,158 @@
+using Mutato.Cli.Model;
+
+namespace Mutato.Cli.Verdicts;
+
+/// <summary>What the run history and the sweep's routing say about one mutant before it is read.</summary>
+/// <param name="WarmFirst">Routed warm-first: a cold run answers for it if its warm kill doesn't repeat.</param>
+/// <param name="RereadKill">A kill of it is read again in a fresh worker (hit off its test's flow last run).</param>
+/// <param name="TypeInitFirst">Its type-initialization code is what the warm-first route reads.</param>
+/// <param name="TrustedKill">The history trusts its kill, by the tests in <paramref name="KnownKillers"/>.</param>
+/// <param name="KnownKillers">The tests that killed it before, or null.</param>
+/// <param name="SurvivedLastRun">Last run saw it survive, under the same code and tests.</param>
+/// <param name="KilledLastRun">Last run saw it killed, under the same code and tests.</param>
+/// <param name="FirstTouchLeftWarm">A first-touch mutant the scan left warm over its reroute budget.</param>
+internal readonly record struct MutantPriors(
+    bool WarmFirst = false,
+    bool RereadKill = false,
+    bool TypeInitFirst = false,
+    bool TrustedKill = false,
+    string[]? KnownKillers = null,
+    bool SurvivedLastRun = false,
+    bool KilledLastRun = false,
+    bool FirstTouchLeftWarm = false)
+{
+    /// <summary>Whether <paramref name="test"/> killed it before, in a kill the history trusts.</summary>
+    public bool TrustsKillBy(string test) => TrustedKill && KnownKillers is { } known && Array.IndexOf(known, test) >= 0;
+}
+
+/// <summary>The fresh-worker read a first reading's kill gets, if any. At most one applies.</summary>
+internal enum KillReread : byte
+{
+    None,
+    /// <summary>A warm-first mutant's kill stands only if it repeats where nothing ran before it. Its alternative is a
+    /// cold run that answers for itself, so nothing forces keeping a reading an earlier mutant may have caused: these
+    /// mutants sit in pooled and teardown state, where a lane's leftovers show most. A hard kill is read again too: its
+    /// worker is gone either way, and the cold run costs a whole suite.</summary>
+    WarmFirst,
+    /// <summary>A kill hit off its test's flow last run is read again.</summary>
+    OffFlow,
+    /// <summary>A kill of last run's survivor is read again: a lane's leftovers can fail whichever test runs next, and
+    /// recorded, such a kill flips the mutant.</summary>
+    Survivor,
+}
+
+/// <summary>Which fresh read a warm survivor gets, if any.</summary>
+internal enum SurvivorRead : byte
+{
+    None,
+    /// <summary>Last run saw it killed, under the same code and tests: a cache an earlier mutant filled in this worker
+    /// can hide what it changes, which a second unmutated pass doesn't always see.</summary>
+    LastRunKill,
+    /// <summary>Its own point didn't run while it was active, in some or all of its passing tests: the worker holds
+    /// what that code builds (a pattern cache, a table filled on first use) from an earlier mutant's run, so those passes
+    /// tested nothing. The first-touch scan finds code that runs once per process; this finds a cache keyed on input,
+    /// and a suite the scan stands down on. First-touch mutants left warm are left to their own read.</summary>
+    Unreached,
+    /// <summary>A first-touch mutant the scan left warm over its reroute budget: the warm worker held what its code
+    /// builds before it was active. It is read with every test covering a warm mutant in its file, since its own
+    /// covering tests are whichever filled the cache first. A survivor there stays unverified: an order-dependent
+    /// suite passes a subset in a fresh worker that the whole suite would fail.</summary>
+    FirstTouch,
+}
+
+/// <summary>A warm survivor's fresh read, as <see cref="RecheckPlan.ForSurvivor"/> plans it.</summary>
+/// <param name="Read">Which read, or none.</param>
+/// <param name="FileTests">The tests the read runs instead of its own, when it runs its file's (a first-touch
+/// mutant); null when it runs its own.</param>
+/// <param name="UnreachedFirstFresh">Read first in a fresh worker, and its point ran in none of its tests: nothing
+/// was cached to answer for it, so a cold full-suite run decides.</param>
+/// <param name="Unread">A pass that tested nothing and that no read will check: kept out of the history.</param>
+internal readonly record struct SurvivorPlan(
+    SurvivorRead Read,
+    string[]? FileTests,
+    bool UnreachedFirstFresh,
+    bool Unread)
+{
+    /// <summary>The read runs the file's tests rather than the mutant's own.</summary>
+    public bool FileRead => FileTests is not null;
+}
+
+/// <summary>
+/// Which rechecks a warm reading gets, decided from the reading and the mutant's priors. The lane runs them: a kill's
+/// re-read first (<see cref="ForKill"/>), then, on what that leaves, a survivor's fresh read (<see cref="ForSurvivor"/>).
+/// A reading carried over from an earlier mutant's failure was re-decided already and gets neither.
+/// </summary>
+internal static class RecheckPlan
+{
+    /// <summary>Whether a reading failed on an exception first thrown in an earlier run in its worker: the reading is
+    /// that run's, and the mutant is re-decided in a fresh worker.</summary>
+    public static bool IsCarried(RunResult? res) => res is { CarriedFrom: > 0 } c && (c.Failed > 0 || c.Cancelled);
+
+    /// <summary>Whether a reading is a kill the history saw before, by the same test: a second read would only repeat
+    /// it.</summary>
+    public static bool SeenBefore(RunResult? res, MutantPriors p) =>
+        res is { Failed: > 0, Cancelled: false, KilledBy: { } by } && p.TrustsKillBy(by);
+
+    /// <summary>The fresh-worker read a reading that isn't a clean pass (a kill, a timeout, no answer) gets.</summary>
+    public static KillReread ForKill(RunResult? res, MutantPriors p, bool carried, bool aborting)
+    {
+        if (carried || aborting || res is { Failed: 0, Cancelled: false })
+        {
+            return KillReread.None;
+        }
+
+        var seen = SeenBefore(res, p);
+        return p.WarmFirst && !p.TypeInitFirst && !seen ? KillReread.WarmFirst
+            : p.RereadKill && !seen ? KillReread.OffFlow
+                : p.SurvivedLastRun ? KillReread.Survivor
+                    : KillReread.None;
+    }
+
+    /// <summary>The fresh read a warm survivor gets: <paramref name="res"/> is the reading after any kill re-read,
+    /// <paramref name="ranFresh"/> whether the mutant's first read was in a fresh worker.</summary>
+    /// <param name="ownTests">The tests covering the mutant.</param>
+    /// <param name="fileTests">The tests covering a warm mutant in its file, asked only for a first-touch mutant.</param>
+    public static SurvivorPlan ForSurvivor(RunResult? res, int coveringTests, MutantPriors p, SweepKind kind,
+        bool carried, bool ranFresh, bool aborting, bool unreachedRecheckOn, bool firstTouchReadOn, string[] ownTests,
+        Func<string[]> fileTests)
+    {
+        var none = new SurvivorPlan(SurvivorRead.None, null, false, false);
+        if (carried || p.WarmFirst || res is not { Failed: 0, Cancelled: false } pass || pass.UnderRan(coveringTests))
+        {
+            return none;
+        }
+
+        var lastRunKill = p.KilledLastRun && !aborting;
+        var scoring = kind == SweepKind.Scoring;
+        if (scoring && !p.FirstTouchLeftWarm && !lastRunKill && !aborting)
+        {
+            if (!ranFresh && pass.Reach.UnreachedTests != 0)
+            {
+                return unreachedRecheckOn ? none with { Read = SurvivorRead.Unreached } : none with { Unread = true };
+            }
+
+            if (ranFresh && unreachedRecheckOn && pass.Reach.NeverRan)
+            {
+                return none with { UnreachedFirstFresh = true };
+            }
+        }
+
+        if (scoring && p.FirstTouchLeftWarm)
+        {
+            if (!firstTouchReadOn || aborting)
+            {
+                return lastRunKill ? none with { Read = SurvivorRead.LastRunKill } : none with { Unread = true };
+            }
+
+            var file = fileTests();
+            // A mutant already decided in a fresh worker gains nothing from the same tests there again, in the same
+            // order (an order-dependent suite can tell two orders apart).
+            return lastRunKill ? new SurvivorPlan(SurvivorRead.LastRunKill, file, false, false)
+                : !ranFresh || !file.SequenceEqual(ownTests, StringComparer.Ordinal)
+                    ? new SurvivorPlan(SurvivorRead.FirstTouch, file, false, false)
+                    : none;
+        }
+
+        return lastRunKill ? none with { Read = SurvivorRead.LastRunKill } : none;
+    }
+}
