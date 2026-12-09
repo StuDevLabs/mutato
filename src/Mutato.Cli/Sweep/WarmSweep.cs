@@ -1293,6 +1293,49 @@ internal sealed class WarmSweep
         }
     }
 
+    /// <summary>One lane: its worker, and what the lane knows of that worker across mutants.</summary>
+    private sealed class Lane(WarmSweep sweep, int number, LaneGap gap, Worker worker)
+    {
+        public int Number => number;
+
+        public Worker Worker
+        {
+            get;
+            private set;
+        } = worker;
+
+        /// <summary>One drift watch per WORKER PROCESS: what it accumulates is that process's history, so every
+        /// respawn — crash or recycle — starts a fresh one rather than carrying a dead worker's observations into a
+        /// live one.</summary>
+        public DriftDetector Drift
+        {
+            get;
+            private set;
+        } = new();
+
+        /// <summary>The worker last read before a mutant: one not yet read is fresh, and says what a fresh lane
+        /// holds.</summary>
+        public Worker? LastSized
+        {
+            get;
+            set;
+        }
+
+        /// <summary>Retires the worker and carries on in its replacement, with a drift watch of its own
+        /// (<see cref="SwapWorkerAsync"/>). False when none started, and the lane ends.</summary>
+        public async Task<bool> ReplaceWorkerAsync(string why, bool midMutant, bool ownFolder = false)
+        {
+            if (await sweep.SwapWorkerAsync(Worker, why, gap, number, midMutant, ownFolder) is not { } next)
+            {
+                return false;
+            }
+
+            Worker = next;
+            Drift = new DriftDetector();
+            return true;
+        }
+    }
+
     /// <summary>Retires <paramref name="worker"/> and starts its replacement: null when none started, or none was
     /// started because the run is aborting or, between mutants (not <paramref name="midMutant"/>), nothing is left
     /// to run. The sweep waits on every lane, so a worker started after the last mutant held its end for a whole
@@ -1398,7 +1441,7 @@ internal sealed class WarmSweep
             trustedKills.Contains(m.Id), knownKillers.GetValueOrDefault(m.Id), survivedLastRun.Contains(m.Id),
             killedLastRun.Contains(m.Id), FirstTouchLeftWarm.Contains(m.Id));
 
-    private async Task DriveLaneAsync(int lane, LaneGap gap)
+    private async Task DriveLaneAsync(int number, LaneGap gap)
     {
         // A worker started for an empty queue only holds up the sweep's end: a lane added as the queue drained.
         if (queue.IsEmpty)
@@ -1407,24 +1450,19 @@ internal sealed class WarmSweep
         }
 
         // A sweep that reads each mutant where nothing ran before it starts its lanes in copies of their own too.
-        var worker = await pool.SpawnAsync(why: sweepKind == SweepKind.Scoring ? "lane" : SweepTag,
+        var first = await pool.SpawnAsync(why: sweepKind == SweepKind.Scoring ? "lane" : SweepTag,
             lane: !FreshWorkerEach(sweepKind));
-        if (worker is null)
+        if (first is null)
         {
             laneSpawnFailed = true;
             return;
         }
 
         Interlocked.Increment(ref lanesStarted);
+        var lane = new Lane(this, number, gap, first);
 
-        // One drift watch per WORKER PROCESS: what it accumulates is that process's
-        // history, so every respawn — crash or recycle — starts a fresh one rather than
-        // carrying a dead worker's observations into a live one.
-        var drift = new DriftDetector();
-        // The worker last read before a mutant: one not yet read is fresh, and says what a fresh lane holds.
-        Worker? lastSized = null;
-
-        while (!abort.IsCancellationRequested && lane <= allowedLanes && !stopAlone && queue.TryDequeue(out var m))
+        while (!abort.IsCancellationRequested && lane.Number <= allowedLanes && !stopAlone && queue.TryDequeue(
+                out var m))
         {
             var tmo = budget.AdaptiveMs(covTests[m.Id]);
             var inact = budget.InactivityMs(covTests[m.Id]);
@@ -1441,7 +1479,7 @@ internal sealed class WarmSweep
             var mutantSpan = RunTrace.WarmMutant(
                 TracePhase,
                 m,
-                lane,
+                lane.Number,
                 SweepTag,
                 tmo,
                 inact,
@@ -1450,7 +1488,7 @@ internal sealed class WarmSweep
                 budget.PredictedMs(covTests[m.Id]));
             if (!auditPass)
             {
-                ui.WarmStarted(lane, m);
+                ui.WarmStarted(lane.Number, m);
             }
             var t = Stopwatch.StartNew();
             var tests = budget.PerTestBudgets(covTests[m.Id], tmo);
@@ -1473,7 +1511,7 @@ internal sealed class WarmSweep
             // No RES (null) is hard-killed below, and the worker replaced.
             async Task<RunResult?> RunOnce()
             {
-                var result = await RunOnAsync(worker, m.Id, tmo, inact, envelope, tests, mutantSpan, lane);
+                var result = await RunOnAsync(lane.Worker, m.Id, tmo, inact, envelope, tests, mutantSpan, lane.Number);
                 if (!auditPass && result is { Failed: > 0, Cancelled: false, CarriedFrom: 0, KilledBy: { } by })
                 {
                     TallyKiller(m, by);
@@ -1502,12 +1540,12 @@ internal sealed class WarmSweep
                     // any timeout burst before the re-check begins: this worker plainly still
                     // finishes work, and without this a re-check that times out could combine
                     // with timeouts from BEFORE the completed run and fire a false recycle.
-                    drift.CompletedUnmeasurable();
+                    lane.Drift.CompletedUnmeasurable();
                     lastRunAt = Stopwatch.GetTimestamp();
                     once = await RunOnce();
                 }
 
-                sizeAfter = ReferenceEquals(worker, sizedWorker) && worker!.Usage() is { } u
+                sizeAfter = ReferenceEquals(lane.Worker, sizedWorker) && lane.Worker.Usage() is { } u
                     ? (u.Bytes, u.PeakBytes)
                     : null;
                 return once;
@@ -1515,17 +1553,17 @@ internal sealed class WarmSweep
 
             void SizeBefore()
             {
-                sizedWorker = worker;
+                sizedWorker = lane.Worker;
                 sizeAfter = null;
                 // So the peak read after the mutant is the mutant's own, not the worker's over its life.
-                worker.ResetPeak();
-                sizeBefore = worker.Usage() is { } u ? (u.Bytes, u.PeakBytes) : null;
-                if (!auditPass && sizeBefore is { } fresh && !ReferenceEquals(worker, lastSized))
+                lane.Worker.ResetPeak();
+                sizeBefore = lane.Worker.Usage() is { } u ? (u.Bytes, u.PeakBytes) : null;
+                if (!auditPass && sizeBefore is { } fresh && !ReferenceEquals(lane.Worker, lane.LastSized))
                 {
                     Memory.ObserveFresh(fresh.Bytes);
                 }
 
-                lastSized = worker;
+                lane.LastSized = lane.Worker;
             }
 
             // Retire this worker and carry on in a fresh one, where no earlier mutant has run.
@@ -1535,7 +1573,7 @@ internal sealed class WarmSweep
             // with no mutant active.
             async Task<bool> MoveToFreshWorkerAsync(string why, bool runsMutant = true)
             {
-                if (ReferenceEquals(worker, sizedWorker))
+                if (ReferenceEquals(lane.Worker, sizedWorker))
                 {
                     ObserveMutant();
                 }
@@ -1543,22 +1581,20 @@ internal sealed class WarmSweep
                 sizedWorker = null;
                 sizeBefore = sizeAfter = null;
 
-                worker = await SwapWorkerAsync(worker, why, gap, lane, midMutant: true);
-                if (worker is null)
+                if (!await lane.ReplaceWorkerAsync(why, midMutant: true))
                 {
                     ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
                     mutantSpan?.Stop();
                     return false;
                 }
 
-                drift = new DriftDetector();
                 if (runsMutant)
                 {
                     SizeBefore();
                 }
                 else
                 {
-                    lastSized = worker;
+                    lane.LastSized = lane.Worker;
                 }
 
                 lastRunAt = Stopwatch.GetTimestamp();
@@ -1567,7 +1603,7 @@ internal sealed class WarmSweep
 
             // A shared-failure recheck, and the alone re-score, decide each mutant where nothing has run
             // before it: a lane's first worker is, any later one is replaced first.
-            if (FreshWorkerEach(sweepKind) && ReferenceEquals(worker, lastSized)
+            if (FreshWorkerEach(sweepKind) && ReferenceEquals(lane.Worker, lane.LastSized)
                 && !await MoveToFreshWorkerAsync(SweepTag))
             {
                 if (sweepKind == SweepKind.AloneRescore)
@@ -1579,7 +1615,7 @@ internal sealed class WarmSweep
             }
 
             // Nothing ran in this worker before this mutant: what its tests find cached, the mutant built.
-            bool ranFresh = !ReferenceEquals(worker, lastSized);
+            bool ranFresh = !ReferenceEquals(lane.Worker, lane.LastSized);
             SizeBefore();
             var res = await RunGated();
 
@@ -1598,7 +1634,7 @@ internal sealed class WarmSweep
                 if (!auditPass && Interlocked.Exchange(ref carriedWarned, 1) == 0)
                 {
                     ui.Note(
-                        $"  ! lane {lane}: mutant #{m.Id} failed on an exception first thrown in an earlier run of mutant #{carriedFrom} — a failure cached in this worker. The worker is replaced and the mutant re-decided in the fresh one.");
+                        $"  ! lane {lane.Number}: mutant #{m.Id} failed on an exception first thrown in an earlier run of mutant #{carriedFrom} — a failure cached in this worker. The worker is replaced and the mutant re-decided in the fresh one.");
                 }
 
                 if (!await MoveToFreshWorkerAsync("carried-exception"))
@@ -1834,7 +1870,7 @@ internal sealed class WarmSweep
                     // handed back, which the run withdraws, so it is left unscored rather than Killed.
                     if (firstReading && carriedFrom == 0 && !warmFirstRecheck && !offFlowRecheck && !survivorRecheck
                         && !cleanReplayed
-                        && sharedFailures.TakeOnAbort(sharedKiller, sharedHash, m, sharedFile, worker.TraceId))
+                        && sharedFailures.TakeOnAbort(sharedKiller, sharedHash, m, sharedFile, lane.Worker.TraceId))
                     {
                         SharedSuspects.Add(m);
                     }
@@ -1848,7 +1884,7 @@ internal sealed class WarmSweep
                         sharedHash,
                         m,
                         sharedFile,
-                        worker.TraceId))
+                        lane.Worker.TraceId))
                 {
                     Interlocked.Increment(ref SharedRedecided);
                     sharedRedecided = true;
@@ -1926,7 +1962,7 @@ internal sealed class WarmSweep
                         return;
                     }
 
-                    var ok = await ReplaysCleanTwiceAsync(worker, recheckKiller, mutantSpan);
+                    var ok = await ReplaysCleanTwiceAsync(lane.Worker, recheckKiller, mutantSpan);
                     if (ok is { } vetted && replayable.TryAdd(recheckKiller, vetted) && !vetted)
                     {
                         Interlocked.Increment(ref CleanReplayUnreplayable);
@@ -2002,7 +2038,7 @@ internal sealed class WarmSweep
                 }
 
                 var clean = await RunOnAsync(
-                    worker,
+                    lane.Worker,
                     0,
                     tmo,
                     inact,
@@ -2051,25 +2087,25 @@ internal sealed class WarmSweep
             // How a worker that returned no answer ended, and what that measures. Waits on its exit code.
             HardKill MeasureHardKill()
             {
-                var exitCode = worker.ExitCodeWithin(WarmKills.CrashExitWaitMs);
-                var ranMs = worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs;
+                var exitCode = lane.Worker.ExitCodeWithin(WarmKills.CrashExitWaitMs);
+                var ranMs = lane.Worker.Prg ? Math.Max(0, lastRunMs - lane.Worker.LastRunIdleMs) : lastRunMs;
                 // A run killed with no test running is measured by nothing: it was stuck in the suite's
                 // set-up or teardown, which no budget counts, so the history can't reuse it as a hang. One
                 // killed in a test is measured by the time its tests ran, as the worker's budget is.
-                var overrun = worker.Prg && worker.LastRunEndedIdle && exitCode is null
+                var overrun = lane.Worker.Prg && lane.Worker.LastRunEndedIdle && exitCode is null
                     ? 0
-                    : WarmKills.HardKillOverrun(exitCode, worker.Prg, ranMs, tmo, inact,
+                    : WarmKills.HardKillOverrun(exitCode, lane.Worker.Prg, ranMs, tmo, inact,
                         expectedMs, budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null,
                         OverstayOverrun());
                 // What a busy machine had to slow the run by to end it so: the overstaying test's own
                 // margin when the worker named it, the run's otherwise.
-                var margin = exitCode == WorkerExit.Overstay && worker.LastRunOverstayed is { } named
+                var margin = exitCode == WorkerExit.Overstay && lane.Worker.LastRunOverstayed is { } named
                     && budget.TryOverstayOverrunOf(named, tmo, out var own)
                     ? own
                     : overrun;
                 // No RES at all: which of crash, silence or budget ended it, as the overrun reads it.
                 return new HardKill(exitCode,
-                    WarmKills.HardKillCause(exitCode, worker.Prg, worker.LastRunEndedIdle, ranMs, tmo, inact,
+                    WarmKills.HardKillCause(exitCode, lane.Worker.Prg, lane.Worker.LastRunEndedIdle, ranMs, tmo, inact,
                         ResGraceMs), overrun, margin);
             }
 
@@ -2082,16 +2118,16 @@ internal sealed class WarmSweep
                     // Leave it Pending (unscored), don't respawn.
                     ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
                     mutantSpan?.Stop();
-                    worker.Kill("abort");
+                    lane.Worker.Kill("abort");
                     return;
                 }
 
                 var unanswered = MutantDecision.SettleUnanswered(
                     new UnansweredReading(sweepKind, confirmCold.Contains(m.Id),
                         new FreshReads(killRecheckToCold, unreachedFirstFresh, unreachedFreshToCold, firstTouchRead,
-                            unreachedRecheck), worker.Prg, worker.LastRunStarted, LanesMax > 1, path,
+                            unreachedRecheck), lane.Worker.Prg, lane.Worker.LastRunStarted, LanesMax > 1, path,
                         t.ElapsedMilliseconds),
-                    MeasureHardKill, () => BesideSpin(lane, t.Elapsed));
+                    MeasureHardKill, () => BesideSpin(lane.Number, t.Elapsed));
                 switch (unanswered.Kind)
                 {
                     case Settled.ToCold:
@@ -2126,26 +2162,24 @@ internal sealed class WarmSweep
 
                 if (!auditPass && unanswered.Kind != Settled.NoTestTwice)
                 {
-                    ui.WarmFinished(lane, m, unanswered.Verdict.Status, coopTimeout: false, hardKill: true);
+                    ui.WarmFinished(lane.Number, m, unanswered.Verdict.Status, coopTimeout: false, hardKill: true);
                 }
 
-                worker = await SwapWorkerAsync(worker, "hard-kill", gap, lane, midMutant: false);
-                if (worker is null)
+                if (!await lane.ReplaceWorkerAsync("hard-kill", midMutant: false))
                 {
                     return;
                 }
 
-                drift = new DriftDetector();
                 continue;
             }
             Interlocked.Add(ref WarmMs, t.ElapsedMilliseconds);
             var settled = MutantDecision.Settle(
                 new WarmReading(r, tests.Length, sweepKind, confirmCold.Contains(m.Id),
                     new FreshReads(killRecheckToCold, unreachedFirstFresh, unreachedFreshToCold, firstTouchRead,
-                        unreachedRecheck), cleanReplayToCold, worker.Prg, worker.LastRunStarted,
+                        unreachedRecheck), cleanReplayToCold, lane.Worker.Prg, lane.Worker.LastRunStarted,
                     requeuedOnce.ContainsKey(m.Id), HeldForAlone.ContainsKey(m.Id), LanesMax > 1, path, tmo,
                     t.ElapsedMilliseconds, WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun())),
-                () => BesideSpin(lane, t.Elapsed));
+                () => BesideSpin(lane.Number, t.Elapsed));
             if (settled.Hung)
             {
                 Interlocked.Increment(ref AloneHung);
@@ -2201,7 +2235,7 @@ internal sealed class WarmSweep
             }
             if (!auditPass)
             {
-                ui.WarmFinished(lane, m, status, r.Cancelled && !killRecheckToCold, hardKill: false);
+                ui.WarmFinished(lane.Number, m, status, r.Cancelled && !killRecheckToCold, hardKill: false);
             }
 
             // Alone, the read confirmed the kill unless it survived or stayed unscored.
@@ -2210,12 +2244,12 @@ internal sealed class WarmSweep
                 ReadAlone(m, confirmed: status == MutantStatus.Killed);
             }
 
-            if (ReferenceEquals(worker, sizedWorker))
+            if (ReferenceEquals(lane.Worker, sizedWorker))
             {
                 ObserveMutant();
             }
 
-            var held = MeasureLane(worker, lane);
+            var held = MeasureLane(lane.Worker, lane.Number);
 
             // The drift watch. Budgets never move, so this
             // is what NOTICES: a worker whose reruns are quietly GROWING away from the
@@ -2257,11 +2291,11 @@ internal sealed class WarmSweep
                     ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
                     if (!auditPass)
                     {
-                        ui.WarmRequeued(lane, m);
+                        ui.WarmRequeued(lane.Number, m);
                         if (Interlocked.Exchange(ref requeueWarned, 1) == 0)
                         {
                             ui.Note(
-                                $"  ! lane {lane}: mutant #{m.Id} timed out and is re-scored once later in the sweep — a budget spent under contention looks exactly like a hang, and only the second reading tells them apart. No budget was moved.");
+                                $"  ! lane {lane.Number}: mutant #{m.Id} timed out and is re-scored once later in the sweep — a budget spent under contention looks exactly like a hang, and only the second reading tells them apart. No budget was moved.");
                         }
                     }
 
@@ -2272,7 +2306,7 @@ internal sealed class WarmSweep
                 // distinct mutants with nothing completing between are the worker's problem,
                 // not theirs — the drift signature in the regime where the budget ceiling
                 // sits too close to healthy cost for a completed run to reveal it first.
-                if (drift.CoopTimeout(m.Id))
+                if (lane.Drift.CoopTimeout(m.Id))
                 {
                     recycle = DriftVerdict.TimeoutBurst;
                     Interlocked.Increment(ref BurstRecycles);
@@ -2283,9 +2317,9 @@ internal sealed class WarmSweep
                 // A guard kill ran until the watchdog fired its deadline, so its elapsed is the
                 // watchdog's, not the worker's pace, and far above its prediction. Read
                 // as a rerun, a few in one window would recycle healthy workers.
-                drift.CompletedUnmeasurable();
+                lane.Drift.CompletedUnmeasurable();
             }
-            else if (drift.Completed(lastRunMs,
+            else if (lane.Drift.Completed(lastRunMs,
                 budget.TryPredictedMs(ranUids, out var predicted) ? predicted : null))
             {
                 recycle = DriftVerdict.SustainedDrift;
@@ -2301,7 +2335,7 @@ internal sealed class WarmSweep
                 Interlocked.Increment(ref MemoryRecycles);
                 if (!auditPass && Interlocked.Exchange(ref memoryRecycleWarned, 1) == 0)
                 {
-                    ui.Note($"  ! lane {lane}: worker recycled — it held {MemoryPlan.Gb(held!.Value)} after its last "
+                    ui.Note($"  ! lane {lane.Number}: worker recycled — it held {MemoryPlan.Gb(held!.Value)} after its last "
                         + $"mutant, over a lane's share of the memory ({MemoryPlan.Gb(LaneCeilingBytes)}). "
                         + "Between mutants, so scored verdicts stand.");
                 }
@@ -2316,8 +2350,8 @@ internal sealed class WarmSweep
                 if (recycle != DriftVerdict.None && !auditPass && Interlocked.Exchange(ref recycleWarned, 1) == 0)
                 {
                     ui.Note(recycle == DriftVerdict.SustainedDrift
-                        ? $"  ! lane {lane}: worker recycled — its reruns had drifted, getting steadily slower against what the coverage pass predicted. No budget was stretched; scored verdicts stand."
-                        : $"  ! lane {lane}: worker recycled — {DriftDetector.BurstK} consecutive mutants timed out in it, which is the worker's problem and not theirs. Each is re-scored once, outside that process.");
+                        ? $"  ! lane {lane.Number}: worker recycled — its reruns had drifted, getting steadily slower against what the coverage pass predicted. No budget was stretched; scored verdicts stand."
+                        : $"  ! lane {lane.Number}: worker recycled — {DriftDetector.BurstK} consecutive mutants timed out in it, which is the worker's problem and not theirs. Each is re-scored once, outside that process.");
                 }
 
                 var why = recycle switch
@@ -2328,21 +2362,19 @@ internal sealed class WarmSweep
                     _ when poisonedBy is null && fileReadVoided => "first-touch-read-voided",
                     _ => "clean-replay-poisoned",
                 };
-                worker = await SwapWorkerAsync(worker, why, gap, lane, midMutant: false,
-                    ownFolder: poisonedBy is { } vetting && !replayable.ContainsKey(vetting));
-                if (worker is null)
+                if (!await lane.ReplaceWorkerAsync(why, midMutant: false,
+                        ownFolder: poisonedBy is { } vetting && !replayable.ContainsKey(vetting)))
                 {
                     return;
                 }
 
-                drift = new DriftDetector();
                 if (poisonedBy is { } vet && !replayable.ContainsKey(vet))
                 {
                     // The replacement worker has run nothing yet: the test's two runs there say whether its replay
                     // can speak for a worker at all. Then it goes too, passed or not: those runs built whatever the
                     // test caches with no mutant active, and the next mutant must find nothing built, or a mutant
                     // seen only while a cache is built (as this one was) would pass.
-                    var ok = await ReplaysCleanTwiceAsync(worker, vet, mutantSpan);
+                    var ok = await ReplaysCleanTwiceAsync(lane.Worker, vet, mutantSpan);
                     if (ok is false && replayable.TryAdd(vet, false))
                     {
                         Interlocked.Increment(ref CleanReplayUnreplayable);
@@ -2352,8 +2384,7 @@ internal sealed class WarmSweep
                         replayable.TryAdd(vet, true);
                     }
 
-                    worker = await SwapWorkerAsync(worker, "clean-replay-vet", gap, lane, midMutant: false);
-                    if (worker is null)
+                    if (!await lane.ReplaceWorkerAsync("clean-replay-vet", midMutant: false))
                     {
                         return;
                     }
@@ -2364,11 +2395,11 @@ internal sealed class WarmSweep
         // polite goodbye must not fault the sweep.
         try
         {
-            await worker.ByeAsync();
+            await lane.Worker.ByeAsync();
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException)
         {
-            worker.Kill("bye-failed");
+            lane.Worker.Kill("bye-failed");
         }
     }
 }
