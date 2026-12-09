@@ -922,9 +922,11 @@ internal sealed partial class WarmSweep
             await worker.SendAsync(RunCommand.Format(mutantId, tmo, inact, envelope, tests, baseline.Skipped,
                 cleanReplay: cleanReplay));
             sent = true;
-            // When inline clean-replay is requested, the outer ceiling holds both the deciding run and the replay's
-            // budget; the inactivity window still catches a silent hang on either.
-            var runBudget = cleanReplay ? (long)tmo * 2 : tmo;
+            // When inline clean-replay is requested, the outer ceiling holds the deciding run plus up to three
+            // replay-phase steps (initial replay, fresh-thread clean control, and fresh-thread kill confirmation),
+            // each bounded by the inactivity window plus overstay grace.
+            var maxReplayStep = (inact > 0 ? Math.Min(tmo, inact) : tmo) + 500L;
+            var runBudget = cleanReplay ? (long)tmo + 3L * maxReplayStep : tmo;
             var line = worker.Prg
                 // The worker's budget counts only the time a test runs, so the ceiling holds the suite's
                 // set-up as well.

@@ -419,5 +419,10 @@ public class WorkerProtocolTests
         await Assert.That(RunResult.Parse("RES 9 0 1 0 0 12.3 5.5 abc")!.Value.CleanReplay).IsNull();
         await Assert.That(RunResult.Parse("RES 9 0 1 0 0 12.3 5.5 abc - - - -")!.Value.CleanReplay).IsNull();
         await Assert.That(RunResult.Parse("RES 9 0 1 0 0 12.3 5.5 abc - - - X1.0")!.Value.CleanReplay).IsNull();
+        await Assert.That(RunResult.Parse("RES 9 0 1 0 0 12.3 5.5 abc - - - P0.0")!.Value.CleanReplay)
+            .IsEqualTo(new CleanReplayOutcome(Passed: true, Ms: 0.0));
+        await Assert.That(RunResult.Parse("RES 9 0 1 0 0 12.3 5.5 abc - - - P1e9999")!.Value.CleanReplay).IsNull();
+        await Assert.That(RunResult.Parse("RES 9 0 1 0 0 12.3 5.5 abc - - - PInfinity")!.Value.CleanReplay).IsNull();
+        await Assert.That(RunResult.Parse("RES 9 0 1 0 0 12.3 5.5 abc - - - PNaN")!.Value.CleanReplay).IsNull();
     }
 }

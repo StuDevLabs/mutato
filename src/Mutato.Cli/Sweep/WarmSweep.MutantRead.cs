@@ -49,9 +49,9 @@ internal sealed partial class WarmSweep
         // The tests the mutant's last run ran, for the drift watch's prediction.
         private string[] ranUids;
 
-        // The worker the mutant runs in, what it held before, and what right after its last run there:
-        // before any clean replay in it, and read again when the mutant moves to a fresh worker, so
-        // the pair comes from one process and from the mutant's runs alone.
+        // The worker the mutant runs in, what it held before, and what right after its last command there:
+        // before any separate clean replay or fresh-worker move, so the pair comes from one process and from this
+        // mutant's covering tests alone.
         private Worker? sizedWorker;
         private (long Bytes, long PeakBytes)? sizeBefore, sizeAfter;
 

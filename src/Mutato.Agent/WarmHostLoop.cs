@@ -401,8 +401,8 @@ internal static class WarmHostLoop
         long prgLast = 0;
 
         async Task<(HostRunOutcome Outcome, RunSink Sink, bool TokenCancelled, bool Bailed, bool GuardFirst)> RunOnce(
-            string[] runUids, HashSet<string> runRequested, Dictionary<string, int> runCaseBudget, bool failFast,
-            bool reportTicks, Action? onOverstayExit)
+            string[] runUids, HashSet<string> runRequested, Dictionary<string, int> runCaseBudget, int runTimeoutMs,
+            bool failFast, bool reportTicks, Action? onOverstayExit)
         {
             // Bail on first failure: ONE failing covering test kills the mutant, so the remaining
             // covering tests are pure waste. Cancelling the token stops the framework (where it
@@ -467,7 +467,7 @@ internal static class WarmHostLoop
 
                     begun = true;
                     busySince = Environment.TickCount64;
-                    Arm((int)Math.Max(1, cmd.TimeoutMs - busyMs));
+                    Arm((int)Math.Max(1, runTimeoutMs - busyMs));
                     // Under the gate, as the idle beat is: the last word the orchestrator reads is the latest state.
                     WorkerProtocol.Heartbeat(ipc, ref prgLast, cmd.MutantId, 0);
                 }
@@ -497,7 +497,7 @@ internal static class WarmHostLoop
                     }
 
                     busyMs += Environment.TickCount64 - busySince;
-                    if (busyMs < cmd.TimeoutMs)
+                    if (busyMs < runTimeoutMs)
                     {
                         Arm(PausedMs);
                     }
@@ -508,6 +508,11 @@ internal static class WarmHostLoop
             {
                 lock (gate)
                 {
+                    if (stopped)
+                    {
+                        return;
+                    }
+
                     poisoned = true;
                     // The woven deadline first: the cancel runs the host's callbacks inline, which can end the whole
                     // run, disarm it, and go on to the next run's arm before returning here.
@@ -561,7 +566,7 @@ internal static class WarmHostLoop
                         if (!begun)
                         {
                             begun = true;
-                            Arm(cmd.TimeoutMs);
+                            Arm(runTimeoutMs);
                         }
                     }
                     WorkerProtocol.Heartbeat(ipc, ref prgLast, cmd.MutantId, 200);
@@ -617,9 +622,17 @@ internal static class WarmHostLoop
                             // of riding the mutant's total budget. Grace is verdict-neutral
                             // (hard-kill and coop kill both score Killed). Named first, so a hard kill is
                             // measured against this test's own time.
-                            if (onOverstayExit is null)
+                            lock (gate)
                             {
-                                WorkerProtocol.Overstay(ipc, cmd.MutantId, kv.Key);
+                                if (stopped)
+                                {
+                                    return;
+                                }
+
+                                if (onOverstayExit is null)
+                                {
+                                    WorkerProtocol.Overstay(ipc, cmd.MutantId, kv.Key);
+                                }
                             }
                             Poison();
                             await Task.Delay(500).ConfigureAwait(false);
@@ -638,7 +651,7 @@ internal static class WarmHostLoop
             HostRunOutcome outcome = default;
             try
             {
-                outcome = await host.RunTestsAsync(runUids, cmd.TimeoutMs, failFast, sink, cts.Token);
+                outcome = await host.RunTestsAsync(runUids, runTimeoutMs, failFast, sink, cts.Token);
             }
             catch (OperationCanceledException) { }
             finally
@@ -656,7 +669,7 @@ internal static class WarmHostLoop
 
         var guardsBefore = MutantContext.GuardFiredCount;
         var (outcome, rsink, tokenCancelled, bailed, guardFirst) = await RunOnce(
-            uids, requestedUids, caseBudget, failFast: true, reportTicks: true, onOverstayExit: null);
+            uids, requestedUids, caseBudget, cmd.TimeoutMs, failFast: true, reportTicks: true, onOverstayExit: null);
         var testMs = rsink.TestMillis;
         // A fail-fast abort can tear the session down before the failing test's result
         // reaches the sink — the failure is dropped from BOTH the message stream and
@@ -674,7 +687,7 @@ internal static class WarmHostLoop
             && rsink.Failed == 0 && rsink.AccountedTests < requested)
         {
             (outcome, rsink, tokenCancelled, bailed, guardFirst) = await RunOnce(
-                uids, requestedUids, caseBudget, failFast: false, reportTicks: true, onOverstayExit: null);
+                uids, requestedUids, caseBudget, cmd.TimeoutMs, failFast: false, reportTicks: true, onOverstayExit: null);
             testMs += rsink.TestMillis;
         }
 
@@ -720,10 +733,16 @@ internal static class WarmHostLoop
             && rsink.FirstFailedUid is { } killer)
         {
             var replayStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-            MutantContext.ActiveId = 0;
-            host.PrepareRun();
-            CarriedExceptions.BeginRun(0);
-            var replayBudget = caseBudget.TryGetValue(killer, out var kb) ? kb : cmd.TimeoutMs;
+            // Bound every replay step to the reader's inactivity window so a silent replay hang hits the
+            // watchdog's overstay callback (which emits RES with F) before the orchestrator gives up on silence.
+            var replayBudget = caseBudget.TryGetValue(killer, out var kb) && kb > RunCommand.NoBudget
+                ? kb
+                : cmd.TimeoutMs;
+            if (cmd.InactivityMs > 0 && replayBudget > cmd.InactivityMs)
+            {
+                replayBudget = cmd.InactivityMs;
+            }
+
             var replayBudgets = replayBudget > RunCommand.NoBudget
                 ? new Dictionary<string, int>(StringComparer.Ordinal) { [killer] = replayBudget }
                 : new Dictionary<string, int>(StringComparer.Ordinal);
@@ -733,41 +752,87 @@ internal static class WarmHostLoop
             void OnReplayOverstay() => WriteRes(new CleanReplayOutcome(Passed: false,
                 System.Diagnostics.Stopwatch.GetElapsedTime(replayStarted).TotalMilliseconds));
 
-            async Task<bool> RunReplayOnceAsync()
+            async Task<(bool Passed, bool CleanKill)> RunKillerOnceAsync(int activeMutantId)
             {
-                var replayGuardsBefore = MutantContext.GuardFiredCount;
-                var (rOutcome, rSink, rTokenCancelled, rBailed, _) = await RunOnce(
-                    replayUids, replayRequested, replayBudgets, failFast: true, reportTicks: false,
-                    onOverstayExit: OnReplayOverstay);
-                if (host.FailFastMayDropFailure
-                    && rOutcome.CancelledOverride != true && !rOutcome.FrameworkSawFailure
-                    && rSink.Failed == 0 && rSink.AccountedTests < 1)
+                MutantContext.ActiveId = 0;
+                host.PrepareRun();
+                MutantContext.ActiveId = activeMutantId;
+                CarriedExceptions.BeginRun(activeMutantId);
+                try
                 {
-                    (rOutcome, rSink, rTokenCancelled, rBailed, _) = await RunOnce(
-                        replayUids, replayRequested, replayBudgets, failFast: false, reportTicks: false,
+                    var stepGuardsBefore = MutantContext.GuardFiredCount;
+                    var (rOutcome, rSink, rTokenCancelled, rBailed, rGuardFirst) = await RunOnce(
+                        replayUids, replayRequested, replayBudgets, replayBudget, failFast: true, reportTicks: false,
                         onOverstayExit: OnReplayOverstay);
-                }
+                    if (host.FailFastMayDropFailure
+                        && rOutcome.CancelledOverride != true && !rOutcome.FrameworkSawFailure
+                        && rSink.Failed == 0 && rSink.AccountedTests < 1)
+                    {
+                        (rOutcome, rSink, rTokenCancelled, rBailed, rGuardFirst) = await RunOnce(
+                            replayUids, replayRequested, replayBudgets, replayBudget, failFast: false, reportTicks: false,
+                            onOverstayExit: OnReplayOverstay);
+                    }
 
-                bool rCancelled = (rOutcome.CancelledOverride ?? rTokenCancelled) && !rBailed;
-                int rFailed = rSink.Failed > 0 ? rSink.Failed : rOutcome.FrameworkSawFailure ? 1 : 0;
-                if (rFailed == 0 && MutantContext.GuardFiredCount != replayGuardsBefore)
+                    bool rCancelled = (rOutcome.CancelledOverride ?? rTokenCancelled) && !rBailed;
+                    int rFailed = rSink.Failed > 0 ? rSink.Failed : rOutcome.FrameworkSawFailure ? 1 : 0;
+                    if (rFailed == 0 && MutantContext.GuardFiredCount != stepGuardsBefore)
+                    {
+                        rCancelled = true;
+                    }
+
+                    if (rFailed > 0 && rSink.Failed == 0 && MutantContext.GuardFiredCount != stepGuardsBefore)
+                    {
+                        rGuardFirst = true;
+                    }
+
+                    int rCarried = CarriedExceptions.EndRun();
+                    bool rGuardKill = rGuardFirst && rFailed > 0 && !rCancelled;
+                    bool stepPassed = rFailed == 0 && !rCancelled && rSink.AccountedTests >= 1;
+                    bool stepCleanKill = rFailed > 0 && !rCancelled && !rGuardKill && rCarried == 0;
+                    return (stepPassed, stepCleanKill);
+                }
+                catch (Exception)
                 {
-                    rCancelled = true;
+                    CarriedExceptions.EndRun();
+                    return (false, false);
                 }
-
-                return rFailed == 0 && !rCancelled && rSink.AccountedTests >= 1;
+                finally
+                {
+                    MutantContext.ActiveId = 0;
+                }
             }
 
-            var rPassed = await RunReplayOnceAsync();
-            // A failing mutant that threw before cleaning up a [ThreadStatic] buffer leaves only this thread
-            // corrupted, not the worker's process-wide state. Retiring the thread and retrying once tells the two
-            // apart without respawning the worker process.
-            if (!rPassed && host.ResetExecutionThread())
+            bool rPassed;
+            try
             {
-                rPassed = await RunReplayOnceAsync();
+                (rPassed, _) = await RunKillerOnceAsync(0);
+                // A failing mutant that threw before cleaning up a [ThreadStatic] buffer leaves only this thread
+                // corrupted, not process-wide state. Passing on a fresh thread rules out process-wide poisoning, but
+                // an earlier mutant could have poisoned the old thread; re-running the mutant itself on another fresh
+                // thread proves this mutant causes the failure from a clean state before accepting the kill.
+                if (!rPassed && host.ResetExecutionThread())
+                {
+                    var (cleanOnFresh, _) = await RunKillerOnceAsync(0);
+                    if (cleanOnFresh && host.ResetExecutionThread())
+                    {
+                        var (_, killedOnFresh) = await RunKillerOnceAsync(cmd.MutantId);
+                        if (killedOnFresh)
+                        {
+                            host.ResetExecutionThread();
+                            rPassed = true;
+                        }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                rPassed = false;
+            }
+            finally
+            {
+                MutantContext.ActiveId = 0;
             }
 
-            CarriedExceptions.EndRun();
             cleanReplay = new CleanReplayOutcome(rPassed,
                 System.Diagnostics.Stopwatch.GetElapsedTime(replayStarted).TotalMilliseconds);
         }

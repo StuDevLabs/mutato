@@ -230,7 +230,7 @@ internal readonly record struct CleanReplayOutcome(bool Passed, double Ms)
     public static CleanReplayOutcome? Parse(string field) =>
         field.Length > 1 && field[0] is 'P' or 'F'
         && double.TryParse(field.AsSpan(1), NumberStyles.Float, CultureInfo.InvariantCulture, out var ms)
-        && ms >= 0
+        && double.IsFinite(ms) && ms >= 0
             ? new CleanReplayOutcome(field[0] == 'P', ms)
             : null;
 }
