@@ -391,7 +391,7 @@ internal static partial class Orchestrator
         var exitCode = SuiteReports.Write(ui, outcome, plan, suites, scored, catalog, keyCatalog, targets, stats,
             coldOutcome, coldRuns, displayName, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
             abort.Aborted, recovery, observed.Reuse);
-        RunObservations.Save(ui, observed, plan, targets, catalog, scored, stats.SystemicHardKills);
+        RunObservations.Save(ui, observed, plan, targets, catalog, scored, stats.Runs.SystemicHardKills);
         return exitCode;
     }
 

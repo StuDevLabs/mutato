@@ -80,13 +80,9 @@ internal sealed partial class WarmSweep
     // Known killers that failed alone with no mutant active, by the uids tried: never evidence.
     // Lazy, because GetOrAdd can run its factory more than once for one key, and each run starts a worker.
     private readonly ConcurrentDictionary<string, Lazy<Task<bool?>>> passesAlone = new(StringComparer.Ordinal);
-    public int KnownKills, KnownKillMisses, KnownKillersUntrusted, KillsTrusted;
     // The cold probe's tally: the tests that have killed mutants of each declaring type this run, and how often.
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, int>> killersByType =
         new(StringComparer.Ordinal);
-    // ProbeKills: cold mutants the probe killed. ProbeMisses: those it tried and couldn't, so the suite decided
-    // them. ProbeShelved: those it didn't try because too many before them missed.
-    public int ProbeKills, ProbeMisses, ProbeShelved;
     private readonly Dictionary<string, double> caseMs;
     // The coverage pass's tests that skip themselves at run time: each RUN marks them, and a run's skips
     // count as having run for those alone.
@@ -96,31 +92,15 @@ internal sealed partial class WarmSweep
     private readonly IReadOnlySet<int> trustedKills;
     // Warm mutants the history saw survive last run: a kill now is read again in a fresh worker.
     private readonly IReadOnlySet<int> survivedLastRun;
-    public int SurvivorRechecks, SurvivorKillsOverturned;
     // Warm mutants the history saw killed under the same code and tests: a survivor now is read again in a
     // fresh worker, where no earlier mutant has filled a cache the mutant would build.
     private readonly IReadOnlySet<int> killedLastRun;
-    public int KillRechecks, KillRechecksOverturned, KillRechecksToCold;
 
-    /// <summary>Warm survivors read again in a fresh worker because their own point didn't run in some or all of their
-    /// passing tests, how many of them never ran it at all, and how many still didn't in the fresh worker; how
-    /// many were killed there, and how many of those kills nothing vouched for, so a cold run decides; and how many of
-    /// those that didn't run it in the fresh worker either passed there, so a cold run decides them too; and the
-    /// survivors that never ran their point in their first run, already in a fresh worker, sent to a cold run.
-    /// </summary>
-    public int UnreachedRechecks, UnreachedNever, UnreachedFreshNever, UnreachedOverturned, UnreachedToCold, UnreachedFreshNeverToCold, UnreachedFirstFreshToCold;
 
     /// <summary>The unreached recheck is on unless MUTATO_UNREACHED_RECHECK=0.</summary>
     public static readonly bool UnreachedRecheckOn = EnvKnobs.UnreachedRecheck.Value != "0";
 
-    /// <summary>First-touch survivors left warm read again in a fresh worker, how many of those ran more tests
-    /// than their own covering ones, how many still didn't run their own code there, how many were killed there, and
-    /// how many of those kills nothing vouched for, so a cold full-suite run decides.</summary>
-    public int FirstTouchReads, FirstTouchReadsWidened, FirstTouchReadNever, FirstTouchReadKills, FirstTouchReadToCold;
 
-    /// <summary>First-touch reads whose kill was voided: the file's tests also failed in the read's order with
-    /// no mutant active, so the warm pass stands.</summary>
-    public int FirstTouchReadsVoided;
 
     /// <summary>The first-touch read is on unless MUTATO_FIRST_TOUCH_READ=0.</summary>
     public static readonly bool FirstTouchReadOn = EnvKnobs.FirstTouchRead.Value != "0";
@@ -171,14 +151,9 @@ internal sealed partial class WarmSweep
     // killer: the verdict stands and the worker is replaced before the next mutant inherits it.
     // MUTATO_CLEAN_REPLAY=0 turns it off.
     public static readonly bool CleanReplayOn = EnvKnobs.CleanReplay.Value != "0";
-    public int CleanReplays, CleanReplayFails, CleanReplayOverturned, CleanReplayRecycles, CleanReplaysTrusted, CleanReplayUnreplayable;
-    /// <summary>Re-decided fresh after a failed clean replay, whose covering tests all passed there, so a cold
-    /// full-suite run decides between an earlier mutant's leftovers and state the mutant builds up itself.</summary>
-    public int CleanReplaysToCold;
-    /// <summary>The mutants <see cref="CleanReplaysToCold"/> counts: the whole suite decides them, so the cold phase
-    /// tries no test of theirs alone first.</summary>
+    /// <summary>The mutants <see cref="FreshReadStats.CleanReplays.ToCold"/> counts: the whole suite decides them, so the cold
+    /// phase tries no test of theirs alone first.</summary>
     public readonly ConcurrentDictionary<int, byte> CleanReplayCold = new();
-    public long CleanReplayMs;
     /// <summary>Whether a test's replay can speak for a worker: checked once, the first time a replay fails after a
     /// kill decided in a fresh worker, by running the test twice alone in the replacement worker with no mutant
     /// active. A test that fails there (it needs a sibling's setup, or fails on a second run in one process) would
@@ -194,47 +169,23 @@ internal sealed partial class WarmSweep
     /// later run reads them rather than reusing a verdict that tested nothing.</summary>
     public readonly ConcurrentDictionary<int, byte> Unread = new();
 
-    // Sweep-mechanics counters, frozen into a SweepStats by Stats() once RunAsync completes.
-    public long WarmMs;
-    public int TimeoutKilled, CrashKilled;
-    /// <summary>Warm runs that answered, runs hard-killed with no test running (in the suite's set-up or teardown),
-    /// and runs hard-killed otherwise. Only the second: every warm run stuck in the suite's set-up or teardown, so its hard
-    /// kills say nothing about the mutants, and the run gives no score.</summary>
-    public int RunsAnswered, SetupHardKills, TestHardKills;
-    /// <summary>Every replacement worker a lane started (<see cref="SwapWorkerAsync"/>): after a hard kill, a
-    /// recycle, or to read a mutant again fresh. The recycle counters below say why for some of them.</summary>
-    public int Respawns;
-    // Passed-count gate: reruns triggered by a would-be-survivor shortfall,
-    // and the mutants whose covering tests never ran even after the rerun (scored Killed,
-    // never a clean survivor).
-    public int Requeued, UnderRanKilled;
-    // Warm-first mutants this sweep could not kill, sent on to the cold phase.
-    public int ColdConfirmations, WarmFirstRechecks, OffFlowRechecks;
-    // Drift watch: workers recycled on sustained rerun drift, workers recycled on a
-    // burst of timeouts across distinct mutants, and mutants re-scored once by requeue-once.
-    // All zero on a healthy run — which is what the CI guard asserts.
-    public int DriftRecycles, BurstRecycles, TimeoutRequeues;
+    /// <summary>How the runs went, frozen into a <see cref="SweepStats"/> by <see cref="Stats"/>.</summary>
+    public WarmRunStats Runs;
+
+    /// <summary>The readings made in a fresh worker beyond a mutant's first, by what sent it there.</summary>
+    public FreshReadStats Reads;
 
     // Lanes that have started a worker; with lanesBetweenWorkers, what Lanes reads.
     private int lanesStarted;
-
-    /// <summary>Lane workers replaced for holding more than <see cref="LaneCeilingBytes"/>.</summary>
-    public int MemoryRecycles;
 
     /// <summary>What a lane may hold after a mutant before it is replaced (<see cref="MemoryPlan.LaneCeilingBytes"/>);
     /// 0 for no ceiling.</summary>
     public long LaneCeilingBytes;
 
     private int memoryRecycleWarned;
-    // Carried-exception contamination (see CarriedExceptions): kills re-decided in a fresh
-    // worker because the first reading failed on an exception an earlier mutant threw, and
-    // how many of those the fresh reading overturned.
-    public int CarriedRedecided, CarriedOverturned;
-    // The same watch for a failure repeated word for word: kills re-decided in a fresh worker because
-    // another mutant's kill, in another file or the same worker, had failed the same test with the same message,
-    // and how many of those the fresh reading overturned. SharedSuspects: kills taken as read whose failure turned out suspect, for the recheck.
+    // The watch for a failure repeated word for word (Reads.Redecided.Shared). SharedSuspects: kills taken as read
+    // whose failure turned out suspect, for the recheck.
     private readonly SharedFailures<Mutant> sharedFailures = new();
-    public int SharedRedecided, SharedOverturned;
 
     /// <summary>Whether this sweep checks repeated failures (<see cref="SharedFailureRecheck.OnFor"/>); set for the
     /// scoring sweep from the host its workers run.</summary>
@@ -268,9 +219,6 @@ internal sealed partial class WarmSweep
     /// over (<see cref="AloneRescore"/>).</summary>
     public readonly ConcurrentDictionary<int, HeldKill> HeldForAlone = new();
 
-    /// <summary>Mutants the alone re-score left unscored: no test of theirs started there either.</summary>
-    public int NoTestTwice;
-
     /// <summary>The lanes whose worker spun the CPU, and when: set on the scoring sweep, which samples each
     /// lane's worker while it runs. Null: not watched.</summary>
     public SpinWatch? Spin
@@ -294,10 +242,8 @@ internal sealed partial class WarmSweep
     // the lane then takes no more mutants, and those left keep the kill they were first read with.
     private readonly AloneStreak aloneStreak = new();
 
-    /// <summary>How the alone re-score's readings ended, as it read them: hung again (hard-killed or timed out
-    /// in a test), the worker crashed on its own, or killed as an under-run; and the mutants it took from its queue
-    /// but never ran, for want of a fresh worker.</summary>
-    public int AloneHung, AloneCrashed, AloneUnderRan;
+    /// <summary>The mutants the alone re-score took from its queue but never ran, for want of a fresh worker.
+    /// </summary>
     public readonly ConcurrentDictionary<int, byte> AloneNotStarted = new();
     private volatile bool stopAlone;
 
@@ -311,9 +257,8 @@ internal sealed partial class WarmSweep
     /// <summary>How the alone re-score of <see cref="HeldForAlone"/> came out.</summary>
     public AloneRescoreTally AloneTally;
 
-    /// <summary>Every warm run of the sweep so far was hard-killed with no test running, as
-    /// <see cref="SweepStats.SystemicHardKills"/> reads it.</summary>
-    public bool Systemic => RunsAnswered == 0 && TestHardKills == 0 && SetupHardKills > 0;
+    /// <summary>Every warm run of the sweep so far was hard-killed with no test running.</summary>
+    public bool Systemic => Runs.Systemic;
 
     /// <summary>Scores a held kill as it was read, as the sweep would have without holding it.</summary>
     public void ScoreHeld(HeldKill h, VerdictLedger ledger)
@@ -330,13 +275,13 @@ internal sealed partial class WarmSweep
             k.DeadlineEnded);
         if (h.Hard)
         {
-            Interlocked.Increment(ref CrashKilled);
+            Interlocked.Increment(ref Runs.CrashKilled);
             HardKills.Add((h.M, h.Envelope));
         }
         else if (k.Inferred)
         {
             // A cooperative timeout; a deadline guard's kill is a failing test, as the sweep counts it.
-            Interlocked.Increment(ref TimeoutKilled);
+            Interlocked.Increment(ref Runs.TimeoutKilled);
         }
     }
 
@@ -348,11 +293,11 @@ internal sealed partial class WarmSweep
         {
             HardKills.Add(hard);
         }
-        Interlocked.Add(ref CrashKilled, recheck.CrashKilled);
-        Interlocked.Add(ref TimeoutKilled, recheck.TimeoutKilled);
-        Interlocked.Add(ref RunsAnswered, recheck.RunsAnswered);
-        Interlocked.Add(ref SetupHardKills, recheck.SetupHardKills);
-        Interlocked.Add(ref TestHardKills, recheck.TestHardKills);
+        Interlocked.Add(ref Runs.CrashKilled, recheck.Runs.CrashKilled);
+        Interlocked.Add(ref Runs.TimeoutKilled, recheck.Runs.TimeoutKilled);
+        Interlocked.Add(ref Runs.RunsAnswered, recheck.Runs.RunsAnswered);
+        Interlocked.Add(ref Runs.SetupHardKills, recheck.Runs.SetupHardKills);
+        Interlocked.Add(ref Runs.TestHardKills, recheck.Runs.TestHardKills);
     }
     public readonly ConcurrentDictionary<int, int> BudgetOf = new(); // mutant id -> adaptive budget used (ms)
 
@@ -526,11 +471,11 @@ internal sealed partial class WarmSweep
         switch (outcome)
         {
             case Alone.Killed:
-                Interlocked.Increment(ref KnownKills);
+                Interlocked.Increment(ref Reads.Cold.KnownKills);
                 TallyKiller(m, kill!.Value.Uid);
                 return kill;
             case Alone.NoKill:
-                Interlocked.Increment(ref KnownKillMisses);
+                Interlocked.Increment(ref Reads.Cold.KnownMisses);
                 KnownKillerMissed[m.Id] = 0;
                 return null;
             default:
@@ -627,13 +572,13 @@ internal sealed partial class WarmSweep
             rest = rest.Where(u => !string.Equals(u, by, StringComparison.Ordinal)).ToArray();
         }
 
-        Interlocked.Increment(ref ProbeMisses);
+        Interlocked.Increment(ref Reads.Cold.ProbeMisses);
         span?.SetTag("probe", "no kill");
         return null;
 
         (string Uid, string? Detail) Probed((string Uid, string? Detail) kill, string how)
         {
-            Interlocked.Increment(ref ProbeKills);
+            Interlocked.Increment(ref Reads.Cold.ProbeKills);
             TallyKiller(m, kill.Uid);
             span?.SetTag("probe", how);
             return kill;
@@ -650,9 +595,9 @@ internal sealed partial class WarmSweep
             span?.SetTag("probe", "no tests");
             return false;
         }
-        if (ColdProbePlan.Shelved(Volatile.Read(ref ProbeMisses), Volatile.Read(ref ProbeKills)))
+        if (ColdProbePlan.Shelved(Volatile.Read(ref Reads.Cold.ProbeMisses), Volatile.Read(ref Reads.Cold.ProbeKills)))
         {
-            Interlocked.Increment(ref ProbeShelved);
+            Interlocked.Increment(ref Reads.Cold.ProbeShelved);
             span?.SetTag("probe", "shelved");
             return false;
         }
@@ -754,7 +699,7 @@ internal sealed partial class WarmSweep
         var ok = r is { Failed: 0, Cancelled: false } p && !p.UnderRan(uids.Length);
         if (!ok)
         {
-            Interlocked.Increment(ref KnownKillersUntrusted);
+            Interlocked.Increment(ref Reads.Cold.KillersUntrusted);
         }
         return ok;
     }
@@ -1021,28 +966,21 @@ internal sealed partial class WarmSweep
 
         if (answered)
         {
-            Interlocked.Increment(ref RunsAnswered);
+            Interlocked.Increment(ref Runs.RunsAnswered);
         }
         else if (worker.Prg && worker.LastRunEndedIdle)
         {
-            Interlocked.Increment(ref SetupHardKills);
+            Interlocked.Increment(ref Runs.SetupHardKills);
         }
         else
         {
-            Interlocked.Increment(ref TestHardKills);
+            Interlocked.Increment(ref Runs.TestHardKills);
         }
     }
 
-    /// <summary>The counters above as an immutable record — what the report reads, so it
-    /// never holds the live scheduler.</summary>
-    public SweepStats Stats() => new(WarmMs, TimeoutKilled, CrashKilled, Respawns, Requeued,
-        UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
-        new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues), ColdConfirmations, WarmFirstRechecks,
-        OffFlowRechecks, LanesMax, RunsAnswered, SetupHardKills, TestHardKills, AloneTally);
-
-    /// <summary>The most lanes this sweep ran at once, and the fewest memory allowed once it was measured
-    /// (0 when memory never held the sweep below its growth target).</summary>
-    public int LanesMax, LanesHeldByMemory;
+    /// <summary>How the runs went, as an immutable record: what the report reads, so it never holds the live
+    /// scheduler.</summary>
+    public SweepStats Stats() => new(Runs, HardKills.ToList(), new Dictionary<int, int>(BudgetOf), AloneTally);
     // The largest a lane worker has grown, and the largest process of the run's own, both only ever
     // rising: a lane's size and a cold run's are what LaneSizing.Fits projects from.
     private long largestLaneBytes, largestProcessBytes;
@@ -1056,7 +994,7 @@ internal sealed partial class WarmSweep
 
     public async Task RunAsync(int workers, LaneGrowth? growth = null)
     {
-        LanesMax = workers;
+        Runs.LanesMax = workers;
         measureLanes = growth is not null && growth.Target > workers;
         var starting = Enumerable.Range(0, workers).Select(i => DriveAsync(i + 1)).ToList();
         var lanes = new List<Task>(starting);
@@ -1086,21 +1024,10 @@ internal sealed partial class WarmSweep
             return;
         }
 
-        if (CarriedRedecided > 0)
+        foreach (var note in Reads.Redecided.Notes(SharedSuspects.Count,
+                     sharedFailures.Stopped ? SharedFailures<Mutant>.StopAfter : null))
         {
-            ui.Note(
-                $"  note      : {CarriedRedecided} kill(s) failed on an exception carried over from an earlier mutant in the same worker (a cached Lazy<T>, a faulted Task) and were re-decided in a fresh worker; {CarriedOverturned} of them survived there.");
-        }
-        if (SharedRedecided > 0)
-        {
-            ui.Note(
-                $"  note      : {SharedRedecided} kill(s) failed the same test with the same message as another mutant's kill, in another file or the same worker, and were re-decided in a fresh worker; {SharedOverturned} of them survived there"
-                + (SharedSuspects.IsEmpty
-                    ? ""
-                    : $", so {SharedSuspects.Count} earlier kill(s) with those failures are re-decided after the sweep")
-                + (sharedFailures.Stopped
-                    ? $"; stopped after {SharedFailures<Mutant>.StopAfter} checks with none overturned (MUTATO_SHARED_FAILURES=0 turns the check off, =1 on for any host)."
-                    : "."));
+            ui.Note(note);
         }
     }
 
@@ -1212,7 +1139,7 @@ internal sealed partial class WarmSweep
                     var free = Enumerable.Range(1, growth.Target).First(
                         n => slots[n] is null or { IsCompleted: true });
                     slots[free] = DriveAsync(free);
-                    LanesMax = Math.Max(LanesMax, running + 1);
+                    Runs.LanesMax = Math.Max(Runs.LanesMax, running + 1);
                 }
             }
         }
@@ -1220,10 +1147,11 @@ internal sealed partial class WarmSweep
 
         measureLanes = false;
         await Task.WhenAll(slots.OfType<Task>());
-        LanesHeldByMemory = fewest < growth.Target ? fewest : 0;
-        ui.Note($"  lanes     : ran up to {LanesMax} warm lanes of {growth.Target}"
-            + (LanesHeldByMemory > 0
-                ? $"; memory allowed as few as {LanesHeldByMemory} (largest lane {Interlocked.Read(ref largestLaneBytes) >> 20} MB, "
+        // The fewest lanes memory allowed once it was measured: 0 when it never held the sweep below its target.
+        var heldByMemory = fewest < growth.Target ? fewest : 0;
+        ui.Note($"  lanes     : ran up to {Runs.LanesMax} warm lanes of {growth.Target}"
+            + (heldByMemory > 0
+                ? $"; memory allowed as few as {heldByMemory} (largest lane {Interlocked.Read(ref largestLaneBytes) >> 20} MB, "
                     + $"up to {mostColdRuns} cold runs at {Interlocked.Read(ref largestProcessBytes) >> 20} MB, "
                     + $"budget {growth.BudgetBytes >> 20} MB)"
                 : ""));
@@ -1367,7 +1295,7 @@ internal sealed partial class WarmSweep
                 lane: !midMutant && !ownFolder && !FreshWorkerEach(sweepKind));
             if (next is not null)
             {
-                Interlocked.Increment(ref Respawns);
+                Interlocked.Increment(ref Runs.Respawns);
             }
 
             return next;
@@ -1405,19 +1333,19 @@ internal sealed partial class WarmSweep
         switch (why)
         {
             case ColdReason.WarmFirst:
-                return ref ColdConfirmations;
+                return ref Runs.ColdConfirmations;
             case ColdReason.Unreached:
-                return ref UnreachedToCold;
+                return ref Reads.Unreached.ToCold;
             case ColdReason.FirstTouchRead:
-                return ref FirstTouchReadToCold;
+                return ref Reads.FirstTouch.ToCold;
             case ColdReason.UnreachedFreshNever:
-                return ref UnreachedFreshNeverToCold;
+                return ref Reads.Unreached.FreshNeverToCold;
             case ColdReason.UnreachedFirstFresh:
-                return ref UnreachedFirstFreshToCold;
+                return ref Reads.Unreached.FirstFreshToCold;
             case ColdReason.CleanReplay:
-                return ref CleanReplaysToCold;
+                return ref Reads.Replay.ToCold;
             default:
-                return ref KillRechecksToCold;
+                return ref Reads.History.KillsToCold;
         }
     }
 
