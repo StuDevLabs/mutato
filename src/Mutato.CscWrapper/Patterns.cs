@@ -69,7 +69,7 @@ sealed partial class SchemataRewriter
         var mutants = new List<(SyntaxNode, string, string, string, ExpressionSyntax)>();
         foreach (var s in slots)
         {
-            if (!Binds(s.Target, s.Replacement))
+            if (!IsPatternSlotBinds(node, s))
             {
                 continue;
             }
@@ -104,10 +104,12 @@ sealed partial class SchemataRewriter
             return null;
         }
 
-        var spelled = type is NameSyntax && !NamesType(type, tested)
+        var qualified = type is NameSyntax && !NamesType(type, tested);
+        var spelled = qualified
             ? tested.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
             : type.WithoutTrivia().ToString();
-        if (NotPattern(spelled) is not { } negated || !Binds(node, Flip(negated)))
+        if (NotPattern(spelled) is not { } negated
+            || !TypeTestNotPatternBinds(node, tested, qualified, spelled, negated, () => Flip(negated)))
         {
             return null;
         }
@@ -389,6 +391,241 @@ sealed partial class SchemataRewriter
             && _model.AnalyzeDataFlow(e) is { Succeeded: true } flow
             && !flow.WrittenInside.Any(v => v is IParameterSymbol { RefKind: RefKind.Out });
     }
+
+    // Fast semantic check for expression-level `is` pattern slots, avoiding a full compilation
+    // clone on the common shapes (null/constant/type/relational flips). Falls back to Binds for
+    // combinators and exotic input types.
+    private bool IsPatternSlotBinds(IsPatternExpressionSyntax node, PatternSlot s)
+    {
+        if (s.Target == node.Pattern)
+        {
+            var srcType = _model.GetTypeInfo(node.Expression).Type;
+            if (node.Pattern is UnaryPatternSyntax { RawKind: (int)SyntaxKind.NotPattern, Pattern: var unnegated })
+            {
+                var inner = UnparenthesizePattern(unnegated);
+                if (srcType is { TypeKind: not TypeKind.Error }
+                    && inner is ConstantPatternSyntax or TypePatternSyntax)
+                {
+                    return true;
+                }
+
+                return Binds(s.Target, s.Replacement);
+            }
+
+            if (!SupportsCombinatorPatterns())
+            {
+                return false;
+            }
+
+            if (srcType is not { TypeKind: not TypeKind.Error })
+            {
+                return Binds(s.Target, s.Replacement);
+            }
+
+            var pattern = UnparenthesizePattern(node.Pattern);
+            if (pattern is ConstantPatternSyntax)
+            {
+                return true;
+            }
+
+            if (pattern is TypePatternSyntax or RecursivePatternSyntax && srcType.TypeKind != TypeKind.TypeParameter)
+            {
+                if (srcType.IsReferenceType
+                    || srcType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+                {
+                    return true;
+                }
+
+                if (pattern is TypePatternSyntax && srcType.IsValueType)
+                {
+                    return false;
+                }
+            }
+
+            if (pattern is RelationalPatternSyntax rel && TryRelationalNotBinds(srcType, rel, out var relOk))
+            {
+                return relOk;
+            }
+
+            return Binds(s.Target, s.Replacement);
+        }
+
+        if (s.Category == "PatternConstant"
+            && !s.Target.Ancestors().TakeWhile(a => a != node).Any(a => a.IsKind(SyntaxKind.AndPattern)))
+        {
+            return true;
+        }
+
+        return Binds(s.Target, s.Replacement);
+    }
+
+    // Fast semantic check for flipping binary `x is T` to pattern `x is not T` without cloning the
+    // compilation. Rejects CS8400 (< C# 9), CS8208 (dynamic), CS8505 (Nullable<T>), CS8518 (concrete
+    // non-nullable value types), and CS8121 (incompatible types); falls back to Binds for type
+    // parameters, ref-like targets, and other rare shapes.
+    private bool TypeTestNotPatternBinds(BinaryExpressionSyntax node, ITypeSymbol tested, bool qualified,
+        string spelled, PatternSyntax negated, Func<ExpressionSyntax> buildFlip)
+    {
+        if (!SupportsCombinatorPatterns())
+        {
+            return false;
+        }
+
+        if (tested.IsStatic
+            || tested.TypeKind is TypeKind.Dynamic or TypeKind.Pointer or TypeKind.FunctionPointer
+            || tested.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            return false;
+        }
+
+        if (tested.IsRefLikeType
+            || tested.TypeKind == TypeKind.TypeParameter
+            || negated is not UnaryPatternSyntax { Pattern: TypePatternSyntax or ConstantPatternSyntax })
+        {
+            return Binds(node, buildFlip());
+        }
+
+        if (qualified && !SymbolEqualityComparer.Default.Equals(
+                _model.GetSpeculativeSymbolInfo(node.SpanStart, ParseExpression(spelled),
+                    SpeculativeBindingOption.BindAsExpression).Symbol,
+                tested))
+        {
+            return Binds(node, buildFlip());
+        }
+
+        var srcType = _model.GetTypeInfo(node.Left).Type;
+        if (srcType is null
+            || srcType.TypeKind is TypeKind.Error or TypeKind.TypeParameter or TypeKind.Pointer
+                or TypeKind.FunctionPointer)
+        {
+            return Binds(node, buildFlip());
+        }
+
+        if (srcType.IsValueType)
+        {
+            if (srcType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+            {
+                var inner = ((INamedTypeSymbol)srcType).TypeArguments[0];
+                if (inner.TypeKind == TypeKind.TypeParameter)
+                {
+                    return Binds(node, buildFlip());
+                }
+
+                var nullableConv = _model.Compilation.ClassifyConversion(inner, tested);
+                return nullableConv.IsIdentity || nullableConv.IsBoxing;
+            }
+
+            // A concrete non-nullable value type is sealed and never null, so `is not T` is
+            // either always-false (CS8518) or incompatible (CS8121).
+            return false;
+        }
+
+        if (srcType.IsReferenceType)
+        {
+            if (srcType.TypeKind == TypeKind.Dynamic)
+            {
+                return true;
+            }
+
+            var conv = _model.Compilation.ClassifyConversion(srcType, tested);
+            return conv.IsIdentity || conv.IsReference || conv.IsBoxing || conv.IsUnboxing;
+        }
+
+        return Binds(node, buildFlip());
+    }
+
+    private bool SupportsCombinatorPatterns() =>
+        _model.SyntaxTree.Options is not CSharpParseOptions opt
+        || opt.LanguageVersion >= LanguageVersion.CSharp9;
+
+    private static PatternSyntax UnparenthesizePattern(PatternSyntax p)
+    {
+        while (p is ParenthesizedPatternSyntax paren)
+        {
+            p = paren.Pattern;
+        }
+
+        return p;
+    }
+
+    // Decides whether `not (<op> C)` can match at least one value of srcType (no CS8518).
+    private bool TryRelationalNotBinds(ITypeSymbol srcType, RelationalPatternSyntax rel, out bool binds)
+    {
+        if (srcType.SpecialType is SpecialType.System_Single or SpecialType.System_Double)
+        {
+            // NaN never matches a relational pattern, so `not (<op> C)` is always reachable.
+            binds = true;
+            return true;
+        }
+
+        if (_model.GetConstantValue(rel.Expression) is not { HasValue: true, Value: { } raw })
+        {
+            binds = false;
+            return false;
+        }
+
+        if (srcType.SpecialType == SpecialType.System_Decimal)
+        {
+            try
+            {
+                var v = Convert.ToDecimal(raw);
+                binds = rel.OperatorToken.Kind() switch
+                {
+                    SyntaxKind.GreaterThanEqualsToken => v > decimal.MinValue,
+                    SyntaxKind.LessThanEqualsToken => v < decimal.MaxValue,
+                    SyntaxKind.GreaterThanToken or SyntaxKind.LessThanToken => true,
+                    _ => false,
+                };
+                return true;
+            }
+            catch (Exception e) when (e is OverflowException or InvalidCastException)
+            {
+                binds = false;
+                return false;
+            }
+        }
+
+        if (RelationalBounds(srcType.SpecialType) is not var (min, max))
+        {
+            binds = false;
+            return false;
+        }
+
+        try
+        {
+            var v = raw is char ch
+                ? new System.Numerics.BigInteger(ch)
+                : new System.Numerics.BigInteger(Convert.ToDecimal(raw));
+            binds = rel.OperatorToken.Kind() switch
+            {
+                SyntaxKind.GreaterThanEqualsToken => v > min,
+                SyntaxKind.LessThanEqualsToken => v < max,
+                SyntaxKind.GreaterThanToken or SyntaxKind.LessThanToken => true,
+                _ => false,
+            };
+            return true;
+        }
+        catch (Exception e) when (e is OverflowException or InvalidCastException)
+        {
+            binds = false;
+            return false;
+        }
+    }
+
+    private static (System.Numerics.BigInteger Min, System.Numerics.BigInteger Max)? RelationalBounds(SpecialType t) =>
+        t switch
+        {
+            SpecialType.System_SByte => (sbyte.MinValue, sbyte.MaxValue),
+            SpecialType.System_Byte => (byte.MinValue, byte.MaxValue),
+            SpecialType.System_Int16 => (short.MinValue, short.MaxValue),
+            SpecialType.System_UInt16 => (ushort.MinValue, ushort.MaxValue),
+            SpecialType.System_Int32 => (int.MinValue, int.MaxValue),
+            SpecialType.System_UInt32 => (uint.MinValue, uint.MaxValue),
+            SpecialType.System_Int64 => (long.MinValue, long.MaxValue),
+            SpecialType.System_UInt64 => (ulong.MinValue, ulong.MaxValue),
+            SpecialType.System_Char => (char.MinValue, char.MaxValue),
+            _ => null,
+        };
 
     // Does the program still bind with this one mutant applied, and nothing else? The member
     // is bound in a copy of the compilation with Target replaced, and refused if it reports

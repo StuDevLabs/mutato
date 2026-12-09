@@ -122,7 +122,8 @@ internal static class Snippets
         bool backstop = false, string? faultFile = null, IEnumerable<GatedOperator>? gated = null,
         Func<SyntaxTree, SyntaxTree>? damage = null, IReadOnlyList<string>? ignoreMethods = null,
         bool awaitGuard = true, CSharpParseOptions? parseOptions = null,
-        IReadOnlyList<IIncrementalGenerator>? generators = null)
+        IReadOnlyList<IIncrementalGenerator>? generators = null,
+        IEnumerable<string>? scopeFiles = null)
     {
         // parseOptions stands in for a target's own: an older LangVersion, or a TFM without
         // the symbols a modern one defines (netstandard2.0 has no ValueTask in the BCL).
@@ -155,8 +156,11 @@ internal static class Snippets
 
         AssertClean(pristine, "pristine snippet must compile — fix the test corpus");
 
+        var userSources = scopeFiles is null
+            ? (IEnumerable<string>)pathToTree.Keys
+            : scopeFiles.Select(f => "/snippets/" + f);
         var (mutatedTrees, catalog) = RewriteCore.Rewrite(
-            pristine, pathToTree.Keys, pathToTree, parseOpts,
+            pristine, userSources, pathToTree, parseOpts,
             new RewriteOptions(
                 typeFilter ?? (_ => true),
                 (gated ?? []).ToHashSet(),

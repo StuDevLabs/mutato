@@ -158,9 +158,12 @@ sealed partial class SchemataRewriter
         return e;
     }
 
+    private static readonly ExpressionSyntax GuardExpr = ParseExpression("global::Mutato.MutantContext.Guard");
+    private static readonly ExpressionSyntax GuardSyncExpr = ParseExpression("global::Mutato.MutantContext.GuardSync");
+
     private static ExpressionSyntax GuardCall(ExpressionSyntax e, string guard = "Guard") =>
         InvocationExpression(
-                ParseExpression("global::Mutato.MutantContext." + guard),
+                guard == "Guard" ? GuardExpr : GuardSyncExpr,
                 ArgumentList(SingletonSeparatedList(Argument(e.WithoutTrivia()))))
             .WithTriviaFrom(e);
 }

@@ -142,6 +142,8 @@ static class Backstop
             }
         }
 
+        var reparsedCache = new System.Collections.Concurrent.ConcurrentDictionary<SyntaxTree, SyntaxTree>();
+
         for (int iter = 0; iter < MaxPasses && mutated.Count > 0; iter++)
         {
             // Compilation = the base trees with our rewritten versions swapped in, plus
@@ -150,12 +152,20 @@ static class Backstop
             // what the real csc will lex, so this catches text-level breakage (e.g. an
             // injected statement fusing with a following #if directive) that validating the
             // in-memory tree would miss.
-            var trees = sourceTrees
-                .Select(t => mutated.TryGetValue(t.FilePath, out var mt)
-                    ? CSharpSyntaxTree.ParseText(mt.ToString(), (CSharpParseOptions?)mt.Options, t.FilePath)
-                    : t)
-                .Concat(runtimeTree is null ? Array.Empty<SyntaxTree>() : new[] { runtimeTree });
-            var (comp, generated) = Compose(trees);
+            var parsedTrees = new SyntaxTree[sourceTrees.Count + (runtimeTree is null ? 0 : 1)];
+            Parallel.For(0, sourceTrees.Count, i =>
+            {
+                var t = sourceTrees[i];
+                parsedTrees[i] = mutated.TryGetValue(t.FilePath, out var mt)
+                    ? reparsedCache.GetOrAdd(mt, static (m, path) =>
+                        CSharpSyntaxTree.ParseText(m.ToString(), (CSharpParseOptions?)m.Options, path), t.FilePath)
+                    : t;
+            });
+            if (runtimeTree is not null)
+            {
+                parsedTrees[sourceTrees.Count] = runtimeTree;
+            }
+            var (comp, generated) = Compose(parsedTrees);
 
             // Only errors located inside a file WE rewrote, or in generator output (which may
             // copy one), are ours to fix. Binding the WHOLE
@@ -317,10 +327,12 @@ static class Backstop
 
         if (badIds.Count > 0)
         {
+            var badFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var m in catalog)
             {
                 if (badIds.TryGetValue(m.Id, out var why))
                 {
+                    badFiles.Add(m.File);
                     ledger?.AddLoss(m.File, "backstop", 1, reverted: false, describe(why).Full);
                 }
             }
@@ -329,8 +341,17 @@ static class Backstop
             var bad = badIds.Keys.ToHashSet();
             foreach (var abs in mutated.Keys.ToList())
             {
-                var pruned = new Pruner(bad).Visit(mutated[abs].GetRoot());
-                mutated[abs] = mutated[abs].WithRootAndOptions(pruned, mutated[abs].Options);
+                if (badFiles.Count > 0 && !badFiles.Contains(abs))
+                {
+                    continue;
+                }
+
+                var root = mutated[abs].GetRoot();
+                var pruned = new Pruner(bad).Visit(root);
+                if (!ReferenceEquals(pruned, root))
+                {
+                    mutated[abs] = mutated[abs].WithRootAndOptions(pruned, mutated[abs].Options);
+                }
             }
         }
     }
