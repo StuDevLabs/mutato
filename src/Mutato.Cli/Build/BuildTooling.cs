@@ -601,55 +601,54 @@ internal sealed class BuildTooling
         return compiles;
     }
 
-    /// <summary>More than one compile of the target was instrumented in one build, and
-    /// each wrote the one catalog, so it describes whichever finished last, not necessarily the assembly the
-    /// tests load. Says so and returns true; the caller refuses the run rather than report verdicts against
-    /// mutants that may not be the ones that ran.</summary>
-    internal static bool SayCompeting(IReadOnlyList<TargetCompile> compiles, string targetFileName)
+    /// <summary>More than one compile of the target was instrumented in one build, and each wrote the one catalog,
+    /// so it describes whichever finished last, not necessarily the assembly the tests load. Returns the refusal, or
+    /// null when the compiles don't compete; the caller refuses the run rather than report verdicts against mutants
+    /// that may not be the ones that ran.</summary>
+    internal static string? Competing(IReadOnlyList<TargetCompile> compiles, string targetFileName)
     {
         if (TargetCompiles.CompetingOutputs(compiles) is not { Count: > 0 } outputs)
         {
-            return false;
+            return null;
         }
 
-        // The run ends here: the setup it kept for the cards prints first, above the reason.
-        SetupLog.FlushUnclaimed();
-        Console.Error.WriteLine($"the build instrumented {outputs.Count} compiles of {targetFileName}, and they share one "
-            + "mutant catalog: it describes whichever finished last, which may not be the build the tests load:");
-        foreach (var c in compiles.Where(c => c.Instrumented))
-        {
-            Console.Error.WriteLine($"  {c.Output} ({(c.Framework.Length > 0 ? c.Framework : "framework unknown")})");
-        }
-
-        Console.Error.WriteLine("  their frameworks could not be told apart (no TargetFrameworkAttribute, or the same one); "
-            + "test through a project that reaches the target once");
-        return true;
+        return string.Join(Environment.NewLine, [
+            $"the build instrumented {outputs.Count} compiles of {targetFileName}, and they share one "
+            + "mutant catalog: it describes whichever finished last, which may not be the build the tests load:",
+            .. compiles
+                .Where(c => c.Instrumented)
+                .Select(c => $"  {c.Output} ({(c.Framework.Length > 0 ? c.Framework : "framework unknown")})"),
+            "  their frameworks could not be told apart (no TargetFrameworkAttribute, or the same one); "
+            + "test through a project that reaches the target once",
+        ]);
     }
 
-    /// <summary>The wrapper bailed to pass-through: nothing was instrumented and the
-    /// assembly built clean. Says so, rather than leaving the caller to infer a missing
-    /// catalog — which is what an empty project also looks like.</summary>
-    public static void SayBailed(InstrumentationRecovery bail)
+    /// <summary>The wrapper bailed to pass-through: nothing was instrumented and the assembly built clean. The
+    /// refusal says so, rather than leaving the reader to infer a missing catalog — which is what an empty project
+    /// also looks like.</summary>
+    public static string Bailed(InstrumentationRecovery bail)
     {
-        Console.Error.WriteLine($"instrumentation bailed to pass-through — {bail.Reason}");
-        // A wrapper that failed in itself records no files: what it collected went with the failure.
-        Console.Error.WriteLine(bail.Collected == 0 && bail.Files.Length == 0
-            ? "  the target built UNMUTATED, so there is nothing to score."
-            : $"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; " +
-              "the target built UNMUTATED, so there is nothing to score.");
+        List<string> said =
+        [
+            $"instrumentation bailed to pass-through — {bail.Reason}",
+            // A wrapper that failed in itself records no files: what it collected went with the failure.
+            bail.Collected == 0 && bail.Files.Length == 0
+                ? "  the target built UNMUTATED, so there is nothing to score."
+                : $"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; "
+                  + "the target built UNMUTATED, so there is nothing to score.",
+        ];
         if (ExplainBail(bail.Reason) is { } why)
         {
-            Console.Error.WriteLine($"  {why}");
+            said.Add($"  {why}");
         }
 
-        foreach (var f in bail
+        said.AddRange(bail
             .Files
             .SelectMany(f => f.Losses.Select(l => (f, l)))
             .Where(x => x.l.Diagnostic.Length > 0)
-            .Take(5))
-        {
-            Console.Error.WriteLine($"    {Path.GetFileName(f.f.File)}: {f.l.Diagnostic}");
-        }
+            .Take(5)
+            .Select(x => $"    {Path.GetFileName(x.f.File)}: {x.l.Diagnostic}"));
+        return string.Join(Environment.NewLine, said);
     }
 
     /// <summary>What the wrapper's verdict means, for the verdicts whose wording is worth
@@ -720,8 +719,9 @@ internal sealed class BuildTooling
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
         TargetCompiles.Reset(catFile);
         BuildViaWrapper(proj, projTf, request.ToEnvironment(), noIncremental: !cache.CanReuse);
-        if (SayCompeting(TakeCompiles(catFile), request.OnlyAssembly))
+        if (Competing(TakeCompiles(catFile), request.OnlyAssembly) is { } competing)
         {
+            SetupLog.Refuse(competing);
             cache.Invalidate(); // the overwritten catalog must not be reused by an unchanged next run
             return null;
         }
@@ -731,7 +731,7 @@ internal sealed class BuildTooling
         {
             // The build SUCCEEDED — it just built an unmutated assembly. Say so, or a missing
             // catalog reads as a mutato bug rather than as the engine failing open.
-            SayBailed(bailed);
+            SetupLog.Refuse(Bailed(bailed));
             return null;
         }
 

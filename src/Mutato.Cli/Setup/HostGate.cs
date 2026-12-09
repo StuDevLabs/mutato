@@ -46,7 +46,7 @@ internal static class HostGate
     internal static HostDecision EvaluateDetailed(string testDir, string? host, TextWriter? err = null,
         string? tests = null)
     {
-        err ??= Console.Error;
+        err ??= Out.Errors;
         // An unrecognised --host would fall through to the child's silent xUnit catch-all and run
         // the WRONG host without a word. Fail here, where the message is readable, before anything
         // is built or spawned.

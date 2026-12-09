@@ -57,6 +57,8 @@ internal static partial class Orchestrator
             catch (ExitException stop)
             {
                 run?.SetTag("exit_code", stop.ExitCode);
+                // The terminal hears the reason from CliApp; the window would otherwise end without one.
+                gui?.Note(stop.Message, warn: true);
                 gui?.End(stop.ExitCode);
                 throw;
             }
@@ -99,7 +101,7 @@ internal static partial class Orchestrator
         // request here, and stops before building anything.
         if (RunReporter.Current is { CancelRequested: true })
         {
-            Console.Error.WriteLine("aborted (cancelled) — nothing was mutated or scored.");
+            SetupLog.Refuse("aborted (cancelled) — nothing was mutated or scored.");
             return 130;
         }
         RunReporter.Current?.Enter(RunPhase.Build);
@@ -143,7 +145,7 @@ internal static partial class Orchestrator
                 if (k > 0 && abort.Aborted)
                 {
                     buildPhase?.Stop();
-                    Console.Error.WriteLine($"aborted ({abort.Why}) — nothing was mutated or scored.");
+                    SetupLog.Refuse($"aborted ({abort.Why}) — nothing was mutated or scored.");
                     return 130;
                 }
                 BuildOutput? built;
@@ -234,7 +236,7 @@ internal static partial class Orchestrator
         buildPhase?.Stop();
         if (abort.Aborted)
         {
-            Console.Error.WriteLine($"aborted ({abort.Why}) — nothing was mutated or scored.");
+            SetupLog.Refuse($"aborted ({abort.Why}) — nothing was mutated or scored.");
             return 130;
         }
         var (catalog, targets, suiteBases, recovery) = build;
@@ -361,7 +363,7 @@ internal static partial class Orchestrator
             }
             if (s.SelectionProblem() is { } coldProblem)
             {
-                Console.Error.WriteLine(coldProblem);
+                SetupLog.Refuse(coldProblem);
                 return 1;
             }
         }
@@ -810,7 +812,7 @@ internal static partial class Orchestrator
     {
         RunReporter.Current?.Problem(RunProblem.BaselineReachedNothing);
         await ui.StopAsync();
-        Console.Error.WriteLine(ReachedNothingMessage(
+        SetupLog.Refuse(ReachedNothingMessage(
             targets.Select(t => Path.GetFileName(t.Project)).ToList(),
             suites.Select(s => s.Name).ToList(),
             suites.Sum(s => s.Baseline.Passed)));
@@ -845,7 +847,10 @@ internal static partial class Orchestrator
         if (HostGate.EvaluateDetailed(Path.GetDirectoryName(tests)!, plan.Host, said, tests).Host is { } host)
         {
             // A warning the gate gave about a suite it settled is still said.
-            Console.Error.Write(said.ToString());
+            if (said.ToString().TrimEnd() is { Length: > 0 } warning)
+            {
+                Out.Warn(warning);
+            }
             return (host, null);
         }
         var first = said.ToString().Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
@@ -919,8 +924,8 @@ internal static partial class Orchestrator
             // and relabelling it as an abort would mislead anything reading it in CI.
             return;
         }
-        Console.Error.WriteLine($"  server-mode probe: {ServerModeProbe.Summarize(result)}");
-        Console.Error.WriteLine("  " + (result, refusal) switch
+        SetupLog.Refuse($"  server-mode probe: {ServerModeProbe.Summarize(result)}");
+        SetupLog.Refuse("  " + (result, refusal) switch
             {
                 ({ Connected: false }, _) =>
                     "so the probe adds nothing here — the suite could not be driven by its own runner either, "
@@ -952,7 +957,7 @@ internal static partial class Orchestrator
         var hint = generated > 0
             ? $"; {generated} changed file(s) were skipped as generated: pass --include-generated to mutate them"
             : "";
-        Console.WriteLine($"  --since {plan.Since}: {why} since merge-base {mergeBase} — nothing to mutate{hint}.");
+        Out.Say($"  --since {plan.Since}: {why} since merge-base {mergeBase} — nothing to mutate{hint}.");
         // A detached run's status says so too, or `status` reads a bare "completed".
         RunReporter.Current?.NothingToMutate($"{why} since {plan.Since}, merge-base {mergeBase}{hint}");
         return WriteEmptyReport(plan);
@@ -1006,7 +1011,7 @@ internal static partial class Orchestrator
             }
 
             File.WriteAllText(jf, ReportSchema.BuildReport(RunOutcome.Empty));
-            Console.WriteLine($"  Stryker JSON: {jf}");
+            Out.Say($"  Stryker JSON: {jf}");
         }
 
         return 0;

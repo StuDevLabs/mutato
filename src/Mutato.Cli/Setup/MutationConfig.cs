@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
+using Mutato.Cli.Presentation;
 
 namespace Mutato.Cli.Setup;
 
@@ -215,7 +216,7 @@ internal sealed class MutationConfig
         out string? loadedFrom,
         TextWriter? diag = null)
     {
-        diag ??= Console.Error;
+        diag ??= Out.Errors;
         loadedFrom = null;
         string? path;
         if (explicitPath is not null)

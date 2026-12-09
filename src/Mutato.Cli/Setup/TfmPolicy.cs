@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Mutato.Cli.Infra;
+using Mutato.Cli.Presentation;
 
 namespace Mutato.Cli.Setup;
 
@@ -9,7 +10,7 @@ namespace Mutato.Cli.Setup;
 // without touching MSBuild or a process, so every rule is pinnable by a table-driven test.
 internal static class TfmPolicy
 {
-    static void Say(string s) => Console.WriteLine(s);
+    static void Say(string s) => Out.Say(s);
 
     // Parse a ".NETCoreApp" TFM (netN.M, or netcoreappN.M before .NET 5) into (major, minor); null
     // for netstandard/net4x/etc., which can't host the in-process warm worker. netcoreapp3.1 is

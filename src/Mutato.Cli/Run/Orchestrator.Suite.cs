@@ -491,7 +491,7 @@ internal static partial class Orchestrator
             if (abort.Aborted)
             {
                 await ui.StopAsync();
-                Console.Error.WriteLine($"aborted ({abort.Why}) after the baseline — no mutants were scored.");
+                SetupLog.Refuse($"aborted ({abort.Why}) after the baseline — no mutants were scored.");
                 return 130;
             }
             // "Green" means the suite ran and nothing failed — a baseline that ran NO tests is not
@@ -538,35 +538,28 @@ internal static partial class Orchestrator
             if (baseline.Failed != 0 && !Plan.BaselineOnly)
             {
                 await ui.StopAsync();
-                Console.Error.WriteLine(
-                    $"baseline NOT green{(Several ? $" in {Name}" : "")}: {baseline.Passed} passed, {baseline.Failed} failed — aborting, mutation verdicts against a failing suite are meaningless.");
+                List<string> said =
+                [
+                    $"baseline NOT green{(Several ? $" in {Name}" : "")}: {baseline.Passed} passed, {baseline.Failed} failed — aborting, mutation verdicts against a failing suite are meaningless.",
+                ];
                 if (File.Exists(baseline.CovFile + ".fail"))
                 {
-                    Console.Error.WriteLine("first failures:");
-                    foreach (var l in File.ReadLines(baseline.CovFile + ".fail").Take(10))
-                    {
-                        Console.Error.WriteLine("  " + l);
-                    }
+                    said.Add("first failures:");
+                    said.AddRange(File.ReadLines(baseline.CovFile + ".fail").Take(10).Select(l => "  " + l));
                 }
-                foreach (var l in ExplainFailures(baseline, named: 10))
-                {
-                    Console.Error.WriteLine(l);
-                }
+                said.AddRange(ExplainFailures(baseline, named: 10));
                 if (InjectedCodeHintIn(baseline.CovFile + ".fail") is { } injected)
                 {
-                    Console.Error.WriteLine(injected);
+                    said.Add(injected);
                 }
                 if (SuiteBuild.ConfigurationHint(Plan.Bt.Configuration, ReachesOptimized) is { } hint)
                 {
-                    Console.Error.WriteLine(hint);
+                    said.Add(hint);
                 }
                 // Last, so it is what the user reads: what they can do about it. The run never does it for them.
-                foreach (var l in SuiteBaseline.RedChoices(Name, baseline.Failed, BaselineFailures.ReadFailed(
-                    baseline.CovFile),
-                             Several))
-                {
-                    Console.Error.WriteLine(l);
-                }
+                said.AddRange(SuiteBaseline.RedChoices(Name, baseline.Failed,
+                    BaselineFailures.ReadFailed(baseline.CovFile), Several));
+                SetupLog.Refuse(string.Join(Environment.NewLine, said));
                 return 1;
             }
             return null;
@@ -641,11 +634,10 @@ internal static partial class Orchestrator
         public async Task<int> RefuseEmptyBaselineAsync(RunUi ui, AbortSignal abort)
         {
             await ui.StopAsync();
-            Console.Error.WriteLine(
+            SetupLog.Refuse(
                 $"baseline ran NO tests (host: {(EffHost.Length > 0 ? EffHost : "not settled")}, test selection: {Plan.Selection?.Describe() ?? "<none>"}) — aborting; "
-                + "a suite that did not run cannot green a baseline.");
-            Console.Error.WriteLine(
-                "check that the host can discover this suite (try --host mtp, or --host vstest) and that any --test-class "
+                + "a suite that did not run cannot green a baseline." + Environment.NewLine
+                + "check that the host can discover this suite (try --host mtp, or --host vstest) and that any --test-class "
                 + "and --exclude-test-class leave a class with tests; --baseline-only re-checks without mutating.");
             // Turn that "check…" into an answer: ask the suite's own runner, over server mode,
             // whether IT can see any tests. Discovery only, and it binds no platform type, so it
@@ -669,37 +661,37 @@ internal static partial class Orchestrator
             {
                 // No cause named: a red baseline can be the suite's own failure, the instrumented build, or mutato's
                 // in-process host, and telling them apart needs a run without mutato.
-                Console.WriteLine(Several
+                Out.Say(Several
                     ? $"  first baseline failures in {Name} (from the suite itself, or mutato's instrumentation or host; `dotnet test` tells them apart):"
                     : "  first baseline failures (from the suite itself, or mutato's instrumentation or host; `dotnet test` tells them apart):");
                 foreach (var l in File.ReadLines(baseline.CovFile + ".fail").Take(15))
                 {
-                    Console.WriteLine("    " + l);
+                    Out.Say("    " + l);
                 }
             }
             if (InjectedCodeHintIn(baseline.CovFile + ".fail") is { } injected)
             {
-                Console.WriteLine("  " + injected);
+                Out.Say("  " + injected);
             }
             if (baseline.Failed != 0)
             {
                 foreach (var l in ExplainFailures(baseline, named: 15))
                 {
-                    Console.WriteLine(l);
+                    Out.Say(l);
                 }
             }
             if (baseline.Failed != 0 && SuiteBuild.ConfigurationHint(
                     Plan.Bt.Configuration,
                     ReachesOptimized) is { } hint)
             {
-                Console.WriteLine("  " + hint);
+                Out.Say("  " + hint);
             }
             // The folder lines the sweep would have said: none follows (--baseline-only, doctor --run).
             foreach (var line in new[] { FolderWritesLine(), CopyFailureLine() })
             {
                 if (line is not null)
                 {
-                    Console.WriteLine(line);
+                    Out.Say(line);
                 }
             }
             // 1, not 2: a red baseline is "no trustworthy result", and 2 means only "below break".

@@ -59,7 +59,7 @@ internal sealed partial record RunPlan
         // take what `mutato init --yes` would set up and say how to pin it.
         if (project is null && tests is null && testsProject is null)
         {
-            if (ProjectPicker.ForRun(cwd, Console.Error) is { } picked)
+            if (ProjectPicker.ForRun(cwd, Out.Errors) is { } picked)
             {
                 projects = [.. picked.Targets];
                 project = projects[0];
@@ -258,15 +258,7 @@ internal sealed partial record RunPlan
 
         // --since: resolve the git scope up front so a bad ref fails here, before any build.
         var since = opts.Since ?? config.Since;
-        GitScope? sinceScope = null;
-        if (since is not null)
-        {
-            sinceScope = GitScope.Compute(since, Path.GetDirectoryName(project)!);
-            if (sinceScope is null)
-            {
-                return null; // GitScope printed the actionable error
-            }
-        }
+        var sinceScope = since is not null ? GitScope.Compute(since, Path.GetDirectoryName(project)!) : null;
 
         var plan = new RunPlan(
             Config: config,

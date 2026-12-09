@@ -345,8 +345,9 @@ internal static class SuiteBuild
                 Cache.Invalidate();
                 return null;
             }
-            if (BuildTooling.SayCompeting(compiles, TargetFileName))
+            if (BuildTooling.Competing(compiles, TargetFileName) is { } competing)
             {
+                SetupLog.Refuse(competing);
                 // The compiles overwrote the catalog a committed stamp may still vouch for: an unchanged next run would
                 // reuse it without compiling, and with no ledger to catch it.
                 Cache.Invalidate();
@@ -358,7 +359,7 @@ internal static class SuiteBuild
             {
                 // A bail leaves no catalog, as does a compile MSBuild skipped as up to date: the recovery record tells
                 // the two apart.
-                BuildTooling.SayBailed(bailed);
+                SetupLog.Refuse(BuildTooling.Bailed(bailed));
                 return null;
             }
             if (!HasCatalog(catFile))
@@ -625,19 +626,19 @@ internal static class SuiteBuild
         var tests = Path.GetFullPath(plan.Tests!);
         if (!File.Exists(tests))
         {
-            Console.Error.WriteLine($"tests not found: {tests}");
+            SetupLog.Refuse($"tests not found: {tests}");
             return null;
         }
         var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, null);
         if (TfmPolicy.UnsupportedTarget(tf, Path.GetFileName(plan.Project)) is { } unsupported)
         {
-            Console.Error.WriteLine(unsupported);
+            SetupLog.Refuse(unsupported);
             return null;
         }
         var targetFileName = bt.GetProp(plan.Project, tf, "TargetFileName");
         if (targetFileName.Length == 0)
         {
-            Console.Error.WriteLine($"could not resolve TargetFileName for {plan.Project} ({tf})");
+            SetupLog.Refuse($"could not resolve TargetFileName for {plan.Project} ({tf})");
             return null;
         }
         // Nothing above said what this run is about to mutate.

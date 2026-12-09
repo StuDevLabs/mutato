@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Mutato.Cli.Build;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
+using Mutato.Cli.Presentation;
 using Mutato.Cli.Run;
 using Mutato.Cli.Tracing;
 
@@ -423,7 +424,7 @@ internal sealed class WorkerPool : IDisposable
             // installed runtime, which buries it.
             if (!string.IsNullOrWhiteSpace(err) && MissingFramework(err) is null)
             {
-                Console.Error.WriteLine(Worker.StderrDigest(err));
+                Out.Warn(Worker.StderrDigest(err));
             }
             span?.SetTag("ended", "no-ready");
             span?.Stop();
