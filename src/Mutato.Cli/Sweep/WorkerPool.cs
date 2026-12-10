@@ -916,14 +916,7 @@ internal sealed class Worker : ITracedWorker
                 return null;
             }
 
-            var read = stdout.ReadLineAsync();
-            if (!await CompletesWithin(read, wait, time))
-            {
-                return null;
-            }
-
-            var l = await read;
-            if (l is null)
+            if (await ReadLineWithin(stdout, wait, time) is not { } l)
             {
                 return null;
             }
@@ -945,15 +938,19 @@ internal sealed class Worker : ITracedWorker
         }
     }
 
-    // The timer is cancelled once the read wins: these waits run on every line a worker prints,
-    // and an uncancelled delay stays queued for its full length. The read itself takes no token
+    // The next line, or null at end of stream or after waitMs of silence. WaitAsync drops its timer once the read
+    // completes, which matters on a wait made for every line a worker prints. The read itself takes no token
     // because ReadLineAsync on a redirected pipe can block past cancellation.
-    internal static async Task<bool> CompletesWithin(Task read, int waitMs, TimeProvider time)
+    static async Task<string?> ReadLineWithin(TextReader stdout, int waitMs, TimeProvider time)
     {
-        using var delayCts = new CancellationTokenSource();
-        var won = await Task.WhenAny(read, Task.Delay(TimeSpan.FromMilliseconds(waitMs), time, delayCts.Token)) == read;
-        delayCts.Cancel();
-        return won;
+        try
+        {
+            return await stdout.ReadLineAsync().WaitAsync(TimeSpan.FromMilliseconds(waitMs), time);
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Whether the run <see cref="ReadResRollingAsync"/> last read started a test: sent a <c>PRG</c> that
@@ -1021,14 +1018,7 @@ internal sealed class Worker : ITracedWorker
                     return null;
                 }
 
-                var read = process.StandardOutput.ReadLineAsync();
-                if (!await CompletesWithin(read, wait, time))
-                {
-                    return null;
-                }
-
-                var l = await read;
-                if (l is null)
+                if (await ReadLineWithin(process.StandardOutput, wait, time) is not { } l)
                 {
                     return null;
                 }
