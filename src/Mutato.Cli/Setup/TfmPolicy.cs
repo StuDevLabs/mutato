@@ -84,17 +84,52 @@ internal static class TfmPolicy
               + "on .NET, as their own app, and a .NET Framework test assembly isn't one it can start. Add a .NET "
               + "TargetFramework (net8.0, say) to the test project to mutation-test it.";
 
-    /// <summary>The newest .NET (Core) TFM every one of <paramref name="suites"/> lists, in the first one's spelling, or
-    /// null when they share none. A run of several suites builds each for it rather than for its own newest: one
-    /// suite's newest can be a TFM the others lack, and a target the suites load built for two frameworks can't be
-    /// scored as one build.</summary>
-    public static string? SharedTestsTf(IReadOnlyList<string[]> suites) =>
+    /// <summary>The TFM every one of <paramref name="suites"/> lists that a run of several builds each of them for, in
+    /// the first one's spelling, or null when they share none: <paramref name="requested"/> (--tf) when they all list
+    /// it, else the newest .NET (Core) TFM they share. A run of several suites builds each for it rather than for its
+    /// own pick: one suite's pick can be a TFM the others lack, and a target the suites load built for two frameworks
+    /// can't be scored as one build.</summary>
+    public static string? SharedTestsTf(IReadOnlyList<string[]> suites, string? requested = null) =>
         suites.Count == 0
             ? null
-            : suites[0].Where(t => Ver(t) is not null
-                    && suites.All(s => s.Contains(t, StringComparer.OrdinalIgnoreCase)))
-                .OrderBy(Ver)
-                .LastOrDefault();
+            : requested is not null && suites.All(s => Listed(s, requested) is not null)
+                ? Listed(suites[0], requested)
+                : suites[0].Where(t => Ver(t) is not null
+                        && suites.All(s => s.Contains(t, StringComparer.OrdinalIgnoreCase)))
+                    .OrderBy(Ver)
+                    .LastOrDefault();
+
+    // tfm as tfms spell it, or null when they don't list it: TFMs are case-insensitive.
+    static string? Listed(string[] tfms, string tfm) =>
+        tfms.FirstOrDefault(t => t.Equals(tfm, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The TFM to build a test project that lists <paramref name="testsTfms"/> for, in its own spelling: the one
+    /// the run's suites share (<paramref name="shared"/>, <see cref="SharedTestsTf"/>), else <paramref name="requested"/>
+    /// (--tf) when the project lists it, else the newest (<see cref="Pick"/>). --tf names the framework of the target
+    /// and of the tests alike: the tests' framework decides which build of the target they load. A test project that
+    /// doesn't list it is still built and run, for the TFM it would get without --tf; <c>Note</c> then says so, as a
+    /// refusal would stop a config's --tf from serving its other test projects, and the target's own --tf fallback
+    /// (<see cref="Resolve"/>) goes ahead the same way. Null <c>Note</c> when there is nothing to say: no --tf, the tests
+    /// build for it, or they target one TFM only, so no --tf could pick another.</summary>
+    public static (string Tf, string? Note) TestsTf(string[] testsTfms, string? requested, string? shared,
+        string testsProject)
+    {
+        if (shared is not null && Listed(testsTfms, shared) is { } common)
+        {
+            return (common, requested is null || common.Equals(requested, StringComparison.OrdinalIgnoreCase)
+                ? null
+                : $"  ! {testsProject} builds for {common}, not {requested}: the run's test projects don't all target "
+                  + $"{requested}, and {common} is the newest framework they share");
+        }
+        if (requested is not null && Listed(testsTfms, requested) is { } same)
+        {
+            return (same, null);
+        }
+        var tf = Pick(testsTfms, null);
+        return (tf, requested is null || testsTfms.Length < 2
+            ? null
+            : $"  ! {testsProject} doesn't target {requested} ({string.Join(";", testsTfms)}): building it for {tf}");
+    }
 
     /// <summary>What a run of several suites discovery found can settle before building any of them: the TFM
     /// they share (<see cref="SharedTestsTf"/>, null when none), and why each suite left out can't run with the rest,
@@ -111,11 +146,12 @@ internal static class TfmPolicy
     /// suite references directly, the only ones whose build its own TFM decides; one it reaches through another project
     /// gets that project's pick, which is left to the build. <paramref name="targetTfms"/> reads a target's TFMs (null:
     /// unreadable), and <paramref name="pinned"/> the TFM a suite's reference pins on a target
-    /// (<see cref="ProjectDiscovery.PinnedTargetTf"/>).
+    /// (<see cref="ProjectDiscovery.PinnedTargetTf"/>). <paramref name="requested"/>: the run's --tf, which each suite
+    /// that lists it builds for (<see cref="TestsTf"/>).
     /// </summary>
     public static FoundSuites SettleFound(IReadOnlyList<string> suites, IReadOnlyList<string[]?> tfms,
         IReadOnlyList<IReadOnlyList<string>> references, Func<string, string[]?> targetTfms,
-        Func<string, string, string?> pinned)
+        Func<string, string, string?> pinned, string? requested = null)
     {
         var left = new SortedDictionary<int, string>();
         var known = new List<int>();
@@ -133,9 +169,10 @@ internal static class TfmPolicy
                 }
             }
         }
-        // Each suite runs on the TFM they all share, else on its own newest, and loads each target it references as a
-        // consumer on that runtime does, unless its reference pins one: two pins, or a pin and a runtime, can disagree.
-        var shared = SharedTestsTf([.. known.Select(k => tfms[k]!)]);
+        // Each suite runs on the TFM they all share, else on --tf where it lists it, else on its own newest, and loads
+        // each target it references as a consumer on that runtime does, unless its reference pins one: two pins, or a
+        // pin and a runtime, can disagree.
+        var shared = SharedTestsTf([.. known.Select(k => tfms[k]!)], requested);
         var loads = new Dictionary<(int, string), string?>();
 
         string? Load(int k, string target)
@@ -148,7 +185,7 @@ internal static class TfmPolicy
                     ? pinned(suites[k], target) is { } pin && built.FirstOrDefault(
                         t => t.Equals(pin, StringComparison.OrdinalIgnoreCase)) is { } listed
                         ? listed
-                        : Pick(built, null, shared ?? Pick(tfms[k]!, null))
+                        : Pick(built, null, TestsTf(tfms[k]!, requested, shared, suites[k]).Tf)
                     : null;
                 loads[(k, target)] = tf;
             }

@@ -80,7 +80,7 @@
     },
     "target-framework": {
       "type": "string",
-      "description": "Target framework moniker to build (for example, \"net10.0\"). Auto-detected from the test assembly's runtime when omitted."
+      "description": "Target framework moniker to build (for example, \"net10.0\"): the project's, and the test project's when it targets it. Auto-detected from the test project's newest framework when omitted."
     },
     "configuration": {
       "type": "string",

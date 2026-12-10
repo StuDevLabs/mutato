@@ -230,6 +230,55 @@ public class TfmPolicyTests
         await Assert.That(TfmPolicy.SharedTestsTf([.. suites.Split('|').Select(Tfms)])).IsEqualTo(expected);
     }
 
+    [Test]
+    [Arguments("net10.0;net11.0|net10.0;net11.0", "net10.0", "net10.0")] // --tf over their newest
+    [Arguments("net10.0;net11.0|NET10.0", "Net10.0", "net10.0")] // in the first one's spelling
+    [Arguments("net10.0;net11.0|net11.0", "net10.0", "net11.0")] // not all list it: the newest they share
+    [Arguments("net8.0-windows|net8.0-windows", "net8.0-windows", "net8.0-windows")] // a platform one, when asked
+    public async Task Several_suites_take_the_requested_tfm_when_they_all_list_it(string suites, string requested,
+        string expected)
+    {
+        await Assert.That(TfmPolicy.SharedTestsTf([.. suites.Split('|').Select(Tfms)], requested)).IsEqualTo(expected);
+    }
+
+    // ---- The test project's own TFM ---------------------------------------------
+
+    [Test]
+    [Arguments("net10.0;net11.0", null, null, "net11.0")] // no --tf: the newest
+    [Arguments("net10.0;net11.0", "net10.0", null, "net10.0")] // --tf picks the tests' framework too
+    [Arguments("NET10.0;net11.0", "net10.0", null, "NET10.0")] // in the project's own spelling
+    [Arguments("net10.0;net11.0", "net10.0", "net11.0", "net11.0")] // the run's suites share another: that one
+    [Arguments("net10.0;net11.0", "net9.0", null, "net11.0")] // not listed: as without --tf
+    [Arguments("net10.0", "net8.0", null, "net10.0")]
+    public async Task The_tests_build_for_the_requested_tfm_when_they_list_it(string tfms, string? requested,
+        string? shared, string expected)
+    {
+        await Assert.That(TfmPolicy.TestsTf(Tfms(tfms), requested, shared, "Lib.Tests.csproj").Tf)
+            .IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task A_requested_tfm_the_tests_do_not_build_for_is_said()
+    {
+        var notListed = TfmPolicy.TestsTf(Tfms("net10.0;net11.0"), "net9.0", null, "Lib.Tests.csproj").Note;
+        var notShared = TfmPolicy.TestsTf(Tfms("net10.0;net11.0"), "net10.0", "net11.0", "Lib.Tests.csproj").Note;
+
+        await Assert.That(notListed)
+            .IsEqualTo("  ! Lib.Tests.csproj doesn't target net9.0 (net10.0;net11.0): building it for net11.0");
+        await Assert.That(notShared).IsEqualTo("  ! Lib.Tests.csproj builds for net11.0, not net10.0: the run's test "
+            + "projects don't all target net10.0, and net11.0 is the newest framework they share");
+    }
+
+    [Test]
+    [Arguments("net10.0;net11.0", null, null)] // no --tf
+    [Arguments("net10.0;net11.0", "net10.0", null)] // built for it
+    [Arguments("net10.0;net11.0", "NET10.0", "net10.0")] // shared because they all list it
+    [Arguments("net11.0", "net10.0", null)] // one TFM: no --tf could pick another
+    public async Task A_tests_tfm_with_nothing_to_say_says_nothing(string tfms, string? requested, string? shared)
+    {
+        await Assert.That(TfmPolicy.TestsTf(Tfms(tfms), requested, shared, "Lib.Tests.csproj").Note).IsNull();
+    }
+
     static readonly string Lib = Path.Combine("src", "Lib", "Lib.csproj");
     static readonly string Other = Path.Combine("src", "Other", "Other.csproj");
 
@@ -238,13 +287,15 @@ public class TfmPolicyTests
     static TfmPolicy.FoundSuites Settle(
         (string Name, string? Tfms, string[] References)[] suites,
         Dictionary<string, string> targetTfms,
-        Func<string, string, string?>? pinned = null) =>
+        Func<string, string, string?>? pinned = null,
+        string? requested = null) =>
         TfmPolicy.SettleFound(
             [.. suites.Select(s => Suite(s.Name))],
             [.. suites.Select(s => s.Tfms is null ? null : Tfms(s.Tfms))],
             [.. suites.Select(s => (IReadOnlyList<string>)s.References)],
             t => targetTfms.TryGetValue(t, out var tfms) ? Tfms(tfms) : null,
-            pinned ?? ((_, _) => null));
+            pinned ?? ((_, _) => null),
+            requested);
 
     [Test]
     public async Task Found_suites_that_share_a_tfm_all_run_on_it()
@@ -260,6 +311,30 @@ public class TfmPolicyTests
 
         await Assert.That(settled.Shared).IsEqualTo("net10.0");
         await Assert.That(settled.Left).IsEmpty();
+    }
+
+    [Test]
+    public async Task Found_suites_that_all_list_the_requested_tfm_run_on_it()
+    {
+        var settled = Settle(
+            [("Lib.Tests", "net10.0;net11.0", [Lib]), ("Lib.Integration.Tests", "net10.0;net11.0", [Lib])],
+            new() { [Lib] = "net10.0;net11.0" },
+            requested: "net10.0");
+
+        await Assert.That(settled.Shared).IsEqualTo("net10.0");
+        await Assert.That(settled.Left).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_found_suite_on_the_requested_tfm_is_checked_for_the_build_it_loads_there()
+    {
+        // They share no TFM. Without --tf, A's newest (net11.0) loads Lib's net11.0 build and B's net10.0 the net8.0
+        // one; on --tf net9.0, which A lists, A loads the net8.0 build too.
+        Dictionary<string, string> targets = new() { [Lib] = "net8.0;net11.0" };
+        (string, string?, string[])[] suites = [("A.Tests", "net9.0;net11.0", [Lib]), ("B.Tests", "net10.0", [Lib])];
+
+        await Assert.That(Settle(suites, targets).Left.Keys).IsEquivalentTo([1]);
+        await Assert.That(Settle(suites, targets, requested: "net9.0").Left).IsEmpty();
     }
 
     [Test]
