@@ -6,6 +6,7 @@ import SiteNav from '../components/SiteNav.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import PageHead from '../components/PageHead.astro';
 import SponsorHeart from '../components/SponsorHeart.astro';
+import BenchmarkChart from '../components/BenchmarkChart.astro';
 import { sponsorUrl } from '../sponsor.mjs';
 
 const install = 'dotnet tool install -g dotnet-mutato';
@@ -149,6 +150,9 @@ const structuredData = {
           }
         </script>
       </section>
+
+      <!-- ============ BENCHMARKS ============ -->
+      <BenchmarkChart />
 
       <!-- ============ EXPLAINER ============ -->
       <section class="section wrap">

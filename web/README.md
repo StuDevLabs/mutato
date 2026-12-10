@@ -10,6 +10,10 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
   puts them in every `<head>`, with a fallback face sized to each font's metrics and a preload
   for the Fredoka and Nunito files the first screen needs. Use the `--font-fredoka`,
   `--font-nunito` and `--font-jetbrains-mono` variables, not the family names.
+- **Benchmark chart** — `src/components/BenchmarkChart.astro` on the landing page: Stryker.NET
+  against Mutato's first and second run. Its numbers live in `src/data/benchmarks.json`, written by
+  `scripts/realworld/stryker-bench/mkdata.py` from real runs; don't edit the JSON by hand. The
+  method and every result are in `docs/BENCHMARK-STRYKER-2026-12.md`.
 - **Features page** — `src/pages/features.astro` (dedicated marketing overview at `/features`).
 - **vs Stryker page** — `src/pages/vs-stryker.astro` (side-by-side comparison with Stryker.NET at `/vs-stryker`).
 - **Docs** — `src/content/docs/docs/*` (Starlight, served under `/docs`).

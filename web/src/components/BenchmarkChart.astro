@@ -1,0 +1,248 @@
+---
+// Wall-clock time of Stryker.NET against Mutato's first and second run, one row per open-source
+// project. src/data/benchmarks.json is written by scripts/realworld/stryker-bench/mkdata.py from
+// real runs (docs/BENCHMARK-STRYKER-2026-12.md); rerun the benchmark rather than editing it.
+import '../styles/benchmarks.css';
+import data from '../data/benchmarks.json';
+
+type Run = {
+  ok: boolean;
+  wallSeconds: number;
+  wallRuns: number[];
+  cpuSeconds: number;
+  mutantsTested: number | null;
+  score: number | null;
+};
+type Project = {
+  key: string;
+  name: string;
+  url: string;
+  commit: string;
+  testFramework: string;
+  stryker?: Run;
+  mutato1?: Run;
+  mutato2?: Run;
+  strykerFailure?: string;
+  runNote?: string;
+  mutatoNote?: string;
+};
+
+const projects = data.projects as Project[];
+const charted = projects
+  .filter((p) => p.stryker?.ok && p.mutato1?.ok && p.mutato2?.ok)
+  .map((p) => ({
+    ...p,
+    first: p.stryker!.wallSeconds / p.mutato1!.wallSeconds,
+    second: p.stryker!.wallSeconds / p.mutato2!.wallSeconds,
+  }))
+  .sort((a, b) => b.stryker!.wallSeconds - a.stryker!.wallSeconds);
+const notRun = projects.filter((p) => p.strykerFailure);
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+const medianFirst = median(charted.map((p) => p.first));
+const medianSecond = median(charted.map((p) => p.second));
+const best = Math.max(...charted.map((p) => p.first));
+// Stryker usually tests more mutants than Mutato, so the speed-up per mutant tested answers "is it
+// just doing less?".
+const perMutant = median(
+  charted.map(
+    (p) =>
+      p.stryker!.wallSeconds /
+      p.stryker!.mutantsTested! /
+      (p.mutato1!.wallSeconds / p.mutato1!.mutantsTested!),
+  ),
+);
+const reps = data.passes ?? 1;
+const numberWords: Record<number, string> = { 1: 'one', 2: 'two', 3: 'three', 4: 'four' };
+
+const times = (x: number) => `${x < 10 ? x.toFixed(1) : Math.round(x)}×`;
+const clock = (s: number) => {
+  if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)}s`;
+  const m = Math.round(s / 60);
+  if (s < 3600) {
+    const whole = Math.floor(s / 60);
+    const rest = Math.round(s - whole * 60);
+    return rest === 60 ? `${whole + 1}m` : `${whole}m ${String(rest).padStart(2, '0')}s`;
+  }
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+};
+const cpu = (s: number) => (s < 120 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`);
+const count = (n: number | null) => (n == null ? '—' : n.toLocaleString('en-US'));
+const pct = (n: number | null) => (n == null ? '—' : `${n.toFixed(1)}%`);
+
+const series = [
+  { key: 'stryker', label: 'Stryker.NET', long: 'Stryker.NET 5.2.0' },
+  { key: 'mutato1', label: 'Mutato, first run', long: 'Mutato, first run (empty cache)' },
+  { key: 'mutato2', label: 'Mutato, second run', long: 'Mutato, second run (no code changes)' },
+] as const;
+
+// One scale for every bar, so lengths compare across projects as well as within one.
+const scaleMax = Math.max(...charted.flatMap((p) => series.map((s) => p[s.key]!.wallSeconds)));
+
+// Why some charted projects have fewer timed runs than there were passes.
+const runNotes = charted.flatMap((p) => (reps > 1 && p.runNote ? [p.runNote] : []));
+const mutatoNotes = charted.flatMap((p) => (p.mutatoNote ? [p.mutatoNote] : []));
+---
+
+<section class="section wrap" id="benchmarks">
+  <div class="section__head">
+    <div class="section__eyebrow"><span class="paper">Benchmarks</span></div>
+    <h2><span class="paper">Typically {times(medianFirst)} faster than Stryker.NET, and quicker still the second time</span></h2>
+    <p>
+      <span class="paper">
+        Real open-source suites, same machine, same commit, both tools at their defaults. Across
+        these {charted.length} projects the median first run is {times(medianFirst)} faster (up
+        to {times(best)}), and a repeat run is {times(medianSecond)} faster.
+      </span>
+    </p>
+  </div>
+
+  <figure class="bench">
+    <ul class="bench__legend" aria-label="Legend">
+      {
+        series.map((s) => (
+          <li>
+            <span class={`bench__key bench__key--${s.key}`} aria-hidden="true" />
+            {s.label}
+          </li>
+        ))
+      }
+    </ul>
+
+    <ol class="bench__rows">
+      {
+        charted.map((p) => (
+          <li class="bench__row">
+            <div class="bench__label">
+              <a href={p.url} class="bench__name">
+                {p.name}
+              </a>
+              <span class="bench__meta">
+                {p.testFramework} · {count(p.mutato1!.mutantsTested)} mutants
+              </span>
+            </div>
+            <div class="bench__speedup">
+              <b>{times(p.first)}</b> faster
+              <span>{times(p.second)} on the second run</span>
+            </div>
+            <div class="bench__bars">
+              {series.map((s) => {
+                const run = p[s.key]!;
+                const tip = `${s.long}: ${clock(run.wallSeconds)} wall clock, ${cpu(run.cpuSeconds)} of CPU, ${count(run.mutantsTested)} mutants tested, score ${pct(run.score)}`;
+                return (
+                  <div
+                    class={`bench__bar bench__bar--${s.key}`}
+                    style={`--f: ${(run.wallSeconds / scaleMax).toFixed(4)}`}
+                    tabindex="0"
+                    aria-label={`${p.name}, ${tip}`}
+                  >
+                    <span class="bench__fill" />
+                    <span class="bench__value">{clock(run.wallSeconds)}</span>
+                    <span class="bench__tip" aria-hidden="true">
+                      {tip}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </li>
+        ))
+      }
+    </ol>
+
+    <figcaption class="bench__caption">
+      All bars share one scale. Wall-clock time from launch to
+      finished report, build included, {
+        reps > 1 ? `median of ${reps} runs` : 'one run each'
+      }{
+        runNotes.length > 0 && ` (${runNotes.join('; ')})`
+      }, on an 8-core / 16-thread Linux box ({data.date}).
+    </figcaption>
+
+    <details class="bench__details">
+      <summary>How we measured, and every number</summary>
+      <div class="bench__method">
+        <p>
+          <b>Picked before measuring.</b> We chose well-known .NET libraries with suites from a
+          few hundred to several thousand tests, and ran them through both tools.
+          {
+            notRun.length > 0 && (
+              <Fragment>
+                Stryker.NET has no bars for {numberWords[notRun.length] ?? notRun.length} of them:
+                {notRun.map((p, i) => (
+                  <Fragment>
+                    {i === 0 ? ' ' : i === notRun.length - 1 ? ' and ' : ', '}
+                    <b>{p.name}</b> ({p.strykerFailure}){i === notRun.length - 1 ? '.' : ''}
+                  </Fragment>
+                ))}
+              </Fragment>
+            )
+          }
+        </p>
+        <p>
+          <b>Same footing.</b> Each project is pinned to one commit, cloned once per tool, and
+          restored and built before timing, so neither run downloads packages. The runs went one at
+          a time. Both tools ran at their defaults: Stryker.NET 5.2.0 with its per-test coverage
+          analysis and 8 parallel test runners, and Mutato with 8 parallel lanes. Polly ran Stryker.NET
+          with the <code>stryker-config.json</code> its own CI uses, which skips block and statement
+          mutants. {mutatoNotes.join(' ')}
+        </p>
+        <p>
+          <b>The second run</b> is Mutato again with no code changes. Mutato keeps a run history by
+          default: it re-checks each previous kill with the test that killed it, and reuses
+          survivors whose code and covering tests haven’t changed. Stryker.NET has an opt-in
+          incremental mode (<code>--since</code> and <code>--with-baseline</code>) that we didn’t
+          use, so there is no Stryker second run to compare.
+        </p>
+        <p>
+          <b>Not the same mutants.</b> The tools have different operators and skip different
+          things, so they test different numbers of mutants, and their scores differ. Both are in
+          the table. Stryker.NET usually tests more, so here is the fairer ratio too: per mutant
+          tested, Mutato’s first run is a median of {times(perMutant)} faster.
+        </p>
+      </div>
+      <div class="bench__table-wrap" tabindex="0">
+        <table class="bench__table">
+          <thead>
+            <tr>
+              <th scope="col">Project</th>
+              <th scope="col">Tool</th>
+              <th scope="col" class="num">Wall clock</th>
+              <th scope="col" class="num">CPU</th>
+              <th scope="col" class="num">Mutants tested</th>
+              <th scope="col" class="num">Score</th>
+            </tr>
+          </thead>
+          {
+            charted.map((p) => (
+              <tbody>
+                {series.map((s, i) => {
+                  const run = p[s.key]!;
+                  return (
+                    <tr>
+                      {i === 0 && (
+                        <th scope="rowgroup" rowspan="3">
+                          <a href={p.url}>{p.name}</a>
+                          <span class="bench__commit">@ {p.commit}</span>
+                        </th>
+                      )}
+                      <td>{s.label}</td>
+                      <td class="num">{clock(run.wallSeconds)}</td>
+                      <td class="num">{cpu(run.cpuSeconds)}</td>
+                      <td class="num">{count(run.mutantsTested)}</td>
+                      <td class="num">{pct(run.score)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            ))
+          }
+        </table>
+      </div>
+    </details>
+  </figure>
+</section>

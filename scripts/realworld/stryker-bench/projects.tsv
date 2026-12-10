@@ -1,0 +1,13 @@
+# The site's Stryker.NET benchmark (docs/BENCHMARK-STRYKER-2026-12.md): one project per line, in run order.
+# key	repo	commit	target csproj	tests csproj	--tf (- = the tools pick)	extra Stryker flags
+guardclauses	https://github.com/ardalis/GuardClauses	dfa042c53	src/GuardClauses/GuardClauses.csproj	test/GuardClauses.UnitTests/GuardClauses.UnitTests.csproj	net10.0
+stateless	https://github.com/dotnet-state-machine/stateless	56bc787b8	src/Stateless/Stateless.csproj	test/Stateless.Tests/Stateless.Tests.csproj	net10.0
+morelinq	https://github.com/morelinq/MoreLINQ	d217ab1e8	MoreLinq/MoreLinq.csproj	MoreLinq.Test/MoreLinq.Test.csproj	-
+fluentvalidation	https://github.com/FluentValidation/FluentValidation	5903fa658	src/FluentValidation/FluentValidation.csproj	src/FluentValidation.Tests/FluentValidation.Tests.csproj	-
+polly	https://github.com/App-vNext/Polly	289f29808	src/Polly.Core/Polly.Core.csproj	test/Polly.Core.Tests/Polly.Core.Tests.csproj	net10.0	--config-file ../../eng/stryker-config.json --concurrency 8
+mapster	https://github.com/MapsterMapper/Mapster	cbc1e5f04	src/Mapster/Mapster.csproj	src/Mapster.Tests/Mapster.Tests.csproj	-
+scriban	https://github.com/scriban/scriban	2c2dc6521	src/Scriban/Scriban.csproj	src/Scriban.Tests/Scriban.Tests.csproj	-
+handlebars	https://github.com/Handlebars-Net/Handlebars.Net	11a2daa42	source/Handlebars/Handlebars.csproj	source/Handlebars.Test/Handlebars.Test.csproj	-
+yamldotnet	https://github.com/aaubry/YamlDotNet	4f7e6e346	YamlDotNet/YamlDotNet.csproj	YamlDotNet.Test/YamlDotNet.Test.csproj	-
+markdig	https://github.com/xoofx/markdig	df722d0de	src/Markdig/Markdig.csproj	src/Markdig.Tests/Markdig.Tests.csproj	-
+humanizer	https://github.com/Humanizr/Humanizer	4574b9388	src/Humanizer/Humanizer.csproj	tests/Humanizer.Tests/Humanizer.Tests.csproj	net10.0	--test-runner mtp
