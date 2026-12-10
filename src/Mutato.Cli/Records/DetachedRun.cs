@@ -338,7 +338,7 @@ internal static class DetachedRun
         var seen = 0;
         foreach (var signal in new[] { Posix.SIGTERM, Posix.SIGKILL })
         {
-            var left = Members(group);
+            var left = GroupMembers(group);
             if (left.Count == 0)
             {
                 break;
@@ -349,25 +349,26 @@ internal static class DetachedRun
                 _ = Posix.kill(pid, signal);
             }
             var signalled = time.GetTimestamp();
-            while (time.GetElapsedTime(signalled) < TimeSpan.FromSeconds(5) && Members(group).Count > 0)
+            while (time.GetElapsedTime(signalled) < TimeSpan.FromSeconds(5) && GroupMembers(group).Count > 0)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(100), time);
             }
         }
         return seen;
+    }
 
-        static List<int> Members(int group)
+    /// <summary>The processes running now in process group <paramref name="group"/>, other than its leader.</summary>
+    internal static List<int> GroupMembers(int group)
+    {
+        var pids = new List<int>();
+        foreach (var p in Process.GetProcesses())
         {
-            var pids = new List<int>();
-            foreach (var p in Process.GetProcesses())
+            using (p)
             {
-                using (p)
-                {
-                    pids.Add(p.Id);
-                }
+                pids.Add(p.Id);
             }
-            return GroupMembers(pids, group, Posix.getpgid);
         }
+        return GroupMembers(pids, group, Posix.getpgid);
     }
 
     /// <summary>The processes among <paramref name="pids"/> in process group <paramref name="group"/>, other than its

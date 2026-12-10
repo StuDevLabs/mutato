@@ -319,7 +319,7 @@ public class DetachedRunTests
     }
 
     [Test]
-    public async Task On_this_os_pid_0_reads_as_the_callers_own_group_and_is_still_no_member()
+    public async Task The_processes_listed_in_the_callers_own_group_are_real_members_only()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -329,9 +329,13 @@ public class DetachedRunTests
         var own = Posix.getpgid(Environment.ProcessId);
         await Assert.That(Posix.getpgid(0)).IsEqualTo(own);
 
-        var members = DetachedRun.GroupMembers([0, Environment.ProcessId], own, Posix.getpgid);
+        var members = DetachedRun.GroupMembers(own);
 
         await Assert.That(members).DoesNotContain(0);
+        foreach (var pid in members)
+        {
+            await Assert.That(pid).IsGreaterThan(0);
+        }
     }
 
     // A --since run with nothing in its diff must not end "completed" and nothing else, leaving only the log to say why.
