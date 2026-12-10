@@ -4,6 +4,31 @@ All notable changes to the packages (`dotnet-mutato`, `Mutato.Testing`, `Mutato.
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.3 (2026-12)
+
+```bash
+dotnet tool update -g dotnet-mutato
+```
+
+- **Instrumenting is several times faster.** csc-mutato rewrites files in parallel and checks most
+  mutant shapes without cloning the compilation: on Scriban (8,124 mutants) the rewrite takes
+  1.8 s instead of 15.4 s, for the same mutants. (#921)
+- **Slow test classes that reach no mutant are named after the coverage pass**, with the
+  `--exclude-test-class` line that leaves them out. They don't show in the warm-time note, yet the
+  coverage pass and every cold full-suite run wait for them: on Scriban, following the note took
+  the run from 141 s to 87 s. (#924)
+- **First-touch survivors stop getting fresh reads in a file that yields no kills from them** (8
+  misses and no kill, or 24 in a row since the last one). Those survivors stay unverified, as with
+  `MUTATO_FIRST_TOUCH_READ=0`, and one killed in the last run is always read. On Scriban this cut
+  first-touch worker time by 28–43%. (#922)
+- **NUnit runs cost less per mutant**: mutato drives NUnit's runner directly, on the worker's own
+  thread, without building and parsing XML for each run, and a clean kill's replay runs inside the
+  same worker instead of a new one. Unknown NUnit versions fall back to the old path. (#923)
+- **Less waiting before the build starts**: the MSBuild property reads run in parallel and a
+  single-framework target needs one of them, not two (Fences: 3.0 s → 1.4 s). (#925)
+
+Verdicts from 0.9.2 runs are still reused.
+
 ## 0.9.2 (2026-12)
 
 ```bash
