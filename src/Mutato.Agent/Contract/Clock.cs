@@ -5,8 +5,9 @@ namespace Mutato.Cli;
 internal static class Clock
 {
     /// <summary>Milliseconds on <paramref name="time"/>'s monotonic clock: only the difference between two readings
-    /// means anything.</summary>
-    public static long NowMs(this TimeProvider time) =>
+    /// means anything. Not an extension method: the CLI's dependency test compiles this file beside the built CLI,
+    /// and an extension found in both would be ambiguous.</summary>
+    public static long NowMs(TimeProvider time) =>
         time.GetElapsedTime(0).Ticks / TimeSpan.TicksPerMillisecond;
 }
 

@@ -540,7 +540,7 @@ internal static class WorkerProtocol
     /// <summary><see cref="Heartbeat(TextWriter, TimeProvider, ref long, int, int)"/> with any payload: the RUN's idle beat.</summary>
     public static void Heartbeat(TextWriter ipc, TimeProvider time, ref long lastMs, string payload, int minIntervalMs)
     {
-        var now = time.NowMs();
+        var now = Clock.NowMs(time);
         var seen = Interlocked.Read(ref lastMs);
         if (now - seen >= minIntervalMs && Interlocked.CompareExchange(ref lastMs, now, seen) == seen)
         {
@@ -557,7 +557,7 @@ internal static class WorkerProtocol
     public static void Heartbeat(TextWriter ipc, TimeProvider time, ref long lastMs, ref int done)
     {
         var n = Interlocked.Increment(ref done);
-        var now = time.NowMs();
+        var now = Clock.NowMs(time);
         var seen = Interlocked.Read(ref lastMs);
         if (now - seen >= 500 && Interlocked.CompareExchange(ref lastMs, now, seen) == seen)
         {

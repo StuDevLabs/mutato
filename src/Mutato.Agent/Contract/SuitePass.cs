@@ -134,22 +134,22 @@ internal sealed class RunningReporter : IDisposable
     {
         this.ipc = ipc;
         this.time = time;
-        lastFinished = time.NowMs();
+        lastFinished = Clock.NowMs(time);
         var stall = TimeSpan.FromMilliseconds(StallMs);
         timer = time.CreateTimer(_ => Tick(), null, stall, stall);
     }
 
-    public void Started(string uid, string name) => inflight[uid] = (time.NowMs(), name);
+    public void Started(string uid, string name) => inflight[uid] = (Clock.NowMs(time), name);
 
     public void Finished(string uid)
     {
         inflight.TryRemove(uid, out _);
-        Interlocked.Exchange(ref lastFinished, time.NowMs());
+        Interlocked.Exchange(ref lastFinished, Clock.NowMs(time));
     }
 
     private void Tick()
     {
-        if (time.NowMs() - Interlocked.Read(ref lastFinished) < StallMs)
+        if (Clock.NowMs(time) - Interlocked.Read(ref lastFinished) < StallMs)
         {
             return;
         }

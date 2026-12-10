@@ -75,7 +75,10 @@ internal sealed class XunitDriverHost : ITestHost
         var driver = await CreateDriverAsync(testDll, selection);
         return driver.TestCount == 0
             ? ColdVerdict.DiscoveryEmpty
-            : await ColdOneShot.RunAsync(driver.DisplayName, time, (sink, cts) => driver.RunTestsAsync([], sink, cts.Token));
+            : await ColdOneShot.RunAsync(
+                driver.DisplayName,
+                time,
+                (sink, cts) => driver.RunTestsAsync([], sink, cts.Token));
     }
 }
 
@@ -140,7 +143,7 @@ internal static class ColdOneShot
         // The process's own stderr, held from here: a framework may swap Console.Error for its output capture
         // while a test runs (NUnit does), and the bail writes from inside the failing test's callback.
         var stderr = Console.Error;
-        long lastResult = time.NowMs();
+        long lastResult = Clock.NowMs(time);
         var inflight = new ConcurrentDictionary<string, byte>();
         RunSink sink = null!;
         var snapshotFailures = new List<(string Uid, string? Detail)>();
@@ -192,7 +195,7 @@ internal static class ColdOneShot
             },
             OnCaseStarting = (uid, _) => inflight[uid] = 0,
             OnCaseFinished = uid => inflight.TryRemove(uid, out _),
-            OnResult = _ => Interlocked.Exchange(ref lastResult, time.NowMs()),
+            OnResult = _ => Interlocked.Exchange(ref lastResult, Clock.NowMs(time)),
         };
 
         // Stall guard: silence is the only signal a parked-thread hang gives off. Sized by the
@@ -208,7 +211,7 @@ internal static class ColdOneShot
                 while (true)
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(250), time, wdStop.Token).ConfigureAwait(false);
-                    if (time.NowMs() - Interlocked.Read(ref lastResult) <= stallMs)
+                    if (Clock.NowMs(time) - Interlocked.Read(ref lastResult) <= stallMs)
                     {
                         continue;
                     }

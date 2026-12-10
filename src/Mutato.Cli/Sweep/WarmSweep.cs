@@ -1059,7 +1059,7 @@ internal sealed partial class WarmSweep
             var at = sweepClock.Elapsed;
             foreach (var (lane, worker) in laneWorkers)
             {
-                var ticks = worker.MutantRate.Fresh(pool.Time.NowMs(), SpinWatch.SampleMs);
+                var ticks = worker.MutantRate.Fresh(Clock.NowMs(pool.Time), SpinWatch.SampleMs);
                 if (worker.Usage() is { } usage && spin.Sample(lane, worker, usage.Cpu, at, ticks) is { } cores
                     && Interlocked.Exchange(ref spinWarned, 1) == 0 && !auditPass)
                 {

@@ -805,7 +805,7 @@ internal sealed class Worker : ITracedWorker
             process.StandardOutput,
             parseReply,
             silence,
-            TimeProvider.System,
+            time,
             onProgress,
             onQuirk,
             OnBindNotice,
@@ -907,10 +907,10 @@ internal sealed class Worker : ITracedWorker
         Action<BindNotice>? onBind = null,
         bool overall = false)
     {
-        var deadline = time.NowMs() + timeoutMs;
+        var deadline = Clock.NowMs(time) + timeoutMs;
         while (true)
         {
-            var wait = overall ? (int)(deadline - time.NowMs()) : timeoutMs;
+            var wait = overall ? (int)(deadline - Clock.NowMs(time)) : timeoutMs;
             if (wait <= 0)
             {
                 return null;
@@ -992,7 +992,7 @@ internal sealed class Worker : ITracedWorker
     // report (a Testcontainers database), and that is no hang, so they re-arm the window too.
     public async Task<string?> ReadResRollingAsync(string prefix, int totalMs, int inactivityMs)
     {
-        long start = time.NowMs(), last = start, idleMs = 0;
+        long start = Clock.NowMs(time), last = start, idleMs = 0;
         // When the current stretch with no test running began: the read starts in one.
         long? idleSince = start;
         LastRunStarted = false;
@@ -1003,7 +1003,7 @@ internal sealed class Worker : ITracedWorker
         {
             while (true)
             {
-                var now = time.NowMs();
+                var now = Clock.NowMs(time);
                 var wait = (int)(Math.Min(start + totalMs, last + inactivityMs) - now);
                 if (wait <= 0)
                 {
@@ -1045,13 +1045,13 @@ internal sealed class Worker : ITracedWorker
                 // Not progress either: a mutant that spins ticks on while it hangs.
                 if (WorkerProtocol.ParseTicks(l) is { } ticks)
                 {
-                    MutantRate.Read(ticks, time.NowMs());
+                    MutantRate.Read(ticks, Clock.NowMs(time));
                     continue;
                 }
 
                 if (l.StartsWith("PRG ", StringComparison.Ordinal))
                 {
-                    last = time.NowMs();
+                    last = Clock.NowMs(time);
                     LastRunEndedIdle = l.EndsWith(" " + WorkerProtocol.IdleBeat, StringComparison.Ordinal);
                     if (LastRunEndedIdle)
                     {
@@ -1072,7 +1072,7 @@ internal sealed class Worker : ITracedWorker
         }
         finally
         {
-            LastRunIdleMs = idleMs + (idleSince is { } since ? time.NowMs() - since : 0);
+            LastRunIdleMs = idleMs + (idleSince is { } since ? Clock.NowMs(time) - since : 0);
         }
     }
 }

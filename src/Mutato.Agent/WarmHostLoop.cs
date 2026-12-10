@@ -469,7 +469,7 @@ internal static class WarmHostLoop
                     }
 
                     begun = true;
-                    busySince = time.NowMs();
+                    busySince = Clock.NowMs(time);
                     Arm((int)Math.Max(1, runTimeoutMs - busyMs));
                     // Under the gate, as the idle beat is: the last word the orchestrator reads is the latest state.
                     WorkerProtocol.Heartbeat(ipc, time, ref prgLast, cmd.MutantId, 0);
@@ -499,7 +499,7 @@ internal static class WarmHostLoop
                         return;
                     }
 
-                    busyMs += time.NowMs() - busySince;
+                    busyMs += Clock.NowMs(time) - busySince;
                     if (busyMs < runTimeoutMs)
                     {
                         Arm(PausedMs);
@@ -547,7 +547,7 @@ internal static class WarmHostLoop
                     Started(uid);
                     if (runCaseBudget.TryGetValue(uid, out var b))
                     {
-                        inflight[uid] = (time.NowMs(), b);
+                        inflight[uid] = (Clock.NowMs(time), b);
                     }
                 },
                 OnCaseFinished = uid =>
@@ -560,7 +560,7 @@ internal static class WarmHostLoop
                     // Multi-row theories: each row's result slides the case's window.
                     if (uid is not null && inflight.TryGetValue(uid, out var e))
                     {
-                        inflight[uid] = (time.NowMs(), e.Budget);
+                        inflight[uid] = (Clock.NowMs(time), e.Budget);
                     }
 
                     // A host that never says a test started still gets its budget, by wall clock from the first result.
@@ -593,7 +593,7 @@ internal static class WarmHostLoop
                     while (true)
                     {
                         await Task.Delay(TimeSpan.FromMilliseconds(100), time, wdStop.Token).ConfigureAwait(false);
-                        var now = time.NowMs();
+                        var now = Clock.NowMs(time);
                         // No test running: set-up, teardown or the gap between classes, which is not silence.
                         // Checked and written under the gate, so a start can't slip between them and be outdated.
                         lock (gate)
