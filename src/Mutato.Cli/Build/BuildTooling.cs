@@ -819,13 +819,13 @@ internal sealed class BuildTooling
             psi.ArgumentList.Add(a);
         }
 
-        using var progress = BuildProgress.Start(plain, TimeProvider.System);
+        using var progress = BuildProgress.Start(plain, time);
         if (progress is not null)
         {
             psi.ArgumentList.Add(progress.LoggerArgument);
         }
 
-        var startedUtc = time.GetUtcNow().UtcDateTime;
+        var startedUtc = RunTrace.SpanClock.GetUtcNow().UtcDateTime;
         var bp = Process.Start(psi)!;
         progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();
@@ -847,7 +847,7 @@ internal sealed class BuildTooling
     {
         if (RunTrace.Build is { } timeline)
         {
-            var duration = time.GetUtcNow().UtcDateTime - startedUtc;
+            var duration = RunTrace.SpanClock.GetUtcNow().UtcDateTime - startedUtc;
             progress?.Dispose(); // drains the pipe, and a second Dispose is harmless
             timeline.BuildFinished(proj, kind, startedUtc, duration, exitCode);
         }
@@ -913,7 +913,7 @@ internal sealed class BuildTooling
             psi.ArgumentList.Add("--no-incremental");
         }
 
-        using var progress = BuildProgress.Start(plain, TimeProvider.System);
+        using var progress = BuildProgress.Start(plain, time);
         if (progress is not null)
         {
             psi.ArgumentList.Add(progress.LoggerArgument);
@@ -958,7 +958,7 @@ internal sealed class BuildTooling
             psi.Environment.Remove(EnvKnobs.TraceBuildDir.Name);
         }
 
-        var startedUtc = time.GetUtcNow().UtcDateTime;
+        var startedUtc = RunTrace.SpanClock.GetUtcNow().UtcDateTime;
         var bp = Process.Start(psi)!;
         progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();
