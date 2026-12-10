@@ -916,14 +916,7 @@ internal sealed class Worker : ITracedWorker
                 return null;
             }
 
-            var read = stdout.ReadLineAsync();
-            if (await Task.WhenAny(read, Task.Delay(TimeSpan.FromMilliseconds(wait), time)) != read)
-            {
-                return null;
-            }
-
-            var l = await read;
-            if (l is null)
+            if (await ReadLineWithin(stdout, wait, time) is not { } l)
             {
                 return null;
             }
@@ -942,6 +935,21 @@ internal sealed class Worker : ITracedWorker
             {
                 return l;
             }
+        }
+    }
+
+    // The next line, or null at end of stream or after waitMs of silence. WaitAsync drops its timer once the read
+    // completes, which matters on a wait made for every line a worker prints. The read itself takes no token
+    // because ReadLineAsync on a redirected pipe can block past cancellation.
+    static async Task<string?> ReadLineWithin(TextReader stdout, int waitMs, TimeProvider time)
+    {
+        try
+        {
+            return await stdout.ReadLineAsync().WaitAsync(TimeSpan.FromMilliseconds(waitMs), time);
+        }
+        catch (TimeoutException)
+        {
+            return null;
         }
     }
 
@@ -1010,14 +1018,7 @@ internal sealed class Worker : ITracedWorker
                     return null;
                 }
 
-                var read = process.StandardOutput.ReadLineAsync();
-                if (await Task.WhenAny(read, Task.Delay(TimeSpan.FromMilliseconds(wait), time)) != read)
-                {
-                    return null;
-                }
-
-                var l = await read;
-                if (l is null)
+                if (await ReadLineWithin(process.StandardOutput, wait, time) is not { } l)
                 {
                     return null;
                 }

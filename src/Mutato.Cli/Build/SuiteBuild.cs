@@ -33,6 +33,10 @@ internal static class SuiteBuild
     private static BuildOutput? BuildSinglePass(RunPlan plan, int suite = 0)
     {
         var (bt, testsProject) = (plan.Bt, plan.TestsProject!);
+        var projects = plan.SuiteTargets ?? plan.Projects;
+        // Every project's frameworks at once, with what ReadBesideFrameworks allows read beside them. The tests' own
+        // build sets a framework, so their TargetPath is read for it.
+        bt.ReadTfmsAhead([(testsProject, []), .. projects.Select(p => (p, ReadBesideFrameworks(testsProject, p)))]);
         var testsTfms = bt.DetectTfms(testsProject);
         if (TfmPolicy.FrameworkOnlyTests(testsTfms, Path.GetFileName(testsProject)) is { } frameworkOnly)
         {
@@ -44,10 +48,12 @@ internal static class SuiteBuild
             ? listed
             : TfmPolicy.Pick(testsTfms, null);
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath"); // resolvable pre-build
+        var frameworks = SinglePassTarget.PickFrameworks(plan, projects, testsProject, testsTf, tests);
         var targets = new List<SinglePassTarget>();
-        foreach (var project in plan.SuiteTargets ?? plan.Projects)
+        for (var k = 0; k < projects.Count; k++)
         {
-            if (SinglePassTarget.Prepare(plan, project, testsProject, testsTfms, testsTf, tests) is not { } target)
+            if (SinglePassTarget.Prepare(plan, projects[k], testsProject, testsTf, tests,
+                    k < frameworks.Count ? frameworks[k] : null) is not { } target)
             {
                 return null;
             }
@@ -164,6 +170,13 @@ internal static class SuiteBuild
                 t.Recovery, t.Generated)).ToList());
     }
 
+    /// <summary>What a single-pass target's framework read also reads, for a single-framework target to use in place of
+    /// reading it again for that framework. The tests' build compiles the target as a reference with no framework set,
+    /// as that read does, unless their reference pins one (<see cref="ProjectDiscovery.PinnedTargetTf"/>): then nothing,
+    /// so the target's properties are read for the framework the build sets.</summary>
+    internal static string[] ReadBesideFrameworks(string testsProject, string project) =>
+        ProjectDiscovery.PinnedTargetTf(testsProject, project) is null ? SinglePassTarget.Props : [];
+
     /// <summary>The targets as the run names them: the only one, or the first and how many more.</summary>
     internal static string DisplayName(IReadOnlyList<string> targetFileNames) =>
         targetFileNames.Count == 1 ? targetFileNames[0] : $"{targetFileNames[0]} + {targetFileNames.Count - 1}";
@@ -264,20 +277,17 @@ internal static class SuiteBuild
         // Stamp differs -> force the target's Csc by deleting its obj assembly. Instrument only the compile
         // for tf: the tests' graph can compile the target again for another framework, and that compile would
         // overwrite the catalog. Keyed on the moniker each compile carries.
-        public static SinglePassTarget? Prepare(RunPlan plan, string project, string testsProject, string[] testsTfms,
-            string testsTf, string tests)
+        public static SinglePassTarget? Prepare(RunPlan plan, string project, string testsProject, string testsTf,
+            string tests, Framework? picked)
         {
             var bt = plan.Bt;
-            var targetTfms = bt.DetectTfms(project);
-            var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
-            var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned, testsTf);
+            var (targetTfms, tf) = picked ?? PickFramework(plan, project, testsProject, testsTf, tests);
             if (TfmPolicy.UnsupportedTarget(tf, Path.GetFileName(project)) is { } unsupported)
             {
                 SetupLog.Refuse(unsupported);
                 return null;
             }
-            var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory",
-                "TargetFrameworkMoniker");
+            var props = bt.GetProps(project, tf, Props);
             var targetFileName = props[0];
             if (targetFileName.Length == 0)
             {
@@ -300,6 +310,47 @@ internal static class SuiteBuild
                 Request = request with { CatalogPath = cache.CatalogPath },
                 NotWrapped = bt.NotWrappedWhy(project),
             };
+        }
+
+        internal static readonly string[] Props =
+            ["TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory", "TargetFrameworkMoniker"];
+
+        /// <summary>A target's frameworks and the one its build is for.</summary>
+        public sealed record Framework(string[] Tfms, string Tf);
+
+        static Framework PickFramework(RunPlan plan, string project, string testsProject, string testsTf, string tests)
+        {
+            var targetTfms = plan.Bt.DetectTfms(project, ReadBesideFrameworks(testsProject, project));
+            var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
+            return new(targetTfms, TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned, testsTf));
+        }
+
+        /// <summary>Each target's framework, up to the first that <see cref="Prepare"/> would stop on, with the
+        /// targets' reads for them started at once. <see cref="Prepare"/> meets that one, and says why, in its turn.
+        /// </summary>
+        public static List<Framework> PickFrameworks(RunPlan plan, IReadOnlyList<string> projects, string testsProject,
+            string testsTf, string tests)
+        {
+            var picked = new List<Framework>();
+            foreach (var project in projects)
+            {
+                Framework framework;
+                try
+                {
+                    framework = PickFramework(plan, project, testsProject, testsTf, tests);
+                }
+                catch (Exception)
+                {
+                    break;
+                }
+                if (TfmPolicy.UnsupportedTarget(framework.Tf, Path.GetFileName(project)) is not null)
+                {
+                    break;
+                }
+                picked.Add(framework);
+            }
+            plan.Bt.ReadPropsAhead(picked.Select((f, k) => (projects[k], (string?)f.Tf, Props)));
+            return picked;
         }
 
         /// <summary>Before the build, once every target is prepared and none refused: a stale cache is invalidated and the
@@ -469,12 +520,13 @@ internal static class SuiteBuild
 
             // Each framework's own output path, read rather than derived from one: a project can name its output per
             // framework, and the stamp goes below, so a woven file left in one of them would never be found again.
-            // A former target is rare and is cleared once, so the evaluation per framework is cheap.
-            var tfms = bt.DetectTfms(project);
-            foreach (var tf in tfms.DefaultIfEmpty(""))
+            // Each read sets its framework: the build that wove it may have had one set by a pin anywhere in the graph.
+            // A former target is rare and is cleared once, so an evaluation per framework, all at once, is cheap.
+            var tfms = bt.DetectTfms(project).DefaultIfEmpty("").ToList();
+            bt.ReadPropsAhead(tfms.Select(tf => (project, (string?)tf, ObjDllProps)));
+            foreach (var tf in tfms)
             {
-                var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath",
-                    "MSBuildProjectDirectory");
+                var props = bt.GetProps(project, tf, ObjDllProps);
                 var objDll = props[0].Length == 0
                     ? null
                     : Path.Combine(props[2], props[1].Replace('\\', Path.DirectorySeparatorChar), props[0]);
@@ -495,6 +547,8 @@ internal static class SuiteBuild
                 $"  {Path.GetFileName(project)}: an earlier run instrumented it as its target; compiling it plain");
         }
     }
+
+    static readonly string[] ObjDllProps = ["TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory"];
 
     /// <summary>Delete the target's obj assembly in every TFM, so the next build compiles it through the wrapper.
     /// The count deleted.</summary>

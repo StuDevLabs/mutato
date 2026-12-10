@@ -299,17 +299,25 @@ namespace Mutato
         /// <paramref name="mutantId"/> is the id the front-end wove, local to this assembly; what is recorded and
         /// compared is the run's global id, this assembly's base plus it (ADR 0002).
         /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System
+            .Runtime
+            .CompilerServices
+            .MethodImplOptions
+            .AggressiveInlining)]
         public static bool IsActive(int mutantId)
         {
             var idBase = _idBase;
             if (idBase == UnknownIdBase)
             {
-                // Throws, with the reason: see IdBaseOf.
-                IdBaseOf(Environment.GetEnvironmentVariable(IdBasesVariable), OwnAssembly());
+                ThrowUnknownIdBase();
             }
 
             var id = mutantId + idBase;
-            Hit(id);
+            // Tested here as well as in Hit, so a run that isn't recording never calls it.
+            if (_recording[0])
+            {
+                Hit(id);
+            }
             if (_activeId[0] != id)
             {
                 return false;
@@ -317,6 +325,13 @@ namespace Mutato
 
             Reach();
             return true;
+        }
+
+        // Throws, with the reason: see IdBaseOf.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void ThrowUnknownIdBase()
+        {
+            IdBaseOf(Environment.GetEnvironmentVariable(IdBasesVariable), OwnAssembly());
         }
 
         // ---- Reach of the active mutant ----------------------------------------------------

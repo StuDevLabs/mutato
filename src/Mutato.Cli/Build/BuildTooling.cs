@@ -39,6 +39,7 @@ internal sealed class BuildTooling
     // Roslyn csc (CS9057).
     readonly string projectDir;
     readonly TimeProvider time;
+    readonly PropertyReads propertyReads;
     // Redirects every build AND every property read into a private output tree (see
     // IsolationProps). Empty when --shared-output opts back out.
     readonly string[] isolation;
@@ -100,6 +101,7 @@ internal sealed class BuildTooling
         this.projectDir = projectDir;
         Configuration = configuration;
         (dotnet, cscDll) = FindCsc(projectDir);
+        propertyReads = new PropertyReads(ReadProps);
         wrapperExe = ResolveWrapper(wrapperOverride);
         // The real fsc ships in the SAME SDK as the resolved csc (<sdk>/FSharp/fsc.dll),
         // so deriving it keeps both compilers pinned to one SDK by construction.
@@ -1130,9 +1132,11 @@ internal sealed class BuildTooling
 
     // A project's TFMs: TargetFramework (single) or TargetFrameworks (multi). Which of
     // them to build is TfmPolicy's decision — this only reads what MSBuild declares.
-    public string[] DetectTfms(string proj)
+    /// <param name="alsoRead">Properties the caller will next read with <see cref="GetProps"/> for the framework it
+    /// picks: read in the same evaluation, and kept for that call when the project declares a single framework.</param>
+    public string[] DetectTfms(string proj, params string[] alsoRead)
     {
-        var read = ReadTfms(proj);
+        var read = propertyReads.Tfms(proj, alsoRead);
         // Under FailSoft a suite discovery found is left out, as a failed build leaves it out, and the run goes on.
         if (FailSoft && (!read.Evaluated || read.Tfms.Length == 0))
         {
@@ -1142,7 +1146,7 @@ internal sealed class BuildTooling
         }
         if (!read.Evaluated)
         {
-            throw PropertyReadFailed(proj, null, TfmProps, read.ExitCode, read.Stdout, read.Stderr);
+            throw PropertyReadFailed(proj, null, PropertyReads.TfmProps, read.ExitCode, read.Stdout, read.Stderr);
         }
         if (read.Tfms.Length == 0)
         {
@@ -1153,31 +1157,22 @@ internal sealed class BuildTooling
 
     /// <summary>As <see cref="DetectTfms"/>, but null where the project can't be evaluated or declares no TFM, rather
     /// than ending the run: for a suite discovery found, which its build may still leave out.</summary>
-    public string[]? TryDetectTfms(string proj) => ReadTfms(proj) is { Evaluated: true, Tfms.Length: > 0 } read
+    public string[]? TryDetectTfms(string proj) => propertyReads.Tfms(proj) is
+    {
+        Evaluated: true,
+        Tfms.Length: > 0
+    } read
         ? read.Tfms
         : null;
 
-    static readonly string[] TfmProps = ["TargetFramework", "TargetFrameworks"];
+    /// <summary>Evaluates each project's frameworks, with <c>AlsoRead</c> beside them (<see cref="DetectTfms"/>), all
+    /// at once. A read that fails fails when <see cref="DetectTfms"/> takes it.</summary>
+    public void ReadTfmsAhead(IEnumerable<(string Proj, string[] AlsoRead)> reads) => propertyReads.TfmsAhead(reads);
 
-    sealed record TfmRead(bool Evaluated, string[] Tfms, int ExitCode, string Stdout, string Stderr);
-
-    // Both properties in one evaluation, once per project for the whole run: a run of several suites reads each suite's
-    // TFMs before building any of them, and again as it builds each.
-    readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<TfmRead>> tfmReads =
-        new(PathCanon.Comparer);
-
-    TfmRead ReadTfms(string proj) => tfmReads.GetOrAdd(Path.GetFullPath(proj), p => new Lazy<TfmRead>(() =>
-    {
-        var (ok, values, exitCode, stdout, stderr) = ReadProps(p, null, TfmProps);
-        if (!ok)
-        {
-            return new TfmRead(false, [], exitCode, stdout, stderr);
-        }
-        var tfms = values![0].Length > 0
-            ? [values[0]]
-            : values[1].Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return new TfmRead(true, tfms, exitCode, stdout, stderr);
-    })).Value;
+    /// <summary>Evaluates each read at once, for <see cref="GetProps"/> to take with the same project, framework and
+    /// names. A read that fails fails when it is taken.</summary>
+    public void ReadPropsAhead(IEnumerable<(string Proj, string? Tf, string[] Names)> reads) =>
+        propertyReads.PropsAhead(reads);
 
     public string GetProp(string proj, string? projTf, string name) => GetProps(proj, projTf, name)[0];
 
@@ -1186,7 +1181,7 @@ internal sealed class BuildTooling
     // with exactly one it prints the bare value, so both shapes have to be read.
     public string[] GetProps(string proj, string? projTf, params string[] names)
     {
-        var (ok, values, exitCode, stdout, stderr) = ReadProps(proj, projTf, names);
+        var (ok, values, exitCode, stdout, stderr) = propertyReads.Props(proj, projTf, names);
         if (!ok)
         {
             throw PropertyReadFailed(proj, projTf, names, exitCode, stdout, stderr);
@@ -1196,8 +1191,7 @@ internal sealed class BuildTooling
     }
 
     // One evaluation's read of names: whether it succeeded, the values, and what MSBuild said.
-    (bool Ok, string[]? Values, int ExitCode, string Stdout, string Stderr) ReadProps(string proj, string? projTf,
-        string[] names)
+    PropertyRead ReadProps(string proj, string? projTf, string[] names)
     {
         var psi = new ProcessStartInfo(dotnet)
         {
@@ -1238,7 +1232,7 @@ internal sealed class BuildTooling
         // non-zero. Read as a property value, that text would stand in for a TargetPath or break
         // the JSON parser, so fail here instead, printing what MSBuild said verbatim.
         var read = TryReadProps(names, outp, out var values);
-        return (p.ExitCode == 0 && read, values, p.ExitCode, outp, perr.Result.Trim());
+        return new PropertyRead(p.ExitCode == 0 && read, values, p.ExitCode, outp, perr.Result.Trim());
     }
 
     // The two shapes `msbuild -getProperty:` emits, and nothing else: one name → the bare
@@ -1328,6 +1322,8 @@ internal sealed class BuildTooling
         // The SDK version `dotnet` resolves from the TARGET repo's directory — this walks up
         // to its global.json, so it is exactly what the build (also run there) will use. Must
         // match the build's SDK: the wrapper hands these csc/analyzers to the same Roslyn.
+        // Both asks run at once: neither needs the other's answer, and each starts a host.
+        var listing = Task.Run(() => RunDotnet(host, "--list-sdks", projectDir));
         var pinned = ResolveSdkVersion(host, projectDir);
 
         // Where that host keeps its SDKs, straight from its own mouth. A `dotnet` on PATH is
@@ -1336,7 +1332,7 @@ internal sealed class BuildTooling
         // not a symlink, so there is no link to resolve and nothing but shims in its directory.
         // Deriving the SDK path from where the host FILE lives guesses wrong for every such
         // install; `dotnet --list-sdks` reports the truth for all of them.
-        var listed = ParseSdkList(RunDotnet(host, "--list-sdks", projectDir));
+        var listed = ParseSdkList(listing.GetAwaiter().GetResult());
         if (pinned is not null && listed.TryGetValue(pinned, out var pinnedDir) && CscIn(
                 pinnedDir,
                 pinned) is { } pinnedCsc)
