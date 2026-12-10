@@ -534,13 +534,13 @@ internal static class WorkerProtocol
     /// <summary>Throttled `PRG &lt;payload&gt;` heartbeat with an explicit payload and interval —
     /// the mutant-RUN flavour (payload = the mutant id, 200 ms) as opposed to the counting
     /// flavour below (payload = completed cases, 500 ms).</summary>
-    public static void Heartbeat(TextWriter ipc, ref long lastMs, int payload, int minIntervalMs) =>
-        Heartbeat(ipc, ref lastMs, payload.ToString(CultureInfo.InvariantCulture), minIntervalMs);
+    public static void Heartbeat(TextWriter ipc, TimeProvider time, ref long lastMs, int payload, int minIntervalMs) =>
+        Heartbeat(ipc, time, ref lastMs, payload.ToString(CultureInfo.InvariantCulture), minIntervalMs);
 
-    /// <summary><see cref="Heartbeat(TextWriter, ref long, int, int)"/> with any payload: the RUN's idle beat.</summary>
-    public static void Heartbeat(TextWriter ipc, ref long lastMs, string payload, int minIntervalMs)
+    /// <summary><see cref="Heartbeat(TextWriter, TimeProvider, ref long, int, int)"/> with any payload: the RUN's idle beat.</summary>
+    public static void Heartbeat(TextWriter ipc, TimeProvider time, ref long lastMs, string payload, int minIntervalMs)
     {
-        var now = Environment.TickCount64;
+        var now = time.NowMs();
         var seen = Interlocked.Read(ref lastMs);
         if (now - seen >= minIntervalMs && Interlocked.CompareExchange(ref lastMs, now, seen) == seen)
         {
@@ -554,10 +554,10 @@ internal static class WorkerProtocol
     /// <summary>Throttled `PRG &lt;completed&gt;` heartbeat. The orchestrator's reader re-arms its silence
     /// limit only on these (<see cref="SuitePassReader"/>), so they are what tells a long pass from a
     /// hung one. They also drive the baseline progress bar.</summary>
-    public static void Heartbeat(TextWriter ipc, ref long lastMs, ref int done)
+    public static void Heartbeat(TextWriter ipc, TimeProvider time, ref long lastMs, ref int done)
     {
         var n = Interlocked.Increment(ref done);
-        var now = Environment.TickCount64;
+        var now = time.NowMs();
         var seen = Interlocked.Read(ref lastMs);
         if (now - seen >= 500 && Interlocked.CompareExchange(ref lastMs, now, seen) == seen)
         {

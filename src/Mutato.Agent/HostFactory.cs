@@ -51,11 +51,12 @@ internal static class HostFactory
     public static async Task<int> RunColdAsync(
         string hostKind,
         string testDll,
-        TestSelection? selection) => hostKind switch
+        TestSelection? selection,
+        TimeProvider time) => hostKind switch
         {
-            "vstest" => await VsTestHost.RunCold(testDll, selection),
-            "nunit" => await NUnitHost.RunCold(testDll, selection),
-            "xunit" => await XunitDriverHost.RunCold(testDll, selection),
+            "vstest" => await VsTestHost.RunCold(testDll, selection, time),
+            "nunit" => await NUnitHost.RunCold(testDll, selection, time),
+            "xunit" => await XunitDriverHost.RunCold(testDll, selection, time),
             _ => throw new InvalidOperationException($"no cold runner for host '{hostKind}'"),
         };
 }

@@ -70,7 +70,7 @@ internal sealed class VsTestHost : ITestHost
     /// <summary>The cold one-shot on the same adapters: see <see cref="ColdOneShot"/>. It has to run in the agent: a
     /// VSTest test app's generated Main is EMPTY, so `dotnet exec tests.dll` alone runs nothing and exits 0, which
     /// would score every cold mutant Survived.</summary>
-    public static async Task<int> RunCold(string testDll, TestSelection? selection)
+    public static async Task<int> RunCold(string testDll, TestSelection? selection, TimeProvider time)
     {
         ColdOneShot.Prepare();
         var driver = Discover(testDll, selection);
@@ -82,6 +82,7 @@ internal sealed class VsTestHost : ITestHost
         var host = new VsTestHost(driver);
         return await ColdOneShot.RunAsync(
             driver.DisplayName,
+            time,
             (sink, cts) =>
             {
                 host.Run(null, sink, quiet: true, cts.Token);

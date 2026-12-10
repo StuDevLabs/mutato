@@ -805,6 +805,7 @@ internal sealed class Worker : ITracedWorker
             process.StandardOutput,
             parseReply,
             silence,
+            TimeProvider.System,
             onProgress,
             onQuirk,
             OnBindNotice,

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using Microsoft.Extensions.Time.Testing;
 using Mutato.Cli;
 
 namespace Cli.Tests;
@@ -6,25 +6,35 @@ namespace Cli.Tests;
 /// <summary>How the coverage passes tell a hung suite from a slow one.</summary>
 public class SuitePassTests
 {
-    /// <summary>A worker's stdout: each line after its delay, then either EOF or nothing ever again.</summary>
-    private sealed class ScriptedOutput(IEnumerable<(int DelayMs, string Line)> lines, bool thenHang) : TextReader
+    /// <summary>A worker's stdout: each line once <paramref name="clock"/> has moved on by its delay, then either EOF
+    /// or nothing ever again.</summary>
+    private sealed class ScriptedOutput(
+        FakeTimeProvider clock, IEnumerable<(int DelayMs, string Line)> lines, bool thenHang) : TextReader
     {
         private readonly IEnumerator<(int DelayMs, string Line)> script = lines.GetEnumerator();
 
-        public override async Task<string?> ReadLineAsync()
+        public override Task<string?> ReadLineAsync()
         {
             if (script.MoveNext())
             {
-                await Task.Delay(script.Current.DelayMs);
-                return script.Current.Line;
+                clock.Advance(TimeSpan.FromMilliseconds(script.Current.DelayMs));
+                return Task.FromResult<string?>(script.Current.Line);
             }
 
-            if (thenHang)
-            {
-                await new TaskCompletionSource().Task;
-            }
+            return thenHang ? new TaskCompletionSource<string?>().Task : Task.FromResult<string?>(null);
+        }
+    }
 
-            return null;
+    /// <summary>A fake clock that says when something starts waiting on it.</summary>
+    private sealed class WaitedOnClock : FakeTimeProvider
+    {
+        public SemaphoreSlim Waits { get; } = new(0);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            Waits.Release();
+            return timer;
         }
     }
 
@@ -40,40 +50,46 @@ public class SuitePassTests
     public async Task Output_that_is_not_a_finished_test_does_not_hold_off_the_limit()
     {
         // What MTP really does while a test hangs, on the pipe mutato reads as its protocol.
-        var heartbeat = new ScriptedOutput(
+        var clock = new FakeTimeProvider();
+        var heartbeat = new ScriptedOutput(clock,
             Forever(10, "running... 22 completed, 0 failed | active: Awaits_forever_on_demand"), thenHang: false);
 
         var end = await SuitePassReader
-            .ReadAsync(heartbeat, CoverageResult.Parse, TimeSpan.FromMilliseconds(300))
+            .ReadAsync(heartbeat, CoverageResult.Parse, TimeSpan.FromMilliseconds(300), clock)
             .WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(end.Hung).IsTrue();
         await Assert.That(end.Reply).IsNull();
     }
 
-    // Not in parallel: it counts lines a scripted output paces 300 ms apart against a 2 s limit, and with the suite's
-    // Roslyn-compiling tests running beside it, a starved thread pool delivered none of them in time.
-    [Test, NotInParallel]
+    [Test]
     public async Task A_finished_test_re_arms_the_limit()
     {
+        // Ten tests 300 ms apart outlast the 2 s limit in all, but no gap comes near it.
+        var clock = new WaitedOnClock();
+        var started = clock.GetTimestamp();
         var progress = new List<int>();
-        var output = new ScriptedOutput(
+        var output = new ScriptedOutput(clock,
             Enumerable.Range(1, 10).Select(n => (300, $"PRG {n}")), thenHang: true);
-        var sw = Stopwatch.StartNew();
 
-        var end = await SuitePassReader.ReadAsync(
-            output, CoverageResult.Parse, TimeSpan.FromSeconds(2), progress.Add);
+        var reading = SuitePassReader.ReadAsync(
+            output, CoverageResult.Parse, TimeSpan.FromSeconds(2), clock, progress.Add);
+        await clock.Waits.WaitAsync(TimeSpan.FromSeconds(30));
+        clock.Advance(TimeSpan.FromMilliseconds(1_999));
+        await Assert.That(reading.IsCompleted).IsFalse();
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        var end = await reading.WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(end.Hung).IsTrue();
         await Assert.That(progress).Count().IsEqualTo(10);
-        await Assert.That(sw.ElapsedMilliseconds).IsGreaterThanOrEqualTo(4_500);
+        await Assert.That(clock.GetElapsedTime(started)).IsEqualTo(TimeSpan.FromSeconds(5));
     }
 
     [Test]
     public async Task A_dead_worker_is_not_a_hang()
     {
         var end = await SuitePassReader.ReadAsync(
-            new StringReader("PRG 1"), CoverageResult.Parse, TimeSpan.FromSeconds(30));
+            new StringReader("PRG 1"), CoverageResult.Parse, TimeSpan.FromSeconds(30), new FakeTimeProvider());
 
         await Assert.That(end.Hung).IsFalse();
         await Assert.That(end.Reply).IsNull();
@@ -92,7 +108,8 @@ public class SuitePassTests
             "COVERED 5 10 0"));
 
         var end = await SuitePassReader.ReadAsync(
-            stdout, CoverageResult.Parse, TimeSpan.FromSeconds(30), onQuirk: quirks.Add, onBind: binds.Add);
+            stdout, CoverageResult.Parse, TimeSpan.FromSeconds(30), new FakeTimeProvider(), onQuirk: quirks.Add,
+            onBind: binds.Add);
 
         await Assert.That(end.Reply).IsEqualTo(new CoverageResult(5, 10, 0));
         await Assert.That(end.Running!.Names).IsEquivalentTo(new[] { "Some.Test" });
@@ -135,19 +152,22 @@ public class SuitePassTests
     public async Task The_reporter_speaks_only_once_tests_stop_finishing_and_only_on_a_change()
     {
         var ipc = new StringWriter();
-        using var reporter = new RunningReporter(ipc, startTimer: false);
-        var now = Environment.TickCount64;
+        var clock = new FakeTimeProvider();
+        using var reporter = new RunningReporter(ipc, clock);
 
         reporter.Started("a1b2c3", "A");
-        reporter.Tick(now);
-        await Assert.That(ipc.ToString()).IsEmpty(); // moving
+        reporter.Started("d4e5f6", "B");
+        clock.Advance(TimeSpan.FromMilliseconds(600));
+        reporter.Finished("d4e5f6");
+        clock.Advance(TimeSpan.FromMilliseconds(400));
+        await Assert.That(ipc.ToString()).IsEmpty(); // moving: B finished 400 ms before the tick
 
-        reporter.Tick(now + 5_000);
-        reporter.Tick(now + 6_000);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        clock.Advance(TimeSpan.FromSeconds(1));
         await Assert.That(Lines(ipc)).IsEquivalentTo(new[] { "RUNNING 1\tA" }); // once, not per tick
 
         reporter.Finished("a1b2c3");
-        reporter.Tick(Environment.TickCount64 + 5_000);
+        clock.Advance(TimeSpan.FromSeconds(1));
         // The list empties rather than going stale: a hang between tests must not blame this one.
         await Assert.That(Lines(ipc)).IsEquivalentTo(new[] { "RUNNING 1\tA", "RUNNING 0" });
     }
@@ -158,11 +178,12 @@ public class SuitePassTests
         // COVERED follows the dispose on the same pipe, and RECHECK's reader comes next: a late tick
         // would blame a first-pass test for a second-pass hang.
         var ipc = new StringWriter();
-        var reporter = new RunningReporter(ipc, startTimer: false);
+        var clock = new FakeTimeProvider();
+        var reporter = new RunningReporter(ipc, clock);
         reporter.Started("a1b2c3", "A");
 
         reporter.Dispose();
-        reporter.Tick(Environment.TickCount64 + 5_000);
+        clock.Advance(TimeSpan.FromSeconds(5));
 
         await Assert.That(ipc.ToString()).IsEmpty();
     }

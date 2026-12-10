@@ -109,7 +109,7 @@ internal sealed class NUnitHost : ITestHost
 
     /// <summary>The cold one-shot on the same driver: load the suite with the mutant already active, run it
     /// once and exit with the verdict, stopping at the first failure (see <see cref="ColdOneShot"/>).</summary>
-    public static async Task<int> RunCold(string testDll, TestSelection? selection)
+    public static async Task<int> RunCold(string testDll, TestSelection? selection, TimeProvider time)
     {
         ColdOneShot.Prepare();
         var suite = NUnitSuite.Load(testDll, selection);
@@ -120,6 +120,7 @@ internal sealed class NUnitHost : ITestHost
 
         return await ColdOneShot.RunAsync(
             uid => suite.ByUid.TryGetValue(uid, out var c) ? c.Name : null,
+            time,
             (sink, cts) =>
             {
                 using (cts.Token.Register(suite.Stop))

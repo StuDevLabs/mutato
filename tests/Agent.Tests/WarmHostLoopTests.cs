@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Time.Testing;
 using Mutato;
 using Mutato.Cli;
 
@@ -67,12 +68,50 @@ public class WarmHostLoopTests
         }
     }
 
-    private static async Task<string[]> Serve(FakeHost host, params string[] commands)
+    /// <summary>Serves on a fake clock that nothing advances: no budget, watchdog or heartbeat interval runs out
+    /// unless a test moves it.</summary>
+    private static Task<string[]> Serve(FakeHost host, params string[] commands) =>
+        Serve(host, new FakeTimeProvider(), commands);
+
+    private static async Task<string[]> Serve(FakeHost host, TimeProvider time, params string[] commands)
     {
         var input = new StringReader(string.Join(Environment.NewLine, commands));
         var output = new StringWriter();
-        await WarmHostLoop.ServeAsync(host, input, output);
+        await WarmHostLoop.ServeAsync(host, input, output, time);
         return output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>A fake clock moved one watchdog beat at a time, each once the loop's watchdog waits on it, so a
+    /// test's budget runs out on the loop's own clock after a known number of beats.</summary>
+    private sealed class WatchdogClock : FakeTimeProvider
+    {
+        private static readonly TimeSpan Beat = TimeSpan.FromMilliseconds(100);
+        private readonly SemaphoreSlim waiting = new(0);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            if (dueTime == Beat)
+            {
+                waiting.Release();
+            }
+
+            return timer;
+        }
+
+        public async Task<T> Drive<T>(Task<T> work)
+        {
+            while (true)
+            {
+                var beat = waiting.WaitAsync();
+                if (await Task.WhenAny(beat, work) == work)
+                {
+                    return await work;
+                }
+
+                Advance(Beat);
+            }
+        }
     }
 
     /// <summary>RES lines with the worker's own timing taken out, which differs from run to run.</summary>
@@ -461,8 +500,10 @@ public class WarmHostLoopTests
                 return default;
             },
         };
-        var lines = await Serve(host,
-            RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE");
+        var clock = new WatchdogClock();
+        var lines = await clock.Drive(Serve(host, clock,
+                RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE"))
+            .WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(9, 0, 0, cancelled: true));
@@ -486,7 +527,9 @@ public class WarmHostLoopTests
                 return default;
             },
         };
-        await Serve(host, RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE");
+        var clock = new WatchdogClock();
+        await clock.Drive(Serve(host, clock, RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE"))
+            .WaitAsync(TimeSpan.FromSeconds(30));
         // Let the watchdog's poison return from the cancel it ran the run's end inside.
         await Task.Delay(100);
 
@@ -515,8 +558,10 @@ public class WarmHostLoopTests
                 return default;
             },
         };
-        var lines = await Serve(host,
-            RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE");
+        var clock = new WatchdogClock();
+        var lines = await clock.Drive(Serve(host, clock,
+                RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE"))
+            .WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(captured.CanBeCanceled).IsTrue();
         await Assert.That(fired).IsTrue();
@@ -917,6 +962,7 @@ public class WarmHostLoopTests
     [Test]
     public async Task Inline_clean_replay_runs_the_killer_with_mutant_zero_and_keeps_timings_separate()
     {
+        var clock = new FakeTimeProvider();
         var activeIds = new List<int>();
         var host = new FakeHost
         {
@@ -930,13 +976,13 @@ public class WarmHostLoopTests
                 }
                 else
                 {
-                    await Task.Delay(30);
+                    clock.Advance(TimeSpan.FromMilliseconds(30));
                     sink.Result(uids[0], passed: true, 10.0, null);
                 }
                 return default;
             },
         };
-        var lines = await Serve(host,
+        var lines = await Serve(host, clock,
             RunCommand.Format(7, 30_000, 500, 0, new[] { ("A", 500), ("B", 500) }, cleanReplay: true), "BYE");
 
         await Assert.That(host.PreparedActiveIds).IsEquivalentTo(new[] { 0, 0 });
@@ -950,7 +996,7 @@ public class WarmHostLoopTests
         await Assert.That(res.TestMs).IsEqualTo(4.0);
         await Assert.That(res.CleanReplay).IsNotNull();
         await Assert.That(res.CleanReplay!.Value.Passed).IsTrue();
-        await Assert.That(res.CleanReplay.Value.Ms).IsGreaterThanOrEqualTo(20.0);
+        await Assert.That(res.CleanReplay.Value.Ms).IsEqualTo(30.0);
     }
 
     [Test]
