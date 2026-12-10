@@ -420,7 +420,8 @@ public class SurvivorsQueryTests
             StartedAt = DateTimeOffset.Now,
         }, TimeProvider.System);
         await Assert.That(RunQueries.Survivors(dir, null, TimeProvider.System).Error!).Contains("still in starting");
-        await Assert.That(RunQueries.Survivors(dir, null, TimeProvider.System, group: "nope").Error!).Contains("unknown group");
+        await Assert.That(RunQueries.Survivors(dir, null, TimeProvider.System, group: "nope").Error!).Contains(
+            "unknown group");
     }
 
     [Test]
@@ -489,7 +490,8 @@ public class SurvivorsQueryTests
             """);
         File.WriteAllText(MutatoDir.ConfigPath(dir),
             """{ "projects": ["src/A/A.csproj", "src/B/B.csproj"], "test-projects": ["test/Lib.Tests.csproj"] }""");
-        await Assert.That(RunQueries.DescribeSetup(dir, TimeProvider.System).Problem!).Contains("doesn't reference B.csproj");
+        await Assert.That(RunQueries.DescribeSetup(dir, TimeProvider.System).Problem!).Contains(
+            "doesn't reference B.csproj");
 
         File.WriteAllText(MutatoDir.ConfigPath(dir), "{ not json");
         await Assert.That(RunQueries.DescribeSetup(dir, TimeProvider.System).ConfigProblem).IsNotNull();

@@ -28,7 +28,10 @@ public class SuitePassTests
     /// <summary>A fake clock that says when something starts waiting on it.</summary>
     private sealed class WaitedOnClock : FakeTimeProvider
     {
-        public SemaphoreSlim Waits { get; } = new(0);
+        public SemaphoreSlim Waits
+        {
+            get;
+        } = new(0);
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {

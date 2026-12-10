@@ -213,9 +213,15 @@ public class MutantRecheckTests
         await Assert.That(MutantQueries.Mutant(dir, "000000000000", null).Error!).Contains("no run here has");
         await Assert.That(MutantQueries.Mutant(dir, "qty", null).Error!).Contains("isn't a mutant handle");
         await Assert.That((await MutantQueries.RecheckAsync(dir, [], null, time)).Error!).Contains("no handles");
-        await Assert.That((await MutantQueries.RecheckAsync(dir, ["f43b3da04765", "000000000000", "111111111111"], null, time)).Error!)
+        await Assert.That(
+                (await MutantQueries.RecheckAsync(
+                    dir,
+                    ["f43b3da04765", "000000000000", "111111111111"],
+                    null,
+                    time)).Error!)
             .Contains("000000000000, 111111111111");
-        await Assert.That((await MutantQueries.RecheckAsync(dir, ["nope"], null, time)).Error!).Contains("not mutant handles: nope");
+        await Assert.That((await MutantQueries.RecheckAsync(dir, ["nope"], null, time)).Error!).Contains(
+            "not mutant handles: nope");
     }
 
     [Test]
@@ -294,7 +300,10 @@ public class MutantRecheckTests
             .IsEqualTo("; recheck of 3: 1 now killed, 1 still survives, 1 gone (code changed)");
         // Where each one is now shows beside where it was, when the two differ.
         await Assert.That(items.Single(i => i.Handle == "cccccccccccc").NowWhere).IsNull();
-        var text = RunCommands.Describe(RunStatusView.Of(done, RunStore.Read(done)!, time), dir, time.GetLocalNow()).ToList();
+        var text = RunCommands.Describe(
+            RunStatusView.Of(done, RunStore.Read(done)!, time),
+            dir,
+            time.GetLocalNow()).ToList();
         await Assert.That(text.Single(l => l.Contains("aaaaaaaaaaaa"))).DoesNotContain("(now");
         await Assert.That(text.Single(l => l.Contains("bbbbbbbbbbbb"))).Contains(
             "src/Prices.cs:4 (now src/Prices.cs:7)");

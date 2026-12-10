@@ -742,8 +742,11 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
                 ({ } detail, _) => Json(detail, Compact.MutantDetail),
                 (_, var error) => ToolResult.Error(error!),
             },
-            "recheck" => await MutantQueries.RecheckAsync(repoDir, args.Strings("handles") ?? [], args.String("runId"), time)
-                switch
+            "recheck" => await MutantQueries.RecheckAsync(
+                repoDir,
+                args.Strings("handles") ?? [],
+                args.String("runId"),
+                time) switch
             {
                 ({ } started, _) => Json(started, Compact.RecheckStart),
                 (_, var error) => ToolResult.Error(error!),

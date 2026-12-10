@@ -111,7 +111,10 @@ internal sealed class BuildTimeline
         {
             if (restoreStart is { } start)
             {
-                RunTrace.Past(RunTrace.BuildRestoreName, Parent, start, (restoreEnd ?? RunTrace.SpanClock.GetUtcNow().UtcDateTime) - start,
+                RunTrace.Past(RunTrace.BuildRestoreName, Parent, start, (restoreEnd ?? RunTrace
+                        .SpanClock
+                        .GetUtcNow()
+                        .UtcDateTime) - start,
                     RunTrace.Field("project", Path.GetFileName(project)));
             }
 

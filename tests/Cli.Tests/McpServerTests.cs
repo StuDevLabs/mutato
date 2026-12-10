@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
-using Mutato;
 using Microsoft.Extensions.Time.Testing;
+using Mutato;
 using Mutato.Cli;
 
 namespace Cli.Tests;

@@ -253,7 +253,10 @@ public class DetachedRunTests
     public async Task A_cancel_is_kept_apart_from_the_status_and_read_by_the_end()
     {
         var runDir = RunStore.Create(dir, "20261101-000000-0000");
-        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting, time.GetLocalNow().AddHours(-1)), time);
+        RunStore.Write(
+            runDir,
+            Status("20261101-000000-0000", RunPhase.Starting, time.GetLocalNow().AddHours(-1)),
+            time);
 
         RunStore.RequestCancel(runDir, time);
 
@@ -358,7 +361,11 @@ public class DetachedRunTests
         try
         {
             var (code, killed, logFailed) =
-                await DetachedRun.RunLoggedAsync(psi, log, TimeProvider.System, drainWait: TimeSpan.FromMilliseconds(500));
+                await DetachedRun.RunLoggedAsync(
+                    psi,
+                    log,
+                    TimeProvider.System,
+                    drainWait: TimeSpan.FromMilliseconds(500));
 
             await Assert.That(code).IsEqualTo(4);
             await Assert.That(killed).IsFalse();
