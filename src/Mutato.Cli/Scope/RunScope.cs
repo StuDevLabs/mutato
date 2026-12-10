@@ -45,7 +45,8 @@ internal static class RunScope
         if (catalog.Count == 0 && !plan.BaselineOnly)
         {
             stop = NothingToMutate(plan,
-                NothingToMutateWhy(GeneratedInScope(GeneratedSkips(builds), plan.Files, null), plan.ScopeLabel()));
+                NothingToMutateWhy(GeneratedInScope(GeneratedSkips(builds), plan.Files, null), plan.ScopeLabel(),
+                    Excluded(builds)));
         }
         return catalog;
     }
@@ -89,12 +90,25 @@ internal static class RunScope
                 && (changedSet is null || changedSet.Contains(f)));
     }
 
-    /// <summary>Why a build left no mutants: the generated files in scope it skipped, when there are any, since
-    /// that is the one a flag undoes; otherwise the scope that held none.</summary>
-    internal static string NothingToMutateWhy(int generated, string scope) =>
-        generated > 0
+    /// <summary>What every target's rewrite left out on purpose, said as one run's, invariants included; null when
+    /// nothing was. A target an earlier suite built is read again by a later one, so each target counts once.</summary>
+    private static string? Excluded(IEnumerable<BuildOutput> builds) =>
+        InstrumentationRecovery.Combine(builds.SelectMany(b => b.Parts)
+                .Where(p => p.Recovery is not null)
+                .DistinctBy(p => p.Project, PathCanon.Comparer)
+                .Select(p => p.Recovery)
+                .ToList())?.ExcludedSaid(invariants: true);
+
+    /// <summary>Why a build left no mutants: the generated files in scope it skipped, first when there are any, since
+    /// that is the one a flag undoes; then what the code itself excluded (<paramref name="excluded"/>, from
+    /// <see cref="InstrumentationRecovery.ExcludedSaid"/>); otherwise only the scope that held none.</summary>
+    internal static string NothingToMutateWhy(int generated, string scope, string? excluded = null)
+    {
+        var why = generated > 0
             ? $"no mutants in {scope} after skipping {generated} generated file(s): pass --include-generated to mutate them"
             : $"no mutants in {scope}";
+        return excluded is null ? why : $"{why}{(generated > 0 ? ";" : ":")} {excluded}";
+    }
 
     /// <summary>A build that left no mutants: said, and the run ends completed with an empty report, as a --since run
     /// with nothing changed does. An empty scope passes unmeasured (<c>ExitCodes.IsBelowBreak</c>).</summary>

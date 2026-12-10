@@ -55,6 +55,7 @@
     <Compile Include="..\Shared\FileGlob.cs" Link="Shared\FileGlob.cs" />
     <Compile Include="..\Shared\PackageSources.cs" Link="Shared\PackageSources.cs" />
     <Compile Include="..\Shared\GeneratedSources.cs" Link="Shared\GeneratedSources.cs" />
+    <Compile Include="..\Shared\Exclusions.cs" Link="Shared\Exclusions.cs" />
   </ItemGroup>
 
   <ItemGroup>

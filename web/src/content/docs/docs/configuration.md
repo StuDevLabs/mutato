@@ -128,6 +128,10 @@ resolved `Namespace.Type.Method`, so `MyLib.*.Throw*` also reaches an unqualifie
 `ThrowWildcard()`. No mutant is made anywhere inside a matched call, and the
 statement that only makes the call isn't removed either.
 
+The build summary counts what both left out, for example `not mutated: 20 types
+excluded by [ExcludeFromCodeCoverage]`. When they leave no mutants at all, the
+run stops before the baseline and the same count says why.
+
 `//` comments and trailing commas are allowed, the same leniency as
 `appsettings.json` and `launchSettings.json`. The `$schema` line, which
 `mutato init` writes for you, points editors at

@@ -63,11 +63,84 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     //
     // So is a call the user listed in `ignore-methods` (IgnoredMethods.cs), and a statement
     // that only makes one: the project has declared it out of scope, as the registry's
-    // invariants are by default.
-    public override SyntaxNode? Visit(SyntaxNode? node) =>
-        node is not null && (ExcludedFromCoverage(node) || _ignoredMethods.Matches(node, _model))
-            ? node
-            : base.Visit(node);
+    // invariants are by default. Each is recorded in Excluded, so a run left with few
+    // mutants or none can say why.
+    public override SyntaxNode? Visit(SyntaxNode? node)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        if (ExcludedFromCoverage(node) is { } excluded)
+        {
+            ExcludeDeclaration(node, excluded);
+            return node;
+        }
+
+        if (_ignoredMethods.Matches(node, _model))
+        {
+            ExcludeCall(Exclusions.IgnoreMethods, node);
+            return node;
+        }
+
+        return base.Visit(node);
+    }
+
+    /// <summary>What this file's rewrite left out on purpose: declarations marked
+    /// <c>[ExcludeFromCodeCoverage]</c>, calls <c>ignore-methods</c> matched, and invariant calls, each once.</summary>
+    public List<ExcludedSite> Excluded
+    {
+        get;
+    } = [];
+
+    // A type counts when the type filter reaches it or any type nested in it in this file, since the
+    // attribute takes those out with it; another part's nested types count when its own file is
+    // rewritten, so a part outside --files counts none. A field-like event declares one member per declarator. A local
+    // function's name is only unique within its method, so it is keyed by place; a member by
+    // name, so a partial member's parts count once.
+    private void ExcludeDeclaration(SyntaxNode node, ISymbol excluded)
+    {
+        if (excluded is INamedTypeSymbol type)
+        {
+            if (FilterReaches(type, node.SyntaxTree))
+            {
+                Excluded.Add(new ExcludedSite(Exclusions.ExcludeFromCodeCoverage, Exclusions.Type,
+                    type.ToDisplayString()));
+            }
+
+            return;
+        }
+
+        if (!_typeMatches(excluded.ContainingType?.ToDisplayString() ?? "?"))
+        {
+            return;
+        }
+
+        IEnumerable<ISymbol> members = node is EventFieldDeclarationSyntax ef
+            ? ef.Declaration.Variables.Select(v => _model.GetDeclaredSymbol(v)).OfType<ISymbol>()
+            : [excluded];
+        foreach (var member in members)
+        {
+            var key = member is IMethodSymbol { MethodKind: MethodKind.LocalFunction }
+                ? $"{_file}:{node.SpanStart}"
+                : member.ToDisplayString();
+            Excluded.Add(new ExcludedSite(Exclusions.ExcludeFromCodeCoverage, Exclusions.Member, key));
+        }
+    }
+
+    private bool FilterReaches(INamedTypeSymbol type, SyntaxTree tree) =>
+        _typeMatches(type.ToDisplayString())
+        || type.GetTypeMembers().Any(nested =>
+            nested.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == tree) && FilterReaches(nested, tree));
+
+    private void ExcludeCall(string reason, SyntaxNode node)
+    {
+        if (_typeMatches(Describe(node).Type))
+        {
+            Excluded.Add(new ExcludedSite(reason, Exclusions.Call, $"{_file}:{node.SpanStart}"));
+        }
+    }
 
     // csc lexes a hole up to its first top-level `:` and reads the rest as a format string, so
     // a hole rewritten to `{global::Mutato.MutantContext.GuardSync(t).Result}` is the name
@@ -83,34 +156,44 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
     // Read off the declared symbol, not the syntax: the attribute on one part of a partial
     // type covers every part, and a user attribute that only shares the name is not the BCL's.
-    private bool ExcludedFromCoverage(SyntaxNode node)
+    // Returns the symbol that carries the attribute (the getter, when only it does), or null when
+    // the node isn't excluded.
+    private ISymbol? ExcludedFromCoverage(SyntaxNode node)
     {
         if (node is not (BaseTypeDeclarationSyntax or BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax
             or EventFieldDeclarationSyntax or AccessorDeclarationSyntax or LocalFunctionStatementSyntax))
         {
-            return false;
+            return null;
         }
 
         // Only a partial type or member (or a partial property's accessor) can carry the
         // attribute on another part's declaration.
         if (node is not BaseTypeDeclarationSyntax && !IsPartialMember(node) && !HasAttributeLists(node))
         {
-            return false;
+            return null;
         }
 
         // A field-like event declares its symbols on the declarators, and the attribute list
         // covers every one of them, so the first stands for the declaration.
         var declared = node is EventFieldDeclarationSyntax ef ? ef.Declaration.Variables[0] : node;
-        return _model.GetDeclaredSymbol(declared) is { } symbol
-            && (HasCodeAnalysisAttribute(symbol, "ExcludeFromCodeCoverageAttribute")
-                // an expression body is the getter, which a partial property's defining part
-                // can attribute on its own (`{ [ExcludeFromCodeCoverage] get; }`)
-                || (node is PropertyDeclarationSyntax { ExpressionBody: not null } or IndexerDeclarationSyntax
-                {
-                    ExpressionBody: not null
-                }
-                    && symbol is IPropertySymbol { GetMethod: { } getter }
-                    && HasCodeAnalysisAttribute(getter, "ExcludeFromCodeCoverageAttribute")));
+        if (_model.GetDeclaredSymbol(declared) is not { } symbol)
+        {
+            return null;
+        }
+
+        if (HasCodeAnalysisAttribute(symbol, "ExcludeFromCodeCoverageAttribute"))
+        {
+            return symbol;
+        }
+
+        // an expression body is the getter, which a partial property's defining part
+        // can attribute on its own (`{ [ExcludeFromCodeCoverage] get; }`)
+        return node is PropertyDeclarationSyntax { ExpressionBody: not null }
+                or IndexerDeclarationSyntax { ExpressionBody: not null }
+            && symbol is IPropertySymbol { GetMethod: { } getter }
+            && HasCodeAnalysisAttribute(getter, "ExcludeFromCodeCoverageAttribute")
+            ? getter
+            : null;
     }
 
     private static bool IsPartialMember(SyntaxNode node) => node switch

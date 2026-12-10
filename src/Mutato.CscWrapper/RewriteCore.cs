@@ -28,6 +28,7 @@ static class RewriteCore
     {
         public SyntaxNode? NewRoot;
         public List<CatalogMutant>? Catalog;
+        public List<ExcludedSite> Excluded = [];
         public Exception? Error;
     }
 
@@ -125,10 +126,13 @@ static class RewriteCore
                     newRoot = bracketed;
                 }
 
-                if (mutated)
+                // A file with nothing rewritten still reports what it left out on purpose.
+                results[i] = new FileRewriteResult
                 {
-                    results[i] = new FileRewriteResult { NewRoot = newRoot, Catalog = localCatalog };
-                }
+                    NewRoot = mutated ? newRoot : null,
+                    Catalog = localCatalog,
+                    Excluded = rewriter.Excluded,
+                };
             }
             catch (Exception ex)
             {
@@ -171,6 +175,7 @@ static class RewriteCore
                 continue;
             }
 
+            ledger?.Exclude(r.Excluded);
             var localCatalog = r.Catalog!;
             var offset = nextId - 1;
             offsets[i] = offset;
