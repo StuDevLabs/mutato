@@ -77,6 +77,34 @@ public class RedSuiteTests
     }
 
     [Test]
+    public async Task A_suite_that_ran_precompiled_code_names_running_without_it()
+    {
+        // ReadyToRun code can keep an allocation the JIT folds away, so a test counting allocations fails only on it.
+        var lines = SuiteBaseline.RedChoices("Lib.Tests", failedCount: 1,
+            [new("TouchAllocatesNothing", "HolderTests")], several: true, precompiled: true);
+
+        await Assert.That(lines).IsEquivalentTo(new[]
+        {
+            "failing in Lib.Tests: HolderTests.TouchAllocatesNothing",
+            "the run stops on a red baseline. To go on, choose one and rerun (--baseline-only re-checks without mutating):",
+            "  - fix the failing test",
+            "  - leave them out: --exclude-test-class HolderTests",
+            "  - run without precompiled code: --no-precompile",
+            "  - leave Lib.Tests out: name the suites to run with --test-project",
+        }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(Precompile.RedBaselineHint(24)).IsEqualTo(
+            "precompiled: 24 assemblies of this suite ran as ReadyToRun code, which doesn't always behave as the JIT's "
+            + "does (it can keep a box or an allocation the JIT folds away): if `dotnet test` passes, try --no-precompile.");
+        await Assert.That(Precompile.RedBaselineHint(1)).StartsWith("precompiled: 1 assembly of this suite ");
+
+        // Precompiling off, or nothing it made native: nothing to blame on it.
+        await Assert.That(Precompile.RedBaselineHint(0)).IsNull();
+        var unprecompiled = SuiteBaseline.RedChoices("Lib.Tests", failedCount: 1,
+            [new("TouchAllocatesNothing", "HolderTests")], several: false);
+        await Assert.That(unprecompiled.Any(l => l.Contains("--no-precompile"))).IsFalse();
+    }
+
+    [Test]
     public async Task Each_targets_recovery_warning_is_said_once_per_run()
     {
         var rec = new InstrumentationRecovery("ok", "", 9_632, 9_464,

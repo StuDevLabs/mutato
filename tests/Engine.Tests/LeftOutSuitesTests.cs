@@ -64,6 +64,13 @@ public class LeftOutSuitesTests
             .Because(r.Merged);
         await Assert.That(r.Merged).Contains("  - leave Lib.Red.Tests out: name the suites to run with --test-project")
             .Because(r.Merged);
+        // Wherever crossgen2 can be had, the suite's packages ran as precompiled code, which can fail a test the JIT's
+        // code passes.
+        if (!r.Merged.Contains("precompile: off", StringComparison.Ordinal))
+        {
+            await Assert.That(r.Merged).Contains("ran as ReadyToRun code").Because(r.Merged);
+            await Assert.That(r.Merged).Contains("  - run without precompiled code: --no-precompile").Because(r.Merged);
+        }
         await Assert.That(File.Exists(report)).IsFalse().Because(r.Merged);
     }
 

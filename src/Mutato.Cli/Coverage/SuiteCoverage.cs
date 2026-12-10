@@ -156,9 +156,13 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
             {
                 said.Add(hint);
             }
+            if (Precompile.RedBaselineHint(suite.Precompiled) is { } precompiled)
+            {
+                said.Add(precompiled);
+            }
             // Last, so it is what the user reads: what they can do about it. The run never does it for them.
             said.AddRange(SuiteBaseline.RedChoices(suite.Name, baseline.Failed,
-                BaselineFailures.ReadFailed(baseline.CovFile), suite.Several));
+                BaselineFailures.ReadFailed(baseline.CovFile), suite.Several, suite.Precompiled > 0));
             SetupLog.Refuse(string.Join(Environment.NewLine, said));
             return 1;
         }
@@ -253,6 +257,10 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
                 suite.ReachesOptimized) is { } hint)
         {
             Out.Say("  " + hint);
+        }
+        if (baseline.Failed != 0 && Precompile.RedBaselineHint(suite.Precompiled) is { } precompiled)
+        {
+            Out.Say("  " + precompiled);
         }
         // The folder lines the sweep would have said: none follows (--baseline-only, doctor --run).
         foreach (var line in new[] { suite.FolderWritesLine(), suite.CopyFailureLine() })
