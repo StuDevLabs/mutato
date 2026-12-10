@@ -35,7 +35,9 @@ internal sealed partial class WarmSweep
         private readonly Mutant m;
         private readonly string[] covering;
         private readonly MutantPriors priors;
-        private readonly TimeProviderStopwatch clock;
+        // When this mutant's read started, and what it took once it settled: its time stops there.
+        private long readBegan;
+        private TimeSpan? readTook;
         private Activity? span;
 
         // The budgets the mutant's runs get: its covering tests', or its file's for a file read.
@@ -93,7 +95,6 @@ internal sealed partial class WarmSweep
             this.sweep = sweep;
             this.lane = lane;
             this.m = m;
-            clock = new TimeProviderStopwatch(Time);
             covering = sweep.covTests[m.Id];
             ranUids = covering;
             priors = sweep.PriorsOf(m);
@@ -171,7 +172,7 @@ internal sealed partial class WarmSweep
                 sweep.ui.WarmStarted(lane.Number, m);
             }
 
-            clock.Start();
+            readBegan = Time.GetTimestamp();
             tests = sweep.budget.PerTestBudgets(covering, tmo);
             lastRunAt = Time.GetTimestamp();
         }
@@ -297,7 +298,7 @@ internal sealed partial class WarmSweep
 
             if (!await lane.ReplaceWorkerAsync(why, midMutant: true))
             {
-                sweep.ledger.Record(m.Id, MutantStatus.Pending, clock.ElapsedMilliseconds);
+                sweep.ledger.Record(m.Id, MutantStatus.Pending, ReadMs);
                 span?.Stop();
                 return false;
             }
@@ -862,16 +863,20 @@ internal sealed partial class WarmSweep
 
         private void TraceVerdict(MutantStatus verdict, string decision, int passed, int failed,
             bool requeued = false) =>
-            RunTrace.WarmVerdict(span, verdict, decision, passed, failed, clock.ElapsedMilliseconds, path, requeued);
+            RunTrace.WarmVerdict(span, verdict, decision, passed, failed, ReadMs, path, requeued);
 
         private FreshReads FreshReadFlags() =>
             new(freshReadToCold, survivor.UnreachedFirstFresh, unreachedFreshToCold, FirstTouchRead, UnreachedRecheck);
 
-        private bool BesideSpin() => sweep.BesideSpin(lane.Number, clock.Elapsed);
+        private TimeSpan ReadTime => readTook ?? Time.GetElapsedTime(readBegan);
+
+        private long ReadMs => (long)ReadTime.TotalMilliseconds;
+
+        private bool BesideSpin() => sweep.BesideSpin(lane.Number, ReadTime);
 
         private async Task<AfterRead> SettleAsync()
         {
-            clock.Stop();
+            readTook ??= Time.GetElapsedTime(readBegan);
             lastRunMs = (long)Time.GetElapsedTime(lastRunAt).TotalMilliseconds;
             // Which path decided this verdict, for the report's statusReason: a mutant
             // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
@@ -880,7 +885,7 @@ internal sealed partial class WarmSweep
 
             if (freshUnvetted)
             {
-                sweep.ledger.Record(m.Id, MutantStatus.Pending, clock.ElapsedMilliseconds);
+                sweep.ledger.Record(m.Id, MutantStatus.Pending, ReadMs);
                 TraceVerdict(MutantStatus.Pending, "kill-recheck-aborted", 0, 0);
                 return AfterRead.NextMutant;
             }
@@ -927,7 +932,7 @@ internal sealed partial class WarmSweep
                 // The run is aborting — a terminal-delivered Ctrl-C SIGINTs the whole
                 // process group, so the worker's death is the abort, not the mutant.
                 // Leave it Pending (unscored), don't respawn.
-                sweep.ledger.Record(m.Id, MutantStatus.Pending, clock.ElapsedMilliseconds);
+                sweep.ledger.Record(m.Id, MutantStatus.Pending, ReadMs);
                 span?.Stop();
                 lane.Worker.Kill("abort");
                 return AfterRead.EndLane;
@@ -936,7 +941,7 @@ internal sealed partial class WarmSweep
             var unanswered = MutantDecision.SettleUnanswered(
                 new UnansweredReading(sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),
                     lane.Worker.Prg, lane.Worker.LastRunStarted, sweep.Runs.LanesMax > 1, path,
-                    clock.ElapsedMilliseconds),
+                    ReadMs),
                 MeasureHardKill, BesideSpin);
             switch (unanswered.Kind)
             {
@@ -983,12 +988,12 @@ internal sealed partial class WarmSweep
 
         private void SettleAnswered(RunResult r)
         {
-            Interlocked.Add(ref sweep.Runs.WarmMs, clock.ElapsedMilliseconds);
+            Interlocked.Add(ref sweep.Runs.WarmMs, ReadMs);
             var settlement = MutantDecision.Settle(
                 new WarmReading(r, tests.Length, sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),
                     cleanReplayToCold, lane.Worker.Prg, lane.Worker.LastRunStarted,
                     sweep.requeuedOnce.ContainsKey(m.Id), sweep.HeldForAlone.ContainsKey(m.Id), sweep.Runs.LanesMax > 1,
-                    path, tmo, clock.ElapsedMilliseconds,
+                    path, tmo, ReadMs,
                     WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun())),
                 BesideSpin);
             settled = settlement;
@@ -1179,7 +1184,7 @@ internal sealed partial class WarmSweep
             // withdrawn reading rather than leaving the mutant unscored. Pending is
             // the honest state, and it is outside the score's denominator. Recorded
             // BEFORE the enqueue, so the only writer that can follow it is the rerun.
-            sweep.ledger.Record(m.Id, MutantStatus.Pending, clock.ElapsedMilliseconds);
+            sweep.ledger.Record(m.Id, MutantStatus.Pending, ReadMs);
             if (!sweep.auditPass)
             {
                 sweep.ui.WarmRequeued(lane.Number, m);

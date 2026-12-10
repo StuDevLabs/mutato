@@ -132,17 +132,17 @@ internal static class Precompile
     public static PrecompileOutcome Run(string testDll, string fetchDir, string cacheRoot, TimeProvider time,
         CancellationToken ct = default)
     {
-        var sw = TimeProviderStopwatch.StartNew(time);
+        var began = time.GetTimestamp();
         var testDir = Path.GetDirectoryName(Path.GetFullPath(testDll))!;
         if (Frameworks(Path.ChangeExtension(testDll, ".runtimeconfig.json")) is not { Count: > 0 } wanted)
         {
             return PrecompileOutcome.Skipped(
                 "the tests have no runtimeconfig.json (not a .NET Core build)",
-                sw.Elapsed);
+                time.GetElapsedTime(began));
         }
         if (BuildTooling.CandidateDotnetRoots(Environment.GetEnvironmentVariable, File.Exists) is not [var root, ..])
         {
-            return PrecompileOutcome.Skipped("no dotnet installation found", sw.Elapsed);
+            return PrecompileOutcome.Skipped("no dotnet installation found", time.GetElapsedTime(began));
         }
         var frameworkDirs = new List<string>();
         string? coreVersion = null;
@@ -150,7 +150,9 @@ internal static class Precompile
         {
             if (NewestInstalled(Path.Combine(root, "shared", name), major) is not { } dir)
             {
-                return PrecompileOutcome.Skipped($"{name} {major}.x isn't installed under {root}", sw.Elapsed);
+                return PrecompileOutcome.Skipped(
+                    $"{name} {major}.x isn't installed under {root}",
+                    time.GetElapsedTime(began));
             }
             frameworkDirs.Add(dir);
             if (name == CoreFramework)
@@ -160,7 +162,9 @@ internal static class Precompile
         }
         if (coreVersion is null)
         {
-            return PrecompileOutcome.Skipped("the tests don't run on Microsoft.NETCore.App", sw.Elapsed);
+            return PrecompileOutcome.Skipped(
+                "the tests don't run on Microsoft.NETCore.App",
+                time.GetElapsedTime(began));
         }
         // The images are for the runtime the suite's processes load, which is not always this process's or the
         // machine's: an x64 runtime under emulation on Arm64 can't load Arm64 code.
@@ -168,13 +172,15 @@ internal static class Precompile
             "System.Private.CoreLib.dll");
         if (RuntimeArchitecture(coreLib) is not { } runtimeArch)
         {
-            return PrecompileOutcome.Skipped($"can't tell which architecture {coreLib} is for", sw.Elapsed);
+            return PrecompileOutcome.Skipped(
+                $"can't tell which architecture {coreLib} is for",
+                time.GetElapsedTime(began));
         }
         if (Crossgen2Rid(runtimeArch, RuntimeInformation.RuntimeIdentifier) is not { } rid)
         {
             return PrecompileOutcome.Skipped(
                 $"no crossgen2 for {runtimeArch.ToString().ToLowerInvariant()} on {RuntimeInformation.RuntimeIdentifier}",
-                sw.Elapsed);
+                time.GetElapsedTime(began));
         }
 
         var host = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
@@ -182,7 +188,10 @@ internal static class Precompile
             ct);
         if (tool.Path is not { } crossgen)
         {
-            return PrecompileOutcome.Skipped(tool.Error ?? "crossgen2 not found", sw.Elapsed, tool.Fetched);
+            return PrecompileOutcome.Skipped(
+                tool.Error ?? "crossgen2 not found",
+                time.GetElapsedTime(began),
+                tool.Fetched);
         }
 
         var cache = Path.Combine(cacheRoot, "precompile", "images", $"{tool.Version}-{rid}");
@@ -247,7 +256,8 @@ internal static class Precompile
             });
 
         Prune(Path.Combine(cacheRoot, "precompile", "images"), time);
-        return new PrecompileOutcome(native + fromCache + compiled, fromCache, compiled, debug, failed, sw.Elapsed,
+        return new PrecompileOutcome(native + fromCache + compiled, fromCache, compiled, debug, failed, time.GetElapsedTime(
+            began),
             tool.Fetched, null);
     }
 

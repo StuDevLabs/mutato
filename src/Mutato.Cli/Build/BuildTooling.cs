@@ -707,7 +707,7 @@ internal sealed class BuildTooling
         var catFile = cache.CatalogPath;
         request = request with { CatalogPath = catFile };
         Say($"  source-rewrite: building {Path.GetFileName(proj)} ({projTf}) via {WrapperNameFor(proj)} …");
-        var bsw = TimeProviderStopwatch.StartNew(time);
+        var began = time.GetTimestamp();
 
         // Stamp matches -> build incrementally and let MSBuild's up-to-date check decide
         // whether the target recompiles (an unchanged target reuses the instrumented obj
@@ -750,11 +750,11 @@ internal sealed class BuildTooling
         cache.Commit();
         var reused = cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == catBefore;
         SetupLog.Fact(SetupFact.Build, reused
-            ? $"  build up-to-date in {bsw.Elapsed.TotalSeconds:F1}s — reused instrumented {request.OnlyAssembly} + mutant catalog -> {Path.GetFileName(outTarget)}"
-            : $"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}",
+            ? $"  build up-to-date in {time.GetElapsedTime(began).TotalSeconds:F1}s — reused instrumented {request.OnlyAssembly} + mutant catalog -> {Path.GetFileName(outTarget)}"
+            : $"  instrumented in {time.GetElapsedTime(began).TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}",
             reused
-                ? $"up to date · reused instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} and its mutant catalog [{RunCards.Faint}]· {bsw.Elapsed.TotalSeconds:F1}s[/]"
-                : $"instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} via {WrapperNameFor(proj)} [{RunCards.Faint}]· {bsw.Elapsed.TotalSeconds:F1}s[/]");
+                ? $"up to date · reused instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} and its mutant catalog [{RunCards.Faint}]· {time.GetElapsedTime(began).TotalSeconds:F1}s[/]"
+                : $"instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} via {WrapperNameFor(proj)} [{RunCards.Faint}]· {time.GetElapsedTime(began).TotalSeconds:F1}s[/]");
 
         return (catalog, recovery, generated);
     }

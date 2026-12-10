@@ -171,7 +171,7 @@ internal abstract class RunUi : IAsyncDisposable
 /// warm counters first, then the cold tail (which is the longest silence a run has).</summary>
 internal sealed class PlainRunUi(TimeProvider time) : RunUi
 {
-    private readonly TimeProviderStopwatch _sweepSw = new(time);
+    private long _sweepBegan = time.GetTimestamp();
     private CancellationTokenSource? _heartbeat;
     private Task? _heartbeatTask;
     private int _warmTotal, _done, _coopTimeouts, _hardKills, _respawns;
@@ -196,13 +196,13 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
         Console.WriteLine(
             $"mutato: {total} mutants ({sourceMapped} source-mapped) in {scope} — {warm} warm, {cold} cold(.cctor), {workers} workers");
 
-    private readonly TimeProviderStopwatch _baselineSw = new(time);
+    private long _baselineBegan = time.GetTimestamp();
     private long _baselineLastBeat;
 
     public override void BaselineStarted()
     {
         // Restarted: a run with several suites has a coverage pass for each (ADR 0002).
-        _baselineSw.Restart();
+        _baselineBegan = time.GetTimestamp();
         _baselineLastBeat = Clock.NowMs(time); // first beat after a full 5s, not instantly
     }
 
@@ -214,7 +214,7 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
         if (now - seen >= 5000 && Interlocked.CompareExchange(ref _baselineLastBeat, now, seen) == seen)
         {
             Console.Error.WriteLine(
-                $"  … baseline {done}{(total > 0 ? $"/{total}" : "")} tests  ({_baselineSw.Elapsed.TotalSeconds:F0}s)");
+                $"  … baseline {done}{(total > 0 ? $"/{total}" : "")} tests  ({time.GetElapsedTime(_baselineBegan).TotalSeconds:F0}s)");
         }
     }
 
@@ -237,7 +237,7 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
         _done = _coopTimeouts = _hardKills = _respawns = _coldDone = 0;
         _warmDone = false;
         _coldInFlight.Clear();
-        _sweepSw.Restart();
+        _sweepBegan = time.GetTimestamp();
         _heartbeat = new CancellationTokenSource();
         var ct = _heartbeat.Token;
         _heartbeatTask = Task.Run(async () =>
@@ -258,12 +258,12 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
     }
 
     private string WarmBeat() =>
-        $"  … {Volatile.Read(ref _done)}/{_warmTotal} mutants  ({_sweepSw.Elapsed.TotalSeconds:F0}s{Left()}, {_coopTimeouts} coop-timeout, {_hardKills} hard-kill, {_respawns} respawn)";
+        $"  … {Volatile.Read(ref _done)}/{_warmTotal} mutants  ({time.GetElapsedTime(_sweepBegan).TotalSeconds:F0}s{Left()}, {_coopTimeouts} coop-timeout, {_hardKills} hard-kill, {_respawns} respawn)";
 
     /// <summary>", ~12m left", ", 4786 queued, ~7m by prediction" while the recent pace doesn't bear the estimate out,
     /// or nothing while there's no rate to read.</summary>
     private string Left() =>
-        _eta?.Read(_sweepSw.Elapsed.TotalMilliseconds) is { } left ? $", {SweepEta.Describe(left)}" : "";
+        _eta?.Read(time.GetElapsedTime(_sweepBegan).TotalMilliseconds) is { } left ? $", {SweepEta.Describe(left)}" : "";
 
     /// <summary>Once the warm lanes drain, the only thing left is N full-suite subprocesses. Name the
     /// ones still running and clock each against the wall it will be killed at: "2 to go" with no
@@ -273,7 +273,7 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
         if (_eta?.Pass is { } pass)
         {
             // The cold runs are over, and a pass after them is what the run waits on.
-            return $"  … {pass.What} {pass.Done}/{pass.Count} done  ({_sweepSw.Elapsed.TotalSeconds:F0}s{Left()})";
+            return $"  … {pass.What} {pass.Done}/{pass.Count} done  ({time.GetElapsedTime(_sweepBegan).TotalSeconds:F0}s{Left()})";
         }
 
         var running = _coldInFlight.Values.OrderBy(v => v.StartTick).ToList();
@@ -286,7 +286,7 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
             line += $", {running.Count} running: {named}" + (running.Count > 3 ? ", …" : "");
         }
 
-        return $"{line}  ({_sweepSw.Elapsed.TotalSeconds:F0}s{Left()})";
+        return $"{line}  ({time.GetElapsedTime(_sweepBegan).TotalSeconds:F0}s{Left()})";
     }
 
     public override void WarmStarted(int lane, Mutant m)
@@ -296,7 +296,7 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
     public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
     {
         Interlocked.Increment(ref _done);
-        _eta?.WarmFinished(m.Id, lane, _sweepSw.Elapsed.TotalMilliseconds);
+        _eta?.WarmFinished(m.Id, lane, time.GetElapsedTime(_sweepBegan).TotalMilliseconds);
         (coopTimeout, hardKill) = Tallied(status, coopTimeout, hardKill);
         if (coopTimeout)
         {
@@ -328,19 +328,19 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
     public override void ColdStarted(Mutant m)
     {
         _coldInFlight[m.Id] = (Location(m), Clock.NowMs(time));
-        _eta?.ColdStarted(m.Id, _sweepSw.Elapsed.TotalMilliseconds);
+        _eta?.ColdStarted(m.Id, time.GetElapsedTime(_sweepBegan).TotalMilliseconds);
     }
 
     public override void ColdFinished(Mutant m, MutantStatus status)
     {
         _coldInFlight.TryRemove(m.Id, out _);
         Interlocked.Increment(ref _coldDone);
-        _eta?.ColdFinished(m.Id, _sweepSw.Elapsed.TotalMilliseconds);
+        _eta?.ColdFinished(m.Id, time.GetElapsedTime(_sweepBegan).TotalMilliseconds);
     }
 
     public override void WarmPhaseDone()
     {
-        _eta?.WarmPhaseDone(_sweepSw.Elapsed.TotalMilliseconds);
+        _eta?.WarmPhaseDone(time.GetElapsedTime(_sweepBegan).TotalMilliseconds);
         _warmDone = true;
         // Keep beating while cold subprocesses are still out there — that tail can outlast the whole
         // warm phase. With none, there is nothing left to say, so stop.

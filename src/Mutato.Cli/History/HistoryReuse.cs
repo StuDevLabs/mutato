@@ -58,7 +58,7 @@ internal static class HistoryReuse
         CoverageData coverage,
         RunUi? ui, string? testsProjectDir, TimeProvider time)
     {
-        var sw = TimeProviderStopwatch.StartNew(time);
+        var began = time.GetTimestamp();
         var diag = new StringWriter();
         var code = TestCodeFingerprint.TryOpen(tests, targetFileNames, diag, testsProjectDir);
         if (diag.ToString().TrimEnd() is { Length: > 0 } problem)
@@ -75,7 +75,7 @@ internal static class HistoryReuse
         {
             code.Of(name);
         }
-        ui?.Note($"  history   : test code hashed in {sw.Elapsed.TotalSeconds:F1}s — {code.ByOwnCode:N0} test(s) by their own code, "
+        ui?.Note($"  history   : test code hashed in {time.GetElapsedTime(began).TotalSeconds:F1}s — {code.ByOwnCode:N0} test(s) by their own code, "
             + $"{code.ByAllCode:N0} by all the test code (a name not tied to one method)"
             + (code.Unreadable > 0
                 ? $"; {code.Unreadable:N0} method(s) couldn't be read and are compared by their raw bytes"

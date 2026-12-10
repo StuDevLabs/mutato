@@ -61,7 +61,7 @@ internal static class ServerModeProbe
         CancellationToken ct = default)
     {
         var budget = timeout ?? DefaultTimeout;
-        var sw = TimeProviderStopwatch.StartNew(time);
+        var began = time.GetTimestamp();
 
         // The budget comes from `--timeout`, an arbitrary int, and a timed token rejects a
         // negative delay as well as anything past int.MaxValue milliseconds. That setup sits
@@ -69,7 +69,7 @@ internal static class ServerModeProbe
         // — which breaks the promise made above (this method answers, it does not throw).
         if (budget <= TimeSpan.Zero || budget.TotalMilliseconds > int.MaxValue)
         {
-            return Failed(sw, string.Create(CultureInfo.InvariantCulture,
+            return Failed(time.GetElapsedTime(began), string.Create(CultureInfo.InvariantCulture,
                 $"the probe budget must be between 1s and {TimeSpan.FromMilliseconds(int.MaxValue).TotalDays:N0} days (got {budget.TotalSeconds:N0}s)"));
         }
 
@@ -113,7 +113,7 @@ internal static class ServerModeProbe
             var caps = await client.InitializeAsync(cts.Token).ConfigureAwait(false);
             if (!caps.SupportsDiscovery)
             {
-                return Failed(sw, $"{Describe(caps)} does not advertise discovery support");
+                return Failed(time.GetElapsedTime(began), $"{Describe(caps)} does not advertise discovery support");
             }
 
             // The client's ordering guarantee: when this returns, every TestNodesUpdated
@@ -138,19 +138,19 @@ internal static class ServerModeProbe
             }
 
             return new Result(true, count, caps.ServerName, caps.ServerVersion, caps.ProtocolVersion,
-                caps.MultiRequestSupport, sw.Elapsed, null);
+                caps.MultiRequestSupport, time.GetElapsedTime(began), null);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return Failed(sw, $"no answer within {budget.TotalSeconds:N0}s");
+            return Failed(time.GetElapsedTime(began), $"no answer within {budget.TotalSeconds:N0}s");
         }
         catch (OperationCanceledException)
         {
-            return Failed(sw, "cancelled");
+            return Failed(time.GetElapsedTime(began), "cancelled");
         }
         catch (Exception ex)
         {
-            return Failed(sw, ex.Message.Trim());
+            return Failed(time.GetElapsedTime(began), ex.Message.Trim());
         }
         finally
         {
@@ -192,8 +192,8 @@ internal static class ServerModeProbe
             ({ } name, { } version) => $"{name} {version}",
         };
 
-    private static Result Failed(TimeProviderStopwatch sw, string error) =>
-        new(false, 0, null, null, null, false, sw.Elapsed, error);
+    private static Result Failed(TimeSpan elapsed, string error) =>
+        new(false, 0, null, null, null, false, elapsed, error);
 
     /// <summary>Which refusal is asking for a second opinion — it decides how the probe's
     /// answer should be read, not how it is taken.</summary>

@@ -96,7 +96,8 @@ internal sealed class BuildProgress : IDisposable
     private readonly NamedPipeLoggerServer _server;
     private readonly Task _readTask;
     private readonly Task _liveTask;
-    private readonly TimeProviderStopwatch _sw;
+    private readonly TimeProvider _time;
+    private readonly long _began;
     private readonly Lock _gate = new();
 
     // Progress state, written by pipe-event callbacks and read once a frame by the live loop.
@@ -130,7 +131,8 @@ internal sealed class BuildProgress : IDisposable
 
     private BuildProgress(string loggerArgument, NamedPipeLoggerServer server, bool headless, TimeProvider time)
     {
-        _sw = TimeProviderStopwatch.StartNew(time);
+        _time = time;
+        _began = time.GetTimestamp();
         LoggerArgument = loggerArgument;
         _server = server;
         Wire();
@@ -327,8 +329,9 @@ internal sealed class BuildProgress : IDisposable
                 (_current, _restoreFiles.Count, _buildFiles.Count, _compiledFiles.Count, _inFlight);
         }
 
-        _elapsed.Value = $" {RunCards.Dim(RunCards.Seconds(_sw.Elapsed.TotalSeconds))} ";
-        var spin = RunCards.Fg(RunCards.Live, RunCards.SpinnerAt(_sw.ElapsedMilliseconds).ToString());
+        var elapsed = _time.GetElapsedTime(_began);
+        _elapsed.Value = $" {RunCards.Dim(RunCards.Seconds(elapsed.TotalSeconds))} ";
+        var spin = RunCards.Fg(RunCards.Live, RunCards.SpinnerAt((long)elapsed.TotalMilliseconds).ToString());
 
         if (build == 0)
         {

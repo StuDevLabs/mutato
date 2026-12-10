@@ -30,7 +30,7 @@ internal sealed class RunReporter : IDisposable
     private bool dirty;
 
     // Progress, fed by the UI's events; read by the flush.
-    private readonly TimeProviderStopwatch sweepClock;
+    private long sweepBegan;
     private SweepEta? eta;
     private int mutants, warmDone, warmTotal, coldDone, coldTotal;
     private string? suite, nextSuite;
@@ -40,7 +40,7 @@ internal sealed class RunReporter : IDisposable
         this.runDir = runDir;
         this.status = status;
         this.time = time;
-        sweepClock = new TimeProviderStopwatch(time);
+        sweepBegan = time.GetTimestamp();
         flush = time.CreateTimer(_ => Flush(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
     }
 
@@ -84,7 +84,7 @@ internal sealed class RunReporter : IDisposable
             warmTotal = warm;
             coldTotal = cold;
             warmDone = coldDone = 0;
-            sweepClock.Restart();
+            sweepBegan = time.GetTimestamp();
         }
         Enter(RunPhase.Scoring);
     }
@@ -147,7 +147,8 @@ internal sealed class RunReporter : IDisposable
                 ColdTotal = Volatile.Read(ref coldTotal),
                 Suite = Volatile.Read(ref suite),
             };
-            var left = status.Phase == RunPhase.Scoring && eta?.Read(sweepClock.Elapsed.TotalMilliseconds) is { } r
+            var left = status.Phase == RunPhase.Scoring && eta?.Read(
+                time.GetElapsedTime(sweepBegan).TotalMilliseconds) is { } r
                 ? SweepEta.Describe(r)
                 : status.Eta;
             if (!force && !dirty && progress == status.Progress && left == status.Eta)

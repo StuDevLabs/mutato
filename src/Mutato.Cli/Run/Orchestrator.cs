@@ -111,7 +111,7 @@ internal static partial class Orchestrator
         using var abortButton = gui?.OnAbort(() => abort.RequestAbort("Abort button"));
         gui?.Phase("build", "start");
 
-        var sw = TimeProviderStopwatch.StartNew(plan.Time);
+        var runBegan = plan.Time.GetTimestamp();
 
         // 1. Build + instrument. A Ctrl-C during the build stops the child two different ways and
         // neither comes back here: plain mode delivers a SIGINT to the whole process group, so the
@@ -155,7 +155,7 @@ internal static partial class Orchestrator
                     abort.Token);
             }
         }
-        var tBuild = sw.Elapsed;
+        var tBuild = plan.Time.GetElapsedTime(runBegan);
         gui?.Phase("build", "done", RunCards.Seconds(tBuild.TotalSeconds));
 
         var names = suitePlans.Count == 1
@@ -183,7 +183,7 @@ internal static partial class Orchestrator
                     return 1;
                 }
             }
-            return await ScoreAsync(plan, run, abort, sw, suites, catalog, keyCatalog, targets, displayName, recovery,
+            return await ScoreAsync(plan, run, abort, runBegan, suites, catalog, keyCatalog, targets, displayName, recovery,
                 tBuild, onBaseline);
         }
         finally
@@ -197,7 +197,7 @@ internal static partial class Orchestrator
 
     /// <summary>Everything after the build: each suite's coverage pass, then each suite's sweep, then the report and
     /// the run history (ADR 0002).</summary>
-    private static async Task<int> ScoreAsync(RunPlan plan, Activity? run, AbortSignal abort, TimeProviderStopwatch sw,
+    private static async Task<int> ScoreAsync(RunPlan plan, Activity? run, AbortSignal abort, long runBegan,
         IReadOnlyList<SuiteRun> suites, IReadOnlyList<Mutant> catalog, IReadOnlyList<Mutant> keyCatalog,
         IReadOnlyList<BuiltTarget> targets, string displayName, InstrumentationRecovery? recovery, TimeSpan tBuild,
         Action<BaselineDigest>? onBaseline)
@@ -281,7 +281,7 @@ internal static partial class Orchestrator
             {
                 continue;
             }
-            var coverStart = sw.Elapsed;
+            var coverStart = plan.Time.GetElapsedTime(runBegan);
             if (several)
             {
                 ui.SuiteCovering(s.Name, s.Suite.Index, suites.Count);
@@ -293,15 +293,15 @@ internal static partial class Orchestrator
             if (s.Suite.Skipped is not null)
             {
                 // Its pass ran, so it took coverage time all the same: a selection that left it nothing to run.
-                s.CoverWall = sw.Elapsed - coverStart;
+                s.CoverWall = plan.Time.GetElapsedTime(runBegan) - coverStart;
                 continue;
             }
             if (!plan.BaselineOnly)
             {
                 // Over the mutants of the targets it reaches (ADR 0002).
-                s.Coverage.Route(ui, s.Suite.Mine(catalog), historyFile, historyKeys, sw);
+                s.Coverage.Route(ui, s.Suite.Mine(catalog), historyFile, historyKeys, runBegan);
             }
-            s.CoverWall = sw.Elapsed - coverStart;
+            s.CoverWall = plan.Time.GetElapsedTime(runBegan) - coverStart;
             scored.Add(s);
         }
         if (scored.Count == 0)
@@ -367,10 +367,12 @@ internal static partial class Orchestrator
                 ui.SuiteSweeping(s.Name, s.Suite.Index, suites.Count);
             }
             s.Coverage.DropKilled(killed);
-            await s.StartSweep().RunAsync(ui, run, abort, sw, last: k == scored.Count - 1, SurvivorDecision);
+            await s.StartSweep().RunAsync(ui, run, abort, runBegan, SurvivorDecision);
             killed.UnionWith(s.Suite.Kills(catalog));
         }
-        sw.Stop();
+        // The run's time ends where the last suite's sweep did, before its UI closes; a run stopped short of that
+        // suite ends here.
+        var tTotal = scored[^1].Sweep?.SweepEnd ?? plan.Time.GetElapsedTime(runBegan);
         var swept = scored.Where(s => s.Sweep is not null).ToList();
         var first = scored[0];
         var (tWarm, tAudit) = several
@@ -392,7 +394,7 @@ internal static partial class Orchestrator
             several ? scored.Count : null);
         var observed = RunObservations.Observe(ui, run, swept, catalog, outcome, several);
         var exitCode = SuiteReports.Write(ui, outcome, plan, suites, scored, catalog, keyCatalog, targets, stats,
-            coldOutcome, coldRuns, displayName, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
+            coldOutcome, coldRuns, displayName, new PhaseTimes(tBuild, tCoverage, tWarm, tTotal, tAudit),
             abort.Aborted, recovery, observed.Reuse);
         RunObservations.Save(ui, observed, plan, targets, catalog, scored, stats.Runs.SystemicHardKills);
         return exitCode;

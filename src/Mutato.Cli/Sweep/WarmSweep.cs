@@ -235,7 +235,7 @@ internal sealed partial class WarmSweep
 
     // The worker each lane last ran in, for the spin watch, and the sweep's own clock it samples on.
     private readonly ConcurrentDictionary<int, Worker> laneWorkers = new();
-    private readonly TimeProviderStopwatch sweepClock;
+    private readonly long sweepBegan;
     private int spinWarned;
 
     // The alone re-score's run of reads that confirmed their kill, and whether it reached AloneRescore.StreakToStop:
@@ -333,7 +333,7 @@ internal sealed partial class WarmSweep
         this.knownKillers = knownKillers ?? new Dictionary<int, string[]>();
         this.trustedKills = trustedKills ?? new HashSet<int>();
         this.pool = pool;
-        sweepClock = TimeProviderStopwatch.StartNew(pool.Time);
+        sweepBegan = pool.Time.GetTimestamp();
         this.ui = ui;
         this.abort = abort;
         this.ledger = ledger;
@@ -1056,7 +1056,7 @@ internal sealed partial class WarmSweep
                 return;
             }
 
-            var at = sweepClock.Elapsed;
+            var at = pool.Time.GetElapsedTime(sweepBegan);
             foreach (var (lane, worker) in laneWorkers)
             {
                 var ticks = worker.MutantRate.Fresh(Clock.NowMs(pool.Time), SpinWatch.SampleMs);
@@ -1086,7 +1086,7 @@ internal sealed partial class WarmSweep
     /// <paramref name="lane"/>'s mutant ran.</summary>
     private bool BesideSpin(int lane, TimeSpan took)
     {
-        var now = sweepClock.Elapsed;
+        var now = pool.Time.GetElapsedTime(sweepBegan);
         return Spin?.BesideSpin(lane, now - took, now) == true;
     }
 

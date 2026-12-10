@@ -85,7 +85,7 @@ internal static class SuiteBuild
             // One identity card per run: a later suite's build is a line under it (ADR 0002).
             SetupLog.Line(starting);
         }
-        var tsw = TimeProviderStopwatch.StartNew(plan.Time);
+        var buildBegan = plan.Time.GetTimestamp();
         foreach (var t in targets)
         {
             t.CatalogBefore = File.Exists(t.CatalogPath) ? File.GetLastWriteTimeUtc(t.CatalogPath) : default;
@@ -138,8 +138,8 @@ internal static class SuiteBuild
             ? $" ({string.Join(", ", targets.Where(t => t.UpToDate).Select(t => t.TargetFileName))} up to date)"
             : "";
         var builtLine = upToDate
-            ? $"  build up-to-date in {tsw.Elapsed.TotalSeconds:F1}s — reused instrumented {display} + mutant catalog -> {Path.GetFileName(tests)}"
-            : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}{reusedTargets}";
+            ? $"  build up-to-date in {plan.Time.GetElapsedTime(buildBegan).TotalSeconds:F1}s — reused instrumented {display} + mutant catalog -> {Path.GetFileName(tests)}"
+            : $"  built + instrumented in {plan.Time.GetElapsedTime(buildBegan).TotalSeconds:F1}s -> {Path.GetFileName(tests)}{reusedTargets}";
         if (suite > 0)
         {
             // The prepare card's build row is the first suite's; a later suite's build is a line, like its start.
@@ -149,8 +149,8 @@ internal static class SuiteBuild
         {
             SetupLog.Fact(SetupFact.Build, builtLine,
                 upToDate
-                    ? $"up to date · reused instrumented {RunCards.Esc(display)} and its mutant catalog [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]"
-                    : $"built + instrumented {RunCards.Esc(display)} via {wrappers} [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]");
+                    ? $"up to date · reused instrumented {RunCards.Esc(display)} and its mutant catalog [{RunCards.Faint}]· {plan.Time.GetElapsedTime(buildBegan).TotalSeconds:F1}s[/]"
+                    : $"built + instrumented {RunCards.Esc(display)} via {wrappers} [{RunCards.Faint}]· {plan.Time.GetElapsedTime(buildBegan).TotalSeconds:F1}s[/]");
         }
         tests = Path.GetFullPath(tests);
         if (!File.Exists(tests))

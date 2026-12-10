@@ -140,7 +140,7 @@ internal static partial class SuiteBaseline
         // suite take to run once", and the cold phase's budgets are sized from it. Started after the
         // spawn (the worker's own startup is not suite time) and stopped before the optional --recheck
         // pass, so a second pass cannot double it.
-        var suiteSw = TimeProviderStopwatch.StartNew(pool.Time);
+        var suiteBegan = pool.Time.GetTimestamp();
         var cpuBefore = covWorker.Usage()?.Cpu;
         await covWorker.SendAsync($"COVER {covFile}");
         // The worker streams throttled "PRG <completed>" heartbeats while the suite runs —
@@ -157,7 +157,7 @@ internal static partial class SuiteBaseline
                 ? null
                 : firstObserver.Line);
         var cov = firstPass.Reply;
-        suiteSw.Stop();
+        var suiteWall = pool.Time.GetElapsedTime(suiteBegan);
         // How busy the suite kept a core, which sizes the default lane count (LaneSizing).
         var afterFirst = covWorker.Usage();
         var suiteCpu = afterFirst is { } first && cpuBefore is { } before ? first.Cpu - before : default;
@@ -172,7 +172,7 @@ internal static partial class SuiteBaseline
         // second pass exists to measure. Run it then even unasked: the alternative is warm verdicts
         // falsely Killed with nothing on the page saying so.
         var unappliedQuirk = quirks.FirstOrDefault(q => q.Outcome != QuirkOutcome.Applied);
-        var recheck = RecheckPolicy.Runs(recheckMode, suiteSw.Elapsed);
+        var recheck = RecheckPolicy.Runs(recheckMode, suiteWall);
         var recheckSkipped = recheckMode == RecheckMode.Auto && !recheck;
         // A quirk that couldn't be applied always runs the pass: that is a suite this build may not be able to run twice.
         var rememberedRecheck = recheck && unappliedQuirk is null && cov is { Failed: 0 } && remembered is not null
@@ -185,7 +185,7 @@ internal static partial class SuiteBaseline
         }
         if (recheckSkipped && unappliedQuirk is null && cov is { Failed: 0 })
         {
-            ui.Note($"  ! recheck : skipped — the coverage pass took {suiteSw.Elapsed.TotalSeconds:F0}s, and the second pass would"
+            ui.Note($"  ! recheck : skipped — the coverage pass took {suiteWall.TotalSeconds:F0}s, and the second pass would"
                   + $" add as much again (default runs it only under {RecheckPolicy.AutoCeiling.TotalSeconds:F0}s). Mutants that"
                   + " only execute on first touch may read as false survivors; --recheck runs it anyway");
         }
@@ -199,7 +199,7 @@ internal static partial class SuiteBaseline
             try
             {
                 await covWorker.SendAsync($"RECHECK {recheckFile}");
-                var secondPassSilence = SuiteSilence.SecondPass(suiteSw.Elapsed);
+                var secondPassSilence = SuiteSilence.SecondPass(suiteWall);
                 var secondObserver = RunTrace.ObservePass(secondPhase, pool.Time);
                 var secondPass = await covWorker.ReadSuitePassAsync(
                     RecheckResult.Parse, secondPassSilence, Progress,
@@ -244,7 +244,7 @@ internal static partial class SuiteBaseline
             return null;
         }
         return new BaselineOutcome(c.Passed, c.Failed, covFile, recheckResult, recheckFile,
-            suiteSw.Elapsed.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost, suiteCpu, peakBytes,
+            suiteWall.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost, suiteCpu, peakBytes,
             rememberedRecheck, covWorker.TestCount, afterFirst?.PeakBytes ?? 0);
     }
 }
