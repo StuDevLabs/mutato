@@ -358,20 +358,25 @@ internal static class DetachedRun
 
         static List<int> Members(int group)
         {
-            var members = new List<int>();
+            var pids = new List<int>();
             foreach (var p in Process.GetProcesses())
             {
                 using (p)
                 {
-                    if (p.Id != group && Posix.getpgid(p.Id) == group)
-                    {
-                        members.Add(p.Id);
-                    }
+                    pids.Add(p.Id);
                 }
             }
-            return members;
+            return GroupMembers(pids, group, Posix.getpgid);
         }
     }
+
+    /// <summary>The processes among <paramref name="pids"/> in process group <paramref name="group"/>, other than its
+    /// leader: the ones a reap may signal.</summary>
+    /// <remarks>Only positive pids count. macOS lists its kernel as pid 0, and <c>getpgid(0)</c> is the caller's own
+    /// group, so pid 0 looks like a member; but <c>kill(0, …)</c> signals the caller's whole group, the supervisor with
+    /// it, which then dies before it can write the run's outcome.</remarks>
+    internal static List<int> GroupMembers(IEnumerable<int> pids, int group, Func<int, int> groupOf) =>
+        pids.Where(pid => pid > 0 && pid != group && groupOf(pid) == group).ToList();
 
     private static void AppendLog(string runDir, string line)
     {
