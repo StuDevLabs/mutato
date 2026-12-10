@@ -147,11 +147,12 @@ internal static partial class Orchestrator
             .ToArray();
         // A reason precompiling is off (a runtime that isn't installed) is usually every suite's: it is said once.
         var precompileOffSaid = new HashSet<string>(StringComparer.Ordinal);
+        var precompiled = new int[builds.Count];
         for (var k = 0; k < builds.Count; k++)
         {
             if (suitePlans[k].Precompile)
             {
-                Precompile.Suite(run, builds[k].Tests, suitePlans[k].TestsProject, precompileOffSaid, plan.Time,
+                precompiled[k] = Precompile.Suite(run, builds[k].Tests, suitePlans[k].TestsProject, precompileOffSaid, plan.Time,
                     abort.Token);
             }
         }
@@ -166,7 +167,7 @@ internal static partial class Orchestrator
             Enumerable.Range(0, targets.Count).Where(i => p.SuiteTargets is not { } reached
                 || reached.Contains(targets[i].Project, PathCanon.Comparer)).ToList(),
             names[k], k, suitePlans.Count)
-        { BuiltFingerprint = builtFingerprints[k] })).ToList();
+        { BuiltFingerprint = builtFingerprints[k], Precompiled = precompiled[k] })).ToList();
         try
         {
             foreach (var s in suites)

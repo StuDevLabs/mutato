@@ -44,7 +44,9 @@ internal sealed record PrecompileOutcome(
 /// left to the JIT (see <see cref="AssemblyCode.Debug"/>), so it runs exactly as without precompiling. Images are
 /// cached across runs by content in mutato's cache, so a run compiles only what is new to it: an assembly it hasn't
 /// seen, or one the build changed. An image keeps its IL and metadata, and the runtime falls back to the JIT for any
-/// method whose native code it can't use, so precompiling never changes what runs, only how fast it starts.
+/// method whose native code it can't use. The native code is crossgen2's, not the JIT's, and the two don't always
+/// optimize alike: a box or an allocation the JIT folds away can stay in the image, so a test that counts allocations
+/// can fail on it (<see cref="RedBaselineHint"/>).
 /// </para>
 /// <para>
 /// crossgen2 isn't part of the SDK: the SDK restores it as a NuGet package (Microsoft.NETCore.App.Crossgen2.&lt;rid&gt;)
@@ -70,8 +72,9 @@ internal static class Precompile
 
     /// <summary>Precompiles the suite's output folder (<see cref="Run"/>) and says what it did. Off for the
     /// run, with a note, when crossgen2 can't be had or doesn't apply; the run goes on either way. A note already in
-    /// <paramref name="offSaid"/> (another suite's) isn't said again.</summary>
-    public static void Suite(Activity? run, string tests, string? testsProject, ISet<string> offSaid,
+    /// <paramref name="offSaid"/> (another suite's) isn't said again. Returns how many assemblies it put native code
+    /// in: 0 when it was off.</summary>
+    public static int Suite(Activity? run, string tests, string? testsProject, ISet<string> offSaid,
         TimeProvider time, CancellationToken ct)
     {
         var phase = RunTrace.Phase(run, "precompile");
@@ -105,7 +108,7 @@ internal static class Precompile
             {
                 SetupLog.Line(off);
             }
-            return;
+            return 0;
         }
         var left = new List<string>();
         if (outcome.Debug > 0)
@@ -123,7 +126,15 @@ internal static class Precompile
             + $"{outcome.Compiled} compiled{jit}) in {seconds}",
             $"{outcome.Assemblies} assemblies native "
             + RunCards.Dim($"· {outcome.FromCache} cached · {outcome.Compiled} compiled{jit} · {seconds}"));
+        return outcome.FromCache + outcome.Compiled;
     }
+
+    /// <summary>For a red baseline in a suite that ran on <paramref name="precompiled"/> assemblies of precompiled
+    /// code: that code may be what failed it. Null when nothing was precompiled.</summary>
+    internal static string? RedBaselineHint(int precompiled) => precompiled == 0 ? null
+        : $"precompiled: {precompiled} {(precompiled == 1 ? "assembly" : "assemblies")} of this suite ran as ReadyToRun "
+            + "code, which doesn't always behave as the JIT's does (it can keep a box or an allocation the JIT folds "
+            + "away): if `dotnet test` passes, try --no-precompile.";
 
     /// <summary>Precompiles the suite's output folder in place. <paramref name="fetchDir"/> is where the one-time
     /// crossgen2 download is restored from: inside the test project, so the restore reads the repo's NuGet

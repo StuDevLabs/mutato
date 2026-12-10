@@ -115,6 +115,13 @@ internal sealed class Suite : IDisposable
         get; init;
     }
 
+    /// <summary>How many assemblies in the tests' output folder precompiling put native code in for this run
+    /// (<see cref="Build.Precompile"/>): 0 when it was off.</summary>
+    public int Precompiled
+    {
+        get; init;
+    }
+
     /// <summary>Whether <paramref name="m"/> is a mutant of a target this suite reaches.</summary>
     public bool Reaches(Mutant m) => reached.Contains(BuiltTarget.IndexOf(Targets, m.Id));
 

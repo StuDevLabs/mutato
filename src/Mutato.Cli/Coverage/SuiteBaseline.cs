@@ -27,13 +27,13 @@ internal static partial class SuiteBaseline
 {
     /// <summary>What a red baseline leaves the user to choose, the last lines of the run's failure: the failing
     /// tests by Class.Method (a test's cases are one name), then the explicit ways on — fix them, leave their classes out
-    /// with --exclude-test-class, or, in a run of several suites, name the suites to run without this one. A red suite
-    /// always stops the run.
+    /// with --exclude-test-class, run without precompiled code when the suite had any, or, in a run of several suites,
+    /// name the suites to run without this one. A red suite always stops the run.
     /// </summary>
     /// <param name="failed">The failed tests the coverage pass listed (<see cref="BaselineFailures.ReadFailed"/>), which
     /// can be fewer than <paramref name="failedCount"/>.</param>
     public static List<string> RedChoices(string suite, int failedCount,
-        IReadOnlyList<BaselineFailures.FailedTest> failed, bool several)
+        IReadOnlyList<BaselineFailures.FailedTest> failed, bool several, bool precompiled = false)
     {
         const int named = 3;
         // Class.Method: xUnit's name is qualified, TUnit's is the method's alone.
@@ -71,6 +71,10 @@ internal static partial class SuiteBaseline
                 ? $"  - leave them out: --exclude-test-class <class> for each class they are in ("
                     + string.Join(", ", classes.Take(named)) + (classes.Count > named ? ", …" : "") + ")"
                 : $"  - leave them out: --exclude-test-class <class> for each class they are in");
+        if (precompiled)
+        {
+            lines.Add("  - run without precompiled code: --no-precompile");
+        }
         if (several)
         {
             lines.Add($"  - leave {suite} out: name the suites to run with --test-project");

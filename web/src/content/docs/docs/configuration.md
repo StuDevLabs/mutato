@@ -479,6 +479,12 @@ run. The run prints how many it precompiled and how long that took.
   and tries again a day later.
 - **Only in mutato's own build output.** With `--test-assembly` (a prebuilt test
   assembly), the folder is yours, and mutato leaves it alone.
+- **Rarely, it changes a test's result.** crossgen2's native code doesn't
+  always optimize as the JIT's does: it can keep a box or an allocation that
+  the JIT folds away, so a test that asserts zero allocations can fail on it.
+  When a suite that ran precompiled code has a red baseline, the run says so
+  and names `--no-precompile` among the ways on. If the failing tests pass
+  under `dotnet test`, run without precompiling.
 
 Pass `--no-precompile`, or set `"precompile": false`, to turn it off.
 
