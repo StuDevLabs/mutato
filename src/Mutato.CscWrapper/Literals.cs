@@ -5,6 +5,9 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 sealed partial class SchemataRewriter
 {
+    // What an empty string becomes: it has no emptier form.
+    private const string EmptyMarker = "Mutato mutato mutato!";
+
     public override SyntaxNode? VisitLiteralExpression(LiteralExpressionSyntax node)
     {
         var kind = node.Kind();
@@ -48,7 +51,7 @@ sealed partial class SchemataRewriter
             }
 
             var s = node.Token.ValueText;
-            var repl = s.Length == 0 ? "Mutato mutato mutato!" : "";
+            var repl = s.Length == 0 ? EmptyMarker : "";
             return Schemata(node, node, "String", new()
             {
                 ((ExpressionSyntax)LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(repl)),
@@ -79,6 +82,77 @@ sealed partial class SchemataRewriter
         return base.VisitLiteralExpression(node);
     }
 
+    // csc folds a constant concatenation (`"a" + "b"`) to one string, so the original costs
+    // nothing at run time. A schema per literal makes each operand a ternary, and the `+`
+    // then allocates on every call with no mutant active, which turns a zero-allocation test
+    // red. The schema goes round the whole concatenation instead: one arm per mutant inside
+    // it, each the concatenation with only that mutant's replacement, so every arm, the
+    // original among them, folds to a constant again. Same mutants, same ids.
+    private bool IsConstantConcatRoot(BinaryExpressionSyntax node)
+    {
+        if (!node.IsKind(SyntaxKind.AddExpression) || !IsConstantString(node))
+        {
+            return false;
+        }
+
+        SyntaxNode outer = node;
+        while (outer.Parent is ParenthesizedExpressionSyntax p)
+        {
+            outer = p;
+        }
+
+        return !(outer.Parent is BinaryExpressionSyntax parent
+            && parent.IsKind(SyntaxKind.AddExpression)
+            && IsConstantString(parent));
+    }
+
+    private bool IsConstantString(ExpressionSyntax e) =>
+        _model.GetConstantValue(e) is { HasValue: true, Value: string };
+
+    // Each arm is a full copy of the folded string, so a long concatenation of many literals
+    // would fill the assembly's string heap. Past this many chars across all arms, the
+    // literals keep their own schemata.
+    private const int FoldedConcatBudget = 64 * 1024;
+
+    private ExpressionSyntax FoldedConcat(BinaryExpressionSyntax node, ExpressionSyntax rewritten)
+    {
+        var ids = rewritten.DescendantNodes()
+            .OfType<ConditionalExpressionSyntax>()
+            .Where(c => c.HasAnnotation(SchemaArm))
+            .Select(SchemaId)
+            .Distinct()
+            .ToList();
+        var length = ((string)_model.GetConstantValue(node).Value!).Length;
+        if (ids.Count == 0 || HasInnerDirective(node)
+            || (long)(ids.Count + 1) * (length + EmptyMarker.Length) > FoldedConcatBudget)
+        {
+            return rewritten;
+        }
+
+        ExpressionSyntax chain = ParenNoTrivia(new ArmPicker(null).Pick(rewritten));
+        for (int i = ids.Count - 1; i >= 0; i--)
+        {
+            chain = ConditionalExpression(IsActive(ids[i]), ParenNoTrivia(new ArmPicker(ids[i]).Pick(rewritten)), chain)
+                .WithAdditionalAnnotations(SchemaArm);
+        }
+
+        return ParenthesizedExpression(chain).WithTriviaFrom(node);
+    }
+
+    private static int SchemaId(ConditionalExpressionSyntax arm) =>
+        (int)arm.Condition.DescendantTokens().First(t => t.HasAnnotation(MutantIdToken)).Value!;
+
+    // Keeps the mutant arm of the schema whose id is `active`, and the original of every other.
+    private sealed class ArmPicker(int? active) : CSharpSyntaxRewriter
+    {
+        public ExpressionSyntax Pick(ExpressionSyntax e) => (ExpressionSyntax)Visit(e)!;
+
+        public override SyntaxNode? VisitConditionalExpression(ConditionalExpressionSyntax node) =>
+            node.HasAnnotation(SchemaArm)
+                ? Visit(SchemaId(node) == active ? node.WhenTrue : node.WhenFalse)
+                : base.VisitConditionalExpression(node);
+    }
+
     // string.Empty -> the marker "" gets: the field spelling of the same value, so
     // `return string.Empty;` scores as `return "";` does. Same carve-outs as a
     // literal. Being a static readonly field, not a constant, it never sits in a constant
@@ -93,11 +167,10 @@ sealed partial class SchemataRewriter
             return rewritten;
         }
 
-        const string marker = "Mutato mutato mutato!";
         return Schemata(node, node, "String", new()
         {
-            ((ExpressionSyntax)LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(marker)),
-             $"{node} -> \"{marker}\"", $"\"{marker}\""),
+            ((ExpressionSyntax)LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(EmptyMarker)),
+             $"{node} -> \"{EmptyMarker}\"", $"\"{EmptyMarker}\""),
         });
     }
 
