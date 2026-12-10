@@ -6,7 +6,8 @@ namespace Cli.Tests;
 /// <summary>
 /// A build that leaves no mutants stops the run before the baseline: a library whose every source file carries an
 /// <c>&lt;auto-generated&gt;</c> header needs no coverage pass. The reason names the flag when
-/// generated files the run's scope would have mutated were skipped, and only then.
+/// generated files the run's scope would have mutated were skipped, and only then, and says what the code itself
+/// excluded: <c>[ExcludeFromCodeCoverage]</c>, <c>ignore-methods</c> and invariant calls.
 /// </summary>
 public class NothingToMutateTests
 {
@@ -21,6 +22,16 @@ public class NothingToMutateTests
     public async Task Without_a_skip_the_scope_is_the_reason()
     {
         await Assert.That(RunScope.NothingToMutateWhy(0, "Widget*.cs")).IsEqualTo("no mutants in Widget*.cs");
+    }
+
+    [Test]
+    public async Task Excluded_code_is_the_reason_when_the_code_left_none()
+    {
+        await Assert.That(RunScope.NothingToMutateWhy(0, "all types", "20 types excluded by [ExcludeFromCodeCoverage]"))
+            .IsEqualTo("no mutants in all types: 20 types excluded by [ExcludeFromCodeCoverage]");
+        await Assert.That(RunScope.NothingToMutateWhy(1, "all types", "2 types excluded by [ExcludeFromCodeCoverage]"))
+            .IsEqualTo("no mutants in all types after skipping 1 generated file(s): pass --include-generated to mutate "
+                + "them; 2 types excluded by [ExcludeFromCodeCoverage]");
     }
 
     [Test]

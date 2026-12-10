@@ -63,11 +63,51 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     //
     // So is a call the user listed in `ignore-methods` (IgnoredMethods.cs), and a statement
     // that only makes one: the project has declared it out of scope, as the registry's
-    // invariants are by default.
-    public override SyntaxNode? Visit(SyntaxNode? node) =>
-        node is not null && (ExcludedFromCoverage(node) || _ignoredMethods.Matches(node, _model))
-            ? node
-            : base.Visit(node);
+    // invariants are by default. Each is recorded in Excluded, so a run left with few
+    // mutants or none can say why.
+    public override SyntaxNode? Visit(SyntaxNode? node)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        if (ExcludedFromCoverage(node) is { } excluded)
+        {
+            var isType = excluded is INamedTypeSymbol;
+            var type = isType ? excluded.ToDisplayString() : excluded.ContainingType?.ToDisplayString() ?? "?";
+            if (_typeMatches(type))
+            {
+                Excluded.Add(new ExcludedSite(Exclusions.ExcludeFromCodeCoverage,
+                    isType ? Exclusions.Type : Exclusions.Member, excluded.ToDisplayString()));
+            }
+
+            return node;
+        }
+
+        if (_ignoredMethods.Matches(node, _model))
+        {
+            ExcludeCall(Exclusions.IgnoreMethods, node);
+            return node;
+        }
+
+        return base.Visit(node);
+    }
+
+    /// <summary>What this file's rewrite left out on purpose: declarations marked
+    /// <c>[ExcludeFromCodeCoverage]</c>, calls <c>ignore-methods</c> matched, and invariant calls, each once.</summary>
+    public List<ExcludedSite> Excluded
+    {
+        get;
+    } = [];
+
+    private void ExcludeCall(string reason, SyntaxNode node)
+    {
+        if (_typeMatches(Describe(node).Type))
+        {
+            Excluded.Add(new ExcludedSite(reason, Exclusions.Call, $"{_file}:{node.SpanStart}"));
+        }
+    }
 
     // csc lexes a hole up to its first top-level `:` and reads the rest as a format string, so
     // a hole rewritten to `{global::Mutato.MutantContext.GuardSync(t).Result}` is the name
@@ -83,19 +123,20 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
     // Read off the declared symbol, not the syntax: the attribute on one part of a partial
     // type covers every part, and a user attribute that only shares the name is not the BCL's.
-    private bool ExcludedFromCoverage(SyntaxNode node)
+    // Returns the excluded symbol, or null when the node isn't excluded.
+    private ISymbol? ExcludedFromCoverage(SyntaxNode node)
     {
         if (node is not (BaseTypeDeclarationSyntax or BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax
             or EventFieldDeclarationSyntax or AccessorDeclarationSyntax or LocalFunctionStatementSyntax))
         {
-            return false;
+            return null;
         }
 
         // Only a partial type or member (or a partial property's accessor) can carry the
         // attribute on another part's declaration.
         if (node is not BaseTypeDeclarationSyntax && !IsPartialMember(node) && !HasAttributeLists(node))
         {
-            return false;
+            return null;
         }
 
         // A field-like event declares its symbols on the declarators, and the attribute list
@@ -110,7 +151,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                     ExpressionBody: not null
                 }
                     && symbol is IPropertySymbol { GetMethod: { } getter }
-                    && HasCodeAnalysisAttribute(getter, "ExcludeFromCodeCoverageAttribute")));
+                    && HasCodeAnalysisAttribute(getter, "ExcludeFromCodeCoverageAttribute")))
+            ? symbol
+            : null;
     }
 
     private static bool IsPartialMember(SyntaxNode node) => node switch

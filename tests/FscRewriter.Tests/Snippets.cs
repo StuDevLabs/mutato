@@ -29,10 +29,20 @@ internal sealed record FsRecoveryLoss(string Reason, int Dropped, bool Reverted,
 
 internal sealed record FsRecoveryFile(string File, int Collected, int Kept, FsRecoveryLoss[] Losses);
 
-/// <summary>The recovery sidecar — what the run collected against what it kept, and
-/// which gate took the difference.</summary>
-internal sealed record FsRecovery(string Outcome, string Reason, int Collected, int Kept, FsRecoveryFile[] Files)
+/// <summary>The recovery sidecar — what the run collected against what it kept, which gate took
+/// the difference, and what collection left out on purpose.</summary>
+internal sealed record FsRecovery(
+    string Outcome,
+    string Reason,
+    int Collected,
+    int Kept,
+    FsRecoveryFile[] Files,
+    RecoveryExclusion[]? Excluded = null)
 {
+    /// <summary>How many sites of <paramref name="kind"/> <paramref name="reason"/> left out; 0 for none.</summary>
+    public int ExcludedCount(string reason, string kind) =>
+        (Excluded ?? []).Where(x => x.Reason == reason && x.Kind == kind).Sum(x => x.Count);
+
     public FsRecoveryFile For(string fileName) =>
         Array.Find(Files, f => Path.GetFileName(f.File) == fileName)
         ?? throw new InvalidOperationException(
@@ -58,6 +68,12 @@ internal record Catalogued(IReadOnlyList<CatalogMutant> Catalog, IReadOnlyList<s
                 SearchOption.AllDirectories)
                 .Single());
 
+    /// <summary>The recovery sidecar the run wrote beside the catalog, or null when it wrote none.</summary>
+    public FsRecovery? Recovery
+    {
+        get; init;
+    }
+
     public string Dump() => string.Join("\n",
         Catalog.Select(
                 m => $"  #{m.Id} {m.DeclaringType}.{m.MethodName} {m.Category} `{m.Symbol}` ({Path.GetFileName(m.File)}:{m.StartLine})")
@@ -68,8 +84,7 @@ internal sealed record Rewritten(
     IReadOnlyList<CatalogMutant> Catalog,
     string PristineDll,
     string MutatedDll,
-    IReadOnlyList<string> Log,
-    FsRecovery? Recovery) : Catalogued(Catalog, Log)
+    IReadOnlyList<string> Log) : Catalogued(Catalog, Log)
 {
     public Assembly LoadPristine() => Snippets.Load(PristineDll);
     public Assembly LoadMutated() => Snippets.Load(MutatedDll);
@@ -212,7 +227,7 @@ internal static class Snippets
         var recoveryPath = catalogPath + ".recovery";
         var recovery = !File.Exists(recoveryPath) ? null
             : JsonSerializer.Deserialize<FsRecovery>(File.ReadAllText(recoveryPath));
-        return new Rewritten(catalog, pristineDll, mutatedDll, log, recovery) { Dir = dir };
+        return new Rewritten(catalog, pristineDll, mutatedDll, log) { Dir = dir, Recovery = recovery };
     }
 
     /// <summary>
@@ -257,7 +272,10 @@ internal static class Snippets
         }
 
         var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<CatalogMutant>)[] : MutantCatalog.Read(catalogPath);
-        return new Catalogued(catalog, log) { Dir = dir };
+        var recoveryPath = catalogPath + ".recovery";
+        var recovery = !File.Exists(recoveryPath) ? null
+            : JsonSerializer.Deserialize<FsRecovery>(File.ReadAllText(recoveryPath));
+        return new Catalogued(catalog, log) { Dir = dir, Recovery = recovery };
     }
 
     /// <summary>

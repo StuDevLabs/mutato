@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Mutato;
 using Mutato.Cli;
 
 namespace Cli.Tests;
@@ -166,6 +167,68 @@ public class InstrumentationRecoveryTests
         // The reason is free text from another process: an unrecognised verdict gets no
         // gloss rather than a guess, and the verbatim line above still stands.
         await Assert.That(BuildTooling.ExplainBail("something a later fsc-mutato invented")).IsNull();
+    }
+
+    [Test]
+    public async Task Excluded_code_is_said_by_reason_and_kind()
+    {
+        var rec = RoundTrip(Record("ok", "", [File("A.cs", 40, 40)]) with
+        {
+            Excluded =
+            [
+                new(Exclusions.ExcludeFromCodeCoverage, Exclusions.Type, 20),
+                new(Exclusions.ExcludeFromCodeCoverage, Exclusions.Member, 1),
+                new(Exclusions.IgnoreMethods, Exclusions.Call, 5),
+                new(Exclusions.Invariant, Exclusions.Call, 3),
+            ],
+        });
+
+        await Assert.That(rec.ExcludedSaid(invariants: false)).IsEqualTo(
+            "20 types and 1 member excluded by [ExcludeFromCodeCoverage]; 5 calls excluded by ignore-methods");
+        await Assert.That(rec.ExcludedSaid(invariants: true)).EndsWith(
+            "; 3 calls left unmutated as invariants (asserts, argument guards, disposal)");
+        // The build summary says what the author excluded, and leaves out the invariants every target has.
+        await Assert.That(rec.BuildLines()).IsEquivalentTo([
+            "  not mutated: 20 types and 1 member excluded by [ExcludeFromCodeCoverage]; 5 calls excluded by ignore-methods",
+        ]);
+    }
+
+    [Test]
+    public async Task Invariants_alone_are_no_build_line()
+    {
+        var rec = Record("ok", "", [File("A.cs", 40, 40)]) with
+        {
+            Excluded = [new(Exclusions.Invariant, Exclusions.Call, 3)],
+        };
+
+        await Assert.That(rec.BuildLines()).IsEmpty();
+        await Assert.That(rec.ExcludedSaid(invariants: false)).IsNull();
+    }
+
+    [Test]
+    public async Task A_record_without_exclusions_says_none()
+    {
+        var rec = Written("""{"Outcome":"ok","Collected":3,"Kept":3,"Files":[]}""")!;
+
+        await Assert.That(rec.Excluded).IsEmpty();
+        await Assert.That(rec.ExcludedSaid(invariants: true)).IsNull();
+    }
+
+    [Test]
+    public async Task Several_targets_exclusions_add_up()
+    {
+        var a = Record("ok", "", []) with
+        {
+            Excluded =
+            [
+                new(Exclusions.ExcludeFromCodeCoverage, Exclusions.Type, 2),
+                new(Exclusions.Invariant, Exclusions.Call, 1),
+            ],
+        };
+        var b = Record("ok", "", []) with { Excluded = [new(Exclusions.ExcludeFromCodeCoverage, Exclusions.Type, 3)] };
+
+        await Assert.That(InstrumentationRecovery.Combine([a, null, b])!.ExcludedSaid(invariants: true)).IsEqualTo(
+            "5 types excluded by [ExcludeFromCodeCoverage]; 1 call left unmutated as invariants (asserts, argument guards, disposal)");
     }
 
     private static InstrumentationRecovery? Written(string json)

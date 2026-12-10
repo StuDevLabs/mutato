@@ -295,6 +295,8 @@ type RecoveryFile =
 
 /// `Outcome` is "ok" or "bail"; on a bail `Reason` carries the verdict and every file's
 /// `Kept` is zero, because a bail forwards the ORIGINAL argv and nothing is instrumented.
+/// `Excluded` counts what collection left out on purpose (`Exclusions`), which no file's
+/// `Collected` holds.
 type RecoveryRecord =
     {
         Outcome: string
@@ -302,6 +304,7 @@ type RecoveryRecord =
         Collected: int
         Kept: int
         Files: RecoveryFile[]
+        Excluded: RecoveryExclusion[]
     }
 
 // ---------- text/offset helpers ----------
@@ -1782,9 +1785,17 @@ let private bindingName (b: SynBinding) =
 let private collectExprsAndBindings
     (ft: FileText)
     (root: ParsedInput)
-    : ResizeArray<SynExpr> * ResizeArray<Scope> * HashSet<int * int> * HashSet<int * int> =
+    : ResizeArray<SynExpr> * ResizeArray<Scope> * HashSet<int * int> * HashSet<int * int> * ResizeArray<string * int> =
     let exprs = ResizeArray<SynExpr>()
     let bindings = ResizeArray<Scope>()
+    // Each declaration [<ExcludeFromCodeCoverage>] took out, as its kind and start offset.
+    let excluded = ResizeArray<string * int>()
+
+    let exclude (kind: string) (m: Range) =
+        let s = offsetAt ft m.StartLine m.StartColumn
+
+        if s >= 0 then
+            excluded.Add(kind, s)
     // Spans of `when` guard expressions. A guard reaches `exprs` through the generic field
     // walk like any other expression, and nothing about the expression itself says it is a
     // guard — the clause is the only place that context exists, so it is recorded here and
@@ -1974,7 +1985,9 @@ let private collectExprsAndBindings
                 let (SynBinding(isInline = isInl; attributes = attrs; returnInfo = ri; expr = rhs)) =
                     b
 
-                if isInl || hasLiteralAttr attrs || excludedFromCoverage attrs then
+                if excludedFromCoverage attrs then
+                    exclude Exclusions.Member b.RangeOfBindingWithRhs
+                elif isInl || hasLiteralAttr attrs then
                     ()
                 else
                     // A return-type annotation pins the binding's signature, so nothing inside it can
@@ -2001,11 +2014,15 @@ let private collectExprsAndBindings
             | :? SynTypeDefn as td ->
                 let (SynTypeDefn(typeInfo = SynComponentInfo(attributes = attrs))) = td
 
-                if excludedFromCoverage attrs then () else pushFields td
+                if excludedFromCoverage attrs then
+                    exclude Exclusions.Type td.Range
+                else
+                    pushFields td
             // `member val P = e` is not a SynBinding, so its attributes are checked here.
             | :? SynMemberDefn as md ->
                 match md with
-                | SynMemberDefn.AutoProperty(attributes = attrs) when excludedFromCoverage attrs -> ()
+                | SynMemberDefn.AutoProperty(attributes = attrs) when excludedFromCoverage attrs ->
+                    exclude Exclusions.Member md.Range
                 // `member val P = e` is no SynBinding either, but it is a member: its range bounds the member
                 // hash of everything in its initializer, a local `let` in it too. Unnamed, so it attributes
                 // no MethodName.
@@ -2023,15 +2040,18 @@ let private collectExprsAndBindings
             // everything in it: nested modules and file-level `module X` declarations.
             | :? SynModuleDecl as d ->
                 match d with
-                | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(attributes = attrs)) when
+                | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(attributes = attrs); range = m) when
                     excludedFromCoverage attrs
                     ->
-                    ()
+                    exclude Exclusions.Type m
                 | _ -> pushFields d
             | :? SynModuleOrNamespace as mn ->
                 let (SynModuleOrNamespace(attribs = attrs)) = mn
 
-                if excludedFromCoverage attrs then () else pushFields mn
+                if excludedFromCoverage attrs then
+                    exclude Exclusions.Type mn.Range
+                else
+                    pushFields mn
             | :? SynMatchClause as mc ->
                 let (SynMatchClause(whenExpr = w)) = mc
 
@@ -2058,7 +2078,7 @@ let private collectExprsAndBindings
                 elif t.Assembly = compilerAsm || FSharpType.IsUnion t || FSharpType.IsTuple t then
                     pushFields o
 
-    exprs, bindings, guards, unpinned
+    exprs, bindings, guards, unpinned, excluded
 
 /// Spans a re-indent must never touch, found by one lex of the source: a token whose
 /// TEXT spans lines and carries content — in practice every flavour of multi-line string
@@ -2234,6 +2254,32 @@ let private innermost (scopes: Scope list) (off: int) =
     |> List.filter (fun s -> off >= s.Start && off < s.End)
     |> List.sortBy (fun s -> s.End - s.Start)
     |> List.tryHead
+
+/// What collection left out of one file on purpose, as (reason, kind, start offset): the declarations
+/// `[<ExcludeFromCodeCoverage>]` took out, and each invariant call not inside another, within the type filter.
+let private excludedSites
+    (types: Scope list)
+    (typeMatches: string -> bool)
+    (excludedDecls: ResizeArray<string * int>)
+    (invariants: (int * int) list)
+    =
+    let inScope off =
+        typeMatches (innermost types off |> Option.map (fun sc -> sc.Name) |> Option.defaultValue "")
+
+    let outermost =
+        invariants
+        |> List.distinct
+        |> List.filter (fun (s, e) ->
+            not (invariants |> List.exists (fun (a, b) -> (a, b) <> (s, e) && a <= s && e <= b)))
+
+    [
+        for kind, off in excludedDecls do
+            if inScope off then
+                yield Exclusions.ExcludeFromCodeCoverage, kind, off
+        for s, _ in outermost do
+            if inScope s then
+                yield Exclusions.Invariant, Exclusions.Call, s
+    ]
 
 /// The file's code tokens for `memberHash`, in order, as (start offset, end offset, line, column, text): every
 /// token but comments and whitespace, lexed with the build's defines. None when the lexer refuses the file, and
@@ -3128,8 +3174,8 @@ let private candidatesInFile
     (say: string -> unit)
     (nextId: unit -> int)
     (defines: string list)
-    : Cand list * (int * int) list =
-    let exprs, bindingScopes, guardSpans, unpinnedSpans =
+    : Cand list * (int * int) list * (string * string * int) list =
+    let exprs, bindingScopes, guardSpans, unpinnedSpans, excludedDecls =
         collectExprsAndBindings ft parsed
 
     let types = typeScopes ft parsed
@@ -3283,7 +3329,8 @@ let private candidatesInFile
         { c with
             Muts = c.Muts |> List.map (fun m -> { m with Id = nextId () })
         })
-    |> fun cands -> cands, deferredSpans ft exprs bindingScopes
+    |> fun cands ->
+        cands, deferredSpans ft exprs bindingScopes, excludedSites types typeMatches excludedDecls invariants
 
 // ---------- splicing ----------
 // Schemata — one IsActive chain per site, one arm per replacement, the F# spelling of the
@@ -4020,6 +4067,8 @@ type private Rewrite =
         MutFiles: ResizeArray<MutFile>
         CollectedByFile: Dictionary<string, int>
         LossesByFile: Dictionary<string, ResizeArray<RecoveryLoss>>
+        /// What collection left out on purpose, for the recovery record's `Excluded`.
+        Excluded: ResizeArray<ExcludedSite>
         // Set when a whole-project check refuses to answer inside its bound. It is not a
         // verdict about any arm — nothing an expired check saw is kept — but it IS evidence
         // about the PROJECT, and the splice narrowing is the one consumer that may act on it: this
@@ -4063,7 +4112,7 @@ let private collectFiles
         if parsed.ParseHadErrors then
             say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
         else
-            let cands, deferred =
+            let cands, deferred, excluded =
                 candidatesInFile
                     ft
                     parsed.ParseTree
@@ -4074,6 +4123,9 @@ let private collectFiles
                     say
                     newId
                     defines
+
+            for reason, kind, off in excluded do
+                cx.Excluded.Add(ExcludedSite(reason, kind, $"{full}:{off}"))
 
             if not (List.isEmpty cands) then
                 mutFiles.Add
@@ -4188,6 +4240,7 @@ let private writeRecovery (cx: Rewrite) (bailReason: string) =
                 Collected = files |> Array.sumBy (fun f -> f.Collected)
                 Kept = files |> Array.sumBy (fun f -> f.Kept)
                 Files = files
+                Excluded = Exclusions.Tally cx.Excluded
             }
 
         File.WriteAllText(
@@ -4214,6 +4267,7 @@ let WriteWrapperBail (catalogPath: string) (reason: string) =
                     Collected = 0
                     Kept = 0
                     Files = [||]
+                    Excluded = [||]
                 }
 
             File.WriteAllText(
@@ -5408,6 +5462,7 @@ let Run
                 MutFiles = mutFiles
                 CollectedByFile = collectedByFile
                 LossesByFile = lossesByFile
+                Excluded = ResizeArray()
                 FrontRunBoundExpired = false
                 RefCompileMs = -1
                 DerivedProbeBoundMs = 0

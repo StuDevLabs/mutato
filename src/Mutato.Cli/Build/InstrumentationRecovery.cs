@@ -25,9 +25,11 @@ internal sealed record RecoveryFile(string File, int Collected, int Kept, Recove
 ///
 /// <para>Absent when the wrapper never ran (an up-to-date compile with no persisted record,
 /// or an older wrapper) — every reader here treats null as "nothing to report".</para>
+/// <para><paramref name="Excluded"/>: what the rewrite left out on purpose (<see cref="Exclusions"/>), outside
+/// <paramref name="Collected"/>; empty from a wrapper that doesn't count it.</para>
 /// </summary>
 internal sealed record InstrumentationRecovery(
-    string Outcome, string Reason, int Collected, int Kept, RecoveryFile[] Files)
+    string Outcome, string Reason, int Collected, int Kept, RecoveryFile[] Files, RecoveryExclusion[]? Excluded = null)
 {
     /// <summary>The wrapper forwarded the ORIGINAL argv: the assembly built unmutated and
     /// there is no catalog. Distinguishing this from a project with nothing to mutate is
@@ -55,6 +57,7 @@ internal sealed record InstrumentationRecovery(
                 Collected = present.Sum(r => r.Collected),
                 Kept = present.Sum(r => r.Kept),
                 Files = [.. present.SelectMany(r => r.Files)],
+                Excluded = Exclusions.Sum(present.SelectMany(r => r.Excluded ?? [])),
             },
         };
     }
@@ -85,6 +88,7 @@ internal sealed record InstrumentationRecovery(
                         Diagnostic = l.Diagnostic ?? "",
                     }).ToArray(),
                 }).ToArray(),
+                Excluded = (rec.Excluded ?? []).Where(x => x is { Reason: not null, Kind: not null }).ToArray(),
             };
         }
         catch (Exception e) when (e is IOException or JsonException)
@@ -95,10 +99,50 @@ internal sealed record InstrumentationRecovery(
         }
     }
 
-    /// <summary>The build-phase lines: what each file lost and why. Ordered by loss, so the
-    /// whole-file reverts — the ones worth acting on — come first. Empty when nothing was
-    /// lost, which is the common case and should print nothing at all.</summary>
+    /// <summary>What the rewrite left out on purpose, in words: "20 types and 3 members excluded by
+    /// [ExcludeFromCodeCoverage]; 5 calls excluded by ignore-methods". <paramref name="invariants"/> adds the
+    /// invariant calls, which nearly every target has, so only a run left with no mutants says them. Null when there is
+    /// nothing to say.</summary>
+    public string? ExcludedSaid(bool invariants)
+    {
+        var rows = Excluded ?? [];
+
+        string Counted(string reason) => string.Join(" and ", rows
+            .Where(r => r.Reason == reason && r.Count > 0)
+            .Select(r => $"{r.Count:N0} {r.Kind}{(r.Count == 1 ? "" : "s")}"));
+
+        List<string> said = [];
+        if (Counted(Exclusions.ExcludeFromCodeCoverage) is { Length: > 0 } attribute)
+        {
+            said.Add($"{attribute} excluded by [ExcludeFromCodeCoverage]");
+        }
+        if (Counted(Exclusions.IgnoreMethods) is { Length: > 0 } ignored)
+        {
+            said.Add($"{ignored} excluded by ignore-methods");
+        }
+        if (invariants && Counted(Exclusions.Invariant) is { Length: > 0 } invariant)
+        {
+            said.Add($"{invariant} left unmutated as invariants (asserts, argument guards, disposal)");
+        }
+        return said.Count == 0 ? null : string.Join("; ", said);
+    }
+
+    /// <summary>The build-phase lines: what each file lost and why, then what the author excluded. Ordered by loss, so
+    /// the whole-file reverts — the ones worth acting on — come first. Empty when nothing was lost or excluded, which
+    /// is the common case and should print nothing at all.</summary>
     public IEnumerable<string> BuildLines()
+    {
+        foreach (var line in LossLines())
+        {
+            yield return line;
+        }
+        if (ExcludedSaid(invariants: false) is { } excluded)
+        {
+            yield return $"  not mutated: {excluded}";
+        }
+    }
+
+    private IEnumerable<string> LossLines()
     {
         if (Lost <= 0)
         {

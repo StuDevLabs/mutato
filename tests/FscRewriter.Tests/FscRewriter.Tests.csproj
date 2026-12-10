@@ -30,6 +30,7 @@
          env payload the wrapper reads and name the gated operators. -->
     <Compile Include="..\..\src\Shared\InstrumentationRequest.cs" Link="Shared\InstrumentationRequest.cs" />
     <Compile Include="..\..\src\Shared\MutantCatalog.cs" Link="Shared\MutantCatalog.cs" />
+    <Compile Include="..\..\src\Shared\Exclusions.cs" Link="Shared\Exclusions.cs" />
     <Compile Include="..\..\src\Shared\EnvKnobs.cs" Link="Shared\EnvKnobs.cs" />
     <Compile Include="..\..\src\Shared\GatedOperators.cs" Link="Shared\GatedOperators.cs" />
     <!-- The C# halves ParityTests compares: the sibling tables, the carve-out registry and the runtime's cells. -->

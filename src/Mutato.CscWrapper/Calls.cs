@@ -14,6 +14,7 @@ sealed partial class SchemataRewriter
         // A declared invariant (Debug.Assert, ThrowIf*): no mutant anywhere inside it.
         if (CarveOuts.Of(node, _model) == Carve.Invariant)
         {
+            ExcludeCall(Exclusions.Invariant, node);
             return node;
         }
 

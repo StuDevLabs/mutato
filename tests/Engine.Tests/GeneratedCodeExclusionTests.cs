@@ -8,6 +8,7 @@ namespace Engine.Tests;
 /// `--include-generated` brings them back. A bare `// &lt;auto-generated/&gt;` on hand-written source (Bundled.cs, a
 /// source-package idiom) is mutated. A NuGet package's content file (Shortcuts.cs) is compiled but never
 /// mutated, whatever the flags: the fixture's nuget-packages/ folder stands in for the global packages folder.
+/// A hand-written type marked [ExcludeFromCodeCoverage] (Excluded.cs) is compiled unmutated too, and the run counts it.
 /// </summary>
 [NotInParallel("fixture:GeneratedCodeExclusion")]
 public class GeneratedCodeExclusionTests
@@ -65,6 +66,8 @@ public class GeneratedCodeExclusionTests
         await Assert.That(rows).DoesNotContain(m => m.File == "Shortcuts.cs");
         await Assert.That(mutate.StdOut)
             .Contains("skipped 1 file from NuGet packages (Vendored.Shortcuts): compiled, not mutated");
+        await Assert.That(rows).DoesNotContain(m => m.File == "Excluded.cs");
+        await Assert.That(mutate.StdOut).Contains("not mutated: 1 type excluded by [ExcludeFromCodeCoverage]");
     }
 
     [Test]
@@ -96,6 +99,19 @@ public class GeneratedCodeExclusionTests
             "no mutants in Widgets.g.cs after skipping 1 generated file(s): pass --include-generated to mutate them");
         await Assert.That(mutate.Merged).DoesNotContain("baseline green");
         await Assert.That(mutate.Merged).Contains("stops before the baseline");
+        await Assert.That(rows).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_run_the_attribute_empties_says_so()
+    {
+        var (mutate, rows) = Run("--files", "Excluded.cs");
+
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.ExitCode).IsEqualTo(0).Because(mutate.Merged);
+        await Assert.That(mutate.Merged).Contains(
+            "no mutants in Excluded.cs: 1 type excluded by [ExcludeFromCodeCoverage] — nothing to mutate");
+        await Assert.That(mutate.Merged).DoesNotContain("baseline green");
         await Assert.That(rows).IsEmpty();
     }
 }
