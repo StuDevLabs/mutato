@@ -228,21 +228,25 @@ public class TestSelectionTests
     }
 
     [Test]
-    public async Task Candidate_classes_are_read_from_metadata_without_generated_types()
+    public async Task Candidate_classes_are_read_from_metadata_with_nesting_and_without_generated_types()
     {
         var classes = TestSelection.CandidateClasses(typeof(TestSelectionTests).Assembly.Location);
         await Assert.That(classes).Contains("Cli.Tests.TestSelectionTests");
+        await Assert.That(classes).Contains("Cli.Tests.TestSelectionTests+NestedFixture");
         await Assert.That(classes).DoesNotContain("Cli.Tests.TestSelectionTests+AbstractFixture");
         await Assert.That(classes.Any(c => c.Contains('<'))).IsFalse();
     }
 
+    public class NestedFixture;
+
     public abstract class AbstractFixture;
 
     /// <summary>A type holds tests when a method of its own or of a class it derives from carries an attribute that
-    /// isn't the runtime's or a compiler's; one that holds none, such as a message type nested in a test class, is no
-    /// candidate, so its name can't clash with another's in a runner's filter.</summary>
+    /// isn't the runtime's or a compiler's. One that holds none, such as a message type nested in a test class, stays
+    /// out of a runner's filter, where its name could clash with another's, but is still a class a pattern can name.
+    /// </summary>
     [Test]
-    public async Task Candidate_classes_are_the_types_that_may_hold_tests()
+    public async Task Test_classes_are_the_candidates_that_may_hold_tests()
     {
         var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "candidates", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -258,7 +262,7 @@ public class TestSelectionTests
             var suite = Path.Combine(dir, "Suite.Tests.dll");
             Emit(CSharpCompilation.Create("Suite.Tests", [CSharpSyntaxTree.ParseText(Suite)], refs, opts), suite);
 
-            await Assert.That(TestSelection.CandidateClasses(suite).Order(StringComparer.Ordinal)).IsEquivalentTo(
+            await Assert.That(TestSelection.TestClasses(suite).Order(StringComparer.Ordinal)).IsEquivalentTo(
                 new[]
                 {
                     "App.Tests.ClosedGeneric",
@@ -272,6 +276,8 @@ public class TestSelectionTests
                     "App.Tests.Rows",
                 },
                 TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(TestSelection.CandidateClasses(suite)).Contains("App.Tests.FastTests+Payload");
+            await Assert.That(TestSelection.CandidateClasses(suite)).Contains("App.Tests.Helper");
         }
         finally
         {

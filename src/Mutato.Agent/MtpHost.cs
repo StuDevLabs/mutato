@@ -34,7 +34,7 @@ internal sealed class MtpHost : ITestHost
         var filterArgs = selection is null
             ? []
             : TestHostRegistry.MtpFilterArgs(Path.GetDirectoryName(Path.GetFullPath(testDll))!, selection,
-                TestSelection.CandidateClasses(testDll));
+                TestSelection.TestClasses(testDll));
         var driver = IsolatedMtpHost.CreateDriver(testDll);
         driver.Prime();
         MutantContext.CurrentTestResolver = driver.BuildCurrentTestResolver();

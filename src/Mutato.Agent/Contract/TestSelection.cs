@@ -256,7 +256,7 @@ internal sealed class TestSelection
     }
 
     /// <summary>xUnit's native console arguments (<c>-class</c>, <c>-class-</c>) that run exactly this selection,
-    /// resolved over <paramref name="classes"/> (<see cref="CandidateClasses"/>). Exact names only: xUnit's own
+    /// resolved over <paramref name="classes"/> (<see cref="TestClasses"/>). Exact names only: xUnit's own
     /// wildcards work at the ends of a name and nowhere else. -class is an OR and -class- an AND, so either list
     /// alone runs exactly the selection; the shorter keeps the command line short. -class- arrived in xUnit v3 2.0,
     /// so an older suite always gets the include list.</summary>
@@ -351,12 +351,20 @@ internal sealed class TestSelection
 
     /// <summary>
     /// Every type in the test assembly that could hold tests, as a runner names it (<c>Ns.Outer+Inner</c>), read
-    /// from metadata so nothing is loaded: the universe a cold exec's class list is resolved over. Compiler-generated
+    /// from metadata so nothing is loaded: the universe a selection's patterns are checked against. Compiler-generated
     /// types, interfaces and abstract classes are left out; a static class stays, since a framework may run static
-    /// test methods. So is a type that holds no test (<see cref="MayHoldTests"/>): a message or DTO type nested in a
-    /// test class has no place in a runner's filter, where its name could clash with another of the same name.
+    /// test methods.
     /// </summary>
-    public static IReadOnlyList<string> CandidateClasses(string testDll)
+    public static IReadOnlyList<string> CandidateClasses(string testDll) => Classes(testDll, holdingTests: false);
+
+    /// <summary>
+    /// The <see cref="CandidateClasses"/> that may hold tests (<see cref="MayHoldTests"/>): the universe a runner's
+    /// class filter is resolved over. A message or DTO type nested in a test class has no place in a filter, where
+    /// its name could clash with another of the same name.
+    /// </summary>
+    public static IReadOnlyList<string> TestClasses(string testDll) => Classes(testDll, holdingTests: true);
+
+    private static List<string> Classes(string testDll, bool holdingTests)
     {
         using var stream = File.OpenRead(testDll);
         using var pe = new PEReader(stream);
@@ -373,7 +381,7 @@ internal sealed class TestSelection
                 continue;
             }
 
-            if (MayHoldTests(md, handle, holdsTests) && FullName(md, type) is { } name)
+            if ((!holdingTests || MayHoldTests(md, handle, holdsTests)) && FullName(md, type) is { } name)
             {
                 names.Add(name);
             }

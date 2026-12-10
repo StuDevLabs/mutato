@@ -242,7 +242,7 @@ internal sealed class Suite : IDisposable
 
         try
         {
-            _ = TestHostRegistry.ColdExecFilterArgs(testDir, selection, TestSelection.CandidateClasses(tests));
+            _ = TestHostRegistry.ColdExecFilterArgs(testDir, selection, TestSelection.TestClasses(tests));
             return null;
         }
         catch (InvalidOperationException e)
