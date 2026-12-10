@@ -6,6 +6,8 @@ namespace Cli.Tests;
 /// room for, and what cold admission projects.</summary>
 public class MemoryAdmissionTests
 {
+    private static readonly TimeSpan Pause = ColdAdmission.DefaultInterval;
+
     private const long Mb = 1L << 20;
     private const long Gb = 1L << 30;
 
@@ -301,7 +303,7 @@ public class MemoryAdmissionTests
     [Test]
     public async Task Lanes_stop_being_held_room_for_once_started_or_the_sweep_ends()
     {
-        var meter = new ProcessCpuMeter();
+        var meter = new ProcessCpuMeter(TimeProvider.System);
         var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 3400 * Mb, null);
         var lanes = new LaneCount(0, 0);
         var gate = ColdAdmission.ForMachine(meter, plan.Lanes, plan, () => lanes);
@@ -329,7 +331,11 @@ public class MemoryAdmissionTests
         // Two lanes planned. The count was the planned lanes less those with a worker, so with three started and one
         // recycled it read 2 - 2 = 0 and the recycled lane went unreserved.
         var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 3400 * Mb, null);
-        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan, () => new(started, between));
+        var gate = ColdAdmission.ForMachine(
+            new ProcessCpuMeter(TimeProvider.System),
+            plan.Lanes,
+            plan,
+            () => new(started, between));
 
         await Assert.That(gate.UnstartedLanes).IsEqualTo(unstarted);
     }
@@ -341,7 +347,7 @@ public class MemoryAdmissionTests
         // audit's, whose lanes have started nothing yet.
         var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 3400 * Mb, null);
         LaneCount? lanes = new LaneCount(2, 0);
-        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan,
+        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(TimeProvider.System), plan.Lanes, plan,
             () => lanes ?? new LaneCount(0, 0));
 
         await Assert.That(gate.UnstartedLanes).IsEqualTo(0);
@@ -360,15 +366,19 @@ public class MemoryAdmissionTests
         // process. Read from the tracked processes alone, the second would project at one cold run and go, and the two
         // with the lane would need about 18 GB.
         var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 6000 * Mb, null);
-        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan, () => new(plan.Lanes, 0));
+        var clock = new SteppedClock();
+        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(clock), plan.Lanes, plan, () => new(plan.Lanes, 0));
 
         await gate.AdmitAsync(CancellationToken.None);
         var second = gate.AdmitAsync(CancellationToken.None);
-        await Task.WhenAny(second, Task.Delay(TimeSpan.FromMilliseconds(600)));
+        await clock.NextWaitAsync();
+        clock.Advance(Pause);
+        await clock.NextWaitAsync();
 
         await Assert.That(plan.Lanes).IsEqualTo(1);
         await Assert.That(second.IsCompleted).IsFalse();
         gate.Finished();
+        clock.Advance(Pause);
         await second.WaitAsync(TimeSpan.FromSeconds(10));
         await Assert.That(gate.Active).IsEqualTo(1);
     }
@@ -379,7 +389,7 @@ public class MemoryAdmissionTests
         // Two 3.5 GB lanes and a 3.5 GB cold run under a 14 GB limit. One lane is recycled: its killed worker has left
         // the readings, and without a reserve a second cold run would project at 11,000 MB and go, to 14,500 MB once
         // the replacement grows.
-        var meter = new ProcessCpuMeter();
+        var meter = new ProcessCpuMeter(TimeProvider.System);
         var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 3500 * Mb, null);
         var between = 0;
         var gate = ColdAdmission.ForMachine(meter, plan.Lanes, plan, () => new(2, between));
@@ -400,20 +410,24 @@ public class MemoryAdmissionTests
     public async Task The_first_cold_run_waits_for_the_lanes_only_where_it_would_cross_a_known_limit()
     {
         // Over the limit while the sweep runs: it waits, and goes once the sweep ends whatever the reading.
+        var clock = new SteppedClock();
         var over = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 1100, memoryFreeRuns: 4,
-            () => Task.Delay(1), limitBytes: 1000);
+            clock, limitBytes: 1000);
         var waiting = over.AdmitAsync(CancellationToken.None);
-        await Task.Delay(50);
+        await clock.NextWaitAsync();
+        clock.Advance(Pause);
+        await clock.NextWaitAsync();
         await Assert.That(waiting.IsCompleted).IsFalse();
         over.WarmFinished();
+        clock.Advance(Pause);
         var wait = await waiting.WaitAsync(TimeSpan.FromSeconds(30));
-        await Assert.That(wait.Memory).IsGreaterThan(TimeSpan.Zero);
+        await Assert.That(wait.Memory).IsEqualTo(2 * Pause);
 
         // Under the limit, or with no limit known: the one run that always proceeds does, without waiting.
         var under = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 900, memoryFreeRuns: 4,
-            () => Task.Delay(1), limitBytes: 1000);
+            clock, limitBytes: 1000);
         var unlimited = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 1100, memoryFreeRuns: 4,
-            () => Task.Delay(1));
+            clock);
         await Assert.That(under.AdmitAsync(CancellationToken.None).IsCompletedSuccessfully).IsTrue();
         await Assert.That(unlimited.AdmitAsync(CancellationToken.None).IsCompletedSuccessfully).IsTrue();
     }
@@ -421,7 +435,7 @@ public class MemoryAdmissionTests
     [Test]
     public async Task A_cold_run_s_peak_is_read_without_any_admission_waiting()
     {
-        var meter = new ProcessCpuMeter();
+        var meter = new ProcessCpuMeter(TimeProvider.System);
         using var self = System.Diagnostics.Process.GetCurrentProcess();
 
         meter.Track(self, cold: true);
@@ -435,7 +449,7 @@ public class MemoryAdmissionTests
     [Test]
     public async Task Reads_of_one_process_from_several_threads_do_not_throw()
     {
-        var meter = new ProcessCpuMeter();
+        var meter = new ProcessCpuMeter(TimeProvider.System);
         using var self = System.Diagnostics.Process.GetCurrentProcess();
         meter.Track(self, cold: true);
 
@@ -471,20 +485,25 @@ public class MemoryAdmissionTests
     public async Task Runs_up_to_one_per_lane_wait_once_they_would_cross_the_limit()
     {
         // Under the limit but over the budget: the unchecked run still goes, as it always has.
+        var underClock = new SteppedClock();
         var underLimit = new ColdAdmission(10, () => 3, budgetBytes: 800, () => 900, memoryFreeRuns: 4,
-            () => Task.Delay(1), limitBytes: 1000);
+            underClock, limitBytes: 1000);
         await underLimit.AdmitAsync(CancellationToken.None);
-        await underLimit.AdmitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+        await underClock.Drive(underLimit.AdmitAsync(CancellationToken.None), Pause);
 
         // Over the limit once one is running: it waits like any other, until a run ends and gives its memory back.
+        var clock = new SteppedClock();
         ColdAdmission? overLimit = null;
         overLimit = new ColdAdmission(10, () => 3, budgetBytes: 800, () => 400 + 500 * (overLimit!.Active + 1),
-            memoryFreeRuns: 4, () => Task.Delay(1), limitBytes: 1000);
+            memoryFreeRuns: 4, clock, limitBytes: 1000);
         await overLimit.AdmitAsync(CancellationToken.None);
         var waiting = overLimit.AdmitAsync(CancellationToken.None);
-        await Task.Delay(50);
+        await clock.NextWaitAsync();
+        clock.Advance(Pause);
+        await clock.NextWaitAsync();
         await Assert.That(waiting.IsCompleted).IsFalse();
         overLimit.Finished();
+        clock.Advance(Pause);
         await waiting.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
@@ -494,16 +513,20 @@ public class MemoryAdmissionTests
         // The lanes hold the memory, not the cold run: when it ends the projection is still over the limit, and the
         // waiter is now the one run that always proceeds, which a known limit holds while the sweep runs.
         var reads = 0;
+        var clock = new SteppedClock();
         var gate = new ColdAdmission(10, () => 3, budgetBytes: 800, () => reads++ == 0 ? 900 : 1100,
-            memoryFreeRuns: 4, () => Task.Delay(1), limitBytes: 1000);
+            memoryFreeRuns: 4, clock, limitBytes: 1000);
         await gate.AdmitAsync(CancellationToken.None);
         var waiting = gate.AdmitAsync(CancellationToken.None);
 
         gate.Finished();
-        await Task.Delay(50);
+        await clock.NextWaitAsync();
+        clock.Advance(Pause);
+        await clock.NextWaitAsync();
         await Assert.That(waiting.IsCompleted).IsFalse();
 
         gate.WarmFinished();
+        clock.Advance(Pause);
         await waiting.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
@@ -512,7 +535,7 @@ public class MemoryAdmissionTests
     {
         // The lane count is read on both sides of the process readings: a lane that retires (or starts its
         // replacement) between them would otherwise drop out of both.
-        var meter = new ProcessCpuMeter();
+        var meter = new ProcessCpuMeter(TimeProvider.System);
         var reads = 0;
 
         var changing = meter.ProjectedBytes(0, Mb, () => reads++ == 0 ? 0 : 1, laneBytes: 8 * Gb);
@@ -533,22 +556,31 @@ public class MemoryAdmissionTests
         // the suites running beside this test grow by gigabytes, and at these sizes that alone held the last
         // waiter past its deadline in CI.
         var plan = MemoryPlan.Size(8, false, 140 * Gb, 5000 * Mb, 48000 * Mb, null);
-        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan, () => new(0, 0));
+        var clock = new SteppedClock();
+        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(clock), plan.Lanes, plan, () => new(0, 0));
 
         await Assert.That(plan.Lanes).IsEqualTo(1);
         await Assert.That(plan.Heavy).IsTrue();
         await gate.AdmitFreshAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
         var second = gate.AdmitFreshAsync(CancellationToken.None);
         var cold = gate.AdmitAsync(CancellationToken.None);
-        await Task.WhenAny(second, cold, Task.Delay(TimeSpan.FromMilliseconds(600)));
+        // Both read, wait, and read again.
+        await clock.NextWaitAsync();
+        await clock.NextWaitAsync();
+        clock.Advance(Pause);
+        await clock.NextWaitAsync();
+        await clock.NextWaitAsync();
 
         await Assert.That(second.IsCompleted).IsFalse();
         await Assert.That(cold.IsCompleted).IsFalse();
 
         // The first try ends: one of the two waiting gets its room, and the other waits on it.
         gate.FreshFinished();
+        clock.Advance(Pause);
         await Task.WhenAny(second, cold).WaitAsync(TimeSpan.FromSeconds(10));
-        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        await clock.NextWaitAsync();
+        clock.Advance(Pause);
+        await clock.NextWaitAsync();
         await Assert.That(second.IsCompleted && cold.IsCompleted).IsFalse();
         await Assert.That(gate.FreshActive + gate.Active).IsEqualTo(1);
 
@@ -560,6 +592,7 @@ public class MemoryAdmissionTests
         {
             gate.Finished();
         }
+        clock.Advance(Pause);
         await Task.WhenAll(second, cold).WaitAsync(TimeSpan.FromSeconds(10));
     }
 
@@ -569,7 +602,11 @@ public class MemoryAdmissionTests
         // 8 lanes at 0.75 GB fit 16 GB with room to spare. Every probe slot's try goes at once, however many
         // are running; a reading here would only pace the probes.
         var plan = MemoryPlan.Size(8, false, 16 * Gb, 500 * Mb, 750 * Mb, null);
-        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(), plan.Lanes, plan, () => new(0, 0));
+        var gate = ColdAdmission.ForMachine(
+            new ProcessCpuMeter(TimeProvider.System),
+            plan.Lanes,
+            plan,
+            () => new(0, 0));
 
         await Assert.That(plan.Heavy).IsFalse();
         for (var i = 0; i < 16; i++)
@@ -579,10 +616,10 @@ public class MemoryAdmissionTests
         await Assert.That(gate.FreshActive).IsEqualTo(16);
 
         // Nor does a gate without the coverage pass's sizes, or without a limit.
-        var unsized = ColdAdmission.ForMachine(new ProcessCpuMeter(), 8, MemoryPlan.Size(8, false, 16 * Gb, 500 * Mb, 0,
+        var unsized = ColdAdmission.ForMachine(new ProcessCpuMeter(TimeProvider.System), 8, MemoryPlan.Size(8, false, 16 * Gb, 500 * Mb, 0,
             null));
         var unlimited = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 0, memoryFreeRuns: 4,
-            () => Task.Delay(1), freshProjectedBytes: () => 2000);
+            new SteppedClock(), freshProjectedBytes: () => 2000);
         await Assert.That(unsized.AdmitFreshAsync(CancellationToken.None).IsCompletedSuccessfully).IsTrue();
         await Assert.That(unlimited.AdmitFreshAsync(CancellationToken.None).IsCompletedSuccessfully).IsTrue();
     }
@@ -590,22 +627,27 @@ public class MemoryAdmissionTests
     [Test]
     public async Task A_try_that_never_fits_goes_once_the_sweep_has_ended_and_nothing_else_runs()
     {
+        var clock = new SteppedClock();
         var gate = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 0, memoryFreeRuns: 4,
-            () => Task.Delay(1), limitBytes: 1000, freshProjectedBytes: () => 2000);
+            clock, limitBytes: 1000, freshProjectedBytes: () => 2000);
 
         await gate.AdmitAsync(CancellationToken.None);
         var waiting = gate.AdmitFreshAsync(CancellationToken.None);
-        await Task.Delay(50);
+        await clock.NextWaitAsync();
+        clock.Advance(Pause);
+        await clock.NextWaitAsync();
         await Assert.That(waiting.IsCompleted).IsFalse();
 
         // The lanes are done, but a cold run still holds memory it will give back.
         gate.WarmFinished();
-        await Task.Delay(50);
+        clock.Advance(Pause);
+        await clock.NextWaitAsync();
         await Assert.That(waiting.IsCompleted).IsFalse();
 
         gate.Finished();
+        clock.Advance(Pause);
         var wait = await waiting.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(wait).IsGreaterThan(TimeSpan.Zero);
+        await Assert.That(wait).IsEqualTo(3 * Pause);
     }
 
     [Test]
@@ -613,18 +655,22 @@ public class MemoryAdmissionTests
     {
         // The first cold run goes whatever the reading once the lanes are done, since nothing else will free memory.
         // A try in flight will, so the run waits for it where the two would cross the limit.
+        var clock = new SteppedClock();
         var gate = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 1100, memoryFreeRuns: 4,
-            () => Task.Delay(1), limitBytes: 1000, freshProjectedBytes: () => 500);
+            clock, limitBytes: 1000, freshProjectedBytes: () => 500);
         await gate.AdmitFreshAsync(CancellationToken.None);
         gate.WarmFinished();
 
         var waiting = gate.AdmitAsync(CancellationToken.None);
-        await Task.Delay(50);
+        await clock.NextWaitAsync();
+        clock.Advance(Pause);
+        await clock.NextWaitAsync();
         await Assert.That(waiting.IsCompleted).IsFalse();
 
         gate.FreshFinished();
+        clock.Advance(Pause);
         var wait = await waiting.WaitAsync(TimeSpan.FromSeconds(10));
-        await Assert.That(wait.Memory).IsGreaterThan(TimeSpan.Zero);
+        await Assert.That(wait.Memory).IsEqualTo(2 * Pause);
     }
 
     [Test]
@@ -632,7 +678,7 @@ public class MemoryAdmissionTests
     {
         // A try's control and its run are two workers, one after the other: between them, and before the first, it
         // holds no process, and a cold run or another try read then would take its room.
-        var meter = new ProcessCpuMeter();
+        var meter = new ProcessCpuMeter(TimeProvider.System);
         var admitted = 0;
 
         long Projected() => meter.ProjectedBytes(3400 * Mb, 3400 * Mb, admittedFresh: () => admitted);
@@ -656,7 +702,7 @@ public class MemoryAdmissionTests
     {
         // A kill doesn't wait for the exit: the finished try's worker is still readable when the next try is
         // admitted, and must not cancel that try's room.
-        var meter = new ProcessCpuMeter();
+        var meter = new ProcessCpuMeter(TimeProvider.System);
         var admitted = 1;
 
         long Projected() => meter.ProjectedBytes(3400 * Mb, 3400 * Mb, admittedFresh: () => admitted);
@@ -927,7 +973,7 @@ public class MemoryAdmissionTests
             new System.Diagnostics.ProcessStartInfo("sleep", "30") { UseShellExecute = false })!;
         try
         {
-            var worker = new Worker(process, Task.FromResult(""), prg: false, testCount: 0);
+            var worker = new Worker(process, Task.FromResult(""), prg: false, testCount: 0, TimeProvider.System);
 
             await Assert.That(worker.ResetPeak()).IsTrue();
         }
@@ -943,7 +989,7 @@ public class MemoryAdmissionTests
     public async Task A_worker_s_peak_is_never_below_what_it_holds()
     {
         using var self = System.Diagnostics.Process.GetCurrentProcess();
-        var usage = new Worker(self, Task.FromResult(""), prg: false, testCount: 0).Usage()!.Value;
+        var usage = new Worker(self, Task.FromResult(""), prg: false, testCount: 0, TimeProvider.System).Usage()!.Value;
 
         await Assert.That(usage.Bytes).IsGreaterThan(0);
         await Assert.That(usage.PeakBytes).IsGreaterThanOrEqualTo(usage.Bytes);

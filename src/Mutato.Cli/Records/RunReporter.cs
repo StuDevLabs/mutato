@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Mutato.Cli.Model;
 using Mutato.Cli.Presentation;
 using Mutato.Cli.Sweep;
@@ -24,31 +23,34 @@ internal sealed class RunReporter : IDisposable
     private static RunReporter? current;
 
     private readonly string runDir;
+    private readonly TimeProvider time;
     private readonly Lock gate = new();
-    private readonly Timer flush;
+    private readonly ITimer flush;
     private RunStatus status;
     private bool dirty;
 
     // Progress, fed by the UI's events; read by the flush.
-    private readonly Stopwatch sweepClock = new();
+    private long sweepBegan;
     private SweepEta? eta;
     private int mutants, warmDone, warmTotal, coldDone, coldTotal;
     private string? suite, nextSuite;
 
-    private RunReporter(string runDir, RunStatus status)
+    private RunReporter(string runDir, RunStatus status, TimeProvider time)
     {
         this.runDir = runDir;
         this.status = status;
-        flush = new Timer(_ => Flush(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        this.time = time;
+        sweepBegan = time.GetTimestamp();
+        flush = time.CreateTimer(_ => Flush(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
     }
 
     /// <summary>Starts reporting to <paramref name="runDir"/>, whose status the supervisor has already written.
     /// </summary>
-    public static RunReporter Start(string runDir)
+    public static RunReporter Start(string runDir, TimeProvider time)
     {
         var initial = RunStore.Read(runDir) ?? throw new InvalidOperationException($"no run status in {runDir}");
         // The new reporter is returned, never Current read back: another reporter's Dispose could clear it in between.
-        var reporter = new RunReporter(runDir, initial with { Phase = RunPhase.Setup });
+        var reporter = new RunReporter(runDir, initial with { Phase = RunPhase.Setup }, time);
         Current = reporter;
         reporter.Flush(force: true);
         return reporter;
@@ -82,7 +84,7 @@ internal sealed class RunReporter : IDisposable
             warmTotal = warm;
             coldTotal = cold;
             warmDone = coldDone = 0;
-            sweepClock.Restart();
+            sweepBegan = time.GetTimestamp();
         }
         Enter(RunPhase.Scoring);
     }
@@ -145,7 +147,8 @@ internal sealed class RunReporter : IDisposable
                 ColdTotal = Volatile.Read(ref coldTotal),
                 Suite = Volatile.Read(ref suite),
             };
-            var left = status.Phase == RunPhase.Scoring && eta?.Read(sweepClock.Elapsed.TotalMilliseconds) is { } r
+            var left = status.Phase == RunPhase.Scoring && eta?.Read(
+                time.GetElapsedTime(sweepBegan).TotalMilliseconds) is { } r
                 ? SweepEta.Describe(r)
                 : status.Eta;
             if (!force && !dirty && progress == status.Progress && left == status.Eta)
@@ -159,7 +162,7 @@ internal sealed class RunReporter : IDisposable
             // one written by an event in between.
             try
             {
-                RunStore.Write(runDir, snapshot);
+                RunStore.Write(runDir, snapshot, time);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -188,13 +191,7 @@ internal sealed class RunReporter : IDisposable
     public void Dispose()
     {
         // The last word is this flush's: a timer flush still running is waited for first.
-        using (var done = new ManualResetEvent(false))
-        {
-            if (flush.Dispose(done))
-            {
-                done.WaitOne();
-            }
-        }
+        flush.DisposeAsync().AsTask().GetAwaiter().GetResult();
         Flush(force: true);
         // Only this reporter's own place: a later one set since stays.
         _ = Interlocked.CompareExchange(ref current, null, this);

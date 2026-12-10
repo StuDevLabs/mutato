@@ -69,13 +69,16 @@ internal sealed class XunitDriverHost : ITestHost
         new(CancelledOverride: await driver.RunTestsAsync(uids, sink, ct));
 
     /// <summary>The cold one-shot on the same driver: see <see cref="ColdOneShot"/>.</summary>
-    public static async Task<int> RunCold(string testDll, TestSelection? selection)
+    public static async Task<int> RunCold(string testDll, TestSelection? selection, TimeProvider time)
     {
         ColdOneShot.Prepare();
         var driver = await CreateDriverAsync(testDll, selection);
         return driver.TestCount == 0
             ? ColdVerdict.DiscoveryEmpty
-            : await ColdOneShot.RunAsync(driver.DisplayName, (sink, cts) => driver.RunTestsAsync([], sink, cts.Token));
+            : await ColdOneShot.RunAsync(
+                driver.DisplayName,
+                time,
+                (sink, cts) => driver.RunTestsAsync([], sink, cts.Token));
     }
 }
 
@@ -109,6 +112,7 @@ internal static class ColdOneShot
     /// <param name="run">Runs every discovered case; returns whether the run was cancelled.</param>
     public static async Task<int> RunAsync(
         Func<string, string?> nameOf,
+        TimeProvider time,
         Func<RunSink, CancellationTokenSource, Task<bool>> run)
     {
         // MutantContext's cctor already armed the WOVEN deadline off MUTANT_DEADLINE_MS; mirror the
@@ -116,7 +120,8 @@ internal static class ColdOneShot
         var deadlineMs = int.TryParse(Environment.GetEnvironmentVariable("MUTANT_DEADLINE_MS"), out var dl) && dl > 0
             ? dl
             : 0;
-        using var cts = deadlineMs > 0 ? new CancellationTokenSource(deadlineMs) : new CancellationTokenSource();
+        using var cts = new CancellationTokenSource(
+            deadlineMs > 0 ? TimeSpan.FromMilliseconds(deadlineMs) : Timeout.InfiniteTimeSpan, time);
 
         // Bail on first failure by EXITING, not by cancelling. A warm lane cancels because it must
         // survive to run the next mutant; a one-shot exists only to decide this one, and the moment a
@@ -138,7 +143,7 @@ internal static class ColdOneShot
         // The process's own stderr, held from here: a framework may swap Console.Error for its output capture
         // while a test runs (NUnit does), and the bail writes from inside the failing test's callback.
         var stderr = Console.Error;
-        long lastResult = Environment.TickCount64;
+        long lastResult = Clock.NowMs(time);
         var inflight = new ConcurrentDictionary<string, byte>();
         RunSink sink = null!;
         var snapshotFailures = new List<(string Uid, string? Detail)>();
@@ -190,7 +195,7 @@ internal static class ColdOneShot
             },
             OnCaseStarting = (uid, _) => inflight[uid] = 0,
             OnCaseFinished = uid => inflight.TryRemove(uid, out _),
-            OnResult = _ => Interlocked.Exchange(ref lastResult, Environment.TickCount64),
+            OnResult = _ => Interlocked.Exchange(ref lastResult, Clock.NowMs(time)),
         };
 
         // Stall guard: silence is the only signal a parked-thread hang gives off. Sized by the
@@ -205,8 +210,8 @@ internal static class ColdOneShot
             {
                 while (true)
                 {
-                    await Task.Delay(250, wdStop.Token).ConfigureAwait(false);
-                    if (Environment.TickCount64 - Interlocked.Read(ref lastResult) <= stallMs)
+                    await Task.Delay(TimeSpan.FromMilliseconds(250), time, wdStop.Token).ConfigureAwait(false);
+                    if (Clock.NowMs(time) - Interlocked.Read(ref lastResult) <= stallMs)
                     {
                         continue;
                     }

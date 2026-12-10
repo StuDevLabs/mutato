@@ -5,10 +5,11 @@ namespace Cli.Tests;
 
 public class ColdAdmissionTests
 {
-    private static ColdAdmission Gate(Func<double> cores, Func<Task>? pause = null, Func<long>? bytes = null,
+    private static readonly TimeSpan Pause = ColdAdmission.DefaultInterval;
+
+    private static ColdAdmission Gate(Func<double> cores, TimeProvider? time = null, Func<long>? bytes = null,
         int memoryFreeRuns = 1) =>
-        new(budgetCores: 10, cores, budgetBytes: 1000, bytes ?? (() => 0), memoryFreeRuns,
-            pause ?? (() => Task.CompletedTask));
+        new(budgetCores: 10, cores, budgetBytes: 1000, bytes ?? (() => 0), memoryFreeRuns, time ?? new SteppedClock());
 
     [Test]
     public async Task First_run_starts_without_a_reading_so_cold_cannot_starve()
@@ -30,27 +31,32 @@ public class ColdAdmissionTests
     {
         var readings = new Queue<double>([16, 12, 9]);
         var taken = 0;
+        var clock = new SteppedClock();
         var gate = Gate(() =>
         {
             taken++;
             return readings.Dequeue();
-        });
+        }, clock);
         await gate.AdmitAsync(CancellationToken.None);
 
-        await gate.AdmitAsync(CancellationToken.None);
+        var wait = await clock.Drive(gate.AdmitAsync(CancellationToken.None), Pause);
 
         await Assert.That(taken).IsEqualTo(3);
+        await Assert.That(wait.Cpu).IsEqualTo(2 * Pause);
     }
 
     [Test]
     public async Task Idle_cpu_admits_a_run_alongside_one_already_going()
     {
-        var gate = Gate(() => 3); // lanes parked on hangs, the box mostly idle
+        var clock = new SteppedClock();
+        var gate = Gate(() => 3, clock); // lanes parked on hangs, the box mostly idle
 
         await gate.AdmitAsync(CancellationToken.None);
-        var second = gate.AdmitAsync(CancellationToken.None);
+        var wait = await clock.Drive(gate.AdmitAsync(CancellationToken.None), Pause);
 
-        await Assert.That(second.IsCompletedSuccessfully).IsTrue();
+        // In on the first reading, one pause after it asked.
+        await Assert.That(clock.Waits).IsEqualTo(1);
+        await Assert.That(wait.Cpu + wait.Memory).IsEqualTo(TimeSpan.Zero);
     }
 
     [Test]
@@ -73,12 +79,17 @@ public class ColdAdmissionTests
     [Test]
     public async Task Warm_finishing_releases_a_waiting_run()
     {
-        var gate = Gate(() => 1000, () => Task.Delay(1));
+        var clock = new SteppedClock();
+        var gate = Gate(() => 1000, clock);
         await gate.AdmitAsync(CancellationToken.None);
         var waiting = gate.AdmitAsync(CancellationToken.None);
+        await clock.NextWaitAsync();
+        clock.Advance(Pause);
+        await clock.NextWaitAsync();
         await Assert.That(waiting.IsCompleted).IsFalse();
 
         gate.WarmFinished();
+        clock.Advance(Pause);
 
         await waiting.WaitAsync(TimeSpan.FromSeconds(30));
     }
@@ -105,41 +116,51 @@ public class ColdAdmissionTests
     {
         // 8 lanes stay under the CPU budget, and 16 cold runs on top fill 16 GB.
         var readings = new Queue<long>([2000, 1500, 900]);
-        var gate = Gate(() => 3, bytes: () => readings.Dequeue());
+        var clock = new SteppedClock();
+        var gate = Gate(() => 3, clock, () => readings.Dequeue());
         await gate.AdmitAsync(CancellationToken.None);
 
-        await gate.AdmitAsync(CancellationToken.None);
+        var wait = await clock.Drive(gate.AdmitAsync(CancellationToken.None), Pause);
 
         await Assert.That(readings.Count).IsEqualTo(0);
+        await Assert.That(wait.Memory).IsEqualTo(2 * Pause);
     }
 
     [Test]
     public async Task After_warm_a_run_still_waits_for_memory()
     {
-        var gate = Gate(() => 1000, () => Task.Delay(1), () => 2000);
+        var clock = new SteppedClock();
+        var gate = Gate(() => 1000, clock, () => 2000);
         await gate.AdmitAsync(CancellationToken.None);
         gate.WarmFinished();
 
         var waiting = gate.AdmitAsync(CancellationToken.None);
-        await Task.Delay(50);
+        await clock.NextWaitAsync();
+        clock.Advance(Pause);
+        await clock.NextWaitAsync();
         await Assert.That(waiting.IsCompleted).IsFalse();
 
         gate.Finished();
+        clock.Advance(Pause);
         await waiting.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
     [Test]
     public async Task Runs_up_to_the_memory_free_count_ignore_memory()
     {
-        var gate = Gate(() => 3, () => Task.Delay(1), () => 2000, memoryFreeRuns: 2);
+        var clock = new SteppedClock();
+        var gate = Gate(() => 3, clock, () => 2000, memoryFreeRuns: 2);
         await gate.AdmitAsync(CancellationToken.None);
-        await gate.AdmitAsync(CancellationToken.None);
+        await clock.Drive(gate.AdmitAsync(CancellationToken.None), Pause);
 
         var third = gate.AdmitAsync(CancellationToken.None);
-        await Task.Delay(50);
+        await clock.NextWaitAsync();
+        clock.Advance(Pause);
+        await clock.NextWaitAsync();
 
         await Assert.That(third.IsCompleted).IsFalse();
         gate.Finished();
+        clock.Advance(Pause);
         await third.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
@@ -148,14 +169,15 @@ public class ColdAdmissionTests
     {
         var readings = new Queue<double>([16, 9]);
         var taken = 0;
+        var clock = new SteppedClock();
         var gate = Gate(() =>
         {
             taken++;
             return readings.Dequeue();
-        }, memoryFreeRuns: 8);
+        }, clock, memoryFreeRuns: 8);
         await gate.AdmitAsync(CancellationToken.None);
 
-        await gate.AdmitAsync(CancellationToken.None);
+        await clock.Drive(gate.AdmitAsync(CancellationToken.None), Pause);
 
         await Assert.That(taken).IsEqualTo(2);
     }
@@ -174,11 +196,14 @@ public class ColdAdmissionTests
     public async Task Abort_releases_a_waiting_run()
     {
         using var abort = new CancellationTokenSource();
-        var gate = Gate(() => 1000, () => Task.Delay(1));
+        var clock = new SteppedClock();
+        var gate = Gate(() => 1000, clock);
         await gate.AdmitAsync(abort.Token);
         var waiting = gate.AdmitAsync(abort.Token);
+        await clock.NextWaitAsync();
 
         abort.Cancel();
+        clock.Advance(Pause);
 
         await waiting.WaitAsync(TimeSpan.FromSeconds(30));
     }
@@ -186,7 +211,7 @@ public class ColdAdmissionTests
     [Test]
     public async Task Meter_reports_the_cpu_of_a_tracked_process()
     {
-        var meter = new ProcessCpuMeter();
+        var meter = new ProcessCpuMeter(TimeProvider.System);
         meter.Track(Process.GetCurrentProcess());
         var until = Stopwatch.GetTimestamp() + (Stopwatch.Frequency / 5);
         while (Stopwatch.GetTimestamp() < until)
@@ -200,7 +225,7 @@ public class ColdAdmissionTests
     [Test]
     public async Task Meter_projects_one_more_process_at_the_size_of_the_largest()
     {
-        var meter = new ProcessCpuMeter();
+        var meter = new ProcessCpuMeter(TimeProvider.System);
         using var self = Process.GetCurrentProcess();
         meter.Track(self);
 
@@ -215,7 +240,7 @@ public class ColdAdmissionTests
     [Test]
     public async Task Meter_projects_nothing_once_its_processes_have_exited()
     {
-        var meter = new ProcessCpuMeter();
+        var meter = new ProcessCpuMeter(TimeProvider.System);
         using var p = Process.Start(new ProcessStartInfo("dotnet", "--version")
         {
             RedirectStandardOutput = true,
@@ -230,7 +255,7 @@ public class ColdAdmissionTests
     [Test]
     public async Task Meter_drops_a_process_that_has_exited()
     {
-        var meter = new ProcessCpuMeter();
+        var meter = new ProcessCpuMeter(TimeProvider.System);
         using var p = Process.Start(new ProcessStartInfo("dotnet", "--version")
         {
             RedirectStandardOutput = true,
@@ -248,7 +273,8 @@ public class ColdAdmissionTests
     [Test]
     public async Task Saying_where_the_wait_went_takes_no_reading_of_its_own()
     {
-        int cpuReads = 0, memoryReads = 0, pauses = 0;
+        int cpuReads = 0, memoryReads = 0;
+        var clock = new SteppedClock();
         var cpu = new Queue<double>([99, 99, 0]);
         var memory = new Queue<long>([99, 0, 0, 0]);
         var gate = new ColdAdmission(
@@ -265,22 +291,18 @@ public class ColdAdmissionTests
                 return memory.Dequeue();
             },
             memoryFreeRuns: 1,
-            () =>
-            {
-                pauses++;
-                return Task.Delay(1);
-            });
+            clock);
 
         await gate.AdmitAsync(CancellationToken.None);
-        var wait = await gate.AdmitAsync(CancellationToken.None);
+        var wait = await clock.Drive(gate.AdmitAsync(CancellationToken.None), Pause);
 
         // Over memory (no CPU read), over CPU twice, then in: one pause and one memory read each time,
         // and a CPU read only where memory had room.
-        await Assert.That(pauses).IsEqualTo(4);
+        await Assert.That(clock.Waits).IsEqualTo(4);
         await Assert.That(memoryReads).IsEqualTo(4);
         await Assert.That(cpuReads).IsEqualTo(3);
-        await Assert.That(wait.Memory).IsGreaterThan(TimeSpan.Zero);
-        await Assert.That(wait.Cpu).IsGreaterThan(TimeSpan.Zero);
+        await Assert.That(wait.Memory).IsEqualTo(Pause);
+        await Assert.That(wait.Cpu).IsEqualTo(2 * Pause);
     }
 
     [Test]

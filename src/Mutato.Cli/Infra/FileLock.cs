@@ -5,28 +5,18 @@ namespace Mutato.Cli.Infra;
 /// file a newcomer has already replaced.</summary>
 internal static class FileLock
 {
-    /// <summary>The lock on <paramref name="path"/>, retried every <paramref name="retry"/> while another holder has
-    /// it, or null after <paramref name="wait"/>. Throws <see cref="NotSupportedException"/> on a filesystem without
-    /// file locks.</summary>
-    public static FileStream? TryAcquire(string path, TimeSpan wait, TimeSpan retry)
+    /// <summary>The lock on <paramref name="path"/>, or null while another holder has it. Throws
+    /// <see cref="NotSupportedException"/> on a filesystem without file locks.</summary>
+    public static FileStream? TryAcquire(string path)
     {
-        var deadline = DateTime.UtcNow + wait;
         FileStream held;
-        while (true)
+        try
         {
-            try
-            {
-                held = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-                break;
-            }
-            catch (IOException) when (DateTime.UtcNow < deadline)
-            {
-                Thread.Sleep(retry);
-            }
-            catch (IOException)
-            {
-                return null;
-            }
+            held = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException)
+        {
+            return null;
         }
 
         // On a filesystem without file locks .NET opens the file anyway and says nothing: a second open from here would
@@ -42,5 +32,27 @@ internal static class FileLock
             // Refused: the lock holds.
         }
         return held;
+    }
+
+    /// <summary>The lock on <paramref name="path"/>, retried every <paramref name="retry"/> on <paramref name="time"/>
+    /// while another holder has it, or null after <paramref name="wait"/>. Blocks the calling thread. Throws
+    /// <see cref="NotSupportedException"/> on a filesystem without file locks.</summary>
+    public static FileStream? TryAcquire(string path, TimeSpan wait, TimeSpan retry, TimeProvider time)
+    {
+        var started = time.GetTimestamp();
+        while (true)
+        {
+            if (TryAcquire(path) is { } held)
+            {
+                return held;
+            }
+
+            if (time.GetElapsedTime(started) >= wait)
+            {
+                return null;
+            }
+
+            Task.Delay(retry, time).GetAwaiter().GetResult();
+        }
     }
 }

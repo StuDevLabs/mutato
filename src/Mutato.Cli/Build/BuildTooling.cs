@@ -38,6 +38,7 @@ internal sealed class BuildTooling
     // pinning an older SDK there fails a newer TFM (NETSDK1045) or feeds the wrapper the wrong
     // Roslyn csc (CS9057).
     readonly string projectDir;
+    readonly TimeProvider time;
     // Redirects every build AND every property read into a private output tree (see
     // IsolationProps). Empty when --shared-output opts back out.
     readonly string[] isolation;
@@ -92,9 +93,10 @@ internal sealed class BuildTooling
     public static string ResolveConfiguration(string? cli, string? config) =>
         new[] { cli, config }.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? DefaultConfiguration;
 
-    public BuildTooling(string projectDir, string? wrapperOverride, bool plain, bool sharedOutput = false,
-        string configuration = DefaultConfiguration)
+    public BuildTooling(string projectDir, string? wrapperOverride, bool plain, TimeProvider time,
+        bool sharedOutput = false, string configuration = DefaultConfiguration)
     {
+        this.time = time;
         this.projectDir = projectDir;
         Configuration = configuration;
         (dotnet, cscDll) = FindCsc(projectDir);
@@ -705,7 +707,7 @@ internal sealed class BuildTooling
         var catFile = cache.CatalogPath;
         request = request with { CatalogPath = catFile };
         Say($"  source-rewrite: building {Path.GetFileName(proj)} ({projTf}) via {WrapperNameFor(proj)} …");
-        var bsw = Stopwatch.StartNew();
+        var began = time.GetTimestamp();
 
         // Stamp matches -> build incrementally and let MSBuild's up-to-date check decide
         // whether the target recompiles (an unchanged target reuses the instrumented obj
@@ -748,11 +750,11 @@ internal sealed class BuildTooling
         cache.Commit();
         var reused = cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == catBefore;
         SetupLog.Fact(SetupFact.Build, reused
-            ? $"  build up-to-date in {bsw.Elapsed.TotalSeconds:F1}s — reused instrumented {request.OnlyAssembly} + mutant catalog -> {Path.GetFileName(outTarget)}"
-            : $"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}",
+            ? $"  build up-to-date in {time.GetElapsedTime(began).TotalSeconds:F1}s — reused instrumented {request.OnlyAssembly} + mutant catalog -> {Path.GetFileName(outTarget)}"
+            : $"  instrumented in {time.GetElapsedTime(began).TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}",
             reused
-                ? $"up to date · reused instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} and its mutant catalog [{RunCards.Faint}]· {bsw.Elapsed.TotalSeconds:F1}s[/]"
-                : $"instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} via {WrapperNameFor(proj)} [{RunCards.Faint}]· {bsw.Elapsed.TotalSeconds:F1}s[/]");
+                ? $"up to date · reused instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} and its mutant catalog [{RunCards.Faint}]· {time.GetElapsedTime(began).TotalSeconds:F1}s[/]"
+                : $"instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} via {WrapperNameFor(proj)} [{RunCards.Faint}]· {time.GetElapsedTime(began).TotalSeconds:F1}s[/]");
 
         return (catalog, recovery, generated);
     }
@@ -817,13 +819,13 @@ internal sealed class BuildTooling
             psi.ArgumentList.Add(a);
         }
 
-        using var progress = BuildProgress.Start(plain);
+        using var progress = BuildProgress.Start(plain, time);
         if (progress is not null)
         {
             psi.ArgumentList.Add(progress.LoggerArgument);
         }
 
-        var startedUtc = DateTime.UtcNow;
+        var startedUtc = RunTrace.SpanClock.GetUtcNow().UtcDateTime;
         var bp = Process.Start(psi)!;
         progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();
@@ -841,11 +843,11 @@ internal sealed class BuildTooling
     }
 
     // After the build's process is gone, and before a failed build leaves this process.
-    static void ReportToTrace(string proj, string kind, DateTime startedUtc, int exitCode, BuildProgress? progress)
+    void ReportToTrace(string proj, string kind, DateTime startedUtc, int exitCode, BuildProgress? progress)
     {
         if (RunTrace.Build is { } timeline)
         {
-            var duration = DateTime.UtcNow - startedUtc;
+            var duration = RunTrace.SpanClock.GetUtcNow().UtcDateTime - startedUtc;
             progress?.Dispose(); // drains the pipe, and a second Dispose is harmless
             timeline.BuildFinished(proj, kind, startedUtc, duration, exitCode);
         }
@@ -911,7 +913,7 @@ internal sealed class BuildTooling
             psi.ArgumentList.Add("--no-incremental");
         }
 
-        using var progress = BuildProgress.Start(plain);
+        using var progress = BuildProgress.Start(plain, time);
         if (progress is not null)
         {
             psi.ArgumentList.Add(progress.LoggerArgument);
@@ -956,7 +958,7 @@ internal sealed class BuildTooling
             psi.Environment.Remove(EnvKnobs.TraceBuildDir.Name);
         }
 
-        var startedUtc = DateTime.UtcNow;
+        var startedUtc = RunTrace.SpanClock.GetUtcNow().UtcDateTime;
         var bp = Process.Start(psi)!;
         progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();

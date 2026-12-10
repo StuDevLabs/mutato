@@ -10,7 +10,7 @@ namespace Mutato.Cli.Commands;
 /// </summary>
 internal static class ProbeCommand
 {
-    public static async Task<int> RunAsync(string testDll, TimeSpan budget)
+    public static async Task<int> RunAsync(string testDll, TimeSpan budget, TimeProvider time)
     {
         if (Directory.Exists(testDll))
         {
@@ -45,7 +45,7 @@ internal static class ProbeCommand
                 + "so a VSTest-only suite (xUnit v2, NUnit, classic MSTest) cannot answer it");
         }
 
-        var result = await ServerModeProbe.RunAsync(full, budget);
+        var result = await ServerModeProbe.RunAsync(full, time, budget);
         if (!result.Connected)
         {
             Console.Error.WriteLine($"  probe failed after {result.Elapsed.TotalSeconds:N1}s: {result.Error}");

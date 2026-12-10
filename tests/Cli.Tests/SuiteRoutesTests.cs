@@ -32,7 +32,8 @@ public class SuiteRoutesTests
         {
             File.WriteAllLines(file, coverageRows);
             return SuiteRoutes.Route(catalog, CoverageMap.Load(file), several, NoRecheck, workers: 2, coldRunMs: 1_000,
-                rememberedFirstTouch: null, markedFirstTouch: new HashSet<int>(), typeInitFirst, new PlainRunUi(),
+                rememberedFirstTouch: null, markedFirstTouch: new HashSet<int>(), typeInitFirst, new PlainRunUi(
+                    TimeProvider.System),
                 ledger ?? new VerdictLedger());
         }
         finally

@@ -213,8 +213,9 @@ internal sealed class RunHistory
         return union;
     }
 
-    /// <summary>Today as <see cref="HistoryEntry.SeenDay"/> counts it: whole days since 1970-01-01, UTC.</summary>
-    public static int Today => (int)(DateTime.UtcNow - DateTime.UnixEpoch).TotalDays;
+    /// <summary>Today on <paramref name="time"/> as <see cref="HistoryEntry.SeenDay"/> counts it: whole days since
+    /// 1970-01-01, UTC.</summary>
+    public static int Today(TimeProvider time) => (int)(time.GetUtcNow() - DateTimeOffset.UnixEpoch).TotalDays;
 
     /// <summary>A missing file is an empty history; so is an unreadable one, said once on <paramref name="diag"/>. The
     /// history only ever saves work, so it never fails a run.</summary>

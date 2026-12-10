@@ -111,8 +111,10 @@ internal static class WarmHostLoop
     /// <summary>Serve the protocol until BYE / EOF.</summary>
     /// <param name="hostName">The host this worker really built, reported to the parent.</param>
     /// <param name="fallbackReason">Why that isn't the host the parent asked for, if it isn't.</param>
-    public static async Task ServeAsync(ITestHost host, TextReader commands, TextWriter ipc, string? hostName = null,
-        string? fallbackReason = null)
+    /// <param name="time">The clock of every budget, watchdog and heartbeat the loop keeps. The woven deadline inside
+    /// the mutated code keeps its own.</param>
+    public static async Task ServeAsync(ITestHost host, TextReader commands, TextWriter ipc, TimeProvider time,
+        string? hostName = null, string? fallbackReason = null)
     {
         ipc.WriteLine(WorkerProtocol.FormatReady(host.TestCount, hostName, fallbackReason));
 
@@ -137,7 +139,7 @@ internal static class WarmHostLoop
 
             if (line.StartsWith("COVER ", StringComparison.Ordinal))
             {
-                await CoverAsync(host, ipc, line.Substring(6), recheck: false);
+                await CoverAsync(host, ipc, time, line.Substring(6), recheck: false);
                 continue;
             }
 
@@ -158,14 +160,14 @@ internal static class WarmHostLoop
                 }
                 else
                 {
-                    await CoverAsync(host, ipc, line.Substring(8), recheck: true);
+                    await CoverAsync(host, ipc, time, line.Substring(8), recheck: true);
                 }
                 continue;
             }
 
             if (RunCommand.Parse(line) is { } run)
             {
-                await RunMutantAsync(host, ipc, run);
+                await RunMutantAsync(host, ipc, time, run);
             }
         }
     }
@@ -199,7 +201,8 @@ internal static class WarmHostLoop
         return s;
     }
 
-    private static async Task CoverAsync(ITestHost host, TextWriter ipc, string covFile, bool recheck)
+    private static async Task CoverAsync(ITestHost host, TextWriter ipc, TimeProvider time, string covFile,
+        bool recheck)
     {
         MutantContext.ActiveId = 0;
         // The first pass keeps what a host recorded while it started (XunitDriverHost).
@@ -217,7 +220,7 @@ internal static class WarmHostLoop
         // count theory ROWS and overshoot it).
         long prgLast = 0;
         int prgDone = 0;
-        var running = new RunningReporter(ipc);
+        var running = new RunningReporter(ipc, time);
         // Display names for the run history, which names tests the way a person and another checkout
         // would: uids can carry the checkout path.
         var names = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
@@ -233,7 +236,7 @@ internal static class WarmHostLoop
             OnCaseFinished = uid =>
             {
                 running.Finished(uid);
-                WorkerProtocol.Heartbeat(ipc, ref prgLast, ref prgDone);
+                WorkerProtocol.Heartbeat(ipc, time, ref prgLast, ref prgDone);
             }
         };
         using (running)
@@ -346,11 +349,11 @@ internal static class WarmHostLoop
     private static int injectRunOrdinal, injectSqueezeOrdinal;
     private static readonly HashSet<int> injectSqueezed = new();
 
-    private static async Task RunMutantAsync(ITestHost host, TextWriter ipc, RunCommand cmd)
+    private static async Task RunMutantAsync(ITestHost host, TextWriter ipc, TimeProvider time, RunCommand cmd)
     {
         if (InjectHang)
         {
-            await Task.Delay(cmd.TimeoutMs);
+            await Task.Delay(TimeSpan.FromMilliseconds(cmd.TimeoutMs), time);
             // Passed == requested keeps this off the passed-count gate's path: the fault under
             // test is a timeout, not an under-run.
             ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, cmd.Tests.Count, 0, cancelled: true));
@@ -373,10 +376,10 @@ internal static class WarmHostLoop
 
         if (InjectDriftMs > 0)
         {
-            await Task.Delay(InjectDriftMs * ++injectRunOrdinal);
+            await Task.Delay(TimeSpan.FromMilliseconds(InjectDriftMs * ++injectRunOrdinal), time);
         }
 
-        var commandStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        var commandStarted = time.GetTimestamp();
         var uids = cmd.Tests.Select(t => t.Uid).ToArray();
         var requestedUids = new HashSet<string>(uids, StringComparer.Ordinal);
         var caseBudget = new Dictionary<string, int>();
@@ -426,7 +429,7 @@ internal static class WarmHostLoop
             // the last running one finishes (Started/Finished), and while none runs the watchdog
             // below tells the orchestrator so (an idle heartbeat), so neither clock reads set-up
             // or teardown as a hang.
-            using var cts = new CancellationTokenSource();
+            using var cts = new CancellationTokenSource(Timeout.InfiniteTimeSpan, time);
             var gate = new object();
             // Under gate: begun once the first test starts; poisoned once a bail or an overstay has cut the run
             // short, whose deadline must stand; stopped once the run is over, so nothing re-arms after the disarm.
@@ -466,10 +469,10 @@ internal static class WarmHostLoop
                     }
 
                     begun = true;
-                    busySince = Environment.TickCount64;
+                    busySince = Clock.NowMs(time);
                     Arm((int)Math.Max(1, runTimeoutMs - busyMs));
                     // Under the gate, as the idle beat is: the last word the orchestrator reads is the latest state.
-                    WorkerProtocol.Heartbeat(ipc, ref prgLast, cmd.MutantId, 0);
+                    WorkerProtocol.Heartbeat(ipc, time, ref prgLast, cmd.MutantId, 0);
                 }
             }
 
@@ -496,7 +499,7 @@ internal static class WarmHostLoop
                         return;
                     }
 
-                    busyMs += Environment.TickCount64 - busySince;
+                    busyMs += Clock.NowMs(time) - busySince;
                     if (busyMs < runTimeoutMs)
                     {
                         Arm(PausedMs);
@@ -544,7 +547,7 @@ internal static class WarmHostLoop
                     Started(uid);
                     if (runCaseBudget.TryGetValue(uid, out var b))
                     {
-                        inflight[uid] = (Environment.TickCount64, b);
+                        inflight[uid] = (Clock.NowMs(time), b);
                     }
                 },
                 OnCaseFinished = uid =>
@@ -557,7 +560,7 @@ internal static class WarmHostLoop
                     // Multi-row theories: each row's result slides the case's window.
                     if (uid is not null && inflight.TryGetValue(uid, out var e))
                     {
-                        inflight[uid] = (Environment.TickCount64, e.Budget);
+                        inflight[uid] = (Clock.NowMs(time), e.Budget);
                     }
 
                     // A host that never says a test started still gets its budget, by wall clock from the first result.
@@ -569,7 +572,7 @@ internal static class WarmHostLoop
                             Arm(runTimeoutMs);
                         }
                     }
-                    WorkerProtocol.Heartbeat(ipc, ref prgLast, cmd.MutantId, 200);
+                    WorkerProtocol.Heartbeat(ipc, time, ref prgLast, cmd.MutantId, 200);
                 },
             };
             MutantContext.EnvelopeCeiling = cmd.EnvelopeCeiling; // arm the cooperative envelope guard (0 = off)
@@ -589,15 +592,15 @@ internal static class WarmHostLoop
                     long idleLast = 0, ticksLast = 0;
                     while (true)
                     {
-                        await Task.Delay(100, wdStop.Token).ConfigureAwait(false);
-                        var now = Environment.TickCount64;
+                        await Task.Delay(TimeSpan.FromMilliseconds(100), time, wdStop.Token).ConfigureAwait(false);
+                        var now = Clock.NowMs(time);
                         // No test running: set-up, teardown or the gap between classes, which is not silence.
                         // Checked and written under the gate, so a start can't slip between them and be outdated.
                         lock (gate)
                         {
                             if (running.Count == 0 && !stopped)
                             {
-                                WorkerProtocol.Heartbeat(ipc, ref idleLast, $"{cmd.MutantId} {WorkerProtocol.IdleBeat}",
+                                WorkerProtocol.Heartbeat(ipc, time, ref idleLast, $"{cmd.MutantId} {WorkerProtocol.IdleBeat}",
                                     500);
                             }
 
@@ -635,7 +638,7 @@ internal static class WarmHostLoop
                                 }
                             }
                             Poison();
-                            await Task.Delay(500).ConfigureAwait(false);
+                            await Task.Delay(TimeSpan.FromMilliseconds(500), time).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
                             {
                                 onOverstayExit?.Invoke();
@@ -709,7 +712,7 @@ internal static class WarmHostLoop
             guardFirst = true;
         }
         int carriedFrom = CarriedExceptions.EndRun();
-        var runMs = System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds;
+        var runMs = time.GetElapsedTime(commandStarted).TotalMilliseconds;
         var guardKill = guardFirst && failed > 0 && !cancelled;
         var reach = cmd.MutantId == 0 ? Reach.Ran : ReachOf(rsink);
         var messageHash = rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null;
@@ -732,7 +735,7 @@ internal static class WarmHostLoop
             && failed > 0 && !cancelled && !guardKill && carriedFrom == 0
             && rsink.FirstFailedUid is { } killer)
         {
-            var replayStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            var replayStarted = time.GetTimestamp();
             // Bound every replay step to the reader's inactivity window so a silent replay hang hits the
             // watchdog's overstay callback (which emits RES with F) before the orchestrator gives up on silence.
             var replayBudget = caseBudget.TryGetValue(killer, out var kb) && kb > RunCommand.NoBudget
@@ -750,7 +753,7 @@ internal static class WarmHostLoop
             var replayRequested = new HashSet<string>(StringComparer.Ordinal) { killer };
 
             void OnReplayOverstay() => WriteRes(new CleanReplayOutcome(Passed: false,
-                System.Diagnostics.Stopwatch.GetElapsedTime(replayStarted).TotalMilliseconds));
+                time.GetElapsedTime(replayStarted).TotalMilliseconds));
 
             async Task<(bool Passed, bool CleanKill)> RunKillerOnceAsync(int activeMutantId)
             {
@@ -834,7 +837,7 @@ internal static class WarmHostLoop
             }
 
             cleanReplay = new CleanReplayOutcome(rPassed,
-                System.Diagnostics.Stopwatch.GetElapsedTime(replayStarted).TotalMilliseconds);
+                time.GetElapsedTime(replayStarted).TotalMilliseconds);
         }
 
         WriteRes(cleanReplay);

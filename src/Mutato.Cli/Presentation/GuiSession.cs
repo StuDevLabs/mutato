@@ -35,9 +35,10 @@ internal sealed class GuiSession : IAsyncDisposable
     /// <summary>The phases started and not yet done or failed, in the order they started.</summary>
     private readonly List<string> open = [];
 
-    private GuiSession(GuiFeed feed, GuiLauncher? window)
+    private GuiSession(GuiFeed feed, GuiLauncher? window, TimeProvider time)
     {
         Feed = feed;
+        Time = time;
         this.window = window;
         feed.SinkLost += name => Say(name == GuiLauncher.SinkName
             ? "  gui: window closed; the run carries on"
@@ -62,10 +63,17 @@ internal sealed class GuiSession : IAsyncDisposable
         get;
     }
 
+    /// <summary>The run's clock, which the feed and the run's UI read too.</summary>
+    public TimeProvider Time
+    {
+        get;
+    }
+
     /// <summary>Starts the session the flags ask for, writing <c>hello</c>, or returns null when they ask for none.
     /// A window that can't start and a feed file that can't be created are each said in a line, and leave the rest.
     /// </summary>
-    public static GuiSession? Start(bool window, string? feedPath, string title, int lanes, int coldSlots)
+    public static GuiSession? Start(bool window, string? feedPath, string title, int lanes, int coldSlots,
+        TimeProvider time)
     {
         if (!window && feedPath is null)
         {
@@ -104,7 +112,7 @@ internal sealed class GuiSession : IAsyncDisposable
             return null;
         }
 
-        var session = new GuiSession(new GuiFeed([.. outputs]), launched);
+        var session = new GuiSession(new GuiFeed(time, [.. outputs]), launched, time);
         session.Feed.Emit("hello", w =>
         {
             w.WriteNumber("schema", GuiFeed.Schema);
@@ -182,7 +190,7 @@ internal sealed class GuiSession : IAsyncDisposable
     /// thousands a build.</summary>
     public void Build(int done, int total, string project)
     {
-        var now = Environment.TickCount64;
+        var now = Clock.NowMs(Time);
         var last = Interlocked.Read(ref lastBuildTick);
         // The last project's finish always goes: it is the bar's full mark.
         if (done < total && (now - last < 100 || Interlocked.CompareExchange(ref lastBuildTick, now, last) != last))

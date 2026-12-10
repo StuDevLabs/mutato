@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Extensions.Time.Testing;
 using Mutato;
 using Mutato.Cli;
 
@@ -12,6 +13,7 @@ namespace Cli.Tests;
 public class DetachedRunTests
 {
     readonly string dir = Directory.CreateTempSubdirectory("mutato-detached-").FullName;
+    readonly FakeTimeProvider time = new(DateTimeOffset.Now);
 
     [After(Test)]
     public void DeleteDir() => Directory.Delete(dir, recursive: true);
@@ -23,19 +25,19 @@ public class DetachedRunTests
         Directory = dir,
         Scope = "all types",
         Args = ["--all"],
-        StartedAt = started ?? DateTimeOffset.Now,
+        StartedAt = started ?? time.GetLocalNow(),
     };
 
     [Test]
     public async Task A_status_reads_back_as_written_and_the_latest_run_is_found_by_its_start()
     {
         var older = RunStore.Create(dir, "20261101-000000-0000");
-        RunStore.Write(older, Status("20261101-000000-0000", RunPhase.Done, DateTimeOffset.Now.AddHours(-2)));
+        RunStore.Write(older, Status("20261101-000000-0000", RunPhase.Done, time.GetLocalNow().AddHours(-2)), time);
         var newer = RunStore.Create(dir, "20261102-000000-0000");
-        RunStore.Write(newer, Status("20261102-000000-0000", RunPhase.Done, DateTimeOffset.Now.AddHours(-1)) with
+        RunStore.Write(newer, Status("20261102-000000-0000", RunPhase.Done, time.GetLocalNow().AddHours(-1)) with
         {
             Totals = new ResultTotals { Killed = 3, Survived = 1, Score = 75 },
-        });
+        }, time);
 
         await Assert.That(RunStore.Find(dir, null)?.Status.Id).IsEqualTo("20261102-000000-0000");
         await Assert.That(RunStore.Find(dir, "20261101-000000-0000")?.Status.Phase).IsEqualTo(RunPhase.Done);
@@ -63,12 +65,12 @@ public class DetachedRunTests
         await gone.WaitForExitAsync();
         var status = Status("20261101-000000-0000") with { Pid = gone.Id };
 
-        var live = RunStore.Live(status);
+        var live = RunStore.Live(status, time);
 
         await Assert.That(live.Phase).IsEqualTo(RunPhase.Failed);
         await Assert.That(live.Outcome!).Contains("ended unexpectedly");
         // An ended run is never second-guessed.
-        await Assert.That(RunStore.Live(status with { Phase = RunPhase.Done }).Phase).IsEqualTo(RunPhase.Done);
+        await Assert.That(RunStore.Live(status with { Phase = RunPhase.Done }, time).Phase).IsEqualTo(RunPhase.Done);
     }
 
     [Test]
@@ -80,25 +82,37 @@ public class DetachedRunTests
             Pid = Environment.ProcessId,
             PidStartedAt = new DateTimeOffset(self.StartTime),
         };
-        await Assert.That(RunStore.Live(mine).Phase).IsEqualTo(RunPhase.Scoring);
+        await Assert.That(RunStore.Live(mine, time).Phase).IsEqualTo(RunPhase.Scoring);
 
         // A recycled pid: the process there started long after the run's did.
         var recycled = mine with { PidStartedAt = new DateTimeOffset(self.StartTime).AddHours(-3) };
-        await Assert.That(RunStore.Live(recycled).Phase).IsEqualTo(RunPhase.Failed);
+        await Assert.That(RunStore.Live(recycled, time).Phase).IsEqualTo(RunPhase.Failed);
 
         // No pid yet: `run --detach` is still starting it.
-        await Assert.That(RunStore.Live(Status("20261101-000000-0001", RunPhase.Starting)).Phase)
+        await Assert.That(RunStore.Live(Status("20261101-000000-0001", RunPhase.Starting), time).Phase)
             .IsEqualTo(RunPhase.Starting);
+    }
+
+    [Test]
+    public async Task A_run_with_no_pid_counts_as_starting_for_a_minute_and_then_as_failed()
+    {
+        var starting = Status("20261101-000000-0000", RunPhase.Starting);
+
+        time.Advance(TimeSpan.FromSeconds(59));
+        await Assert.That(RunStore.Live(starting, time).Phase).IsEqualTo(RunPhase.Starting);
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        await Assert.That(RunStore.Live(starting, time).Phase).IsEqualTo(RunPhase.Failed);
     }
 
     [Test]
     public async Task Prune_keeps_the_newest_ended_runs_and_any_run_still_going()
     {
-        var start = DateTimeOffset.Now.AddDays(-1);
+        var start = time.GetLocalNow().AddDays(-1);
         for (var i = 0; i < RunStore.KeepEnded + 3; i++)
         {
             var id = $"20261101-{i:000000}-0000";
-            RunStore.Write(RunStore.Create(dir, id), Status(id, RunPhase.Done, start.AddMinutes(i)));
+            RunStore.Write(RunStore.Create(dir, id), Status(id, RunPhase.Done, start.AddMinutes(i)), time);
         }
         using var self = Process.GetCurrentProcess();
         var going = RunStore.Create(dir, "20261031-000000-0000");
@@ -106,9 +120,9 @@ public class DetachedRunTests
         {
             Pid = Environment.ProcessId,
             PidStartedAt = new DateTimeOffset(self.StartTime),
-        });
+        }, time);
 
-        RunStore.Prune(dir);
+        RunStore.Prune(dir, time);
 
         var left = RunStore.List(dir).Select(r => r.Status.Id).ToList();
         await Assert.That(left.Count).IsEqualTo(RunStore.KeepEnded + 1);
@@ -123,12 +137,12 @@ public class DetachedRunTests
         Environment.SetEnvironmentVariable(EnvKnobs.CacheDir.Name, Path.Combine(dir, "cache"));
         try
         {
-            using (var first = RunLock.TryAcquire(dir, "run-a", "/runs/run-a", out _))
+            using (var first = RunLock.TryAcquire(dir, "run-a", "/runs/run-a", TimeProvider.System, out _))
             {
                 await Assert.That(first).IsNotNull();
                 await Assert.That(RunLock.Holder(dir)?.Id).IsEqualTo("run-a");
 
-                var second = RunLock.TryAcquire(dir, "run-b", "/runs/run-b", out var holder);
+                var second = RunLock.TryAcquire(dir, "run-b", "/runs/run-b", TimeProvider.System, out var holder);
 
                 await Assert.That(second).IsNull();
                 await Assert.That(holder?.Id).IsEqualTo("run-a");
@@ -136,7 +150,7 @@ public class DetachedRunTests
 
             // Released with its holder: the next run takes it.
             await Assert.That(RunLock.Holder(dir)).IsNull();
-            using var next = RunLock.TryAcquire(dir, "run-c", "/runs/run-c", out _);
+            using var next = RunLock.TryAcquire(dir, "run-c", "/runs/run-c", TimeProvider.System, out _);
             await Assert.That(next).IsNotNull();
         }
         finally
@@ -225,7 +239,7 @@ public class DetachedRunTests
     [Test]
     public async Task A_new_run_never_takes_a_folder_another_start_holds()
     {
-        var now = DateTimeOffset.Now;
+        var now = time.GetLocalNow();
         var taken = new HashSet<string>();
         for (var i = 0; i < 50; i++)
         {
@@ -239,15 +253,18 @@ public class DetachedRunTests
     public async Task A_cancel_is_kept_apart_from_the_status_and_read_by_the_end()
     {
         var runDir = RunStore.Create(dir, "20261101-000000-0000");
-        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting, DateTimeOffset.Now.AddHours(-1)));
+        RunStore.Write(
+            runDir,
+            Status("20261101-000000-0000", RunPhase.Starting, time.GetLocalNow().AddHours(-1)),
+            time);
 
-        RunStore.RequestCancel(runDir);
+        RunStore.RequestCancel(runDir, time);
 
         // A run that never got going, and whose starter is gone, reads as the cancel it was.
-        await Assert.That(RunStore.Live(RunStore.Read(runDir)!).Phase).IsEqualTo(RunPhase.Cancelled);
+        await Assert.That(RunStore.Live(RunStore.Read(runDir)!, time).Phase).IsEqualTo(RunPhase.Cancelled);
         // And a run that ended on the build's own failure after a cancel ends as cancelled.
-        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Build));
-        DetachedRun.Finish(runDir, 1, cancelRequested: false);
+        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Build), time);
+        DetachedRun.Finish(runDir, 1, cancelRequested: false, time);
         await Assert.That(RunStore.Read(runDir)!.Phase).IsEqualTo(RunPhase.Cancelled);
     }
 
@@ -271,9 +288,9 @@ public class DetachedRunTests
             Problem = problem,
             Report = phase == RunPhase.Scoring ? "/r.html" : null,
             Totals = phase == RunPhase.Scoring ? new ResultTotals { Killed = 3, Survived = 1, Score = 75 } : null,
-        });
+        }, time);
 
-        DetachedRun.Finish(runDir, exitCode, cancelled);
+        DetachedRun.Finish(runDir, exitCode, cancelled, time);
 
         var status = RunStore.Read(runDir)!;
         await Assert.That(status.Phase).IsEqualTo(finalPhase);
@@ -287,13 +304,13 @@ public class DetachedRunTests
     public async Task A_run_with_nothing_to_mutate_says_why_in_its_outcome()
     {
         var runDir = RunStore.Create(dir, "20261101-000000-0000");
-        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting));
-        using (var reporter = RunReporter.Start(runDir))
+        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting), time);
+        using (var reporter = RunReporter.Start(runDir, time))
         {
             reporter.NothingToMutate("no .cs changes since main, merge-base 1a2b3c4d5e6f");
         }
 
-        DetachedRun.Finish(runDir, ExitCodes.Completed, cancelRequested: false);
+        DetachedRun.Finish(runDir, ExitCodes.Completed, cancelRequested: false, time);
 
         var status = RunStore.Read(runDir)!;
         await Assert.That(status.Phase).IsEqualTo(RunPhase.Done);
@@ -314,7 +331,7 @@ public class DetachedRunTests
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("echo to-out; echo to-err >&2; exit 3");
 
-        var (code, killed, logFailed) = await DetachedRun.RunLoggedAsync(psi, log);
+        var (code, killed, logFailed) = await DetachedRun.RunLoggedAsync(psi, log, TimeProvider.System);
 
         await Assert.That(code).IsEqualTo(3);
         await Assert.That(killed).IsFalse();
@@ -344,7 +361,11 @@ public class DetachedRunTests
         try
         {
             var (code, killed, logFailed) =
-                await DetachedRun.RunLoggedAsync(psi, log, drainWait: TimeSpan.FromMilliseconds(500));
+                await DetachedRun.RunLoggedAsync(
+                    psi,
+                    log,
+                    TimeProvider.System,
+                    drainWait: TimeSpan.FromMilliseconds(500));
 
             await Assert.That(code).IsEqualTo(4);
             await Assert.That(killed).IsFalse();
@@ -388,7 +409,7 @@ public class DetachedRunTests
         using var grace = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
         var clock = Stopwatch.StartNew();
 
-        var (_, killed, _) = await DetachedRun.RunLoggedAsync(psi, log, grace.Token);
+        var (_, killed, _) = await DetachedRun.RunLoggedAsync(psi, log, TimeProvider.System, grace.Token);
 
         await Assert.That(killed).IsTrue();
         await Assert.That(clock.Elapsed).IsLessThan(TimeSpan.FromSeconds(30));
@@ -399,9 +420,9 @@ public class DetachedRunTests
     public async Task A_run_killed_after_the_grace_reads_as_cancelled_with_its_results_in_doubt()
     {
         var runDir = RunStore.Create(dir, "20261101-000000-0000");
-        RunStore.Write(runDir, Status("20261101-000000-0000"));
+        RunStore.Write(runDir, Status("20261101-000000-0000"), time);
 
-        DetachedRun.Finish(runDir, 137, cancelRequested: true, killedAfterGrace: true);
+        DetachedRun.Finish(runDir, 137, cancelRequested: true, time, killedAfterGrace: true);
 
         var status = RunStore.Read(runDir)!;
         await Assert.That(status.Phase).IsEqualTo(RunPhase.Cancelled);
@@ -413,14 +434,14 @@ public class DetachedRunTests
     {
         // A status.json checked into a repo: pid 1, no recorded start, a start time far in the future.
         var runDir = RunStore.Create(dir, "20261101-000000-0000");
-        var forged = Status("20261101-000000-0000", RunPhase.Scoring, DateTimeOffset.Now.AddYears(5)) with { Pid = 1 };
-        RunStore.Write(runDir, forged);
+        var forged = Status("20261101-000000-0000", RunPhase.Scoring, time.GetLocalNow().AddYears(5)) with { Pid = 1 };
+        RunStore.Write(runDir, forged, time);
 
-        await Assert.That(RunStore.IsAlive(forged)).IsFalse();
-        await Assert.That(RunStore.IsAlive(forged with { Pid = null })).IsFalse();
-        await Assert.That(DetachedRun.IsSupervisor(forged)).IsFalse();
+        await Assert.That(RunStore.IsAlive(forged, time)).IsFalse();
+        await Assert.That(RunStore.IsAlive(forged with { Pid = null }, time)).IsFalse();
+        await Assert.That(DetachedRun.IsSupervisor(forged, time)).IsFalse();
         // So cancel signals nothing: it finds the run already over.
-        var after = await DetachedRun.CancelAsync(runDir, forged, TimeSpan.FromSeconds(1), backstop: true);
+        var after = await DetachedRun.CancelAsync(runDir, forged, TimeSpan.FromSeconds(1), backstop: true, time);
         await Assert.That(RunPhase.IsFinal(after.Phase)).IsTrue();
     }
 
@@ -428,9 +449,9 @@ public class DetachedRunTests
     public async Task A_run_whose_log_could_not_be_written_says_so()
     {
         var runDir = RunStore.Create(dir, "20261101-000000-0000");
-        RunStore.Write(runDir, Status("20261101-000000-0000"));
+        RunStore.Write(runDir, Status("20261101-000000-0000"), time);
 
-        DetachedRun.Finish(runDir, 0, cancelRequested: false, logFailed: true);
+        DetachedRun.Finish(runDir, 0, cancelRequested: false, time, logFailed: true);
 
         await Assert.That(RunStore.Read(runDir)!.Outcome!).Contains("the log is incomplete");
     }
@@ -440,9 +461,9 @@ public class DetachedRunTests
     {
         // The holder's run folder is in another worktree of the clone.
         using var held = RunLock.TryAcquire(dir, "20261101-000000-0000",
-            Path.Combine("/elsewhere", "wt", ".mutato", "runs", "20261101-000000-0000"), out _);
+            Path.Combine("/elsewhere", "wt", ".mutato", "runs", "20261101-000000-0000"), TimeProvider.System, out _);
 
-        var result = DetachedRun.Start(dir, ["run"], "all types");
+        var result = await DetachedRun.StartAsync(dir, ["run"], "all types", time);
 
         await Assert.That(result.Id).IsNull();
         await Assert.That(result.Refusal!).Contains("20261101-000000-0000");
@@ -462,7 +483,7 @@ public class DetachedRunTests
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("echo one; echo two >&2; exit 2");
 
-        var (code, killed, logFailed) = await DetachedRun.RunLoggedAsync(psi, "/dev/full");
+        var (code, killed, logFailed) = await DetachedRun.RunLoggedAsync(psi, "/dev/full", TimeProvider.System);
 
         await Assert.That(code).IsEqualTo(2);
         await Assert.That(killed).IsFalse();
@@ -474,10 +495,10 @@ public class DetachedRunTests
     public async Task A_suites_name_shows_only_with_its_own_sweeps_counts()
     {
         var runDir = RunStore.Create(dir, "20261101-000000-0000");
-        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting));
-        using var reporter = RunReporter.Start(runDir);
+        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting), time);
+        using var reporter = RunReporter.Start(runDir, time);
         reporter.Catalog(10);
-        reporter.SweepStarted(4, 0, new SweepEta(new Dictionary<int, double>(), 0, 0, 1));
+        reporter.SweepStarted(4, 0, new SweepEta(new Dictionary<int, double>(), 0, 0, 1, TimeProvider.System));
         reporter.WarmFinished();
 
         // The next suite is named before its sweep starts: the counts still shown are the last suite's.
@@ -485,7 +506,7 @@ public class DetachedRunTests
         reporter.Enter(RunPhase.Baseline);
         await Assert.That(RunStore.Read(runDir)!.Progress!.Suite).IsNull();
 
-        reporter.SweepStarted(6, 0, new SweepEta(new Dictionary<int, double>(), 0, 0, 1));
+        reporter.SweepStarted(6, 0, new SweepEta(new Dictionary<int, double>(), 0, 0, 1, TimeProvider.System));
         var progress = RunStore.Read(runDir)!.Progress!;
         await Assert.That(progress.Suite).IsEqualTo("2/2 Other.Tests");
         await Assert.That(progress.WarmDone).IsEqualTo(0);
@@ -497,9 +518,9 @@ public class DetachedRunTests
     public async Task The_reporter_keeps_the_status_current_through_the_runs_events()
     {
         var runDir = RunStore.Create(dir, "20261101-000000-0000");
-        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting));
+        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting), time);
 
-        using (var reporter = RunReporter.Start(runDir))
+        using (var reporter = RunReporter.Start(runDir, time))
         {
             await Assert.That(RunStore.Read(runDir)!.Phase).IsEqualTo(RunPhase.Setup);
             reporter.Enter(RunPhase.Build);
@@ -530,7 +551,7 @@ public class DetachedRunTests
         };
 
         var lines = RunCommands.Describe(
-            RunStatusView.Of(runDir, status),
+            RunStatusView.Of(runDir, status, time),
             dir,
             status.StartedAt.AddMinutes(2)).ToList();
 

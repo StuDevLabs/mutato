@@ -182,7 +182,7 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         // separates "mutato's host did not bind this suite" from "this suite has no tests" —
         // the one distinction the empty baseline cannot make on its own.
         await ServerModeProbe.ReportAsync(suite.Tests, suite.TestDir, ServerModeProbe.Refusal.EmptyBaseline,
-            abort.Token, suite.Plan.Selection);
+            suite.Plan.Time, abort.Token, suite.Plan.Selection);
         return 1;
     }
 
@@ -302,7 +302,7 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
     /// cold, warm, warm-first or off-flow, and which no test covers (recorded NoCoverage). Reads this suite's view
     /// of the run history (<paramref name="historyFile"/>, keyed by <paramref name="historyKeys"/>).</summary>
     public void Route(RunUi ui, IReadOnlyList<Mutant> catalog, RunHistory? historyFile,
-        Dictionary<int, ulong>? historyKeys, Stopwatch sw)
+        Dictionary<int, ulong>? historyKeys, long runBegan)
     {
         var baseline = Baseline;
         Data = CoverageMap.Load(baseline.CovFile);
@@ -358,7 +358,7 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
                 "  ! --recheck: the second unmutated pass did not complete — no idempotence check, no first-touch scan");
         }
 
-        TCoverage = sw.Elapsed;
+        TCoverage = suite.Plan.Time.GetElapsedTime(runBegan);
         if (ui.WantsCoverage)
         {
             // Named tests only: the sentinel is code run outside any test, which routes a mutant but is no test.

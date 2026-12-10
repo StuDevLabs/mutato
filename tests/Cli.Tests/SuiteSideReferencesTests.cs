@@ -39,6 +39,13 @@ public class SuiteSideReferencesTests
         ["Mutato.VsTestDriver"] = new() { ["Microsoft.TestPlatform.ObjectModel"] = "17.0.0" },
     };
 
+    /// <summary>Analyzers a suite-side project may reference: they run in the compiler and ship nothing, so long as
+    /// the reference keeps them private.</summary>
+    static readonly HashSet<string> BuildOnly = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft.CodeAnalysis.BannedApiAnalyzers",
+    };
+
     [Test]
     public async Task Suite_side_projects_reference_only_their_minimum_framework_versions()
     {
@@ -51,6 +58,12 @@ public class SuiteSideReferencesTests
             {
                 var id = (string?)reference.Attribute("Include") ?? (string?)reference.Attribute("Update") ?? "";
                 var version = (string?)reference.Attribute("Version") ?? (string?)reference.Element("Version") ?? "";
+                if (BuildOnly.Contains(id) && string.Equals((string?)reference.Attribute("PrivateAssets"), "all",
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 seen.Add(id);
                 if (!allowed.TryGetValue(id, out var expected))
                 {

@@ -277,7 +277,7 @@ public class SurvivorsQueryTests
         await Assert.That(results.Mutants.Count(m => RunQueries.GroupOf(m) == RunQueries.Groups.Untrusted)).IsEqualTo(
             1);
         FinishedRun(results);
-        var (page, error) = RunQueries.Survivors(dir, null);
+        var (page, error) = RunQueries.Survivors(dir, null, TimeProvider.System);
         await Assert.That(error).IsNull();
         await Assert.That(RunQueries.Describe(page!).First())
             .Contains("1 survived").And.Contains("1 survivor not verified: first touch, over the reroute budget");
@@ -298,7 +298,7 @@ public class SurvivorsQueryTests
             new Dictionary<int, string[]>(), new Dictionary<string, double>(), ReportTests.None, [], null, "Calc.dll", 0,
             aborted: false);
         FinishedRun(results);
-        var (page, _) = RunQueries.Survivors(dir, null);
+        var (page, _) = RunQueries.Survivors(dir, null, TimeProvider.System);
 
         await Assert.That(RunQueries.Describe(page!).First())
             .Contains("no verified score: all 3 survivors are unverified —").And.DoesNotContain("score 0%");
@@ -341,12 +341,12 @@ public class SurvivorsQueryTests
             Args = [],
             StartedAt = DateTimeOffset.Now,
             Totals = new ResultTotals { Killed = 8, Survived = 2, NoCoverage = 10, Score = 80 },
-        });
+        }, TimeProvider.System);
 
         var loaded = RunResults.Read(runDir);
         await Assert.That(loaded?.Totals.Score).IsEqualTo(40);
         await Assert.That(RunStore.Read(runDir)?.Totals?.Score).IsEqualTo(40);
-        var (page, error) = RunQueries.Survivors(dir, "legacy-run");
+        var (page, error) = RunQueries.Survivors(dir, "legacy-run", TimeProvider.System);
         await Assert.That(error).IsNull();
         await Assert.That(RunQueries.Describe(page!).First()).Contains("score 40%");
     }
@@ -362,7 +362,7 @@ public class SurvivorsQueryTests
             Scope = "all types",
             Args = [],
             StartedAt = DateTimeOffset.Now,
-        });
+        }, TimeProvider.System);
         results.Write(runDir);
         return runDir;
     }
@@ -383,7 +383,7 @@ public class SurvivorsQueryTests
             .ToList();
         FinishedRun(Results((MutantStatus.Survived, null)) with { Mutants = many });
 
-        var (page, error) = RunQueries.Survivors(dir, null);
+        var (page, error) = RunQueries.Survivors(dir, null, TimeProvider.System);
 
         await Assert.That(error).IsNull();
         var survived = page!.Groups.Single(g => g.Name == RunQueries.Groups.Survived);
@@ -392,10 +392,10 @@ public class SurvivorsQueryTests
         await Assert.That(page.Guidance).Contains("signal, not a hard rule");
 
         // Asking for more than the cap gets the cap; a group and a file glob narrow it.
-        var (big, _) = RunQueries.Survivors(dir, null, limit: 10_000);
+        var (big, _) = RunQueries.Survivors(dir, null, TimeProvider.System, limit: 10_000);
         await Assert.That(big!.Groups.Single(g => g.Name == RunQueries.Groups.Survived).Items.Count)
             .IsEqualTo(RunQueries.MaxLimit);
-        var (other, _) = RunQueries.Survivors(dir, null, files: "Other.cs", group: RunQueries.Groups.Survived,
+        var (other, _) = RunQueries.Survivors(dir, null, TimeProvider.System, files: "Other.cs", group: RunQueries.Groups.Survived,
             offset: 120);
         await Assert.That(other!.Groups.Count).IsEqualTo(1);
         await Assert.That(other.Groups[0].Total).IsEqualTo(125);
@@ -407,7 +407,7 @@ public class SurvivorsQueryTests
     [Test]
     public async Task A_run_with_nothing_to_list_says_why()
     {
-        await Assert.That(RunQueries.Survivors(dir, null).Error!).Contains("no detached runs");
+        await Assert.That(RunQueries.Survivors(dir, null, TimeProvider.System).Error!).Contains("no detached runs");
 
         var runDir = RunStore.Create(dir, "20261101-000000-0000");
         RunStore.Write(runDir, new RunStatus
@@ -418,9 +418,10 @@ public class SurvivorsQueryTests
             Scope = "all types",
             Args = [],
             StartedAt = DateTimeOffset.Now,
-        });
-        await Assert.That(RunQueries.Survivors(dir, null).Error!).Contains("still in starting");
-        await Assert.That(RunQueries.Survivors(dir, null, group: "nope").Error!).Contains("unknown group");
+        }, TimeProvider.System);
+        await Assert.That(RunQueries.Survivors(dir, null, TimeProvider.System).Error!).Contains("still in starting");
+        await Assert.That(RunQueries.Survivors(dir, null, TimeProvider.System, group: "nope").Error!).Contains(
+            "unknown group");
     }
 
     [Test]
@@ -438,7 +439,7 @@ public class SurvivorsQueryTests
     [Test]
     public async Task The_setup_names_what_a_run_would_use_without_building()
     {
-        var setup = RunQueries.DescribeSetup(dir);
+        var setup = RunQueries.DescribeSetup(dir, TimeProvider.System);
         await Assert.That(setup.Source).IsEqualTo("none");
         await Assert.That(setup.Problem).IsNotNull();
         await Assert.That(setup.Config).IsNull();
@@ -447,7 +448,7 @@ public class SurvivorsQueryTests
         File.WriteAllText(
             MutatoDir.ConfigPath(dir),
             """{ "projects": ["src/Lib.csproj"], "test-projects": ["test/Lib.Tests.csproj"] }""");
-        setup = RunQueries.DescribeSetup(dir);
+        setup = RunQueries.DescribeSetup(dir, TimeProvider.System);
         await Assert.That(setup.Source).IsEqualTo("config");
         await Assert.That(setup.Targets).IsEquivalentTo(["src/Lib.csproj"]);
         await Assert.That(setup.Suites.Single().Project).IsEqualTo("test/Lib.Tests.csproj");
@@ -465,13 +466,13 @@ public class SurvivorsQueryTests
             </Project>
             """);
         File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "test-projects": ["test/Lib.Tests.csproj"] }""");
-        setup = RunQueries.DescribeSetup(dir);
+        setup = RunQueries.DescribeSetup(dir, TimeProvider.System);
         await Assert.That(setup.Targets).IsEmpty();
         await Assert.That(setup.Problem!).Contains("no single target can be derived from test/Lib.Tests.csproj");
 
         // A prebuilt tests assembly with no project: no target, which a run refuses.
         File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "test-assembly": "bin/Lib.Tests.dll" }""");
-        await Assert.That(RunQueries.DescribeSetup(dir).Problem!).Contains("no project");
+        await Assert.That(RunQueries.DescribeSetup(dir, TimeProvider.System).Problem!).Contains("no project");
 
         // Two targets, one test project that reaches only one of them: a run refuses that too.
         foreach (var name in new[] { "A", "B" })
@@ -489,14 +490,15 @@ public class SurvivorsQueryTests
             """);
         File.WriteAllText(MutatoDir.ConfigPath(dir),
             """{ "projects": ["src/A/A.csproj", "src/B/B.csproj"], "test-projects": ["test/Lib.Tests.csproj"] }""");
-        await Assert.That(RunQueries.DescribeSetup(dir).Problem!).Contains("doesn't reference B.csproj");
+        await Assert.That(RunQueries.DescribeSetup(dir, TimeProvider.System).Problem!).Contains(
+            "doesn't reference B.csproj");
 
         File.WriteAllText(MutatoDir.ConfigPath(dir), "{ not json");
-        await Assert.That(RunQueries.DescribeSetup(dir).ConfigProblem).IsNotNull();
+        await Assert.That(RunQueries.DescribeSetup(dir, TimeProvider.System).ConfigProblem).IsNotNull();
 
         // A pre-release key name: Load refuses the run, so the setup says so rather than describing discovery's pick.
         File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "project": ["src/A/A.csproj"], "tf": "net8.0" }""");
-        await Assert.That(RunQueries.DescribeSetup(dir).ConfigProblem!)
+        await Assert.That(RunQueries.DescribeSetup(dir, TimeProvider.System).ConfigProblem!)
             .Contains("'project' was renamed to 'projects'; 'tf' was renamed to 'target-framework'");
     }
 

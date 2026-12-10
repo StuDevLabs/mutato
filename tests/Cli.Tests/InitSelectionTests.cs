@@ -513,7 +513,7 @@ public class InitSelectionTests : IDisposable
         var err = new StringWriter();
 
         var picked = ProjectPicker.ForRun(_root, err);
-        var setup = RunQueries.DescribeSetup(_root);
+        var setup = RunQueries.DescribeSetup(_root, TimeProvider.System);
         var yesErr = new StringWriter();
         var yes = ProjectPicker.ResolveSets(_root, null, null, plain: true, yesErr, yes: true);
 
@@ -899,7 +899,7 @@ public class InitSelectionTests : IDisposable
     {
         TwoLibrariesRepo();
 
-        var setup = RunQueries.DescribeSetup(_root);
+        var setup = RunQueries.DescribeSetup(_root, TimeProvider.System);
 
         await Assert.That(setup.Source).IsEqualTo("defaults");
         await Assert.That(setup.Problem).IsNull();

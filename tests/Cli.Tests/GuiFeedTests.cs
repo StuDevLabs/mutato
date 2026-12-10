@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Time.Testing;
 using Mutato;
 using Mutato.Cli;
 
@@ -140,7 +141,7 @@ public class GuiFeedTests
     public async Task Each_event_is_one_line_with_ev_then_ms_in_snake_case()
     {
         var sink = new MemoryStream();
-        var feed = new GuiFeed(("mem", sink));
+        var feed = new GuiFeed(TimeProvider.System, ("mem", sink));
         feed.Emit("hello", w => w.WriteNumber("cold_slots", 2));
         feed.Emit("note", w => w.WriteString("text", "multi\nline ← \"quoted\""));
         feed.Emit("end", w => w.WriteNumber("exit_code", 0));
@@ -175,7 +176,7 @@ public class GuiFeedTests
     public async Task Lines_from_many_threads_stay_in_the_order_of_their_ms()
     {
         var sink = new MemoryStream();
-        var feed = new GuiFeed(("mem", sink));
+        var feed = new GuiFeed(TimeProvider.System, ("mem", sink));
         await Task.WhenAll(Enumerable.Range(0, 8).Select(lane => Task.Run(() =>
         {
             for (var i = 0; i < 200; i++)
@@ -194,7 +195,7 @@ public class GuiFeedTests
     public async Task A_broken_sink_is_dropped_once_and_the_others_carry_on()
     {
         var good = new MemoryStream();
-        var feed = new GuiFeed(("window", new FailingStream()), ("file", good));
+        var feed = new GuiFeed(TimeProvider.System, ("window", new FailingStream()), ("file", good));
         var lost = new List<string>();
         feed.SinkLost += lost.Add;
 
@@ -218,7 +219,10 @@ public class GuiFeedTests
         // it only by keeping up. Each line is waited onto it before the next is sent: on a busy box its drain thread
         // can start late, and a backlog it built up meanwhile would drop it too.
         var good = new SignallingStream();
-        var feed = new GuiFeed(("window", new StalledStream()), ("file", good)) { MaxBacklog = 4_000 };
+        var feed = new GuiFeed(TimeProvider.System, ("window", new StalledStream()), ("file", good))
+        {
+            MaxBacklog = 4_000
+        };
         var lost = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         feed.SinkLost += name => lost.TrySetResult(name);
 
@@ -239,7 +243,7 @@ public class GuiFeedTests
         // A run that keeps the pool busy must not starve the drain until close gives up on it, losing the whole feed
         // file: the drain writes synchronously from its own thread, so nothing it does waits on the pool.
         var sink = new PoolWatchingStream();
-        var feed = new GuiFeed(("mem", sink));
+        var feed = new GuiFeed(TimeProvider.System, ("mem", sink));
         for (var i = 0; i < 20; i++)
         {
             feed.Emit("warm", w => w.WriteNumber("id", i));
@@ -326,7 +330,13 @@ public class GuiFeedTests
                 "class X\r\n{\r\n    int F(int a, int b) { if (a > b) return 1; return 0; }\r\n}\r\n");
             var catalog = new[] { M(1, source), M(2, source), M(3, source, method: ".cctor") };
 
-            await using var session = GuiSession.Start(window: false, feedPath, "X ← X.Tests", lanes: 2, coldSlots: 1)!;
+            await using var session = GuiSession.Start(
+                window: false,
+                feedPath,
+                "X ← X.Tests",
+                lanes: 2,
+                coldSlots: 1,
+                TimeProvider.System)!;
             var inner = new RecordingUi();
             var ui = new GuiRunUi(inner, session);
 
@@ -335,7 +345,12 @@ public class GuiFeedTests
             ui.BaselineStarted();
             ui.BaselineResult(true, 4, 0, 4);
             ui.CoverageKnown([2], new Dictionary<int, int> { [1] = 3 });
-            ui.SweepStarted(1, 1, 1, 15000, new SweepEta(new Dictionary<int, double> { [1] = 10 }, 1, 100, 1));
+            ui.SweepStarted(
+                1,
+                1,
+                1,
+                15000,
+                new SweepEta(new Dictionary<int, double> { [1] = 10 }, 1, 100, 1, TimeProvider.System));
             ui.WarmStarted(1, catalog[0]);
             ui.WarmFinished(1, catalog[0], MutantStatus.Killed, coopTimeout: false, hardKill: false);
             ui.WarmRequeued(1, catalog[0]);
@@ -428,9 +443,47 @@ public class GuiFeedTests
     }
 
     [Test]
+    public async Task The_feed_its_estimate_and_its_phases_keep_the_runs_clock()
+    {
+        var dir = Scratch();
+        try
+        {
+            var feedPath = Path.Combine(dir, "run.feed.jsonl");
+            var time = new FakeTimeProvider();
+            await using var session = GuiSession.Start(window: false, feedPath, "t", lanes: 1, coldSlots: 1, time)!;
+            var ui = new GuiRunUi(new RecordingUi(), session);
+            var eta = new SweepEta(new Dictionary<int, double> { [1] = 10, [2] = 10 }, 0, 100, 1, time);
+
+            ui.SweepStarted(2, 0, 0, 15000, eta);
+            time.Advance(TimeSpan.FromMilliseconds(SweepEta.MinWarmMs));
+            eta.WarmFinished(1, 1, SweepEta.MinWarmMs);
+            // The estimate is read once a second, and has a reading from the next second on.
+            time.Advance(TimeSpan.FromSeconds(1));
+            await ui.SweepDone();
+            await ui.StopAsync();
+            session.End(0);
+            await session.DisposeAsync();
+
+            var lines = Lines(File.ReadAllBytes(feedPath));
+            var estimate = lines.Single(l => l["ev"]!.GetValue<string>() == "eta");
+            await Assert.That(estimate["ms"]!.GetValue<double>()).IsEqualTo(SweepEta.MinWarmMs + 1000);
+            await Assert.That(estimate["left_ms"]!.GetValue<double>()).IsGreaterThan(0);
+            var sweepDone = lines.Single(l => l["ev"]!.GetValue<string>() == "phase"
+                && l["name"]!.GetValue<string>() == "sweep" && l["state"]!.GetValue<string>() == "done");
+            await Assert.That(sweepDone["detail"]!.GetValue<string>()).IsEqualTo(
+                RunCards.Seconds((SweepEta.MinWarmMs + 1000) / 1000));
+            await Assert.That(lines[^1]["ms"]!.GetValue<double>()).IsEqualTo(SweepEta.MinWarmMs + 1000);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Neither_flag_starts_no_session()
     {
-        await Assert.That(GuiSession.Start(window: false, feedPath: null, "t", 1, 1)).IsNull();
+        await Assert.That(GuiSession.Start(window: false, feedPath: null, "t", 1, 1, TimeProvider.System)).IsNull();
         await Assert.That(GuiSession.Current).IsNull();
     }
 

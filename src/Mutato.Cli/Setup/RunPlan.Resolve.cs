@@ -13,7 +13,7 @@ internal sealed partial record RunPlan
     // A config list as the comma-joined value its flag takes (--files, --test-class).
     private static string? Joined(string[]? values) => values is { Length: > 0 } ? string.Join(',', values) : null;
 
-    internal static RunPlan? Resolve(MutateOptions opts)
+    internal static RunPlan? Resolve(MutateOptions opts, TimeProvider time)
     {
         // --timeout default: the warm-phase per-mutant budget ceiling, in seconds.
         const int DefaultTimeoutSec = 10;
@@ -201,6 +201,7 @@ internal sealed partial record RunPlan
             Path.GetDirectoryName(project)!,
             opts.Wrapper,
             RunUi.IsPlain(opts.Plain),
+            time,
             sharedOutput,
             configuration);
         if (testsProject is not null)
@@ -244,6 +245,7 @@ internal sealed partial record RunPlan
                         Path.GetDirectoryName(project)!,
                         opts.Wrapper,
                         RunUi.IsPlain(opts.Plain),
+                        time,
                         sharedOutput,
                         configuration);
                 }
@@ -314,7 +316,10 @@ internal sealed partial record RunPlan
             Optimize: !opts.NoOptimize && (config.Optimize ?? true),
             SuitesFound: suitesFound,
             TargetsFound: targetsFound,
-            TestsTf: testsTf);
+            TestsTf: testsTf)
+        {
+            Time = time,
+        };
 
         // A set flag the target's front-end cannot act on must say so BEFORE anything
         // builds — the alternative is a run that reports success while the flag silently

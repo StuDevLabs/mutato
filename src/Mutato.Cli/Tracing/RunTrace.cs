@@ -47,6 +47,11 @@ internal static class RunTrace
 
     private static readonly ActivitySource Source = new(SourceName);
 
+    /// <summary>The clock <see cref="Activity"/> stamps every span with. It takes no <see cref="TimeProvider"/>, so a
+    /// time that goes into a span beside them (<see cref="Past"/>, the trace's header) is read from this one.
+    /// </summary>
+    public static TimeProvider SpanClock => TimeProvider.System;
+
     /// <summary>Where the compiler wrappers leave their timings, and whether to attach the build logger.
     /// Null unless a trace file is being written, so a run that only asked for the verdict log builds
     /// exactly as an untraced one does.</summary>
@@ -346,12 +351,12 @@ internal static class RunTrace
 
     /// <summary>What a coverage pass went through, and how it ended, for naming a hang. Fed each
     /// line the reader saw on its way to the reply, and adds no reader or timer of its own.</summary>
-    public sealed class SuitePassObserver(Activity phase)
+    public sealed class SuitePassObserver(Activity phase, TimeProvider time)
     {
         private const long ProgressEveryMs = 5000;
 
-        private long lastProgressAt = Environment.TickCount64;
-        private long lastProgressEventAt;
+        private long lastProgressAt = Clock.NowMs(time);
+        private long lastProgressEventAt = Clock.NowMs(time) - ProgressEveryMs;
         private int lastDone;
         private string? lastHeartbeat;
 
@@ -359,7 +364,7 @@ internal static class RunTrace
         {
             if (line.StartsWith("PRG ", StringComparison.Ordinal) && int.TryParse(line.AsSpan(4), out var done))
             {
-                var now = Environment.TickCount64;
+                var now = Clock.NowMs(time);
                 lastProgressAt = now;
                 lastDone = done;
                 if (now - lastProgressEventAt >= ProgressEveryMs)
@@ -393,7 +398,7 @@ internal static class RunTrace
             phase.SetTag("crashed", end.Reply is null && !end.Hung);
             phase.SetTag("silence_limit_ms", silence.TotalMilliseconds);
             phase.SetTag("last_progress_done", lastDone);
-            phase.SetTag("since_last_progress_ms", Environment.TickCount64 - lastProgressAt);
+            phase.SetTag("since_last_progress_ms", Clock.NowMs(time) - lastProgressAt);
             phase.SetTag("last_heartbeat", lastHeartbeat);
             if (end.Running is { } r)
             {
@@ -405,9 +410,9 @@ internal static class RunTrace
         }
     }
 
-    public static SuitePassObserver? ObservePass(Activity? phase) => phase is null
+    public static SuitePassObserver? ObservePass(Activity? phase, TimeProvider time) => phase is null
         ? null
-        : new SuitePassObserver(phase);
+        : new SuitePassObserver(phase, time);
 
     /// <summary>The failures a pass wrote to its sidecar, which holds at most
     /// <see cref="RunSink.MaxFailures"/>. Only read when tracing: an untraced run reads the file only

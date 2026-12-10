@@ -56,9 +56,9 @@ internal static class HistoryReuse
     /// once per target and says it once).</param>
     public static TestCodeFingerprint? FingerprintTestCode(string tests, IReadOnlyList<string> targetFileNames,
         CoverageData coverage,
-        RunUi? ui, string? testsProjectDir)
+        RunUi? ui, string? testsProjectDir, TimeProvider time)
     {
-        var sw = Stopwatch.StartNew();
+        var began = time.GetTimestamp();
         var diag = new StringWriter();
         var code = TestCodeFingerprint.TryOpen(tests, targetFileNames, diag, testsProjectDir);
         if (diag.ToString().TrimEnd() is { Length: > 0 } problem)
@@ -75,7 +75,7 @@ internal static class HistoryReuse
         {
             code.Of(name);
         }
-        ui?.Note($"  history   : test code hashed in {sw.Elapsed.TotalSeconds:F1}s — {code.ByOwnCode:N0} test(s) by their own code, "
+        ui?.Note($"  history   : test code hashed in {time.GetElapsedTime(began).TotalSeconds:F1}s — {code.ByOwnCode:N0} test(s) by their own code, "
             + $"{code.ByAllCode:N0} by all the test code (a name not tied to one method)"
             + (code.Unreadable > 0
                 ? $"; {code.Unreadable:N0} method(s) couldn't be read and are compared by their raw bytes"
@@ -123,12 +123,11 @@ internal static class HistoryReuse
     /// is compared with the history when the run ends. <paramref name="decisionOf"/> is how this run decides a mutant,
     /// for its entry to be checked against: a survivor's entry by every suite that would run it (ADR 0002).</summary>
     public static ReuseOutcome Reuse(LoadedHistory history, List<Mutant> warmCovered, List<Mutant> cold,
-        Func<Mutant, HistoryEntry, SuiteDecision> decisionOf, int timeoutSec, VerdictLedger ledger, RunUi ui)
+        Func<Mutant, HistoryEntry, SuiteDecision> decisionOf, int timeoutSec, VerdictLedger ledger, RunUi ui, int today)
     {
         var reused = new HashSet<int>();
         var rechecked = new Dictionary<int, HistoryVerdict>();
         int survivors = 0, kills = 0, hangs = 0, due = 0, oldest = 0;
-        var today = RunHistory.Today;
         foreach (var m in warmCovered.Concat(cold))
         {
             if (!history.Keys.TryGetValue(m.Id, out var key) || !history.File.Entries.TryGetValue(key, out var e))
@@ -345,11 +344,11 @@ internal static class HistoryReuse
     public static void Save(RunUi ui, LoadedHistory history,
         IReadOnlyDictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> observed, HistorySource source,
         IReadOnlyList<SuiteObservation> suites, IReadOnlyDictionary<ulong, uint> firstTouchKeys,
-        IReadOnlyDictionary<ulong, uint> reusedMarks)
+        IReadOnlyDictionary<ulong, uint> reusedMarks, TimeProvider time)
     {
         try
         {
-            if (HistoryStore.Save(history.Path, observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), source,
+            if (HistoryStore.Save(history.Path, observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), source, time,
                     Out.Errors, suites, firstTouchKeys, reusedMarks) is { } next)
             {
                 // Through the UI's report tail, so an interactive run files it with the run's other notes.

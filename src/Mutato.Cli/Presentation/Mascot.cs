@@ -373,6 +373,7 @@ internal static class Mascot
             // iTerm2 gets the neutral pose and none of the choreography.
             if (animate && protocol == Protocol.Kitty)
             {
+#pragma warning disable RS0030 // Frames are paced against the real terminal, synchronously, between console writes.
                 var clock = Stopwatch.StartNew();
                 for (var i = 0; i < frames.FrameCount; i++)
                 {
@@ -382,6 +383,7 @@ internal static class Mascot
                     {
                         Thread.Sleep(wait);
                     }
+#pragma warning restore RS0030
 
                     // A keypress skips the show. The key is peeked, not read: whoever pressed it
                     // was typing at the prompt that comes next, and it belongs to that prompt.
@@ -516,6 +518,7 @@ internal static class Mascot
             o.Flush();
 
             var reply = new StringBuilder();
+#pragma warning disable RS0030 // The terminal answers in real time, and a synchronous console read can't wait on a TimeProvider.
             var clock = Stopwatch.StartNew();
             while (clock.ElapsedMilliseconds < 200)
             {
@@ -532,6 +535,7 @@ internal static class Mascot
                     break;
                 }
             }
+#pragma warning restore RS0030
 
             var m = Regex.Match(reply.ToString(), @"11;rgb:([0-9a-fA-F]{2,4})/([0-9a-fA-F]{2,4})/([0-9a-fA-F]{2,4})");
             if (!m.Success)
@@ -708,6 +712,7 @@ internal static class Mascot
             o.Flush();
 
             var reply = new StringBuilder();
+#pragma warning disable RS0030 // The terminal answers in real time, and a synchronous console read can't wait on a TimeProvider.
             var clock = Stopwatch.StartNew();
             while (clock.ElapsedMilliseconds < 300 && !KittyProbeReplyComplete(reply.ToString()))
             {
@@ -724,6 +729,7 @@ internal static class Mascot
             s_kittyProbe = ok;
             s_kittyProbeNote = (ok ? "kitty graphics confirmed" : "no kitty graphics")
                 + $" after {clock.ElapsedMilliseconds} ms, reply {Visible(reply.ToString())}";
+#pragma warning restore RS0030
             return ok;
         }
         catch (Exception ex)

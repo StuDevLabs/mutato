@@ -37,7 +37,7 @@ public class ServerModeProbeTests : IDisposable
     {
         // Fully qualified: TUnit's global usings bring a HookType.Assembly into scope.
         var self = System.Reflection.Assembly.GetExecutingAssembly().Location;
-        var result = await ServerModeProbe.RunAsync(self);
+        var result = await ServerModeProbe.RunAsync(self, TimeProvider.System);
 
         await Assert.That(result.Error).IsNull();
         await Assert.That(result.Connected).IsTrue();
@@ -59,7 +59,7 @@ public class ServerModeProbeTests : IDisposable
         var junk = Path.Combine(TempDir(), "NotAnApp.dll");
         await File.WriteAllTextAsync(junk, "this is not an assembly");
 
-        var result = await ServerModeProbe.RunAsync(junk, TimeSpan.FromSeconds(30));
+        var result = await ServerModeProbe.RunAsync(junk, TimeProvider.System, TimeSpan.FromSeconds(30));
 
         await Assert.That(result.Connected).IsFalse();
         await Assert.That(result.Error).IsNotNull().And.IsNotEmpty();
@@ -78,7 +78,7 @@ public class ServerModeProbeTests : IDisposable
     {
         var self = System.Reflection.Assembly.GetExecutingAssembly().Location;
 
-        var result = await ServerModeProbe.RunAsync(self, TimeSpan.FromSeconds(seconds));
+        var result = await ServerModeProbe.RunAsync(self, TimeProvider.System, TimeSpan.FromSeconds(seconds));
 
         await Assert.That(result.Connected).IsFalse();
         await Assert.That(result.Error).IsNotNull().And.Contains("budget");
@@ -93,7 +93,7 @@ public class ServerModeProbeTests : IDisposable
         using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
 
-        var result = await ServerModeProbe.RunAsync(self, ct: cts.Token);
+        var result = await ServerModeProbe.RunAsync(self, TimeProvider.System, ct: cts.Token);
 
         await Assert.That(result.Connected).IsFalse();
         await Assert.That(result.Error).IsEqualTo("cancelled");

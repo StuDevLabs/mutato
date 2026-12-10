@@ -37,7 +37,7 @@ public class RecheckMemoryTests
     [Test]
     public async Task The_answer_is_taken_only_after_two_clean_passes_in_a_row()
     {
-        var today = RunHistory.Today;
+        var today = RunHistory.Today(TimeProvider.System);
         await Assert.That(Skippable(After(today, RecheckAnswer.Clean), today)).IsNull();
         var twice = Skippable(After(today, RecheckAnswer.Clean, RecheckAnswer.Clean), today);
         await Assert.That(twice).IsNotNull();
@@ -52,7 +52,7 @@ public class RecheckMemoryTests
     [Test]
     public async Task A_failed_pass_marks_its_build_for_good()
     {
-        var today = RunHistory.Today;
+        var today = RunHistory.Today(TimeProvider.System);
         var h = After(today, RecheckAnswer.Failed, RecheckAnswer.Clean, RecheckAnswer.Clean, RecheckAnswer.Clean);
         await Assert.That(h.Rechecks.Single().Failed).IsTrue();
         await Assert.That(h.Rechecks.Single().CleanStreak).IsEqualTo(3);
@@ -62,7 +62,7 @@ public class RecheckMemoryTests
     [Test]
     public async Task The_answer_holds_only_for_the_same_build_engine_host_and_setup()
     {
-        var today = RunHistory.Today;
+        var today = RunHistory.Today(TimeProvider.System);
         var h = After(today, RecheckAnswer.Clean, RecheckAnswer.Clean);
         await Assert.That(Skippable(h, today)).IsNotNull();
         await Assert.That(Skippable(h, today, build: Build + 1)).IsNull();
@@ -74,7 +74,7 @@ public class RecheckMemoryTests
     [Test]
     public async Task The_pass_runs_again_every_fifth_run_and_after_the_refresh_period()
     {
-        var today = RunHistory.Today;
+        var today = RunHistory.Today(TimeProvider.System);
         // Two clean passes, then runs that take the answer (and so record no pass of their own).
         var h = After(today, RecheckAnswer.Clean, RecheckAnswer.Clean);
         var taken = 0;
@@ -97,7 +97,7 @@ public class RecheckMemoryTests
         Directory.CreateDirectory(dir);
         try
         {
-            var today = RunHistory.Today;
+            var today = RunHistory.Today(TimeProvider.System);
             var h = After(today, RecheckAnswer.Clean, RecheckAnswer.Failed);
             var path = Path.Combine(dir, "h.bin");
             h.Write(path);
@@ -177,7 +177,16 @@ public class RecheckMemoryTests
     [Test]
     public async Task A_remembered_answer_reroutes_its_first_touch_mutants_and_reports_nothing_back()
     {
-        var remembered = new RecheckRecord(Build, Engine, Host, Setup, 2, false, 0, RunHistory.Today, [70, 90]);
+        var remembered = new RecheckRecord(
+            Build,
+            Engine,
+            Host,
+            Setup,
+            2,
+            false,
+            0,
+            RunHistory.Today(TimeProvider.System),
+            [70, 90]);
         // Mutant 1 is warm and first-touch; 2 is first-touch but already cold; 3 isn't first-touch.
         var scan = new FirstTouchScan(
             new BaselineOutcomeView(Passed: 10, Recheck: null, RecheckFile: null, remembered),

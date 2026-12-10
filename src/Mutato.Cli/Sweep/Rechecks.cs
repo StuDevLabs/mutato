@@ -139,7 +139,7 @@ internal static class Rechecks
             return;
         }
 
-        var t = Stopwatch.StartNew();
+        var began = plan.Time.GetTimestamp();
         using var phase = RunTrace.Phase(run, "alone");
         var noTest = held.Count(h => h.NoTest);
         var timedOut = held.Count(h => !h.Hard);
@@ -187,7 +187,7 @@ internal static class Rechecks
             TimedOut: timedOut,
             Spun: spun);
         ui.Note(
-            $"  alone     : {sweep.AloneTally.Lead} in {t.Elapsed.TotalSeconds:F1}s: {sweep.AloneTally.Outcome}");
+            $"  alone     : {sweep.AloneTally.Lead} in {plan.Time.GetElapsedTime(began).TotalSeconds:F1}s: {sweep.AloneTally.Outcome}");
     }
 
     /// <summary>
@@ -223,7 +223,7 @@ internal static class Rechecks
             return;
         }
 
-        var t = Stopwatch.StartNew();
+        var began = plan.Time.GetTimestamp();
         using var phase = RunTrace.Phase(run, "snapshot");
         sweep.TracePhase = phase;
         ui.Note(
@@ -257,7 +257,7 @@ internal static class Rechecks
         }
 
         owedCold.Writer.Complete();
-        var warmTime = t.Elapsed;
+        var warmTime = plan.Time.GetElapsedTime(began);
 
         // One at a time: these kills get no further recheck, so they mustn't be able to collide on a
         // .received. file the way the ones being re-decided here did.
@@ -296,11 +296,11 @@ internal static class Rechecks
 
         var unclear = unnamed.Concat(named.Where(m => ledger.StatusOf(m.Id) == MutantStatus.Killed)).ToList();
         var coldLimit = TimeSpan.FromSeconds(Math.Max(60, runSoFar.TotalSeconds));
-        var coldStart = t.Elapsed;
+        var coldStart = plan.Time.GetElapsedTime(began);
         var left = 0;
         foreach (var m in unclear)
         {
-            if (abort.IsCancellationRequested || t.Elapsed - coldStart > coldLimit)
+            if (abort.IsCancellationRequested || plan.Time.GetElapsedTime(began) - coldStart > coldLimit)
             {
                 left++;
                 continue;
@@ -311,7 +311,7 @@ internal static class Rechecks
         }
 
         var overturned = warm.Concat(cold).Count(k => ledger.StatusOf(k.M.Id) == MutantStatus.Survived);
-        ui.Note($"  snapshots : {overturned} of {warm.Count + cold.Count} survived, so another process caused those kills ({warmTime.TotalSeconds:F1}s warm, {(t.Elapsed - warmTime).TotalSeconds:F1}s cold)"
+        ui.Note($"  snapshots : {overturned} of {warm.Count + cold.Count} survived, so another process caused those kills ({warmTime.TotalSeconds:F1}s warm, {(plan.Time.GetElapsedTime(began) - warmTime).TotalSeconds:F1}s cold)"
             + (left > 0
                 ? $"; {left} cold kill(s) kept their reading, past the {coldLimit.TotalSeconds:F0}s limit"
                 : ""));
@@ -393,7 +393,7 @@ internal static class Rechecks
             return;
         }
 
-        var t = Stopwatch.StartNew();
+        var began = plan.Time.GetTimestamp();
         var (trusted, everyTest) = await sweep.PassingAloneAsync(
             [.. files.Keys.Order(StringComparer.Ordinal)], files, plan.Workers, abort);
         if (trusted.Count == 0)
@@ -435,7 +435,7 @@ internal static class Rechecks
             eta.PassStarted("snapshot rechecks", cold.Count, sweep.FreshStartMs, freshSlots);
             try
             {
-                bool Stop() => abort.IsCancellationRequested || t.Elapsed > limit;
+                bool Stop() => abort.IsCancellationRequested || plan.Time.GetElapsedTime(began) > limit;
 
                 await Task.WhenAll(cold.Select(async m =>
                 {
@@ -480,7 +480,7 @@ internal static class Rechecks
 
         var pastLimit = left - unsafeLeft;
         ui.Note($"  snapshots : {warmRuns.Count + cold.Count - left} survivor(s) ran their snapshot tests again alone; "
-            + $"{killed} failed there, so a collision had passed them ({t.Elapsed.TotalSeconds:F1}s)"
+            + $"{killed} failed there, so a collision had passed them ({plan.Time.GetElapsedTime(began).TotalSeconds:F1}s)"
             + (pastLimit > 0
                 ? $"; {pastLimit} cold survivor(s) kept their reading, past the {limit.TotalSeconds:F0}s limit"
                 : "")

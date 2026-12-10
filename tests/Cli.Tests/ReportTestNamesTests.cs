@@ -137,7 +137,8 @@ public class ReportTestNamesTests
             ["Calc.Tests"] = [new("h1", "Calc.Tests.AddTests.Adds"), new("h2", "Calc.Tests.AddTests.Zero")],
         });
 
-        using var doc = Payload(HtmlReport.Render(ledger.Snapshot(catalog), "Calc.dll", coveredBy, tests: tests));
+        using var doc = Payload(
+            HtmlReport.Render(ledger.Snapshot(catalog), "Calc.dll", TimeProvider.System, coveredBy, tests: tests));
 
         var names = doc.RootElement.GetProperty("testNames").EnumerateArray().Select(n => n.GetString()!).ToList();
         var mutants = doc.RootElement.GetProperty("files")[0].GetProperty("mutants").EnumerateArray()

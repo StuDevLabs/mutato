@@ -57,7 +57,7 @@ internal static class AgentEntry
         // Main is empty. Hosts without one take the bare-exec path in the orchestrator's cold phase.
         if (cold)
         {
-            return await HostFactory.RunColdAsync(hostKind, testPath, selection);
+            return await HostFactory.RunColdAsync(hostKind, testPath, selection, TimeProvider.System);
         }
 
         // Before the host loads the suite: a warm lane reruns tests in one process, so libraries that refuse a second
@@ -71,7 +71,7 @@ internal static class AgentEntry
             hostKind,
             testPath,
             selection);
-        await WarmHostLoop.ServeAsync(testHost, Console.In, ipc, hostName, fallbackReason);
+        await WarmHostLoop.ServeAsync(testHost, Console.In, ipc, TimeProvider.System, hostName, fallbackReason);
         return 0;
     }
 }

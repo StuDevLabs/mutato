@@ -35,6 +35,8 @@ judgement calls a reviewer should hold a diff to.
 - A regression lands in the **cheapest** suite that can hold it: a `Rewriter.Tests` snippet
   before an `Engine.Tests` fixture.
 - A test that pins line numbers or counts says in a comment what moves them.
+- A test of a wait, timeout or timer drives a `FakeTimeProvider` (`SteppedClock` in `Cli.Tests`) instead of
+  pausing; real time appears only as a `WaitAsync` hang guard.
 
 ## Pull requests
 
@@ -46,6 +48,9 @@ judgement calls a reviewer should hold a diff to.
 
 - **New code lands in the module that owns it** (`ARCHITECTURE.md`). If no module owns it, or the only place it fits
   is `Orchestrator`, restructure first, in its own PR, then fix.
+- **Time comes from a `TimeProvider`** in `Mutato.Cli` and `Mutato.Agent`: take it as a `time` parameter, and leave
+  `TimeProvider.System` to the composition roots. `src/BannedSymbols.txt` fails the build on the raw clocks, sleeps
+  and timers; a `#pragma warning disable RS0030` says why the real clock is right there.
 
 ## Comments
 

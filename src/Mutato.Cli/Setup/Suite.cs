@@ -189,7 +189,8 @@ internal sealed class Suite : IDisposable
         {
             if (hostDecision.ServerProbeWorthwhile)
             {
-                await ServerModeProbe.ReportAsync(Tests, TestDir, ServerModeProbe.Refusal.UnbindableHost, abort);
+                await ServerModeProbe.ReportAsync(Tests, TestDir, ServerModeProbe.Refusal.UnbindableHost, Plan.Time,
+                    abort);
             }
             return false;
         }
@@ -315,6 +316,7 @@ internal sealed class Suite : IDisposable
             Assembly.GetEntryAssembly()!.Location,
             Plan.Host,
             Plan.Selection,
+            Plan.Time,
             EffHost,
             IdBases);
         Pool.TraceRun = run;

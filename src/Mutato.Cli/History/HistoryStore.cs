@@ -211,18 +211,18 @@ internal static class HistoryStore
     /// can't write it just doesn't. Throws <see cref="NotSupportedException"/> on a filesystem without file locks.
     /// </summary>
     public static RunHistory? Save(string path, IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source,
-        TextWriter diag, IReadOnlyList<SuiteObservation>? suites = null,
+        TimeProvider time, TextWriter diag, IReadOnlyList<SuiteObservation>? suites = null,
         IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null, IReadOnlyDictionary<ulong, uint>? reusedMarks = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        using var held = FileLock.TryAcquire(path + ".lock", LockWait, TimeSpan.FromMilliseconds(100));
+        using var held = FileLock.TryAcquire(path + ".lock", LockWait, TimeSpan.FromMilliseconds(100), time);
         if (held is null)
         {
             diag.WriteLine($"  ! history not written: another run held {path}.lock for {LockWait.TotalSeconds:F0}s");
             return null;
         }
 
-        var next = RunHistory.Load(path, diag).Next(observed, source, RunHistory.Today, suites, firstTouchKeys,
+        var next = RunHistory.Load(path, diag).Next(observed, source, RunHistory.Today(time), suites, firstTouchKeys,
             reusedMarks);
         next.Write(path);
         return next;

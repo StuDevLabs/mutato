@@ -58,17 +58,22 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
     {
         get; private set;
     }
+    /// <summary>The run's clock when the sweep finished, before the UI closes it; null until then.</summary>
+    public TimeSpan? SweepEnd
+    {
+        get; private set;
+    }
 
     /// <summary>Reuse from the history, then the warm sweep, the cold phase beside it, the isolation audit and the
-    /// snapshot recheck, all into the suite's ledger. <paramref name="last"/> stops the run's clock before the UI's
-    /// sweep ends.</summary>
+    /// snapshot recheck, all into the suite's ledger. <paramref name="runBegan"/> is the run clock's start, a
+    /// timestamp on the plan's <see cref="RunPlan.Time"/>.</summary>
     /// <param name="survivorDecision">How the run decides a mutant, for a survivor's entry to be checked against:
     /// every suite's decision that would run it, as one (<see cref="RunHistory.Decided"/>). A kill's is its own
     /// suite's alone.</param>
-    public async Task RunAsync(RunUi ui, Activity? run, AbortSignal abort, Stopwatch sw, bool last,
+    public async Task RunAsync(RunUi ui, Activity? run, AbortSignal abort, long runBegan,
         Func<Mutant, SuiteDecision> survivorDecision)
     {
-        SweepStart = sw.Elapsed;
+        SweepStart = suite.Plan.Time.GetElapsedTime(runBegan);
         var (plan, baseline, coverage, history, ledger) =
             (suite.Plan, covered.Baseline, covered.Data, suiteHistory.Loaded, suite.Ledger);
         var (warmCovered, cold, warmFirst, offFlow) = (covered.WarmCovered, covered.Cold, covered.WarmFirst, covered.OffFlow);
@@ -83,7 +88,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         var reuse = history is not null && plan.Reuse
             ? HistoryReuse.Reuse(history, warmCovered, cold,
                 (m, e) => e.Verdict == HistoryVerdict.Survived ? survivorDecision(m) : suiteHistory.DecisionOf(m), plan.TimeoutSec,
-                ledger, ui)
+                ledger, ui, RunHistory.Today(plan.Time))
             : null;
         Reuse = reuse;
         if (reuse is { Reused.Count: > 0 })
@@ -255,7 +260,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
 
         // The cold tail runs as many at once as memory lets it once the lanes drain, not as the CPU would.
         var coldAlone = memory.ColdRunsAlone(plan.ColdSlots);
-        var eta = new SweepEta(sweep.PredictedCosts(), cold.Count, coldBudget.EstimatedRunMs, coldAlone);
+        var eta = new SweepEta(sweep.PredictedCosts(), cold.Count, coldBudget.EstimatedRunMs, coldAlone, plan.Time);
         ui.SweepStarted(warmCovered.Count, covered.NoCoverage, cold.Count, coldBudget.HardKillMs, eta);
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
@@ -359,7 +364,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             warmPhase?.Stop();
             laneSweep.Value = null;
         }
-        TWarm = sw.Elapsed;
+        TWarm = plan.Time.GetElapsedTime(runBegan);
         // The class that grew the lanes, now measured; the history keeps it for the next run's sizing.
         if (sweep.Memory.Note() is { } laneMemory)
         {
@@ -388,7 +393,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             run,
             memory.LaneCeilingBytes,
             laneSweep);
-        TAudit = sw.Elapsed - TWarm;
+        TAudit = plan.Time.GetElapsedTime(runBegan) - TWarm;
 
         coldAdmission.WarmFinished();
         ui.WarmPhaseDone();
@@ -426,7 +431,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         // 4e. Kills that name a snapshot file may be another process's doing. Everything that could
         // have collided has finished, so decide them again (see SnapshotFiles).
         await Rechecks.SnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
-            effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds,
+            effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, plan.Time.GetElapsedTime(runBegan), warmFirstIds,
             offFlow.Select(m => m.Id).ToHashSet(), warmCovered, cold, eta, coldAlone, abort.Token, run);
         if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
                 suite.SnapshotRoot,
@@ -439,12 +444,9 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         {
             ui.Note(lateFailure);
         }
-        if (last)
-        {
-            sw.Stop();
-        }
+        SweepEnd = plan.Time.GetElapsedTime(runBegan);
         await ui.SweepDone();
-        SweepWall = sw.Elapsed - SweepStart;
+        SweepWall = SweepEnd.Value - SweepStart;
     }
 
     /// <summary>The suite's verdicts, frozen. A warm-first mutant that passed warm went on to a cold full-suite run,

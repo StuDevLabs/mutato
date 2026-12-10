@@ -95,7 +95,7 @@ public class SweepEtaReplayTests
     private static List<Check> Replay((Dictionary<int, double> Predicted, List<Finish> Finishes, double EndMs) sweep)
     {
         var (predicted, finishes, endMs) = sweep;
-        var eta = new SweepEta(predicted, coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        var eta = new SweepEta(predicted, coldCount: 0, coldRunMs: 0, coldSlots: 1, TimeProvider.System);
         var checks = new List<Check>();
         var next = 0;
         for (var now = 5_000.0; now < endMs; now += 5_000)

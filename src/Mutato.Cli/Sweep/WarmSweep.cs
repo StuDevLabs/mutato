@@ -235,7 +235,7 @@ internal sealed partial class WarmSweep
 
     // The worker each lane last ran in, for the spin watch, and the sweep's own clock it samples on.
     private readonly ConcurrentDictionary<int, Worker> laneWorkers = new();
-    private readonly Stopwatch sweepClock = Stopwatch.StartNew();
+    private readonly long sweepBegan;
     private int spinWarned;
 
     // The alone re-score's run of reads that confirmed their kill, and whether it reached AloneRescore.StreakToStop:
@@ -333,6 +333,7 @@ internal sealed partial class WarmSweep
         this.knownKillers = knownKillers ?? new Dictionary<int, string[]>();
         this.trustedKills = trustedKills ?? new HashSet<int>();
         this.pool = pool;
+        sweepBegan = pool.Time.GetTimestamp();
         this.ui = ui;
         this.abort = abort;
         this.ledger = ledger;
@@ -1048,17 +1049,17 @@ internal sealed partial class WarmSweep
         {
             try
             {
-                await Task.Delay(SpinWatch.SampleMs, stop);
+                await Task.Delay(TimeSpan.FromMilliseconds(SpinWatch.SampleMs), pool.Time, stop);
             }
             catch (OperationCanceledException)
             {
                 return;
             }
 
-            var at = sweepClock.Elapsed;
+            var at = pool.Time.GetElapsedTime(sweepBegan);
             foreach (var (lane, worker) in laneWorkers)
             {
-                var ticks = worker.MutantRate.Fresh(Environment.TickCount64, SpinWatch.SampleMs);
+                var ticks = worker.MutantRate.Fresh(Clock.NowMs(pool.Time), SpinWatch.SampleMs);
                 if (worker.Usage() is { } usage && spin.Sample(lane, worker, usage.Cpu, at, ticks) is { } cores
                     && Interlocked.Exchange(ref spinWarned, 1) == 0 && !auditPass)
                 {
@@ -1085,7 +1086,7 @@ internal sealed partial class WarmSweep
     /// <paramref name="lane"/>'s mutant ran.</summary>
     private bool BesideSpin(int lane, TimeSpan took)
     {
-        var now = sweepClock.Elapsed;
+        var now = pool.Time.GetElapsedTime(sweepBegan);
         return Spin?.BesideSpin(lane, now - took, now) == true;
     }
 
@@ -1113,7 +1114,7 @@ internal sealed partial class WarmSweep
             while (!abort.IsCancellationRequested && !queue.IsEmpty && !laneSpawnFailed
                 && starting.Any(t => !t.IsCompleted))
             {
-                await Task.Delay(TimeSpan.FromSeconds(1), abort);
+                await Task.Delay(TimeSpan.FromSeconds(1), pool.Time, abort);
                 // One fast lane isn't enough: another may still be on a much larger first mutant.
                 if (Enumerable.Range(1, workers).Any(
                         n => !Volatile.Read(ref laneMeasured[n]) && !starting[n - 1].IsCompleted))

@@ -23,7 +23,7 @@ public class FilesOptionTests
     [Test]
     public async Task Survivors_files_is_repeatable_too()
     {
-        var pr = RunCommands.BuildSurvivorsCommand().Parse(["--files", "A.cs", "--files", "B.cs"]);
+        var pr = RunCommands.BuildSurvivorsCommand(TimeProvider.System).Parse(["--files", "A.cs", "--files", "B.cs"]);
 
         await Assert.That(pr.Errors).IsEmpty();
         await Assert.That(CliApp.Joined(pr.GetValue<string[]>("--files"))).IsEqualTo("A.cs,B.cs");

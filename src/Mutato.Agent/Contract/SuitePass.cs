@@ -54,18 +54,18 @@ internal static class SuitePassReader
         TextReader stdout,
         Func<string, T?> parseReply,
         TimeSpan silence,
+        TimeProvider time,
         Action<int>? onProgress = null,
         Action<QuirkNotice>? onQuirk = null,
         Action<BindNotice>? onBind = null,
         Action<string>? observe = null) where T : struct
     {
-        var lastProgress = Environment.TickCount64;
-        var limitMs = (long)silence.TotalMilliseconds;
+        var lastProgress = time.GetTimestamp();
         RunningNotice? running = null;
         while (true)
         {
-            var left = lastProgress + limitMs - Environment.TickCount64;
-            if (left <= 0)
+            var left = silence - time.GetElapsedTime(lastProgress);
+            if (left <= TimeSpan.Zero)
             {
                 return new SuitePassEnd<T>(null, Hung: true, running);
             }
@@ -73,7 +73,7 @@ internal static class SuitePassReader
             string? line;
             try
             {
-                line = await stdout.ReadLineAsync().WaitAsync(TimeSpan.FromMilliseconds(left));
+                line = await stdout.ReadLineAsync().WaitAsync(left, time);
             }
             catch (TimeoutException)
             {
@@ -93,7 +93,7 @@ internal static class SuitePassReader
             observe?.Invoke(line);
             if (line.StartsWith("PRG ", StringComparison.Ordinal) && int.TryParse(line.AsSpan(4), out var done))
             {
-                lastProgress = Environment.TickCount64;
+                lastProgress = time.GetTimestamp();
                 onProgress?.Invoke(done);
             }
             else if (RunningNotice.Parse(line) is { } notice)
@@ -121,34 +121,35 @@ internal sealed class RunningReporter : IDisposable
     public const int StallMs = 1000;
 
     private readonly TextWriter ipc;
+    private readonly TimeProvider time;
     private readonly ConcurrentDictionary<string, (long StartedMs, string Name)> inflight = new();
     private readonly object tickLock = new();
-    private readonly Timer? timer;
+    private readonly ITimer timer;
     private bool disposed;
-    private long lastFinished = Environment.TickCount64;
+    private long lastFinished;
     // Starts as "nothing running", so an idle start says nothing until a test is actually in flight.
     private string lastSent = RunningNotice.Format([]);
 
-    public RunningReporter(TextWriter ipc, bool startTimer = true)
+    public RunningReporter(TextWriter ipc, TimeProvider time)
     {
         this.ipc = ipc;
-        if (startTimer)
-        {
-            timer = new Timer(_ => Tick(Environment.TickCount64), null, StallMs, StallMs);
-        }
+        this.time = time;
+        lastFinished = Clock.NowMs(time);
+        var stall = TimeSpan.FromMilliseconds(StallMs);
+        timer = time.CreateTimer(_ => Tick(), null, stall, stall);
     }
 
-    public void Started(string uid, string name) => inflight[uid] = (Environment.TickCount64, name);
+    public void Started(string uid, string name) => inflight[uid] = (Clock.NowMs(time), name);
 
     public void Finished(string uid)
     {
         inflight.TryRemove(uid, out _);
-        Interlocked.Exchange(ref lastFinished, Environment.TickCount64);
+        Interlocked.Exchange(ref lastFinished, Clock.NowMs(time));
     }
 
-    internal void Tick(long nowMs)
+    private void Tick()
     {
-        if (nowMs - Interlocked.Read(ref lastFinished) < StallMs)
+        if (Clock.NowMs(time) - Interlocked.Read(ref lastFinished) < StallMs)
         {
             return;
         }
@@ -169,7 +170,7 @@ internal sealed class RunningReporter : IDisposable
         }
     }
 
-    /// <summary>Nothing is written once this returns. Timer.Dispose alone doesn't promise that: a tick
+    /// <summary>Nothing is written once this returns. ITimer.Dispose alone doesn't promise that: a tick
     /// already queued would still run, and a RUNNING line written after COVERED would be read as news
     /// about the second pass.</summary>
     public void Dispose()
@@ -179,6 +180,6 @@ internal sealed class RunningReporter : IDisposable
             disposed = true;
         }
 
-        timer?.Dispose();
+        timer.Dispose();
     }
 }

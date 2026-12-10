@@ -116,7 +116,7 @@ internal sealed class SuiteHistory(Suite suite)
             {
                 RecheckRecord? Taken(
                     RunHistory h) => RecheckMemory.Skippable(h, builtTests, VerdictEpoch.Engine,
-                    host ?? suite.EffHost, HistorySetup, RunHistory.Today);
+                    host ?? suite.EffHost, HistorySetup, RunHistory.Today(plan.Time));
 
                 return Taken(historyFile!) is null
                     ? null
@@ -154,7 +154,8 @@ internal sealed class SuiteHistory(Suite suite)
                     k == suite.Reach[0] ? ui : null,
                     plan.TestsProject is { } testsProject
                         ? Path.GetDirectoryName(Path.GetFullPath(testsProject))
-                        : null)
+                        : null,
+                    plan.Time)
                 : null)
                 .ToArray()
             : null;

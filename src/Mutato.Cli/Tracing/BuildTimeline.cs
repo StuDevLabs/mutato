@@ -57,11 +57,11 @@ internal sealed class BuildTimeline
             {
                 if (restore)
                 {
-                    restoreStart ??= DateTime.UtcNow;
+                    restoreStart ??= RunTrace.SpanClock.GetUtcNow().UtcDateTime;
                 }
                 else if (restoreStart is not null)
                 {
-                    restoreEnd ??= DateTime.UtcNow;
+                    restoreEnd ??= RunTrace.SpanClock.GetUtcNow().UtcDateTime;
                 }
             }
         };
@@ -79,7 +79,7 @@ internal sealed class BuildTimeline
                     compiling[file] = starts = new Stack<DateTime>();
                 }
 
-                starts.Push(DateTime.UtcNow);
+                starts.Push(RunTrace.SpanClock.GetUtcNow().UtcDateTime);
             }
         };
         server.TargetFinished += e =>
@@ -93,7 +93,7 @@ internal sealed class BuildTimeline
             {
                 if (compiling.TryGetValue(file, out var starts) && starts.TryPop(out var start))
                 {
-                    compiles.Add((Path.GetFileName(file), start, DateTime.UtcNow));
+                    compiles.Add((Path.GetFileName(file), start, RunTrace.SpanClock.GetUtcNow().UtcDateTime));
                 }
             }
         };
@@ -111,7 +111,10 @@ internal sealed class BuildTimeline
         {
             if (restoreStart is { } start)
             {
-                RunTrace.Past(RunTrace.BuildRestoreName, Parent, start, (restoreEnd ?? DateTime.UtcNow) - start,
+                RunTrace.Past(RunTrace.BuildRestoreName, Parent, start, (restoreEnd ?? RunTrace
+                        .SpanClock
+                        .GetUtcNow()
+                        .UtcDateTime) - start,
                     RunTrace.Field("project", Path.GetFileName(project)));
             }
 

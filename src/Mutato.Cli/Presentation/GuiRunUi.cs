@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Model;
@@ -23,19 +22,22 @@ internal sealed class GuiRunUi : RunUi
     private readonly RunUi inner;
     private readonly GuiSession session;
     private readonly GuiFeed feed;
-    private readonly Stopwatch passClock = new();
-    private readonly Stopwatch sweepClock = new();
+    private readonly TimeProvider time;
+    private long passBegan;
+    private long sweepBegan;
     private long lastCoverageTick;
     private bool rechecking;
     private string coverageSeconds = "";
     private SweepEta? eta;
-    private Timer? etaTimer;
+    private ITimer? etaTimer;
 
     public GuiRunUi(RunUi inner, GuiSession session)
     {
         this.inner = inner;
         this.session = session;
         feed = session.Feed;
+        time = session.Time;
+        passBegan = sweepBegan = time.GetTimestamp();
         session.RouteNotes(inner.Note);
     }
 
@@ -80,7 +82,7 @@ internal sealed class GuiRunUi : RunUi
     {
         inner.BaselineStarted();
         rechecking = false;
-        passClock.Restart();
+        passBegan = time.GetTimestamp();
         session.Phase("coverage", "start");
     }
 
@@ -88,7 +90,7 @@ internal sealed class GuiRunUi : RunUi
     {
         inner.BaselineProgress(done, total);
         // A tenth of a second apart at most: a fast suite reports thousands a second.
-        var now = Environment.TickCount64;
+        var now = Clock.NowMs(time);
         var last = Interlocked.Read(ref lastCoverageTick);
         if (now - last < 100 || Interlocked.CompareExchange(ref lastCoverageTick, now, last) != last)
         {
@@ -111,7 +113,7 @@ internal sealed class GuiRunUi : RunUi
             w.WriteNumber("failed", failed);
             w.WriteNumber("cases", cases);
         });
-        var seconds = RunCards.Seconds(passClock.Elapsed.TotalSeconds);
+        var seconds = RunCards.Seconds(time.GetElapsedTime(passBegan).TotalSeconds);
         var state = green ? "done" : "failed";
         if (rechecking)
         {
@@ -159,12 +161,12 @@ internal sealed class GuiRunUi : RunUi
     public override void RecheckStarted(string line)
     {
         inner.RecheckStarted(line);
-        coverageSeconds = RunCards.Seconds(passClock.Elapsed.TotalSeconds);
+        coverageSeconds = RunCards.Seconds(time.GetElapsedTime(passBegan).TotalSeconds);
         session.Phase("coverage", "done", coverageSeconds);
         session.Phase("recheck", "start");
         session.Note(line);
         rechecking = true;
-        passClock.Restart();
+        passBegan = time.GetTimestamp();
     }
 
     public override void ColdSuiteStarted(Mutant m)
@@ -187,14 +189,14 @@ internal sealed class GuiRunUi : RunUi
         // The inner UI feeds the estimate the sweep's events; this only reads it, on a clock of its own started at
         // the same moment, once a second.
         this.eta = eta;
-        sweepClock.Restart();
+        sweepBegan = time.GetTimestamp();
         etaTimer?.Dispose();
-        etaTimer = new Timer(_ => Eta(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        etaTimer = time.CreateTimer(_ => Eta(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
     }
 
     private void Eta()
     {
-        if (eta?.Remaining(sweepClock.Elapsed.TotalMilliseconds) is not { } left)
+        if (eta?.Remaining(time.GetElapsedTime(sweepBegan).TotalMilliseconds) is not { } left)
         {
             return;
         }
@@ -271,7 +273,7 @@ internal sealed class GuiRunUi : RunUi
     {
         await inner.SweepDone();
         StopEta();
-        session.Phase("sweep", "done", RunCards.Seconds(sweepClock.Elapsed.TotalSeconds));
+        session.Phase("sweep", "done", RunCards.Seconds(time.GetElapsedTime(sweepBegan).TotalSeconds));
     }
 
     public override void Verdicts(RunOutcome outcome)

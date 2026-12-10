@@ -57,24 +57,24 @@ internal static class ServerModeProbe
     /// app that exits before dialling back, a protocol mismatch, the deadline — comes back as a
     /// <see cref="Result"/> with <see cref="Result.Connected"/> false, because every caller is
     /// already on an error path and a probe must not become the thing that fails.</summary>
-    public static async Task<Result> RunAsync(string testDll, TimeSpan? timeout = null,
+    public static async Task<Result> RunAsync(string testDll, TimeProvider time, TimeSpan? timeout = null,
         CancellationToken ct = default)
     {
         var budget = timeout ?? DefaultTimeout;
-        var sw = Stopwatch.StartNew();
+        var began = time.GetTimestamp();
 
-        // The budget comes from `--timeout`, an arbitrary int, and CancelAfter rejects a
+        // The budget comes from `--timeout`, an arbitrary int, and a timed token rejects a
         // negative delay as well as anything past int.MaxValue milliseconds. That setup sits
         // outside the try below, so an unchecked budget escapes as an ArgumentOutOfRangeException
         // — which breaks the promise made above (this method answers, it does not throw).
         if (budget <= TimeSpan.Zero || budget.TotalMilliseconds > int.MaxValue)
         {
-            return Failed(sw, string.Create(CultureInfo.InvariantCulture,
+            return Failed(time.GetElapsedTime(began), string.Create(CultureInfo.InvariantCulture,
                 $"the probe budget must be between 1s and {TimeSpan.FromMilliseconds(int.MaxValue).TotalDays:N0} days (got {budget.TotalSeconds:N0}s)"));
         }
 
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(budget);
+        using var expiry = new CancellationTokenSource(budget, time);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct, expiry.Token);
 
         // Nodes arrive on the client's read loop, so the set is guarded. Counting distinct
         // uids (not update messages) is what makes this a test count: discovery reports each
@@ -113,7 +113,7 @@ internal static class ServerModeProbe
             var caps = await client.InitializeAsync(cts.Token).ConfigureAwait(false);
             if (!caps.SupportsDiscovery)
             {
-                return Failed(sw, $"{Describe(caps)} does not advertise discovery support");
+                return Failed(time.GetElapsedTime(began), $"{Describe(caps)} does not advertise discovery support");
             }
 
             // The client's ordering guarantee: when this returns, every TestNodesUpdated
@@ -138,19 +138,19 @@ internal static class ServerModeProbe
             }
 
             return new Result(true, count, caps.ServerName, caps.ServerVersion, caps.ProtocolVersion,
-                caps.MultiRequestSupport, sw.Elapsed, null);
+                caps.MultiRequestSupport, time.GetElapsedTime(began), null);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return Failed(sw, $"no answer within {budget.TotalSeconds:N0}s");
+            return Failed(time.GetElapsedTime(began), $"no answer within {budget.TotalSeconds:N0}s");
         }
         catch (OperationCanceledException)
         {
-            return Failed(sw, "cancelled");
+            return Failed(time.GetElapsedTime(began), "cancelled");
         }
         catch (Exception ex)
         {
-            return Failed(sw, ex.Message.Trim());
+            return Failed(time.GetElapsedTime(began), ex.Message.Trim());
         }
         finally
         {
@@ -192,8 +192,8 @@ internal static class ServerModeProbe
             ({ } name, { } version) => $"{name} {version}",
         };
 
-    private static Result Failed(Stopwatch sw, string error) =>
-        new(false, 0, null, null, null, false, sw.Elapsed, error);
+    private static Result Failed(TimeSpan elapsed, string error) =>
+        new(false, 0, null, null, null, false, elapsed, error);
 
     /// <summary>Which refusal is asking for a second opinion — it decides how the probe's
     /// answer should be read, not how it is taken.</summary>
@@ -213,7 +213,7 @@ internal static class ServerModeProbe
     /// otherwise tell "mutato cannot host this" from "there is nothing here to host". Strictly a
     /// diagnostic on an already-failing path: it runs no test, changes no verdict, and its own
     /// failure is just another line.</summary>
-    public static async Task ReportAsync(string tests, string testDir, Refusal refusal,
+    public static async Task ReportAsync(string tests, string testDir, Refusal refusal, TimeProvider time,
         CancellationToken ct, TestSelection? selection = null)
     {
         if (!Applies(testDir))
@@ -223,7 +223,7 @@ internal static class ServerModeProbe
 
         // The run's AbortSignal already owns Ctrl-C here, and it deliberately swallows the first
         // press — so without this token a probe would hold an aborting run for its whole budget.
-        var result = await RunAsync(tests, DiagnosticTimeout, ct);
+        var result = await RunAsync(tests, time, DiagnosticTimeout, ct);
         if (ct.IsCancellationRequested)
         {
             // Cancelled by the user, not by the suite. Saying nothing is the only honest option:

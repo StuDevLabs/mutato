@@ -240,7 +240,7 @@ public class PrecompileTests
             $$"""{ "runtimeOptions": { "tfm": "net{{major}}.0", "framework": { "name": "Microsoft.NETCore.App", "version": "{{major}}.0.0" } } }""");
         var testCodeBefore = TestCodeFingerprint.TryOpen(suite, null, TextWriter.Null)!.Of("OpsTests.Adds");
 
-        var first = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot);
+        var first = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot, TimeProvider.System);
         if (first.Off is { } why && why.Contains("NU1301", StringComparison.Ordinal))
         {
             // No crossgen2 here and no package source reachable (offline). Any other download failure fails the
@@ -262,14 +262,14 @@ public class PrecompileTests
 
         // The next build copies the same IL back: both images come from the cache.
         Build(tests);
-        var second = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot);
+        var second = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot, TimeProvider.System);
         await Assert.That(second.FromCache).IsEqualTo(2);
         await Assert.That(second.Compiled).IsEqualTo(0);
         await Assert.That(second.Assemblies).IsEqualTo(2);
 
         // A build that changes the suite: only the suite is compiled again.
         Build(tests + " public class More { }");
-        var third = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot);
+        var third = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot, TimeProvider.System);
         await Assert.That(third.FromCache).IsEqualTo(1);
         await Assert.That(third.Compiled).IsEqualTo(1);
     }

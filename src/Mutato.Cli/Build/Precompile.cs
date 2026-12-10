@@ -72,7 +72,7 @@ internal static class Precompile
     /// run, with a note, when crossgen2 can't be had or doesn't apply; the run goes on either way. A note already in
     /// <paramref name="offSaid"/> (another suite's) isn't said again.</summary>
     public static void Suite(Activity? run, string tests, string? testsProject, ISet<string> offSaid,
-        CancellationToken ct)
+        TimeProvider time, CancellationToken ct)
     {
         var phase = RunTrace.Phase(run, "precompile");
         // The one-time crossgen2 download restores from inside the test project, so it reads the repo's NuGet.config.
@@ -82,7 +82,7 @@ internal static class Precompile
         PrecompileOutcome outcome;
         try
         {
-            outcome = Precompile.Run(tests, fetchDir, HistoryStore.CacheRoot(), ct);
+            outcome = Precompile.Run(tests, fetchDir, HistoryStore.CacheRoot(), time, ct);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
         {
@@ -129,20 +129,20 @@ internal static class Precompile
     /// crossgen2 download is restored from: inside the test project, so the restore reads the repo's NuGet
     /// configuration. <paramref name="cacheRoot"/> is mutato's cache (<see cref="HistoryStore.CacheRoot"/>), which
     /// keeps the images and where crossgen2 was found.</summary>
-    public static PrecompileOutcome Run(string testDll, string fetchDir, string cacheRoot,
+    public static PrecompileOutcome Run(string testDll, string fetchDir, string cacheRoot, TimeProvider time,
         CancellationToken ct = default)
     {
-        var sw = Stopwatch.StartNew();
+        var began = time.GetTimestamp();
         var testDir = Path.GetDirectoryName(Path.GetFullPath(testDll))!;
         if (Frameworks(Path.ChangeExtension(testDll, ".runtimeconfig.json")) is not { Count: > 0 } wanted)
         {
             return PrecompileOutcome.Skipped(
                 "the tests have no runtimeconfig.json (not a .NET Core build)",
-                sw.Elapsed);
+                time.GetElapsedTime(began));
         }
         if (BuildTooling.CandidateDotnetRoots(Environment.GetEnvironmentVariable, File.Exists) is not [var root, ..])
         {
-            return PrecompileOutcome.Skipped("no dotnet installation found", sw.Elapsed);
+            return PrecompileOutcome.Skipped("no dotnet installation found", time.GetElapsedTime(began));
         }
         var frameworkDirs = new List<string>();
         string? coreVersion = null;
@@ -150,7 +150,9 @@ internal static class Precompile
         {
             if (NewestInstalled(Path.Combine(root, "shared", name), major) is not { } dir)
             {
-                return PrecompileOutcome.Skipped($"{name} {major}.x isn't installed under {root}", sw.Elapsed);
+                return PrecompileOutcome.Skipped(
+                    $"{name} {major}.x isn't installed under {root}",
+                    time.GetElapsedTime(began));
             }
             frameworkDirs.Add(dir);
             if (name == CoreFramework)
@@ -160,7 +162,9 @@ internal static class Precompile
         }
         if (coreVersion is null)
         {
-            return PrecompileOutcome.Skipped("the tests don't run on Microsoft.NETCore.App", sw.Elapsed);
+            return PrecompileOutcome.Skipped(
+                "the tests don't run on Microsoft.NETCore.App",
+                time.GetElapsedTime(began));
         }
         // The images are for the runtime the suite's processes load, which is not always this process's or the
         // machine's: an x64 runtime under emulation on Arm64 can't load Arm64 code.
@@ -168,20 +172,26 @@ internal static class Precompile
             "System.Private.CoreLib.dll");
         if (RuntimeArchitecture(coreLib) is not { } runtimeArch)
         {
-            return PrecompileOutcome.Skipped($"can't tell which architecture {coreLib} is for", sw.Elapsed);
+            return PrecompileOutcome.Skipped(
+                $"can't tell which architecture {coreLib} is for",
+                time.GetElapsedTime(began));
         }
         if (Crossgen2Rid(runtimeArch, RuntimeInformation.RuntimeIdentifier) is not { } rid)
         {
             return PrecompileOutcome.Skipped(
                 $"no crossgen2 for {runtimeArch.ToString().ToLowerInvariant()} on {RuntimeInformation.RuntimeIdentifier}",
-                sw.Elapsed);
+                time.GetElapsedTime(began));
         }
 
         var host = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
-        var tool = Crossgen2Pack.Resolve(rid, coreVersion, host, fetchDir, Path.Combine(cacheRoot, "precompile"), ct);
+        var tool = Crossgen2Pack.Resolve(rid, coreVersion, host, fetchDir, Path.Combine(cacheRoot, "precompile"), time,
+            ct);
         if (tool.Path is not { } crossgen)
         {
-            return PrecompileOutcome.Skipped(tool.Error ?? "crossgen2 not found", sw.Elapsed, tool.Fetched);
+            return PrecompileOutcome.Skipped(
+                tool.Error ?? "crossgen2 not found",
+                time.GetElapsedTime(began),
+                tool.Fetched);
         }
 
         var cache = Path.Combine(cacheRoot, "precompile", "images", $"{tool.Version}-{rid}");
@@ -215,7 +225,7 @@ internal static class Precompile
             }
             else if (Try(() => Install(image, dll)))
             {
-                Touch(image);
+                Touch(image, time);
                 fromCache++;
             }
             else
@@ -229,7 +239,7 @@ internal static class Precompile
             job =>
             {
                 var output = Path.Combine(testDir, "." + Path.GetFileName(job.Dll) + ".precompiled");
-                var result = Compile(settings, job.Dll, output, ct);
+                var result = Compile(settings, job.Dll, output, time, ct);
                 if (result == CompileResult.Compiled && Try(() => Keep(job.Dll, job.CachedAs, output)))
                 {
                     Interlocked.Increment(ref compiled);
@@ -245,8 +255,9 @@ internal static class Precompile
                 Interlocked.Increment(ref failed);
             });
 
-        Prune(Path.Combine(cacheRoot, "precompile", "images"));
-        return new PrecompileOutcome(native + fromCache + compiled, fromCache, compiled, debug, failed, sw.Elapsed,
+        Prune(Path.Combine(cacheRoot, "precompile", "images"), time);
+        return new PrecompileOutcome(native + fromCache + compiled, fromCache, compiled, debug, failed, time.GetElapsedTime(
+            began),
             tool.Fetched, null);
     }
 
@@ -270,7 +281,8 @@ internal static class Precompile
         Cancelled,
     }
 
-    private static CompileResult Compile(CompileSettings s, string input, string output, CancellationToken ct)
+    private static CompileResult Compile(CompileSettings s, string input, string output, TimeProvider time,
+        CancellationToken ct)
     {
         var psi = new ProcessStartInfo(s.Crossgen2)
         {
@@ -287,7 +299,7 @@ internal static class Precompile
             using var p = Process.Start(psi)!;
             _ = p.StandardOutput.ReadToEndAsync();
             _ = p.StandardError.ReadToEndAsync();
-            if (!WaitOrKill(p, CompileTimeout, ct))
+            if (!WaitOrKill(p, CompileTimeout, time, ct))
             {
                 return ct.IsCancellationRequested ? CompileResult.Cancelled : CompileResult.Rejected;
             }
@@ -302,10 +314,10 @@ internal static class Precompile
     /// <summary>Waits for <paramref name="p"/> to exit by itself within <paramref name="timeout"/>; past it, or once
     /// <paramref name="ct"/> is cancelled, kills its process tree and waits for that instead. True when it exited by
     /// itself.</summary>
-    private static bool WaitOrKill(Process p, TimeSpan timeout, CancellationToken ct)
+    private static bool WaitOrKill(Process p, TimeSpan timeout, TimeProvider time, CancellationToken ct)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(timeout);
+        using var expiry = new CancellationTokenSource(timeout, time);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, expiry.Token);
         try
         {
             p.WaitForExitAsync(deadline.Token).GetAwaiter().GetResult();
@@ -402,11 +414,11 @@ internal static class Precompile
         }
     }
 
-    private static void Touch(string path)
+    private static void Touch(string path, TimeProvider time)
     {
         try
         {
-            File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+            File.SetLastWriteTimeUtc(path, time.GetUtcNow().UtcDateTime);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -424,17 +436,18 @@ internal static class Precompile
 
     /// <summary>Deletes images and failure marks no run has used for <see cref="CacheExpiry"/>, at most once a day:
     /// a package version the suites have moved past stops taking space.</summary>
-    private static void Prune(string images)
+    private static void Prune(string images, TimeProvider time)
     {
         var stamp = Path.Combine(images, ".pruned");
         try
         {
-            if (File.Exists(stamp) && DateTime.UtcNow - File.GetLastWriteTimeUtc(stamp) < TimeSpan.FromDays(1))
+            var now = time.GetUtcNow().UtcDateTime;
+            if (File.Exists(stamp) && now - File.GetLastWriteTimeUtc(stamp) < TimeSpan.FromDays(1))
             {
                 return;
             }
             File.WriteAllText(stamp, "");
-            var cutoff = DateTime.UtcNow - CacheExpiry;
+            var cutoff = now - CacheExpiry;
             foreach (var f in Directory.EnumerateFiles(images, "*", SearchOption.AllDirectories))
             {
                 if (Path.GetFileName(f) != ".pruned" && File.GetLastWriteTimeUtc(f) < cutoff)
@@ -714,7 +727,7 @@ internal static class Precompile
         /// <summary>crossgen2 for <paramref name="rid"/> and the runtime's major version. <paramref name="state"/>
         /// remembers where it was found, and a failed download for a day.</summary>
         public static Found Resolve(string rid, string runtimeVersion, string dotnetHost, string fetchDir,
-            string state, CancellationToken ct)
+            string state, TimeProvider time, CancellationToken ct)
         {
             var major = Version.Parse(runtimeVersion).Major;
             Directory.CreateDirectory(state);
@@ -734,12 +747,12 @@ internal static class Precompile
             var context = Convert.ToHexStringLower(
                 SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(fetchDir))), 0, 8);
             var backoff = Path.Combine(state, $"crossgen2-{rid}-{runtimeVersion}-{context}.failed");
-            if (File.Exists(backoff) && DateTime.UtcNow - File.GetLastWriteTimeUtc(backoff) < FetchBackoff)
+            if (File.Exists(backoff) && time.GetUtcNow().UtcDateTime - File.GetLastWriteTimeUtc(backoff) < FetchBackoff)
             {
                 return new Found(null, null, null,
                     $"crossgen2 couldn't be downloaded earlier ({File.ReadAllText(backoff).Trim()}); retried a day later");
             }
-            var (path, error) = Fetch(rid, runtimeVersion, dotnetHost, fetchDir, ct);
+            var (path, error) = Fetch(rid, runtimeVersion, dotnetHost, fetchDir, time, ct);
             if (path is null)
             {
                 File.WriteAllText(backoff, error);
@@ -800,7 +813,7 @@ internal static class Precompile
         ];
 
         private static (string? Path, string Error) Fetch(string rid, string version, string dotnetHost,
-            string fetchDir, CancellationToken ct)
+            string fetchDir, TimeProvider time, CancellationToken ct)
         {
             try
             {
@@ -823,7 +836,7 @@ internal static class Precompile
                 using var p = Process.Start(psi)!;
                 var stdout = p.StandardOutput.ReadToEndAsync();
                 var stderr = p.StandardError.ReadToEndAsync();
-                if (!WaitOrKill(p, FetchTimeout, ct))
+                if (!WaitOrKill(p, FetchTimeout, time, ct))
                 {
                     // Cancelled: out of the run, and not remembered as a failed download.
                     ct.ThrowIfCancellationRequested();

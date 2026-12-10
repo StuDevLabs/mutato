@@ -35,7 +35,7 @@ namespace Mutato.Cli.Presentation;
 /// out, so the plain output stays byte-identical.
 /// </para>
 /// </summary>
-internal sealed class LiveRunUi : RunUi
+internal sealed class LiveRunUi(TimeProvider time) : RunUi
 {
     private const int LocationWidth = 30;
     private const int OperatorWidth = 17;
@@ -65,8 +65,9 @@ internal sealed class LiveRunUi : RunUi
     private readonly State<bool> _recheckVisible = new(false);
     private readonly VStack _prepNotes = new();
     private readonly List<CardNote> _prepNoteList = [];
-    private Stopwatch? _baselineSw;
-    private Stopwatch? _recheckSw;
+    // Timestamps on the run's clock: when the coverage pass and its recheck started; null before they do.
+    private long? _baselineBegan;
+    private long? _recheckBegan;
     private double _coverageSeconds;
     private int _baselineDone, _baselineTotal;
     private bool _baselineRunning;
@@ -91,7 +92,7 @@ internal sealed class LiveRunUi : RunUi
     private (Mutant? M, long StartTick, bool Respawning)[] _lanes = [];
     private int _lanesShown;
     private int _locationWidth = LocationWidth, _operatorWidth = OperatorWidth;
-    private Stopwatch? _sweepSw;
+    private long? _sweepBegan;
     private SweepEta? _eta;
     private int _sweepTotal, _finished, _killedCount, _timeoutCount, _survivedCount, _noCoverage;
     private int _warmTotal, _coldTotal, _coldDone, _coldHardKillMs;
@@ -162,13 +163,13 @@ internal sealed class LiveRunUi : RunUi
             return;
         }
 
-        var sw = _recheckSw ?? _baselineSw;
-        var spin = Fg(Live, SpinnerAt(sw?.ElapsedMilliseconds ?? 0).ToString());
-        var clock = Dim(Seconds(sw?.Elapsed.TotalSeconds ?? 0));
+        var elapsed = Since(_recheckBegan ?? _baselineBegan);
+        var spin = Fg(Live, SpinnerAt((long)elapsed.TotalMilliseconds).ToString());
+        var clock = Dim(Seconds(elapsed.TotalSeconds));
         var progress = _baselineTotal > 0
             ? $"{Line((double)_baselineDone / _baselineTotal, _lineWidth, Cover)}  {_baselineDone:N0}{Dim($"/{_baselineTotal:N0}")}"
             : $"{_baselineDone:N0} {Dim("tests")}";
-        if (_recheckSw is null)
+        if (_recheckBegan is null)
         {
             _coverageRow.Value = Step(spin, "coverage", $"{_coverageSuite}{progress}  {clock}");
         }
@@ -181,11 +182,11 @@ internal sealed class LiveRunUi : RunUi
 
     /// <summary>Seconds since the process started, so the prepare card's clock carries on from the build's
     /// rather than starting again at zero when the card is redrawn.</summary>
-    private static double SinceStart()
+    private double SinceStart()
     {
         try
         {
-            return (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalSeconds;
+            return (time.GetLocalNow() - Process.GetCurrentProcess().StartTime).TotalSeconds;
         }
         catch
         {
@@ -195,7 +196,7 @@ internal sealed class LiveRunUi : RunUi
 
     public override void BaselineStarted()
     {
-        _baselineSw = Stopwatch.StartNew();
+        _baselineBegan = time.GetTimestamp();
         Post(() =>
         {
             _baselineRunning = true;
@@ -213,7 +214,7 @@ internal sealed class LiveRunUi : RunUi
 
     public override void RecheckStarted(string line)
     {
-        var coverageS = _baselineSw?.Elapsed.TotalSeconds ?? 0;
+        var coverageS = Since(_baselineBegan).TotalSeconds;
         Post(() =>
         {
             _coverageSeconds = coverageS;
@@ -221,7 +222,7 @@ internal sealed class LiveRunUi : RunUi
                 Done,
                 "coverage",
                 $"{_coverageSuite}suite ran {Dim($"· coverage mapped · {Seconds(coverageS)}")}");
-            _recheckSw = Stopwatch.StartNew();
+            _recheckBegan = time.GetTimestamp();
             _baselineDone = 0;
             _recheckVisible.Value = true;
             _recheckGlyph.Value = Fg(Live, "⠋");
@@ -241,12 +242,11 @@ internal sealed class LiveRunUi : RunUi
 
     public override void BaselineResult(bool green, int passed, int failed, int cases)
     {
-        _baselineSw?.Stop();
-        var total = _baselineSw?.Elapsed.TotalSeconds ?? 0;
+        var total = Since(_baselineBegan).TotalSeconds;
         Post(() =>
         {
             _baselineRunning = false;
-            var coverageS = _recheckSw is null ? total : _coverageSeconds;
+            var coverageS = _recheckBegan is null ? total : _coverageSeconds;
             var results = cases <= 0 || cases == passed ? "" : $" · {passed:N0} passing results";
             _coverageRow.Value = green
                 ? Step(
@@ -259,13 +259,13 @@ internal sealed class LiveRunUi : RunUi
                         Failed,
                         "coverage",
                         $"{_coverageSuite}NOT green: {passed:N0} passed, [{Surv}]{failed:N0} failed[/]");
-            if (_recheckSw is { } r)
+            if (_recheckBegan is { } recheckBegan)
             {
-                r.Stop();
+                var recheckS = time.GetElapsedTime(recheckBegan).TotalSeconds;
                 _recheckGlyph.Value = _recheckHung ? Fg(Gold, "!") : Done;
                 _recheckRow.Value = _recheckHung
-                    ? $"[{Gold}]no answer[/] {Dim($"· the second pass hung and its worker was killed · {Seconds(r.Elapsed.TotalSeconds)}")}"
-                    : $"second pass finished {Dim($"· {Seconds(r.Elapsed.TotalSeconds)}")}";
+                    ? $"[{Gold}]no answer[/] {Dim($"· the second pass hung and its worker was killed · {Seconds(recheckS)}")}"
+                    : $"second pass finished {Dim($"· {Seconds(recheckS)}")}";
             }
         });
     }
@@ -297,7 +297,7 @@ internal sealed class LiveRunUi : RunUi
                 {
                     _recheckAbsorbed = true;
                     _recheckVisible.Value = true;
-                    _recheckGlyph.Value = r.Warn ? Fg(Gold, "!") : _recheckSw is null ? Dim("·") : Done;
+                    _recheckGlyph.Value = r.Warn ? Fg(Gold, "!") : _recheckBegan is null ? Dim("·") : Done;
                     _recheckRow.Value = r.Warn ? Esc(r.Text) : Dim(Esc(r.Text));
                     return;
                 }
@@ -364,7 +364,7 @@ internal sealed class LiveRunUi : RunUi
                 }
             }
             _coverageSuite = $"{Esc(suite)} {Dim("·")} ";
-            _recheckSw = null;
+            _recheckBegan = null;
             _recheckAbsorbed = false;
             _recheckHung = false;
             _recheckVisible.Value = false;
@@ -384,7 +384,7 @@ internal sealed class LiveRunUi : RunUi
         // The prepare card is finished: keep it in scrollback, and give the sweep its own region.
         StopRegion();
         _sweepStarted = true;
-        _sweepSw = Stopwatch.StartNew();
+        _sweepBegan = time.GetTimestamp();
         _sweepTotal = warmCovered + coldCount;
         _warmTotal = warmCovered;
         _coldTotal = coldCount;
@@ -479,9 +479,11 @@ internal sealed class LiveRunUi : RunUi
         }
     }
 
+    private TimeSpan Since(long? began) => began is { } at ? time.GetElapsedTime(at) : TimeSpan.Zero;
+
     private void SweepFrame()
     {
-        if (_sweepSw is not { } sw)
+        if (_sweepBegan is not { } sweepBegan)
         {
             return;
         }
@@ -498,13 +500,13 @@ internal sealed class LiveRunUi : RunUi
             return;
         }
 
-        var elapsedMs = sw.Elapsed.TotalMilliseconds;
+        var elapsedMs = time.GetElapsedTime(sweepBegan).TotalMilliseconds;
         var left = _eta?.Read(elapsedMs) is { } l ? $" · {SweepEta.Describe(l)}" : "";
         _sweepClock.Value = $" {Dim(Seconds(elapsedMs / 1000) + left)} ";
         double f = _sweepTotal > 0 ? (double)_finished / _sweepTotal : 0;
         _sweepHead.Value = $"{Line(f, Math.Max(20, _width - 30))}  [bold]{_finished:N0}[/]{Dim($" / {_sweepTotal:N0}")}  {Dim($"{f * 100:F0}%")}";
 
-        var now = Environment.TickCount64;
+        var now = Mutato.Cli.Clock.NowMs(time);
         for (int lane = 1; lane <= _lanesShown; lane++)
         {
             _laneRows[lane - 1].Value = LaneRow(lane, now);
@@ -576,7 +578,7 @@ internal sealed class LiveRunUi : RunUi
     {
         if (lane < _lanes.Length)
         {
-            _lanes[lane] = (m, Environment.TickCount64, respawning);
+            _lanes[lane] = (m, Mutato.Cli.Clock.NowMs(time), respawning);
         }
     }
 
@@ -584,7 +586,7 @@ internal sealed class LiveRunUi : RunUi
 
     public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
     {
-        _eta?.WarmFinished(m.Id, lane, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
+        _eta?.WarmFinished(m.Id, lane, Since(_sweepBegan).TotalMilliseconds);
         var (timeout, hard) = Tallied(status, coopTimeout, hardKill);
         Post(() =>
         {
@@ -624,8 +626,8 @@ internal sealed class LiveRunUi : RunUi
 
     public override void ColdStarted(Mutant m)
     {
-        _eta?.ColdStarted(m.Id, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
-        Post(() => _coldInFlight[m.Id] = (Location(m), Environment.TickCount64));
+        _eta?.ColdStarted(m.Id, Since(_sweepBegan).TotalMilliseconds);
+        Post(() => _coldInFlight[m.Id] = (Location(m), Mutato.Cli.Clock.NowMs(time)));
     }
 
     public override void ColdSuiteStarted(Mutant m) =>
@@ -633,13 +635,13 @@ internal sealed class LiveRunUi : RunUi
         {
             if (_coldInFlight.ContainsKey(m.Id))
             {
-                _coldInFlight[m.Id] = (Location(m), Environment.TickCount64);
+                _coldInFlight[m.Id] = (Location(m), Mutato.Cli.Clock.NowMs(time));
             }
         });
 
     public override void ColdFinished(Mutant m, MutantStatus status)
     {
-        _eta?.ColdFinished(m.Id, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
+        _eta?.ColdFinished(m.Id, Since(_sweepBegan).TotalMilliseconds);
         Post(() =>
         {
             _coldInFlight.Remove(m.Id);
@@ -648,12 +650,11 @@ internal sealed class LiveRunUi : RunUi
         });
     }
 
-    public override void WarmPhaseDone() => _eta?.WarmPhaseDone(_sweepSw?.Elapsed.TotalMilliseconds ?? 0);
+    public override void WarmPhaseDone() => _eta?.WarmPhaseDone(Since(_sweepBegan).TotalMilliseconds);
 
     public override async Task SweepDone()
     {
-        _sweepSw?.Stop();
-        var seconds = _sweepSw?.Elapsed.TotalSeconds ?? 0;
+        var seconds = Since(_sweepBegan).TotalSeconds;
         Post(() =>
         {
             _sweepRunning.Value = false;

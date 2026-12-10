@@ -40,6 +40,7 @@ internal static class CliApp
     /// <summary>The whole command line: <c>mutato</c> (the mutate run), its verbs and their actions.</summary>
     internal static RootCommand BuildRoot()
     {
+        var time = TimeProvider.System;
         // Shared options (the mutate run and its `run` verb). Nullable value options stay null when unset so the
         // orchestrator can tell "unset" from "default" when merging the config file.
         var config = new Option<string?>("--config")
@@ -254,10 +255,10 @@ internal static class CliApp
             }
             if (pr.GetValue(detach))
             {
-                return RunCommands.StartDetached(
+                return await RunCommands.StartDetachedAsync(
                     RunCommands.ForwardedArgs(pr, detach, all),
                     new DetachedRun.ScopeFlags(pr.GetValue(since), Joined(pr.GetValue(files)), pr.GetValue(filter),
-                        pr.GetValue(all), pr.GetValue(config)));
+                        pr.GetValue(all), pr.GetValue(config)), time);
             }
             if (pr.GetValue(all))
             {
@@ -306,37 +307,37 @@ internal static class CliApp
                 GuiFeed: pr.GetValue(guiFeed));
             if (pr.GetValue(runDir) is { } reportTo)
             {
-                using var reporter = RunReporter.Start(reportTo);
-                return await Orchestrator.RunAsync(opts);
+                using var reporter = RunReporter.Start(reportTo, time);
+                return await Orchestrator.RunAsync(opts, time);
             }
-            return await Orchestrator.RunAsync(opts);
+            return await Orchestrator.RunAsync(opts, time);
         }
 
         root.SetAction((pr, _) => UntilStopped(() => Mutate(pr)));
         runCommand.SetAction((pr, _) => UntilStopped(() => Mutate(pr)));
 
         root.Subcommands.Add(runCommand);
-        root.Subcommands.Add(RunCommands.BuildStatusCommand());
-        root.Subcommands.Add(RunCommands.BuildCancelCommand());
-        root.Subcommands.Add(RunCommands.BuildSurvivorsCommand());
-        root.Subcommands.Add(RunCommands.BuildSetupCommand());
+        root.Subcommands.Add(RunCommands.BuildStatusCommand(time));
+        root.Subcommands.Add(RunCommands.BuildCancelCommand(time));
+        root.Subcommands.Add(RunCommands.BuildSurvivorsCommand(time));
+        root.Subcommands.Add(RunCommands.BuildSetupCommand(time));
         root.Subcommands.Add(RunCommands.BuildMutantCommand());
-        root.Subcommands.Add(RunCommands.BuildRecheckCommand());
+        root.Subcommands.Add(RunCommands.BuildRecheckCommand(time));
         var mcp = new Command("mcp",
             "Serve mutato to a coding agent over MCP (stdio): describe the setup, start a detached run, follow it, list "
           + "its survivors, read one, recheck them after new tests, cancel it. Runs outlive the server. Set up with e.g. `claude mcp add mutato -- dnx --yes dotnet-mutato mcp`.");
-        mcp.SetAction((_, _) => McpServer.RunOnStdioAsync());
+        mcp.SetAction((_, _) => McpServer.RunOnStdioAsync(time));
         root.Subcommands.Add(mcp);
-        root.Subcommands.Add(RunCommands.BuildSuperviseCommand());
-        root.Subcommands.Add(BuildDoctorCommand());
+        root.Subcommands.Add(RunCommands.BuildSuperviseCommand(time));
+        root.Subcommands.Add(BuildDoctorCommand(time));
         root.Subcommands.Add(BuildInitCommand());
-        root.Subcommands.Add(BuildProbeCommand());
+        root.Subcommands.Add(BuildProbeCommand(time));
         root.Subcommands.Add(BuildCompletionsCommand(root));
         return root;
     }
 
     // `mutato doctor` — the checks to run before `mutato init` (DoctorCommand; docs: before-getting-started.md).
-    static Command BuildDoctorCommand()
+    static Command BuildDoctorCommand(TimeProvider time)
     {
         var project = new Option<string[]>("--project")
         {
@@ -368,7 +369,7 @@ internal static class CliApp
         { project, testsProject, config, run, noRestore, plain };
         doctor.SetAction((pr, _) => UntilStopped(() => DoctorCommand.RunAsync(
             Directory.GetCurrentDirectory(), pr.GetValue(project), pr.GetValue(testsProject), pr.GetValue(config),
-            pr.GetValue(run), pr.GetValue(noRestore), pr.GetValue(plain), Console.Out)));
+            pr.GetValue(run), pr.GetValue(noRestore), pr.GetValue(plain), Console.Out, time)));
         return doctor;
     }
 
@@ -483,7 +484,7 @@ internal static class CliApp
     // mutation run on purpose: it answers "can this suite be driven at all, and how many tests
     // does it have" without building, instrumenting, or binding a single platform type, which is
     // exactly the question left open when a host gate refuses a suite or a baseline runs no tests.
-    static Command BuildProbeCommand()
+    static Command BuildProbeCommand(TimeProvider time)
     {
         var tests = new Argument<string>("tests")
         { Description = "the built test assembly (.dll) to probe" };
@@ -502,7 +503,7 @@ internal static class CliApp
         {
             var dll = pr.GetValue(tests)!;
             var budget = pr.GetValue(timeout) is { } secs ? TimeSpan.FromSeconds(secs) : ServerModeProbe.DefaultTimeout;
-            return await ProbeCommand.RunAsync(dll, budget);
+            return await ProbeCommand.RunAsync(dll, budget, time);
         });
         return probe;
     }

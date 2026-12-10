@@ -23,6 +23,7 @@ internal static class HtmlReport
     public static string Render(
         RunOutcome outcome,
         string title,
+        TimeProvider time,
         IReadOnlyDictionary<int, string[]>? coveredBy = null,
         IReadOnlyList<string>? trustNotes = null,
         Func<Mutant, string>? targetOf = null,
@@ -59,7 +60,7 @@ internal static class HtmlReport
         {
             w.WriteStartObject();
             w.WriteString("title", title);
-            w.WriteString("generated", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
+            w.WriteString("generated", time.GetLocalNow().ToString("yyyy-MM-dd HH:mm"));
             w.WriteString("tool", ToolVersion());
             // The header score comes from the run's own counts, not from the mutants below: a mutant with no source
             // location is scored but not listed, and the header must show the number the gate reads.

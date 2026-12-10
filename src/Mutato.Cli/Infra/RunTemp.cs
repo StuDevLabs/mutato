@@ -108,7 +108,7 @@ internal sealed class RunTemp : IDisposable
                     try
                     {
                         // Null: another process holds it, which a fresh random name makes a race with a sweep.
-                        held = FileLock.TryAcquire(lockPath, TimeSpan.Zero, TimeSpan.Zero);
+                        held = FileLock.TryAcquire(lockPath);
                         if (held is null)
                         {
                             continue;
@@ -160,7 +160,7 @@ internal sealed class RunTemp : IDisposable
             FileStream? probe;
             try
             {
-                probe = FileLock.TryAcquire(lockFile, TimeSpan.Zero, TimeSpan.Zero);
+                probe = FileLock.TryAcquire(lockFile);
             }
             catch (NotSupportedException)
             {

@@ -262,8 +262,8 @@ internal static class MutantQueries
     /// suites and options of the run they came from (its scope flags replaced by the files). Unknown handles are
     /// refused, all of them named.
     /// </summary>
-    public static (RecheckStart? Started, string? Error) Recheck(string repoDir, IReadOnlyList<string> handles,
-        string? runId)
+    public static async Task<(RecheckStart? Started, string? Error)> RecheckAsync(string repoDir,
+        IReadOnlyList<string> handles, string? runId, TimeProvider time)
     {
         var wanted = handles.Select(h => h.Trim().ToLowerInvariant()).Where(h => h.Length > 0).Distinct().ToList();
         if (wanted.Count == 0)
@@ -308,8 +308,8 @@ internal static class MutantQueries
         {
             args.Insert(0, "run");
         }
-        var result = DetachedRun.Start(repoDir, args,
-            $"recheck of {hits.Count} mutant(s) from {source.Id}, in {files}", target);
+        var result = await DetachedRun.StartAsync(repoDir, args,
+            $"recheck of {hits.Count} mutant(s) from {source.Id}, in {files}", time, target);
         if (result.Refusal is { } why)
         {
             return (null, why);

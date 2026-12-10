@@ -102,15 +102,20 @@ internal sealed class SweepEta
     // The pass after the sweep, while it runs: its runs, the estimate of one and how many go at once, when it started
     // and when its latest run finished. Timed on this object's own clock unless a caller gives the time.
     private (string What, int Count, int Done, double RunMs, int Slots, double StartMs, double LastMs)? pass;
-    private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    private readonly TimeProvider time;
+    private readonly long began;
 
     /// <param name="warmPredictedMs">Each warm mutant this sweep runs, by id, and its predicted cost. When nothing
     /// was measured (every prediction zero), mutants are counted instead.</param>
     /// <param name="coldCount">Cold runs queued at the start.</param>
     /// <param name="coldRunMs">The up-front estimate of one cold run.</param>
     /// <param name="coldSlots">How many cold runs may go at once.</param>
-    public SweepEta(IReadOnlyDictionary<int, double> warmPredictedMs, int coldCount, double coldRunMs, int coldSlots)
+    /// <param name="time">The clock a pass is timed on when the caller gives no time.</param>
+    public SweepEta(IReadOnlyDictionary<int, double> warmPredictedMs, int coldCount, double coldRunMs, int coldSlots,
+        TimeProvider time)
     {
+        this.time = time;
+        began = time.GetTimestamp();
         var measured = warmPredictedMs.Values.Sum() > 0;
         weights = measured ? warmPredictedMs : warmPredictedMs.ToDictionary(kv => kv.Key, _ => 1.0);
         totalWeight = weights.Values.Sum();
@@ -215,7 +220,7 @@ internal sealed class SweepEta
     /// <summary>A pass after the sweep starts: <paramref name="count"/> runs of about <paramref name="runMs"/> each,
     /// <paramref name="slots"/> at a time. What the time left counts until <see cref="PassEnded"/>.</summary>
     public void PassStarted(string what, int count, double runMs, int slots) =>
-        PassStarted(what, count, runMs, slots, clock.Elapsed.TotalMilliseconds);
+        PassStarted(what, count, runMs, slots, time.GetElapsedTime(began).TotalMilliseconds);
 
     internal void PassStarted(string what, int count, double runMs, int slots, double nowMs)
     {
@@ -226,7 +231,7 @@ internal sealed class SweepEta
     }
 
     /// <summary>One of the pass's runs is done, whatever it decided.</summary>
-    public void PassFinishedOne() => PassFinishedOne(clock.Elapsed.TotalMilliseconds);
+    public void PassFinishedOne() => PassFinishedOne(time.GetElapsedTime(began).TotalMilliseconds);
 
     internal void PassFinishedOne(double nowMs)
     {

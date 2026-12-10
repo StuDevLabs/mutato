@@ -111,7 +111,8 @@ internal static class RunObservations
                 // A suite an aborted run never swept measured no lanes, and leaves its memory record as it was.
                 s.Sweep is { } sweep
                     ? MemoryRecord.Observe(s.History.HistorySetup, sweep.Warm.Memory, s.Coverage.MemoryRemembered,
-                        s.Coverage.Baseline.FirstPassPeakBytes, s.Suite.Pool.Cpu.LargestColdBytes, RunHistory.Today)
+                        s.Coverage.Baseline.FirstPassPeakBytes, s.Suite.Pool.Cpu.LargestColdBytes, RunHistory.Today(
+                            plan.Time))
                     : null)).ToList();
             // Each target's observations into its own file, in the run's order, which is path order, so two runs never
             // wait on each other's locks in opposite orders (ADR 0002). What the run learned of each suite (the second
@@ -139,7 +140,8 @@ internal static class RunObservations
                             && history.Keys.ContainsKey(m.Id))
                         .Select(m => (Key: history.Keys[m.Id], Mark: lead.History.FirstTouchMarkOf(m)))
                         .Where(x => x.Mark is not null)
-                        .ToDictionary(x => x.Key, x => x.Mark!.Value));
+                        .ToDictionary(x => x.Key, x => x.Mark!.Value),
+                    plan.Time);
             }
         }
     }

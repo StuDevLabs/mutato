@@ -40,7 +40,7 @@ internal sealed class RunTraceListener : IDisposable
     private readonly TextWriter errors;
     private readonly ArrayBufferWriter<byte> buffer = new(1024);
     private readonly Utf8JsonWriter writer;
-    private readonly DateTime startedUtc = DateTime.UtcNow;
+    private readonly DateTime startedUtc = RunTrace.SpanClock.GetUtcNow().UtcDateTime;
     private bool traceBroken;
 
     /// <param name="trace">The JSON-lines sink, or null to write none.</param>

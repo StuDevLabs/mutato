@@ -29,8 +29,11 @@ internal static class AtomicFile
             }
             catch (IOException) when (attempt < 10)
             {
-                // Windows refuses to replace a file a reader has open; the reader is quick.
+                // Windows refuses to replace a file a reader has open; the reader is quick. A fixed back-off between
+                // tries that keeps no deadline, so no clock to fake.
+#pragma warning disable RS0030
                 Thread.Sleep(20);
+#pragma warning restore RS0030
             }
         }
     }
