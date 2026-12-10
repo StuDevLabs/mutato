@@ -188,4 +188,27 @@
     <PackageReference Include="Microsoft.Testing.Platform.ServerMode.Client.Sources" Version="2.4.0" />
   </ItemGroup>
 
+  <!-- Every clock read and timed wait goes through a TimeProvider, so a test can drive time with a fake clock instead of
+       waiting it out. -->
+  <PropertyGroup>
+    <WarningsAsErrors>$(WarningsAsErrors);RS0030</WarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" PrivateAssets="all" />
+    <AdditionalFiles Include="..\BannedSymbols.txt" Link="BannedSymbols.txt" />
+  </ItemGroup>
+  <!-- The MTP client's sources are the platform's own code, so the rule stays out of them. -->
+  <Target Name="ExemptMtpClientSourcesFromClockRule" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_MtpClientSource Include="@(Compile->'%(FullPath)')"
+                        Condition="$([System.String]::Copy('%(FullPath)').ToLowerInvariant().Contains('microsoft.testing.platform.servermode.client.sources'))" />
+      <_MtpClientSourcePath Include="$([System.String]::Copy('%(_MtpClientSource.Identity)').Replace('\','/'))" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)mtp-client-sources.globalconfig"
+                      Lines="is_global = true;@(_MtpClientSourcePath->'[%(Identity)]%0Adotnet_diagnostic.RS0030.severity = none')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <EditorConfigFiles Include="$(IntermediateOutputPath)mtp-client-sources.globalconfig" />
+    </ItemGroup>
+  </Target>
+
 </Project>

@@ -11,6 +11,8 @@
 
   <ItemGroup>
     <PackageReference Include="TUnit" Version="1.90.6" />
+    <!-- A fake clock for the code that reads time through a TimeProvider. -->
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>

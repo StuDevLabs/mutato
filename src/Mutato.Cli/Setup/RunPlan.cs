@@ -84,6 +84,9 @@ internal sealed partial record RunPlan(
     /// they load one build of each target. Null: each builds for its own newest.</summary>
     string? TestsTf = null)
 {
+    /// <summary>The run's clock: every reading, wait and timer of the run goes through it.</summary>
+    public TimeProvider Time { get; init; } = TimeProvider.System;
+
     /// <summary>The instrumentation payload for the target — the ONE place it is
     /// assembled. BuildTooling.CreateCache and ToEnvironment consume the same
     /// object, so the env block and the cache stamp cannot diverge. CatalogPath starts
