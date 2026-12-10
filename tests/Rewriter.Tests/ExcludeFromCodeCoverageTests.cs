@@ -320,6 +320,46 @@ public class ExcludeFromCodeCoverageTests
             .Because(r.Dump());
     }
 
+    /// <summary>A nested type counts only from a file in scope: the excluded part in Outer.cs holds no Inner, and
+    /// the part that does is outside --files.</summary>
+    [Test]
+    public async Task A_nested_type_in_a_part_outside_files_is_not_counted()
+    {
+        var sources = new Dictionary<string, string>
+        {
+            ["Outer.cs"] = """
+                using System.Diagnostics.CodeAnalysis;
+
+                namespace Ns;
+
+                [ExcludeFromCodeCoverage]
+                public partial class Outer
+                {
+                    public int A(int x) => x + 1;
+                }
+                """,
+            ["Outer.Other.cs"] = """
+                namespace Ns;
+
+                public partial class Outer
+                {
+                    public class Inner
+                    {
+                        public int B(int x) => x - 1;
+                    }
+                }
+                """,
+        };
+
+        var outOfScope = Snippets.Rewrite(sources, typeFilter: t => t == "Ns.Outer.Inner", scopeFiles: ["Outer.cs"]);
+        await Assert.That(Count(outOfScope, Exclusions.ExcludeFromCodeCoverage, Exclusions.Type)).IsEqualTo(0)
+            .Because(outOfScope.Dump());
+
+        var inScope = Snippets.Rewrite(sources, typeFilter: t => t == "Ns.Outer.Inner");
+        await Assert.That(Count(inScope, Exclusions.ExcludeFromCodeCoverage, Exclusions.Type)).IsEqualTo(1)
+            .Because(inScope.Dump());
+    }
+
     /// <summary>Each excluded member counts once: both events of one declaration, two local functions that share a
     /// signature in different methods, and a partial property whose getter carries the attribute on one part.</summary>
     [Test]

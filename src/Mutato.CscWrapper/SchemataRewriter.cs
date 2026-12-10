@@ -94,15 +94,16 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         get;
     } = [];
 
-    // A type counts when the type filter reaches it or any type nested in it, since the attribute
-    // takes those out with it. A field-like event declares one member per declarator. A local
+    // A type counts when the type filter reaches it or any type nested in it in this file, since the
+    // attribute takes those out with it; another part's nested types count when its own file is
+    // rewritten, so a part outside --files counts none. A field-like event declares one member per declarator. A local
     // function's name is only unique within its method, so it is keyed by place; a member by
     // name, so a partial member's parts count once.
     private void ExcludeDeclaration(SyntaxNode node, ISymbol excluded)
     {
         if (excluded is INamedTypeSymbol type)
         {
-            if (FilterReaches(type))
+            if (FilterReaches(type, node.SyntaxTree))
             {
                 Excluded.Add(new ExcludedSite(Exclusions.ExcludeFromCodeCoverage, Exclusions.Type,
                     type.ToDisplayString()));
@@ -128,8 +129,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         }
     }
 
-    private bool FilterReaches(INamedTypeSymbol type) =>
-        _typeMatches(type.ToDisplayString()) || type.GetTypeMembers().Any(FilterReaches);
+    private bool FilterReaches(INamedTypeSymbol type, SyntaxTree tree) =>
+        _typeMatches(type.ToDisplayString())
+        || type.GetTypeMembers().Any(nested =>
+            nested.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == tree) && FilterReaches(nested, tree));
 
     private void ExcludeCall(string reason, SyntaxNode node)
     {
