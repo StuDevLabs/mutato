@@ -520,8 +520,9 @@ internal static class SuiteBuild
 
             // Each framework's own output path, read rather than derived from one: a project can name its output per
             // framework, and the stamp goes below, so a woven file left in one of them would never be found again.
+            // Each read sets its framework: the build that wove it may have had one set by a pin anywhere in the graph.
             // A former target is rare and is cleared once, so an evaluation per framework, all at once, is cheap.
-            var tfms = bt.DetectTfms(project, ObjDllProps).DefaultIfEmpty("").ToList();
+            var tfms = bt.DetectTfms(project).DefaultIfEmpty("").ToList();
             bt.ReadPropsAhead(tfms.Select(tf => (project, (string?)tf, ObjDllProps)));
             foreach (var tf in tfms)
             {
