@@ -176,4 +176,32 @@ public class PropertyReadsTests
         await Assert.That(bad.Stdout).Contains("MSB4025");
         await Assert.That(msbuild.Evaluations.Count).IsEqualTo(3);
     }
+
+    /// <summary>A target the tests' reference pins to a framework builds with that framework set, so its properties
+    /// aren't taken from the framework read, which has none set: a Directory.Build.props can name its output by it.
+    /// </summary>
+    [Test]
+    [Arguments("""<ProjectReference Include="../Lib/Lib.csproj" />""", true)]
+    [Arguments("""<ProjectReference Include="../Lib/Lib.csproj" SetTargetFramework="TargetFramework=net8.0" />""", false)]
+    [Arguments("""<ProjectReference Include="../Lib/Lib.csproj"><AdditionalProperties>TargetFramework=net8.0</AdditionalProperties></ProjectReference>""", false)]
+    public async Task A_target_the_tests_pin_to_a_framework_reads_nothing_beside_its_frameworks(string reference,
+        bool beside)
+    {
+        var root = Directory.CreateTempSubdirectory("mutato-pinned-");
+        try
+        {
+            var tests = Path.Combine(root.FullName, "Lib.Tests", "Lib.Tests.csproj");
+            Directory.CreateDirectory(Path.GetDirectoryName(tests)!);
+            File.WriteAllText(
+                tests,
+                $"""<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>{reference}</ItemGroup></Project>""");
+            var lib = Path.Combine(root.FullName, "Lib", "Lib.csproj");
+
+            await Assert.That(SuiteBuild.ReadBesideFrameworks(tests, lib).Length > 0).IsEqualTo(beside);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
 }

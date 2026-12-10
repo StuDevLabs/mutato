@@ -34,10 +34,9 @@ internal static class SuiteBuild
     {
         var (bt, testsProject) = (plan.Bt, plan.TestsProject!);
         var projects = plan.SuiteTargets ?? plan.Projects;
-        // Every project's frameworks at once. A target's properties come with them when it has one framework, since the
-        // tests' build compiles it as a reference with no framework set, as the read does; the tests' own build sets
-        // one, so their TargetPath is read for it.
-        bt.ReadTfmsAhead([(testsProject, []), .. projects.Select(p => (p, SinglePassTarget.Props))]);
+        // Every project's frameworks at once, with what ReadBesideFrameworks allows read beside them. The tests' own
+        // build sets a framework, so their TargetPath is read for it.
+        bt.ReadTfmsAhead([(testsProject, []), .. projects.Select(p => (p, ReadBesideFrameworks(testsProject, p)))]);
         var testsTfms = bt.DetectTfms(testsProject);
         if (TfmPolicy.FrameworkOnlyTests(testsTfms, Path.GetFileName(testsProject)) is { } frameworkOnly)
         {
@@ -170,6 +169,13 @@ internal static class SuiteBuild
             targets.Select((t, k) => new BuiltPart(t.Project, t.TargetFileName, catalogs[k], t.LoadedIn(testDir),
                 t.Recovery, t.Generated)).ToList());
     }
+
+    /// <summary>What a single-pass target's framework read also reads, for a single-framework target to use in place of
+    /// reading it again for that framework. The tests' build compiles the target as a reference with no framework set,
+    /// as that read does, unless their reference pins one (<see cref="ProjectDiscovery.PinnedTargetTf"/>): then nothing,
+    /// so the target's properties are read for the framework the build sets.</summary>
+    internal static string[] ReadBesideFrameworks(string testsProject, string project) =>
+        ProjectDiscovery.PinnedTargetTf(testsProject, project) is null ? SinglePassTarget.Props : [];
 
     /// <summary>The targets as the run names them: the only one, or the first and how many more.</summary>
     internal static string DisplayName(IReadOnlyList<string> targetFileNames) =>
@@ -314,7 +320,7 @@ internal static class SuiteBuild
 
         static Framework PickFramework(RunPlan plan, string project, string testsProject, string testsTf, string tests)
         {
-            var targetTfms = plan.Bt.DetectTfms(project, Props);
+            var targetTfms = plan.Bt.DetectTfms(project, ReadBesideFrameworks(testsProject, project));
             var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
             return new(targetTfms, TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned, testsTf));
         }
