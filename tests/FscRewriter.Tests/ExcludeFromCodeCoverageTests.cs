@@ -124,6 +124,9 @@ public class ExcludeFromCodeCoverageTests
         module Excluded =
             let hidden (x: int) = x * 3
 
+            module Inner =
+                let deeper (x: int) = x - 1
+
         type Members(n: int) =
             member _.Kept(x: int) = x + n
 
@@ -168,6 +171,17 @@ public class ExcludeFromCodeCoverageTests
         await Assert.That(rec.ExcludedCount(Exclusions.ExcludeFromCodeCoverage, Exclusions.Member)).IsEqualTo(2)
             .Because(r.Dump());
         await Assert.That(rec.ExcludedCount(Exclusions.Invariant, Exclusions.Call)).IsEqualTo(0).Because(r.Dump());
+    }
+
+    [Test]
+    public async Task A_filter_on_a_nested_module_counts_the_excluded_module_around_it()
+    {
+        var r = Snippets.Collect(Counted, typeFilter: "Probe.Excluded.Inner");
+        var rec = r.Recovery ?? throw new InvalidOperationException(r.Dump());
+
+        await Assert.That(r.Catalog).IsEmpty().Because(r.Dump());
+        await Assert.That(rec.ExcludedCount(Exclusions.ExcludeFromCodeCoverage, Exclusions.Type)).IsEqualTo(1)
+            .Because(r.Dump());
     }
 
     /// <summary>A file the attribute empties writes an empty catalog, and the record still says what it excluded.

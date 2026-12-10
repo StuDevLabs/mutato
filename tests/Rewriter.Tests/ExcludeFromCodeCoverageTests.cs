@@ -311,6 +311,61 @@ public class ExcludeFromCodeCoverageTests
     }
 
     [Test]
+    public async Task A_filter_on_a_nested_type_counts_the_excluded_type_around_it()
+    {
+        var r = Snippets.Rewrite(Counted, typeFilter: t => t == "Counted.Counter.Inner");
+
+        await Assert.That(r.Catalog).IsEmpty().Because(r.Dump());
+        await Assert.That(Count(r, Exclusions.ExcludeFromCodeCoverage, Exclusions.Type)).IsEqualTo(1)
+            .Because(r.Dump());
+    }
+
+    /// <summary>Each excluded member counts once: both events of one declaration, two local functions that share a
+    /// signature in different methods, and a partial property whose getter carries the attribute on one part.</summary>
+    [Test]
+    public async Task Each_excluded_member_counts_once_however_it_is_declared()
+    {
+        var r = Snippets.Rewrite("""
+            using System;
+            using System.Diagnostics.CodeAnalysis;
+
+            namespace Shapes;
+
+            public partial class Holder
+            {
+                private int _n = 1;
+
+                [ExcludeFromCodeCoverage]
+                public event EventHandler? A, B;
+
+                public int First(int x)
+                {
+                    [ExcludeFromCodeCoverage]
+                    int Helper(int y) => y + 1;
+                    return Helper(x) * 2;
+                }
+
+                public int Second(int x)
+                {
+                    [ExcludeFromCodeCoverage]
+                    int Helper(int y) => y + 1;
+                    return Helper(x) * 3;
+                }
+
+                public partial int Accessor { [ExcludeFromCodeCoverage] get; }
+            }
+
+            public partial class Holder
+            {
+                public partial int Accessor => _n - 8;
+            }
+            """);
+
+        await Assert.That(Count(r, Exclusions.ExcludeFromCodeCoverage, Exclusions.Member)).IsEqualTo(5)
+            .Because(r.Dump());
+    }
+
+    [Test]
     public async Task A_target_with_nothing_excluded_records_nothing()
     {
         var r = Snippets.Rewrite("""

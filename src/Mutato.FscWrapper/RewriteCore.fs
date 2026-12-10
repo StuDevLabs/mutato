@@ -1785,17 +1785,23 @@ let private bindingName (b: SynBinding) =
 let private collectExprsAndBindings
     (ft: FileText)
     (root: ParsedInput)
-    : ResizeArray<SynExpr> * ResizeArray<Scope> * HashSet<int * int> * HashSet<int * int> * ResizeArray<string * int> =
+    : ResizeArray<SynExpr> *
+      ResizeArray<Scope> *
+      HashSet<int * int> *
+      HashSet<int * int> *
+      ResizeArray<string * int * int>
+    =
     let exprs = ResizeArray<SynExpr>()
     let bindings = ResizeArray<Scope>()
-    // Each declaration [<ExcludeFromCodeCoverage>] took out, as its kind and start offset.
-    let excluded = ResizeArray<string * int>()
+    // Each declaration [<ExcludeFromCodeCoverage>] took out, as its kind and its start and end offsets.
+    let excluded = ResizeArray<string * int * int>()
 
     let exclude (kind: string) (m: Range) =
         let s = offsetAt ft m.StartLine m.StartColumn
+        let e = offsetAt ft m.EndLine m.EndColumn
 
-        if s >= 0 then
-            excluded.Add(kind, s)
+        if s >= 0 && e > s then
+            excluded.Add(kind, s, e)
     // Spans of `when` guard expressions. A guard reaches `exprs` through the generic field
     // walk like any other expression, and nothing about the expression itself says it is a
     // guard — the clause is the only place that context exists, so it is recorded here and
@@ -2260,11 +2266,17 @@ let private innermost (scopes: Scope list) (off: int) =
 let private excludedSites
     (types: Scope list)
     (typeMatches: string -> bool)
-    (excludedDecls: ResizeArray<string * int>)
+    (excludedDecls: ResizeArray<string * int * int>)
     (invariants: (int * int) list)
     =
     let inScope off =
         typeMatches (innermost types off |> Option.map (fun sc -> sc.Name) |> Option.defaultValue "")
+
+    // The attribute takes out every type or module nested in the declaration, so one the type
+    // filter reaches counts the declaration too.
+    let nestedInScope s e =
+        types
+        |> List.exists (fun sc -> sc.Start >= s && sc.End <= e && typeMatches sc.Name)
 
     let outermost =
         invariants
@@ -2273,9 +2285,9 @@ let private excludedSites
             not (invariants |> List.exists (fun (a, b) -> (a, b) <> (s, e) && a <= s && e <= b)))
 
     [
-        for kind, off in excludedDecls do
-            if inScope off then
-                yield Exclusions.ExcludeFromCodeCoverage, kind, off
+        for kind, s, e in excludedDecls do
+            if inScope s || nestedInScope s e then
+                yield Exclusions.ExcludeFromCodeCoverage, kind, s
         for s, _ in outermost do
             if inScope s then
                 yield Exclusions.Invariant, Exclusions.Call, s
