@@ -355,8 +355,8 @@ internal static class RunTrace
     {
         private const long ProgressEveryMs = 5000;
 
-        private long lastProgressAt = time.NowMs();
-        private long lastProgressEventAt = time.NowMs() - ProgressEveryMs;
+        private long lastProgressAt = Clock.NowMs(time);
+        private long lastProgressEventAt = Clock.NowMs(time) - ProgressEveryMs;
         private int lastDone;
         private string? lastHeartbeat;
 
@@ -364,7 +364,7 @@ internal static class RunTrace
         {
             if (line.StartsWith("PRG ", StringComparison.Ordinal) && int.TryParse(line.AsSpan(4), out var done))
             {
-                var now = time.NowMs();
+                var now = Clock.NowMs(time);
                 lastProgressAt = now;
                 lastDone = done;
                 if (now - lastProgressEventAt >= ProgressEveryMs)
@@ -398,7 +398,7 @@ internal static class RunTrace
             phase.SetTag("crashed", end.Reply is null && !end.Hung);
             phase.SetTag("silence_limit_ms", silence.TotalMilliseconds);
             phase.SetTag("last_progress_done", lastDone);
-            phase.SetTag("since_last_progress_ms", time.NowMs() - lastProgressAt);
+            phase.SetTag("since_last_progress_ms", Clock.NowMs(time) - lastProgressAt);
             phase.SetTag("last_heartbeat", lastHeartbeat);
             if (end.Running is { } r)
             {

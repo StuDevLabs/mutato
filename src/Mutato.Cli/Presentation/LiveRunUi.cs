@@ -504,7 +504,7 @@ internal sealed class LiveRunUi(TimeProvider time) : RunUi
         double f = _sweepTotal > 0 ? (double)_finished / _sweepTotal : 0;
         _sweepHead.Value = $"{Line(f, Math.Max(20, _width - 30))}  [bold]{_finished:N0}[/]{Dim($" / {_sweepTotal:N0}")}  {Dim($"{f * 100:F0}%")}";
 
-        var now = time.NowMs();
+        var now = Mutato.Cli.Clock.NowMs(time);
         for (int lane = 1; lane <= _lanesShown; lane++)
         {
             _laneRows[lane - 1].Value = LaneRow(lane, now);
@@ -576,7 +576,7 @@ internal sealed class LiveRunUi(TimeProvider time) : RunUi
     {
         if (lane < _lanes.Length)
         {
-            _lanes[lane] = (m, time.NowMs(), respawning);
+            _lanes[lane] = (m, Mutato.Cli.Clock.NowMs(time), respawning);
         }
     }
 
@@ -625,7 +625,7 @@ internal sealed class LiveRunUi(TimeProvider time) : RunUi
     public override void ColdStarted(Mutant m)
     {
         _eta?.ColdStarted(m.Id, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
-        Post(() => _coldInFlight[m.Id] = (Location(m), time.NowMs()));
+        Post(() => _coldInFlight[m.Id] = (Location(m), Mutato.Cli.Clock.NowMs(time)));
     }
 
     public override void ColdSuiteStarted(Mutant m) =>
@@ -633,7 +633,7 @@ internal sealed class LiveRunUi(TimeProvider time) : RunUi
         {
             if (_coldInFlight.ContainsKey(m.Id))
             {
-                _coldInFlight[m.Id] = (Location(m), time.NowMs());
+                _coldInFlight[m.Id] = (Location(m), Mutato.Cli.Clock.NowMs(time));
             }
         });
 

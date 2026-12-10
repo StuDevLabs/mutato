@@ -281,13 +281,13 @@ public class RunHistoryTests
         try
         {
             var path = Path.Combine(dir, "history.bin");
-            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Survived) }, TimeProvider.System, Here,
+            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Survived) }, Here, TimeProvider.System,
                 TextWriter.Null);
             // Another worktree's run finished in between and wrote mutant 2.
-            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, TimeProvider.System, Here,
+            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, Here, TimeProvider.System,
                 TextWriter.Null);
             var saved = HistoryStore.Save(path,
-                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Survived) }, TimeProvider.System, Here, TextWriter.Null);
+                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Survived) }, Here, TimeProvider.System, TextWriter.Null);
 
             await Assert.That(saved!.Entries.Keys).IsEquivalentTo(new ulong[] { 1, 2 });
             await Assert.That(saved.Entries[1].Streak).IsEqualTo(2);
@@ -306,13 +306,13 @@ public class RunHistoryTests
         try
         {
             var path = Path.Combine(dir, "history.bin");
-            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, TimeProvider.System, Here,
+            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, Here, TimeProvider.System,
                 TextWriter.Null);
             // Opened the way Load opens it; another run starting up holds it while this one saves.
             using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
                 var saved = HistoryStore.Save(path,
-                    new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, TimeProvider.System, Here, TextWriter.Null);
+                    new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, Here, TimeProvider.System, TextWriter.Null);
                 await Assert.That(saved!.Entries.Keys).IsEquivalentTo(new ulong[] { 1, 2 });
             }
             await Assert.That(RunHistory.Load(path, TextWriter.Null).Entries.Count).IsEqualTo(2);
@@ -331,20 +331,58 @@ public class RunHistoryTests
         {
             var path = Path.Combine(dir, "history.bin");
             var held = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            var clock = new SteppedClock();
             var save = Task.Run(() => HistoryStore.Save(path,
-                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, TimeProvider.System, Here, TextWriter.Null));
-            await Task.Delay(300);
+                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, Here, clock, TextWriter.Null));
+            // Refused twice, and waiting to try again.
+            await clock.NextWaitAsync();
+            clock.Advance(LockRetry);
+            await clock.NextWaitAsync();
             await Assert.That(save.IsCompleted).IsFalse();
             await Assert.That(File.Exists(path)).IsFalse();
 
             held.Dispose();
-            await Assert.That((await save)!.Entries.Keys).IsEquivalentTo(new ulong[] { 1 });
+            clock.Advance(LockRetry);
+            await Assert.That((await save.WaitAsync(TimeSpan.FromSeconds(30)))!.Entries.Keys)
+                .IsEquivalentTo(new ulong[] { 1 });
         }
         finally
         {
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Test]
+    public async Task Saving_gives_up_once_another_run_has_held_the_lock_for_the_whole_wait()
+    {
+        var dir = Scratch();
+        try
+        {
+            var path = Path.Combine(dir, "history.bin");
+            using var held = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                FileShare.None);
+            var clock = new SteppedClock();
+            var diag = new StringWriter();
+            var save = Task.Run(() => HistoryStore.Save(path,
+                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, Here, clock, diag));
+            await clock.NextWaitAsync();
+            clock.Advance(TimeSpan.FromSeconds(29.9));
+            await clock.NextWaitAsync();
+            await Assert.That(save.IsCompleted).IsFalse();
+
+            clock.Advance(LockRetry);
+
+            await Assert.That(await save.WaitAsync(TimeSpan.FromSeconds(30))).IsNull();
+            await Assert.That(diag.ToString()).Contains("history not written: another run held");
+            await Assert.That(File.Exists(path)).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static readonly TimeSpan LockRetry = TimeSpan.FromMilliseconds(100);
 
     [Test, NotInParallel("MUTATO_CACHE_DIR")]
     public async Task Every_worktree_of_a_clone_shares_one_history_per_project()

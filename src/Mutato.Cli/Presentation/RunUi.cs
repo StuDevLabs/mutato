@@ -203,13 +203,13 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
     {
         // Restarted: a run with several suites has a coverage pass for each (ADR 0002).
         _baselineSw.Restart();
-        _baselineLastBeat = time.NowMs(); // first beat after a full 5s, not instantly
+        _baselineLastBeat = Clock.NowMs(time); // first beat after a full 5s, not instantly
     }
 
     public override void BaselineProgress(int done, int total)
     {
         // Same 5s cadence as the warm-phase heartbeat, same stream (stderr).
-        var now = time.NowMs();
+        var now = Clock.NowMs(time);
         var seen = Volatile.Read(ref _baselineLastBeat);
         if (now - seen >= 5000 && Interlocked.CompareExchange(ref _baselineLastBeat, now, seen) == seen)
         {
@@ -280,7 +280,7 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
         var line = $"  … cold {Volatile.Read(ref _coldDone)}/{_coldTotal} done";
         if (running.Count > 0)
         {
-            var now = time.NowMs();
+            var now = Clock.NowMs(time);
             var named = string.Join(", ", running.Take(3).Select(v =>
                 $"{v.Where} ({(now - v.StartTick) / 1000}s/{_coldHardKillMs / 1000}s)"));
             line += $", {running.Count} running: {named}" + (running.Count > 3 ? ", …" : "");
@@ -327,7 +327,7 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
 
     public override void ColdStarted(Mutant m)
     {
-        _coldInFlight[m.Id] = (Location(m), time.NowMs());
+        _coldInFlight[m.Id] = (Location(m), Clock.NowMs(time));
         _eta?.ColdStarted(m.Id, _sweepSw.Elapsed.TotalMilliseconds);
     }
 

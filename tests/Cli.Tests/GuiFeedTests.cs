@@ -219,7 +219,10 @@ public class GuiFeedTests
         // it only by keeping up. Each line is waited onto it before the next is sent: on a busy box its drain thread
         // can start late, and a backlog it built up meanwhile would drop it too.
         var good = new SignallingStream();
-        var feed = new GuiFeed(TimeProvider.System, ("window", new StalledStream()), ("file", good)) { MaxBacklog = 4_000 };
+        var feed = new GuiFeed(TimeProvider.System, ("window", new StalledStream()), ("file", good))
+        {
+            MaxBacklog = 4_000
+        };
         var lost = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         feed.SinkLost += name => lost.TrySetResult(name);
 
@@ -327,7 +330,13 @@ public class GuiFeedTests
                 "class X\r\n{\r\n    int F(int a, int b) { if (a > b) return 1; return 0; }\r\n}\r\n");
             var catalog = new[] { M(1, source), M(2, source), M(3, source, method: ".cctor") };
 
-            await using var session = GuiSession.Start(window: false, feedPath, "X ← X.Tests", lanes: 2, coldSlots: 1, TimeProvider.System)!;
+            await using var session = GuiSession.Start(
+                window: false,
+                feedPath,
+                "X ← X.Tests",
+                lanes: 2,
+                coldSlots: 1,
+                TimeProvider.System)!;
             var inner = new RecordingUi();
             var ui = new GuiRunUi(inner, session);
 
@@ -443,7 +452,7 @@ public class GuiFeedTests
             var time = new FakeTimeProvider();
             await using var session = GuiSession.Start(window: false, feedPath, "t", lanes: 1, coldSlots: 1, time)!;
             var ui = new GuiRunUi(new RecordingUi(), session);
-            var eta = new SweepEta(new Dictionary<int, double> { [1] = 10, [2] = 10 }, 0, 100, 1);
+            var eta = new SweepEta(new Dictionary<int, double> { [1] = 10, [2] = 10 }, 0, 100, 1, time);
 
             ui.SweepStarted(2, 0, 0, 15000, eta);
             time.Advance(TimeSpan.FromMilliseconds(SweepEta.MinWarmMs));
@@ -461,7 +470,8 @@ public class GuiFeedTests
             await Assert.That(estimate["left_ms"]!.GetValue<double>()).IsGreaterThan(0);
             var sweepDone = lines.Single(l => l["ev"]!.GetValue<string>() == "phase"
                 && l["name"]!.GetValue<string>() == "sweep" && l["state"]!.GetValue<string>() == "done");
-            await Assert.That(sweepDone["detail"]!.GetValue<string>()).IsEqualTo(RunCards.Seconds((SweepEta.MinWarmMs + 1000) / 1000));
+            await Assert.That(sweepDone["detail"]!.GetValue<string>()).IsEqualTo(
+                RunCards.Seconds((SweepEta.MinWarmMs + 1000) / 1000));
             await Assert.That(lines[^1]["ms"]!.GetValue<double>()).IsEqualTo(SweepEta.MinWarmMs + 1000);
         }
         finally

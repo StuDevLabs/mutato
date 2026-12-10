@@ -91,7 +91,7 @@ internal sealed class GuiRunUi : RunUi
     {
         inner.BaselineProgress(done, total);
         // A tenth of a second apart at most: a fast suite reports thousands a second.
-        var now = time.NowMs();
+        var now = Clock.NowMs(time);
         var last = Interlocked.Read(ref lastCoverageTick);
         if (now - last < 100 || Interlocked.CompareExchange(ref lastCoverageTick, now, last) != last)
         {

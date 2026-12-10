@@ -190,7 +190,7 @@ internal sealed class GuiSession : IAsyncDisposable
     /// thousands a build.</summary>
     public void Build(int done, int total, string project)
     {
-        var now = Time.NowMs();
+        var now = Clock.NowMs(Time);
         var last = Interlocked.Read(ref lastBuildTick);
         // The last project's finish always goes: it is the bar's full mark.
         if (done < total && (now - last < 100 || Interlocked.CompareExchange(ref lastBuildTick, now, last) != last))
