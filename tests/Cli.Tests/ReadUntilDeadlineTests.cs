@@ -61,11 +61,9 @@ public class ReadUntilDeadlineTests
     {
         var time = new SteppedClock();
         var read = Worker.ReadUntil(new ChattyReader(time, everyMs: 20, lines: 3), "READY", 1_000, time);
-        // One wait per line, and the fourth on the silence after them.
-        for (var i = 0; i < 4; i++)
-        {
-            await time.NextWaitAsync();
-        }
+        // A line already there needs no timer: the one wait is on the silence after them.
+        await time.NextWaitAsync();
+        await Assert.That(time.Waits).IsEqualTo(1);
 
         time.Advance(TimeSpan.FromMilliseconds(999));
         await Assert.That(read.IsCompleted).IsFalse();

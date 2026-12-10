@@ -15,7 +15,8 @@ public class WorkerReadTimeoutTests
     [Test]
     public async Task A_read_that_completes_in_time_wins()
     {
-        await Assert.That(await Worker.ReadUntil(new StringReader("PRG 1\nRES 1 0"), "RES ", 10_000, TimeProvider.System))
+        await Assert.That(
+                await Worker.ReadUntil(new StringReader("PRG 1\nRES 1 0"), "RES ", 10_000, TimeProvider.System))
             .IsEqualTo("RES 1 0");
     }
 
