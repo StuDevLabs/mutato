@@ -307,7 +307,7 @@ public class DetachedRunTests
         const int supervisor = 4000;
         Func<int, int> groupOf = pid => pid switch
         {
-            0 => supervisor,
+            0 or supervisor => supervisor,
             1 => 1,
             4001 or 4002 => supervisor,
             _ => 9999,
