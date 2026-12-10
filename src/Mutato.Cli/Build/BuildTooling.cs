@@ -819,7 +819,7 @@ internal sealed class BuildTooling
             psi.ArgumentList.Add(a);
         }
 
-        using var progress = BuildProgress.Start(plain);
+        using var progress = BuildProgress.Start(plain, TimeProvider.System);
         if (progress is not null)
         {
             psi.ArgumentList.Add(progress.LoggerArgument);
@@ -913,7 +913,7 @@ internal sealed class BuildTooling
             psi.ArgumentList.Add("--no-incremental");
         }
 
-        using var progress = BuildProgress.Start(plain);
+        using var progress = BuildProgress.Start(plain, TimeProvider.System);
         if (progress is not null)
         {
             psi.ArgumentList.Add(progress.LoggerArgument);

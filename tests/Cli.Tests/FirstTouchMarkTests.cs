@@ -59,7 +59,7 @@ public class FirstTouchMarkTests
             // 9 is marked but nothing covers it this run: there is nothing to reroute.
             await Assert.That(scan.FromHistory).IsEqualTo(1);
 
-            scan.Apply(new PlainRunUi());
+            scan.Apply(new PlainRunUi(TimeProvider.System));
             await Assert.That(cold.Select(m => m.Id)).IsEquivalentTo(new[] { 1, 2 });
             await Assert.That(warm.Select(m => m.Id)).IsEquivalentTo(new[] { 3, 4 });
             // The pass itself was clean, and its answer for the build record now carries the union too.
@@ -80,7 +80,7 @@ public class FirstTouchMarkTests
             // A suite that isn't idempotent invalidates every warm verdict; the marks don't make the run trustworthy.
             var scan = Scan(diff, new() { [1] = ["A"] }, ranAgain: [1], marked: new HashSet<int> { 1 }, out _,
                 out var cold, failed: 1);
-            scan.Apply(new PlainRunUi());
+            scan.Apply(new PlainRunUi(TimeProvider.System));
             await Assert.That(scan.Found).IsEqualTo(0);
             await Assert.That(cold).IsEmpty();
         }
@@ -172,7 +172,7 @@ public class FirstTouchMarkTests
                     && RunHistory.MarkedFirstTouch(e, RunHistory.FirstTouchKey(Suite, m.MemberHash), Host, Setup))
                 .Select(m => m.Id).ToHashSet();
             var run2 = Scan(diff, pass1, ranAgain: [1, 3], marked, out _, out var cold);
-            run2.Apply(new PlainRunUi());
+            run2.Apply(new PlainRunUi(TimeProvider.System));
             await Assert.That(cold.Select(m => m.Id)).IsEquivalentTo(new[] { 1, 2 });
             await Assert.That(run2.FromHistory).IsEqualTo(1);
         }

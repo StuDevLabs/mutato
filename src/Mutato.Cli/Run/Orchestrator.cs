@@ -49,7 +49,8 @@ internal static partial class Orchestrator
                 opts.GuiFeed,
                 GuiTitle(plan),
                 plan.Workers,
-                plan.ColdSlots);
+                plan.ColdSlots,
+                plan.Time);
             int exitCode;
             try
             {
@@ -205,7 +206,7 @@ internal static partial class Orchestrator
         // Presentation boundary: plain lines when piped/--plain, an inline live
         // dashboard on an interactive terminal. Build/instrument output above stayed
         // plain on purpose — it scrolls; the live region spans baseline → sweep.
-        await using var ui = RunUi.Create(plan.Plain);
+        await using var ui = RunUi.Create(plan.Plain, plan.Time);
         ui.AbortRequested = abort.RequestAbort;
         abort.Token.Register(
             () => ui.Note($"  aborting ({abort.Why}) — finishing in-flight mutants; press again to kill"));

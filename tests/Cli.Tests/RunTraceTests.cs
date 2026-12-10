@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Time.Testing;
 using Mutato;
 using Mutato.Cli;
 
@@ -56,7 +57,7 @@ public class RunTraceTests
             RunTrace.ColdMutant(null, Sample(), _ => throw new InvalidOperationException("evaluated"))).IsNull();
         await Assert.That(RunTrace.ColdAdmission(null)).IsNull();
         await Assert.That(RunTrace.ColdAttempt(null, 1, false, false)).IsNull();
-        await Assert.That(RunTrace.ObservePass(null)).IsNull();
+        await Assert.That(RunTrace.ObservePass(null, TimeProvider.System)).IsNull();
         RunTrace.Event(null, "anything");
         RunTrace.EndWarmRun(null, null);
     }
@@ -199,12 +200,16 @@ public class RunTraceTests
         {
             var run = RunTrace.Run(null, 1, 1, 1, null);
             var phase = RunTrace.Phase(run, "coverage.first");
-            var observer = RunTrace.ObservePass(phase)!;
+            var time = new FakeTimeProvider();
+            var observer = RunTrace.ObservePass(phase, time)!;
             observer.Line("PRG 3");
             observer.Line("PRG 4"); // inside the sampling window: no second event
+            time.Advance(TimeSpan.FromSeconds(5));
+            observer.Line("PRG 5");
             observer.Line(RunningNotice.Format(["Hangs"]));
             observer.Line("running... | active: Hangs");
             observer.Line("chatter");
+            time.Advance(TimeSpan.FromSeconds(2));
             observer.Finish(new SuitePassEnd<CoverageResult>(null, Hung: true, new RunningNotice(1, ["Hangs"])),
                 TimeSpan.FromSeconds(300), null, null, Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".fail"), "mtp", 1);
             run!.Stop();
@@ -212,10 +217,11 @@ public class RunTraceTests
 
         var lines = Lines(sink);
         var names = lines.Where(l => (string?)l["ev"] == "point").Select(l => (string?)l["name"]).ToList();
-        await Assert.That(names).IsEquivalentTo(new string?[] { "progress", "running", "heartbeat" });
+        await Assert.That(names).IsEquivalentTo(new string?[] { "progress", "progress", "running", "heartbeat" });
         var stop = lines.First(l => (string?)l["ev"] == "stop" && l["tags"]!["phase"] is not null)["tags"]!;
         await Assert.That((bool?)stop["hung"]).IsTrue();
-        await Assert.That((int?)stop["last_progress_done"]).IsEqualTo(4);
+        await Assert.That((int?)stop["last_progress_done"]).IsEqualTo(5);
+        await Assert.That((long?)stop["since_last_progress_ms"]).IsEqualTo(2000);
         await Assert.That((string?)stop["still_running"]).IsEqualTo("Hangs");
         await Assert.That((string?)stop["last_heartbeat"]).IsEqualTo("running... | active: Hangs");
     }

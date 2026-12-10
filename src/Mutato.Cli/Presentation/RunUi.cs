@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using Mutato.Cli.Model;
 using Mutato.Cli.Records;
 using Mutato.Cli.Sweep;
@@ -20,9 +19,9 @@ namespace Mutato.Cli.Presentation;
 internal abstract class RunUi : IAsyncDisposable
 {
     /// <summary>Live on an interactive terminal unless opted out (--plain / NO_COLOR).</summary>
-    public static RunUi Create(bool plainFlag)
+    public static RunUi Create(bool plainFlag, TimeProvider time)
     {
-        RunUi ui = IsPlain(plainFlag) ? new PlainRunUi() : new LiveRunUi();
+        RunUi ui = IsPlain(plainFlag) ? new PlainRunUi(time) : new LiveRunUi(time);
         // The window (--gui) and its recorded feed (--gui-feed) hear every event, and change none of the output.
         if (GuiSession.Current is { } gui)
         {
@@ -170,9 +169,9 @@ internal abstract class RunUi : IAsyncDisposable
 
 /// <summary>Plain lines + a 5s heartbeat to stderr while the sweep runs —
 /// warm counters first, then the cold tail (which is the longest silence a run has).</summary>
-internal sealed class PlainRunUi : RunUi
+internal sealed class PlainRunUi(TimeProvider time) : RunUi
 {
-    private readonly Stopwatch _sweepSw = new();
+    private readonly TimeProviderStopwatch _sweepSw = new(time);
     private CancellationTokenSource? _heartbeat;
     private Task? _heartbeatTask;
     private int _warmTotal, _done, _coopTimeouts, _hardKills, _respawns;
@@ -182,6 +181,9 @@ internal sealed class PlainRunUi : RunUi
     /// <summary>In-flight cold one-shots, keyed by mutant id — read by the heartbeat thread while the
     /// cold tasks add and remove, hence concurrent.</summary>
     private readonly ConcurrentDictionary<int, (string Where, long StartTick)> _coldInFlight = new();
+
+    /// <summary>How often the heartbeat line is written while the sweep runs.</summary>
+    internal static readonly TimeSpan HeartbeatEvery = TimeSpan.FromSeconds(5);
 
     public override void CatalogReady(
         string target,
@@ -194,20 +196,20 @@ internal sealed class PlainRunUi : RunUi
         Console.WriteLine(
             $"mutato: {total} mutants ({sourceMapped} source-mapped) in {scope} — {warm} warm, {cold} cold(.cctor), {workers} workers");
 
-    private readonly Stopwatch _baselineSw = new();
+    private readonly TimeProviderStopwatch _baselineSw = new(time);
     private long _baselineLastBeat;
 
     public override void BaselineStarted()
     {
         // Restarted: a run with several suites has a coverage pass for each (ADR 0002).
         _baselineSw.Restart();
-        _baselineLastBeat = Environment.TickCount64; // first beat after a full 5s, not instantly
+        _baselineLastBeat = time.NowMs(); // first beat after a full 5s, not instantly
     }
 
     public override void BaselineProgress(int done, int total)
     {
         // Same 5s cadence as the warm-phase heartbeat, same stream (stderr).
-        var now = Environment.TickCount64;
+        var now = time.NowMs();
         var seen = Volatile.Read(ref _baselineLastBeat);
         if (now - seen >= 5000 && Interlocked.CompareExchange(ref _baselineLastBeat, now, seen) == seen)
         {
@@ -244,7 +246,7 @@ internal sealed class PlainRunUi : RunUi
             {
                 try
                 {
-                    await Task.Delay(5000, ct);
+                    await Task.Delay(HeartbeatEvery, time, ct);
                 }
                 catch
                 {
@@ -278,7 +280,7 @@ internal sealed class PlainRunUi : RunUi
         var line = $"  … cold {Volatile.Read(ref _coldDone)}/{_coldTotal} done";
         if (running.Count > 0)
         {
-            var now = Environment.TickCount64;
+            var now = time.NowMs();
             var named = string.Join(", ", running.Take(3).Select(v =>
                 $"{v.Where} ({(now - v.StartTick) / 1000}s/{_coldHardKillMs / 1000}s)"));
             line += $", {running.Count} running: {named}" + (running.Count > 3 ? ", …" : "");
@@ -325,7 +327,7 @@ internal sealed class PlainRunUi : RunUi
 
     public override void ColdStarted(Mutant m)
     {
-        _coldInFlight[m.Id] = (Location(m), Environment.TickCount64);
+        _coldInFlight[m.Id] = (Location(m), time.NowMs());
         _eta?.ColdStarted(m.Id, _sweepSw.Elapsed.TotalMilliseconds);
     }
 

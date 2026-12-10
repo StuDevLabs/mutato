@@ -151,7 +151,7 @@ internal static partial class SuiteBaseline
         void Progress(int done) => ui.BaselineProgress(done, covWorker.TestCount);
 
         var firstPassSilence = SuiteSilence.FirstPass;
-        var firstObserver = RunTrace.ObservePass(firstPhase);
+        var firstObserver = RunTrace.ObservePass(firstPhase, TimeProvider.System);
         var firstPass = await covWorker.ReadSuitePassAsync(
             CoverageResult.Parse, firstPassSilence, Progress, quirks.Add, firstObserver is null
                 ? null
@@ -200,7 +200,7 @@ internal static partial class SuiteBaseline
             {
                 await covWorker.SendAsync($"RECHECK {recheckFile}");
                 var secondPassSilence = SuiteSilence.SecondPass(suiteSw.Elapsed);
-                var secondObserver = RunTrace.ObservePass(secondPhase);
+                var secondObserver = RunTrace.ObservePass(secondPhase, TimeProvider.System);
                 var secondPass = await covWorker.ReadSuitePassAsync(
                     RecheckResult.Parse, secondPassSilence, Progress,
                     observe: secondObserver is null ? null : secondObserver.Line);

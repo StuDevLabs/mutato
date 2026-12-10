@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Model;
@@ -23,19 +22,23 @@ internal sealed class GuiRunUi : RunUi
     private readonly RunUi inner;
     private readonly GuiSession session;
     private readonly GuiFeed feed;
-    private readonly Stopwatch passClock = new();
-    private readonly Stopwatch sweepClock = new();
+    private readonly TimeProvider time;
+    private readonly TimeProviderStopwatch passClock;
+    private readonly TimeProviderStopwatch sweepClock;
     private long lastCoverageTick;
     private bool rechecking;
     private string coverageSeconds = "";
     private SweepEta? eta;
-    private Timer? etaTimer;
+    private ITimer? etaTimer;
 
     public GuiRunUi(RunUi inner, GuiSession session)
     {
         this.inner = inner;
         this.session = session;
         feed = session.Feed;
+        time = session.Time;
+        passClock = new(time);
+        sweepClock = new(time);
         session.RouteNotes(inner.Note);
     }
 
@@ -88,7 +91,7 @@ internal sealed class GuiRunUi : RunUi
     {
         inner.BaselineProgress(done, total);
         // A tenth of a second apart at most: a fast suite reports thousands a second.
-        var now = Environment.TickCount64;
+        var now = time.NowMs();
         var last = Interlocked.Read(ref lastCoverageTick);
         if (now - last < 100 || Interlocked.CompareExchange(ref lastCoverageTick, now, last) != last)
         {
@@ -189,7 +192,7 @@ internal sealed class GuiRunUi : RunUi
         this.eta = eta;
         sweepClock.Restart();
         etaTimer?.Dispose();
-        etaTimer = new Timer(_ => Eta(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        etaTimer = time.CreateTimer(_ => Eta(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
     }
 
     private void Eta()

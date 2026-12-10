@@ -79,7 +79,7 @@ public class TrustNotesTests
             // Before Apply nothing has moved, so all of them are still warm, as the banner says.
             await Assert.That(scan.LeftWarm).IsEquivalentTo(new[] { 1, 2, 3, 4 });
 
-            scan.Apply(new PlainRunUi());
+            scan.Apply(new PlainRunUi(TimeProvider.System));
 
             await Assert.That(cold.Select(m => m.Id)).IsEquivalentTo(new[] { 1, 2 });
             await Assert.That(scan.LeftWarm).IsEquivalentTo(new[] { 3, 4 });

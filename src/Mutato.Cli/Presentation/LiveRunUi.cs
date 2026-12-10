@@ -35,7 +35,7 @@ namespace Mutato.Cli.Presentation;
 /// out, so the plain output stays byte-identical.
 /// </para>
 /// </summary>
-internal sealed class LiveRunUi : RunUi
+internal sealed class LiveRunUi(TimeProvider time) : RunUi
 {
     private const int LocationWidth = 30;
     private const int OperatorWidth = 17;
@@ -65,8 +65,8 @@ internal sealed class LiveRunUi : RunUi
     private readonly State<bool> _recheckVisible = new(false);
     private readonly VStack _prepNotes = new();
     private readonly List<CardNote> _prepNoteList = [];
-    private Stopwatch? _baselineSw;
-    private Stopwatch? _recheckSw;
+    private TimeProviderStopwatch? _baselineSw;
+    private TimeProviderStopwatch? _recheckSw;
     private double _coverageSeconds;
     private int _baselineDone, _baselineTotal;
     private bool _baselineRunning;
@@ -91,7 +91,7 @@ internal sealed class LiveRunUi : RunUi
     private (Mutant? M, long StartTick, bool Respawning)[] _lanes = [];
     private int _lanesShown;
     private int _locationWidth = LocationWidth, _operatorWidth = OperatorWidth;
-    private Stopwatch? _sweepSw;
+    private TimeProviderStopwatch? _sweepSw;
     private SweepEta? _eta;
     private int _sweepTotal, _finished, _killedCount, _timeoutCount, _survivedCount, _noCoverage;
     private int _warmTotal, _coldTotal, _coldDone, _coldHardKillMs;
@@ -181,11 +181,11 @@ internal sealed class LiveRunUi : RunUi
 
     /// <summary>Seconds since the process started, so the prepare card's clock carries on from the build's
     /// rather than starting again at zero when the card is redrawn.</summary>
-    private static double SinceStart()
+    private double SinceStart()
     {
         try
         {
-            return (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalSeconds;
+            return (time.GetLocalNow() - Process.GetCurrentProcess().StartTime).TotalSeconds;
         }
         catch
         {
@@ -195,7 +195,7 @@ internal sealed class LiveRunUi : RunUi
 
     public override void BaselineStarted()
     {
-        _baselineSw = Stopwatch.StartNew();
+        _baselineSw = TimeProviderStopwatch.StartNew(time);
         Post(() =>
         {
             _baselineRunning = true;
@@ -221,7 +221,7 @@ internal sealed class LiveRunUi : RunUi
                 Done,
                 "coverage",
                 $"{_coverageSuite}suite ran {Dim($"· coverage mapped · {Seconds(coverageS)}")}");
-            _recheckSw = Stopwatch.StartNew();
+            _recheckSw = TimeProviderStopwatch.StartNew(time);
             _baselineDone = 0;
             _recheckVisible.Value = true;
             _recheckGlyph.Value = Fg(Live, "⠋");
@@ -384,7 +384,7 @@ internal sealed class LiveRunUi : RunUi
         // The prepare card is finished: keep it in scrollback, and give the sweep its own region.
         StopRegion();
         _sweepStarted = true;
-        _sweepSw = Stopwatch.StartNew();
+        _sweepSw = TimeProviderStopwatch.StartNew(time);
         _sweepTotal = warmCovered + coldCount;
         _warmTotal = warmCovered;
         _coldTotal = coldCount;
@@ -504,7 +504,7 @@ internal sealed class LiveRunUi : RunUi
         double f = _sweepTotal > 0 ? (double)_finished / _sweepTotal : 0;
         _sweepHead.Value = $"{Line(f, Math.Max(20, _width - 30))}  [bold]{_finished:N0}[/]{Dim($" / {_sweepTotal:N0}")}  {Dim($"{f * 100:F0}%")}";
 
-        var now = Environment.TickCount64;
+        var now = time.NowMs();
         for (int lane = 1; lane <= _lanesShown; lane++)
         {
             _laneRows[lane - 1].Value = LaneRow(lane, now);
@@ -576,7 +576,7 @@ internal sealed class LiveRunUi : RunUi
     {
         if (lane < _lanes.Length)
         {
-            _lanes[lane] = (m, Environment.TickCount64, respawning);
+            _lanes[lane] = (m, time.NowMs(), respawning);
         }
     }
 
@@ -625,7 +625,7 @@ internal sealed class LiveRunUi : RunUi
     public override void ColdStarted(Mutant m)
     {
         _eta?.ColdStarted(m.Id, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
-        Post(() => _coldInFlight[m.Id] = (Location(m), Environment.TickCount64));
+        Post(() => _coldInFlight[m.Id] = (Location(m), time.NowMs()));
     }
 
     public override void ColdSuiteStarted(Mutant m) =>
@@ -633,7 +633,7 @@ internal sealed class LiveRunUi : RunUi
         {
             if (_coldInFlight.ContainsKey(m.Id))
             {
-                _coldInFlight[m.Id] = (Location(m), Environment.TickCount64);
+                _coldInFlight[m.Id] = (Location(m), time.NowMs());
             }
         });
 

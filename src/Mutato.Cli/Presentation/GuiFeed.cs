@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Diagnostics;
 using System.Text.Json;
 
 namespace Mutato.Cli.Presentation;
@@ -30,7 +29,8 @@ internal sealed class GuiFeed : IAsyncDisposable
     /// <summary>The schema <c>hello</c> names (FEED.md).</summary>
     public const int Schema = 1;
 
-    private readonly Stopwatch clock = new();
+    private readonly TimeProvider time;
+    private readonly long started;
     private readonly List<Sink> sinks;
     private int closed;
 
@@ -44,14 +44,15 @@ internal sealed class GuiFeed : IAsyncDisposable
     /// <summary>Said once per sink that stops taking lines, with its name.</summary>
     public event Action<string>? SinkLost;
 
-    public GuiFeed(params (string Name, Stream Stream)[] outputs)
+    public GuiFeed(TimeProvider time, params (string Name, Stream Stream)[] outputs)
     {
+        this.time = time;
         sinks = [.. outputs.Select(o => new Sink(o.Name, o.Stream, this))];
-        clock.Start();
+        started = time.GetTimestamp();
     }
 
     /// <summary>Milliseconds since the feed started, which is when <c>hello</c> is written.</summary>
-    public double Ms => clock.Elapsed.TotalMilliseconds;
+    public double Ms => time.GetElapsedTime(started).TotalMilliseconds;
 
     /// <summary>Whether any sink still takes lines.</summary>
     public bool Live => sinks.Any(s => !s.Lost);
@@ -322,7 +323,7 @@ internal sealed class GuiFeed : IAsyncDisposable
         public async Task CloseAsync(TimeSpan patience)
         {
             Complete();
-            await Task.WhenAny(drained.Task, Task.Delay(patience));
+            await Task.WhenAny(drained.Task, Task.Delay(patience, owner.time));
             if (!drained.Task.IsCompleted)
             {
                 // Still blocked writing to a reader that stopped: closing under it fails that write, which ends the
@@ -332,7 +333,7 @@ internal sealed class GuiFeed : IAsyncDisposable
             try
             {
                 // Bounded too: closing a pipe under a blocked write can itself wait on that write.
-                await Task.WhenAny(stream.DisposeAsync().AsTask(), Task.Delay(TimeSpan.FromSeconds(1)));
+                await Task.WhenAny(stream.DisposeAsync().AsTask(), Task.Delay(TimeSpan.FromSeconds(1), owner.time));
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
             {

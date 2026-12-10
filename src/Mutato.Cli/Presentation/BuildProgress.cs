@@ -96,7 +96,7 @@ internal sealed class BuildProgress : IDisposable
     private readonly NamedPipeLoggerServer _server;
     private readonly Task _readTask;
     private readonly Task _liveTask;
-    private readonly Stopwatch _sw = Stopwatch.StartNew();
+    private readonly TimeProviderStopwatch _sw;
     private readonly Lock _gate = new();
 
     // Progress state, written by pipe-event callbacks and read once a frame by the live loop.
@@ -128,8 +128,9 @@ internal sealed class BuildProgress : IDisposable
     /// <summary>The user pressed Ctrl-C (or the window's Abort) while the build was running; the child was killed.</summary>
     public bool Aborted => _aborted;
 
-    private BuildProgress(string loggerArgument, NamedPipeLoggerServer server, bool headless)
+    private BuildProgress(string loggerArgument, NamedPipeLoggerServer server, bool headless, TimeProvider time)
     {
+        _sw = TimeProviderStopwatch.StartNew(time);
         LoggerArgument = loggerArgument;
         _server = server;
         Wire();
@@ -149,7 +150,7 @@ internal sealed class BuildProgress : IDisposable
     /// The run's plainness (<see cref="RunUi.IsPlain"/>). True — piped, CI, NO_COLOR or --plain —
     /// means no terminal to draw on, so nothing is attached at all.
     /// </param>
-    public static BuildProgress? Start(bool plain)
+    public static BuildProgress? Start(bool plain, TimeProvider time)
     {
         // A traced build wants the logger's events whether or not there's a terminal to draw them on,
         // so it attaches with no live region. Only a run that asked for a trace pays for that, or takes
@@ -172,7 +173,7 @@ internal sealed class BuildProgress : IDisposable
             var spec = PipeLoggerServer.GetLoggerSpecification($"name={pipeName}");
             var server = new NamedPipeLoggerServer(pipeName);
             timeline?.Attach(server);
-            return new BuildProgress($"/logger:{spec}", server, headless) { _gui = gui };
+            return new BuildProgress($"/logger:{spec}", server, headless, time) { _gui = gui };
         }
         catch (Exception ex)
         {
