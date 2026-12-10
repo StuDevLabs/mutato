@@ -1,0 +1,276 @@
+/* The landing page's benchmark chart (BenchmarkChart.astro): one row per project, three
+   horizontal bars scaled to that project's Stryker.NET time. Stryker is the grey reference;
+   Mutato's two runs are the colours. Both palettes pass the dataviz validator's CVD and
+   normal-vision checks against their panel (light #fff, dark #24262f). */
+:root {
+  --bench-stryker: light-dark(#8a8173, #80838d);
+  --bench-mutato1: light-dark(#2a7d36, #3a9a4a);
+  --bench-mutato2: light-dark(#2f86c0, #4f9fe0);
+}
+@supports not (color: light-dark(#000, #fff)) {
+  :root {
+    --bench-stryker: #8a8173;
+    --bench-mutato1: #2a7d36;
+    --bench-mutato2: #2f86c0;
+  }
+}
+
+.bench {
+  margin: 0;
+  background: var(--panel);
+  border: 3px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow-lg);
+  padding: 26px 28px 22px;
+}
+
+.bench__legend {
+  list-style: none;
+  margin: 0 0 18px;
+  padding: 0 0 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  font-size: 14px;
+  color: var(--muted-strong);
+  border-bottom: 1px solid var(--hairline);
+}
+.bench__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.bench__key {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--bench-stryker);
+}
+.bench__key--mutato1 {
+  background: var(--bench-mutato1);
+}
+.bench__key--mutato2 {
+  background: var(--bench-mutato2);
+}
+
+.bench__rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.bench__row {
+  display: grid;
+  grid-template-columns: 11rem 1fr;
+  grid-template-areas:
+    'label bars'
+    'speed bars';
+  grid-template-rows: auto 1fr;
+  column-gap: 20px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.bench__row:last-child {
+  border-bottom: 0;
+}
+
+.bench__label {
+  grid-area: label;
+  display: flex;
+  flex-direction: column;
+}
+.bench__name {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 18px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.bench__name:hover {
+  text-decoration: underline;
+}
+.bench__meta {
+  font-size: 13px;
+  color: var(--muted);
+}
+.bench__speedup {
+  grid-area: speed;
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--muted-strong);
+  line-height: 1.3;
+}
+.bench__speedup b {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 22px;
+  color: var(--green-dark);
+}
+.bench__speedup span {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.bench__bars {
+  grid-area: bars;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+}
+.bench__bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* A taller hit area than the 14px mark, for hover and touch. */
+  min-height: 20px;
+  border-radius: 4px;
+  outline-offset: 2px;
+}
+.bench__fill {
+  /* The fill's share of the row, leaving room for the time label at its end. */
+  flex: 0 0 calc((100% - 4.5rem) * var(--f));
+  min-width: 3px;
+  height: 14px;
+  border-radius: 0 4px 4px 0;
+  background: var(--bench-stryker);
+}
+.bench__bar--mutato1 .bench__fill {
+  background: var(--bench-mutato1);
+}
+.bench__bar--mutato2 .bench__fill {
+  background: var(--bench-mutato2);
+}
+.bench__value {
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.bench__bar--stryker .bench__value {
+  color: var(--muted-strong);
+}
+
+.bench__tip {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  bottom: calc(100% + 6px);
+  max-width: min(26rem, 100%);
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--band);
+  color: var(--on-band);
+  border: 1px solid var(--band-edge);
+  font-size: 13px;
+  line-height: 1.35;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px);
+  transition:
+    opacity 0.12s,
+    transform 0.12s;
+}
+.bench__bar:hover .bench__tip,
+.bench__bar:focus-visible .bench__tip {
+  opacity: 1;
+  transform: none;
+}
+.bench__bar:hover .bench__fill,
+.bench__bar:focus-visible .bench__fill {
+  filter: brightness(1.08);
+}
+@media (prefers-reduced-motion: reduce) {
+  .bench__tip {
+    transition: none;
+  }
+}
+
+.bench__caption {
+  margin-top: 14px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.bench__details {
+  margin-top: 14px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+}
+.bench__details summary {
+  cursor: pointer;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--green-dark);
+}
+.bench__method {
+  max-width: 46rem;
+  font-size: 14.5px;
+  color: var(--muted-strong);
+}
+.bench__method p {
+  margin: 12px 0 0;
+}
+.bench__method b {
+  color: var(--ink);
+}
+
+.bench__table-wrap {
+  margin-top: 16px;
+  overflow-x: auto;
+}
+.bench__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.bench__table th,
+.bench__table td {
+  padding: 6px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+.bench__table thead th {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--muted-strong);
+}
+.bench__table tbody th {
+  vertical-align: top;
+  font-weight: 700;
+}
+.bench__table tbody th a {
+  color: var(--ink);
+}
+.bench__table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.bench__commit {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+@media (max-width: 620px) {
+  .bench {
+    padding: 20px 16px 18px;
+  }
+  .bench__row {
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      'label speed'
+      'bars bars';
+    row-gap: 8px;
+  }
+  .bench__speedup {
+    margin-top: 0;
+    text-align: right;
+  }
+}

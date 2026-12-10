@@ -1,0 +1,345 @@
+{
+  "date": "2026-12-09",
+  "passes": 2,
+  "projects": [
+    {
+      "key": "guardclauses",
+      "name": "GuardClauses",
+      "url": "https://github.com/ardalis/GuardClauses",
+      "commit": "dfa042c53",
+      "testFramework": "xUnit v2",
+      "stryker": {
+        "ok": false,
+        "wallSeconds": 8.0,
+        "wallRuns": [
+          9.0,
+          7.0
+        ],
+        "cpuSeconds": 12.0,
+        "mutantsTested": null,
+        "score": null
+      },
+      "mutato1": {
+        "ok": true,
+        "wallSeconds": 13.6,
+        "wallRuns": [
+          14.6,
+          12.6
+        ],
+        "cpuSeconds": 31.2,
+        "mutantsTested": 89,
+        "score": 85.4
+      },
+      "mutato2": {
+        "ok": true,
+        "wallSeconds": 4.3,
+        "wallRuns": [
+          4.6,
+          4.1
+        ],
+        "cpuSeconds": 8.9,
+        "mutantsTested": 89,
+        "score": 85.4
+      },
+      "strykerFailure": "its initial test run stops: some theory names contain DateTime.Now, so the tests it discovers never match the tests that run"
+    },
+    {
+      "key": "morelinq",
+      "name": "MoreLINQ",
+      "url": "https://github.com/morelinq/MoreLINQ",
+      "commit": "d217ab1e8",
+      "testFramework": "NUnit",
+      "stryker": {
+        "ok": true,
+        "wallSeconds": 131.3,
+        "wallRuns": [
+          144.8,
+          117.9
+        ],
+        "cpuSeconds": 850.2,
+        "mutantsTested": 2323,
+        "score": 80.7
+      },
+      "mutato1": {
+        "ok": true,
+        "wallSeconds": 33.7,
+        "wallRuns": [
+          41.3,
+          26.1
+        ],
+        "cpuSeconds": 95.1,
+        "mutantsTested": 1093,
+        "score": 84.3
+      },
+      "mutato2": {
+        "ok": true,
+        "wallSeconds": 13.8,
+        "wallRuns": [
+          16.6,
+          11.0
+        ],
+        "cpuSeconds": 38.7,
+        "mutantsTested": 1093,
+        "score": 84.3
+      }
+    },
+    {
+      "key": "fluentvalidation",
+      "name": "FluentValidation",
+      "url": "https://github.com/FluentValidation/FluentValidation",
+      "commit": "5903fa658",
+      "testFramework": "xUnit v2",
+      "stryker": {
+        "ok": false,
+        "wallSeconds": 20.2,
+        "wallRuns": [
+          22.7,
+          17.7
+        ],
+        "cpuSeconds": 31.9,
+        "mutantsTested": null,
+        "score": null
+      },
+      "mutato1": {
+        "ok": true,
+        "wallSeconds": 48.6,
+        "wallRuns": [
+          56.7,
+          40.4
+        ],
+        "cpuSeconds": 223.1,
+        "mutantsTested": 2939,
+        "score": 91.3
+      },
+      "mutato2": {
+        "ok": true,
+        "wallSeconds": 28.4,
+        "wallRuns": [
+          33.1,
+          23.7
+        ],
+        "cpuSeconds": 152.3,
+        "mutantsTested": 2939,
+        "score": 91.3
+      },
+      "strykerFailure": "a source generator’s output no longer compiles once mutated, and it stops"
+    },
+    {
+      "key": "polly",
+      "name": "Polly",
+      "url": "https://github.com/App-vNext/Polly",
+      "commit": "289f29808",
+      "testFramework": "xUnit v3",
+      "stryker": {
+        "ok": true,
+        "wallSeconds": 235.5,
+        "wallRuns": [
+          248.4,
+          222.7
+        ],
+        "cpuSeconds": 574.8,
+        "mutantsTested": 375,
+        "score": 100.0
+      },
+      "mutato1": {
+        "ok": true,
+        "wallSeconds": 41.4,
+        "wallRuns": [
+          42.4,
+          40.4
+        ],
+        "cpuSeconds": 110.5,
+        "mutantsTested": 476,
+        "score": 89.7
+      },
+      "mutato2": {
+        "ok": true,
+        "wallSeconds": 35.2,
+        "wallRuns": [
+          33.2,
+          37.1
+        ],
+        "cpuSeconds": 52.6,
+        "mutantsTested": 476,
+        "score": 89.7
+      }
+    },
+    {
+      "key": "mapster",
+      "name": "Mapster",
+      "url": "https://github.com/MapsterMapper/Mapster",
+      "commit": "cbc1e5f04",
+      "testFramework": "MSTest",
+      "stryker": {
+        "ok": true,
+        "wallSeconds": 634.4,
+        "wallRuns": [
+          681.9,
+          587.0
+        ],
+        "cpuSeconds": 5131.2,
+        "mutantsTested": 2151,
+        "score": 64.2
+      },
+      "mutato1": {
+        "ok": true,
+        "wallSeconds": 146.9,
+        "wallRuns": [
+          151.8,
+          142.1
+        ],
+        "cpuSeconds": 1216.7,
+        "mutantsTested": 1736,
+        "score": 68.6
+      },
+      "mutato2": {
+        "ok": true,
+        "wallSeconds": 64.0,
+        "wallRuns": [
+          91.3,
+          36.6
+        ],
+        "cpuSeconds": 333.7,
+        "mutantsTested": 1736,
+        "score": 68.4
+      }
+    },
+    {
+      "key": "scriban",
+      "name": "Scriban",
+      "url": "https://github.com/scriban/scriban",
+      "commit": "2c2dc6521",
+      "testFramework": "NUnit",
+      "stryker": {
+        "ok": true,
+        "wallSeconds": 1003.3,
+        "wallRuns": [
+          1082.6,
+          923.9
+        ],
+        "cpuSeconds": 8160.9,
+        "mutantsTested": 8514,
+        "score": 61.7
+      },
+      "mutato1": {
+        "ok": true,
+        "wallSeconds": 92.7,
+        "wallRuns": [
+          93.5,
+          92.0
+        ],
+        "cpuSeconds": 956.5,
+        "mutantsTested": 6531,
+        "score": 66.2
+      },
+      "mutato2": {
+        "ok": true,
+        "wallSeconds": 49.7,
+        "wallRuns": [
+          50.5,
+          48.8
+        ],
+        "cpuSeconds": 348.3,
+        "mutantsTested": 6511,
+        "score": 66.3
+      },
+      "mutatoNote": "On Scriban, both tools skipped TestAot, one test that reaches no mutant: it runs dotnet publish on an AOT app, and parallel test runs race on its build folders."
+    },
+    {
+      "key": "yamldotnet",
+      "name": "YamlDotNet",
+      "url": "https://github.com/aaubry/YamlDotNet",
+      "commit": "4f7e6e346",
+      "testFramework": "xUnit v2",
+      "stryker": {
+        "ok": true,
+        "wallSeconds": 869.7,
+        "wallRuns": [
+          869.9,
+          869.6
+        ],
+        "cpuSeconds": 7397.9,
+        "mutantsTested": 4515,
+        "score": 64.5
+      },
+      "mutato1": {
+        "ok": true,
+        "wallSeconds": 193.1,
+        "wallRuns": [
+          192.6,
+          193.7
+        ],
+        "cpuSeconds": 1883.0,
+        "mutantsTested": 3630,
+        "score": 68.2
+      },
+      "mutato2": {
+        "ok": true,
+        "wallSeconds": 99.4,
+        "wallRuns": [
+          98.0,
+          100.9
+        ],
+        "cpuSeconds": 787.7,
+        "mutantsTested": 3630,
+        "score": 68.2
+      }
+    },
+    {
+      "key": "markdig",
+      "name": "Markdig",
+      "url": "https://github.com/xoofx/markdig",
+      "commit": "df722d0de",
+      "testFramework": "NUnit",
+      "mutato1": {
+        "ok": true,
+        "wallSeconds": 272.7,
+        "wallRuns": [
+          272.7
+        ],
+        "cpuSeconds": 2482.9,
+        "mutantsTested": 7234,
+        "score": 78.4
+      },
+      "mutato2": {
+        "ok": true,
+        "wallSeconds": 139.9,
+        "wallRuns": [
+          139.9
+        ],
+        "cpuSeconds": 978.6,
+        "mutantsTested": 7234,
+        "score": 78.4
+      },
+      "strykerFailure": "we stopped it after 1 h 49 m, about halfway through its 20,733 mutants; Mutato’s first run takes 4 m 33 s"
+    },
+    {
+      "key": "humanizer",
+      "name": "Humanizer",
+      "url": "https://github.com/Humanizr/Humanizer",
+      "commit": "4574b9388",
+      "testFramework": "xUnit v3",
+      "mutato1": {
+        "ok": false,
+        "wallSeconds": 50.4,
+        "wallRuns": [
+          50.4
+        ],
+        "cpuSeconds": 71.3,
+        "mutantsTested": null,
+        "score": null
+      },
+      "mutato2": {
+        "ok": false,
+        "wallSeconds": 48.7,
+        "wallRuns": [
+          48.7
+        ],
+        "cpuSeconds": 51.3,
+        "mutantsTested": null,
+        "score": null
+      },
+      "strykerFailure": "its MTP runner spent 1 h 32 m capturing coverage one test at a time, for 61,580 tests, and our longer try was about 40% through its 14,579 mutants after 5 h 20 m, so we stopped it. Mutato doesn’t get a bar either: one test asserts a parse takes under 500 ms, and it fails in Mutato’s baseline run (about 700 ms), which stops the run"
+    }
+  ]
+}
