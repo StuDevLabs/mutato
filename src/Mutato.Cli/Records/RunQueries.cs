@@ -255,7 +255,7 @@ internal static class RunQueries
         };
     }
 
-    public static SetupDescription DescribeSetup(string repoDir)
+    public static SetupDescription DescribeSetup(string repoDir, TimeProvider time)
     {
         repoDir = PathCanon.Full(repoDir);
         string? configPath = File.Exists(MutatoDir.ConfigPath(repoDir)) ? MutatoDir.ConfigPath(repoDir) : null;
@@ -358,15 +358,15 @@ internal static class RunQueries
             RunInProgress = holder is null ? null : new RunRef
             {
                 Id = holder.Id,
-                Phase = RunStore.Read(holder.RunDir) is { } s ? RunStore.Live(s).Phase : "running",
+                Phase = RunStore.Read(holder.RunDir) is { } s ? RunStore.Live(s, time).Phase : "running",
                 RunDir = holder.RunDir,
             },
             LatestRun = latest is var (dir, st)
                 ? new RunRef
                 {
                     Id = st.Id,
-                    Phase = RunStore.Live(st).Phase,
-                    Outcome = RunStore.Live(st).Outcome,
+                    Phase = RunStore.Live(st, time).Phase,
+                    Outcome = RunStore.Live(st, time).Outcome,
                     RunDir = dir
                 }
                 : null,
@@ -376,7 +376,8 @@ internal static class RunQueries
     /// <summary>The survivors of run <paramref name="id"/> (the latest when null): one page of each group, or of
     /// <paramref name="group"/> alone, filtered to files matching <paramref name="files"/>. An error in words when
     /// there is nothing to list yet.</summary>
-    public static (SurvivorsPage? Page, string? Error) Survivors(string repoDir, string? id, string? files = null,
+    public static (SurvivorsPage? Page, string? Error) Survivors(string repoDir, string? id, TimeProvider time,
+        string? files = null,
         string? group = null, int offset = 0, int limit = DefaultLimit)
     {
         if (group is not null && !Groups.All.Contains(group))
@@ -388,7 +389,7 @@ internal static class RunQueries
             return (null, id is null ? "no detached runs here: start one first" : $"no run {id} here");
         }
 
-        var live = RunStore.Live(status);
+        var live = RunStore.Live(status, time);
         if (RunResults.Read(dir) is not { } results)
         {
             return (null, RunPhase.IsFinal(live.Phase)

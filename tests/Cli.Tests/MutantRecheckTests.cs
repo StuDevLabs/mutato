@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Time.Testing;
 using Mutato.Cli;
 
 namespace Cli.Tests;
@@ -9,6 +10,7 @@ namespace Cli.Tests;
 public class MutantRecheckTests
 {
     readonly string dir = Directory.CreateTempSubdirectory("mutato-recheck-").FullName;
+    readonly FakeTimeProvider time = new(DateTimeOffset.Now);
 
     [After(Test)]
     public void DeleteDir() => Directory.Delete(dir, recursive: true);
@@ -67,9 +69,9 @@ public class MutantRecheckTests
             Directory = dir,
             Scope = "all types",
             Args = args ?? ["run"],
-            StartedAt = DateTimeOffset.Now,
+            StartedAt = time.GetLocalNow(),
             Recheck = recheck,
-        });
+        }, time);
         results?.Write(runDir);
         return runDir;
     }
@@ -153,9 +155,9 @@ public class MutantRecheckTests
         ]);
         await Assert.That(lines[^1]).IsEqualTo("    … 12 more");
 
-        var item = RunQueries.Survivors(dir, null).Page!.Groups.Single(g => g.Name == RunQueries.Groups.Survived)
+        var item = RunQueries.Survivors(dir, null, time).Page!.Groups.Single(g => g.Name == RunQueries.Groups.Survived)
             .Items.Single();
-        var survivorLines = RunQueries.Describe(RunQueries.Survivors(dir, null).Page!).ToList();
+        var survivorLines = RunQueries.Describe(RunQueries.Survivors(dir, null, time).Page!).ToList();
         await Assert.That(item.TestGroups!.Sum(g => g.Tests.Count)).IsEqualTo(5);
         await Assert.That(item.Tests!).IsEquivalentTo(names.Take(5));
         await Assert.That(survivorLines).Contains(
@@ -186,7 +188,7 @@ public class MutantRecheckTests
             ("Unit", "Shop.Tests.PriceTests", "A"), ("Props", "Shop.Tests.PriceTests", "A"),
             ("Unit", "North.PriceTests", "B"), ("Unit", "South.PriceTests", "B"),
         ]);
-        await Assert.That(RunQueries.Describe(RunQueries.Survivors(dir, null).Page!).ToList()).Contains(
+        await Assert.That(RunQueries.Describe(RunQueries.Survivors(dir, null, time).Page!).ToList()).Contains(
             "      tests: Shop.Tests.PriceTests (Unit): A; PriceTests (Props): A; North.PriceTests (Unit): B; "
             + "South.PriceTests (Unit): B");
     }
@@ -210,10 +212,10 @@ public class MutantRecheckTests
 
         await Assert.That(MutantQueries.Mutant(dir, "000000000000", null).Error!).Contains("no run here has");
         await Assert.That(MutantQueries.Mutant(dir, "qty", null).Error!).Contains("isn't a mutant handle");
-        await Assert.That(MutantQueries.Recheck(dir, [], null).Error!).Contains("no handles");
-        await Assert.That(MutantQueries.Recheck(dir, ["f43b3da04765", "000000000000", "111111111111"], null).Error!)
+        await Assert.That((await MutantQueries.RecheckAsync(dir, [], null, time)).Error!).Contains("no handles");
+        await Assert.That((await MutantQueries.RecheckAsync(dir, ["f43b3da04765", "000000000000", "111111111111"], null, time)).Error!)
             .Contains("000000000000, 111111111111");
-        await Assert.That(MutantQueries.Recheck(dir, ["nope"], null).Error!).Contains("not mutant handles: nope");
+        await Assert.That((await MutantQueries.RecheckAsync(dir, ["nope"], null, time)).Error!).Contains("not mutant handles: nope");
     }
 
     [Test]
@@ -282,7 +284,7 @@ public class MutantRecheckTests
 
         var done = Run("20261103-000000-0000", RunPhase.Done,
             Results(Mutant("aaaaaaaaaaaa", "killed") with { KilledBy = 0 }, Mutant("bbbbbbbbbbbb")), target);
-        var items = RunStatusView.Of(done, RunStore.Read(done)!).Recheck!;
+        var items = RunStatusView.Of(done, RunStore.Read(done)!, time).Recheck!;
 
         await Assert.That(items.Single(i => i.Handle == "aaaaaaaaaaaa").Now).IsEqualTo("killed");
         await Assert.That(items.Single(i => i.Handle == "aaaaaaaaaaaa").Note).Contains("Discount_returns_a_price");
@@ -292,14 +294,14 @@ public class MutantRecheckTests
             .IsEqualTo("; recheck of 3: 1 now killed, 1 still survives, 1 gone (code changed)");
         // Where each one is now shows beside where it was, when the two differ.
         await Assert.That(items.Single(i => i.Handle == "cccccccccccc").NowWhere).IsNull();
-        var text = RunCommands.Describe(RunStatusView.Of(done, RunStore.Read(done)!), dir, DateTimeOffset.Now).ToList();
+        var text = RunCommands.Describe(RunStatusView.Of(done, RunStore.Read(done)!, time), dir, time.GetLocalNow()).ToList();
         await Assert.That(text.Single(l => l.Contains("aaaaaaaaaaaa"))).DoesNotContain("(now");
         await Assert.That(text.Single(l => l.Contains("bbbbbbbbbbbb"))).Contains(
             "src/Prices.cs:4 (now src/Prices.cs:7)");
 
         // A run that isn't a recheck says nothing of the kind.
         var plain = Run("20261104-000000-0000", RunPhase.Done, Results(Mutant()));
-        await Assert.That(RunStatusView.Of(plain, RunStore.Read(plain)!).Recheck).IsNull();
+        await Assert.That(RunStatusView.Of(plain, RunStore.Read(plain)!, time).Recheck).IsNull();
         await Assert.That(MutantQueries.RecheckSummary(plain, RunStore.Read(plain)!)).IsEqualTo("");
     }
 
@@ -307,10 +309,10 @@ public class MutantRecheckTests
     public async Task Handles_from_two_runs_are_not_rechecked_as_one()
     {
         Run("20261101-000000-0000", RunPhase.Done, Results(Mutant("aaaaaaaaaaaa")));
-        Thread.Sleep(20);
+        time.Advance(TimeSpan.FromSeconds(1));
         Run("20261102-000000-0000", RunPhase.Done, Results(Mutant("bbbbbbbbbbbb")));
 
-        var (_, error) = MutantQueries.Recheck(dir, ["aaaaaaaaaaaa", "bbbbbbbbbbbb"], null);
+        var (_, error) = await MutantQueries.RecheckAsync(dir, ["aaaaaaaaaaaa", "bbbbbbbbbbbb"], null, time);
 
         await Assert.That(error!).Contains("different runs");
     }
@@ -432,7 +434,7 @@ public class MutantRecheckTests
         };
         var recheck = Run("20261102-000000-0000", RunPhase.Scoring, Results(), target);
 
-        DetachedRun.Finish(recheck, 0, cancelRequested: false);
+        DetachedRun.Finish(recheck, 0, cancelRequested: false, time);
         WriteSource(Source.Replace("qty > 10", "qty > 12"));
 
         var status = RunStore.Read(recheck)!;
@@ -456,7 +458,7 @@ public class MutantRecheckTests
     {
         WriteSource();
         Run("20261101-000000-0000", RunPhase.Done, Results(Mutant()));
-        Thread.Sleep(20);
+        time.Advance(TimeSpan.FromSeconds(1));
         Run("20261102-000000-0000", RunPhase.Done, Results(Mutant(status: "killed")));
 
         await Assert.That(MutantQueries.Mutant(dir, "f43b3da04765", null).Detail!.Status).IsEqualTo("killed");

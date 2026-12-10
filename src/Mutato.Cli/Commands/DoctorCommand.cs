@@ -17,7 +17,7 @@ namespace Mutato.Cli.Commands;
 internal static class DoctorCommand
 {
     public static async Task<int> RunAsync(string cwd, IReadOnlyList<string>? projects, IReadOnlyList<string>? testProjects,
-        string? config, bool run, bool noRestore, bool plain, TextWriter output)
+        string? config, bool run, bool noRestore, bool plain, TextWriter output, TimeProvider time)
     {
         string Rel(string p) => Path.GetRelativePath(cwd, p);
 
@@ -86,7 +86,7 @@ internal static class DoctorCommand
                 projects = ProjectDiscovery.InitLists(cwd, checkedSuites).DefaultTargets;
             }
             runExit = await Orchestrator.RunAsync(
-                BaselineOptions(config, projects, testProjects, configFrom, checkedSuites, plain), TimeProvider.System, digests.Add);
+                BaselineOptions(config, projects, testProjects, configFrom, checkedSuites, plain), time, digests.Add);
             foreach (var d in digests)
             {
                 output.WriteLine();

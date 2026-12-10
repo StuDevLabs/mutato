@@ -39,19 +39,20 @@ internal static class RunCommands
 
     /// <summary>Starts a detached run in <paramref name="repoDir"/> with the mutate flags <paramref name="args"/>,
     /// scoped by default as <see cref="DetachedRun.DefaultScope"/> says: the one start both the CLI and the MCP server use.</summary>
-    public static (DetachedRun.StartResult Result, string Label) Start(string repoDir, IReadOnlyList<string> args,
-        DetachedRun.ScopeFlags flags)
+    public static async Task<(DetachedRun.StartResult Result, string Label)> StartAsync(string repoDir,
+        IReadOnlyList<string> args, DetachedRun.ScopeFlags flags, TimeProvider time)
     {
         var (extra, label, refusal) = DetachedRun.DefaultScope(repoDir, flags);
         return refusal is not null
             ? (new DetachedRun.StartResult(null, null, refusal), label)
-            : (DetachedRun.Start(repoDir, [.. args, .. extra], label), label);
+            : (await DetachedRun.StartAsync(repoDir, [.. args, .. extra], label, time), label);
     }
 
-    public static int StartDetached(IReadOnlyList<string> args, DetachedRun.ScopeFlags flags)
+    public static async Task<int> StartDetachedAsync(IReadOnlyList<string> args, DetachedRun.ScopeFlags flags,
+        TimeProvider time)
     {
         var repoDir = Directory.GetCurrentDirectory();
-        var (result, label) = Start(repoDir, args, flags);
+        var (result, label) = await StartAsync(repoDir, args, flags, time);
         if (result.Refusal is { } why)
         {
             Console.Error.WriteLine($"mutato: {why}");
@@ -66,7 +67,7 @@ internal static class RunCommands
         return ExitCodes.Completed;
     }
 
-    public static Command BuildStatusCommand()
+    public static Command BuildStatusCommand(TimeProvider time)
     {
         var id = new Argument<string?>("id")
         {
@@ -95,15 +96,15 @@ internal static class RunCommands
 
             if (pr.GetValue(wait) is { } seconds and > 0)
             {
-                status = await DetachedRun.WaitAsync(dir, status, TimeSpan.FromSeconds(seconds), ct);
+                status = await DetachedRun.WaitAsync(dir, status, TimeSpan.FromSeconds(seconds), time, ct);
             }
-            Print(RunStatusView.Of(dir, status), pr.GetValue(json));
+            Print(RunStatusView.Of(dir, status, time), pr.GetValue(json), time);
             return ExitCodes.Completed;
         });
         return cmd;
     }
 
-    public static Command BuildCancelCommand()
+    public static Command BuildCancelCommand(TimeProvider time)
     {
         var id = new Argument<string?>("id")
         {
@@ -118,31 +119,31 @@ internal static class RunCommands
         cmd.SetAction(async (pr, ct) =>
         {
             var repoDir = Directory.GetCurrentDirectory();
-            var found = pr.GetValue(id) is { } given ? RunStore.Find(repoDir, given) : Running(repoDir);
+            var found = pr.GetValue(id) is { } given ? RunStore.Find(repoDir, given) : Running(repoDir, time);
             if (found is not var (dir, status))
             {
                 Console.Error.WriteLine("mutato: no detached run to cancel");
                 return ExitCodes.NoResult;
             }
 
-            if (RunPhase.IsFinal(RunStore.Live(status).Phase))
+            if (RunPhase.IsFinal(RunStore.Live(status, time).Phase))
             {
                 Console.Error.WriteLine($"mutato: run {status.Id} has already ended");
-                Print(RunStatusView.Of(dir, status), pr.GetValue(json));
+                Print(RunStatusView.Of(dir, status, time), pr.GetValue(json), time);
                 return ExitCodes.Completed;
             }
 
             Console.Error.WriteLine($"mutato: stopping run {status.Id}…");
             // The supervisor kills what's left after its grace; the wait outlasts it, and only then kills outright.
             status = await DetachedRun.CancelAsync(dir, status, DetachedRun.CancelGrace + TimeSpan.FromSeconds(30),
-                backstop: true, ct);
-            Print(RunStatusView.Of(dir, status), pr.GetValue(json));
+                backstop: true, time, ct);
+            Print(RunStatusView.Of(dir, status, time), pr.GetValue(json), time);
             return ExitCodes.Completed;
         });
         return cmd;
     }
 
-    public static Command BuildSurvivorsCommand()
+    public static Command BuildSurvivorsCommand(TimeProvider time)
     {
         var id = new Argument<string?>("id")
         {
@@ -169,7 +170,7 @@ internal static class RunCommands
         { id, files, group, offset, limit, json };
         cmd.SetAction(pr =>
         {
-            var (page, error) = RunQueries.Survivors(Directory.GetCurrentDirectory(), pr.GetValue(id),
+            var (page, error) = RunQueries.Survivors(Directory.GetCurrentDirectory(), pr.GetValue(id), time,
                 CliApp.Joined(pr.GetValue(files)), pr.GetValue(group), pr.GetValue(offset), pr.GetValue(limit));
             if (page is null)
             {
@@ -192,7 +193,7 @@ internal static class RunCommands
         return cmd;
     }
 
-    public static Command BuildSetupCommand()
+    public static Command BuildSetupCommand(TimeProvider time)
     {
         var json = new Option<bool>("--json") { Description = "print the setup as JSON" };
         var cmd = new Command("setup",
@@ -202,7 +203,7 @@ internal static class RunCommands
         { json };
         cmd.SetAction(pr =>
         {
-            var setup = RunQueries.DescribeSetup(Directory.GetCurrentDirectory());
+            var setup = RunQueries.DescribeSetup(Directory.GetCurrentDirectory(), time);
             if (pr.GetValue(json))
             {
                 Console.WriteLine(JsonSerializer.Serialize(setup, RunQueriesJsonContext.Default.SetupDescription));
@@ -253,7 +254,7 @@ internal static class RunCommands
         return cmd;
     }
 
-    public static Command BuildRecheckCommand()
+    public static Command BuildRecheckCommand(TimeProvider time)
     {
         var handles = new Argument<string[]>("handles")
         {
@@ -279,7 +280,8 @@ internal static class RunCommands
         cmd.SetAction(async (pr, ct) =>
         {
             var repoDir = Directory.GetCurrentDirectory();
-            var (started, error) = MutantQueries.Recheck(repoDir, pr.GetValue(handles) ?? [], pr.GetValue(run));
+            var (started, error) =
+                await MutantQueries.RecheckAsync(repoDir, pr.GetValue(handles) ?? [], pr.GetValue(run), time);
             if (started is null)
             {
                 Console.Error.WriteLine($"mutato: {error}");
@@ -292,7 +294,7 @@ internal static class RunCommands
             if (seconds <= 0 && pr.GetValue(json))
             {
                 var runDir = RunStore.RunDir(repoDir, started.RunId);
-                Print(RunStatusView.Of(runDir, RunStore.Read(runDir)!), json: true);
+                Print(RunStatusView.Of(runDir, RunStore.Read(runDir)!, time), json: true, time);
                 return ExitCodes.Completed;
             }
             if (seconds <= 0)
@@ -303,28 +305,29 @@ internal static class RunCommands
             }
 
             var dir = RunStore.RunDir(repoDir, started.RunId);
-            var status = await DetachedRun.WaitAsync(dir, RunStore.Read(dir)!, TimeSpan.FromSeconds(seconds), ct);
-            Print(RunStatusView.Of(dir, status), pr.GetValue(json));
+            var status =
+                await DetachedRun.WaitAsync(dir, RunStore.Read(dir)!, TimeSpan.FromSeconds(seconds), time, ct);
+            Print(RunStatusView.Of(dir, status, time), pr.GetValue(json), time);
             return ExitCodes.Completed;
         });
         return cmd;
     }
 
-    public static Command BuildSuperviseCommand()
+    public static Command BuildSuperviseCommand(TimeProvider time)
     {
         var dir = new Argument<string>("run-dir");
         var cmd = new Command(DetachedRun.SuperviseCommand) { Hidden = true };
         cmd.Arguments.Add(dir);
-        cmd.SetAction((pr, _) => DetachedRun.SuperviseAsync(pr.GetValue(dir)!));
+        cmd.SetAction((pr, _) => DetachedRun.SuperviseAsync(pr.GetValue(dir)!, time));
         return cmd;
     }
 
     /// <summary>The run going in this directory, else the latest one here.</summary>
-    internal static (string Dir, RunStatus Status)? Running(string repoDir)
+    internal static (string Dir, RunStatus Status)? Running(string repoDir, TimeProvider time)
     {
         foreach (var (dir, status) in RunStore.List(repoDir))
         {
-            if (!RunPhase.IsFinal(RunStore.Live(status).Phase))
+            if (!RunPhase.IsFinal(RunStore.Live(status, time).Phase))
             {
                 return (dir, status);
             }
@@ -332,7 +335,7 @@ internal static class RunCommands
         return RunStore.Find(repoDir, null);
     }
 
-    private static void Print(RunStatusView view, bool json)
+    private static void Print(RunStatusView view, bool json, TimeProvider time)
     {
         if (json)
         {
@@ -340,7 +343,7 @@ internal static class RunCommands
             return;
         }
 
-        foreach (var line in Describe(view, Directory.GetCurrentDirectory(), DateTimeOffset.Now))
+        foreach (var line in Describe(view, Directory.GetCurrentDirectory(), time.GetLocalNow()))
         {
             Console.WriteLine(line);
         }

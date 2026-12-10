@@ -342,14 +342,14 @@ internal static class RunStore
     /// would lose one's update.</summary>
     public static string CancelPath(string runDir) => Path.Combine(runDir, "cancel-requested");
 
-    public static void RequestCancel(string runDir) =>
-        File.WriteAllText(CancelPath(runDir), DateTimeOffset.Now.ToString("O") + Environment.NewLine);
+    public static void RequestCancel(string runDir, TimeProvider time) =>
+        File.WriteAllText(CancelPath(runDir), time.GetLocalNow().ToString("O") + Environment.NewLine);
 
     public static bool CancelRequested(string runDir) => File.Exists(CancelPath(runDir));
 
-    public static void Write(string runDir, RunStatus status)
+    public static void Write(string runDir, RunStatus status, TimeProvider time)
     {
-        var stamped = status with { UpdatedAt = DateTimeOffset.Now };
+        var stamped = status with { UpdatedAt = time.GetLocalNow() };
         AtomicFile.WriteAllText(
             StatusPath(runDir),
             JsonSerializer.Serialize(stamped, RunStateJsonContext.Default.RunStatus));
@@ -372,7 +372,10 @@ internal static class RunStore
             }
             catch (IOException) when (attempt < 5)
             {
+                // A few tries, not a deadline: a synchronous pause is all the read needs.
+#pragma warning disable RS0030
                 Thread.Sleep(20);
+#pragma warning restore RS0030
             }
             catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
             {
@@ -418,9 +421,9 @@ internal static class RunStore
 
     /// <summary>Deletes the oldest ended runs beyond <see cref="KeepEnded"/>, so the folder doesn't grow without end.
     /// A run still going is never touched.</summary>
-    public static void Prune(string repoDir)
+    public static void Prune(string repoDir, TimeProvider time)
     {
-        foreach (var (dir, _) in List(repoDir).Where(r => RunPhase.IsFinal(Live(r.Status).Phase)).Skip(KeepEnded))
+        foreach (var (dir, _) in List(repoDir).Where(r => RunPhase.IsFinal(Live(r.Status, time).Phase)).Skip(KeepEnded))
         {
             try
             {
@@ -435,8 +438,8 @@ internal static class RunStore
 
     /// <summary>The status as it stands: one that hasn't ended but whose process is gone ended unexpectedly. Its
     /// process can't say so any more, so every reader concludes it the same way.</summary>
-    public static RunStatus Live(RunStatus status) =>
-        RunPhase.IsFinal(status.Phase) || IsAlive(status)
+    public static RunStatus Live(RunStatus status, TimeProvider time) =>
+        RunPhase.IsFinal(status.Phase) || IsAlive(status, time)
             ? status
             : CancelRequested(RunDir(status.Directory, status.Id))
                 ? status with
@@ -453,12 +456,12 @@ internal static class RunStore
 
     /// <summary>Whether the run's supervisor is still running. A run so young it has no pid yet counts as alive for a
     /// minute: <c>mutato run --detach</c> is still starting it.</summary>
-    public static bool IsAlive(RunStatus status)
+    public static bool IsAlive(RunStatus status, TimeProvider time)
     {
         if (status.Pid is not { } pid)
         {
             // A start time in the future is no young run: a status nobody here wrote.
-            var age = DateTimeOffset.Now - status.StartedAt;
+            var age = time.GetLocalNow() - status.StartedAt;
             return age >= TimeSpan.FromSeconds(-5) && age < TimeSpan.FromMinutes(1);
         }
         // Every supervisor records when it started. A pid without that, or the init process, is not one of ours.
@@ -547,7 +550,8 @@ internal sealed class RunLock : IDisposable
 
     /// <summary>Takes the clone's lock for run <paramref name="id"/>, or returns null with the run that holds it
     /// (null too when the holder hasn't said yet).</summary>
-    public static RunLock? TryAcquire(string repoDir, string id, string runDir, out RunLockInfo? holder)
+    public static RunLock? TryAcquire(string repoDir, string id, string runDir, TimeProvider time,
+        out RunLockInfo? holder)
     {
         var path = LockPath(repoDir);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -556,7 +560,7 @@ internal sealed class RunLock : IDisposable
                 path,
                 TimeSpan.FromMilliseconds(500),
                 TimeSpan.FromMilliseconds(50),
-                TimeProvider.System) is not { } fs)
+                time) is not { } fs)
         {
             holder = ReadInfo(path + ".json");
             return null;

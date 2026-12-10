@@ -284,7 +284,8 @@ internal static class RunReport
                 MutatoDir.EnsureCreated(Directory.GetCurrentDirectory());
             }
             // The summary's report row is the on-screen pointer; just write the file.
-            WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, reportedCoverage ??= ctx.ReportedCoverage(),
+            WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, plan.Time,
+                reportedCoverage ??= ctx.ReportedCoverage(),
                 TrustNotesOf(),
                 ctx.TargetOf,
                 ctx.Tests,

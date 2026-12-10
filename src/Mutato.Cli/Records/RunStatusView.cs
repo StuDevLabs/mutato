@@ -30,9 +30,9 @@ internal sealed record RunStatusView
         get; init;
     }
 
-    public static RunStatusView Of(string runDir, RunStatus status)
+    public static RunStatusView Of(string runDir, RunStatus status, TimeProvider time)
     {
-        var live = RunStore.Live(status);
+        var live = RunStore.Live(status, time);
         return new RunStatusView
         {
             Run = live,

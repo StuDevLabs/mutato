@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Mutato;
+using Microsoft.Extensions.Time.Testing;
 using Mutato.Cli;
 
 namespace Cli.Tests;
@@ -14,6 +15,8 @@ namespace Cli.Tests;
 public class McpServerTests
 {
     readonly string dir = Directory.CreateTempSubdirectory("mutato-mcp-").FullName;
+    // Never advanced: no wait in a test ends by running its time out.
+    readonly FakeTimeProvider time = new(DateTimeOffset.Now);
 
     [After(Test)]
     public void DeleteDir() => Directory.Delete(dir, recursive: true);
@@ -26,7 +29,7 @@ public class McpServerTests
     {
         var input = new MemoryStream(Encoding.UTF8.GetBytes(string.Join("\n", lines) + "\n"));
         var output = new MemoryStream();
-        await new McpServer(input, output, dir, TextWriter.Null).RunAsync();
+        await new McpServer(input, output, dir, TextWriter.Null, time).RunAsync();
         var raw = Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
         var byId = new Dictionary<string, JsonElement>();
         foreach (var line in raw)
@@ -231,16 +234,16 @@ public class McpServerTests
             Directory = dir,
             Scope = "all types",
             Args = ["run"],
-            StartedAt = DateTimeOffset.Now,
+            StartedAt = time.GetLocalNow(),
             Pid = Environment.ProcessId,
             PidStartedAt = new DateTimeOffset(self.StartTime),
-        });
-        var clock = Stopwatch.StartNew();
+        }, time);
 
-        // The input ends straight after the call: the server exits promptly rather than wait the 30 s out.
-        var (_, raw) = await Exchange(Call(1, "run_status", """{"waitSeconds":30}"""));
+        // The input ends straight after the call, and the server's clock never moves: only the end of the input can end
+        // the 30 s wait.
+        var (_, raw) = await Exchange(Call(1, "run_status", """{"waitSeconds":30}"""))
+            .WaitAsync(TimeSpan.FromSeconds(15));
 
-        await Assert.That(clock.Elapsed).IsLessThan(TimeSpan.FromSeconds(15));
         await Assert.That(raw).IsEmpty();
     }
 
@@ -275,11 +278,11 @@ public class McpServerTests
             Directory = dir,
             Scope = "changed since main (the default scope)",
             Args = ["run", "--since", "main"],
-            StartedAt = DateTimeOffset.Now,
+            StartedAt = time.GetLocalNow(),
             Pid = Environment.ProcessId,
             PidStartedAt = new DateTimeOffset(self.StartTime),
             Progress = new RunProgress { Mutants = 40, WarmDone = 12, WarmTotal = 40 },
-        });
+        }, time);
 
         var (r, _) = await Exchange(Call(1, "run_status"), Call(2, "list_survivors"));
 
@@ -300,7 +303,7 @@ public class McpServerTests
         Environment.SetEnvironmentVariable(EnvKnobs.CacheDir.Name, Path.Combine(dir, "cache"));
         try
         {
-            using var going = RunLock.TryAcquire(dir, "20261101-000000-0000", "/runs/x", out _);
+            using var going = RunLock.TryAcquire(dir, "20261101-000000-0000", "/runs/x", TimeProvider.System, out _);
 
             var (r, _) = await Exchange(Call(1, "start_run", """{"scope":"all"}"""));
 
@@ -350,8 +353,8 @@ public class McpServerTests
             Directory = dir,
             Scope = "all types",
             Args = [],
-            StartedAt = DateTimeOffset.Now,
-        });
+            StartedAt = time.GetLocalNow(),
+        }, time);
         var mutant = new ResultMutant
         {
             Handle = "000000000000",
@@ -392,9 +395,9 @@ public class McpServerTests
             Directory = dir,
             Scope = "all types",
             Args = [],
-            StartedAt = DateTimeOffset.Now,
+            StartedAt = time.GetLocalNow(),
             Outcome = "completed",
-        });
+        }, time);
 
         var (r, _) = await Exchange(Call(1, "cancel_run"));
 

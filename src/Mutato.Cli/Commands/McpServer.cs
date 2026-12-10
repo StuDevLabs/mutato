@@ -42,11 +42,13 @@ internal sealed class McpServer
     private readonly Stream input;
     private readonly string defaultDir;
     private readonly TextWriter log;
+    private readonly TimeProvider time;
     private readonly SemaphoreSlim writeGate = new(1, 1);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> inFlight = new();
 
-    public McpServer(Stream input, Stream output, string defaultDir, TextWriter log)
+    public McpServer(Stream input, Stream output, string defaultDir, TextWriter log, TimeProvider time)
     {
+        this.time = time;
         this.input = input;
         this.output = output;
         this.defaultDir = defaultDir;
@@ -55,11 +57,12 @@ internal sealed class McpServer
 
     /// <summary>Runs <c>mutato mcp</c> on the process's own stdio. Console output is pointed at stderr first, so a
     /// stray write anywhere in mutato can't corrupt the protocol.</summary>
-    public static async Task<int> RunOnStdioAsync()
+    public static async Task<int> RunOnStdioAsync(TimeProvider time)
     {
         var stdout = Console.OpenStandardOutput();
         Console.SetOut(Console.Error);
-        var server = new McpServer(Console.OpenStandardInput(), stdout, Directory.GetCurrentDirectory(), Console.Error);
+        var server = new McpServer(Console.OpenStandardInput(), stdout, Directory.GetCurrentDirectory(), Console.Error,
+            time);
         await server.RunAsync();
         return 0;
     }
@@ -335,7 +338,7 @@ internal sealed class McpServer
         ToolResult result;
         try
         {
-            result = await new McpTools(defaultDir).CallAsync(name, arguments, ct);
+            result = await new McpTools(defaultDir, time).CallAsync(name, arguments, ct);
         }
         catch (ToolArgumentException e)
         {
@@ -566,7 +569,7 @@ internal sealed class ToolArgs
 
 /// <summary>The tools, and what each one does. Each takes an optional <c>path</c>, the repo directory, defaulting to
 /// the server's working directory.</summary>
-internal sealed class McpTools(string defaultDir)
+internal sealed class McpTools(string defaultDir, TimeProvider time)
 {
     private static SchemaProperty Str(string description, string[]? @enum = null) =>
         new() { Type = "string", Description = description, Enum = @enum };
@@ -727,8 +730,8 @@ internal sealed class McpTools(string defaultDir)
         var repoDir = RepoDir(args.String("path"));
         return name switch
         {
-            "describe_setup" => Json(RunQueries.DescribeSetup(repoDir), Compact.SetupDescription),
-            "start_run" => Start(repoDir, args),
+            "describe_setup" => Json(RunQueries.DescribeSetup(repoDir, time), Compact.SetupDescription),
+            "start_run" => await StartAsync(repoDir, args),
             "run_status" => await StatusAsync(repoDir, args, ct),
             "list_survivors" => Survivors(repoDir, args),
             "cancel_run" => await CancelAsync(repoDir, args, ct),
@@ -739,7 +742,8 @@ internal sealed class McpTools(string defaultDir)
                 ({ } detail, _) => Json(detail, Compact.MutantDetail),
                 (_, var error) => ToolResult.Error(error!),
             },
-            "recheck" => MutantQueries.Recheck(repoDir, args.Strings("handles") ?? [], args.String("runId")) switch
+            "recheck" => await MutantQueries.RecheckAsync(repoDir, args.Strings("handles") ?? [], args.String("runId"), time)
+                switch
             {
                 ({ } started, _) => Json(started, Compact.RecheckStart),
                 (_, var error) => ToolResult.Error(error!),
@@ -754,7 +758,7 @@ internal sealed class McpTools(string defaultDir)
         return Directory.Exists(dir) ? dir : throw new ToolArgumentException($"no such directory: {dir}");
     }
 
-    private static ToolResult Start(string repoDir, ToolArgs args)
+    private async Task<ToolResult> StartAsync(string repoDir, ToolArgs args)
     {
         var since = args.String("since");
         var files = args.Strings("files");
@@ -793,8 +797,8 @@ internal sealed class McpTools(string defaultDir)
             Add("--test-project", t);
         }
 
-        var (result, label) = RunCommands.Start(repoDir, cli,
-            new DetachedRun.ScopeFlags(since, files is null ? null : string.Join(',', files), filter, all, null));
+        var (result, label) = await RunCommands.StartAsync(repoDir, cli,
+            new DetachedRun.ScopeFlags(since, files is null ? null : string.Join(',', files), filter, all, null), time);
         if (result.Refusal is { } why)
         {
             return ToolResult.Error(why);
@@ -810,7 +814,7 @@ internal sealed class McpTools(string defaultDir)
         }, Compact.StartRunResult);
     }
 
-    private static async Task<ToolResult> StatusAsync(string repoDir, ToolArgs args, CancellationToken ct)
+    private async Task<ToolResult> StatusAsync(string repoDir, ToolArgs args, CancellationToken ct)
     {
         var id = args.String("runId");
         var wait = args.Int("waitSeconds", 0, McpServer.MaxWaitSeconds) ?? 0;
@@ -820,16 +824,16 @@ internal sealed class McpTools(string defaultDir)
         }
         if (wait > 0)
         {
-            status = await DetachedRun.WaitAsync(dir, status, TimeSpan.FromSeconds(wait), ct);
+            status = await DetachedRun.WaitAsync(dir, status, TimeSpan.FromSeconds(wait), time, ct);
             ct.ThrowIfCancellationRequested();
         }
-        return Json(RunStatusView.Of(dir, status), Compact.RunStatusView);
+        return Json(RunStatusView.Of(dir, status, time), Compact.RunStatusView);
     }
 
-    private static ToolResult Survivors(string repoDir, ToolArgs args)
+    private ToolResult Survivors(string repoDir, ToolArgs args)
     {
         var files = args.Strings("files");
-        var (page, error) = RunQueries.Survivors(repoDir, args.String("runId"),
+        var (page, error) = RunQueries.Survivors(repoDir, args.String("runId"), time,
             files is null ? null : string.Join(',', files), args.String("group"), args.Int(
                 "offset",
                 0,
@@ -838,30 +842,30 @@ internal sealed class McpTools(string defaultDir)
         return page is null ? ToolResult.Error(error!) : Json(page, Compact.SurvivorsPage);
     }
 
-    private static async Task<ToolResult> CancelAsync(string repoDir, ToolArgs args, CancellationToken ct)
+    private async Task<ToolResult> CancelAsync(string repoDir, ToolArgs args, CancellationToken ct)
     {
         var id = args.String("runId");
-        var found = id is not null ? RunStore.Find(repoDir, id) : RunCommands.Running(repoDir);
+        var found = id is not null ? RunStore.Find(repoDir, id) : RunCommands.Running(repoDir, time);
         if (found is not var (dir, status))
         {
             return ToolResult.Error(id is null ? "no run to cancel here" : $"no run {id} here");
         }
 
         string note;
-        if (RunPhase.IsFinal(RunStore.Live(status).Phase))
+        if (RunPhase.IsFinal(RunStore.Live(status, time).Phase))
         {
             note = "the run had already ended";
         }
         else
         {
-            status = await DetachedRun.CancelAsync(dir, status, McpServer.CancelWait, backstop: false, ct);
+            status = await DetachedRun.CancelAsync(dir, status, McpServer.CancelWait, backstop: false, time, ct);
             note = RunPhase.IsFinal(status.Phase)
                 ? "cancelled"
                 : "interrupt sent; the run is winding down (anything still running a minute after it is killed): "
                   + "run_status with waitSeconds follows it";
         }
         return Json(
-            new CancelRunResult { Note = note, Status = RunStatusView.Of(dir, status) },
+            new CancelRunResult { Note = note, Status = RunStatusView.Of(dir, status, time) },
             Compact.CancelRunResult);
     }
 

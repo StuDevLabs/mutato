@@ -231,9 +231,9 @@ public class ScoreSummaryTests
         var m = Sourced(1, src, 2);
         ledger.Record(m.Id, MutantStatus.Killed);
 
-        using var systemic = Payload(HtmlReport.Render(ledger.Snapshot([m]), "Probe.dll",
+        using var systemic = Payload(HtmlReport.Render(ledger.Snapshot([m]), "Probe.dll", TimeProvider.System,
             noScore: RunSummary.SystemicNoteFor(1)));
-        using var plain = Payload(HtmlReport.Render(ledger.Snapshot([m]), "Probe.dll"));
+        using var plain = Payload(HtmlReport.Render(ledger.Snapshot([m]), "Probe.dll", TimeProvider.System));
 
         await Assert.That(systemic.RootElement.GetProperty("noScore").GetString()).IsEqualTo(
             RunSummary.SystemicNoteFor(1));
@@ -247,7 +247,7 @@ public class ScoreSummaryTests
         File.WriteAllLines(src, [.. Enumerable.Range(1, 12).Select(_ => "        return this;")]);
         var o = Survivors(Sourced(1, src, 3, MutantIdioms.FluentReturn), Sourced(2, src, 7, MutantIdioms.FluentReturn));
 
-        using var doc = Payload(HtmlReport.Render(o, "Probe.dll"));
+        using var doc = Payload(HtmlReport.Render(o, "Probe.dll", TimeProvider.System));
 
         var mutants = doc.RootElement.GetProperty("files")[0].GetProperty("mutants");
         await Assert.That(mutants.EnumerateArray().All(m => m.GetProperty("idiom").GetString() == "fluent-return"))
@@ -275,7 +275,7 @@ public class ScoreSummaryTests
         ledger.Record(1, MutantStatus.Killed);
         ledger.Record(2, MutantStatus.NoCoverage);
 
-        using var doc = Payload(HtmlReport.Render(ledger.Snapshot([listed, unlisted]), "Probe.dll"));
+        using var doc = Payload(HtmlReport.Render(ledger.Snapshot([listed, unlisted]), "Probe.dll", TimeProvider.System));
 
         var totals = doc.RootElement.GetProperty("totals");
         await Assert.That(totals.GetProperty("killed").GetInt32()).IsEqualTo(1);
@@ -295,8 +295,8 @@ public class ScoreSummaryTests
         File.WriteAllLines(own, [.. Enumerable.Range(1, 5).Select(_ => "        return this;")]);
         var o = Survivors(Sourced(1, linked, 2), Sourced(2, own, 3), Sourced(3, linked, 2));
 
-        using var doc = Payload(HtmlReport.Render(o, "A.dll + 1", targetOf: m => m.Id < 3 ? "A.dll" : "B.dll"));
-        using var single = Payload(HtmlReport.Render(o, "A.dll"));
+        using var doc = Payload(HtmlReport.Render(o, "A.dll + 1", TimeProvider.System, targetOf: m => m.Id < 3 ? "A.dll" : "B.dll"));
+        using var single = Payload(HtmlReport.Render(o, "A.dll", TimeProvider.System));
 
         var files = doc.RootElement.GetProperty("files").EnumerateArray()
             .Select(f => (Target: f.GetProperty("target").GetString(), Path: f.GetProperty("path").GetString(),

@@ -308,7 +308,7 @@ public class VerdictLedgerTests
             await Assert.That(byId["3"]["statusReason"]!.GetValue<string>()).IsEqualTo("warm lane: T.A — boom");
             await Assert.That(RunOutcome.FirstTouchLeftWarmReason).Contains("may not reproduce");
 
-            var html = HtmlReport.Render(outcome, "Calc");
+            var html = HtmlReport.Render(outcome, "Calc", TimeProvider.System);
             int start = html.IndexOf("window.REPORT=", StringComparison.Ordinal) + "window.REPORT=".Length;
             int end = html.IndexOf(";</script>", start, StringComparison.Ordinal);
             var payload = JsonNode.Parse(html[start..end])!;
