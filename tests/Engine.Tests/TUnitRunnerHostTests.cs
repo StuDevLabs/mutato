@@ -157,6 +157,30 @@ public class TUnitRunnerHostTests
             .All().Satisfy(h => h.IsEqualTo("tunit"));
     }
 
+    /// <summary>A string argument holding a lone surrogate puts one in its test's display name, which no UTF-8 can
+    /// carry: written with the default UTF-8, the coverage pass's names throw and the worker dies before any mutant is
+    /// scored. The name reaches the report with the surrogate spelled as its escape.</summary>
+    [Test, NotInParallel("fixture:TUnitLoneSurrogate")]
+    public async Task A_lone_surrogate_in_a_test_argument_is_scored_like_any_other_argument()
+    {
+        Harness.CleanFixture("TUnitLoneSurrogate");
+        var fx = Harness.Fixture("TUnitLoneSurrogate");
+        var report = Path.Combine(Harness.ScratchDir("tunit-runner-lone-surrogate"), "report.json");
+        var r = Harness.Mutate("TUnitLoneSurrogate",
+            "--project", Path.Combine(fx, "TUnitLoneSurrogate/TUnitLoneSurrogate.csproj"),
+            "--test-project", Path.Combine(fx, "TUnitLoneSurrogate.Tests/TUnitLoneSurrogate.Tests.csproj"),
+            "--json", report,
+            "--host", "tunit",
+            "--workers", "2");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
+        await Assert.That(Harness.ParseReport(report).Select(m => m.Status)).Contains("Killed").Because(r.Merged);
+        // In the JSON, the escape's own backslash is escaped again.
+        var json = await File.ReadAllTextAsync(report);
+        await Assert.That(json).Contains("""Length_counts_chars(\\uD800)""").Because(json);
+    }
+
     private static async Task<(ProcResult Result, Dictionary<string, string> Statuses, Dictionary<string, string?> Reasons)> Run(
         string fixture,
         params string[] extra)

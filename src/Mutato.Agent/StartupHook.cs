@@ -59,8 +59,24 @@ internal static class StartupHook
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"[mutato-agent] {e}");
+            ReportFatal($"[mutato-agent] {e}");
             return 1;
+        }
+    }
+
+    /// <summary>Writes to the process's real stderr, which is where the orchestrator looks when a worker dies. Not
+    /// through <see cref="Console.Error"/>: a test framework may have swapped it for its own capture by now (TUnit and
+    /// MTP do), and the text would die with the process.</summary>
+    private static void ReportFatal(string text)
+    {
+        try
+        {
+            using var stderr = new StreamWriter(Console.OpenStandardError(), Mutato.Cli.WorkerProtocol.Utf8);
+            stderr.WriteLine(text);
+        }
+        catch (IOException)
+        {
+            // Nowhere left to say it.
         }
     }
 }

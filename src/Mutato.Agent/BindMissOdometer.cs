@@ -114,7 +114,7 @@ internal static class BindMissOdometer
         {
             try
             {
-                File.AppendAllText(bindTrace, $"{e.Name} -> MISS\n");
+                File.AppendAllText(bindTrace, $"{e.Name} -> MISS\n", WorkerProtocol.Utf8);
             }
             catch { }
         }

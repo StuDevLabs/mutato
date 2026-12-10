@@ -97,8 +97,11 @@ internal static class WarmHostLoop
         // "no answer" — i.e. a hard-kill and a fabricated verdict. One wrapper makes every
         // WriteLine atomic; the explicit `lock (ipc)` in WorkerProtocol.Heartbeat stays because it
         // guards the throttle's read-modify-write, not just the write.
-        var ipc = TextWriter.Synchronized(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
-        Console.SetOut(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
+        var ipc = TextWriter.Synchronized(new StreamWriter(Console.OpenStandardOutput(), WorkerProtocol.Utf8)
+        {
+            AutoFlush = true
+        });
+        Console.SetOut(new StreamWriter(Console.OpenStandardError(), WorkerProtocol.Utf8) { AutoFlush = true });
         // The odometer installed in AgentEntry pushes a BIND notice when one assembly name keeps
         // coming back unresolved. It is installed before this point, so this is where it
         // gets somewhere to write.
@@ -253,7 +256,7 @@ internal static class WarmHostLoop
             return;
         }
 
-        using (var w = new StreamWriter(covFile))
+        using (var w = new StreamWriter(covFile, false, WorkerProtocol.Utf8))
         {
             foreach (var (mid, uids) in MutantContext.Coverage)
             {
@@ -263,14 +266,14 @@ internal static class WarmHostLoop
         // Per-case baseline durations -> adaptive per-mutant timeout. Invariant, not the
         // ambient culture: this half runs inside the target's test process, which is free
         // to set DefaultThreadCurrentCulture, while CoverageMap reads it back in the CLI's.
-        using (var w = new StreamWriter(covFile + ".time"))
+        using (var w = new StreamWriter(covFile + ".time", false, WorkerProtocol.Utf8))
         {
             foreach (var (uid, ms) in sink.CaseMillis)
             {
                 w.WriteLine(FormattableString.Invariant($"{uid}\t{ms:F1}"));
             }
         }
-        using (var w = new StreamWriter(covFile + ".names"))
+        using (var w = new StreamWriter(covFile + ".names", false, WorkerProtocol.Utf8))
         {
             foreach (var (uid, name) in names)
             {
@@ -284,7 +287,7 @@ internal static class WarmHostLoop
         {
             try
             {
-                using var w = new StreamWriter(covFile + ".classes");
+                using var w = new StreamWriter(covFile + ".classes", false, WorkerProtocol.Utf8);
                 foreach (var (uid, cls) in sink.Classes)
                 {
                     w.WriteLine($"{uid}\t{cls}");
@@ -301,7 +304,7 @@ internal static class WarmHostLoop
         var budgets = MutantContext.EnvelopeBaseline();
         if (budgets.Count > 0)
         {
-            using var w = new StreamWriter(covFile + ".budget");
+            using var w = new StreamWriter(covFile + ".budget", false, WorkerProtocol.Utf8);
             foreach (var (uid, v) in budgets)
             {
                 w.WriteLine(FormattableString.Invariant($"{uid}\t{v:F1}"));
@@ -310,11 +313,12 @@ internal static class WarmHostLoop
 
         // The tests that ran but never passed or failed: they skip themselves at run time. A mutant run's
         // skips stand in for these, and only these, when the orchestrator checks that its covering tests ran.
-        File.WriteAllLines(covFile + ".skip", sink.Verdicts!.Where(kv => !kv.Value).Select(kv => kv.Key));
+        File.WriteAllLines(covFile + ".skip", sink.Verdicts!.Where(kv => !kv.Value).Select(kv => kv.Key),
+            WorkerProtocol.Utf8);
 
         if (sink.Failures.Count > 0) // diagnostics: why baseline isn't green
         {
-            File.WriteAllLines(covFile + ".fail", sink.Failures);
+            File.WriteAllLines(covFile + ".fail", sink.Failures, WorkerProtocol.Utf8);
         }
         // Every failed test, not just the first few with details: what most of them share is a hint of its own.
         WorkerProtocol.WriteFailed(covFile, sink.FailedUids, sink.Classes);

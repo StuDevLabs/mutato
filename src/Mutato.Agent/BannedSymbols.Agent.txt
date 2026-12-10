@@ -1,0 +1,10 @@
+M:System.IO.StreamWriter.#ctor(System.String);Pass WorkerProtocol.Utf8: the default UTF-8 throws on a lone surrogate, which a test's name or message can hold
+M:System.IO.StreamWriter.#ctor(System.String,System.Boolean);Pass WorkerProtocol.Utf8: the default UTF-8 throws on a lone surrogate, which a test's name or message can hold
+M:System.IO.StreamWriter.#ctor(System.IO.Stream);Pass WorkerProtocol.Utf8: the default UTF-8 throws on a lone surrogate, which a test's name or message can hold
+M:System.IO.File.CreateText(System.String);Use new StreamWriter(path, false, WorkerProtocol.Utf8): the default UTF-8 throws on a lone surrogate
+M:System.IO.File.AppendText(System.String);Use new StreamWriter(path, true, WorkerProtocol.Utf8): the default UTF-8 throws on a lone surrogate
+M:System.IO.File.WriteAllText(System.String,System.String);Pass WorkerProtocol.Utf8: the default UTF-8 throws on a lone surrogate, which a test's name or message can hold
+M:System.IO.File.AppendAllText(System.String,System.String);Pass WorkerProtocol.Utf8: the default UTF-8 throws on a lone surrogate, which a test's name or message can hold
+M:System.IO.File.WriteAllLines(System.String,System.String[]);Pass WorkerProtocol.Utf8: the default UTF-8 throws on a lone surrogate, which a test's name or message can hold
+M:System.IO.File.WriteAllLines(System.String,System.Collections.Generic.IEnumerable{System.String});Pass WorkerProtocol.Utf8: the default UTF-8 throws on a lone surrogate, which a test's name or message can hold
+M:System.IO.File.AppendAllLines(System.String,System.Collections.Generic.IEnumerable{System.String});Pass WorkerProtocol.Utf8: the default UTF-8 throws on a lone surrogate, which a test's name or message can hold

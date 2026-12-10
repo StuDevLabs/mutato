@@ -100,7 +100,10 @@ internal sealed class RunSink : IMutatoRunSink
     public Action<string, string>? OnCaseStarting;
     public Action<string>? OnCaseFinished;
 
-    public void CaseStarting(string uid, string displayName) => OnCaseStarting?.Invoke(uid, displayName);
+    /// <summary>A case has begun. Its name goes on as text any line or file can carry
+    /// (<see cref="TestText.EscapeLoneSurrogates"/>): a name holds its arguments, and so whatever UTF-16 they do.</summary>
+    public void CaseStarting(string uid, string displayName) =>
+        OnCaseStarting?.Invoke(uid, TestText.EscapeLoneSurrogates(displayName));
 
     /// <summary>Test uid -> the class its host says it belongs to, for the hosts that can say. Only the
     /// coverage pass sets it, and writes it out so the run can name the class to exclude for a test that dominates
@@ -121,6 +124,8 @@ internal sealed class RunSink : IMutatoRunSink
 
     public void Result(string uid, bool passed, double millis, string? failDetail)
     {
+        // A message quotes the values it compared, as a name does its arguments (see CaseStarting).
+        failDetail = failDetail is null ? null : TestText.EscapeLoneSurrogates(failDetail);
         bool firstFailure;
         lock (this)
         {
