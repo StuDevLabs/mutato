@@ -38,6 +38,7 @@ internal static class SuiteBuilds
         // Where each suite that built put its tests, those left out by their host gate too: their builds ran.
         var builtDirs = new Dictionary<int, string>();
         plan.Bt.FailSoft = droppable;
+        plan.Bt.Abort = abort.Token;
         try
         {
             for (var k = 0; k < suitePlans.Count; k++)

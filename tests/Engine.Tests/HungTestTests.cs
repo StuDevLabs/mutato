@@ -45,7 +45,7 @@ public class HungTestTests
         return (r, report, pidFile);
     }
 
-    private static async Task AssertWorkerGone(string pidFile, string output)
+    internal static async Task AssertWorkerGone(string pidFile, string output)
     {
         await Assert.That(File.Exists(pidFile)).IsTrue().Because("the test never hung:\n" + output);
         var pid = int.Parse(File.ReadAllText(pidFile));
