@@ -20,4 +20,25 @@ public class RunSinkTests
         await Assert.That(sink.Failures[0])
             .IsEqualTo("App.Tests.Scan.M — Assert failed ¶ Mutato.MutantContext.X -> System.Type.GetType ¶ more");
     }
+
+    [Test]
+    public async Task A_lone_surrogate_in_a_name_or_a_message_goes_on_escaped()
+    {
+        // Every host's names and messages come in here, and everything the worker writes reads them from here.
+        string? started = null;
+        string? failed = null;
+        var sink = new RunSink
+        {
+            OnCaseStarting = (_, name) => started = name,
+            OnFailure = (_, detail) => failed = detail,
+        };
+
+        sink.CaseStarting("uid", "Length(\uD800)", "T.TextTests");
+        sink.Result("uid", passed: false, 1, "Expected \uD800 but found \uDC00");
+
+        await Assert.That(started).IsEqualTo(@"Length(\uD800)");
+        await Assert.That(failed).IsEqualTo(@"Expected \uD800 but found \uDC00");
+        await Assert.That(sink.FirstFailDetail).IsEqualTo(@"Expected \uD800 but found \uDC00");
+        await Assert.That(sink.Failures).IsEquivalentTo(new[] { @"Expected \uD800 but found \uDC00" });
+    }
 }

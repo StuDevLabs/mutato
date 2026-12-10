@@ -684,6 +684,60 @@ public class WarmHostLoopTests
         }
     }
 
+    /// <summary>A test's arguments, and so its name and its failure's message, can hold a lone surrogate, which the
+    /// default UTF-8 throws on: the coverage pass would die writing them out. Names and messages go on escaped; what
+    /// reaches a writer unescaped (here a class name) is written with a replacement character.</summary>
+    [Test]
+    public async Task Cover_writes_out_a_lone_surrogate_in_a_name_a_message_and_a_class()
+    {
+        var covFile = Path.GetTempFileName();
+        try
+        {
+            var host = new FakeHost
+            {
+                OnRunAll = (sink, _) =>
+                {
+                    sink.CaseStarting("A", "Length(\uD800)", "T.Odd\uDC00");
+                    sink.Result("A", passed: false, 1.0, "Expected \uD800");
+                    sink.CaseFinished("A");
+                    return Task.CompletedTask;
+                },
+            };
+            var lines = await Serve(host, "COVER " + covFile, "BYE");
+
+            await Assert.That(lines).Contains(WorkerProtocol.FormatCovered(0, 0, 1));
+            await Assert.That(await File.ReadAllLinesAsync(covFile + ".names")).IsEquivalentTo(new[]
+            {
+                "A\t" + @"Length(\\uD800)"
+            });
+            await Assert.That(await File.ReadAllLinesAsync(covFile + ".fail")).IsEquivalentTo(new[]
+            {
+                @"Expected \uD800"
+            });
+            await Assert.That(await File.ReadAllLinesAsync(covFile + ".classes")).IsEquivalentTo(new[]
+            {
+                $"A\tT.Odd{(char)0xFFFD}"
+            });
+        }
+        finally
+        {
+            foreach (var f in new[]
+            {
+                covFile,
+                covFile + ".time",
+                covFile + ".names",
+                covFile + ".classes",
+                covFile + ".skip",
+                covFile + ".budget",
+                covFile + ".fail",
+                covFile + ".failed"
+            })
+            {
+                File.Delete(f);
+            }
+        }
+    }
+
     /// <summary>The tests that ran in the coverage pass but never passed or failed: a mutant run's skips
     /// count as having run for these alone. A theory with one row passed and one skipped passed.</summary>
     [Test]

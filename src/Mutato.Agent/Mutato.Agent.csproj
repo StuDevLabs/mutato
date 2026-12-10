@@ -52,6 +52,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" PrivateAssets="all" />
     <AdditionalFiles Include="..\BannedSymbols.txt" Link="BannedSymbols.txt" />
+    <!-- And every line or file the worker writes takes an encoding that can't throw on a test's text. -->
+    <AdditionalFiles Include="BannedSymbols.Agent.txt" />
     <GlobalAnalyzerConfigFiles Include="..\ClockRule.globalconfig" />
   </ItemGroup>
 

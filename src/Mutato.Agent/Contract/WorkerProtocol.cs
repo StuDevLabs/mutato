@@ -386,6 +386,13 @@ internal readonly record struct RecheckResult(int MutantsCovered, int Passed, in
 /// caches are already warm.</summary>
 internal static class WorkerProtocol
 {
+    /// <summary>The encoding of every line and file the worker writes. Not the default UTF-8 of
+    /// <see cref="StreamWriter"/> and <see cref="File"/>, which throws on a lone surrogate: a test's arguments and
+    /// messages can hold one, and a throw there would kill the worker. This one writes a replacement character instead.
+    /// Names and messages reach these writers escaped already (RunSink), so it is a backstop for what isn't.</summary>
+    public static readonly System.Text.Encoding Utf8 = new System.Text.UTF8Encoding(
+        encoderShouldEmitUTF8Identifier: false);
+
     /// <summary>A test name as one field of a tab-separated line (the coverage pass's <c>.names</c> file):
     /// backslash, tab and line breaks escaped. <see cref="TestNames.Unescape"/> reads it back.</summary>
     public static string EscapeName(string s) =>
@@ -573,7 +580,7 @@ internal static class WorkerProtocol
     public static void WriteRecheck(string file, IReadOnlyCollection<string> failures,
         IReadOnlyCollection<string> failedUids, IReadOnlyDictionary<string, string>? classes)
     {
-        using (var w = new StreamWriter(file))
+        using (var w = new StreamWriter(file, false, Utf8))
         {
             foreach (var (mid, uids) in MutantContext.Coverage)
             {
@@ -583,7 +590,7 @@ internal static class WorkerProtocol
 
         if (failures.Count > 0)
         {
-            File.WriteAllLines(file + ".fail", failures);
+            File.WriteAllLines(file + ".fail", failures, Utf8);
         }
 
         // Best-effort: without it the run only keeps its strong wording (RecheckLeak.Read), but a throw here would cost
@@ -602,7 +609,7 @@ internal static class WorkerProtocol
             try
             {
                 File.WriteAllLines(file + ".failed",
-                    failedUids.Select(u => $"{u}\t{classes?.GetValueOrDefault(u)}"));
+                    failedUids.Select(u => $"{u}\t{classes?.GetValueOrDefault(u)}"), Utf8);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {

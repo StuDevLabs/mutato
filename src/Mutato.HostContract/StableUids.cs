@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 
 namespace Mutato.HostContract;
 
@@ -25,5 +24,5 @@ public sealed class StableUids
     /// also the uid for a case discovery didn't list. The ordinal goes first, up to a line break no ordinal holds, so
     /// no key can pass for another key with an ordinal.</summary>
     public static string Of(string key, int ordinal = 1) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{ordinal}\n{key}")), 0, 16).ToLowerInvariant();
+        Convert.ToHexString(SHA256.HashData(TestText.HashBytes($"{ordinal}\n{key}")), 0, 16).ToLowerInvariant();
 }

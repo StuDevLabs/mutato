@@ -491,7 +491,10 @@ internal sealed class NUnitSuite
     {
         var key = occurrence == 1 ? fullName : fullName + "\0" + occurrence.ToString(CultureInfo.InvariantCulture);
         // ToHexString + lower rather than .NET 9's ToHexStringLower: this file also builds into the net8.0 agent.
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)), 0, 16).ToLowerInvariant();
+        return Convert.ToHexString(
+            SHA256.HashData(Mutato.HostContract.TestText.HashBytes(key)),
+            0,
+            16).ToLowerInvariant();
     }
 
     /// <summary>A single persistent background thread used after <see cref="ResetRunnerThread"/> retires a thread
