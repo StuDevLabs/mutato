@@ -92,12 +92,16 @@ internal static class TfmPolicy
     public static string? SharedTestsTf(IReadOnlyList<string[]> suites, string? requested = null) =>
         suites.Count == 0
             ? null
-            : requested is not null && suites.All(s => Listed(s, requested) is not null)
+            : requested is not null && Runnable(requested) && suites.All(s => Listed(s, requested) is not null)
                 ? Listed(suites[0], requested)
                 : suites[0].Where(t => Ver(t) is not null
                         && suites.All(s => s.Contains(t, StringComparer.OrdinalIgnoreCase)))
                     .OrderBy(Ver)
                     .LastOrDefault();
+
+    // A TFM a test project can be run on: mutato starts the tests as their own .NET app, so not a .NET Framework or
+    // .NET Standard build, which a test project may list beside a .NET one.
+    static bool Runnable(string tfm) => Ver(BaseTfm(tfm)) is not null;
 
     // tfm as tfms spell it, or null when they don't list it: TFMs are case-insensitive.
     static string? Listed(string[] tfms, string tfm) =>
@@ -105,9 +109,10 @@ internal static class TfmPolicy
 
     /// <summary>The TFM to build a test project that lists <paramref name="testsTfms"/> for, in its own spelling: the one
     /// the run's suites share (<paramref name="shared"/>, <see cref="SharedTestsTf"/>), else <paramref name="requested"/>
-    /// (--tf) when the project lists it, else the newest (<see cref="Pick"/>). --tf names the framework of the target
+    /// (--tf) when the project lists it and it is a .NET one, else the newest (<see cref="Pick"/>). --tf names the framework of the target
     /// and of the tests alike: the tests' framework decides which build of the target they load. A test project that
-    /// doesn't list it is still built and run, for the TFM it would get without --tf; <c>Note</c> then says so, as a
+    /// doesn't list it, or lists it only as a build mutato can't run (net48 beside net8.0), is still built and run, for
+    /// the TFM it would get without --tf; <c>Note</c> then says so, as a
     /// refusal would stop a config's --tf from serving its other test projects, and the target's own --tf fallback
     /// (<see cref="Resolve"/>) goes ahead the same way. Null <c>Note</c> when there is nothing to say: no --tf, the tests
     /// build for it, or they target one TFM only, so no --tf could pick another.</summary>
@@ -118,18 +123,27 @@ internal static class TfmPolicy
         {
             return (common, requested is null || common.Equals(requested, StringComparison.OrdinalIgnoreCase)
                 ? null
-                : $"  ! {testsProject} builds for {common}, not {requested}: the run's test projects don't all target "
-                  + $"{requested}, and {common} is the newest framework they share");
+                : !Runnable(requested)
+                    ? CannotRun(testsProject, common, requested)
+                    : $"  ! {testsProject} builds for {common}, not {requested}: the run's test projects don't all "
+                      + $"target {requested}, and {common} is the newest framework they share");
         }
-        if (requested is not null && Listed(testsTfms, requested) is { } same)
+        var listed = requested is null ? null : Listed(testsTfms, requested);
+        if (listed is not null && Runnable(listed))
         {
-            return (same, null);
+            return (listed, null);
         }
         var tf = Pick(testsTfms, null);
         return (tf, requested is null || testsTfms.Length < 2
             ? null
-            : $"  ! {testsProject} doesn't target {requested} ({string.Join(";", testsTfms)}): building it for {tf}");
+            : listed is not null
+                ? CannotRun(testsProject, tf, listed)
+                : $"  ! {testsProject} doesn't target {requested} ({string.Join(";", testsTfms)}): building it for {tf}");
     }
+
+    static string CannotRun(string testsProject, string tf, string requested) =>
+        $"  ! {testsProject} builds for {tf}, not {requested}: mutato runs the tests on .NET, as their own app, and a "
+        + $"{requested} build isn't one it can start";
 
     /// <summary>What a run of several suites discovery found can settle before building any of them: the TFM
     /// they share (<see cref="SharedTestsTf"/>, null when none), and why each suite left out can't run with the rest,

@@ -235,6 +235,7 @@ public class TfmPolicyTests
     [Arguments("net10.0;net11.0|NET10.0", "Net10.0", "net10.0")] // in the first one's spelling
     [Arguments("net10.0;net11.0|net11.0", "net10.0", "net11.0")] // not all list it: the newest they share
     [Arguments("net8.0-windows|net8.0-windows", "net8.0-windows", "net8.0-windows")] // a platform one, when asked
+    [Arguments("net48;net8.0|net48;net8.0", "net48", "net8.0")] // never one mutato can't run
     public async Task Several_suites_take_the_requested_tfm_when_they_all_list_it(string suites, string requested,
         string expected)
     {
@@ -250,6 +251,9 @@ public class TfmPolicyTests
     [Arguments("net10.0;net11.0", "net10.0", "net11.0", "net11.0")] // the run's suites share another: that one
     [Arguments("net10.0;net11.0", "net9.0", null, "net11.0")] // not listed: as without --tf
     [Arguments("net10.0", "net8.0", null, "net10.0")]
+    [Arguments("net48;net8.0", "net48", null, "net8.0")] // listed, but a .NET Framework build can't be run
+    [Arguments("netstandard2.0;net8.0", "netstandard2.0", null, "net8.0")] // nor a .NET Standard one
+    [Arguments("net8.0-windows;net10.0", "net8.0-windows", null, "net8.0-windows")] // a platform one can
     public async Task The_tests_build_for_the_requested_tfm_when_they_list_it(string tfms, string? requested,
         string? shared, string expected)
     {
@@ -263,6 +267,12 @@ public class TfmPolicyTests
         var notListed = TfmPolicy.TestsTf(Tfms("net10.0;net11.0"), "net9.0", null, "Lib.Tests.csproj").Note;
         var notShared = TfmPolicy.TestsTf(Tfms("net10.0;net11.0"), "net10.0", "net11.0", "Lib.Tests.csproj").Note;
 
+        var notRunnable = TfmPolicy.TestsTf(Tfms("net48;net8.0"), "net48", null, "Lib.Tests.csproj").Note;
+        var notRunnableShared = TfmPolicy.TestsTf(Tfms("net48;net8.0"), "net48", "net8.0", "Lib.Tests.csproj").Note;
+
+        await Assert.That(notRunnable).IsEqualTo("  ! Lib.Tests.csproj builds for net8.0, not net48: mutato runs the "
+            + "tests on .NET, as their own app, and a net48 build isn't one it can start");
+        await Assert.That(notRunnableShared).IsEqualTo(notRunnable);
         await Assert.That(notListed)
             .IsEqualTo("  ! Lib.Tests.csproj doesn't target net9.0 (net10.0;net11.0): building it for net11.0");
         await Assert.That(notShared).IsEqualTo("  ! Lib.Tests.csproj builds for net11.0, not net10.0: the run's test "
@@ -322,6 +332,19 @@ public class TfmPolicyTests
             requested: "net10.0");
 
         await Assert.That(settled.Shared).IsEqualTo("net10.0");
+        await Assert.That(settled.Left).IsEmpty();
+    }
+
+    [Test]
+    public async Task Found_suites_are_never_checked_on_a_requested_tfm_they_cannot_run()
+    {
+        // Both list net48 beside net8.0; on net48 they would load Lib's net48 build, on net8.0 its net8.0 one.
+        var settled = Settle(
+            [("Lib.Tests", "net48;net8.0", [Lib]), ("Lib.Integration.Tests", "net48;net8.0", [Lib])],
+            new() { [Lib] = "net48;net8.0" },
+            requested: "net48");
+
+        await Assert.That(settled.Shared).IsEqualTo("net8.0");
         await Assert.That(settled.Left).IsEmpty();
     }
 
