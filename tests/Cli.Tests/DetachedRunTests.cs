@@ -299,6 +299,45 @@ public class DetachedRunTests
         await Assert.That(status.FinishedAt).IsNotNull();
     }
 
+    // macOS lists its kernel as pid 0, whose group reads as the caller's own: signalling it would signal the
+    // supervisor's whole group, the supervisor included, before it writes the run's outcome.
+    [Test]
+    public async Task The_reap_after_a_run_never_signals_the_supervisors_own_group()
+    {
+        const int supervisor = 4000;
+        Func<int, int> groupOf = pid => pid switch
+        {
+            0 or supervisor => supervisor,
+            1 => 1,
+            4001 or 4002 => supervisor,
+            _ => 9999,
+        };
+
+        var members = DetachedRun.GroupMembers([0, -1, 1, supervisor, 4001, 4002, 5000], supervisor, groupOf);
+
+        await Assert.That(members).IsEquivalentTo([4001, 4002]);
+    }
+
+    [Test]
+    public async Task The_processes_listed_in_the_callers_own_group_are_real_members_only()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var own = Posix.getpgid(Environment.ProcessId);
+        await Assert.That(Posix.getpgid(0)).IsEqualTo(own);
+
+        var members = DetachedRun.GroupMembers(own);
+
+        await Assert.That(members).DoesNotContain(0);
+        foreach (var pid in members)
+        {
+            await Assert.That(pid).IsGreaterThan(0);
+        }
+    }
+
     // A --since run with nothing in its diff must not end "completed" and nothing else, leaving only the log to say why.
     [Test, NotInParallel("run-reporter")]
     public async Task A_run_with_nothing_to_mutate_says_why_in_its_outcome()

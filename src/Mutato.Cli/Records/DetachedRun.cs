@@ -338,7 +338,7 @@ internal static class DetachedRun
         var seen = 0;
         foreach (var signal in new[] { Posix.SIGTERM, Posix.SIGKILL })
         {
-            var left = Members(group);
+            var left = GroupMembers(group);
             if (left.Count == 0)
             {
                 break;
@@ -349,29 +349,35 @@ internal static class DetachedRun
                 _ = Posix.kill(pid, signal);
             }
             var signalled = time.GetTimestamp();
-            while (time.GetElapsedTime(signalled) < TimeSpan.FromSeconds(5) && Members(group).Count > 0)
+            while (time.GetElapsedTime(signalled) < TimeSpan.FromSeconds(5) && GroupMembers(group).Count > 0)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(100), time);
             }
         }
         return seen;
-
-        static List<int> Members(int group)
-        {
-            var members = new List<int>();
-            foreach (var p in Process.GetProcesses())
-            {
-                using (p)
-                {
-                    if (p.Id != group && Posix.getpgid(p.Id) == group)
-                    {
-                        members.Add(p.Id);
-                    }
-                }
-            }
-            return members;
-        }
     }
+
+    /// <summary>The processes running now in process group <paramref name="group"/>, other than its leader.</summary>
+    internal static List<int> GroupMembers(int group)
+    {
+        var pids = new List<int>();
+        foreach (var p in Process.GetProcesses())
+        {
+            using (p)
+            {
+                pids.Add(p.Id);
+            }
+        }
+        return GroupMembers(pids, group, Posix.getpgid);
+    }
+
+    /// <summary>The processes among <paramref name="pids"/> in process group <paramref name="group"/>, other than its
+    /// leader: the ones a reap may signal.</summary>
+    /// <remarks>Only positive pids count. macOS lists its kernel as pid 0, and <c>getpgid(0)</c> is the caller's own
+    /// group, so pid 0 looks like a member; but <c>kill(0, …)</c> signals the caller's whole group, the supervisor with
+    /// it, which then dies before it can write the run's outcome.</remarks>
+    internal static List<int> GroupMembers(IEnumerable<int> pids, int group, Func<int, int> groupOf) =>
+        pids.Where(pid => pid > 0 && pid != group && groupOf(pid) == group).ToList();
 
     private static void AppendLog(string runDir, string line)
     {
