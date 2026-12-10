@@ -28,7 +28,12 @@ public class ReadUntilDeadlineTests
     public async Task An_overall_bound_runs_out_however_much_the_worker_prints()
     {
         // As a silence limit, 300 ms never runs out against a line every 20 ms, and the read never returns.
-        var line = await Worker.ReadUntil(new ChattyReader(everyMs: 20), "READY", 300, overall: true)
+        var line = await Worker.ReadUntil(
+                new ChattyReader(everyMs: 20),
+                "READY",
+                300,
+                TimeProvider.System,
+                overall: true)
             .WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(line).IsNull();
@@ -38,7 +43,11 @@ public class ReadUntilDeadlineTests
     public async Task A_silence_limit_is_re_armed_by_every_line()
     {
         // 75 lines 20 ms apart is at least 1.5 s in all, past the 1 s limit, but no gap comes near it.
-        var line = await Worker.ReadUntil(new ChattyReader(everyMs: 20, lines: 75, last: "READY"), "READY", 1_000);
+        var line = await Worker.ReadUntil(
+            new ChattyReader(everyMs: 20, lines: 75, last: "READY"),
+            "READY",
+            1_000,
+            TimeProvider.System);
 
         await Assert.That(line).IsEqualTo("READY");
     }
@@ -46,7 +55,7 @@ public class ReadUntilDeadlineTests
     [Test]
     public async Task An_overall_bound_still_gets_a_reply_that_comes_in_time()
     {
-        var line = await Worker.ReadUntil(new ChattyReader(everyMs: 10, lines: 3, last: "READY"), "READY", 5_000,
+        var line = await Worker.ReadUntil(new ChattyReader(everyMs: 10, lines: 3, last: "READY"), "READY", 5_000, TimeProvider.System,
             overall: true);
 
         await Assert.That(line).IsEqualTo("READY");

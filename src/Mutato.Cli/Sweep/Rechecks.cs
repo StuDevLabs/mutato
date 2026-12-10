@@ -139,7 +139,7 @@ internal static class Rechecks
             return;
         }
 
-        var t = Stopwatch.StartNew();
+        var t = TimeProviderStopwatch.StartNew(plan.Time);
         using var phase = RunTrace.Phase(run, "alone");
         var noTest = held.Count(h => h.NoTest);
         var timedOut = held.Count(h => !h.Hard);
@@ -223,7 +223,7 @@ internal static class Rechecks
             return;
         }
 
-        var t = Stopwatch.StartNew();
+        var t = TimeProviderStopwatch.StartNew(plan.Time);
         using var phase = RunTrace.Phase(run, "snapshot");
         sweep.TracePhase = phase;
         ui.Note(
@@ -393,7 +393,7 @@ internal static class Rechecks
             return;
         }
 
-        var t = Stopwatch.StartNew();
+        var t = TimeProviderStopwatch.StartNew(plan.Time);
         var (trusted, everyTest) = await sweep.PassingAloneAsync(
             [.. files.Keys.Order(StringComparer.Ordinal)], files, plan.Workers, abort);
         if (trusted.Count == 0)

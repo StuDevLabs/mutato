@@ -477,7 +477,7 @@ public class DetachedRunTests
         RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting));
         using var reporter = RunReporter.Start(runDir);
         reporter.Catalog(10);
-        reporter.SweepStarted(4, 0, new SweepEta(new Dictionary<int, double>(), 0, 0, 1));
+        reporter.SweepStarted(4, 0, new SweepEta(new Dictionary<int, double>(), 0, 0, 1, TimeProvider.System));
         reporter.WarmFinished();
 
         // The next suite is named before its sweep starts: the counts still shown are the last suite's.
@@ -485,7 +485,7 @@ public class DetachedRunTests
         reporter.Enter(RunPhase.Baseline);
         await Assert.That(RunStore.Read(runDir)!.Progress!.Suite).IsNull();
 
-        reporter.SweepStarted(6, 0, new SweepEta(new Dictionary<int, double>(), 0, 0, 1));
+        reporter.SweepStarted(6, 0, new SweepEta(new Dictionary<int, double>(), 0, 0, 1, TimeProvider.System));
         var progress = RunStore.Read(runDir)!.Progress!;
         await Assert.That(progress.Suite).IsEqualTo("2/2 Other.Tests");
         await Assert.That(progress.WarmDone).IsEqualTo(0);

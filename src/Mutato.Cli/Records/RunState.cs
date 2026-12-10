@@ -552,7 +552,11 @@ internal sealed class RunLock : IDisposable
         var path = LockPath(repoDir);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         // A reader's probe (Holder) takes the lock for an instant: a short wait rides over one.
-        if (FileLock.TryAcquire(path, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(50)) is not { } fs)
+        if (FileLock.TryAcquire(
+                path,
+                TimeSpan.FromMilliseconds(500),
+                TimeSpan.FromMilliseconds(50),
+                TimeProvider.System) is not { } fs)
         {
             holder = ReadInfo(path + ".json");
             return null;

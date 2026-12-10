@@ -59,7 +59,12 @@ public class WorkerRuntimeTests
 
     private static string Setup(string dir, string? config)
     {
-        using var pool = new WorkerPool(Suite(dir, config), Path.Combine(dir, "Mutato.Cli.dll"), null, null);
+        using var pool = new WorkerPool(
+            Suite(dir, config),
+            Path.Combine(dir, "Mutato.Cli.dll"),
+            null,
+            null,
+            TimeProvider.System);
         return pool.RuntimeSetup;
     }
 
@@ -92,7 +97,7 @@ public class WorkerRuntimeTests
         var dir = TempDir();
         var config = InvariantTests.Replace("10.0.0", version);
         var tests = Suite(dir, config);
-        using var pool = new WorkerPool(tests, Path.Combine(dir, "Mutato.Cli.dll"), null, null);
+        using var pool = new WorkerPool(tests, Path.Combine(dir, "Mutato.Cli.dll"), null, null, TimeProvider.System);
         var args = pool.ColdRunPsi(pool.Folder.Original).ArgumentList.ToList();
 
         await Assert.That(WorkerPool.OlderThanAgent(JsonNode.Parse(config)!.AsObject())).IsEqualTo(rolls);
@@ -166,7 +171,7 @@ public class WorkerRuntimeTests
             dev,
             """{ "runtimeOptions": { "configProperties": { "System.StartupHookProvider.IsSupported": true } } }""");
         await Assert.That(WorkerPool.HooksOff(tests)).IsFalse();
-        using (var debug = new WorkerPool(tests, Path.Combine(dir, "Mutato.Cli.dll"), null, null))
+        using (var debug = new WorkerPool(tests, Path.Combine(dir, "Mutato.Cli.dll"), null, null, TimeProvider.System))
         {
             await Assert.That(debug.ColdRunPsi(debug.Folder.Original).ArgumentList).DoesNotContain("--runtimeconfig");
         }
@@ -174,7 +179,12 @@ public class WorkerRuntimeTests
         File.Delete(dev);
         await Assert.That(WorkerPool.HooksOff(tests)).IsTrue();
         string copy;
-        using (var release = new WorkerPool(tests, Path.Combine(dir, "Mutato.Cli.dll"), null, null))
+        using (var release = new WorkerPool(
+            tests,
+            Path.Combine(dir, "Mutato.Cli.dll"),
+            null,
+            null,
+            TimeProvider.System))
         {
             var args = release.ColdRunPsi(release.Folder.Original).ArgumentList.ToList();
             copy = args[args.IndexOf("--runtimeconfig") + 1];

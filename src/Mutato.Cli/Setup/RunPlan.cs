@@ -85,7 +85,10 @@ internal sealed partial record RunPlan(
     string? TestsTf = null)
 {
     /// <summary>The run's clock: every reading, wait and timer of the run goes through it.</summary>
-    public TimeProvider Time { get; init; } = TimeProvider.System;
+    public required TimeProvider Time
+    {
+        get; init;
+    }
 
     /// <summary>The instrumentation payload for the target — the ONE place it is
     /// assembled. BuildTooling.CreateCache and ToEnvironment consume the same

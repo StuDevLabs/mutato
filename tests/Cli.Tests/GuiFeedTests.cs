@@ -335,7 +335,12 @@ public class GuiFeedTests
             ui.BaselineStarted();
             ui.BaselineResult(true, 4, 0, 4);
             ui.CoverageKnown([2], new Dictionary<int, int> { [1] = 3 });
-            ui.SweepStarted(1, 1, 1, 15000, new SweepEta(new Dictionary<int, double> { [1] = 10 }, 1, 100, 1));
+            ui.SweepStarted(
+                1,
+                1,
+                1,
+                15000,
+                new SweepEta(new Dictionary<int, double> { [1] = 10 }, 1, 100, 1, TimeProvider.System));
             ui.WarmStarted(1, catalog[0]);
             ui.WarmFinished(1, catalog[0], MutantStatus.Killed, coopTimeout: false, hardKill: false);
             ui.WarmRequeued(1, catalog[0]);

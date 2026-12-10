@@ -35,7 +35,7 @@ internal sealed partial class WarmSweep
         private readonly Mutant m;
         private readonly string[] covering;
         private readonly MutantPriors priors;
-        private readonly Stopwatch clock = new();
+        private readonly TimeProviderStopwatch clock;
         private Activity? span;
 
         // The budgets the mutant's runs get: its covering tests', or its file's for a file read.
@@ -86,11 +86,14 @@ internal sealed partial class WarmSweep
         private string path = "";
         private Settlement? settled;
 
+        private TimeProvider Time => sweep.pool.Time;
+
         public MutantRead(WarmSweep sweep, Lane lane, Mutant m)
         {
             this.sweep = sweep;
             this.lane = lane;
             this.m = m;
+            clock = new TimeProviderStopwatch(Time);
             covering = sweep.covTests[m.Id];
             ranUids = covering;
             priors = sweep.PriorsOf(m);
@@ -170,7 +173,7 @@ internal sealed partial class WarmSweep
 
             clock.Start();
             tests = sweep.budget.PerTestBudgets(covering, tmo);
-            lastRunAt = Stopwatch.GetTimestamp();
+            lastRunAt = Time.GetTimestamp();
         }
 
         // A shared-failure recheck, and the alone re-score, decide each mutant where nothing has run
@@ -224,7 +227,7 @@ internal sealed partial class WarmSweep
             if (result is { CleanReplay: { } inline })
             {
                 // The drift watch times the deciding run alone: an inline replay after it isn't the worker slowing.
-                lastRunAt += (long)(inline.Ms * Stopwatch.Frequency / 1000.0);
+                lastRunAt += (long)(inline.Ms * Time.TimestampFrequency / 1000.0);
             }
             if (!sweep.auditPass && result is { Failed: > 0, Cancelled: false, CarriedFrom: 0, KilledBy: { } by })
             {
@@ -252,7 +255,7 @@ internal sealed partial class WarmSweep
                 // finishes work, and without this a re-check that times out could combine
                 // with timeouts from BEFORE the completed run and fire a false recycle.
                 lane.Drift.CompletedUnmeasurable();
-                lastRunAt = Stopwatch.GetTimestamp();
+                lastRunAt = Time.GetTimestamp();
                 once = await RunOnceAsync(cleanReplay);
             }
 
@@ -308,7 +311,7 @@ internal sealed partial class WarmSweep
                 lane.LastSized = lane.Worker;
             }
 
-            lastRunAt = Stopwatch.GetTimestamp();
+            lastRunAt = Time.GetTimestamp();
             return true;
         }
 
@@ -591,7 +594,7 @@ internal sealed partial class WarmSweep
         private async Task<bool> ReplaysCleanAsync(string killer)
         {
             Interlocked.Increment(ref sweep.Reads.Replay.Replays);
-            var replayStart = Stopwatch.GetTimestamp();
+            var replayStart = Time.GetTimestamp();
             var one = tests.Where(x => x.Uid == killer).Take(1).ToArray();
             if (one.Length == 0)
             {
@@ -607,9 +610,9 @@ internal sealed partial class WarmSweep
                 one,
                 span,
                 alone: "clean-replay");
-            Interlocked.Add(ref sweep.Reads.Replay.Ms, (long)Stopwatch.GetElapsedTime(replayStart).TotalMilliseconds);
+            Interlocked.Add(ref sweep.Reads.Replay.Ms, (long)Time.GetElapsedTime(replayStart).TotalMilliseconds);
             // The drift watch times the deciding run alone: a replay after it isn't the worker slowing.
-            lastRunAt += Stopwatch.GetTimestamp() - replayStart;
+            lastRunAt += Time.GetTimestamp() - replayStart;
 
             return clean is { Failed: 0, Cancelled: false } replayed
                 && !replayed.UnderRan(1);
@@ -837,13 +840,13 @@ internal sealed partial class WarmSweep
         private async Task ControlFileReadAsync()
         {
             var file = FileOf(m);
-            var controlStart = Stopwatch.GetTimestamp();
+            var controlStart = Time.GetTimestamp();
             var clean = await sweep.fileSetClean.GetOrAdd(
                     file,
                     _ => new(() => sweep.FileRunsCleanAsync(survivor.FileTests!, span)))
                 .Value;
             // The drift watch times the deciding run alone, as it does past a clean replay.
-            lastRunAt += Stopwatch.GetTimestamp() - controlStart;
+            lastRunAt += Time.GetTimestamp() - controlStart;
             span?.SetTag("first_touch_read_control", clean);
             fileControlClean = clean;
             if (!clean)
@@ -869,7 +872,7 @@ internal sealed partial class WarmSweep
         private async Task<AfterRead> SettleAsync()
         {
             clock.Stop();
-            lastRunMs = (long)Stopwatch.GetElapsedTime(lastRunAt).TotalMilliseconds;
+            lastRunMs = (long)Time.GetElapsedTime(lastRunAt).TotalMilliseconds;
             // Which path decided this verdict, for the report's statusReason: a mutant
             // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
             path = VerdictReason.WarmPath(sweep.sweepKind, reread, survivor.Read, cleanReplayed, sharedRedecided,

@@ -99,7 +99,7 @@ public class FirstTouchMarkTests
         {
             var path = Path.Combine(dir, "history.bin");
             var key = RunHistory.FirstTouchKey(Suite, "hash-of-M");
-            var today = RunHistory.Today;
+            var today = RunHistory.Today(TimeProvider.System);
             var h1 = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>
             {
                 [1] = new(HistoryVerdict.Killed, Killer: 5, Route: HistoryRoute.Cold, Covering: 3, FirstTouch: key),
@@ -166,7 +166,7 @@ public class FirstTouchMarkTests
                     FirstTouch: run1.AllFirstTouch.Contains(m.Id)
                         ? RunHistory.FirstTouchKey(Suite, m.MemberHash)
                         : null)),
-                Source, RunHistory.Today);
+                Source, RunHistory.Today(TimeProvider.System));
 
             var marked = mutants.Where(m => history.Entries.TryGetValue(keys[m.Id], out var e)
                     && RunHistory.MarkedFirstTouch(e, RunHistory.FirstTouchKey(Suite, m.MemberHash), Host, Setup))
@@ -260,13 +260,13 @@ public class FirstTouchMarkTests
         var onDisk = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>
         {
             [1] = new(HistoryVerdict.Killed, Killer: 5, Route: HistoryRoute.Cold, Covering: 3, FirstTouch: key),
-        }, Source, RunHistory.Today);
+        }, Source, RunHistory.Today(TimeProvider.System));
         var unmarked = new Dictionary<ulong, HistoryEntry>
         {
             [1] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4),
         };
 
-        var kept = onDisk.Next(unmarked, Source, RunHistory.Today, firstTouchKeys: new Dictionary<ulong, uint>
+        var kept = onDisk.Next(unmarked, Source, RunHistory.Today(TimeProvider.System), firstTouchKeys: new Dictionary<ulong, uint>
         {
             [1] = key,
         });
@@ -274,15 +274,16 @@ public class FirstTouchMarkTests
         await Assert.That(kept.Entries[1].Verdict).IsEqualTo(HistoryVerdict.Survived);
 
         // The member or a test changed since (another key), or another host or setup: the mark no longer holds.
-        var moved = onDisk.Next(unmarked, Source, RunHistory.Today, firstTouchKeys: new Dictionary<ulong, uint>
+        var moved = onDisk.Next(unmarked, Source, RunHistory.Today(TimeProvider.System), firstTouchKeys: new Dictionary<ulong, uint>
         {
             [1] = RunHistory.FirstTouchKey(Suite + 1, "hash-of-M"),
         });
         await Assert.That(moved.Entries[1].FirstTouch).IsNull();
-        var otherHost = onDisk.Next(unmarked, Source with { Host = "nunit" }, RunHistory.Today,
+        var otherHost = onDisk.Next(unmarked, Source with { Host = "nunit" }, RunHistory.Today(TimeProvider.System),
             firstTouchKeys: new Dictionary<ulong, uint> { [1] = key });
         await Assert.That(otherHost.Entries[1].FirstTouch).IsNull();
-        await Assert.That(onDisk.Next(unmarked, Source, RunHistory.Today).Entries[1].FirstTouch).IsNull();
+        await Assert.That(
+            onDisk.Next(unmarked, Source, RunHistory.Today(TimeProvider.System)).Entries[1].FirstTouch).IsNull();
     }
 
     [Test]
@@ -332,10 +333,10 @@ public class FirstTouchMarkTests
         {
             [1] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4),
             [2] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4),
-        }, Source, RunHistory.Today - 1);
+        }, Source, RunHistory.Today(TimeProvider.System) - 1);
 
         // This run reused both verdicts (observed nothing) and its pass found mutant 1 first-touch only.
-        var next = before.Next(new Dictionary<ulong, HistoryEntry>(), Source, RunHistory.Today,
+        var next = before.Next(new Dictionary<ulong, HistoryEntry>(), Source, RunHistory.Today(TimeProvider.System),
             reusedMarks: new Dictionary<ulong, uint> { [1] = key, [9] = key });
         await Assert.That(next.Entries[1]).IsEqualTo(before.Entries[1] with { FirstTouch = key });
         await Assert.That(next.Entries[2]).IsEqualTo(before.Entries[2]);
@@ -353,19 +354,19 @@ public class FirstTouchMarkTests
         var before = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>
         {
             [1] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4),
-        }, Source, RunHistory.Today - 1);
+        }, Source, RunHistory.Today(TimeProvider.System) - 1);
         before = before.Next(new Dictionary<ulong, HistoryEntry>
         {
             [2] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4),
-        }, Source with { Setup = Setup + ";selection=x" }, RunHistory.Today - 1);
+        }, Source with { Setup = Setup + ";selection=x" }, RunHistory.Today(TimeProvider.System) - 1);
         before = before.Next(new Dictionary<ulong, HistoryEntry>
         {
             [3] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4),
-        }, Source with { Host = "nunit" }, RunHistory.Today - 1);
+        }, Source with { Host = "nunit" }, RunHistory.Today(TimeProvider.System) - 1);
         before.Entries[4] = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4,
-            SeenDay: RunHistory.Today - 1);
+            SeenDay: RunHistory.Today(TimeProvider.System) - 1);
 
-        var next = before.Next(new Dictionary<ulong, HistoryEntry>(), Source, RunHistory.Today,
+        var next = before.Next(new Dictionary<ulong, HistoryEntry>(), Source, RunHistory.Today(TimeProvider.System),
             reusedMarks: new Dictionary<ulong, uint> { [1] = key, [2] = key, [3] = key, [4] = key });
         await Assert.That(next.Entries[1].FirstTouch).IsEqualTo(key);
         await Assert.That(next.Entries[2]).IsEqualTo(before.Entries[2]);

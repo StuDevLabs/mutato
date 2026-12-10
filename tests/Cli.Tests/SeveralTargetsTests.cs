@@ -143,16 +143,17 @@ public class SeveralTargetsTests : IDisposable
     public async Task A_failed_recheck_in_any_targets_history_blocks_the_remembered_answer()
     {
         RecheckRecord Record(bool failed) => new(7, "engine", "host", "setup", CleanStreak: 3, Failed: failed,
-            SeenRun: 4, SeenDay: RunHistory.Today, FirstTouch: []);
+            SeenRun: 4, SeenDay: RunHistory.Today(TimeProvider.System), FirstTouch: []);
 
         var clean = new RunHistory { Runs = 5, Rechecks = [Record(failed: false)] };
         var failed = new RunHistory { Runs = 5, Rechecks = [Record(failed: true)] };
 
-        await Assert.That(RecheckMemory.Skippable(clean, 7, "engine", "host", "setup", RunHistory.Today)).IsNotNull();
+        await Assert.That(
+            RecheckMemory.Skippable(clean, 7, "engine", "host", "setup", RunHistory.Today(TimeProvider.System))).IsNotNull();
         await Assert.That(RecheckMemory.Skippable(RunHistory.Union([clean, failed]), 7, "engine", "host", "setup",
-            RunHistory.Today)).IsNull();
+            RunHistory.Today(TimeProvider.System))).IsNull();
         await Assert.That(RecheckMemory.Skippable(RunHistory.Union([failed, clean]), 7, "engine", "host", "setup",
-            RunHistory.Today)).IsNull();
+            RunHistory.Today(TimeProvider.System))).IsNull();
     }
 
     /// <summary>Nothing orders two files' records of one build (each counts its own runs), so a streak another target's
@@ -162,16 +163,16 @@ public class SeveralTargetsTests : IDisposable
     public async Task Every_targets_record_of_the_build_must_allow_taking_the_remembered_answer()
     {
         RecheckRecord Record(int streak, uint seenRun, params ulong[] firstTouch) => new(7, "engine", "host", "setup",
-            CleanStreak: streak, Failed: false, SeenRun: seenRun, SeenDay: RunHistory.Today, FirstTouch: firstTouch);
+            CleanStreak: streak, Failed: false, SeenRun: seenRun, SeenDay: RunHistory.Today(TimeProvider.System), FirstTouch: firstTouch);
 
         var cleanOld = new RunHistory { Runs = 5, Rechecks = [Record(3, 4, 11)] };
         var restarted = new RunHistory { Runs = 50, Rechecks = [Record(0, 48)] };
         var cleanToo = new RunHistory { Runs = 50, Rechecks = [Record(2, 49, 22)] };
 
         await Assert.That(RecheckMemory.Skippable(RunHistory.Union([cleanOld, restarted]), 7, "engine", "host", "setup",
-            RunHistory.Today)).IsNull();
+            RunHistory.Today(TimeProvider.System))).IsNull();
         var both = RecheckMemory.Skippable(RunHistory.Union([cleanOld, cleanToo]), 7, "engine", "host", "setup",
-            RunHistory.Today);
+            RunHistory.Today(TimeProvider.System));
         await Assert.That(both!.FirstTouch.Order().ToList()).IsEquivalentTo(new List<ulong> { 11, 22 });
     }
 

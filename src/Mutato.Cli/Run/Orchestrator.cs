@@ -28,7 +28,8 @@ internal static partial class Orchestrator
 {
     /// <param name="onBaseline">Under --baseline-only, handed each suite's baseline once its pass is reported
     /// (`mutato doctor --run`).</param>
-    internal static async Task<int> RunAsync(MutateOptions opts, Action<BaselineDigest>? onBaseline = null)
+    internal static async Task<int> RunAsync(MutateOptions opts, TimeProvider time,
+        Action<BaselineDigest>? onBaseline = null)
     {
         // Nothing listens unless the environment asks, and then every span below is free.
         using var listener = RunTraceListener.FromEnvironment();
@@ -36,7 +37,7 @@ internal static partial class Orchestrator
         // resolve, a build that failed) is printed as the plain lines it was on the way out.
         try
         {
-            if (RunPlan.Resolve(opts) is not { } plan)
+            if (RunPlan.Resolve(opts, time) is not { } plan)
             {
                 return 1;
             }
@@ -109,7 +110,7 @@ internal static partial class Orchestrator
         using var abortButton = gui?.OnAbort(() => abort.RequestAbort("Abort button"));
         gui?.Phase("build", "start");
 
-        var sw = Stopwatch.StartNew();
+        var sw = TimeProviderStopwatch.StartNew(plan.Time);
 
         // 1. Build + instrument. A Ctrl-C during the build stops the child two different ways and
         // neither comes back here: plain mode delivers a SIGINT to the whole process group, so the
@@ -149,7 +150,8 @@ internal static partial class Orchestrator
         {
             if (suitePlans[k].Precompile)
             {
-                Precompile.Suite(run, builds[k].Tests, suitePlans[k].TestsProject, precompileOffSaid, abort.Token);
+                Precompile.Suite(run, builds[k].Tests, suitePlans[k].TestsProject, precompileOffSaid, plan.Time,
+                    abort.Token);
             }
         }
         var tBuild = sw.Elapsed;
@@ -194,7 +196,7 @@ internal static partial class Orchestrator
 
     /// <summary>Everything after the build: each suite's coverage pass, then each suite's sweep, then the report and
     /// the run history (ADR 0002).</summary>
-    private static async Task<int> ScoreAsync(RunPlan plan, Activity? run, AbortSignal abort, Stopwatch sw,
+    private static async Task<int> ScoreAsync(RunPlan plan, Activity? run, AbortSignal abort, TimeProviderStopwatch sw,
         IReadOnlyList<SuiteRun> suites, IReadOnlyList<Mutant> catalog, IReadOnlyList<Mutant> keyCatalog,
         IReadOnlyList<BuiltTarget> targets, string displayName, InstrumentationRecovery? recovery, TimeSpan tBuild,
         Action<BaselineDigest>? onBaseline)

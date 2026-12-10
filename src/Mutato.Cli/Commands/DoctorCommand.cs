@@ -86,7 +86,7 @@ internal static class DoctorCommand
                 projects = ProjectDiscovery.InitLists(cwd, checkedSuites).DefaultTargets;
             }
             runExit = await Orchestrator.RunAsync(
-                BaselineOptions(config, projects, testProjects, configFrom, checkedSuites, plain), digests.Add);
+                BaselineOptions(config, projects, testProjects, configFrom, checkedSuites, plain), TimeProvider.System, digests.Add);
             foreach (var d in digests)
             {
                 output.WriteLine();

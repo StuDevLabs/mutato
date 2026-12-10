@@ -45,7 +45,7 @@ internal static class ProbeCommand
                 + "so a VSTest-only suite (xUnit v2, NUnit, classic MSTest) cannot answer it");
         }
 
-        var result = await ServerModeProbe.RunAsync(full, budget);
+        var result = await ServerModeProbe.RunAsync(full, TimeProvider.System, budget);
         if (!result.Connected)
         {
             Console.Error.WriteLine($"  probe failed after {result.Elapsed.TotalSeconds:N1}s: {result.Error}");

@@ -927,7 +927,7 @@ public class MemoryAdmissionTests
             new System.Diagnostics.ProcessStartInfo("sleep", "30") { UseShellExecute = false })!;
         try
         {
-            var worker = new Worker(process, Task.FromResult(""), prg: false, testCount: 0);
+            var worker = new Worker(process, Task.FromResult(""), prg: false, testCount: 0, TimeProvider.System);
 
             await Assert.That(worker.ResetPeak()).IsTrue();
         }
@@ -943,7 +943,7 @@ public class MemoryAdmissionTests
     public async Task A_worker_s_peak_is_never_below_what_it_holds()
     {
         using var self = System.Diagnostics.Process.GetCurrentProcess();
-        var usage = new Worker(self, Task.FromResult(""), prg: false, testCount: 0).Usage()!.Value;
+        var usage = new Worker(self, Task.FromResult(""), prg: false, testCount: 0, TimeProvider.System).Usage()!.Value;
 
         await Assert.That(usage.Bytes).IsGreaterThan(0);
         await Assert.That(usage.PeakBytes).IsGreaterThanOrEqualTo(usage.Bytes);

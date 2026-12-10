@@ -67,7 +67,7 @@ internal sealed class ColdAdmission
     private readonly int memoryFreeRuns;
     private readonly int plannedLanes;
     private readonly Func<LaneCount>? lanes;
-    private readonly Func<Task> pause;
+    private readonly TimeProvider time;
     // Admissions go through one at a time, so a burst of waiting runs can't all read the same idle
     // sample and start together.
     private readonly SemaphoreSlim turn = new(1);
@@ -84,7 +84,7 @@ internal sealed class ColdAdmission
     /// <param name="projectedBytes">Memory the run is projected to use with one more process.</param>
     /// <param name="memoryFreeRuns">How many cold runs are held only to <paramref name="limitBytes"/>, not to the
     /// budget.</param>
-    /// <param name="pause">The wait between readings.</param>
+    /// <param name="time">The clock the gate waits on between readings, and times its waits by.</param>
     /// <param name="limitBytes">Projected memory above which even those runs wait; with no limit they don't look at
     /// memory.</param>
     /// <param name="plannedLanes">The warm lanes the sweep runs, until <see cref="WarmFinished"/>
@@ -93,7 +93,7 @@ internal sealed class ColdAdmission
     /// <param name="freshProjectedBytes">Memory the run is projected to use with one more fresh worker, which a try
     /// waits to bring under <paramref name="limitBytes"/>; null, or no limit, and tries don't look at memory.</param>
     public ColdAdmission(double budgetCores, Func<double> coresInUse, long budgetBytes, Func<long> projectedBytes,
-        int memoryFreeRuns, Func<Task> pause, long limitBytes = long.MaxValue, int plannedLanes = 0,
+        int memoryFreeRuns, TimeProvider time, long limitBytes = long.MaxValue, int plannedLanes = 0,
         Func<LaneCount>? lanes = null, Func<long>? freshProjectedBytes = null)
     {
         this.freshProjectedBytes = limitBytes == long.MaxValue ? null : freshProjectedBytes;
@@ -105,7 +105,7 @@ internal sealed class ColdAdmission
         this.limitBytes = limitBytes;
         this.projectedBytes = projectedBytes;
         this.memoryFreeRuns = memoryFreeRuns;
-        this.pause = pause;
+        this.time = time;
     }
 
     /// <param name="memory">What the coverage pass measured. Without a cold run's size the projection falls back to
@@ -123,7 +123,7 @@ internal sealed class ColdAdmission
                 memory.BudgetBytes,
                 meter.ProjectedBytes,
                 lanes,
-                () => Task.Delay(DefaultInterval));
+                meter.Time);
         }
 
         // The cold phase starts before the lanes do, so a lane not yet started still counts, at its planned size:
@@ -138,7 +138,7 @@ internal sealed class ColdAdmission
             () => meter.ProjectedBytes(memory.WarmFloor, memory.ColdBytes, () => gate!.UnstartedLanes,
                 memory.LaneBytes, () => gate!.Active, () => gate!.FreshActive),
             lanes,
-            () => Task.Delay(DefaultInterval),
+            meter.Time,
             memory.LimitBytes,
             lanes,
             laneCount,
@@ -166,9 +166,9 @@ internal sealed class ColdAdmission
     /// the next decision, and the CPU check only runs when memory has room.</returns>
     public async Task<AdmissionWait> AdmitAsync(CancellationToken abort)
     {
-        var started = Stopwatch.GetTimestamp();
+        var started = time.GetTimestamp();
         await turn.WaitAsync(CancellationToken.None);
-        var turnWait = Stopwatch.GetElapsedTime(started);
+        var turnWait = time.GetElapsedTime(started);
         TimeSpan cpuWait = default, memoryWait = default;
         try
         {
@@ -186,9 +186,9 @@ internal sealed class ColdAdmission
                         break;
                     }
 
-                    var heldAt = Stopwatch.GetTimestamp();
-                    await pause();
-                    memoryWait += Stopwatch.GetElapsedTime(heldAt);
+                    var heldAt = time.GetTimestamp();
+                    await Pause();
+                    memoryWait += time.GetElapsedTime(heldAt);
                     continue;
                 }
 
@@ -197,8 +197,8 @@ internal sealed class ColdAdmission
                     break;
                 }
 
-                var pausedAt = Stopwatch.GetTimestamp();
-                await pause();
+                var pausedAt = time.GetTimestamp();
+                await Pause();
                 var room = false;
                 if (entered = EnterIf(() => (room = HasMemoryRoom()) && (warmFinished || coresInUse() < budgetCores),
                         ref active))
@@ -208,11 +208,11 @@ internal sealed class ColdAdmission
 
                 if (room)
                 {
-                    cpuWait += Stopwatch.GetElapsedTime(pausedAt);
+                    cpuWait += time.GetElapsedTime(pausedAt);
                 }
                 else
                 {
-                    memoryWait += Stopwatch.GetElapsedTime(pausedAt);
+                    memoryWait += time.GetElapsedTime(pausedAt);
                 }
             }
 
@@ -248,6 +248,8 @@ internal sealed class ColdAdmission
 
     public void Finished() => Interlocked.Decrement(ref active);
 
+    private Task Pause() => Task.Delay(DefaultInterval, time);
+
     /// <summary>Waits until a fresh worker's try at a cold mutant may start: at once, unless the gate holds tries
     /// to the limit (<c>freshProjectedBytes</c>); then until one more warm process of the lane's size fits under it.
     /// A try goes whatever the reading once the sweep has ended and nothing else is running, since nothing else will
@@ -263,7 +265,7 @@ internal sealed class ColdAdmission
 
         // One at a time, as cold runs are: tries waiting together would all read the same room and start together.
         // Timed from before the turn: a try queued behind one waiting for memory waited for memory too.
-        var started = Stopwatch.GetTimestamp();
+        var started = time.GetTimestamp();
         await freshTurn.WaitAsync(abort);
         try
         {
@@ -276,7 +278,7 @@ internal sealed class ColdAdmission
                     break;
                 }
 
-                await pause();
+                await Pause();
             }
         }
         finally
@@ -284,7 +286,7 @@ internal sealed class ColdAdmission
             freshTurn.Release();
         }
 
-        return Stopwatch.GetElapsedTime(started);
+        return time.GetElapsedTime(started);
     }
 
     public void FreshFinished() => Interlocked.Decrement(ref freshActive);
@@ -327,8 +329,20 @@ internal sealed class ProcessCpuMeter
     // tag in one step under this, so it sees the try in one of them or neither, never the retired control alone
     // beside a reservation already cancelled by it.
     private readonly Lock tags = new();
-    private long lastSampleAt = Stopwatch.GetTimestamp();
+    private long lastSampleAt;
     private long largestColdBytes;
+
+    public ProcessCpuMeter(TimeProvider time)
+    {
+        Time = time;
+        lastSampleAt = time.GetTimestamp();
+    }
+
+    /// <summary>The clock CPU is averaged over, and cold peaks are read on.</summary>
+    public TimeProvider Time
+    {
+        get;
+    }
 
     /// <summary>How often a cold run's peak is read while it runs.</summary>
     public static readonly TimeSpan ColdPeakInterval = TimeSpan.FromMilliseconds(250);
@@ -379,7 +393,7 @@ internal sealed class ProcessCpuMeter
         while (TryWorkingSet(process, peak: true) is { } bytes)
         {
             RaiseLargestCold(bytes.Peak);
-            await Task.Delay(ColdPeakInterval);
+            await Task.Delay(ColdPeakInterval, Time);
         }
     }
 
@@ -414,8 +428,8 @@ internal sealed class ProcessCpuMeter
             }
         }
 
-        var at = Stopwatch.GetTimestamp();
-        var wall = Stopwatch.GetElapsedTime(lastSampleAt, at);
+        var at = Time.GetTimestamp();
+        var wall = Time.GetElapsedTime(lastSampleAt, at);
         lastSampleAt = at;
         return wall > TimeSpan.Zero ? used / wall : 0;
     }

@@ -227,7 +227,7 @@ public class RunHistoryTests
                     Killer: (uint)i,
                     Route: HistoryRoute.Warm,
                     Covering: (uint)i));
-            new RunHistory().Next(entries, Here, RunHistory.Today).Write(path);
+            new RunHistory().Next(entries, Here, RunHistory.Today(TimeProvider.System)).Write(path);
             // Per entry: key 9, route 2, killer 5, covering 5, streak 2, source 2, day 4, and 2 to frame it. The
             // verdict is a kill, protobuf's default, so it costs nothing. The source table is written once.
             await Assert.That(new FileInfo(path).Length).IsBetween(31_000, 31_200);
@@ -241,7 +241,7 @@ public class RunHistoryTests
     [Test]
     public async Task A_run_merges_what_it_saw_and_keeps_what_it_didnt()
     {
-        var today = RunHistory.Today;
+        var today = RunHistory.Today(TimeProvider.System);
         var previous = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>
         {
             [1] = new(HistoryVerdict.Killed),
@@ -265,7 +265,7 @@ public class RunHistoryTests
     [Test]
     public async Task An_entry_no_run_has_seen_for_the_retention_period_ages_out()
     {
-        var today = RunHistory.Today;
+        var today = RunHistory.Today(TimeProvider.System);
         var history = new RunHistory();
         history.Entries[1] = new HistoryEntry(HistoryVerdict.Killed, SeenDay: today - RunHistory.RetainDays);
         history.Entries[2] = new HistoryEntry(HistoryVerdict.Killed, SeenDay: today - RunHistory.RetainDays - 1);
@@ -281,13 +281,13 @@ public class RunHistoryTests
         try
         {
             var path = Path.Combine(dir, "history.bin");
-            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Survived) }, Here,
+            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Survived) }, TimeProvider.System, Here,
                 TextWriter.Null);
             // Another worktree's run finished in between and wrote mutant 2.
-            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, Here,
+            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, TimeProvider.System, Here,
                 TextWriter.Null);
             var saved = HistoryStore.Save(path,
-                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Survived) }, Here, TextWriter.Null);
+                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Survived) }, TimeProvider.System, Here, TextWriter.Null);
 
             await Assert.That(saved!.Entries.Keys).IsEquivalentTo(new ulong[] { 1, 2 });
             await Assert.That(saved.Entries[1].Streak).IsEqualTo(2);
@@ -306,13 +306,13 @@ public class RunHistoryTests
         try
         {
             var path = Path.Combine(dir, "history.bin");
-            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, Here,
+            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, TimeProvider.System, Here,
                 TextWriter.Null);
             // Opened the way Load opens it; another run starting up holds it while this one saves.
             using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
                 var saved = HistoryStore.Save(path,
-                    new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, Here, TextWriter.Null);
+                    new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, TimeProvider.System, Here, TextWriter.Null);
                 await Assert.That(saved!.Entries.Keys).IsEquivalentTo(new ulong[] { 1, 2 });
             }
             await Assert.That(RunHistory.Load(path, TextWriter.Null).Entries.Count).IsEqualTo(2);
@@ -332,7 +332,7 @@ public class RunHistoryTests
             var path = Path.Combine(dir, "history.bin");
             var held = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             var save = Task.Run(() => HistoryStore.Save(path,
-                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, Here, TextWriter.Null));
+                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, TimeProvider.System, Here, TextWriter.Null));
             await Task.Delay(300);
             await Assert.That(save.IsCompleted).IsFalse();
             await Assert.That(File.Exists(path)).IsFalse();
@@ -705,7 +705,7 @@ public class RunHistoryTests
             {
                 turns[k]++;
             }
-            h = h.Next(new Dictionary<ulong, HistoryEntry>(), Reusable, RunHistory.Today);
+            h = h.Next(new Dictionary<ulong, HistoryEntry>(), Reusable, RunHistory.Today(TimeProvider.System));
         }
         await Assert.That(turns.Values.All(t => t == 1)).IsTrue();
     }

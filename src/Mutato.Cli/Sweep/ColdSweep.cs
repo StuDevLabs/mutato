@@ -73,9 +73,9 @@ internal static class ColdSweep
         {
             var coldSpan = RunTrace.ColdMutant(trace, m, route);
             var admissionSpan = RunTrace.ColdAdmission(coldSpan);
-            var queuedAt = Stopwatch.GetTimestamp();
+            var queuedAt = pool.Time.GetTimestamp();
             await coldGate.WaitAsync();
-            var slotWait = Stopwatch.GetElapsedTime(queuedAt);
+            var slotWait = pool.Time.GetElapsedTime(queuedAt);
             var admitted = false;
             try
             {
@@ -295,8 +295,9 @@ internal static class ColdSweep
                     // The backstop CTS is linked to the abort token so a Ctrl-C kills in-flight
                     // cold subprocesses NOW instead of letting them run out their suites; an
                     // abort-triggered kill stays Pending — the exit was ours, not a verdict.
-                    using var killAt = CancellationTokenSource.CreateLinkedTokenSource(abort);
-                    killAt.CancelAfter(budget.HardKillMs);
+                    using var budgetSpent = new CancellationTokenSource(TimeSpan.FromMilliseconds(budget.HardKillMs),
+                        pool.Time);
+                    using var killAt = CancellationTokenSource.CreateLinkedTokenSource(abort, budgetSpent.Token);
                     // A non-zero exit during an abort is ambiguous — a terminal-delivered Ctrl-C SIGINTs the
                     // subprocess too — and so is a kill the abort caused; ColdDecision reads both as no verdict.
                     ColdReading reading;
@@ -321,7 +322,9 @@ internal static class ColdSweep
                         cp.Kill(entireProcessTree: true);
                     }
                     catch { }
-                    await Task.WhenAny(Task.WhenAll(so, se), Task.Delay(PipeDrainGraceMs));
+                    await Task.WhenAny(
+                        Task.WhenAll(so, se),
+                        Task.Delay(TimeSpan.FromMilliseconds(PipeDrainGraceMs), pool.Time));
                     // Only a green run is read, and only all of it: a drain cut short by the grace above
                     // may have lost the summary, and then there is nothing to read.
                     lastOutput = null;

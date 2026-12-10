@@ -140,7 +140,7 @@ internal static partial class SuiteBaseline
         // suite take to run once", and the cold phase's budgets are sized from it. Started after the
         // spawn (the worker's own startup is not suite time) and stopped before the optional --recheck
         // pass, so a second pass cannot double it.
-        var suiteSw = System.Diagnostics.Stopwatch.StartNew();
+        var suiteSw = TimeProviderStopwatch.StartNew(pool.Time);
         var cpuBefore = covWorker.Usage()?.Cpu;
         await covWorker.SendAsync($"COVER {covFile}");
         // The worker streams throttled "PRG <completed>" heartbeats while the suite runs —

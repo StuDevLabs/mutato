@@ -47,7 +47,7 @@ public class VerdictEpochTests
         await Assert.That(RunHistory.KilledLastRun(kill, 1, HistoryRoute.Warm, 1, 5, Host, Setup)).IsTrue();
         await Assert.That(RunHistory.MarkedFirstTouch(kill with { FirstTouch = mark }, mark, Host, Setup)).IsTrue();
         await Assert.That(RecheckMemory.Skippable(Rechecked($"epoch-{VerdictEpoch.Value}"), 0xB01D,
-            VerdictEpoch.Engine, Host, Setup, RunHistory.Today)).IsNotNull();
+            VerdictEpoch.Engine, Host, Setup, RunHistory.Today(TimeProvider.System))).IsNotNull();
     }
 
     [Test]
@@ -67,7 +67,7 @@ public class VerdictEpochTests
         await Assert.That(RunHistory.KilledLastRun(kill, 1, HistoryRoute.Warm, 1, 5, Host, Setup)).IsFalse();
         await Assert.That(RunHistory.MarkedFirstTouch(kill with { FirstTouch = mark }, mark, Host, Setup)).IsFalse();
         await Assert.That(RecheckMemory.Skippable(Rechecked(engine), 0xB01D, VerdictEpoch.Engine, Host, Setup,
-            RunHistory.Today)).IsNull();
+            RunHistory.Today(TimeProvider.System))).IsNull();
     }
 
     /// <summary>A history whose recheck record for build 0xB01D, written under <paramref name="engine"/>, has two clean
@@ -77,7 +77,8 @@ public class VerdictEpochTests
         var h = new RunHistory();
         for (var i = 0; i < 2; i++)
         {
-            h = h.Next(new Dictionary<ulong, HistoryEntry>(), WrittenUnder(engine), RunHistory.Today,
+            h = h.Next(new Dictionary<ulong, HistoryEntry>(), WrittenUnder(engine), RunHistory.Today(
+                TimeProvider.System),
                 [
                     new SuiteObservation(
                         new RecheckObservation(0xB01D, engine, Host, Setup, RecheckAnswer.Clean, []),

@@ -22,12 +22,12 @@ public class BindNoticeRoutingTests
             "BIND 1000 FSharp.Core, Version=11.0.0.0, Culture=neutral, PublicKeyToken=null",
             "COVERED 5 10 0"));
 
-        var first = await Worker.ReadUntil(stdout, "", 5000, seen.Add);
+        var first = await Worker.ReadUntil(stdout, "", 5000, TimeProvider.System, seen.Add);
 
         await Assert.That(first).IsEqualTo("PRG 12");
         await Assert.That(seen).IsEmpty();
 
-        var second = await Worker.ReadUntil(stdout, "", 5000, seen.Add);
+        var second = await Worker.ReadUntil(stdout, "", 5000, TimeProvider.System, seen.Add);
 
         // The notice is sidelined and read PAST: the caller gets the reply it was waiting for.
         await Assert.That(second).IsEqualTo("COVERED 5 10 0");
@@ -42,7 +42,7 @@ public class BindNoticeRoutingTests
         // For any reader the pool hasn't wired up, BIND is just another line nobody was waiting for.
         // It must never be mistaken for the reply.
         var stdout = new StringReader(string.Join('\n', "BIND 100 Some.Assembly, Version=1.0.0.0", "RES 7 3 0 0"));
-        await Assert.That(await Worker.ReadUntil(stdout, "RES 7 ", 5000)).IsEqualTo("RES 7 3 0 0");
+        await Assert.That(await Worker.ReadUntil(stdout, "RES 7 ", 5000, TimeProvider.System)).IsEqualTo("RES 7 3 0 0");
     }
 
     [Test]

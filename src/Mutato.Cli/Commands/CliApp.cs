@@ -307,9 +307,9 @@ internal static class CliApp
             if (pr.GetValue(runDir) is { } reportTo)
             {
                 using var reporter = RunReporter.Start(reportTo);
-                return await Orchestrator.RunAsync(opts);
+                return await Orchestrator.RunAsync(opts, TimeProvider.System);
             }
-            return await Orchestrator.RunAsync(opts);
+            return await Orchestrator.RunAsync(opts, TimeProvider.System);
         }
 
         root.SetAction((pr, _) => UntilStopped(() => Mutate(pr)));

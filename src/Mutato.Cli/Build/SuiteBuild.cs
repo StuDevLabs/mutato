@@ -85,11 +85,11 @@ internal static class SuiteBuild
             // One identity card per run: a later suite's build is a line under it (ADR 0002).
             SetupLog.Line(starting);
         }
-        var tsw = Stopwatch.StartNew();
+        var tsw = TimeProviderStopwatch.StartNew(plan.Time);
         foreach (var t in targets)
         {
             t.CatalogBefore = File.Exists(t.CatalogPath) ? File.GetLastWriteTimeUtc(t.CatalogPath) : default;
-            t.BuildStarted = DateTime.UtcNow;
+            t.BuildStarted = plan.Time.GetUtcNow().UtcDateTime;
             TargetCompiles.Reset(t.CatalogPath);
         }
         bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false);

@@ -36,9 +36,12 @@ internal sealed class WorkerPool : IDisposable
     /// <param name="effectiveHost">The host the parent's gate settled on, passed to every worker so none
     /// re-derives it: auto-selection reads the suite's assemblies, which is not free per spawn, and one
     /// decision cannot drift between parent and child. Null: workers get <paramref name="host"/>.</param>
-    public WorkerPool(string tests, string self, string? host, TestSelection? selection, string? effectiveHost = null,
-        IdBases? idBases = null)
+    /// <param name="time">The clock its workers' waits and readings go by.</param>
+    public WorkerPool(string tests, string self, string? host, TestSelection? selection, TimeProvider time,
+        string? effectiveHost = null, IdBases? idBases = null)
     {
+        Time = time;
+        Cpu = new ProcessCpuMeter(time);
         IdBases = idBases;
         this.tests = tests;
         this.self = self;
@@ -52,6 +55,12 @@ internal sealed class WorkerPool : IDisposable
 
     /// <summary>The tests' output folder and the copies each test process starts in.</summary>
     internal OutputFolder Folder
+    {
+        get;
+    }
+
+    /// <summary>The run's clock.</summary>
+    internal TimeProvider Time
     {
         get;
     }
@@ -261,7 +270,7 @@ internal sealed class WorkerPool : IDisposable
     internal ProcessCpuMeter Cpu
     {
         get;
-    } = new();
+    }
 
     public void Dispose()
     {
@@ -352,7 +361,7 @@ internal sealed class WorkerPool : IDisposable
     {
         var traceId = Interlocked.Increment(ref workerIds);
         var span = RunTrace.Worker(TraceRun, traceId, why, activeMutant, host);
-        var spawned = Stopwatch.GetTimestamp();
+        var spawned = Time.GetTimestamp();
         // A folder the caller passes stays the caller's to remove; one taken here goes with the worker.
         var owned = folder is null;
         folder ??= Folder.For(lane);
@@ -398,7 +407,8 @@ internal sealed class WorkerPool : IDisposable
         string? ready;
         try
         {
-            ready = await Worker.ReadUntil(wp, "READY", readyTimeoutMs, b => RecordBind(identity, b), overall: true);
+            ready = await Worker.ReadUntil(wp, "READY", readyTimeoutMs, Time, b => RecordBind(identity, b),
+                overall: true);
         }
         catch
         {
@@ -431,13 +441,13 @@ internal sealed class WorkerPool : IDisposable
         }
 
         var line = ReadyLine.Parse(ready);
-        var worker = new Worker(wp, errTask, line.Prg, line.Cases, traceId, span)
+        var worker = new Worker(wp, errTask, line.Prg, line.Cases, Time, traceId, span)
         {
             ReportedHost = line.Host,
             OnBindNotice = b => RecordBind(identity, b),
             OnKill = freshTry ? () => Cpu.Retire(wp) : null,
         };
-        var readyMs = Stopwatch.GetElapsedTime(spawned).TotalMilliseconds;
+        var readyMs = Time.GetElapsedTime(spawned).TotalMilliseconds;
         // The first one is the coverage worker, started on a machine nothing else is using yet.
         if (FirstReadyMs == 0)
         {
@@ -611,6 +621,7 @@ internal sealed class Worker : ITracedWorker
 {
     readonly Process process;
     readonly Task<string> stderr;
+    readonly TimeProvider time;
 
     public bool Prg
     {
@@ -643,10 +654,12 @@ internal sealed class Worker : ITracedWorker
         Task<string> stderr,
         bool prg,
         int testCount,
+        TimeProvider time,
         int traceId = 0,
         Activity? span = null)
     {
         this.process = process;
+        this.time = time;
         this.stderr = stderr;
         Prg = prg;
         TestCount = testCount;
@@ -763,7 +776,7 @@ internal sealed class Worker : ITracedWorker
     }
 
     public Task<string?> ReadUntilAsync(string prefix, int timeoutMs) =>
-        ReadUntil(process, prefix, timeoutMs, OnBindNotice);
+        ReadUntil(process, prefix, timeoutMs, time, OnBindNotice);
 
     /// <summary>Runs as a kill starts: a fresh try's worker stops standing for its try (<see
     /// cref="ProcessCpuMeter.Retire"/>).</summary>
@@ -817,7 +830,7 @@ internal sealed class Worker : ITracedWorker
     // Best-effort digest of the (now-dead) worker's stderr, for crash diagnostics.
     public async Task<string?> StderrTailAsync()
     {
-        if (await Task.WhenAny(stderr, Task.Delay(2000)) != stderr)
+        if (await Task.WhenAny(stderr, Task.Delay(TimeSpan.FromSeconds(2), time)) != stderr)
         {
             return null;
         }
@@ -876,9 +889,10 @@ internal sealed class Worker : ITracedWorker
         Process p,
         string prefix,
         int timeoutMs,
+        TimeProvider time,
         Action<BindNotice>? onBind = null,
         bool overall = false) =>
-        ReadUntil(p.StandardOutput, prefix, timeoutMs, onBind, overall);
+        ReadUntil(p.StandardOutput, prefix, timeoutMs, time, onBind, overall);
 
     // Split from the Process overload for the line-routing test in Cli.Tests: the ordering below
     // is load-bearing (see the BIND comment) and a stdio-shaped unit test is the cheap way to pin it.
@@ -888,20 +902,21 @@ internal sealed class Worker : ITracedWorker
         TextReader stdout,
         string prefix,
         int timeoutMs,
+        TimeProvider time,
         Action<BindNotice>? onBind = null,
         bool overall = false)
     {
-        var deadline = Environment.TickCount64 + timeoutMs;
+        var deadline = time.NowMs() + timeoutMs;
         while (true)
         {
-            var wait = overall ? (int)(deadline - Environment.TickCount64) : timeoutMs;
+            var wait = overall ? (int)(deadline - time.NowMs()) : timeoutMs;
             if (wait <= 0)
             {
                 return null;
             }
 
             var read = stdout.ReadLineAsync();
-            if (await Task.WhenAny(read, Task.Delay(wait)) != read)
+            if (await Task.WhenAny(read, Task.Delay(TimeSpan.FromMilliseconds(wait), time)) != read)
             {
                 return null;
             }
@@ -976,7 +991,7 @@ internal sealed class Worker : ITracedWorker
     // report (a Testcontainers database), and that is no hang, so they re-arm the window too.
     public async Task<string?> ReadResRollingAsync(string prefix, int totalMs, int inactivityMs)
     {
-        long start = Environment.TickCount64, last = start, idleMs = 0;
+        long start = time.NowMs(), last = start, idleMs = 0;
         // When the current stretch with no test running began: the read starts in one.
         long? idleSince = start;
         LastRunStarted = false;
@@ -987,7 +1002,7 @@ internal sealed class Worker : ITracedWorker
         {
             while (true)
             {
-                var now = Environment.TickCount64;
+                var now = time.NowMs();
                 var wait = (int)(Math.Min(start + totalMs, last + inactivityMs) - now);
                 if (wait <= 0)
                 {
@@ -995,7 +1010,7 @@ internal sealed class Worker : ITracedWorker
                 }
 
                 var read = process.StandardOutput.ReadLineAsync();
-                if (await Task.WhenAny(read, Task.Delay(wait)) != read)
+                if (await Task.WhenAny(read, Task.Delay(TimeSpan.FromMilliseconds(wait), time)) != read)
                 {
                     return null;
                 }
@@ -1029,13 +1044,13 @@ internal sealed class Worker : ITracedWorker
                 // Not progress either: a mutant that spins ticks on while it hangs.
                 if (WorkerProtocol.ParseTicks(l) is { } ticks)
                 {
-                    MutantRate.Read(ticks, Environment.TickCount64);
+                    MutantRate.Read(ticks, time.NowMs());
                     continue;
                 }
 
                 if (l.StartsWith("PRG ", StringComparison.Ordinal))
                 {
-                    last = Environment.TickCount64;
+                    last = time.NowMs();
                     LastRunEndedIdle = l.EndsWith(" " + WorkerProtocol.IdleBeat, StringComparison.Ordinal);
                     if (LastRunEndedIdle)
                     {
@@ -1056,7 +1071,7 @@ internal sealed class Worker : ITracedWorker
         }
         finally
         {
-            LastRunIdleMs = idleMs + (idleSince is { } since ? Environment.TickCount64 - since : 0);
+            LastRunIdleMs = idleMs + (idleSince is { } since ? time.NowMs() - since : 0);
         }
     }
 }

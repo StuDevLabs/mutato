@@ -65,7 +65,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
     /// <param name="survivorDecision">How the run decides a mutant, for a survivor's entry to be checked against:
     /// every suite's decision that would run it, as one (<see cref="RunHistory.Decided"/>). A kill's is its own
     /// suite's alone.</param>
-    public async Task RunAsync(RunUi ui, Activity? run, AbortSignal abort, Stopwatch sw, bool last,
+    public async Task RunAsync(RunUi ui, Activity? run, AbortSignal abort, TimeProviderStopwatch sw, bool last,
         Func<Mutant, SuiteDecision> survivorDecision)
     {
         SweepStart = sw.Elapsed;
@@ -83,7 +83,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         var reuse = history is not null && plan.Reuse
             ? HistoryReuse.Reuse(history, warmCovered, cold,
                 (m, e) => e.Verdict == HistoryVerdict.Survived ? survivorDecision(m) : suiteHistory.DecisionOf(m), plan.TimeoutSec,
-                ledger, ui)
+                ledger, ui, RunHistory.Today(plan.Time))
             : null;
         Reuse = reuse;
         if (reuse is { Reused.Count: > 0 })
@@ -255,7 +255,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
 
         // The cold tail runs as many at once as memory lets it once the lanes drain, not as the CPU would.
         var coldAlone = memory.ColdRunsAlone(plan.ColdSlots);
-        var eta = new SweepEta(sweep.PredictedCosts(), cold.Count, coldBudget.EstimatedRunMs, coldAlone);
+        var eta = new SweepEta(sweep.PredictedCosts(), cold.Count, coldBudget.EstimatedRunMs, coldAlone, plan.Time);
         ui.SweepStarted(warmCovered.Count, covered.NoCoverage, cold.Count, coldBudget.HardKillMs, eta);
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
