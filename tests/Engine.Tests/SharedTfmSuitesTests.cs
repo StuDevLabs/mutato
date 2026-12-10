@@ -39,4 +39,29 @@ public class SharedTfmSuitesTests
         await Assert.That(mutants.Count).IsGreaterThan(0).Because(r.Merged);
         await Assert.That(mutants.All(m => m.Status == "Killed")).IsTrue().Because(Harness.RenderRows(mutants));
     }
+
+    [Test]
+    public async Task An_explicit_tf_builds_a_multi_targeted_suite_for_it()
+    {
+        // Lib.Tests lists net8.0;net10.0. Its newest would load Lib's net10.0 build whatever --tf names; --tf net8.0
+        // builds both for net8.0, so the tests load the build that was instrumented.
+        //
+        // Revert check: without --tf reaching the tests' framework, Lib.Tests builds for net10.0 and the run warns
+        // that the tests load Lib.dll built for v10.0, not net8.0.
+        Harness.CleanFixture("SharedTfmSuites");
+        var fx = Harness.Fixture("SharedTfmSuites");
+
+        var r = Harness.Mutate("SharedTfmSuites",
+            "--project", Path.Combine(fx, "Lib", "Lib.csproj"),
+            "--test-project", Path.Combine(fx, "Lib.Tests", "Lib.Tests.csproj"),
+            "--tf", "net8.0",
+            "--baseline-only");
+
+        await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("building Lib.Tests.csproj (net8.0) + instrumented Lib.dll (net8.0)")
+            .Because(r.Merged);
+        await Assert.That(r.Merged).DoesNotContain("the tests load Lib.dll built for").Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
+    }
 }

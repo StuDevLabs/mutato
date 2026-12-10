@@ -104,8 +104,9 @@ first. It looks for them in the git checkout of the first project listed (the
 working directory, outside git), and nowhere else: list `test-projects`
 yourself when a test project lives outside it. Two test projects that load a
 project built for different target frameworks are refused, since each loads the
-framework its own reference picks and `--target-framework` can't change that: make their
-references agree, or run them apart.
+framework its own reference picks and a run scores one build of each project:
+make their references agree, pass a `--target-framework` they all target, or run
+them apart.
 
 ### Leaving code out
 
@@ -198,7 +199,7 @@ what to do about it:
 | `--filter <prefix>` | Restrict mutation to a type or namespace prefix. |
 | `--test-class <classes>` | Run only these test classes. See [Choosing the tests](#choosing-the-tests). |
 | `--exclude-test-class <classes>` | Never run these test classes. |
-| `--target-framework <tfm>` | Target framework to build (default: matched to the test assembly's runtime). |
+| `--target-framework <tfm>` | Target framework to build: the project's (its nearest build when it has none for `<tfm>`), and the test project's when it targets it. Default: the test project's newest, and the project's build matched to it. |
 | `--configuration <name>` / `-c` | MSBuild configuration to build and mutate (default `Debug`). Match your CI: a suite only green in `Release` (allocation, GC-lifetime or timing assertions) needs `Release`, which also keeps `#if DEBUG` code that never ships out of the score. |
 | `--workers <n>` | Number of warm worker hosts. Default: the machine's physical cores, at most logical CPUs minus one (Windows: logical CPUs minus one). Setting it also caps cold runs at the same number; by default they are limited by the CPU and memory in use, up to one per logical CPU. |
 | `--timeout <seconds>` | Per-mutant timeout ceiling. |

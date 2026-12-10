@@ -43,10 +43,15 @@ internal static class SuiteBuild
             SetupLog.Refuse(frameworkOnly);
             return null;
         }
-        var testsTf = plan.TestsTf is { } shared
-            && testsTfms.FirstOrDefault(t => t.Equals(shared, StringComparison.OrdinalIgnoreCase)) is { } listed
-            ? listed
-            : TfmPolicy.Pick(testsTfms, null);
+        var (testsTf, testsTfNote) = TfmPolicy.TestsTf(
+            testsTfms,
+            plan.Tf,
+            plan.TestsTf,
+            Path.GetFileName(testsProject));
+        if (testsTfNote is not null)
+        {
+            SetupLog.Line(testsTfNote);
+        }
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath"); // resolvable pre-build
         var frameworks = SinglePassTarget.PickFrameworks(plan, projects, testsProject, testsTf, tests);
         var targets = new List<SinglePassTarget>();
@@ -434,7 +439,8 @@ internal static class SuiteBuild
             if (TfMismatch(Tf, loaded) is { } other)
             {
                 SetupLog.Line($"  ! the tests load {TargetFileName} built for {other}, not {Tf}: that build is what "
-                    + "was instrumented and tested; pick the tests' framework, or a test project that targets it, to change it");
+                    + "was instrumented and tested; pass a --target-framework the tests target, or a test project that targets "
+                    + $"{Tf}, to change it");
             }
             UpToDate = Cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == CatalogBefore;
             return catalog;

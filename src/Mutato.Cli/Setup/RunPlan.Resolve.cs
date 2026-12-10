@@ -226,6 +226,7 @@ internal sealed partial record RunPlan
                     reaches!,
                     suitesFound,
                     targetsFound,
+                    opts.Tf ?? config.TargetFramework,
                     out var settleProblem) is not
                 { } settled)
             {
@@ -377,9 +378,11 @@ internal sealed partial record RunPlan
     /// <summary>A run of several suites before any builds: the TFM they share (<see cref="TfmPolicy.SharedTestsTf"/>),
     /// and, where discovery found them, the run without those that can't run with the rest (<see
     /// cref="TfmPolicy.SettleFound"/>), each said in a line, as a failed build leaves one out. Null, with
-    /// <paramref name="problem"/>, when <see cref="Remaining"/> leaves no run.</summary>
+    /// <paramref name="problem"/>, when <see cref="Remaining"/> leaves no run. <paramref name="requested"/>: the run's
+    /// --tf, which the suites share when they all list it.</summary>
     private static (string? TestsTf, List<string> Targets, List<string> Suites, IReadOnlyList<IReadOnlyList<string>> Reaches)? SettleSuiteFrameworks(BuildTooling bt, List<string> targets, List<string> suites,
-        IReadOnlyList<IReadOnlyList<string>> reaches, bool suitesFound, bool targetsFound, out string? problem)
+        IReadOnlyList<IReadOnlyList<string>> reaches, bool suitesFound, bool targetsFound, string? requested,
+        out string? problem)
     {
         problem = null;
         // One evaluation each, a few at a time: the builds read them again from BuildTooling's memo.
@@ -388,7 +391,7 @@ internal sealed partial record RunPlan
             k => tfms[k] = bt.TryDetectTfms(suites[k]));
         if (!suitesFound)
         {
-            return (TfmPolicy.SharedTestsTf([.. tfms.OfType<string[]>()]), targets, suites, reaches);
+            return (TfmPolicy.SharedTestsTf([.. tfms.OfType<string[]>()], requested), targets, suites, reaches);
         }
 
         // The targets each references itself: one it reaches through another project gets that project's pick.
@@ -405,7 +408,8 @@ internal sealed partial record RunPlan
             tfms,
             references,
             bt.TryDetectTfms,
-            ProjectDiscovery.PinnedTargetTf);
+            ProjectDiscovery.PinnedTargetTf,
+            requested);
         if (settled.Left.Count == 0)
         {
             return (settled.Shared, targets, suites, reaches);

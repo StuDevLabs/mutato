@@ -60,7 +60,9 @@ internal static class CliApp
             Description = "single-pass build: build the test project through csc-mutato (target instrumented, rest passthrough+incremental) and locate the test assembly from it — no separate instrument build. Repeatable: each suite is scored in turn, and a mutant one kills is not run by the next"
         };
         var tf = new Option<string?>("--target-framework", "--tf")
-        { Description = "target framework to build (default: auto-detect, matched to the test assembly's runtime)" };
+        {
+            Description = "target framework to build, for the project under mutation (its nearest build when it has no such one) and for the test project when it targets it (default: the test project's newest, and the project's build matched to it)"
+        };
         var configuration = new Option<string?>("--configuration", "-c")
         {
             Description = "MSBuild configuration to build and mutate (default: Debug). Use the one the suite's own CI runs: a suite that is only green in Release (allocation, GC-lifetime or timing assertions) needs Release, which also stops #if DEBUG code that never ships from being mutated and scored"
