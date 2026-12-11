@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using Mutato;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
@@ -92,12 +93,26 @@ sealed partial class SchemataRewriter
             return null;
         }
 
+        // A name that is no type binds as a constant (`kind is Kind.A`), and the test is the
+        // constant pattern: its flip is `kind is not Kind.A`, not a test of the constant's type.
+        // A pattern binds a name as an expression first, so the text binds the same constant.
+        if (_model.GetOperation(node) is IIsPatternOperation { Pattern: IConstantPatternOperation })
+        {
+            if (!SupportsCombinatorPatterns() || NotPattern(type.WithoutTrivia().ToString()) is not { } notConstant)
+            {
+                return null;
+            }
+
+            var constantFlip = IsPatternExpression(rw.Left, rw.OperatorToken, notConstant.WithTriviaFrom(type));
+            return PatternSchemata(rw, [(node.Right, "Pattern", "is -> is not", notConstant.ToString(), constantFlip)]);
+        }
+
         // `n is int` for an int n always matches, so `n is not int` never does (CS8518).
         // Bound on the pristine operand, like every other mutant, and on the pattern csc will
-        // lex from the text: the binary `is` binds its right side as a type, but a bare name in
-        // a pattern binds as an expression first, so a member of that name shadows the type
-        // there. A method makes it an error (CS0150, CS9135); a constant binds,
-        // and the flip would test the constant. Unless the name, read as an expression, is the
+        // lex from the text: the binary `is` binds a name that is a type as the type, but a
+        // bare name in a pattern binds as an expression first, so a member of that name shadows
+        // the type there. A method makes it an error (CS0150, CS9135); a constant binds, and
+        // the flip would test the constant. Unless the name, read as an expression, is the
         // type, the type is spelled in full.
         if (_model.GetTypeInfo(type).Type is not { TypeKind: not TypeKind.Error } tested)
         {
