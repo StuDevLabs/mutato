@@ -436,6 +436,20 @@ let private opSwap =
             "op_BooleanOr", ([ "&&" ], "Logical")
         ]
 
+/// The BCL points in time whose `a - b` is a `TimeSpan` with no `a + b` beside it, so
+/// `-` → `+` between two of them never compiles.
+let private pointInTimeTypes =
+    HashSet<string>([ "DateTime"; "DateTimeOffset"; "TimeOnly" ], StringComparer.Ordinal)
+
+let private isPointInTimeType (ty: SynType) =
+    match ty with
+    | SynType.LongIdent(SynLongIdent(ids, _, _)) ->
+        match ids |> List.map (fun i -> i.idText) with
+        | [ name ]
+        | [ "System"; name ] -> pointInTimeTypes.Contains name
+        | _ -> false
+    | _ -> false
+
 let private opIdent (e: SynExpr) =
     match e with
     | SynExpr.Ident id -> Some(id.idText, id.idRange)
@@ -558,6 +572,23 @@ let private pipelineStageModules =
 /// F# web/effect library defines for itself. The token is the same in either case and needs no name table.
 let private composeOps =
     HashSet<string>([ ">>"; "<<"; ">=>"; "<=<" ], StringComparer.Ordinal)
+
+/// FSharp.Core functions that, as a composition operand, make the swap either a compile error
+/// or the same function: a swapped composition keeps its pinned type only when both operands
+/// are `A -> A` for one `A`. `id` swaps to itself; `not` would need its partner to be
+/// `bool -> bool`, where a predicate composed with it is `'a -> bool`; the rest are never
+/// `A -> A`.
+let private composeFixedShapeFns =
+    HashSet<string>([ "not"; "id"; "ignore"; "string"; "box"; "fst"; "snd"; "hash"; "isNull" ], StringComparer.Ordinal)
+
+/// A composition operand that is never `A -> A` without types: a bare union case or
+/// constructor (`Some`, `Ok`, `Uri`), which builds a value of another type than it takes, or
+/// one of `composeFixedShapeFns`.
+let rec private neverSwapsInComposition (e: SynExpr) =
+    match e with
+    | SynExpr.Paren(inner, _, _, _) -> neverSwapsInComposition inner
+    | SynExpr.Ident id -> Char.IsUpper id.idText.[0] || composeFixedShapeFns.Contains id.idText
+    | _ -> false
 
 /// Row 11 — the endomorphic pipeline stages, each with the number of arguments that must
 /// already be APPLIED for the stage to be `'a coll -> 'a coll`. `List.filter` on its own is
@@ -1458,10 +1489,11 @@ let private comprehensionSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (i
     List.ofSeq acc
 
 /// Spans of computation-expression KEYWORD constructs — `do!`, `let!`, `use!`, `yield`,
-/// `return!`, `match!`, `while!`. None of them is an expression: they mean something only
-/// to their builder, so no wrapper makes `(if … else do! x)` legal (FS0750), and row 14
-/// must not schematise a statement that contains one — which a head can, since `a; do! b`
-/// sometimes parses as a nested Sequential rather than as two siblings.
+/// `return!`, `match!`, `while!`, and a query's `join … in … on (…)`. None of them is an
+/// expression: they mean something only to their builder, so no wrapper makes
+/// `(if … else do! x)` legal (FS0750), and row 14 must not schematise a statement that
+/// contains one — which a head can, since `a; do! b` sometimes parses as a nested Sequential
+/// rather than as two siblings.
 ///
 /// Found by union-case NAME rather than by a hand-written list of `SynExpr` cases: FCS adds
 /// these over time (`while!` arrived in F# 8), and a case this file has never heard of must
@@ -1475,6 +1507,7 @@ let private ceConstructSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int
         if
             case.EndsWith("Bang", StringComparison.Ordinal)
             || case.StartsWith("YieldOrReturn", StringComparison.Ordinal)
+            || case = "JoinIn"
         then
             let s = offsetAt ft e.Range.StartLine e.Range.StartColumn
             let en = offsetAt ft e.Range.EndLine e.Range.EndColumn
@@ -1483,6 +1516,56 @@ let private ceConstructSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int
                 acc.Add(s, en)
 
     List.ofSeq acc
+
+/// Spans of `query { … }` bodies. Their lines are query operators (`where`, `select`,
+/// `join`, `distinct`), not statements: row 14's `do (if … else ignore (where …))` is FS3145,
+/// and the builder is the only thing that says which lines are operators.
+let private queryBodySpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int * int) list =
+    [
+        for e in exprs do
+            match e with
+            | SynExpr.App(_, false, SynExpr.Ident builder, (SynExpr.ComputationExpr _ as body), _) when
+                builder.idText = "query"
+                ->
+                let s = offsetAt ft body.Range.StartLine body.Range.StartColumn
+                let en = offsetAt ft body.Range.EndLine body.Range.EndColumn
+
+                if s >= 0 && en > s then
+                    yield s, en
+            | _ -> ()
+    ]
+
+/// Spans of a query join's relation, the `a = b` of `join x in xs on (a = b)`: the builder
+/// accepts only `=`, `=?`, `?=` and `?=?` there (FS3125), so its operator takes no swap.
+let private joinRelationSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<int * int> =
+    let rec unparen (e: SynExpr) =
+        match e with
+        | SynExpr.Paren(inner, _, _, _) -> unparen inner
+        | _ -> e
+
+    let rec relation (e: SynExpr) =
+        match e with
+        | SynExpr.App(_, _, SynExpr.App(_, _, _, SynExpr.Ident on, _), rel, _) when on.idText = "on" ->
+            Some(unparen rel)
+        | SynExpr.App(_, _, f, _, _) -> relation f
+        | _ -> None
+
+    let acc = HashSet<int * int>()
+
+    for e in exprs do
+        match e with
+        | SynExpr.JoinIn(_, _, rhs, _) ->
+            match relation rhs with
+            | Some rel ->
+                let s = offsetAt ft rel.Range.StartLine rel.Range.StartColumn
+                let en = offsetAt ft rel.Range.EndLine rel.Range.EndColumn
+
+                if s >= 0 && en > s then
+                    acc.Add(s, en) |> ignore
+            | None -> ()
+        | _ -> ()
+
+    acc
 
 /// Row 14's N floor: a statement that only writes human-facing diagnostic text is one no
 /// assertion inspects, so removing it manufactures a survivor. The carve-out registry's second
@@ -1789,7 +1872,8 @@ let private collectExprsAndBindings
       ResizeArray<Scope> *
       HashSet<int * int> *
       HashSet<int * int> *
-      ResizeArray<string * int * int>
+      ResizeArray<string * int * int> *
+      HashSet<string>
     =
     let exprs = ResizeArray<SynExpr>()
     let bindings = ResizeArray<Scope>()
@@ -1825,6 +1909,18 @@ let private collectExprsAndBindings
     // silently regeneralises the binding from `('a->'b) -> ('b->'c) -> ('a->'c)` to
     // `('a->'a) -> ('a->'a) -> ('a->'a)`. `inline` bodies never get here (skipped below).
     let unpinned = HashSet<int * int>()
+    // Names this file annotates as a DateTime, DateTimeOffset or TimeOnly — parameters, values
+    // and record fields — and every other annotated name, so a name annotated both ways is
+    // left out instead of guessed at.
+    let pointInTimeNames = HashSet<string>(StringComparer.Ordinal)
+    let otherAnnotatedNames = HashSet<string>(StringComparer.Ordinal)
+
+    let noteAnnotation (name: string) (ty: SynType) =
+        if isPointInTimeType ty then
+            pointInTimeNames.Add name |> ignore
+        else
+            otherAnnotatedNames.Add name |> ignore
+
     let stack = Stack<obj>()
     stack.Push(box root)
     let compilerAsm = typeof<SynExpr>.Assembly
@@ -2002,6 +2098,11 @@ let private collectExprsAndBindings
                     if ri.IsNone then
                         markResults rhs
 
+                    match b, ri with
+                    | SynBinding(headPat = SynPat.Named(ident = SynIdent(id, _))),
+                      Some(SynBindingReturnInfo(typeName = ty)) -> noteAnnotation id.idText ty
+                    | _ -> ()
+
                     let m = b.RangeOfBindingWithRhs
                     let s = offsetAt ft m.StartLine m.StartColumn
                     let e = offsetAt ft m.EndLine m.EndColumn
@@ -2071,6 +2172,18 @@ let private collectExprsAndBindings
                 | None -> ()
 
                 pushFields mc
+            | :? SynPat as p ->
+                match p with
+                | SynPat.Typed(SynPat.Named(ident = SynIdent(id, _)), ty, _) -> noteAnnotation id.idText ty
+                | _ -> ()
+
+                pushFields p
+            | :? SynField as f ->
+                match f with
+                | SynField(idOpt = Some id; fieldType = ty) -> noteAnnotation id.idText ty
+                | _ -> ()
+
+                pushFields f
             | :? SynAttribute -> ()
             | :? string -> ()
             | :? System.Collections.IEnumerable as xs ->
@@ -2084,7 +2197,8 @@ let private collectExprsAndBindings
                 elif t.Assembly = compilerAsm || FSharpType.IsUnion t || FSharpType.IsTuple t then
                     pushFields o
 
-    exprs, bindings, guards, unpinned, excluded
+    pointInTimeNames.ExceptWith otherAnnotatedNames
+    exprs, bindings, guards, unpinned, excluded, pointInTimeNames
 
 /// Spans a re-indent must never touch, found by one lex of the source: a token whose
 /// TEXT spans lines and carries content — in practice every flavour of multi-line string
@@ -2434,6 +2548,9 @@ type private FileScan =
         NamedArgEqs: HashSet<int * int>
         Comprehensions: (int * int) list
         CeConstructs: (int * int) list
+        QueryBodies: (int * int) list
+        JoinRelations: HashSet<int * int>
+        PointInTimeNames: HashSet<string>
     }
 
 /// One candidate spanning `mFull` whose replacements each target their OWN sub-range of
@@ -3006,6 +3123,31 @@ let private callRows (cx: FileScan) (e: SynExpr) =
         | None -> ()
     ]
 
+/// The canonical typed-tier keys of `pointInTimeTypes`.
+let private pointInTimeTypeKeys =
+    HashSet<string>(pointInTimeTypes |> Seq.map (fun t -> "System." + t), StringComparer.Ordinal)
+
+/// Is `e` a DateTime, DateTimeOffset or TimeOnly? The typed tier says when it ran; without it,
+/// a name this file annotates as one, a field of that name, or `DateTime.Now` and its kin.
+let rec private isPointInTimeExpr (typeIndex: TypeIndex) (names: HashSet<string>) (e: SynExpr) =
+    match e with
+    | SynExpr.Paren(inner, _, _, _) -> isPointInTimeExpr typeIndex names inner
+    | _ when
+        (match typeIndex.TryType e.Range with
+         | Some k -> pointInTimeTypeKeys.Contains k
+         | None -> false)
+        ->
+        true
+    | SynExpr.Ident id -> names.Contains id.idText
+    | SynExpr.LongIdent(_, SynLongIdent(ids, _, _), _, _) ->
+        match ids |> List.map (fun i -> i.idText) with
+        | [ ty; ("Now" | "UtcNow" | "Today") ]
+        | [ "System"; ty; ("Now" | "UtcNow" | "Today") ] when pointInTimeTypes.Contains ty -> true
+        | _ :: _ :: _ as path -> names.Contains(List.last path)
+        | _ -> false
+    | SynExpr.DotGet(longDotId = SynLongIdent(ids, _, _)) when not ids.IsEmpty -> names.Contains (List.last ids).idText
+    | _ -> false
+
 /// The infix operator rows (the C# side's `Binary.cs`): the operator swap, row 5's connective
 /// operands, row 7's string-concat swap, row 11's pipeline stage and row 12's composition swap.
 let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: SynExpr) (mFull: Range) =
@@ -3013,6 +3155,8 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
 
     let mk, whole, isPinned, swapWithin, isPipelineStage =
         mk cx, whole cx, isPinned cx, swapWithin cx.Ft, isPipelineStage cx.TypeIndex
+
+    let isPointInTime = isPointInTimeExpr typeIndex cx.PointInTimeNames
 
     [
         match opIdent opExpr with
@@ -3042,12 +3186,16 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
                     let tok = sourceAt ft mOp
                     let os = offsetAt ft mOp.StartLine mOp.StartColumn
                     let oe = offsetAt ft mOp.EndLine mOp.EndColumn
+                    let ss = offsetAt ft mFull.StartLine mFull.StartColumn
+                    let se = offsetAt ft mFull.EndLine mFull.EndColumn
 
                     if
                         tok <> ""
                         && tok.Length <= 3
                         && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c))
                         && not (namedArgEqs.Contains(os, oe))
+                        && not (cx.JoinRelations.Contains(ss, se))
+                        && not (name = "op_Subtraction" && isPointInTime lhs && isPointInTime rhs)
                     then
                         yield! mk mFull mOp newOps category
                 | _ -> ()
@@ -3089,10 +3237,13 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
             // `HttpHandler -> HttpHandler -> HttpHandler` is admitted; `let func = Some >>
             // Task.FromResult` is not, because `>>` is generic and stays declined. The
             // syntactic guard remains the answer whenever the typed pass has nothing to
-            // say, which is always with the tier off.
+            // say, which is always with the tier off. A pinned site whose operand is never
+            // `A -> A` (`f >> Some`, `p >> not`) cannot swap and still compile.
             if
                 composeOps.Contains(sourceAt ft mOp)
-                && (isPinned mFull || typeIndex.IsSwapSafeOp mOp)
+                && ((isPinned mFull
+                     && not (neverSwapsInComposition lhs || neverSwapsInComposition rhs))
+                    || typeIndex.IsSwapSafeOp mOp)
             then
                 match swapWithin mFull lhs.Range rhs.Range with
                 | Some swapped -> yield! mk mFull mFull [ swapped ] "Composition"
@@ -3133,6 +3284,7 @@ let private statementRemovalRows (cx: FileScan) (head: SynExpr) =
         | _ when comprehensions |> List.exists (fun (s, e2) -> hs >= s && he <= e2) -> ()
         // …and the head must CONTAIN no CE keyword construct, not merely fail to be one.
         | _ when ceConstructs |> List.exists (fun (s, e2) -> s >= hs && e2 <= he) -> ()
+        | _ when cx.QueryBodies |> List.exists (fun (s, e2) -> hs >= s && he <= e2) -> ()
         | _ ->
             yield!
                 (whole head.Range [ "()" ] "BlockRemoval"
@@ -3187,7 +3339,7 @@ let private candidatesInFile
     (nextId: unit -> int)
     (defines: string list)
     : Cand list * (int * int) list * (string * string * int) list =
-    let exprs, bindingScopes, guardSpans, unpinnedSpans, excludedDecls =
+    let exprs, bindingScopes, guardSpans, unpinnedSpans, excludedDecls, pointInTimeNames =
         collectExprsAndBindings ft parsed
 
     let types = typeScopes ft parsed
@@ -3231,6 +3383,9 @@ let private candidatesInFile
             NamedArgEqs = namedArgEqs
             Comprehensions = comprehensions
             CeConstructs = ceConstructs
+            QueryBodies = queryBodySpans ft exprs
+            JoinRelations = joinRelationSpans ft exprs
+            PointInTimeNames = pointInTimeNames
         }
 
     let mk, whole, argSwaps = mk cx, whole cx, argSwaps cx
