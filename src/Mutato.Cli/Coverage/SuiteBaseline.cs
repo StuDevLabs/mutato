@@ -132,10 +132,15 @@ internal static partial class SuiteBaseline
         // killed mid-pass doesn't take it before it is read.
         using var covFolder = pool.Folder.Fresh();
         var folderBefore = OutputFolderPrint.Take(covFolder.Dir);
-        var covWorker = await pool.SpawnAsync(why: "coverage", folder: covFolder);
+        var covWorker = await pool.SpawnAsync(why: "coverage", folder: covFolder, abort: abort);
         if (covWorker is null)
         {
             firstPhase?.Stop();
+            if (abort.IsCancellationRequested)
+            {
+                // Stopped while it started (a Ctrl-C at a terminal reaches the worker too): the caller says so.
+                return null;
+            }
             await ui.StopAsync();
             SetupLog.Refuse(WorkerPool.StartFailure(pool.LastStartStderr, suite.Project, suite.Selection,
                 Environment.CurrentDirectory));
