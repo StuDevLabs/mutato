@@ -33,7 +33,7 @@ static partial class CscRecovery
         List<CatalogMutant> catalog, RecoveryLedger? ledger, string baseDir, Action<string> log)
     {
         var source = written.ToDictionary(kv => kv.Value, kv => kv.Key, StringComparer.OrdinalIgnoreCase);
-        var reparsed = new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
+        var reparsed = new Dictionary<string, SyntaxTree?>(StringComparer.OrdinalIgnoreCase);
         var badIds = new Dictionary<int, string>();
         var errors = 0;
         foreach (var raw in output.Split('\n').Select(l => l.Trim()).Where(l => l.Contains(": error ")))
@@ -72,13 +72,23 @@ static partial class CscRecovery
                 return null;
             }
 
-            // Pinned on a fresh parse of the text csc read, as the backstop pins on its own re-parse.
+            // Pinned on a fresh parse of the text csc read, as the backstop pins on its own re-parse. Not
+            // in a file with #line directives: csc's line numbers there are the mapped ones, not the text's.
             if (!reparsed.TryGetValue(file, out var read))
             {
-                reparsed[file] = read = CSharpSyntaxTree.ParseText(
-                    tree.ToString(),
-                    (CSharpParseOptions)tree.Options,
-                    file);
+                read = CSharpSyntaxTree.ParseText(tree.ToString(), (CSharpParseOptions)tree.Options, file);
+                if (read.GetRoot().DescendantTrivia().Any(t =>
+                        t.IsKind(SyntaxKind.LineDirectiveTrivia) || t.IsKind(SyntaxKind.LineSpanDirectiveTrivia)))
+                {
+                    read = null;
+                }
+
+                reparsed[file] = read;
+            }
+
+            if (read is null)
+            {
+                return null;
             }
 
             var lines = read.GetText().Lines;

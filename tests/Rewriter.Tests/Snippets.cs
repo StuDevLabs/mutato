@@ -243,7 +243,7 @@ internal static class Snippets
 
         if (cscRecovery)
         {
-            for (var retry = 0; retry <= CscRecovery.MaxRetries; retry++)
+            for (var retry = 1; retry <= CscRecovery.MaxRetries; retry++)
             {
                 var written = mutatedTrees.Keys.ToDictionary(
                     p => p,

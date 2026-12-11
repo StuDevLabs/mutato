@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
@@ -16,6 +17,9 @@ using Microsoft.CodeAnalysis.Text;
 /// for <see cref="AnalyzerConfigOptionsProvider.GlobalOptions"/>, and each file's matching
 /// sections, by path, for a tree or an additional file. Keyed by path rather than by tree, so the
 /// backstop's re-parsed copy of a file gets the same options as the original.</para>
+/// <para>csc compiles a rewritten file from obj/…/mutants/, where neither the project's .editorconfig
+/// files nor the generated global config's per-file sections reach it, so <see cref="Sections"/>
+/// gives each such path back the options its original path has.</para>
 /// </summary>
 static class AnalyzerConfigs
 {
@@ -39,6 +43,51 @@ static class AnalyzerConfigs
         return configs.Count == 0 ? null : new Provider(AnalyzerConfigSet.Create(configs, out _));
     }
 
+    /// <summary>Global config sections, one per file in <paramref name="rewritten"/> (original path to the path csc
+    /// compiles it from), that hold the options the original path has beyond the global ones. Severity keys stay out:
+    /// the mutated compile turns analyzer diagnostics off, and a per-file severity would turn them back on.</summary>
+    public static string Sections(AnalyzerConfigOptionsProvider? options, IReadOnlyDictionary<string, string> rewritten)
+    {
+        if (options is not Provider provider)
+        {
+            return "";
+        }
+
+        var text = new StringBuilder();
+        foreach (var (original, written) in rewritten.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            // A global config's section name is the file's full path, read up to the first `]`, `#` or `;`.
+            var name = written.Replace('\\', '/');
+            if (name.IndexOfAny(['[', ']', '#', ';']) >= 0)
+            {
+                continue;
+            }
+
+            var own = provider.For(original);
+            var keys = own.Keys
+                .Where(k => !k.EndsWith(".severity", StringComparison.OrdinalIgnoreCase)
+                    && !k.StartsWith("dotnet_diagnostic.", StringComparison.OrdinalIgnoreCase)
+                    && !k.StartsWith("dotnet_analyzer_diagnostic.", StringComparison.OrdinalIgnoreCase))
+                .Where(k => !provider.GlobalOptions.TryGetValue(k, out var global) || global != Value(own, k))
+                .Order(StringComparer.Ordinal)
+                .ToList();
+            if (keys.Count == 0)
+            {
+                continue;
+            }
+
+            text.Append('\n').Append('[').Append(name).Append("]\n");
+            foreach (var k in keys)
+            {
+                text.Append(k).Append(" = ").Append(Value(own, k)).Append('\n');
+            }
+        }
+
+        return text.ToString();
+
+        static string Value(AnalyzerConfigOptions o, string key) => o.TryGetValue(key, out var v) ? v : "";
+    }
+
     private sealed class Provider(AnalyzerConfigSet set) : AnalyzerConfigOptionsProvider
     {
         private readonly ConcurrentDictionary<string, AnalyzerConfigOptions> byPath = new(StringComparer.Ordinal);
@@ -52,7 +101,7 @@ static class AnalyzerConfigs
 
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => For(textFile.Path);
 
-        private AnalyzerConfigOptions For(string path) =>
+        public AnalyzerConfigOptions For(string path) =>
             byPath.GetOrAdd(path, p => new Options(set.GetOptionsForSourcePath(p).AnalyzerOptions));
     }
 

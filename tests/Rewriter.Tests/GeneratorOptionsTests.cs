@@ -155,6 +155,84 @@ public class GeneratorOptionsTests
         await Assert.That(catalog.Count).IsEqualTo(before);
     }
 
+    [Test]
+    public async Task An_error_in_a_file_with_line_directives_drops_nothing()
+    {
+        var r = Snippets.Rewrite(Sources, generators: [new RootNamespaceGenerator()], generatorOptions: Options());
+        var text = r.Mutated.SyntaxTrees.Single(t => t.FilePath == "/snippets/Classifier.cs").ToString();
+        var lines = text.Split('\n');
+        var schema = Array.FindIndex(lines, l => l.Contains("IsActive("));
+        var column = lines[schema].IndexOf("IsActive(", StringComparison.Ordinal) + 1;
+        var pristine = r.Pristine.SyntaxTrees.Where(t => t.FilePath == "/snippets/Classifier.cs")
+            .ToDictionary(t => t.FilePath, t => t);
+        var written = new Dictionary<string, string>
+        {
+            ["/snippets/Classifier.cs"] = "/snippets/mutants/Classifier.cs"
+        };
+
+        int Dropped(string source, int line)
+        {
+            var mutated = new Dictionary<string, SyntaxTree>
+            {
+                ["/snippets/Classifier.cs"] = CSharpSyntaxTree.ParseText(
+                    source,
+                    Snippets.ParseOpts,
+                    "/snippets/Classifier.cs")
+            };
+            return CscRecovery.DropRejected(
+                $"/snippets/mutants/Classifier.cs({line},{column}): error CS0029: Cannot implicitly convert type",
+                written, mutated, pristine, r.Catalog.ToList(), null, "/", _ =>
+                {
+                });
+        }
+
+        // The same position pins a mutant in the plain text, so only the directive stops it.
+        await Assert.That(Dropped(text, schema + 1)).IsGreaterThan(0);
+        await Assert.That(Dropped("#line 500\n" + text, schema + 2)).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_rewritten_file_gets_its_own_options_back_at_the_path_csc_compiles_it_from()
+    {
+        var dir = Directory.CreateTempSubdirectory("mutato-analyzerconfig-").FullName;
+        var source = Path.Combine(dir, "src", "Lib.cs");
+        var written = Path.Combine(dir, "obj", "mutants", "Lib.cs");
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(written)!);
+        var global = Path.Combine(dir, "Lib.GeneratedMSBuildEditorConfig.editorconfig");
+        File.WriteAllText(
+            global,
+            $"is_global = true\nbuild_property.RootNamespace = Probe\n\n[{source}]\nbuild_metadata.Compile.Flag = on\n");
+        var editorconfig = Path.Combine(dir, ".editorconfig");
+        File.WriteAllText(
+            editorconfig,
+            "root = true\n\n[*.cs]\nstyle_key = from_editorconfig\ndotnet_analyzer_diagnostic.category-Style.severity = error\n");
+        var options = AnalyzerConfigs.Load([global, editorconfig], _ =>
+        {
+        });
+
+        // What the mutated compile reads: the same configs, the cut-off .editorconfig beside the
+        // rewritten file, and the sections in the wrapper's own global config.
+        var cut = Path.Combine(dir, "obj", "mutants", ".editorconfig");
+        File.WriteAllText(cut, "root = true\n");
+        var own = Path.Combine(dir, "obj", "mutants", "cscmut.globalconfig");
+        File.WriteAllText(
+            own,
+            "is_global = true\n" + AnalyzerConfigs.Sections(
+                options,
+                new Dictionary<string, string> { [source] = written }));
+        var mutatedCompile = AnalyzerConfigs.Load([global, editorconfig, cut, own], _ =>
+        {
+        })!;
+        var there = mutatedCompile.GetOptions(CSharpSyntaxTree.ParseText("", path: written));
+
+        await Assert.That(there.TryGetValue("build_metadata.Compile.Flag", out var flag) ? flag : null).IsEqualTo("on");
+        await Assert.That(there.TryGetValue("style_key", out var style) ? style : null).IsEqualTo("from_editorconfig");
+        await Assert.That(there.TryGetValue("build_property.RootNamespace", out var ns) ? ns : null).IsEqualTo("Probe");
+        await Assert.That(there.TryGetValue("dotnet_analyzer_diagnostic.category-Style.severity", out _)).IsFalse()
+            .Because("a per-file severity would turn analyzer diagnostics back on in the mutated compile");
+    }
+
     private sealed class RootNamespaceGenerator : IIncrementalGenerator
     {
         public void Initialize(IncrementalGeneratorInitializationContext context) =>

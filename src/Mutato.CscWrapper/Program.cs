@@ -93,7 +93,13 @@ try
         return Passthrough(argv);
     }
 
-    var (comp, compOptions, refs, pathToTree, generatorRun) = LoadCompilation(parsed, allSources, baseDir);
+    // The options csc hands the generators, for the in-process compilation's generator pass, and
+    // again for the rewritten files at the paths csc compiles them from (WriteResponseFile).
+    var analyzerOptions = AnalyzerConfigs.Load(
+        parsed.AnalyzerConfigPaths.Select(p => Path.GetFullPath(p, baseDir)),
+        Log);
+    var (comp, compOptions, refs, pathToTree, generatorRun) =
+        LoadCompilation(parsed, allSources, baseDir, analyzerOptions);
 
     // Where the rewritten sources (plus the injected runtime, the analyzer config and the
     // rewritten rsp) land: a `mutants/` folder inside csc's OWN intermediate output directory
@@ -165,7 +171,10 @@ try
     }
 
     var newRsp = WriteResponseFile(rspToken, rewrittenMap, runtime.InjectedPath, runtime.Dll, mutantDir, baseDir,
-        request.Optimize);
+        request.Optimize, analyzerOptions);
+    // Read before the retries below, which may take every file back to its original text: the
+    // compile they make still carries the injected runtime, so a failure there is still a bail.
+    var rewroteAny = rewrittenMap.Count > 0;
 
     // Emit the mutant catalog (path resolved above) and its recovery record.
     if (catPath is not null)
@@ -203,7 +212,7 @@ try
     {
         rewrittenMap = WriteMutatedSources(mutatedTrees, pathToTree, mutantDir, baseDir);
         newRsp = WriteResponseFile(rspToken, rewrittenMap, runtime.InjectedPath, runtime.Dll, mutantDir, baseDir,
-            request.Optimize);
+            request.Optimize, analyzerOptions);
         if (catPath is not null)
         {
             MutantCatalog.Write(catPath, catalog);
@@ -226,7 +235,7 @@ try
     // Guarded on having actually rewritten something: with nothing rewritten the retry
     // would fail identically, and the user's own diagnostics must reach them. Unless the
     // injected runtime is what failed: the original sources don't carry it.
-    if (code != 0 && (rewrittenMap.Count > 0 || injectedError is not null))
+    if (code != 0 && (rewroteAny || injectedError is not null))
     {
         // Deliberately NOT replayed: csc's task scrapes tool output for error-shaped
         // lines, so replaying a failed attempt would fail the build we just rescued.
@@ -449,7 +458,8 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
 // whole point: operand types are KNOWN, so `x != null` is never confused with
 // `x < 0`, and string `+` is not mutated as arithmetic.
 (CSharpCompilation Comp, CSharpCompilationOptions Options, List<MetadataReference> Refs, Dictionary<string, SyntaxTree> PathToTree, GeneratorRun? GeneratorRun) LoadCompilation(
-    CSharpCommandLineArguments parsed, List<string> allSources, string baseDir)
+    CSharpCommandLineArguments parsed, List<string> allSources, string baseDir,
+    Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider? analyzerOptions)
 {
     var parseOptions = parsed.ParseOptions;
     var phase = Stopwatch.StartNew();
@@ -511,7 +521,13 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
     phase.Restart();
     // Add generator output (LoggerMessage partials etc.) so the semantic model and the
     // backstop see the same program csc will compile — see Generators for the failure mode.
-    (comp, var generatorRun) = Generators.Run(comp, parsed, baseDir, (CSharpParseOptions)parseOptions, Log);
+    (comp, var generatorRun) = Generators.Run(
+        comp,
+        parsed,
+        baseDir,
+        (CSharpParseOptions)parseOptions,
+        analyzerOptions,
+        Log);
     Log($"[csc-mutato] phase generators {phase.ElapsedMilliseconds}ms");
     trace["generators_ms"] = phase.ElapsedMilliseconds;
 
@@ -580,7 +596,8 @@ Dictionary<string, string> WriteMutatedSources(Dictionary<string, SyntaxTree> mu
 // Rebuild the response file: swap each user source token for its mutated copy,
 // append the injected runtime. Everything else (refs/options) stays byte-identical.
 string WriteResponseFile(string rspToken, Dictionary<string, string> rewrittenMap, string? injectedRuntimePath,
-    string? runtimeDll, string mutantDir, string baseDir, bool optimize)
+    string? runtimeDll, string mutantDir, string baseDir, bool optimize,
+    Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider? analyzerOptions)
 {
     var rspPath = rspToken.Substring(1);
     var rspText = File.ReadAllText(rspPath).TrimStart('﻿');
@@ -630,7 +647,10 @@ string WriteResponseFile(string rspToken, Dictionary<string, string> rewrittenMa
     // aren't gated by diagnostic severity), so generated symbols the compile depends on are
     // unaffected.
     var globalCfg = Path.Combine(mutantDir, "cscmut.globalconfig");
-    File.WriteAllText(globalCfg, "is_global = true\ndotnet_analyzer_diagnostic.severity = none\n");
+    // Each rewritten file also gets back, at its mutants/ path, the options its own path has, so the
+    // generators see the same per-file options here as in the in-process compilation.
+    File.WriteAllText(globalCfg, "is_global = true\ndotnet_analyzer_diagnostic.severity = none\n"
+        + AnalyzerConfigs.Sections(analyzerOptions, rewrittenMap));
     newTokens.Add(Quote("/analyzerconfig:" + globalCfg));
 
     // The rewritten sources now live INSIDE the project tree (obj/…/mutants), so the
