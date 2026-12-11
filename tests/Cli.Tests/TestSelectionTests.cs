@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Mutato.Cli;
 
 namespace Cli.Tests;
@@ -80,6 +78,27 @@ public class TestSelectionTests
         await Assert.That(a.Describe()).IsEqualTo("--test-class A,B,C --exclude-test-class D");
         await Assert.That(a.WorkerArgs().ToArray())
             .IsEquivalentTo(new[] { "--test-class", "A,B,C", "--exclude-test-class", "D" });
+    }
+
+    /// <summary>A comma in the constructor data or type arguments a pattern spells is the name's own, so a pattern
+    /// copied from a host's class name stays one pattern, and draws no "matches no test class" warning for a piece of
+    /// it.</summary>
+    [Test]
+    public async Task A_comma_inside_brackets_or_quotes_is_no_separator()
+    {
+        var s = TestSelection.From(
+            "Fixture<Int32, String>, Other",
+            "SlowTests(SharedFixture, OtherFixture),Rows(\"a,b)\", 1),Last")!;
+        await Assert.That(s.Include).IsEquivalentTo(new[] { "Fixture<Int32, String>", "Other" });
+        await Assert.That(s.Exclude)
+            .IsEquivalentTo(new[] { "SlowTests(SharedFixture, OtherFixture)", "Rows(\"a,b)\", 1)", "Last" });
+        await Assert.That(s.Unmatched([
+            "App.Tests.Fixture`2", "App.Tests.Other", "App.Tests.SlowTests", "App.Tests.Rows", "App.Tests.Last",
+        ])).IsEmpty();
+        // The worker re-reads the joined lists into the same patterns.
+        var worker = s.WorkerArgs().ToArray();
+        var again = TestSelection.From(worker[1], worker[3])!;
+        await Assert.That(again.Key()).IsEqualTo(s.Key());
     }
 
     [Test]
@@ -240,143 +259,6 @@ public class TestSelectionTests
     public class NestedFixture;
 
     public abstract class AbstractFixture;
-
-    /// <summary>A type holds tests when a method of its own or of a class it derives from carries an attribute that
-    /// isn't the runtime's or a compiler's. One that holds none, such as a message type nested in a test class, stays
-    /// out of a runner's filter, where its name could clash with another's, but is still a class a pattern can name.
-    /// </summary>
-    [Test]
-    public async Task Test_classes_are_the_candidates_that_may_hold_tests()
-    {
-        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "candidates", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        try
-        {
-            var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-                .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
-            var opts = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
-                nullableContextOptions: NullableContextOptions.Enable);
-            var framework = Path.Combine(dir, "Framework.dll");
-            Emit(CSharpCompilation.Create("Framework", [CSharpSyntaxTree.ParseText(Framework)], refs, opts), framework);
-            refs.Add(MetadataReference.CreateFromFile(framework));
-            var suite = Path.Combine(dir, "Suite.Tests.dll");
-            Emit(CSharpCompilation.Create("Suite.Tests", [CSharpSyntaxTree.ParseText(Suite)], refs, opts), suite);
-
-            await Assert.That(TestSelection.TestClasses(suite).Order(StringComparer.Ordinal)).IsEquivalentTo(
-                new[]
-                {
-                    "App.Tests.ClosedGeneric",
-                    "App.Tests.Derived",
-                    "App.Tests.FastTests",
-                    "App.Tests.FastTests+Nested",
-                    "App.Tests.FrameworkDerived",
-                    "App.Tests.Generic`1",
-                    "App.Tests.LocalAttribute",
-                    "App.Tests.Module",
-                    "App.Tests.Rows",
-                },
-                TUnit.Assertions.Enums.CollectionOrdering.Matching);
-            await Assert.That(TestSelection.CandidateClasses(suite)).Contains("App.Tests.FastTests+Payload");
-            await Assert.That(TestSelection.CandidateClasses(suite)).Contains("App.Tests.Helper");
-        }
-        finally
-        {
-            Directory.Delete(dir, recursive: true);
-        }
-
-        static void Emit(CSharpCompilation compilation, string path)
-        {
-            var result = compilation.Emit(path);
-            if (!result.Success)
-            {
-                throw new InvalidOperationException(string.Join("\n", result.Diagnostics));
-            }
-        }
-    }
-
-    private const string Framework = """
-        namespace Fake
-        {
-            public sealed class TestAttribute : System.Attribute;
-            public sealed class RowsAttribute<T> : System.Attribute;
-            public abstract class FixtureBase
-            {
-                [Test] public void Inherited() { }
-            }
-        }
-        """;
-
-    private const string Suite = """
-        using System.Threading.Tasks;
-        using Fake;
-
-        namespace App.Tests
-        {
-            public class FastTests
-            {
-                [Test] public void Adds() { }
-
-                // Hold no test: the compiler's own attributes on a record's members don't make one.
-                public sealed class Payload;
-                public sealed record Message(int Id, string? Text);
-
-                public class Nested
-                {
-                    [Test] public void Runs() { }
-                }
-            }
-
-            public class Rows
-            {
-                [Rows<int>] public void Each(int row) { }
-            }
-
-            public sealed class OwnAttribute : System.Attribute;
-
-            public class LocalAttribute
-            {
-                [Own] public void Marked() { }
-            }
-
-            public abstract class Base
-            {
-                [Test] public void FromBase() { }
-            }
-
-            public class Derived : Base;
-
-            public class Generic<T>
-            {
-                [Test] public void Typed() { }
-            }
-
-            public class ClosedGeneric : Generic<int>;
-
-            // Its tests may be in a base class of another assembly.
-            public class FrameworkDerived : FixtureBase;
-
-            public static class Module
-            {
-                [Test] public static void Static() { }
-            }
-
-            // Nothing but the compiler's attributes: an async method's state machine, nullable annotations.
-            public class Helper
-            {
-                public async Task<string?> Later(string? s)
-                {
-                    await Task.Yield();
-                    return s;
-                }
-            }
-
-            public class Failure : System.Exception;
-
-            public class Local<T>;
-
-            public class ClosedLocal : Local<int>;
-        }
-        """;
 
     /// <summary>A pattern no class in the run's test assemblies matches is named, so a typo, or a TUnit test id given
     /// as a class (as a slow-test hint names them), doesn't go unnoticed: an exclude that matches nothing leaves nothing

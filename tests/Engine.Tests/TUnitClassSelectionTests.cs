@@ -2,13 +2,12 @@ namespace Engine.Tests;
 
 /// <summary>
 /// <c>--exclude-test-class</c> on a TUnit suite, end to end: a pattern matches a class by its type, not by the name
-/// TUnit gives a class that takes constructor data (<c>SlowTests(SharedFixture)</c>); a type that holds no test has no
-/// place in the cold runs' tree filter, where its name could clash with another's; and that filter names a nested
-/// test class as TUnit does, <c>FastTests+SeedTests</c>, so the cold runs reach it.
+/// TUnit gives a class that takes constructor data (<c>SlowTests(SharedFixture)</c>); and the cold runs' tree filter
+/// names a nested class as TUnit does, by its nesting, so a nested test class (<c>FastTests+SeedTests</c>) is reached
+/// and a test-less nested type whose name repeats in a left-out class (<c>Payload</c>) is no clash.
 ///
-/// Revert check: matching TUnit's type name with its data, keeping test-less types in the filter's classes, or naming a
-/// nested class by its bare name each fails a row: SlowTests runs and the baseline is red, the run refuses the filter,
-/// or Seed's cold mutant survives.
+/// Revert check: matching TUnit's type name with its data, or naming a nested class by its bare name, fails a row:
+/// SlowTests runs and the baseline is red, or the run refuses the filter and Seed's cold mutant isn't reached.
 /// </summary>
 public class TUnitClassSelectionTests
 {

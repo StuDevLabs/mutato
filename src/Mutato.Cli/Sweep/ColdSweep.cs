@@ -62,7 +62,7 @@ internal static class ColdSweep
         // ColdViaWorker host takes the selection inside its recipe instead.
         var execFilter = selection is null || TestHostRegistry.Info(effHost).ColdViaWorker
             ? Array.Empty<string>()
-            : TestHostRegistry.ColdExecFilterArgs(testDir, selection, TestSelection.TestClasses(tests));
+            : TestHostRegistry.ColdExecFilterArgs(testDir, selection, TestSelection.CandidateClasses(tests));
 
         var coldGate = new SemaphoreSlim(slots);
         // Fresh workers trying a cold mutant's likely killers at once, a quarter of the cold slots: enough to keep

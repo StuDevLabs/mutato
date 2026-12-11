@@ -48,13 +48,56 @@ internal sealed class TestSelection
 
     public static TestSelection? From(string? include, string? exclude) => From([include], [exclude]);
 
-    /// <summary>The patterns in comma-separated values, trimmed, empties and repeats dropped.</summary>
+    /// <summary>The patterns in comma-separated values, trimmed, empties and repeats dropped. A comma inside brackets,
+    /// or inside a quoted value within them, belongs to the name it is in, not between two patterns: the constructor
+    /// data a host prints after a class (<c>SlowTests(SharedFixture, OtherFixture)</c>, <c>Rows("a,b")</c>) and the
+    /// type arguments of a generic one (<c>Fixture&lt;Int32, String&gt;</c>).</summary>
     public static IReadOnlyList<string> Split(IEnumerable<string?>? values) =>
         [
-            .. (values ?? []).SelectMany(
-                v => (v ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).Distinct(
-                StringComparer.Ordinal)
+            .. (values ?? []).SelectMany(v => SplitOne(v ?? "")).Select(p => p.Trim()).Where(p => p.Length > 0)
+                .Distinct(StringComparer.Ordinal)
         ];
+
+    private static IEnumerable<string> SplitOne(string value)
+    {
+        var start = 0;
+        var depth = 0;
+        char? quote = null;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (quote is not null)
+            {
+                if (c == '\\')
+                {
+                    i++; // an escaped character, a quote among them
+                }
+                else if (c == quote)
+                {
+                    quote = null;
+                }
+            }
+            else if (depth > 0 && c is '"' or '\'')
+            {
+                quote = c;
+            }
+            else if (c is '(' or '<' or '[')
+            {
+                depth++;
+            }
+            else if (c is ')' or '>' or ']')
+            {
+                depth = Math.Max(depth - 1, 0);
+            }
+            else if (c == ',' && depth == 0)
+            {
+                yield return value[start..i];
+                start = i + 1;
+            }
+        }
+
+        yield return value[start..];
+    }
 
     /// <summary>Whether a test of this class is in the selection. A test whose class its host can't name is in it
     /// only when nothing is included by name, since no pattern can be said to match it.</summary>
@@ -256,7 +299,7 @@ internal sealed class TestSelection
     }
 
     /// <summary>xUnit's native console arguments (<c>-class</c>, <c>-class-</c>) that run exactly this selection,
-    /// resolved over <paramref name="classes"/> (<see cref="TestClasses"/>). Exact names only: xUnit's own
+    /// resolved over <paramref name="classes"/> (<see cref="CandidateClasses"/>). Exact names only: xUnit's own
     /// wildcards work at the ends of a name and nowhere else. -class is an OR and -class- an AND, so either list
     /// alone runs exactly the selection; the shorter keeps the command line short. -class- arrived in xUnit v3 2.0,
     /// so an older suite always gets the include list.</summary>
@@ -351,26 +394,16 @@ internal sealed class TestSelection
 
     /// <summary>
     /// Every type in the test assembly that could hold tests, as a runner names it (<c>Ns.Outer+Inner</c>), read
-    /// from metadata so nothing is loaded: the universe a selection's patterns are checked against. Compiler-generated
+    /// from metadata so nothing is loaded: the universe a cold exec's class list is resolved over. Compiler-generated
     /// types, interfaces and abstract classes are left out; a static class stays, since a framework may run static
     /// test methods.
     /// </summary>
-    public static IReadOnlyList<string> CandidateClasses(string testDll) => Classes(testDll, holdingTests: false);
-
-    /// <summary>
-    /// The <see cref="CandidateClasses"/> that may hold tests (<see cref="MayHoldTests"/>): the universe a runner's
-    /// class filter is resolved over. A message or DTO type nested in a test class has no place in a filter, where
-    /// its name could clash with another of the same name.
-    /// </summary>
-    public static IReadOnlyList<string> TestClasses(string testDll) => Classes(testDll, holdingTests: true);
-
-    private static List<string> Classes(string testDll, bool holdingTests)
+    public static IReadOnlyList<string> CandidateClasses(string testDll)
     {
         using var stream = File.OpenRead(testDll);
         using var pe = new PEReader(stream);
         var md = pe.GetMetadataReader();
         var names = new List<string>();
-        var holdsTests = new Dictionary<TypeDefinitionHandle, bool>();
         foreach (var handle in md.TypeDefinitions)
         {
             var type = md.GetTypeDefinition(handle);
@@ -381,7 +414,7 @@ internal sealed class TestSelection
                 continue;
             }
 
-            if ((!holdingTests || MayHoldTests(md, handle, holdsTests)) && FullName(md, type) is { } name)
+            if (FullName(md, type) is { } name)
             {
                 names.Add(name);
             }
@@ -389,114 +422,6 @@ internal sealed class TestSelection
 
         return names;
     }
-
-    /// <summary>
-    /// Whether a type may hold tests: one of its methods, or of a class it derives from, carries an attribute that
-    /// isn't the runtime's or a compiler's. Every framework marks a test with an attribute on its method
-    /// (<c>[Test]</c>, <c>[Fact]</c>, <c>[TestMethod]</c>, or one derived from them), so a type with none holds no
-    /// test. Where it can't tell, it says yes: a base class from another assembly that isn't the runtime's may hold
-    /// tests the type inherits, and an attribute whose type it can't read may be a test's. A wrong yes only keeps a
-    /// type in a filter; a wrong no would leave a test class out of it.
-    /// </summary>
-    private static bool MayHoldTests(MetadataReader md, TypeDefinitionHandle handle,
-        Dictionary<TypeDefinitionHandle, bool> known)
-    {
-        if (known.TryGetValue(handle, out var holds))
-        {
-            return holds;
-        }
-
-        known[handle] = false; // a base-type cycle isn't valid metadata, but must not recurse forever
-        var type = md.GetTypeDefinition(handle);
-        holds = type.GetMethods().Any(m => md.GetMethodDefinition(m).GetCustomAttributes()
-                .Any(a => !IsPlatform(NamespaceOf(md, AttributeType(md, md.GetCustomAttribute(a))))))
-            || BaseMayHoldTests(md, type.BaseType, known);
-        known[handle] = holds;
-        return holds;
-    }
-
-    private static bool BaseMayHoldTests(MetadataReader md, EntityHandle baseType,
-        Dictionary<TypeDefinitionHandle, bool> known)
-    {
-        if (baseType.IsNil)
-        {
-            return false; // System.Object itself, or an interface
-        }
-
-        var definition = GenericDefinition(md, baseType);
-        return definition.Kind == HandleKind.TypeDefinition
-            ? MayHoldTests(md, (TypeDefinitionHandle)definition, known)
-            : !IsPlatform(NamespaceOf(md, definition));
-    }
-
-    /// <summary>The type an attribute's constructor belongs to.</summary>
-    private static EntityHandle AttributeType(MetadataReader md, CustomAttribute attribute) =>
-        attribute.Constructor.Kind switch
-        {
-            HandleKind.MethodDefinition => md.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor)
-                .GetDeclaringType(),
-            HandleKind.MemberReference => md.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent,
-            _ => default,
-        };
-
-    /// <summary>The namespace a type is in (its outermost type's, when nested); null when it can't be read.</summary>
-    private static string? NamespaceOf(MetadataReader md, EntityHandle type)
-    {
-        switch (type.Kind)
-        {
-            case HandleKind.TypeDefinition:
-                var def = md.GetTypeDefinition((TypeDefinitionHandle)type);
-                while (!def.GetDeclaringType().IsNil)
-                {
-                    def = md.GetTypeDefinition(def.GetDeclaringType());
-                }
-
-                return md.GetString(def.Namespace);
-            case HandleKind.TypeReference:
-                var reference = md.GetTypeReference((TypeReferenceHandle)type);
-                while (reference.ResolutionScope.Kind == HandleKind.TypeReference)
-                {
-                    reference = md.GetTypeReference((TypeReferenceHandle)reference.ResolutionScope);
-                }
-
-                return md.GetString(reference.Namespace);
-            case HandleKind.TypeSpecification:
-                return GenericDefinition(md, type) is { IsNil: false } generic ? NamespaceOf(md, generic) : null;
-            default:
-                return null;
-        }
-    }
-
-    /// <summary>The generic type a type specification instantiates (<c>Base&lt;int&gt;</c> → <c>Base`1</c>); the
-    /// type itself when it is no specification, nil when it is some other one.</summary>
-    private static EntityHandle GenericDefinition(MetadataReader md, EntityHandle type)
-    {
-        if (type.Kind != HandleKind.TypeSpecification)
-        {
-            return type;
-        }
-
-        try
-        {
-            var blob = md.GetBlobReader(md.GetTypeSpecification((TypeSpecificationHandle)type).Signature);
-            return blob.ReadSignatureTypeCode() == SignatureTypeCode.GenericTypeInstance
-                && blob.ReadSignatureTypeCode() == SignatureTypeCode.TypeHandle
-                ? blob.ReadTypeHandle()
-                : default;
-        }
-        catch (BadImageFormatException)
-        {
-            return default;
-        }
-    }
-
-    /// <summary>Whether a namespace is the runtime's or a compiler's: the attributes a compiler puts on any method
-    /// (nullability, async state machines, F#'s compilation mapping) and the base types of plain types. A namespace
-    /// that can't be read isn't.</summary>
-    private static bool IsPlatform(string? ns) => ns is not null
-        && (ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal)
-            || ns.StartsWith("Microsoft.FSharp.", StringComparison.Ordinal)
-            || ns == "Microsoft.CodeAnalysis");
 
     private static string? FullName(MetadataReader md, TypeDefinition type)
     {
