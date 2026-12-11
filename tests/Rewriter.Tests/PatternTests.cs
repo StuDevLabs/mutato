@@ -515,6 +515,59 @@ public class PatternReviewTests
             .Because(r.Dump());
     }
 
+    // `kind is Kind.A` parses as the older binary `is`, but a name that binds to no type
+    // binds as a constant: the test is `kind == Kind.A`, not `kind is Kind`. Its flip
+    // negates the constant, so a value that misses it now matches.
+    private const string NamedConstants = """
+        namespace Probe;
+
+        public enum Kind { A, B }
+
+        public static class Api
+        {
+            private const int Limit = 3;
+
+            public static int Score(Kind kind) => kind is Kind.A ? 2 : 1;
+            public static int ScoreMaybe(Kind? kind) => kind is Kind.A ? 2 : 1;
+            public static int ScoreObject(object o) => o is Kind.A ? 2 : 1;
+            public static int AtLimit(int n) => n is Limit ? 2 : 1;
+        }
+        """;
+
+    [Test]
+    public async Task A_binary_is_against_a_named_constant_flips_the_constant_not_its_type()
+    {
+        var r = Snippets.Rewrite(NamedConstants);
+        await Snippets.AssertMutatedCompiles(r);
+
+        await Assert.That(Rows(r, "Score")).IsEquivalentTo(new[] { "Pattern | is -> is not | not Kind.A" })
+            .Because(r.Dump());
+        await Assert.That(Rows(r, "ScoreMaybe")).IsEquivalentTo(new[] { "Pattern | is -> is not | not Kind.A" })
+            .Because(r.Dump());
+        await Assert.That(Rows(r, "ScoreObject")).IsEquivalentTo(new[] { "Pattern | is -> is not | not Kind.A" })
+            .Because(r.Dump());
+        await Assert.That(Rows(r, "AtLimit")).IsEquivalentTo(new[] { "Pattern | is -> is not | not Limit" })
+            .Because(r.Dump());
+
+        var asm = r.LoadMutated();
+        var kindB = Enum.ToObject(asm.GetType("Probe.Kind")!, 1);
+
+        int Call(string m, object? arg) => (int)Snippets.Call(asm, "Probe.Api", m, arg)!;
+
+        int Flipped(string m, object? arg) =>
+            Activation.With(r.In(m).Single(x => x.Category == "Pattern").Id, () => Call(m, arg));
+
+        foreach (var m in new[] { "Score", "ScoreMaybe", "ScoreObject" })
+        {
+            await Assert.That(Call(m, kindB)).IsEqualTo(1).Because(m);
+            await Assert.That(Flipped(m, kindB)).IsEqualTo(2).Because(m);
+        }
+
+        await Assert.That(Flipped("ScoreMaybe", null)).IsEqualTo(2);
+        await Assert.That(Call("AtLimit", 5)).IsEqualTo(1);
+        await Assert.That(Flipped("AtLimit", 5)).IsEqualTo(2);
+    }
+
     private const string TypeTestCompatibility = """
         namespace Probe;
 
