@@ -575,18 +575,25 @@ let private composeOps =
 
 /// FSharp.Core functions that, as a composition operand, make the swap either a compile error
 /// or the same function: a swapped composition keeps its pinned type only when both operands
-/// are `A -> A` for one `A`. `id` swaps to itself; `not` would need its partner to be
-/// `bool -> bool`, where a predicate composed with it is `'a -> bool`; the rest are never
-/// `A -> A`.
+/// are `A -> A` for one `A`. `id` swaps to itself; the rest are never `A -> A`.
 let private composeFixedShapeFns =
-    HashSet<string>([ "not"; "id"; "ignore"; "string"; "box"; "fst"; "snd"; "hash"; "isNull" ], StringComparer.Ordinal)
+    HashSet<string>([ "id"; "ignore"; "string"; "box"; "fst"; "snd"; "hash"; "isNull" ], StringComparer.Ordinal)
 
-/// A composition operand that is never `A -> A` without types: a bare union case or
-/// constructor (`Some`, `Ok`, `Uri`), which builds a value of another type than it takes, or
-/// one of `composeFixedShapeFns`.
-let rec private neverSwapsInComposition (e: SynExpr) =
-    match e with
-    | SynExpr.Paren(inner, _, _, _) -> neverSwapsInComposition inner
+/// The typed tier's key for `bool -> bool`, the one partner `not` swaps with.
+let private boolEndomorphismKey = "(System.Boolean -> System.Boolean)"
+
+/// Does `operand`, composed with `partner`, rule the swap out? A bare union case or
+/// constructor (`Some`, `Ok`, `Uri`) builds a value of another type than it takes, and
+/// `composeFixedShapeFns` never fit. `not` fits only a `bool -> bool` partner, which takes the
+/// typed tier to show: without it the partner is almost always a predicate, `'a -> bool`.
+let private blocksCompositionSwap (typeIndex: TypeIndex) (operand: SynExpr) (partner: SynExpr) =
+    let rec bare (e: SynExpr) =
+        match e with
+        | SynExpr.Paren(inner, _, _, _) -> bare inner
+        | _ -> e
+
+    match bare operand with
+    | SynExpr.Ident id when id.idText = "not" -> typeIndex.TryType (bare partner).Range <> Some boolEndomorphismKey
     | SynExpr.Ident id -> Char.IsUpper id.idText.[0] || composeFixedShapeFns.Contains id.idText
     | _ -> false
 
@@ -1856,6 +1863,62 @@ let private bindingName (b: SynBinding) =
     | SynPat.Named(ident = SynIdent(id, _)) -> Some id.idText
     | _ -> None
 
+/// How far an annotated name reaches: a pattern's name through the binding it is a parameter
+/// of, a value's through the binding that holds it, a record field's through the file.
+type private AnnotationReach =
+    | Pattern = 0
+    | Value = 1
+    | Field = 2
+
+/// A name annotated with a type, the span where that annotation is the name's, and whether the
+/// type is a point in time.
+type private Annotation =
+    {
+        Name: string
+        IsPointInTime: bool
+        Start: int
+        End: int
+    }
+
+let private annotationScopes
+    (bindings: ResizeArray<Scope>)
+    (annotated: ResizeArray<string * bool * AnnotationReach * int * int>)
+    : Annotation list =
+    let innermost (holds: Scope -> bool) =
+        bindings
+        |> Seq.filter holds
+        |> Seq.sortBy (fun b -> b.End - b.Start)
+        |> Seq.tryHead
+        |> Option.map (fun b -> b.Start, b.End)
+        |> Option.defaultValue (0, Int32.MaxValue)
+
+    [
+        for name, isPointInTime, reach, s, e in annotated do
+            let start, finish =
+                match reach with
+                | AnnotationReach.Pattern -> innermost (fun b -> b.Start <= s && e <= b.End)
+                | AnnotationReach.Value -> innermost (fun b -> b.Start <= s && e <= b.End && (b.Start, b.End) <> (s, e))
+                | _ -> 0, Int32.MaxValue
+
+            {
+                Name = name
+                IsPointInTime = isPointInTime
+                Start = start
+                End = finish
+            }
+    ]
+
+/// Is `name`, used at offset `off`, annotated as a point in time? The innermost annotation of
+/// the name that reaches `off` decides, so a shadowing one of another type wins.
+let private isPointInTimeName (ft: FileText) (annotations: Annotation list) (name: string) (m: Range) =
+    let off = offsetAt ft m.StartLine m.StartColumn
+
+    annotations
+    |> List.filter (fun a -> a.Name = name && a.Start <= off && off <= a.End)
+    |> List.sortBy (fun a -> a.End - a.Start)
+    |> List.tryHead
+    |> Option.exists (fun a -> a.IsPointInTime)
+
 // ---------- AST walk ----------
 // Reflection-based generic traversal: enumerates every SynExpr without hand-writing
 // the ~60-case walker (future FCS constructors can't be silently missed). Deliberate
@@ -1873,7 +1936,7 @@ let private collectExprsAndBindings
       HashSet<int * int> *
       HashSet<int * int> *
       ResizeArray<string * int * int> *
-      HashSet<string>
+      Annotation list
     =
     let exprs = ResizeArray<SynExpr>()
     let bindings = ResizeArray<Scope>()
@@ -1909,17 +1972,17 @@ let private collectExprsAndBindings
     // silently regeneralises the binding from `('a->'b) -> ('b->'c) -> ('a->'c)` to
     // `('a->'a) -> ('a->'a) -> ('a->'a)`. `inline` bodies never get here (skipped below).
     let unpinned = HashSet<int * int>()
-    // Names this file annotates as a DateTime, DateTimeOffset or TimeOnly — parameters, values
-    // and record fields — and every other annotated name, so a name annotated both ways is
-    // left out instead of guessed at.
-    let pointInTimeNames = HashSet<string>(StringComparer.Ordinal)
-    let otherAnnotatedNames = HashSet<string>(StringComparer.Ordinal)
+    // Every name this file annotates with a type, for the point-in-time screen: where the
+    // annotation sits, and how far its name reaches, which `annotationScopes` works out once
+    // every binding is known.
+    let annotated = ResizeArray<string * bool * AnnotationReach * int * int>()
 
-    let noteAnnotation (name: string) (ty: SynType) =
-        if isPointInTimeType ty then
-            pointInTimeNames.Add name |> ignore
-        else
-            otherAnnotatedNames.Add name |> ignore
+    let noteAnnotation (name: string) (ty: SynType) (reach: AnnotationReach) (m: Range) =
+        let s = offsetAt ft m.StartLine m.StartColumn
+        let e = offsetAt ft m.EndLine m.EndColumn
+
+        if s >= 0 && e > s then
+            annotated.Add(name, isPointInTimeType ty, reach, s, e)
 
     let stack = Stack<obj>()
     stack.Push(box root)
@@ -2100,7 +2163,8 @@ let private collectExprsAndBindings
 
                     match b, ri with
                     | SynBinding(headPat = SynPat.Named(ident = SynIdent(id, _))),
-                      Some(SynBindingReturnInfo(typeName = ty)) -> noteAnnotation id.idText ty
+                      Some(SynBindingReturnInfo(typeName = ty)) ->
+                        noteAnnotation id.idText ty AnnotationReach.Value b.RangeOfBindingWithRhs
                     | _ -> ()
 
                     let m = b.RangeOfBindingWithRhs
@@ -2174,13 +2238,15 @@ let private collectExprsAndBindings
                 pushFields mc
             | :? SynPat as p ->
                 match p with
-                | SynPat.Typed(SynPat.Named(ident = SynIdent(id, _)), ty, _) -> noteAnnotation id.idText ty
+                | SynPat.Typed(SynPat.Named(ident = SynIdent(id, _)), ty, m) ->
+                    noteAnnotation id.idText ty AnnotationReach.Pattern m
                 | _ -> ()
 
                 pushFields p
             | :? SynField as f ->
                 match f with
-                | SynField(idOpt = Some id; fieldType = ty) -> noteAnnotation id.idText ty
+                | SynField(idOpt = Some id; fieldType = ty; range = m) ->
+                    noteAnnotation id.idText ty AnnotationReach.Field m
                 | _ -> ()
 
                 pushFields f
@@ -2197,8 +2263,7 @@ let private collectExprsAndBindings
                 elif t.Assembly = compilerAsm || FSharpType.IsUnion t || FSharpType.IsTuple t then
                     pushFields o
 
-    pointInTimeNames.ExceptWith otherAnnotatedNames
-    exprs, bindings, guards, unpinned, excluded, pointInTimeNames
+    exprs, bindings, guards, unpinned, excluded, annotationScopes bindings annotated
 
 /// Spans a re-indent must never touch, found by one lex of the source: a token whose
 /// TEXT spans lines and carries content — in practice every flavour of multi-line string
@@ -2550,7 +2615,7 @@ type private FileScan =
         CeConstructs: (int * int) list
         QueryBodies: (int * int) list
         JoinRelations: HashSet<int * int>
-        PointInTimeNames: HashSet<string>
+        Annotations: Annotation list
     }
 
 /// One candidate spanning `mFull` whose replacements each target their OWN sub-range of
@@ -3127,25 +3192,22 @@ let private callRows (cx: FileScan) (e: SynExpr) =
 let private pointInTimeTypeKeys =
     HashSet<string>(pointInTimeTypes |> Seq.map (fun t -> "System." + t), StringComparer.Ordinal)
 
-/// Is `e` a DateTime, DateTimeOffset or TimeOnly? The typed tier says when it ran; without it,
-/// a name this file annotates as one, a field of that name, or `DateTime.Now` and its kin.
-let rec private isPointInTimeExpr (typeIndex: TypeIndex) (names: HashSet<string>) (e: SynExpr) =
-    match e with
-    | SynExpr.Paren(inner, _, _, _) -> isPointInTimeExpr typeIndex names inner
-    | _ when
-        (match typeIndex.TryType e.Range with
-         | Some k -> pointInTimeTypeKeys.Contains k
-         | None -> false)
-        ->
-        true
-    | SynExpr.Ident id -> names.Contains id.idText
-    | SynExpr.LongIdent(_, SynLongIdent(ids, _, _), _, _) ->
+/// Is `e` a DateTime, DateTimeOffset or TimeOnly? The typed tier decides when it resolved `e`;
+/// without it, a name annotated as one where it is used, a field of that name, or
+/// `DateTime.Now` and its kin.
+let rec private isPointInTimeExpr (typeIndex: TypeIndex) (isName: string -> Range -> bool) (e: SynExpr) =
+    match e, typeIndex.TryType e.Range with
+    | SynExpr.Paren(inner, _, _, _), _ -> isPointInTimeExpr typeIndex isName inner
+    | _, Some k -> pointInTimeTypeKeys.Contains k
+    | SynExpr.Ident id, None -> isName id.idText e.Range
+    | SynExpr.LongIdent(_, SynLongIdent(ids, _, _), _, _), None ->
         match ids |> List.map (fun i -> i.idText) with
         | [ ty; ("Now" | "UtcNow" | "Today") ]
         | [ "System"; ty; ("Now" | "UtcNow" | "Today") ] when pointInTimeTypes.Contains ty -> true
-        | _ :: _ :: _ as path -> names.Contains(List.last path)
+        | _ :: _ :: _ as path -> isName (List.last path) e.Range
         | _ -> false
-    | SynExpr.DotGet(longDotId = SynLongIdent(ids, _, _)) when not ids.IsEmpty -> names.Contains (List.last ids).idText
+    | SynExpr.DotGet(longDotId = SynLongIdent(ids, _, _)), None when not ids.IsEmpty ->
+        isName (List.last ids).idText e.Range
     | _ -> false
 
 /// The infix operator rows (the C# side's `Binary.cs`): the operator swap, row 5's connective
@@ -3156,7 +3218,8 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
     let mk, whole, isPinned, swapWithin, isPipelineStage =
         mk cx, whole cx, isPinned cx, swapWithin cx.Ft, isPipelineStage cx.TypeIndex
 
-    let isPointInTime = isPointInTimeExpr typeIndex cx.PointInTimeNames
+    let isPointInTime =
+        isPointInTimeExpr typeIndex (isPointInTimeName cx.Ft cx.Annotations)
 
     [
         match opIdent opExpr with
@@ -3242,7 +3305,10 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
             if
                 composeOps.Contains(sourceAt ft mOp)
                 && ((isPinned mFull
-                     && not (neverSwapsInComposition lhs || neverSwapsInComposition rhs))
+                     && not (
+                         blocksCompositionSwap typeIndex lhs rhs
+                         || blocksCompositionSwap typeIndex rhs lhs
+                     ))
                     || typeIndex.IsSwapSafeOp mOp)
             then
                 match swapWithin mFull lhs.Range rhs.Range with
@@ -3339,7 +3405,7 @@ let private candidatesInFile
     (nextId: unit -> int)
     (defines: string list)
     : Cand list * (int * int) list * (string * string * int) list =
-    let exprs, bindingScopes, guardSpans, unpinnedSpans, excludedDecls, pointInTimeNames =
+    let exprs, bindingScopes, guardSpans, unpinnedSpans, excludedDecls, annotations =
         collectExprsAndBindings ft parsed
 
     let types = typeScopes ft parsed
@@ -3385,7 +3451,7 @@ let private candidatesInFile
             CeConstructs = ceConstructs
             QueryBodies = queryBodySpans ft exprs
             JoinRelations = joinRelationSpans ft exprs
-            PointInTimeNames = pointInTimeNames
+            Annotations = annotations
         }
 
     let mk, whole, argSwaps = mk cx, whole cx, argSwaps cx

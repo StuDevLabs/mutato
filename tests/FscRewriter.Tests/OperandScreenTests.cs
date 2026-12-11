@@ -92,19 +92,44 @@ public class OperandScreenTests
     }
 
     [Test]
-    public async Task A_name_annotated_as_another_type_elsewhere_is_not_taken_for_a_point_in_time()
+    public async Task A_date_annotation_reaches_only_the_binding_it_annotates()
     {
         var r = Snippets.Collect("""
             module Probe.Shadow
 
             open System
 
-            let stamp (x: DateTime) (y: DateTime) = compare x y
-            let gap (x: int) (y: int) = x - y
+            let elapsed (x: DateTime) (y: DateTime) = (x - y).TotalDays
+            let gap x y : int = x - y
+            let shadowed (x: int) (y: int) = x - y
             """);
 
-        await Assert.That(r.Catalog.Count(m => m.MethodName == "gap" && m.Category == "Arithmetic")).IsEqualTo(1)
-            .Because(r.Dump());
+        int Arithmetic(string method) => r.Catalog.Count(m => m.MethodName == method && m.Category == "Arithmetic");
+
+        await Assert.That(Arithmetic("elapsed")).IsEqualTo(0).Because(r.Dump());
+        await Assert.That(Arithmetic("gap")).IsEqualTo(1).Because(r.Dump());
+        await Assert.That(Arithmetic("shadowed")).IsEqualTo(1).Because(r.Dump());
+    }
+
+    private const string NotComposed = """
+        module Probe.NotComposed
+
+        open System
+
+        let negateAfter (f: bool -> bool) : bool -> bool = f >> not
+        let blank: string -> bool = String.IsNullOrWhiteSpace >> not
+        """;
+
+    [Test]
+    public async Task Not_swaps_only_with_a_partner_the_typed_tier_shows_is_bool_to_bool()
+    {
+        var typed = Snippets.Rewrite(NotComposed, typedTier: true);
+        var composed = typed.Catalog.Where(m => m.Category == "Composition").Select(m => m.MethodName).ToList();
+        await Assert.That(composed.SequenceEqual(["negateAfter"])).IsTrue().Because(typed.Dump());
+        await Assert.That(typed.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(typed.Dump());
+
+        var untyped = Snippets.Collect(NotComposed);
+        await Assert.That(untyped.Catalog.Any(m => m.Category == "Composition")).IsFalse().Because(untyped.Dump());
     }
 
     [Test]
