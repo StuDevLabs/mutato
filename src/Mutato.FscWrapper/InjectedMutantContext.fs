@@ -196,7 +196,7 @@ module internal MutantContext =
 
                 gens.[mutantId] <- gen)
 
-    /// Called from woven code at every mutation point; must not throw.
+    // Called from woven code at every mutation point; must not throw.
     let Hit (mutantId: int) : unit =
         if recording.[0] then
             if seenOnly.[0] then
@@ -259,9 +259,9 @@ module internal MutantContext =
                     )
                 )
 
-    /// The schemata's single call: records coverage and says whether this mutant is the active one,
-    /// which the if-chain selects on — `(if IsActive id then mutated else original)`. The woven id is local to this assembly;
-    /// what is recorded and compared is the run's global one, base plus it.
+    // The schemata's single call: records coverage and says whether this mutant is the active one,
+    // which the if-chain selects on — `(if IsActive id then mutated else original)`. The woven id is local to this assembly;
+    // what is recorded and compared is the run's global one, base plus it.
     let IsActive (mutantId: int) : bool =
         let id = mutantId + idBase
         Hit id

@@ -551,11 +551,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
     if (string.IsNullOrEmpty(runtimeDll))
     {
         injectedRuntimePath = Path.Combine(mutantDir, "__MutantContext.g.cs");
-        // Demote the injected runtime's top-level types to `internal` so they don't
-        // pollute the target's PUBLIC API surface (see RuntimeVisibilityRewriter).
-        var runtimeRoot = new RuntimeVisibilityRewriter()
-            .Visit(CSharpSyntaxTree.ParseText(Injected.Source, parseOptions).GetRoot());
-        var injectedSource = runtimeRoot.ToFullString();
+        var injectedSource = Injected.For(parseOptions);
         File.WriteAllText(injectedRuntimePath, injectedSource);
         runtimeTree = CSharpSyntaxTree.ParseText(injectedSource, parseOptions);
     }
