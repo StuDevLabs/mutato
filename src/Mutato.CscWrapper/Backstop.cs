@@ -11,7 +11,8 @@ using Mutato;
 /// be attributed, reverts that whole file), iterating until the mutated program
 /// compiles. This makes the source-rewrite approach robust to ANY operator that emits
 /// occasionally-uncompilable code (LINQ return-type changes, target-typing, ...) without
-/// hand-proving each one — the real csc invocation that follows is then guaranteed to succeed.
+/// hand-proving each one — the real csc invocation that follows then succeeds, unless its
+/// compilation differs from this one (<see cref="CscRecovery"/> handles that case).
 /// Every arm it drops and every file it reverts is entered in the <see cref="RecoveryLedger"/>,
 /// so the losses reach the CLI rather than only MUTATO_LOG.
 /// <para>The source generators run again on every pass, over the mutated sources, because the
@@ -327,33 +328,49 @@ static class Backstop
 
         if (badIds.Count > 0)
         {
-            var badFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var m in catalog)
-            {
-                if (badIds.TryGetValue(m.Id, out var why))
-                {
-                    badFiles.Add(m.File);
-                    ledger?.AddLoss(m.File, "backstop", 1, reverted: false, describe(why).Full);
-                }
-            }
+            Drop(
+                badIds.ToDictionary(kv => kv.Key, kv => describe(kv.Value).Full),
+                "backstop",
+                mutated,
+                catalog,
+                ledger);
+        }
+    }
 
-            catalog.RemoveAll(m => badIds.ContainsKey(m.Id));
-            var bad = badIds.Keys.ToHashSet();
-            foreach (var abs in mutated.Keys.ToList())
+    /// <summary>Drops each mutant in <paramref name="badIds"/> (id to the diagnostic that blames it) from the
+    /// catalog and collapses its schema in <paramref name="mutated"/> back to the original branch, entering one
+    /// <paramref name="reason"/> loss per mutant. Returns how many catalog entries went.</summary>
+    internal static int Drop(Dictionary<int, string> badIds, string reason, Dictionary<string, SyntaxTree> mutated,
+        List<CatalogMutant> catalog, RecoveryLedger? ledger)
+    {
+        var badFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in catalog)
+        {
+            if (badIds.TryGetValue(m.Id, out var why))
             {
-                if (badFiles.Count > 0 && !badFiles.Contains(abs))
-                {
-                    continue;
-                }
-
-                var root = mutated[abs].GetRoot();
-                var pruned = new Pruner(bad).Visit(root);
-                if (!ReferenceEquals(pruned, root))
-                {
-                    mutated[abs] = mutated[abs].WithRootAndOptions(pruned, mutated[abs].Options);
-                }
+                badFiles.Add(m.File);
+                ledger?.AddLoss(m.File, reason, 1, reverted: false, why);
             }
         }
+
+        var dropped = catalog.RemoveAll(m => badIds.ContainsKey(m.Id));
+        var bad = badIds.Keys.ToHashSet();
+        foreach (var abs in mutated.Keys.ToList())
+        {
+            if (badFiles.Count > 0 && !badFiles.Contains(abs))
+            {
+                continue;
+            }
+
+            var root = mutated[abs].GetRoot();
+            var pruned = new Pruner(bad).Visit(root);
+            if (!ReferenceEquals(pruned, root))
+            {
+                mutated[abs] = mutated[abs].WithRootAndOptions(pruned, mutated[abs].Options);
+            }
+        }
+
+        return dropped;
     }
 
     // Walk out from the error to the nearest enclosing schema (ternary / if-switch) and
@@ -361,7 +378,9 @@ static class Backstop
     // error spans the mutated construct itself (argument conversion, CS0161 at the method
     // declaration, ...) — then every schema INSIDE the error node is a candidate and all
     // are dropped: a method-sized blast radius still beats reverting the whole file.
-    private static bool TryAttribute(Location loc, out HashSet<int> ids)
+    // With memberOnly, that widening stops at a statement or a method-sized member: an error
+    // outside every member (a type's, a namespace's, the file's) pins nothing.
+    internal static bool TryAttribute(Location loc, out HashSet<int> ids, bool memberOnly = false)
     {
         ids = [];
         var root = loc.SourceTree!.GetRoot();
@@ -386,6 +405,11 @@ static class Backstop
         // the argument) — widen to the enclosing statement (or member for e.g. CS0161).
         var scope = node.AncestorsAndSelf().FirstOrDefault(
             a => a is StatementSyntax or MemberDeclarationSyntax) ?? node;
+        if (memberOnly && scope is not (StatementSyntax
+                or (MemberDeclarationSyntax and not (BaseTypeDeclarationSyntax or BaseNamespaceDeclarationSyntax))))
+        {
+            return false;
+        }
         foreach (var d in scope.DescendantNodes())
         {
             var cond = d switch

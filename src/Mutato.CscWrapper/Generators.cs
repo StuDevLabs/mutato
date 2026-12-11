@@ -61,10 +61,16 @@ static class Generators
                 .Select(p => (AdditionalText)new SourceTextAdditionalFile(p))
                 .ToList();
 
+            // And the /analyzerconfig options: a generator that reads
+            // build_property.* emits nothing here without them (see AnalyzerConfigs).
+            var optionsProvider = AnalyzerConfigs.Load(
+                parsed.AnalyzerConfigPaths.Select(p => Path.GetFullPath(p, baseDir)), log);
+
             var driver = CSharpGeneratorDriver.Create(
                 generators,
                 additionalTexts: additionalTexts,
-                parseOptions: parseOptions);
+                parseOptions: parseOptions,
+                optionsProvider: optionsProvider);
             var ran = driver.RunGeneratorsAndUpdateCompilation(comp, out var updated, out _);
             var input = comp.SyntaxTrees.ToHashSet();
             var trees = updated.SyntaxTrees.Where(t => !input.Contains(t)).ToList();

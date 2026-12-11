@@ -185,19 +185,43 @@ try
     phase.Restart();
     var newArgv = argv.Select(a => a == rspToken ? "@" + newRsp : a).ToArray();
     var (code, output) = RunCapturing(newArgv);
+
+    // An error in the injected runtime is mutato's own, never a mutant's or the target's
+    // (a target pinned below the runtime's language version). Named first, ahead of
+    // whatever else failed, so the bail says whose fault it was.
+    string? InjectedError() => code == 0 || runtime.InjectedPath is null
+        ? null
+        : Injected.FirstErrorIn(output, runtime.InjectedPath);
+
+    var injectedError = InjectedError();
+
+    // csc rejected mutants the backstop passed (its compilation lacked something csc's had):
+    // drop just those, write the sources again and recompile. The catalog and its record go
+    // out again too, since they no longer match the sources.
+    for (var retry = 1; code != 0 && injectedError is null && retry <= CscRecovery.MaxRetries
+         && CscRecovery.DropRejected(output, rewrittenMap, mutatedTrees, pathToTree, catalog, ledger, baseDir, Log) > 0; retry++)
+    {
+        rewrittenMap = WriteMutatedSources(mutatedTrees, pathToTree, mutantDir, baseDir);
+        newRsp = WriteResponseFile(rspToken, rewrittenMap, runtime.InjectedPath, runtime.Dll, mutantDir, baseDir,
+            request.Optimize);
+        if (catPath is not null)
+        {
+            MutantCatalog.Write(catPath, catalog);
+            RecoveryLedger.Write(catPath, ledger.Build(catalog));
+        }
+
+        newArgv = argv.Select(a => a == rspToken ? "@" + newRsp : a).ToArray();
+        (code, output) = RunCapturing(newArgv);
+        injectedError = InjectedError();
+        trace["csc_retries"] = retry;
+    }
+
     Log($"[csc-mutato] phase real-csc {phase.ElapsedMilliseconds}ms");
     trace["real_compile_ms"] = phase.ElapsedMilliseconds;
 
     // The LAST fail-open. Everything upstream — the backstop above all — exists to
     // guarantee the rewritten compile succeeds; if that is ever wrong, a failed mutated
     // compile is a slow pass-through rather than a broken build.
-    //
-    // An error in the injected runtime is mutato's own, never a mutant's or the target's
-    // (a target pinned below the runtime's language version). Named first, ahead of
-    // whatever else failed, so the bail says whose fault it was.
-    var injectedError = code == 0 || runtime.InjectedPath is null
-        ? null
-        : Injected.FirstErrorIn(output, runtime.InjectedPath);
 
     // Guarded on having actually rewritten something: with nothing rewritten the retry
     // would fail identically, and the user's own diagnostics must reach them. Unless the
