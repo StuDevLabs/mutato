@@ -13,7 +13,8 @@ namespace Rewriter.Tests;
 /// 2. <b>Each mutant sees its own replacement only</b>, the original none.
 /// 3. <b>No mutant active, nothing allocates</b>: the call returns the same interned constant.
 /// 4. <b>The shapes that cannot fold keep a schema per literal</b>: a concatenation with a
-///    non-constant operand, one with a directive inside, and one too long to copy per arm.
+///    non-constant operand, one with a directive inside, one with a conditional inside, and
+///    one too long to copy per arm.
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class ConstantConcatTests
@@ -158,6 +159,57 @@ public class ConstantConcatTests
         await Assert.That(Activation.With(rows[0].Id, () => Call(asm, "Long"))).IsEqualTo("y");
         await Assert.That(Activation.With(rows[1].Id, () => Call(asm, "Long"))).IsEqualTo(piece);
         await Assert.That(r.Mutated.SyntaxTrees.Sum(t => t.ToString().Split(piece).Length - 1)).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Many_short_literals_too_long_to_copy_per_arm_keep_a_schema_per_literal()
+    {
+        var operands = string.Join(" + ", Enumerable.Repeat("\"\"", 1000));
+        var r = Snippets.Rewrite($$"""
+            namespace Probe;
+
+            public static class Api
+            {
+                public static string Many() => {{operands}};
+            }
+            """);
+        await Snippets.AssertMutatedCompiles(r);
+
+        await Assert.That(Rows(r, "Many").Count).IsEqualTo(1000);
+        await Assert.That(r.Mutated.SyntaxTrees.Sum(t => t.Length)).IsLessThan(1_000_000);
+    }
+
+    // A conditional folds too (`true ? "b" : "c"`), but one schema round the whole
+    // concatenation would test every mutant's flag, the unchosen branch's among them, and
+    // put the condition's operators in a constant, where `1 / (1 - 1)` is a compile error.
+    [Test]
+    public async Task A_concatenation_with_a_conditional_keeps_a_schema_per_site()
+    {
+        var r = Snippets.Rewrite("""
+            namespace Probe;
+
+            public static class Api
+            {
+                public static string Chosen() => "a" + (true ? "b" : "c");
+
+                public static string Divided() => "a" + (1 / (1 + 1) == 0 ? "b" : "c");
+            }
+            """);
+        await Snippets.AssertMutatedCompiles(r);
+        var asm = r.LoadMutated();
+
+        var unchosen = Rows(r, "Chosen").Single(m => m.Symbol.StartsWith("\"c\""));
+        var reached = Activation.With(unchosen.Id, () =>
+        {
+            Mutato.MutantContext.BeginReach(perTest: false);
+            _ = Call(asm, "Chosen");
+            return Mutato.MutantContext.ActiveReached;
+        });
+        await Assert.That(reached).IsFalse().Because(r.Dump());
+
+        var minus = r.In("Divided").Single(m => m.Symbol.Replace(" ", "") == "+->-");
+        await Assert.That(() => Activation.With(minus.Id, () => Call(asm, "Divided")))
+            .Throws<TargetInvocationException>().Because(r.Dump());
     }
 
     [Test]

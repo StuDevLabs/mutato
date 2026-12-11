@@ -109,9 +109,10 @@ sealed partial class SchemataRewriter
     private bool IsConstantString(ExpressionSyntax e) =>
         _model.GetConstantValue(e) is { HasValue: true, Value: string };
 
-    // Each arm is a full copy of the folded string, so a long concatenation of many literals
-    // would fill the assembly's string heap. Past this many chars across all arms, the
-    // literals keep their own schemata.
+    // Each arm is a full copy of the folded string and of the concatenation's source, so a
+    // long concatenation, or one of many short literals, would fill the assembly's string
+    // heap or the rewritten file. Past this many chars across all arms, the literals keep
+    // their own schemata.
     private const int FoldedConcatBudget = 64 * 1024;
 
     private ExpressionSyntax FoldedConcat(BinaryExpressionSyntax node, ExpressionSyntax rewritten)
@@ -122,8 +123,13 @@ sealed partial class SchemataRewriter
             .Select(SchemaId)
             .Distinct()
             .ToList();
-        var length = ((string)_model.GetConstantValue(node).Value!).Length;
+        var length = Math.Max(((string)_model.GetConstantValue(node).Value!).Length, node.Span.Length);
+        // A conditional is the one constant string that carries more than literals: one
+        // schema round it would test the flag of a mutant on the branch not taken, so it
+        // reads as reached, and would put the condition's operator mutants in a constant,
+        // where `1 / (1 - 1)` is a compile error rather than a mutant.
         if (ids.Count == 0 || HasInnerDirective(node)
+            || node.DescendantNodes().OfType<ConditionalExpressionSyntax>().Any()
             || (long)(ids.Count + 1) * (length + EmptyMarker.Length) > FoldedConcatBudget)
         {
             return rewritten;
