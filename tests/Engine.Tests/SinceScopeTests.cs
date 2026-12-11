@@ -120,6 +120,24 @@ public class SinceScopeTests
         await Assert.That(run.StdOut).Contains("--since HEAD:");
     }
 
+    /// <summary>The changed file is excluded, so the build has nothing; the stop says why rather than blaming the
+    /// changed lines alone.</summary>
+    [Test]
+    public async Task A_change_exclude_files_leaves_out_says_so()
+    {
+        var dir = SetUpRepo("since-excluded");
+        AppendNewMethod(dir);
+
+        var run = Mutate(dir, "--project", Target, "--test-project", Tests,
+            "--since", "HEAD", "--exclude-files", "Calc.cs", "--no-html");
+
+        await Assert.That(run.TimedOut).IsFalse();
+        await Assert.That(run.ExitCode).IsEqualTo(0).Because(run.Merged);
+        await Assert.That(run.StdOut).Contains(": 1 file excluded by exclude-files — nothing to mutate")
+            .Because(run.Merged);
+        await Assert.That(run.StdOut).DoesNotContain("baseline green");
+    }
+
     [Test]
     public async Task Clean_tree_passes_without_building()
     {

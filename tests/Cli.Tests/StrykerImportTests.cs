@@ -200,6 +200,14 @@ public class StrykerImportTests
         await Assert.That(everything.Config.Files).IsNull();
         await Assert.That(everything.Config.ExcludeFiles).IsEquivalentTo(["**/Migrations/*.cs"]);
         await Assert.That(DroppedKeys(everything)).IsEquivalentTo(["mutate \"!Db/*.cs\""]);
+
+        // The includes are dropped, but the exclusions beside them still map.
+        var narrowed = Map("""
+            { "stryker-config": { "mutate": ["**/*Service.cs", "!**/Gen.cs", "!Db/*.cs"] } }
+            """, null);
+        await Assert.That(narrowed.Config.Files).IsNull();
+        await Assert.That(narrowed.Config.ExcludeFiles).IsEquivalentTo(["**/Gen.cs"]);
+        await Assert.That(DroppedKeys(narrowed)).IsEquivalentTo(["mutate", "mutate \"!Db/*.cs\""]);
     }
 
     [Test]

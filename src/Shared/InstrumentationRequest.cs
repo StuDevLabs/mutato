@@ -186,6 +186,28 @@ internal sealed record InstrumentationRequest
         CatalogPath = target.CatalogPath,
     };
 
+    /// <summary>Every key the payload may carry (<see cref="ToEnvironment"/> leaves out the unset ones), the target list
+    /// included. A build clears them all before applying a request, so one inherited from the caller's shell can't
+    /// change what is instrumented under a cache key that doesn't say so.</summary>
+    internal static readonly IReadOnlyList<Knob> Keys =
+    [
+        EnvKnobs.Catalog,
+        EnvKnobs.Targets,
+        EnvKnobs.Only,
+        EnvKnobs.OnlyTf,
+        EnvKnobs.Filter,
+        EnvKnobs.Files,
+        EnvKnobs.ExcludeFiles,
+        EnvKnobs.SinceFiles,
+        EnvKnobs.Numeric,
+        EnvKnobs.DataDetail,
+        EnvKnobs.Gated,
+        EnvKnobs.IncludeGenerated,
+        EnvKnobs.IgnoreMethods,
+        EnvKnobs.NoAwaitGuard,
+        EnvKnobs.NoOptimize,
+    ];
+
     /// <summary>The env payload — the ONLY place these keys are written. A "1" flag is set
     /// only when on and a string only when non-empty, so an unset knob reads as absent on
     /// the wrapper side exactly as it always has. The since set is materialized here as an

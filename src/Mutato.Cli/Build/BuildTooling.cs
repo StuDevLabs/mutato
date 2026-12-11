@@ -956,14 +956,13 @@ internal sealed class BuildTooling
         psi.Environment[EnvKnobs.RealCsc.Name] = cscDll;
         // No MUTATO_RUNTIME: with it unset the wrapper INJECTS the runtime source into the
         // target (self-contained) rather than /reference-ing a shared Mutato.Runtime.dll.
-        // The await guard is default-on, so the request carries only its opt-out: one inherited
-        // from the caller's shell would turn the weave off under a stamp that says it is on.
-        psi.Environment.Remove(EnvKnobs.NoAwaitGuard.Name);
-        // The target list wins over the single-target keys in the wrappers, so one inherited from the caller's shell
-        // would decide what a two-step build instruments and where its catalog goes. Only the request sets it.
-        psi.Environment.Remove(EnvKnobs.Targets.Name);
-        // Likewise the optimize opt-out: an inherited one would compile unoptimized under a stamp that says optimized.
-        psi.Environment.Remove(EnvKnobs.NoOptimize.Name);
+        // Only the request decides what is instrumented: a payload key inherited from the caller's shell would, under a
+        // stamp that doesn't say so (an await-guard or optimize opt-out, a target list, an exclusion).
+        foreach (var knob in InstrumentationRequest.Keys)
+        {
+            psi.Environment.Remove(knob.Name);
+        }
+
         foreach (var (k, v) in extraEnv)
         {
             psi.Environment[k] = v;

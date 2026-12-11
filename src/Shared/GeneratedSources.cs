@@ -137,8 +137,8 @@ internal static class GeneratedSources
             if (fsharp && OpensFSharpComment(text, i))
             {
                 var end = FSharpCommentEnd(text, i);
-                // Read as a /* */ comment, so a sentence opening it reads as it does in C#.
-                comments.Add("/*" + text[(i + 2)..end]);
+                // Read as /* */ comments, nested ones too, so a sentence opening any of them reads as it does in C#.
+                comments.Add(FSharpCommentDelimiter.Replace(text[i..end], m => m.Value == "*)" ? "*/" : "/*"));
                 i = end;
                 continue;
             }
@@ -148,6 +148,9 @@ internal static class GeneratedSources
 
         return string.Join("\n", comments);
     }
+
+    /// <summary>An F# block comment's opener (not the <c>(*)</c> operator) or closer.</summary>
+    static readonly Regex FSharpCommentDelimiter = new(@"\(\*(?!\))|\*\)", RegexOptions.CultureInvariant);
 
     /// <summary>An F# block comment opens at <paramref name="i"/>: <c>(*</c>, but not the <c>(*)</c> operator.</summary>
     static bool OpensFSharpComment(string text, int i) =>

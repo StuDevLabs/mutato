@@ -128,6 +128,21 @@ public class InstrumentationRequestTests
         ])).IsTrue().Because($"got: {string.Join(", ", keys)}");
     }
 
+    /// <summary>A build clears <see cref="InstrumentationRequest.Keys"/> before applying a request, so every key a
+    /// payload can carry, the target list's included, has to be among them.</summary>
+    [Test]
+    public async Task The_keys_a_build_clears_are_every_key_the_payload_carries()
+    {
+        var listed = Full() with
+        {
+            Targets = [new("/repo/A/A.csproj", "A.dll", "", Path.Combine(catalogDir, "mutants.json"))],
+        };
+        var carried = Full().ToEnvironment().Keys.Concat(listed.ToEnvironment().Keys).ToHashSet();
+
+        await Assert.That(carried.SetEquals(InstrumentationRequest.Keys.Select(k => k.Name))).IsTrue()
+            .Because($"carried: {string.Join(", ", carried)}");
+    }
+
     /// <summary>The since list is this run's own artifact beside the catalog, overwritten in
     /// place — not one more file left in the temp dir every run.</summary>
     [Test]

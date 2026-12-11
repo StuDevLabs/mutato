@@ -35,8 +35,11 @@ internal static class RunScope
                 $"{catalog.Count:N0} of {total:N0} mutants intersect lines changed since {RunCards.Esc(plan.Since!)}");
             if (catalog.Count == 0 && !plan.BaselineOnly)
             {
+                // What the build left out explains an empty run only when the build itself had nothing; mutants the
+                // changed lines miss are not its doing.
                 stop = SinceNothingToMutate(plan, "no mutants in the changed lines",
-                    GeneratedInScope(GeneratedSkips(builds), plan.Files, plan.ExcludeFiles, sinceScope.ChangedFiles));
+                    GeneratedInScope(GeneratedSkips(builds), plan.Files, plan.ExcludeFiles, sinceScope.ChangedFiles),
+                    total == 0 ? Excluded(builds) : null);
                 return catalog;
             }
         }
@@ -54,8 +57,9 @@ internal static class RunScope
 
     /// <summary>--since found nothing to run: report the empty scope as a pass (exit 0).
     /// An empty Stryker JSON is still written when asked for, so CI report parsers see a
-    /// well-formed artifact; the HTML report is skipped — this message is the artifact.</summary>
-    public static int SinceNothingToMutate(RunPlan plan, string why, int generated = 0)
+    /// well-formed artifact; the HTML report is skipped — this message is the artifact. <paramref name="excluded"/> is
+    /// what the build left out on purpose, from <see cref="InstrumentationRecovery.ExcludedSaid"/>.</summary>
+    public static int SinceNothingToMutate(RunPlan plan, string why, int generated = 0, string? excluded = null)
     {
         var baseSha = plan.SinceScope!.BaseSha;
         var mergeBase = baseSha[..Math.Min(12, baseSha.Length)];
@@ -63,9 +67,10 @@ internal static class RunScope
         var hint = generated > 0
             ? $"; {generated} changed file(s) were skipped as generated: pass --include-generated to mutate them"
             : "";
-        Out.Say($"  --since {plan.Since}: {why} since merge-base {mergeBase} — nothing to mutate{hint}.");
+        var left = excluded is null ? "" : $": {excluded}";
+        Out.Say($"  --since {plan.Since}: {why} since merge-base {mergeBase}{left} — nothing to mutate{hint}.");
         // A detached run's status says so too, or `status` reads a bare "completed".
-        RunReporter.Current?.NothingToMutate($"{why} since {plan.Since}, merge-base {mergeBase}{hint}");
+        RunReporter.Current?.NothingToMutate($"{why} since {plan.Since}, merge-base {mergeBase}{left}{hint}");
         return WriteEmptyReport(plan);
     }
 

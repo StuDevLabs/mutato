@@ -349,19 +349,18 @@ internal static class StrykerImport
         List<Dropped> dropped)
     {
         var severalTargets = projectDir is null;
+        var includesDropped = false;
         if (severalTargets)
         {
             // Several targets: the globs were written against one project's folder, and files would apply them to every
-            // target of the run, leaving the others with nothing to mutate. Anything but "everything" (mutato's default
-            // too) is left for the user to set.
-            var narrowing = patterns.Select(p => p.Replace('\\', '/').Trim())
-                .Where(p => !p.StartsWith('!') && p is not ("**/*" or "**/*.cs" or "**" or "./**/*" or "./**/*.cs"))
-                .ToList();
-            if (narrowing.Count > 0)
+            // target of the run, leaving the others with nothing to mutate. Any include but "everything" (mutato's
+            // default too) is left for the user to set; exclusions still map, by the rules below.
+            includesDropped = patterns.Select(p => p.Replace('\\', '/').Trim())
+                .Any(p => !p.StartsWith('!') && p is not ("**/*" or "**/*.cs" or "**" or "./**/*" or "./**/*.cs"));
+            if (includesDropped)
             {
                 dropped.Add(new("mutate", "its globs are relative to one project's folder, and init set up several "
                     + "targets, which files would scope alike — set files by hand"));
-                return;
             }
             projectDir = "";
         }
@@ -386,6 +385,10 @@ internal static class StrykerImport
             if (exclude)
             {
                 p = p[1..].TrimStart();
+            }
+            else if (includesDropped)
+            {
+                continue;
             }
             else
             {
