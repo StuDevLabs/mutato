@@ -36,6 +36,9 @@ internal sealed partial record RunPlan(
     string? Tf,
     string? Filter,
     string? Files,
+    /// <summary>Source-file globs never mutated (--exclude-files): not part of the scope, so a run with only these is
+    /// still unscoped.</summary>
+    string? ExcludeFiles,
     string? Since,
     GitScope? SinceScope,
     /// <summary>The test classes the run uses; null for all of them.</summary>
@@ -101,6 +104,7 @@ internal sealed partial record RunPlan(
         OnlyTargetFramework = onlyTargetFramework,
         TypeFilter = Filter,
         FileGlobs = Files,
+        ExcludeFileGlobs = ExcludeFiles,
         SinceFiles = SinceScope?.ChangedFiles,
         NumericLiterals = NumericLiterals,
         DataDetail = DataDetail,

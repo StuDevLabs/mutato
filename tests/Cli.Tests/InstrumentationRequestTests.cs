@@ -25,6 +25,7 @@ public class InstrumentationRequestTests
         OnlyTargetFramework = ".NETCoreApp,Version=v10.0",
         TypeFilter = "Lib.Ns.Type",
         FileGlobs = "Window*.cs,**/Retry/*.cs",
+        ExcludeFileGlobs = "**/*DbGen.fs",
         SinceFiles = ["/repo/src/B.cs", "/repo/src/A.cs"],
         NumericLiterals = true,
         DataDetail = true,
@@ -66,6 +67,7 @@ public class InstrumentationRequestTests
         await Assert.That(back.OnlyTargetFramework).IsEqualTo(req.OnlyTargetFramework);
         await Assert.That(back.TypeFilter).IsEqualTo(req.TypeFilter);
         await Assert.That(back.FileGlobs).IsEqualTo(req.FileGlobs);
+        await Assert.That(back.ExcludeFileGlobs).IsEqualTo(req.ExcludeFileGlobs);
         // The set travels as an exact-path list file the writer materializes; the reader
         // loads it back, so consumers never see the temp path.
         await Assert.That(back.SinceFiles!.SequenceEqual(req.SinceFiles!)).IsTrue();
@@ -90,6 +92,7 @@ public class InstrumentationRequestTests
         await Assert.That(back.OnlyAssembly).IsEqualTo("");
         await Assert.That(back.TypeFilter).IsNull();
         await Assert.That(back.FileGlobs).IsNull();
+        await Assert.That(back.ExcludeFileGlobs).IsNull();
         await Assert.That(back.SinceFiles).IsNull();
         await Assert.That(back.NumericLiterals).IsFalse();
         await Assert.That(back.DataDetail).IsFalse();
@@ -102,7 +105,7 @@ public class InstrumentationRequestTests
     }
 
     [Test]
-    public async Task The_payload_is_exactly_the_thirteen_documented_keys()
+    public async Task The_payload_is_exactly_the_fourteen_documented_keys()
     {
         var keys = Full().ToEnvironment().Keys.ToHashSet();
 
@@ -113,6 +116,7 @@ public class InstrumentationRequestTests
             EnvKnobs.OnlyTf.Name,
             EnvKnobs.Filter.Name,
             EnvKnobs.Files.Name,
+            EnvKnobs.ExcludeFiles.Name,
             EnvKnobs.SinceFiles.Name,
             EnvKnobs.Numeric.Name,
             EnvKnobs.DataDetail.Name,
@@ -122,6 +126,21 @@ public class InstrumentationRequestTests
             EnvKnobs.NoAwaitGuard.Name,
             EnvKnobs.NoOptimize.Name,
         ])).IsTrue().Because($"got: {string.Join(", ", keys)}");
+    }
+
+    /// <summary>A build clears <see cref="InstrumentationRequest.Keys"/> before applying a request, so every key a
+    /// payload can carry, the target list's included, has to be among them.</summary>
+    [Test]
+    public async Task The_keys_a_build_clears_are_every_key_the_payload_carries()
+    {
+        var listed = Full() with
+        {
+            Targets = [new("/repo/A/A.csproj", "A.dll", "", Path.Combine(catalogDir, "mutants.json"))],
+        };
+        var carried = Full().ToEnvironment().Keys.Concat(listed.ToEnvironment().Keys).ToHashSet();
+
+        await Assert.That(carried.SetEquals(InstrumentationRequest.Keys.Select(k => k.Name))).IsTrue()
+            .Because($"carried: {string.Join(", ", carried)}");
     }
 
     /// <summary>The since list is this run's own artifact beside the catalog, overwritten in
@@ -214,6 +233,7 @@ public class InstrumentationRequestTests
             ("OnlyTargetFramework", baseline with { OnlyTargetFramework = ".NETStandard,Version=v2.0" }),
             ("TypeFilter", baseline with { TypeFilter = "Other.Ns" }),
             ("FileGlobs", baseline with { FileGlobs = "*.cs" }),
+            ("ExcludeFileGlobs", baseline with { ExcludeFileGlobs = "*.cs" }),
             ("SinceFiles", baseline with { SinceFiles = ["/repo/src/A.cs"] }),
             ("NumericLiterals", baseline with { NumericLiterals = false }),
             ("DataDetail", baseline with { DataDetail = false }),
@@ -267,7 +287,7 @@ public class InstrumentationRequestTests
             Gated = new HashSet<GatedOperator>(Full().Gated) { GatedOperator.ForceConditionals },
         };
 
-        // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/GATED; the C#-only knobs must surface,
+        // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/EXCLUDE_FILES/GATED/INCLUDE_GENERATED; the C#-only knobs must surface,
         // and config-only ignore-methods by its key, as it has no flag.
         // --since is deliberately absent: the CLI re-filters line-level after
         // instrumentation, so on F# it is wasted work, not a wrong answer.
@@ -281,7 +301,6 @@ public class InstrumentationRequestTests
             [
                 "--numeric-literals",
                 "--data-detail",
-                "--include-generated",
                 "ignore-methods",
                 "--guard-removal",
                 "--assignment-removal",

@@ -78,6 +78,13 @@ internal sealed record InstrumentationRequest
         get; init;
     }
 
+    /// <summary>--exclude-files: comma-separated file globs never mutated, whatever <see cref="FileGlobs"/> and
+    /// <see cref="IncludeGenerated"/> say; null = none.</summary>
+    public string? ExcludeFileGlobs
+    {
+        get; init;
+    }
+
     /// <summary>--since: the changed-file SET (canonical absolute paths). Null = no since
     /// scope. The set — not the list file it travels in — is the field, so the env payload,
     /// the wrapper's intersect and the cache digest all derive from one value.</summary>
@@ -179,6 +186,28 @@ internal sealed record InstrumentationRequest
         CatalogPath = target.CatalogPath,
     };
 
+    /// <summary>Every key the payload may carry (<see cref="ToEnvironment"/> leaves out the unset ones), the target list
+    /// included. A build clears them all before applying a request, so one inherited from the caller's shell can't
+    /// change what is instrumented under a cache key that doesn't say so.</summary>
+    internal static readonly IReadOnlyList<Knob> Keys =
+    [
+        EnvKnobs.Catalog,
+        EnvKnobs.Targets,
+        EnvKnobs.Only,
+        EnvKnobs.OnlyTf,
+        EnvKnobs.Filter,
+        EnvKnobs.Files,
+        EnvKnobs.ExcludeFiles,
+        EnvKnobs.SinceFiles,
+        EnvKnobs.Numeric,
+        EnvKnobs.DataDetail,
+        EnvKnobs.Gated,
+        EnvKnobs.IncludeGenerated,
+        EnvKnobs.IgnoreMethods,
+        EnvKnobs.NoAwaitGuard,
+        EnvKnobs.NoOptimize,
+    ];
+
     /// <summary>The env payload — the ONLY place these keys are written. A "1" flag is set
     /// only when on and a string only when non-empty, so an unset knob reads as absent on
     /// the wrapper side exactly as it always has. The since set is materialized here as an
@@ -216,6 +245,11 @@ internal sealed record InstrumentationRequest
         if (FileGlobs is not null)
         {
             env[EnvKnobs.Files.Name] = FileGlobs;
+        }
+
+        if (ExcludeFileGlobs is not null)
+        {
+            env[EnvKnobs.ExcludeFiles.Name] = ExcludeFileGlobs;
         }
 
         if (SinceFiles is { } sinceFiles)
@@ -380,6 +414,7 @@ internal sealed record InstrumentationRequest
             OnlyTargetFramework = env(EnvKnobs.OnlyTf.Name) ?? "",
             TypeFilter = NonEmpty(env(EnvKnobs.Filter.Name)),
             FileGlobs = NonEmpty(env(EnvKnobs.Files.Name)),
+            ExcludeFileGlobs = NonEmpty(env(EnvKnobs.ExcludeFiles.Name)),
             SinceFiles = sinceFiles,
             NumericLiterals = env(EnvKnobs.Numeric.Name) == "1",
             DataDetail = env(EnvKnobs.DataDetail.Name) == "1",
@@ -406,6 +441,7 @@ internal sealed record InstrumentationRequest
         $"only: {OnlyAssembly} {OnlyTargetFramework}",
         $"filter: {TypeFilter}",
         $"files: {FileGlobs}",
+        $"exclude-files: {ExcludeFileGlobs}",
         $"since: {SinceDigest()}",
         $"ignore-methods: {string.Join(IgnoreMethodsSeparator, IgnoreMethods)}",
         $"flags: numeric={NumericLiterals} data={DataDetail} gated={GatedOperators.Csv(Gated)} generated={IncludeGenerated} await-guard={AwaitGuard} optimize={Optimize}");
@@ -451,11 +487,6 @@ internal sealed record InstrumentationRequest
             if (DataDetail)
             {
                 flags.Add("--data-detail");
-            }
-
-            if (IncludeGenerated)
-            {
-                flags.Add("--include-generated");
             }
 
             if (IgnoreMethods.Count > 0)

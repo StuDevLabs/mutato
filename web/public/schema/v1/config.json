@@ -44,6 +44,14 @@
       "minItems": 1,
       "description": "Only mutate source files matching these globs (for example, \"Window*.cs\", \"**/Retry/*.cs\")."
     },
+    "exclude-files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "description": "Never mutate source files matching these globs (for example, \"**/*DbGen.fs\"), whatever files and --include-generated say. Not a scope: it applies under any files."
+    },
     "since": {
       "type": "string",
       "description": "Only mutate code changed since this git ref, using merge-base semantics against HEAD and including uncommitted changes."

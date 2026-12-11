@@ -501,6 +501,7 @@ internal static class InitCommand
         {
             Since = stryker?.Since,
             Files = stryker?.Files,
+            ExcludeFiles = stryker?.ExcludeFiles,
             Workers = stryker?.Workers,
             Configuration = stryker?.Configuration,
             TargetFramework = stryker?.TargetFramework,

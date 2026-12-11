@@ -180,16 +180,19 @@ public class InstrumentationRecoveryTests
                 new(Exclusions.ExcludeFromCodeCoverage, Exclusions.Member, 1),
                 new(Exclusions.IgnoreMethods, Exclusions.Call, 5),
                 new(Exclusions.Invariant, Exclusions.Call, 3),
+                new(Exclusions.ExcludeFiles, Exclusions.File, 47),
             ],
         });
 
         await Assert.That(rec.ExcludedSaid(invariants: false)).IsEqualTo(
-            "20 types and 1 member excluded by [ExcludeFromCodeCoverage]; 5 calls excluded by ignore-methods");
+            "20 types and 1 member excluded by [ExcludeFromCodeCoverage]; 5 calls excluded by ignore-methods; "
+            + "47 files excluded by exclude-files");
         await Assert.That(rec.ExcludedSaid(invariants: true)).EndsWith(
             "; 3 calls left unmutated as invariants (asserts, argument guards, disposal)");
         // The build summary says what the author excluded, and leaves out the invariants every target has.
         await Assert.That(rec.BuildLines()).IsEquivalentTo([
-            "  not mutated: 20 types and 1 member excluded by [ExcludeFromCodeCoverage]; 5 calls excluded by ignore-methods",
+            "  not mutated: 20 types and 1 member excluded by [ExcludeFromCodeCoverage]; 5 calls excluded by ignore-methods; "
+            + "47 files excluded by exclude-files",
         ]);
     }
 

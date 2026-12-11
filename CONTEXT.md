@@ -45,6 +45,14 @@ mutant, so it can never kill one. Part of a run's setup in the **run history**, 
 one selection is reused only under the same one.
 _Avoid_: test filter (that is a framework's own syntax), scope (`--filter`/`--files`/`--since` scope the mutants)
 
+**Excluded files**:
+Source files a run never mutates (`--exclude-files`, config `exclude-files`): a repo's standing word that its checked-in
+generator output isn't its code. Not part of the scope: a run with only exclusions is still unscoped (a detached run
+still defaults to the branch's changes, an unscoped run that reaches nothing is still refused), and a `--files` on the
+command line replaces the config's `files` but leaves its exclusions in force. Counted in the build summary beside
+`[ExcludeFromCodeCoverage]`.
+_Avoid_: negated `files` patterns (`!glob`)
+
 **Budget**:
 The clock a mutant is judged against — sized from the baselines of its covering tests,
 floored and ceilinged, and never adjusted afterwards. Tight by design: a hang dies in
@@ -187,8 +195,8 @@ The second unmutated pass's answer (the suite ran twice clean, and these mutants
 from the run history instead of running the pass. Kept against a fingerprint of every file in the tests' output
 directory, so any change to the tests, the code under test or a package copied there runs the pass again; a package
 loaded from elsewhere (a shared framework other than the one mutato runs on) isn't in it. The first-touch set spans
-every mutant instrumented in that build, and `--filter`, `--files` and `--since` change what is instrumented, so they
-change the fingerprint too. Taken only by the default recheck, after two clean passes in a row under that build, never once one has failed, and the pass still
+every mutant instrumented in that build, and `--filter`, `--files`, `--exclude-files` and `--since` change what is
+instrumented, so they change the fingerprint too. Taken only by the default recheck, after two clean passes in a row under that build, never once one has failed, and the pass still
 runs one run in five. Named as such in the run's notes and on the trust banner.
 Each mutant a pass found first-touch only also gets a **first-touch mark** in the run history (#611), kept against its
 own member and the whole suite by name and code: a run's first-touch set is its pass's answer plus every mark that

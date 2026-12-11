@@ -15,6 +15,7 @@ internal sealed record MutateOptions(
     string? Configuration,
     string? Filter,
     string? Files,
+    string? ExcludeFiles,
     string? Since,
     string? TestClass,
     string? ExcludeTestClass,

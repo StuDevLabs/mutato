@@ -120,6 +120,10 @@ internal sealed record InstrumentationRecovery(
         {
             said.Add($"{ignored} excluded by ignore-methods");
         }
+        if (Counted(Exclusions.ExcludeFiles) is { Length: > 0 } files)
+        {
+            said.Add($"{files} excluded by exclude-files");
+        }
         if (invariants && Counted(Exclusions.Invariant) is { Length: > 0 } invariant)
         {
             said.Add($"{invariant} left unmutated as invariants (asserts, argument guards, disposal)");

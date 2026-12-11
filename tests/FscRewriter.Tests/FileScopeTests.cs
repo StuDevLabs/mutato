@@ -4,7 +4,7 @@ using Mutato;
 namespace FscRewriter.Tests;
 
 /// <summary>
-/// --files on the F# front-end. An F# run scoped to one file must instrument only that
+/// --files and --exclude-files on the F# front-end. An F# run scoped to one file must instrument only that
 /// file, not print a scope it never applied. These pin the glob semantics (csc-mutato's
 /// FileGlobMatches, glob-for-glob) and, through the wrapper binary, the whole wire:
 /// env key → wrapper record → RewriteCore scope.
@@ -64,6 +64,53 @@ public class FileScopeTests
         var r = Snippets.Collect(Main, fileGlobs: "Nope.fs", extraSources: [(ExtraName, Extra)]);
 
         await Assert.That(r.Catalog).IsEmpty().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task Exclude_files_leaves_the_matching_file_out_and_counts_it()
+    {
+        var r = Snippets.Collect(Main, excludeFileGlobs: "Extra*.fs", extraSources: [(ExtraName, Extra)]);
+
+        await Assert.That(Files(r.Catalog).SequenceEqual(["Snippet.fs"])).IsTrue().Because(r.Dump());
+        var recovery = r.Recovery ?? throw new InvalidOperationException(r.Dump());
+        await Assert.That(recovery.ExcludedCount(Exclusions.ExcludeFiles, Exclusions.File)).IsEqualTo(1)
+            .Because(r.Dump());
+    }
+
+    [Test]
+    public async Task Exclude_files_wins_over_files()
+    {
+        var r = Snippets.Collect(Main, fileGlobs: "*.fs", excludeFileGlobs: ExtraName,
+            extraSources: [(ExtraName, Extra)]);
+
+        await Assert.That(Files(r.Catalog).SequenceEqual(["Snippet.fs"])).IsTrue().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task Exclude_files_counts_only_files_the_scope_would_have_mutated()
+    {
+        // --files already leaves Extra.fs out, so only Snippet.fs counts as excluded.
+        var r = Snippets.Collect(Main, fileGlobs: "Snippet.fs", excludeFileGlobs: "*.fs",
+            extraSources: [(ExtraName, Extra)]);
+
+        await Assert.That(r.Catalog).IsEmpty().Because(r.Dump());
+        var recovery = r.Recovery ?? throw new InvalidOperationException(r.Dump());
+        await Assert.That(recovery.ExcludedCount(Exclusions.ExcludeFiles, Exclusions.File)).IsEqualTo(1)
+            .Because(r.Dump());
+    }
+
+    [Test]
+    public async Task MUTATO_EXCLUDE_FILES_scopes_the_wrapper_binary()
+    {
+        var (exit, output, log, catalog, recovery) = Snippets.RunWrapper(Main, excludeFileGlobs: ExtraName,
+            extraSources: [(ExtraName, Extra)]);
+
+        await Assert.That(exit).IsEqualTo(0).Because(output);
+        var rows = JsonSerializer.Deserialize<List<CatalogMutant>>(catalog)!;
+        await Assert.That(Files(rows).SequenceEqual(["Snippet.fs"])).IsTrue()
+            .Because(string.Join("\n", log));
+        await Assert.That(recovery!.ExcludedCount(Exclusions.ExcludeFiles, Exclusions.File)).IsEqualTo(1)
+            .Because(string.Join("\n", log));
     }
 
     [Test]

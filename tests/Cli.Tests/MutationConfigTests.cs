@@ -42,6 +42,7 @@ public class MutationConfigTests : IDisposable
               "test-projects": ["test/Foo.Tests/Foo.Tests.csproj"],
               "filter": "Foo.Bar",
               "files": ["Window*.cs", "**/Retry/*.cs"],
+              "exclude-files": ["**/*DbGen.fs"],
               "test-classes": ["Foo.Tests.BarTests"],
               "exclude-test-classes": ["*EndToEnd*", "SlowTests"],
               "since": "origin/main",
@@ -71,6 +72,7 @@ public class MutationConfigTests : IDisposable
         ]);
         await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
         await Assert.That(cfg.Files).IsEquivalentTo(["Window*.cs", "**/Retry/*.cs"]);
+        await Assert.That(cfg.ExcludeFiles).IsEquivalentTo(["**/*DbGen.fs"]);
         await Assert.That(cfg.TestClasses).IsEquivalentTo(["Foo.Tests.BarTests"]);
         await Assert.That(cfg.ExcludeTestClasses).IsEquivalentTo(["*EndToEnd*", "SlowTests"]);
         await Assert.That(cfg.Since).IsEqualTo("origin/main");
@@ -101,6 +103,7 @@ public class MutationConfigTests : IDisposable
             "projects",
             "test-projects",
             "files",
+            "exclude-files",
             "test-classes",
             "exclude-test-classes",
             "operators"
