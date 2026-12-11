@@ -10,8 +10,8 @@ module Mutato.FscWrapper.Program
 // MUTATO_* family defined ONCE by the CLI's InstrumentationRequest (src/Shared/
 // InstrumentationRequest.cs, which this wrapper references: its ToEnvironment is the only
 // writer and its FromEnvironment the only reader). Each wrapper honours a DECLARED SUBSET of
-// it: this one reads ONLY / CATALOG / FILTER / FILES / GATED / TARGETS, while SINCE_FILES /
-// NUMERIC / DATA_DETAIL / INCLUDE_GENERATED are csc-mutato-only — the CLI warns up front when
+// it: this one reads ONLY / CATALOG / FILTER / FILES / EXCLUDE_FILES / GATED / INCLUDE_GENERATED / TARGETS, while
+// SINCE_FILES / NUMERIC / DATA_DETAIL are csc-mutato-only — the CLI warns up front when
 // a flag the target's front-end ignores is set (UnhonouredBy), so an unread key can never
 // report success. These are internal to the CLI↔wrapper pair, which ship together — not a
 // user-facing contract.
@@ -157,6 +157,8 @@ let main argv =
                             req.OnlyAssembly,
                             string req.TypeFilter,
                             string req.FileGlobs,
+                            string req.ExcludeFileGlobs,
+                            req.IncludeGenerated,
                             GatedOperators.Csv req.Gated,
                             (EnvKnobs.NoBackstop.Value = "1"),
                             (EnvKnobs.FSharpTypes.Value = "1"),

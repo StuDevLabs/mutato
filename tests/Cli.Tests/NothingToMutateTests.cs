@@ -45,7 +45,8 @@ public class NothingToMutateTests
             new(["/r/a/A.cs"], 1),
         ];
 
-        await Assert.That(RunScope.GeneratedInScope(skipped, files: null, changed: null)).IsEqualTo(3);
+        await Assert.That(RunScope.GeneratedInScope(skipped, files: null, excludeFiles: null, changed: null)).IsEqualTo(
+            3);
     }
 
     [Test]
@@ -53,8 +54,17 @@ public class NothingToMutateTests
     {
         GeneratedSkip[] skipped = [new(["/r/src/Widgets.g.cs"], 3)];
 
-        await Assert.That(RunScope.GeneratedInScope(skipped, "**/NoSuchFile.cs", null)).IsEqualTo(0);
-        await Assert.That(RunScope.GeneratedInScope(skipped, "Widgets*.cs", null)).IsEqualTo(1);
+        await Assert.That(RunScope.GeneratedInScope(skipped, "**/NoSuchFile.cs", null, null)).IsEqualTo(0);
+        await Assert.That(RunScope.GeneratedInScope(skipped, "Widgets*.cs", null, null)).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_generated_file_exclude_files_leaves_out_is_no_reason()
+    {
+        GeneratedSkip[] skipped = [new(["/r/src/Widgets.g.cs", "/r/src/Db/QueriesDbGen.cs"], 3)];
+
+        await Assert.That(RunScope.GeneratedInScope(skipped, null, "**/*DbGen.cs", null)).IsEqualTo(1);
+        await Assert.That(RunScope.GeneratedInScope(skipped, "*.cs", "Db/*.cs", null)).IsEqualTo(1);
     }
 
     [Test]
@@ -62,8 +72,8 @@ public class NothingToMutateTests
     {
         GeneratedSkip[] skipped = [new(["/r/src/A.g.cs", "/r/src/B.g.cs"], 4)];
 
-        await Assert.That(RunScope.GeneratedInScope(skipped, null, ["/r/src/B.g.cs", "/r/src/Calc.cs"]))
+        await Assert.That(RunScope.GeneratedInScope(skipped, null, null, ["/r/src/B.g.cs", "/r/src/Calc.cs"]))
             .IsEqualTo(1);
-        await Assert.That(RunScope.GeneratedInScope(skipped, null, ["/r/src/Calc.cs"])).IsEqualTo(0);
+        await Assert.That(RunScope.GeneratedInScope(skipped, null, null, ["/r/src/Calc.cs"])).IsEqualTo(0);
     }
 }

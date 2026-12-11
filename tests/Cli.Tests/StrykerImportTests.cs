@@ -126,13 +126,27 @@ public class StrykerImportTests
     }
 
     [Test]
-    public async Task Mutate_globs_map_rooted_at_the_project_and_exclusions_are_listed()
+    public async Task Mutate_globs_map_rooted_at_the_project_and_exclusions_map_to_exclude_files()
     {
-        var m = Map("""{ "stryker-config": { "mutate": ["**/*Service.cs", "Retry/*.cs", "!**/*.Generated.cs"] } }""");
+        var m = Map("""
+            { "stryker-config": { "mutate": ["**/*Service.cs", "Retry/*.cs", "!**/*.Generated.cs", "!Db/*.cs"] } }
+            """);
 
         // A leading **/ is already a suffix match; a project-relative path is pinned by rooting it.
         await Assert.That(m.Config.Files).IsEquivalentTo(["**/*Service.cs", "src/Foo/Retry/*.cs"]);
-        await Assert.That(DroppedKeys(m)).IsEquivalentTo(["mutate \"!**/*.Generated.cs\""]);
+        await Assert.That(m.Config.ExcludeFiles).IsEquivalentTo(["**/*.Generated.cs", "src/Foo/Db/*.cs"]);
+        await Assert.That(DroppedKeys(m)).IsEmpty();
+    }
+
+    [Test]
+    public async Task An_unmappable_exclusion_is_dropped_on_its_own()
+    {
+        // Leaving one exclusion out mutates more than Stryker did, never less, so the includes still map.
+        var m = Map("""{ "stryker-config": { "mutate": ["Retry/*.cs", "!Gen/{A,B}.cs", "!**/*.Designer.cs"] } }""");
+
+        await Assert.That(m.Config.Files).IsEquivalentTo(["src/Foo/Retry/*.cs"]);
+        await Assert.That(m.Config.ExcludeFiles).IsEquivalentTo(["**/*.Designer.cs"]);
+        await Assert.That(DroppedKeys(m)).IsEquivalentTo(["mutate \"!Gen/{A,B}.cs\""]);
     }
 
     [Test]
@@ -142,7 +156,8 @@ public class StrykerImportTests
         // Only exclusions: Stryker includes everything else.
         var m = Map("""{ "stryker-config": { "mutate": ["!**/Migrations/*.cs"] } }""");
         await Assert.That(m.Config.Files).IsNull();
-        await Assert.That(m.NotImported).Count().IsEqualTo(1);
+        await Assert.That(m.Config.ExcludeFiles).IsEquivalentTo(["**/Migrations/*.cs"]);
+        await Assert.That(m.NotImported).IsEmpty();
     }
 
     [Test]
@@ -178,9 +193,13 @@ public class StrykerImportTests
         await Assert.That(m.Config.Files).IsNull();
         await Assert.That(DroppedKeys(m)).IsEquivalentTo(["mutate"]);
 
-        var everything = Map("""{ "stryker-config": { "mutate": ["**/*", "!**/Migrations/*.cs"] } }""", null);
+        // An exclusion that names no folder means the same in every target; one rooted at the project's folder doesn't.
+        var everything = Map("""
+            { "stryker-config": { "mutate": ["**/*", "!**/Migrations/*.cs", "!Db/*.cs"] } }
+            """, null);
         await Assert.That(everything.Config.Files).IsNull();
-        await Assert.That(DroppedKeys(everything)).IsEquivalentTo(["mutate \"!**/Migrations/*.cs\""]);
+        await Assert.That(everything.Config.ExcludeFiles).IsEquivalentTo(["**/Migrations/*.cs"]);
+        await Assert.That(DroppedKeys(everything)).IsEquivalentTo(["mutate \"!Db/*.cs\""]);
     }
 
     [Test]

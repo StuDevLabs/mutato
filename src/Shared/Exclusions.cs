@@ -9,19 +9,21 @@ internal sealed record RecoveryExclusion(string Reason, string Kind, int Count);
 
 /// <summary>
 /// What both wrappers leave unmutated on purpose, counted beside the catalog so a run that comes out empty, or short,
-/// can say why. The reasons: the author's <c>[ExcludeFromCodeCoverage]</c>, the project's <c>ignore-methods</c>, and
-/// the invariant calls (asserts, argument guards, disposal) no wrapper ever mutates. Generated files and package
-/// sources are left out a file at a time and have sidecars of their own.
+/// can say why. The reasons: the author's <c>[ExcludeFromCodeCoverage]</c>, the project's <c>ignore-methods</c> and
+/// <c>exclude-files</c>, and the invariant calls (asserts, argument guards, disposal) no wrapper ever mutates. Generated
+/// files and package sources are left out a file at a time too, and have sidecars of their own.
 /// </summary>
 internal static class Exclusions
 {
     public const string ExcludeFromCodeCoverage = "ExcludeFromCodeCoverage";
     public const string IgnoreMethods = "ignore-methods";
     public const string Invariant = "invariant";
+    public const string ExcludeFiles = "exclude-files";
 
     public const string Type = "type";
     public const string Member = "member";
     public const string Call = "call";
+    public const string File = "file";
 
     /// <summary>Each distinct site once, counted by reason and kind, in a fixed order.</summary>
     public static RecoveryExclusion[] Tally(IEnumerable<ExcludedSite> sites) =>
@@ -41,7 +43,8 @@ internal static class Exclusions
     {
         ExcludeFromCodeCoverage or Type => 0,
         IgnoreMethods or Member => 1,
-        Invariant or Call => 2,
-        _ => 3,
+        ExcludeFiles or File => 2,
+        Invariant or Call => 3,
+        _ => 4,
     };
 }

@@ -277,6 +277,7 @@ internal sealed partial record RunPlan
             Tf: opts.Tf ?? config.TargetFramework,
             Filter: opts.Filter ?? config.Filter,
             Files: opts.Files ?? Joined(config.Files),
+            ExcludeFiles: opts.ExcludeFiles ?? Joined(config.ExcludeFiles),
             Since: since,
             SinceScope: sinceScope,
             // Each key on its own, CLI over config, so a repo's committed exclusion still applies under a CLI --test-class.

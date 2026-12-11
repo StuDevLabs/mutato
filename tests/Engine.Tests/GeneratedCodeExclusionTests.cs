@@ -8,7 +8,8 @@ namespace Engine.Tests;
 /// `--include-generated` brings them back. A bare `// &lt;auto-generated/&gt;` on hand-written source (Bundled.cs, a
 /// source-package idiom) is mutated. A NuGet package's content file (Shortcuts.cs) is compiled but never
 /// mutated, whatever the flags: the fixture's nuget-packages/ folder stands in for the global packages folder.
-/// A hand-written type marked [ExcludeFromCodeCoverage] (Excluded.cs) is compiled unmutated too, and the run counts it.
+/// A hand-written type marked [ExcludeFromCodeCoverage] (Excluded.cs) is compiled unmutated too, and the run counts it,
+/// as it counts the files --exclude-files leaves out.
 /// </summary>
 [NotInParallel("fixture:GeneratedCodeExclusion")]
 public class GeneratedCodeExclusionTests
@@ -111,6 +112,34 @@ public class GeneratedCodeExclusionTests
         await Assert.That(mutate.ExitCode).IsEqualTo(0).Because(mutate.Merged);
         await Assert.That(mutate.Merged).Contains(
             "no mutants in Excluded.cs: 1 type excluded by [ExcludeFromCodeCoverage] — nothing to mutate");
+        await Assert.That(mutate.Merged).DoesNotContain("baseline green");
+        await Assert.That(rows).IsEmpty();
+    }
+
+    [Test]
+    public async Task Exclude_files_wins_over_include_generated_and_is_counted()
+    {
+        var (mutate, rows) = Run("--include-generated", "--exclude-files", "*.g.cs", "--exclude-files", "Calc.cs");
+        await AssertRan(mutate);
+
+        await Assert.That(rows).DoesNotContain(m => m.File == "Widgets.g.cs");
+        await Assert.That(rows).DoesNotContain(m => m.File == "Calc.cs");
+        // --include-generated still brings back the generated file no exclusion names.
+        await Assert.That(rows).Contains(m => m.File == "Legacy.cs");
+        await Assert.That(rows).Contains(m => m.File == "Bundled.cs");
+        await Assert.That(mutate.StdOut).Contains(
+            "not mutated: 1 type excluded by [ExcludeFromCodeCoverage]; 2 files excluded by exclude-files");
+    }
+
+    [Test]
+    public async Task A_run_exclude_files_empties_says_so()
+    {
+        var (mutate, rows) = Run("--files", "Calc.cs", "--exclude-files", "Calc.cs");
+
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.ExitCode).IsEqualTo(0).Because(mutate.Merged);
+        await Assert.That(mutate.Merged).Contains(
+            "no mutants in Calc.cs: 1 file excluded by exclude-files — nothing to mutate");
         await Assert.That(mutate.Merged).DoesNotContain("baseline green");
         await Assert.That(rows).IsEmpty();
     }

@@ -197,8 +197,8 @@ internal static class Snippets
     /// parameter, not the env var, so a typed test cannot leak the tier into a concurrent one.
     /// </param>
     internal static Rewritten Rewrite(string source, string typeFilter = "", string? signature = null,
-        string gatedOps = "", string fileGlobs = "", bool typedTier = false,
-        params (string Name, string Source)[] extraSources)
+        string gatedOps = "", string fileGlobs = "", bool typedTier = false, string excludeFileGlobs = "",
+        bool includeGenerated = false, params (string Name, string Source)[] extraSources)
     {
         // The prefix carries a SPACE on purpose: every snippet then compiles, probes and
         // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
@@ -218,7 +218,8 @@ internal static class Snippets
             [$"-o:{mutatedDll}", .. baseArgs],
             Directory.CreateDirectory(Path.Combine(dir, "rw")).FullName,
             catalogPath, dotnet, fscDll,
-            onlyFileName: "", typeFilter: typeFilter, fileGlobs: fileGlobs, gatedOps: gatedOps, noBackstop: false,
+            onlyFileName: "", typeFilter: typeFilter, fileGlobs: fileGlobs, excludeFileGlobs: excludeFileGlobs,
+            includeGenerated: includeGenerated, gatedOps: gatedOps, noBackstop: false,
             typedTier: typedTier, log.Add);
         Compile(dotnet, fscDll, dir, "mutated.rsp", mutArgv,
             "mutated snippet failed to compile — the backstop let an invalid schemata through");
@@ -252,7 +253,8 @@ internal static class Snippets
     /// caught, and does not matter to untyped collection, which reads syntax only.</para>
     /// </remarks>
     internal static Catalogued Collect(string source, string typeFilter = "", string gatedOps = "",
-        string fileGlobs = "", params (string Name, string Source)[] extraSources)
+        string fileGlobs = "", string excludeFileGlobs = "", bool includeGenerated = false,
+        params (string Name, string Source)[] extraSources)
     {
         var dir = TempDirs.Create("fsrw collect ");
         var log = new List<string>();
@@ -261,7 +263,8 @@ internal static class Snippets
             [$"-o:{Path.Combine(dir, "collected.dll")}", .. BaseArgs(dir, source, null, extraSources)],
             Directory.CreateDirectory(Path.Combine(dir, "rw")).FullName,
             catalogPath, hostExe: "", realFscDll: "",
-            onlyFileName: "", typeFilter: typeFilter, fileGlobs: fileGlobs, gatedOps: gatedOps, noBackstop: true,
+            onlyFileName: "", typeFilter: typeFilter, fileGlobs: fileGlobs, excludeFileGlobs: excludeFileGlobs,
+            includeGenerated: includeGenerated, gatedOps: gatedOps, noBackstop: true,
             typedTier: false, log.Add);
 
         var unparsed = log.Where(l => l.Contains("parse errors, left unmutated")).ToList();
@@ -321,7 +324,7 @@ internal static class Snippets
     /// </summary>
     internal static (int ExitCode, string Output, IReadOnlyList<string> Log, string Catalog, FsRecovery? Recovery) RunWrapper(
         string source, Dictionary<string, string>? extraEnv = null, string? fileGlobs = null,
-        params (string Name, string Source)[] extraSources)
+        string? excludeFileGlobs = null, params (string Name, string Source)[] extraSources)
     {
         var dir = TempDirs.Create("fsrw wrapper ");
         var dirText = dir.Replace('\\', '/'); // see the remarks on Rewrite
@@ -365,7 +368,12 @@ internal static class Snippets
         // The instrumentation payload goes through the CLI's own writer, so this replay
         // exercises the same env encoding a real run produces.
         foreach (var (k, v) in new Mutato.InstrumentationRequest
-        { CatalogPath = catFile, OnlyAssembly = "wrapped.dll", FileGlobs = fileGlobs }.ToEnvironment())
+        {
+            CatalogPath = catFile,
+            OnlyAssembly = "wrapped.dll",
+            FileGlobs = fileGlobs,
+            ExcludeFileGlobs = excludeFileGlobs,
+        }.ToEnvironment())
         {
             psi.Environment[k] = v;
         }

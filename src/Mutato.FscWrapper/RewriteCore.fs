@@ -4098,6 +4098,8 @@ let private collectFiles
     (cx: Rewrite)
     (typeMatches: string -> bool)
     (fileInScope: string -> bool)
+    (fileExcluded: string -> bool)
+    (includeGenerated: bool)
     (mutateGenerated: bool)
     (typedIndexFor: string -> TypeIndex)
     (gated: GatedOperator -> bool)
@@ -4152,12 +4154,40 @@ let private collectFiles
                         Spans = ResizeArray()
                     }
 
-    for a in argv do
-        if isSourceArg a && a.EndsWith ".fs" then
-            let full = Path.GetFullPath a
-            // An out-of-scope file still compiles as-is — scope narrows what is MUTATED,
-            // never what is built (same contract as the C# side's userSources narrowing).
-            if not (isGenerated full) && fileInScope full then
+    let userSources =
+        argv
+        |> Array.filter (fun a -> isSourceArg a && a.EndsWith ".fs")
+        |> Array.map (fun a -> a, Path.GetFullPath a)
+        |> Array.filter (fun (_, full) -> not (isGenerated full))
+
+    // A header that says the file is generated is the C# side's rule (GeneratedSources), with the same opt-out and the
+    // same sidecar, so the run summary counts these files and names --include-generated.
+    let headerGenerated =
+        if includeGenerated then
+            Set.empty
+        else
+            userSources
+            |> Array.filter (fun (_, full) -> GeneratedSources.IsGenerated full)
+            |> Array.map snd
+            |> Set.ofArray
+
+    if cx.CatalogPath <> "" && not includeGenerated then
+        GeneratedSources.Write(
+            cx.CatalogPath,
+            userSources |> Array.map snd |> Array.filter headerGenerated.Contains,
+            userSources.Length
+        )
+
+    for a, full in userSources do
+        if headerGenerated.Contains full then
+            say $"[fsc-mutato] generated, left unmutated: {a} — its header says so (--include-generated to mutate)"
+        // An out-of-scope file still compiles as-is — scope narrows what is MUTATED,
+        // never what is built (same contract as the C# side's userSources narrowing).
+        elif fileInScope full then
+            if fileExcluded full then
+                say $"[fsc-mutato] left out by --exclude-files: {a}"
+                cx.Excluded.Add(ExcludedSite(Exclusions.ExcludeFiles, Exclusions.File, full))
+            else
                 let text = File.ReadAllText full
                 let ft = mkFileText text
                 let unshiftable = unshiftableSpans ft defines
@@ -5373,6 +5403,8 @@ let Run
         onlyFileName: string,
         typeFilter: string,
         fileGlobs: string,
+        excludeFileGlobs: string,
+        includeGenerated: bool,
         gatedOps: string,
         noBackstop: bool,
         typedTier: bool,
@@ -5418,11 +5450,18 @@ let Run
         let typeMatches = TypeFilter.For(typeFilter).Invoke
         let globs = FileGlob.Split fileGlobs
 
-        let fileInScope (path: string) =
-            globs.Length = 0 || globs |> Array.exists (fun g -> FileGlob.Matches(g, path))
+        let excludeGlobs = FileGlob.Split excludeFileGlobs
+
+        let fileInScope (path: string) = FileGlob.InScope(path, globs, [||])
+
+        let fileExcluded (path: string) =
+            not (FileGlob.InScope(path, [||], excludeGlobs))
 
         if fileGlobs <> "" then
             say $"[fsc-mutato] file scope: {fileGlobs}"
+
+        if excludeFileGlobs <> "" then
+            say $"[fsc-mutato] excluded files: {excludeFileGlobs}"
 
         let gated = GatedOperators.Parse(gatedOps).Contains
 
@@ -5480,7 +5519,7 @@ let Run
                 DerivedProbeBoundMs = 0
             }
 
-        collectFiles cx typeMatches fileInScope mutateGenerated typedIndexFor gated newId
+        collectFiles cx typeMatches fileInScope fileExcluded includeGenerated mutateGenerated typedIndexFor gated newId
         // ---------- recovery record ----------
         // Collected is snapshotted HERE, before the first gate: `mf.Cands` is mutable and
         // every recovery path narrows it, so after the fact there is nothing left to count.

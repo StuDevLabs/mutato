@@ -73,6 +73,10 @@ internal static class CliApp
         {
             Description = "restrict mutation to source files matching these globs (repeatable or comma-separated, e.g. \"Window*.cs,**/Retry/*.cs\"); scopes single-partial-type libraries a type --filter can't"
         };
+        var excludeFiles = new Option<string[]>("--exclude-files")
+        {
+            Description = "never mutate source files matching these globs (repeatable or comma-separated, same globs as --files, e.g. \"**/*DbGen.fs\"): for checked-in generator output the generated-file check doesn't catch. Not a scope: it combines with --files, --filter and --since, and wins over --files and --include-generated"
+        };
         var since = new Option<string?>("--since")
         {
             Description = "only mutate code changed since this git ref (branch, tag, commit hash — full or abbreviated to 4+ digits — optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The report and score cover only the changed code"
@@ -204,6 +208,7 @@ internal static class CliApp
             configuration,
             filter,
             files,
+            excludeFiles,
             since,
             testClass,
             excludeTestClass,
@@ -278,6 +283,7 @@ internal static class CliApp
                 Configuration: pr.GetValue(configuration),
                 Filter: pr.GetValue(filter),
                 Files: Joined(pr.GetValue(files)),
+                ExcludeFiles: Joined(pr.GetValue(excludeFiles)),
                 Since: pr.GetValue(since),
                 TestClass: Joined(pr.GetValue(testClass)),
                 ExcludeTestClass: Joined(pr.GetValue(excludeTestClass)),

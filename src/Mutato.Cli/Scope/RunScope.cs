@@ -36,7 +36,7 @@ internal static class RunScope
             if (catalog.Count == 0 && !plan.BaselineOnly)
             {
                 stop = SinceNothingToMutate(plan, "no mutants in the changed lines",
-                    GeneratedInScope(GeneratedSkips(builds), plan.Files, sinceScope.ChangedFiles));
+                    GeneratedInScope(GeneratedSkips(builds), plan.Files, plan.ExcludeFiles, sinceScope.ChangedFiles));
                 return catalog;
             }
         }
@@ -45,7 +45,8 @@ internal static class RunScope
         if (catalog.Count == 0 && !plan.BaselineOnly)
         {
             stop = NothingToMutate(plan,
-                NothingToMutateWhy(GeneratedInScope(GeneratedSkips(builds), plan.Files, null), plan.ScopeLabel(),
+                NothingToMutateWhy(GeneratedInScope(GeneratedSkips(builds), plan.Files, plan.ExcludeFiles, null),
+                    plan.ScopeLabel(),
                     Excluded(builds)));
         }
         return catalog;
@@ -76,18 +77,19 @@ internal static class RunScope
             .Select(g => g.Select(p => p.Generated).MaxBy(s => s.Files.Count)!)
             .ToList();
 
-    /// <summary>How many of the skipped generated files the run's scope would otherwise have mutated: those
-    /// <paramref name="files"/> (--files) matches, and, under --since, those in <paramref name="changed"/>. A generated
-    /// file outside the scope is no reason the scope is empty, so it earns no --include-generated hint.</summary>
-    internal static int GeneratedInScope(IReadOnlyList<GeneratedSkip> skipped, string? files,
+    /// <summary>How many of the skipped generated files the run would otherwise have mutated: those
+    /// <paramref name="files"/> (--files) matches and <paramref name="excludeFiles"/> (--exclude-files) doesn't, and,
+    /// under --since, those in <paramref name="changed"/>. A generated file the run would leave out anyway is no reason
+    /// it is empty, so it earns no --include-generated hint.</summary>
+    internal static int GeneratedInScope(IReadOnlyList<GeneratedSkip> skipped, string? files, string? excludeFiles,
         IReadOnlyCollection<string>? changed)
     {
-        var globs = FileGlob.Split(files);
+        var include = FileGlob.Split(files);
+        var exclude = FileGlob.Split(excludeFiles);
         var changedSet = changed is null ? null : new HashSet<string>(changed, PathCanon.Comparer);
         return skipped.SelectMany(s => s.Files)
             .Distinct(PathCanon.Comparer)
-            .Count(f => (globs.Length == 0 || globs.Any(g => FileGlob.Matches(g, f)))
-                && (changedSet is null || changedSet.Contains(f)));
+            .Count(f => FileGlob.InScope(f, include, exclude) && (changedSet is null || changedSet.Contains(f)));
     }
 
     /// <summary>What every target's rewrite left out on purpose, said as one run's, invariants included; null when

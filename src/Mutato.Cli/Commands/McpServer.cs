@@ -610,6 +610,9 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
                 ["path"] = PathArg,
                 ["since"] = Str("mutate only code changed since this git ref (merge-base, working tree included)"),
                 ["files"] = StrArray("mutate only source files matching these globs (Parser*.cs, **/Retry/*.cs)"),
+                ["excludeFiles"] = StrArray(
+                    "never mutate source files matching these globs, whatever files says (checked-in generator "
+                    + "output: **/*DbGen.fs); not a scope, so the default narrowing still applies"),
                 ["filter"] = Str("mutate only types whose full name starts with this prefix"),
                 ["scope"] = Str(
                     "\"all\": no default narrowing to the branch's changes (a scope the repo's own config sets still applies)",
@@ -790,6 +793,7 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
 
         Add("--since", since);
         Add("--files", files is null ? null : string.Join(',', files));
+        Add("--exclude-files", args.Strings("excludeFiles") is { } excluded ? string.Join(',', excluded) : null);
         Add("--filter", filter);
         foreach (var p in args.Strings("projects") ?? [])
         {

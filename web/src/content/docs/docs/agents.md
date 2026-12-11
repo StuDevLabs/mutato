@@ -23,7 +23,7 @@ On Windows, where `dnx` is a `.cmd` shim, start it through `cmd`:
 | Tool | What it does | CLI |
 | --- | --- | --- |
 | `describe_setup` | What a run would use (targets, test projects, config), and any run in progress. Nothing is built. | `mutato setup --json` |
-| `start_run` | Starts a detached run and returns its id at once. Scope: `since`, `files`, `filter`, or `scope: "all"`; with none, the working tree's changes against the default branch. | `mutato run --detach` |
+| `start_run` | Starts a detached run and returns its id at once. Scope: `since`, `files`, `filter`, or `scope: "all"`; with none, the working tree's changes against the default branch. `excludeFiles` leaves files out without changing the scope. | `mutato run --detach` |
 | `run_status` | Phase, progress, time left, and the outcome in words. `waitSeconds` (up to 50) waits for the run to end. | `mutato status --wait` |
 | `list_survivors` | The survivors, a page at a time, in three groups. | `mutato survivors --json` |
 | `get_mutant` | One mutant in full: the diff with context, the verdict and why, the covering tests with their baselines. | `mutato mutant <handle> --json` |

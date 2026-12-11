@@ -55,6 +55,10 @@ internal static class EnvKnobs
     public static readonly Knob OnlyTf = new("MUTATO_ONLY_TF", KnobKind.Protocol, "That assembly's target framework");
     public static readonly Knob Filter = new("MUTATO_FILTER", KnobKind.Protocol, "--filter: the types to mutate");
     public static readonly Knob Files = new("MUTATO_FILES", KnobKind.Protocol, "--files: the source globs to mutate");
+    public static readonly Knob ExcludeFiles = new(
+        "MUTATO_EXCLUDE_FILES",
+        KnobKind.Protocol,
+        "--exclude-files: the source globs never to mutate");
     public static readonly Knob SinceFiles = new(
         "MUTATO_SINCE_FILES",
         KnobKind.Protocol,

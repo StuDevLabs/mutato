@@ -57,6 +57,12 @@ internal sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>Source-file globs never to mutate (<c>--exclude-files</c>): the place for a repo to say once that its
+    /// checked-in generator output isn't its code. Not a scope: it applies whatever <see cref="Files"/> says.</summary>
+    public string[]? ExcludeFiles
+    {
+        get; set;
+    }
     /// <summary>Git ref for incremental runs (--since): a ref name, never a path — not
     /// resolved against the config directory.</summary>
     public string? Since

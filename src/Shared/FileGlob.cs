@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Mutato;
 
 /// <summary>
-/// The <c>--files</c> glob rule, shared by the wrapper (which scopes the instrumented sources with it) and the CLI
+/// The <c>--files</c> and <c>--exclude-files</c> glob rule, shared by the wrapper (which scopes the instrumented sources with it) and the CLI
 /// (which filters a run's survivors with it), so a glob means the same thing to both: it matches a file's name,
 /// or the end of its path at a folder boundary. <c>*</c> stays within a folder, <c>**</c> crosses them (<c>**/</c> matches
 /// no folder too), <c>?</c> is one
@@ -22,7 +22,12 @@ internal static class FileGlob
             || Regex.IsMatch(norm, "(^|/)" + body + "$", RegexOptions.IgnoreCase);
     }
 
-    /// <summary>A comma-separated <c>--files</c> value as its globs.</summary>
+    /// <summary>Is <paramref name="path"/> in a file scope: matched by one of <paramref name="include"/> (any file when
+    /// there are none) and by none of <paramref name="exclude"/>? An exclusion wins over an inclusion.</summary>
+    public static bool InScope(string path, string[] include, string[] exclude) =>
+        (include.Length == 0 || include.Any(g => Matches(g, path))) && !exclude.Any(g => Matches(g, path));
+
+    /// <summary>A comma-separated <c>--files</c> or <c>--exclude-files</c> value as its globs.</summary>
     public static string[] Split(string? globs) =>
         (globs ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 }

@@ -178,6 +178,7 @@ internal static class DoctorCommand
             Configuration: null,
             Filter: null,
             Files: null,
+            ExcludeFiles: null,
             Since: null,
             TestClass: null,
             ExcludeTestClass: null,

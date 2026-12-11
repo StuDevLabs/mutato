@@ -78,6 +78,13 @@ internal sealed record InstrumentationRequest
         get; init;
     }
 
+    /// <summary>--exclude-files: comma-separated file globs never mutated, whatever <see cref="FileGlobs"/> and
+    /// <see cref="IncludeGenerated"/> say; null = none.</summary>
+    public string? ExcludeFileGlobs
+    {
+        get; init;
+    }
+
     /// <summary>--since: the changed-file SET (canonical absolute paths). Null = no since
     /// scope. The set — not the list file it travels in — is the field, so the env payload,
     /// the wrapper's intersect and the cache digest all derive from one value.</summary>
@@ -216,6 +223,11 @@ internal sealed record InstrumentationRequest
         if (FileGlobs is not null)
         {
             env[EnvKnobs.Files.Name] = FileGlobs;
+        }
+
+        if (ExcludeFileGlobs is not null)
+        {
+            env[EnvKnobs.ExcludeFiles.Name] = ExcludeFileGlobs;
         }
 
         if (SinceFiles is { } sinceFiles)
@@ -380,6 +392,7 @@ internal sealed record InstrumentationRequest
             OnlyTargetFramework = env(EnvKnobs.OnlyTf.Name) ?? "",
             TypeFilter = NonEmpty(env(EnvKnobs.Filter.Name)),
             FileGlobs = NonEmpty(env(EnvKnobs.Files.Name)),
+            ExcludeFileGlobs = NonEmpty(env(EnvKnobs.ExcludeFiles.Name)),
             SinceFiles = sinceFiles,
             NumericLiterals = env(EnvKnobs.Numeric.Name) == "1",
             DataDetail = env(EnvKnobs.DataDetail.Name) == "1",
@@ -406,6 +419,7 @@ internal sealed record InstrumentationRequest
         $"only: {OnlyAssembly} {OnlyTargetFramework}",
         $"filter: {TypeFilter}",
         $"files: {FileGlobs}",
+        $"exclude-files: {ExcludeFileGlobs}",
         $"since: {SinceDigest()}",
         $"ignore-methods: {string.Join(IgnoreMethodsSeparator, IgnoreMethods)}",
         $"flags: numeric={NumericLiterals} data={DataDetail} gated={GatedOperators.Csv(Gated)} generated={IncludeGenerated} await-guard={AwaitGuard} optimize={Optimize}");
@@ -451,11 +465,6 @@ internal sealed record InstrumentationRequest
             if (DataDetail)
             {
                 flags.Add("--data-detail");
-            }
-
-            if (IncludeGenerated)
-            {
-                flags.Add("--include-generated");
             }
 
             if (IgnoreMethods.Count > 0)

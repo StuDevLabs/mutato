@@ -338,9 +338,9 @@ internal static class StrykerImport
     //   * "<dir>/<name>" with no `**` — rooted at the project's directory, which pins the suffix.
     //     That includes a bare "*" / "*.*": in Stryker they match the project ROOT only (`*` never
     //     crosses a directory), so they are rooted too, not widened to everything.
-    // Exclusions are dropped (mutato's files has none — the run then covers MORE than Stryker's,
-    // never less). If any include can't be mapped, no files key is written: a partial union
-    // would quietly mutate LESS than Stryker did.
+    // Exclusions map by the same rules to exclude-files, which applies whatever files says. One that can't be mapped is
+    // dropped on its own: the run then covers MORE than Stryker's, never less. If any include can't be mapped, no files
+    // key is written: a partial union would quietly mutate LESS than Stryker did.
     internal static void MapMutate(
         IEnumerable<string> patterns,
         string? projectDir,
@@ -348,7 +348,8 @@ internal static class StrykerImport
         List<string> imported,
         List<Dropped> dropped)
     {
-        if (projectDir is null)
+        var severalTargets = projectDir is null;
+        if (severalTargets)
         {
             // Several targets: the globs were written against one project's folder, and files would apply them to every
             // target of the run, leaving the others with nothing to mutate. Anything but "everything" (mutato's default
@@ -370,9 +371,10 @@ internal static class StrykerImport
         // ../../src/Foo) anchors on what is left after the parent hops — still the project's own
         // path segments, which is what pins the suffix. Nothing left (the project is an ancestor
         // of the init root) is the same as a project at the root: nothing to anchor on.
-        var anchor = string.Join('/', projectDir.TrimEnd('/').Split('/').SkipWhile(s => s == ".."));
+        var anchor = string.Join('/', projectDir!.TrimEnd('/').Split('/').SkipWhile(s => s == ".."));
         var mapped = new List<(string From, string To)>();
         var unmappable = new List<Dropped>();
+        var excludes = new List<string>();
         var everything = false;
         var anyInclude = false;
 
@@ -380,51 +382,52 @@ internal static class StrykerImport
         {
             var p = raw.Replace('\\', '/').Trim();
             var key = $"mutate \"{raw}\"";
-            if (p.StartsWith('!'))
+            var exclude = p.StartsWith('!');
+            if (exclude)
             {
-                dropped.Add(
-                    new(key, "exclusion — mutato's files has no exclusions, so the run covers those files too"));
-                continue;
+                p = p[1..].TrimStart();
+            }
+            else
+            {
+                anyInclude = true;
             }
 
-            anyInclude = true;
             if (p.StartsWith("./", StringComparison.Ordinal))
             {
                 p = p[2..];
             }
 
-            if (SpanSuffix.IsMatch(p))
+            var (to, why) = MapGlob(p, projectDir, anchor, severalTargets);
+            if (exclude)
             {
-                unmappable.Add(new(key, "{start..end} spans — mutato scopes whole files"));
+                if (to is not null)
+                {
+                    // Everything is a glob exclude-files can say as it is.
+                    excludes.Add(to.Length == 0 ? p : to);
+                }
+                else
+                {
+                    dropped.Add(new(key, $"{why} — the run covers those files too"));
+                }
             }
-            else if (p.IndexOfAny(['{', '}', '[', ']', ',']) >= 0)
+            else if (to is null)
             {
-                unmappable.Add(new(key, "brace/bracket glob syntax mutato's files can't express"));
+                unmappable.Add(new(key, why!));
             }
-            else if (p is "**/*" or "**/*.cs" or "**")
+            else if (to.Length == 0)
             {
                 everything = true;
             }
-            else if (p.StartsWith('/') || Path.IsPathRooted(p))
-            {
-                unmappable.Add(new(key, "absolute path"));
-            }
-            else if (p.StartsWith("**/", StringComparison.Ordinal) && !p[3..].Contains("**", StringComparison.Ordinal))
-            {
-                mapped.Add((raw, p));
-            }
-            else if (!p.Contains("**", StringComparison.Ordinal) && anchor.Length > 0)
-            {
-                mapped.Add((raw, $"{anchor}/{p}"));
-            }
             else
             {
-                unmappable.Add(new(key, anchor.Length == 0 && !p.Contains("**", StringComparison.Ordinal)
-                    ? projectDir.Length == 0
-                        ? "the project sits at the init root, so mutato's suffix match can't anchor it"
-                        : "the project directory is an ancestor of the init root, so mutato's suffix match can't anchor it"
-                    : "a ** inside the path matches zero directories in Stryker but at least one in mutato's files"));
+                mapped.Add((raw, to));
             }
+        }
+
+        if (excludes.Count > 0)
+        {
+            cfg.ExcludeFiles = [.. excludes];
+            imported.Add($"exclude-files {string.Join(',', cfg.ExcludeFiles)} (from mutate's ! patterns)");
         }
 
         if (unmappable.Count > 0)
@@ -446,6 +449,43 @@ internal static class StrykerImport
 
         cfg.Files = [.. mapped.Select(m => m.To)];
         imported.Add($"files {string.Join(',', cfg.Files)} (from mutate)");
+    }
+
+    /// <summary>One mutate pattern, without its <c>!</c>, as a glob for files or exclude-files: empty for everything,
+    /// or null with why it can't be mapped.</summary>
+    static (string? To, string? Why) MapGlob(string p, string projectDir, string anchor, bool severalTargets)
+    {
+        if (SpanSuffix.IsMatch(p))
+        {
+            return (null, "{start..end} spans — mutato scopes whole files");
+        }
+        if (p.IndexOfAny(['{', '}', '[', ']', ',']) >= 0)
+        {
+            return (null, "brace/bracket glob syntax mutato's files can't express");
+        }
+        if (p is "**/*" or "**/*.cs" or "**")
+        {
+            return ("", null);
+        }
+        if (p.StartsWith('/') || Path.IsPathRooted(p))
+        {
+            return (null, "absolute path");
+        }
+        if (p.StartsWith("**/", StringComparison.Ordinal) && !p[3..].Contains("**", StringComparison.Ordinal))
+        {
+            return (p, null);
+        }
+        if (!p.Contains("**", StringComparison.Ordinal) && anchor.Length > 0)
+        {
+            return ($"{anchor}/{p}", null);
+        }
+        return (null, p.Contains("**", StringComparison.Ordinal)
+            ? "a ** inside the path matches zero directories in Stryker but at least one in mutato's files"
+            : severalTargets
+                ? "its glob is relative to one project's folder, and init set up several targets"
+                : projectDir.Length == 0
+                    ? "the project sits at the init root, so mutato's suffix match can't anchor it"
+                    : "the project directory is an ancestor of the init root, so mutato's suffix match can't anchor it");
     }
 
     /// <summary>Does <paramref name="pair"/> agree with the Stryker config's project / test-projects?

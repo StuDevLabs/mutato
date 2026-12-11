@@ -72,7 +72,7 @@ try
         catch { }
     }
 
-    var (allSources, userSources) = SourcesInScope(parsed, request, baseDir);
+    var (allSources, userSources) = SourcesInScope(parsed, request, baseDir, ledger);
     if (userSources.Count == 0)
     {
         // "Nothing in scope" is a legitimate outcome of EVERY narrowing input — a --files
@@ -328,7 +328,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
 
 // The user sources this compile mutates, narrowed by every scoping input; allSources is everything csc compiles.
 (List<string> AllSources, HashSet<string> UserSources) SourcesInScope(
-    CSharpCommandLineArguments parsed, InstrumentationRequest request, string baseDir)
+    CSharpCommandLineArguments parsed, InstrumentationRequest request, string baseDir, RecoveryLedger ledger)
 {
     // Which source files are real user code we should mutate? Skip anything the
     // SDK generated under obj/ (GlobalUsings, AssemblyInfo, AssemblyAttributes...).
@@ -406,6 +406,16 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
     if (request.SinceFiles is { } sinceFiles)
     {
         userSources.IntersectWith(sinceFiles);
+    }
+
+    // --exclude-files goes last, so it counts only the files the run would otherwise have mutated.
+    var excludeGlobs = FileGlob.Split(request.ExcludeFileGlobs);
+    var excluded = userSources.Where(p => !FileGlob.InScope(p, [], excludeGlobs)).ToList();
+    userSources.ExceptWith(excluded);
+    ledger.Exclude(excluded.Select(f => new ExcludedSite(Exclusions.ExcludeFiles, Exclusions.File, f)));
+    if (excluded.Count > 0)
+    {
+        Log($"[csc-mutato] left out {excluded.Count} source file(s) matching --exclude-files");
     }
 
     return (allSources, userSources);
