@@ -24,7 +24,8 @@ Pattern row catches none of them, because they are constants, not combinators.
 ## What was built
 
 - **Pattern** flips `x is P` to `x is not P` and back. The older `o is T` type test is included;
-  Roslyn parses it as a binary `is`, not a pattern. It also flips the combinators `and` ↔ `or` in
+  Roslyn parses it as a binary `is`, not a pattern. So does `x is Kind.A`, where the name binds
+  to a constant: that one flips to `x is not Kind.A`. It also flips the combinators `and` ↔ `or` in
   is-expressions, switch-expression arms and case patterns.
 - **PatternConstant** is the C# half of F#'s row of the same name and keeps its law. String and
   char literals are blanked. A literal that is already blank is skipped. Bool and numeric literals

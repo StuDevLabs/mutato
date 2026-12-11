@@ -8,9 +8,9 @@ namespace Rewriter.Tests;
 /// <summary>
 /// A source generator that reads a <c>build_property.*</c> option emits nothing when it gets no
 /// analyzer config options, so a compilation that runs it without them lacks every type it
-/// generates. A backstop that judges mutants against such a compilation passes pattern mutants over
-/// the missing types, and the real csc rejects them (CS8120, CS8518). Those mutants must cost only
-/// themselves, not every mutant in the target.
+/// generates. A backstop that judges mutants against such a compilation passes a pattern mutant over
+/// the missing types (<c>null or []</c> to <c>null and []</c>), and the real csc rejects it (CS8120).
+/// That mutant must cost only itself, not every mutant in the target.
 ///
 /// <para><see cref="RootNamespaceGenerator"/> stands in for such a generator: it emits <c>Message</c>,
 /// <c>Payload</c> and <c>Store</c> into the namespace <c>build_property.RootNamespace</c> names, and
@@ -91,7 +91,6 @@ public class GeneratorOptionsTests
 
         var errors = r.Mutated.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
         await Assert.That(errors.Select(e => e.Id)).Contains("CS8120").Because(string.Join("\n", errors));
-        await Assert.That(errors.Select(e => e.Id)).Contains("CS8518").Because(string.Join("\n", errors));
     }
 
     [Test]
@@ -116,7 +115,7 @@ public class GeneratorOptionsTests
         var losses = r.Recovery.Files.SelectMany(f => f.Losses).ToList();
         await Assert.That(losses.All(l => l is { Reason: "csc", Reverted: false })).IsTrue();
         var dropped = losses.Sum(l => l.Dropped);
-        await Assert.That(dropped).IsEqualTo(2).Because(string.Join("\n", r.Log) + "\n" + blind.Dump());
+        await Assert.That(dropped).IsEqualTo(1).Because(string.Join("\n", r.Log) + "\n" + blind.Dump());
         await Assert.That(r.Catalog.Count).IsEqualTo(blind.Catalog.Count - dropped).Because(r.Dump());
         // Named at the user's own line, not the rewritten file's.
         await Assert.That(losses[0].Diagnostic).StartsWith("/snippets/Classifier.cs(11,").Because(losses[0].Diagnostic);
