@@ -15,6 +15,10 @@ public class InterruptTests
     [Arguments("inherited-ignore", true)]
     public async Task A_SIGINT_during_the_coverage_pass_stops_the_run_with_130(string name, bool startIgnored)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            Skip.Test("SIGINT, kill and /bin/sh are POSIX");
+        }
         var scratch = Harness.ScratchDir("interrupt-" + name);
         var pidFile = Path.Combine(scratch, "worker.pid");
         var fx = Harness.CopyFixture("HungTest", "interrupt-" + name + "-fixture");

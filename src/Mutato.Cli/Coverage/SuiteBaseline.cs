@@ -149,7 +149,16 @@ internal static partial class SuiteBaseline
         // pass, so a second pass cannot double it.
         var suiteBegan = pool.Time.GetTimestamp();
         var cpuBefore = covWorker.Usage()?.Cpu;
-        await covWorker.SendAsync($"COVER {covFile}");
+        try
+        {
+            await covWorker.SendAsync($"COVER {covFile}");
+        }
+        catch when (abort.IsCancellationRequested)
+        {
+            // The abort killed the worker before the pass began: its pipe is closed.
+            firstPhase?.Stop();
+            return null;
+        }
         // The worker streams throttled "PRG <completed>" heartbeats while the suite runs —
         // surface them as baseline progress (this pass runs the WHOLE suite; on slow suites
         // it is minutes of otherwise-dead air). QUIRK lines arrive just before COVERED.
