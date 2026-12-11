@@ -37,6 +37,11 @@ public class TestSelectionTests
     [Arguments("MyLib.Tests.GenFixture", "MyLib.Tests.GenFixture<Int32>", true)]
     [Arguments("GenFixture", "MyLib.Tests.GenFixture`1[[System.Int32, System.Private.CoreLib]]", true)]
     [Arguments("Inner", "MyLib.Tests.Outer`1+Inner", true)]
+    // A class by its type, without the constructor data a host may print after it, on either side.
+    [Arguments("SlowTests", "MyLib.Tests.SlowTests(SharedFixture)", true)]
+    [Arguments("SlowTests(SharedFixture)", "MyLib.Tests.SlowTests", true)]
+    [Arguments("MyLib.Tests.SlowTests", "MyLib.Tests.SlowTests(\"a.b\", 1)", true)]
+    [Arguments("*Slow*", "MyLib.Tests.FastTests(SlowFixture)", false)]
     public async Task A_pattern_matches_a_full_name_and_a_dotless_one_the_bare_name(
         string pattern,
         string cls,
@@ -73,6 +78,27 @@ public class TestSelectionTests
         await Assert.That(a.Describe()).IsEqualTo("--test-class A,B,C --exclude-test-class D");
         await Assert.That(a.WorkerArgs().ToArray())
             .IsEquivalentTo(new[] { "--test-class", "A,B,C", "--exclude-test-class", "D" });
+    }
+
+    /// <summary>A comma in the constructor data or type arguments a pattern spells is the name's own, so a pattern
+    /// copied from a host's class name stays one pattern, and draws no "matches no test class" warning for a piece of
+    /// it.</summary>
+    [Test]
+    public async Task A_comma_inside_brackets_or_quotes_is_no_separator()
+    {
+        var s = TestSelection.From(
+            "Fixture<Int32, String>, Other",
+            "SlowTests(SharedFixture, OtherFixture),Rows(\"a,b)\", 1),Last")!;
+        await Assert.That(s.Include).IsEquivalentTo(new[] { "Fixture<Int32, String>", "Other" });
+        await Assert.That(s.Exclude)
+            .IsEquivalentTo(new[] { "SlowTests(SharedFixture, OtherFixture)", "Rows(\"a,b)\", 1)", "Last" });
+        await Assert.That(s.Unmatched([
+            "App.Tests.Fixture`2", "App.Tests.Other", "App.Tests.SlowTests", "App.Tests.Rows", "App.Tests.Last",
+        ])).IsEmpty();
+        // The worker re-reads the joined lists into the same patterns.
+        var worker = s.WorkerArgs().ToArray();
+        var again = TestSelection.From(worker[1], worker[3])!;
+        await Assert.That(again.Key()).IsEqualTo(s.Key());
     }
 
     [Test]
@@ -200,6 +226,19 @@ public class TestSelectionTests
         await Assert.That(TestSelection.From("App.Tests.*", "*EndToEnd*")!.TUnitTreeFilter(classes))
             .IsEqualTo("/*/(App.Tests)/(CsvTests)/*");
 
+        // TUnit names a nested class by its nesting, so an inner name repeated under two outer classes is no clash.
+        string[] nested = [
+            "App.Tests.FastTests",
+            "App.Tests.FastTests+Payload",
+            "App.Tests.SlowTests",
+            "App.Tests.SlowTests+Payload",
+            "App.Tests.Generic`1+Inner",
+        ];
+        await Assert.That(TestSelection.From(null, "*Slow*")!.TUnitTreeFilter(nested))
+            .IsEqualTo("/*/*/(FastTests)|(FastTests+Payload)|(Generic+Inner)/*");
+        await Assert.That(TestSelection.From("Inner", null)!.TUnitTreeFilter(nested))
+            .IsEqualTo("/*/*/(Generic+Inner)/*");
+
         // Both namespaces selected, and the left-out class shares a name with a selected one in a selected namespace:
         // no tree filter runs exactly this, so it is refused rather than over-run.
         await Assert.That(() => TestSelection.From("App.Tests.CsvTests,MiscTests", null)!.TUnitTreeFilter(
@@ -238,5 +277,7 @@ public class TestSelectionTests
             "--exclude-test-class NCalc.Tests.MultiThreadTests.1.1.Should_Reuse_Compiled_Expressions_In_Multi_Threaded_Mode.1.1",
         });
         await Assert.That(TestSelection.From("*Tests", "MultiThreadTests")!.Unmatched(classes)).IsEmpty();
+        // A class named with the constructor data TUnit prints after it is still that class.
+        await Assert.That(TestSelection.From(null, "MultiThreadTests(SharedFixture)")!.Unmatched(classes)).IsEmpty();
     }
 }

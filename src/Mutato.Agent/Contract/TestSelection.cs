@@ -48,13 +48,56 @@ internal sealed class TestSelection
 
     public static TestSelection? From(string? include, string? exclude) => From([include], [exclude]);
 
-    /// <summary>The patterns in comma-separated values, trimmed, empties and repeats dropped.</summary>
+    /// <summary>The patterns in comma-separated values, trimmed, empties and repeats dropped. A comma inside brackets,
+    /// or inside a quoted value within them, belongs to the name it is in, not between two patterns: the constructor
+    /// data a host prints after a class (<c>SlowTests(SharedFixture, OtherFixture)</c>, <c>Rows("a,b")</c>) and the
+    /// type arguments of a generic one (<c>Fixture&lt;Int32, String&gt;</c>).</summary>
     public static IReadOnlyList<string> Split(IEnumerable<string?>? values) =>
         [
-            .. (values ?? []).SelectMany(
-                v => (v ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).Distinct(
-                StringComparer.Ordinal)
+            .. (values ?? []).SelectMany(v => SplitOne(v ?? "")).Select(p => p.Trim()).Where(p => p.Length > 0)
+                .Distinct(StringComparer.Ordinal)
         ];
+
+    private static IEnumerable<string> SplitOne(string value)
+    {
+        var start = 0;
+        var depth = 0;
+        char? quote = null;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (quote is not null)
+            {
+                if (c == '\\')
+                {
+                    i++; // an escaped character, a quote among them
+                }
+                else if (c == quote)
+                {
+                    quote = null;
+                }
+            }
+            else if (depth > 0 && c is '"' or '\'')
+            {
+                quote = c;
+            }
+            else if (c is '(' or '<' or '[')
+            {
+                depth++;
+            }
+            else if (c is ')' or '>' or ']')
+            {
+                depth = Math.Max(depth - 1, 0);
+            }
+            else if (c == ',' && depth == 0)
+            {
+                yield return value[start..i];
+                start = i + 1;
+            }
+        }
+
+        yield return value[start..];
+    }
 
     /// <summary>Whether a test of this class is in the selection. A test whose class its host can't name is in it
     /// only when nothing is included by name, since no pattern can be said to match it.</summary>
@@ -80,7 +123,9 @@ internal sealed class TestSelection
 
     /// <summary>A class name as patterns see it: nesting spelled with dots, and a generic class by its declared name,
     /// without the arity metadata gives it (<c>Fixture`1</c>) or the type arguments a host may print
-    /// (<c>Fixture&lt;Int32&gt;</c>, <c>Fixture`1[[System.Int32, …]]</c>).</summary>
+    /// (<c>Fixture&lt;Int32&gt;</c>, <c>Fixture`1[[System.Int32, …]]</c>). Nor the constructor data a host may print
+    /// after a class's name (TUnit's <c>SlowTests(SharedFixture)</c>): a pattern spelled with it names the class too.
+    /// A type's own name never holds a parenthesis.</summary>
     internal static string Normalize(string name)
     {
         var sb = new System.Text.StringBuilder(name.Length);
@@ -95,6 +140,10 @@ internal sealed class TestSelection
             else if (c is '>' or ']')
             {
                 depth = Math.Max(depth - 1, 0);
+            }
+            else if (depth == 0 && c == '(')
+            {
+                break;
             }
             else if (depth == 0 && c == '`')
             {
@@ -290,10 +339,14 @@ internal sealed class TestSelection
 
     /// <summary>
     /// TUnit's tree filter (<c>/assembly/namespace/class/method</c>) for the selected classes. A segment takes
-    /// alternatives (<c>(A)|(B)</c>) but a whole path doesn't, so the class segment lists bare names and the
+    /// alternatives (<c>(A)|(B)</c>) but a whole path doesn't, so the class segment lists class names and the
     /// namespace segment is a wildcard — or the selected namespaces, when a class outside the selection shares a
-    /// bare name with one in it. If even that can't separate them, the run is refused: running the unselected
+    /// name with one in it. If even that can't separate them, the run is refused: running the unselected
     /// class too would let it decide verdicts.
+    /// <para>
+    /// TUnit names a nested class's segment by its whole nesting, <c>Outer+Inner</c>, from 1.13.11 on, before any
+    /// release that takes a segment's alternatives (1.46): the bare <c>Inner</c> matches no test there.
+    /// </para>
     /// </summary>
     public string TUnitTreeFilter(IReadOnlyList<string> classes)
     {
@@ -305,13 +358,13 @@ internal sealed class TestSelection
 
         static (string Ns, string Name) Parts(string c)
         {
-            // TUnit's namespace segment is the outermost type's namespace; its class segment the type's own name.
-            var outer = c.Split('+')[0];
-            var dot = outer.LastIndexOf('.');
-            var ns = dot < 0 ? "" : outer[..dot];
+            // TUnit's namespace segment is the outermost type's namespace; its class segment the nesting below it.
+            var nesting = c.Split('+');
+            var dot = nesting[0].LastIndexOf('.');
+            var ns = dot < 0 ? "" : nesting[0][..dot];
+            nesting[0] = nesting[0][(dot + 1)..];
             // A generic class by its declared name: TUnit's class segment has no arity.
-            var name = Normalize(c[(c.LastIndexOfAny(['.', '+']) + 1)..]);
-            return (ns, name);
+            return (ns, string.Join('+', nesting.Select(Normalize)));
         }
 
         var picked = selected.Select(Parts).ToList();
