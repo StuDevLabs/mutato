@@ -18,6 +18,11 @@ sealed partial class SchemataRewriter
             return EmitRangeTable(node, table, () => (ExpressionSyntax)MutateBinary(node));
         }
 
+        if (IsConstantConcatRoot(node))
+        {
+            return FoldedConcat(node, (ExpressionSyntax)MutateBinary(node));
+        }
+
         return MutateBinary(node);
     }
 
