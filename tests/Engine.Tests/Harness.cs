@@ -134,8 +134,10 @@ public static class Harness
     public static ProcResult DotNet(string workDir, params string[] args) =>
         Run("dotnet", args, workDir, timeoutSec: 300);
 
+    /// <param name="started">Called once the process has started, with it: for a test that acts on the run while it is
+    /// under way.</param>
     public static ProcResult Run(string exe, IReadOnlyList<string> args, string workDir, int timeoutSec,
-        IReadOnlyDictionary<string, string>? env = null)
+        IReadOnlyDictionary<string, string>? env = null, Action<Process>? started = null)
     {
         var psi = new ProcessStartInfo(exe)
         {
@@ -165,6 +167,7 @@ public static class Harness
         using var p = Process.Start(psi)!;
         var so = p.StandardOutput.ReadToEndAsync();
         var se = p.StandardError.ReadToEndAsync();
+        started?.Invoke(p);
         if (!p.WaitForExit(timeoutSec * 1000))
         {
             try

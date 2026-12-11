@@ -357,7 +357,8 @@ internal sealed class WorkerPool : IDisposable
     /// <param name="folder">The folder to start in, which the caller keeps and removes; null takes one from
     /// <see cref="Folder"/> that goes when the worker exits.</param>
     internal async Task<Worker?> SpawnAsync(int? activeMutant = null, string why = "lane", int readyTimeoutMs = 120000,
-        int deadlineMs = 0, bool freshTry = false, bool lane = false, OutputFolderCopy? folder = null)
+        int deadlineMs = 0, bool freshTry = false, bool lane = false, OutputFolderCopy? folder = null,
+        CancellationToken abort = default)
     {
         var traceId = Interlocked.Increment(ref workerIds);
         var span = RunTrace.Worker(TraceRun, traceId, why, activeMutant, host);
@@ -405,6 +406,15 @@ internal sealed class WorkerPool : IDisposable
         // The whole of startup, not the silence between lines: a worker that prints through a stalled discovery
         // must not outlast the bound a fresh-worker try sets.
         string? ready;
+        // A worker killed by the abort reads as one that died before READY: the caller tells the two apart.
+        var stopOnAbort = abort.Register(() =>
+        {
+            try
+            {
+                wp.Kill(entireProcessTree: true);
+            }
+            catch { /* already gone */ }
+        });
         try
         {
             ready = await Worker.ReadUntil(wp, "READY", readyTimeoutMs, Time, b => RecordBind(identity, b),
@@ -415,6 +425,10 @@ internal sealed class WorkerPool : IDisposable
             // A fault here unwinds past the kill below, and a worker left tagged would stand for another try.
             Cpu.Retire(wp);
             throw;
+        }
+        finally
+        {
+            stopOnAbort.Dispose();
         }
 
         if (ready is null)
@@ -431,7 +445,7 @@ internal sealed class WorkerPool : IDisposable
             LastStartStderr = err;
             // A runtime the host can't find is said in one line by StartFailure: the host's own message lists every
             // installed runtime, which buries it.
-            if (!string.IsNullOrWhiteSpace(err) && MissingFramework(err) is null)
+            if (!string.IsNullOrWhiteSpace(err) && MissingFramework(err) is null && !abort.IsCancellationRequested)
             {
                 Out.Warn(Worker.StderrDigest(err));
             }

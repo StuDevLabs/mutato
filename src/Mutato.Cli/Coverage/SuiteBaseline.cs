@@ -116,12 +116,14 @@ internal static partial class SuiteBaseline
     /// instrumented (but inert) target, recording the baseline verdict and which tests cover
     /// each mutant (written to the returned CovFile + its sidecars — see LoadCoverage).
     /// Null (after saying why, with the worker's stderr) when the worker fails to start, or the suite
-    /// crashes or hangs it.</summary>
+    /// crashes or hangs it; null too, saying nothing, when <paramref name="abort"/> ends the pass.</summary>
     /// <param name="remembered">The run history's answer for the second pass, by the host the worker reports:
     /// when it gives one, the default pass isn't run.</param>
+    /// <param name="abort">Kills the coverage worker: a pass that runs the whole suite can take minutes, and nothing
+    /// it would find is kept once the run is stopped.</param>
     public static async Task<BaselineOutcome?> RunAsync(WorkerPool pool, RunUi ui, string testDir,
         RecheckMode recheckMode, Activity? run, int attempt, Func<string?, RecheckRecord?>? remembered = null,
-        (string? Project, TestSelection? Selection) suite = default)
+        (string? Project, TestSelection? Selection) suite = default, CancellationToken abort = default)
     {
         ui.BaselineStarted();
         var firstPhase = RunTrace.Phase(run, "coverage.first", attempt: attempt);
@@ -130,15 +132,21 @@ internal static partial class SuiteBaseline
         // killed mid-pass doesn't take it before it is read.
         using var covFolder = pool.Folder.Fresh();
         var folderBefore = OutputFolderPrint.Take(covFolder.Dir);
-        var covWorker = await pool.SpawnAsync(why: "coverage", folder: covFolder);
+        var covWorker = await pool.SpawnAsync(why: "coverage", folder: covFolder, abort: abort);
         if (covWorker is null)
         {
             firstPhase?.Stop();
+            if (abort.IsCancellationRequested)
+            {
+                // Stopped while it started (a Ctrl-C at a terminal reaches the worker too): the caller says so.
+                return null;
+            }
             await ui.StopAsync();
             SetupLog.Refuse(WorkerPool.StartFailure(pool.LastStartStderr, suite.Project, suite.Selection,
                 Environment.CurrentDirectory));
             return null;
         }
+        using var stopOnAbort = abort.Register(() => covWorker.Kill("aborted"));
         var covFile = RunTemp.Current.NewFile("coverage");
         // Time the COVER round-trip only: this is the one honest measurement of "how long does this
         // suite take to run once", and the cold phase's budgets are sized from it. Started after the
@@ -146,7 +154,16 @@ internal static partial class SuiteBaseline
         // pass, so a second pass cannot double it.
         var suiteBegan = pool.Time.GetTimestamp();
         var cpuBefore = covWorker.Usage()?.Cpu;
-        await covWorker.SendAsync($"COVER {covFile}");
+        try
+        {
+            await covWorker.SendAsync($"COVER {covFile}");
+        }
+        catch when (abort.IsCancellationRequested)
+        {
+            // The abort killed the worker before the pass began: its pipe is closed.
+            firstPhase?.Stop();
+            return null;
+        }
         // The worker streams throttled "PRG <completed>" heartbeats while the suite runs —
         // surface them as baseline progress (this pass runs the WHOLE suite; on slow suites
         // it is minutes of otherwise-dead air). QUIRK lines arrive just before COVERED.
@@ -193,7 +210,7 @@ internal static partial class SuiteBaseline
                   + $" add as much again (default runs it only under {RecheckPolicy.AutoCeiling.TotalSeconds:F0}s). Mutants that"
                   + " only execute on first touch may read as false survivors; --recheck runs it anyway");
         }
-        if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 })
+        if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 } && !abort.IsCancellationRequested)
         {
             ui.RecheckStarted(recheck
                 ? "  second unmutated pass (recheck; --no-recheck skips it): re-running the suite in the same process …"
@@ -238,6 +255,11 @@ internal static partial class SuiteBaseline
         // Read after the first pass too: a second pass that hangs kills the worker, and its peak with it.
         var peakBytes = Math.Max(afterFirst?.PeakBytes ?? 0, covWorker.Usage()?.PeakBytes ?? 0);
         await covWorker.ByeAsync();
+        if (abort.IsCancellationRequested)
+        {
+            // The worker was killed, not crashed: the caller says the run stopped.
+            return null;
+        }
         if (cov is not { } c)
         {
             await ui.StopAsync();

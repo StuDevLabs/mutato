@@ -116,9 +116,9 @@ internal static partial class Orchestrator
         // 1. Build + instrument. A Ctrl-C during the build stops the child two different ways and
         // neither comes back here: plain mode delivers a SIGINT to the whole process group, so the
         // child build dies with it, while under the live build region the terminal is raw and there
-        // is no SIGINT at all — BuildProgress catches the key and kills the child itself. Both exit
-        // 130 from inside BuildTooling. SuiteBuilds covers the remaining case: the build survived to
-        // completion anyway.
+        // is no SIGINT at all — BuildProgress catches the key and kills the child itself. A SIGINT sent to
+        // this process alone kills the child through BuildTooling.Abort. All exit 130 from inside
+        // BuildTooling. SuiteBuilds covers the remaining case: the build survived to completion anyway.
         var buildPhase = RunTrace.Phase(run, "build");
         if (RunTrace.Build is { } timeline)
         {
@@ -155,6 +155,12 @@ internal static partial class Orchestrator
                 precompiled[k] = Precompile.Suite(run, builds[k].Tests, suitePlans[k].TestsProject, precompileOffSaid, plan.Time,
                     abort.Token);
             }
+        }
+        // Precompiling stops at a Ctrl-C and leaves the rest to the JIT, so the run must stop here itself.
+        if (abort.Aborted)
+        {
+            SetupLog.Refuse($"aborted ({abort.Why}) — nothing was mutated or scored.");
+            return 130;
         }
         var tBuild = plan.Time.GetElapsedTime(runBegan);
         gui?.Phase("build", "done", RunCards.Seconds(tBuild.TotalSeconds));

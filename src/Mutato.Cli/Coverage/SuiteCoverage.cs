@@ -84,9 +84,15 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         // A red baseline stays red on every host. Retrying it on another host would only hide a test
         // that is flaky or depends on parallel timing, and the mutant runs would meet that test again.
         if (await SuiteBaseline.RunAsync(suite.Pool, ui, suite.TestDir, plan.Recheck, run, attempt: 1,
-                history.RememberedRecheck, (plan.TestsProject, plan.Selection)) is not { } baseline)
+                history.RememberedRecheck, (plan.TestsProject, plan.Selection), abort.Token) is not { } baseline)
         {
-            return abort.Aborted ? 130 : 1;
+            if (!abort.Aborted)
+            {
+                return 1;
+            }
+            await ui.StopAsync();
+            SetupLog.Refuse($"aborted ({abort.Why}) during the coverage pass — no mutants were scored.");
+            return 130;
         }
         if (abort.Aborted)
         {

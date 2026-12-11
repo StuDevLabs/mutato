@@ -61,6 +61,14 @@ internal sealed class BuildTooling
         get; set;
     }
 
+    /// <summary>The run's Ctrl-C: kills a build under way. A Ctrl-C at a terminal reaches the build's process group too,
+    /// but a signal sent to mutato's process alone (<c>kill -INT</c>) doesn't, and that build would run on to its
+    /// end.</summary>
+    public CancellationToken Abort
+    {
+        get; set;
+    }
+
     /// <summary>The instrumentation records this run has said (<see cref="UnsaidRecoveryLines"/>): a target every suite
     /// reaches is read once per suite build, so each is said only once.</summary>
     internal HashSet<string> RecoverySaid
@@ -832,7 +840,7 @@ internal sealed class BuildTooling
         progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();
         var berr = bp.StandardError.ReadToEndAsync();
-        bp.WaitForExit();
+        WaitOrAbort(bp);
         ReportToTrace(proj, "tests", startedUtc, bp.ExitCode, progress);
         if (bp.ExitCode != 0)
         {
@@ -842,6 +850,19 @@ internal sealed class BuildTooling
         }
 
         TryDelete(errFile);
+    }
+
+    void WaitOrAbort(Process build)
+    {
+        using var kill = Abort.Register(() =>
+        {
+            try
+            {
+                build.Kill(entireProcessTree: true);
+            }
+            catch { /* already gone */ }
+        });
+        build.WaitForExit();
     }
 
     // After the build's process is gone, and before a failed build leaves this process.
@@ -865,7 +886,7 @@ internal sealed class BuildTooling
         string errorsFile,
         BuildProgress? progress)
     {
-        if (progress is { Aborted: true })
+        if (progress is { Aborted: true } || Abort.IsCancellationRequested)
         {
             TryDelete(errorsFile);
             throw ExitException.Aborted("  build aborted.");
@@ -965,7 +986,7 @@ internal sealed class BuildTooling
         progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();
         var berr = bp.StandardError.ReadToEndAsync();
-        bp.WaitForExit();
+        WaitOrAbort(bp);
         ReportToTrace(proj, "instrument", startedUtc, bp.ExitCode, progress);
         if (bp.ExitCode != 0)
         {
