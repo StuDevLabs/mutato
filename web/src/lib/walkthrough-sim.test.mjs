@@ -87,6 +87,9 @@ test('Chapter 4 scheduler finishes both mutato and all-cold modes, with warm lan
 
   assert.equal(mutato.completed.length, 12);
   assert.equal(allCold.completed.length, 12);
+  // All-Cold represents an unoptimized baseline: 12 fresh processes × 18 tests = 216 tests
+  assert.equal(allCold.processStarts, 12);
+  assert.equal(allCold.testsExecuted, 216);
   // Warm lanes + coverage filtering should finish dramatically faster with fewer process starts & tests run
   assert.ok(mutato.wallMs < allCold.wallMs);
   assert.ok(mutato.processStarts < allCold.processStarts);
@@ -110,10 +113,19 @@ test('Chapter 5 SweepBudget matches exact Mutato formula (floor, predicted, ceil
   assert.equal(mid.budgetMs, 3680);
   assert.equal(mid.clampedBy, 'predicted');
 
-  // Huge baselines clamp at --timeout ceiling
+  // 4,300 ms prediction stays capped at --timeout (10 s) since 2×4.3s = 8.6s < 10s
   const capped = computeMutantBudget({ sumBaselinesMs: 4000, testCount: 20, perTestDispatchMs: 15, timeoutSec: 10 });
+  assert.equal(capped.predictedMs, 4300);
   assert.equal(capped.budgetMs, 10000);
+  assert.equal(capped.ceilingMs, 10000);
   assert.equal(capped.clampedBy, 'ceiling');
+
+  // 6,000 ms prediction raises the ceiling to 2× predicted (12 s) so --timeout 10 cannot kill unmutated tests
+  const raised = computeMutantBudget({ sumBaselinesMs: 5700, testCount: 20, perTestDispatchMs: 15, timeoutSec: 10 });
+  assert.equal(raised.predictedMs, 6000);
+  assert.equal(raised.ceilingMs, 12000);
+  assert.equal(raised.budgetMs, 12000);
+  assert.equal(raised.clampedBy, 'min-headroom');
 });
 
 test('Chapter 5 DriftDetector separates rising drift from flat contention squeeze', () => {
@@ -134,6 +146,25 @@ test('Chapter 5 DriftDetector separates rising drift from flat contention squeez
   assert.equal(contentionEval.windowFull, true);
   assert.equal(contentionEval.shouldRecycle, false);
   assert.ok(Math.abs(contentionEval.trend) < 0.2);
+
+  // Full-precision threshold: 513 / 512 > 1.0 even though rounded display is 1.00
+  const boundaryRuns = [
+    { elapsedMs: 300, predictedMs: 120 }, // opening run #1 skipped
+    ...Array.from({ length: 5 }, () => ({ elapsedMs: 120, predictedMs: 120 })),
+    ...Array.from({ length: 5 }, () => ({ elapsedMs: 633, predictedMs: 120 })),
+  ];
+  const boundaryEval = evaluateDriftWindow(boundaryRuns);
+  assert.equal(boundaryEval.shouldRecycle, true);
+
+  // Leverage correction: flat 2× slowdown across rising widths must NOT recycle
+  const risingWidthFlat2x = [
+    { elapsedMs: 300, predictedMs: 100 }, // opening run #1 skipped
+    ...Array.from({ length: 5 }, () => ({ elapsedMs: 200, predictedMs: 100 })),
+    ...Array.from({ length: 5 }, () => ({ elapsedMs: 2000, predictedMs: 1000 })),
+  ];
+  const levEval = evaluateDriftWindow(risingWidthFlat2x);
+  assert.equal(levEval.windowFull, true);
+  assert.equal(levEval.shouldRecycle, false);
 });
 
 test('Chapter 6 pipeline has all 7 ordered stages', () => {

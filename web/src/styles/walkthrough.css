@@ -1842,6 +1842,10 @@ button.wt-explorer__row:hover {
   box-shadow: 4px 4px 0 #000;
 }
 
+.wt-cta-card :focus-visible {
+  outline-color: var(--on-band);
+}
+
 /* ---------- Responsive ---------- */
 @media (max-width: 960px) {
   .wt-split,
@@ -1881,7 +1885,8 @@ button.wt-explorer__row:hover {
     grid-template-columns: 1fr;
   }
   .wt-rail-wrap {
-    top: 56px;
+    position: static;
+    top: auto;
   }
 }
 

@@ -3,7 +3,6 @@
 
 import {
   EXECUTION_MUTANTS,
-  EXECUTION_TESTS_V2,
   HEALTH_SCENARIOS,
   PIPELINE_STAGES,
   SCHEMATA_SNIPPETS,
@@ -12,6 +11,7 @@ import {
   evaluateCoverageTrap,
   evaluateDriftWindow,
   evaluateExecutionSuite,
+  getActiveExecutionTests,
   stepScheduler,
 } from './walkthrough-sim.mjs';
 
@@ -211,11 +211,17 @@ function initChapter2() {
   if (!stripEl || !regValEl || !regDescEl || !srcNameEl || !srcEl || !schEl) return;
 
   let snippetKey: keyof typeof SCHEMATA_SNIPPETS = 'shipping';
+  let mountedSnippetKey: keyof typeof SCHEMATA_SNIPPETS | null = null;
   let activeMutantId: number | null = 3; // start on the >= -> > boundary mutant
 
   const render = () => {
     const snippet = SCHEMATA_SNIPPETS[snippetKey];
     const activeMutant = snippet.mutants.find((m) => m.id === activeMutantId) ?? null;
+
+    // Remember focused source-span button so keyboard users can keep pressing Enter to cycle
+    const activeEl = document.activeElement as HTMLElement | null;
+    const focusedSpanIds =
+      activeEl && srcEl.contains(activeEl) ? activeEl.getAttribute('data-line-mutants') : null;
 
     for (const btn of segBtns) {
       btn.setAttribute('aria-pressed', String(btn.dataset.ch2Snippet === snippetKey));
@@ -227,14 +233,23 @@ function initChapter2() {
       ? `${activeMutant.label} (${activeMutant.operator}): ${activeMutant.explanation}`
       : 'Baseline (0): every IsActive(id) check returns false — your original code runs untouched.';
 
-    // Mutant pill bar
-    stripEl.innerHTML = [
-      `<button type="button" class="wt-mpill" data-mpill="0" aria-pressed="${activeMutant === null}">M0 · Original</button>`,
-      ...snippet.mutants.map(
-        (m) =>
-          `<button type="button" class="wt-mpill" data-mpill="${m.id}" aria-pressed="${activeMutant?.id === m.id}">${escapeHtml(m.label)} · ${escapeHtml(m.original)} → ${escapeHtml(m.replacement)}</button>`,
-      ),
-    ].join('');
+    // Mutant pill bar: mount once per snippet and update aria-pressed in place to preserve focus
+    if (mountedSnippetKey !== snippetKey) {
+      stripEl.innerHTML = [
+        `<button type="button" class="wt-mpill" data-mpill="0" aria-pressed="${activeMutant === null}">M0 · Original</button>`,
+        ...snippet.mutants.map(
+          (m) =>
+            `<button type="button" class="wt-mpill" data-mpill="${m.id}" aria-pressed="${activeMutant?.id === m.id}">${escapeHtml(m.label)} · ${escapeHtml(m.original)} → ${escapeHtml(m.replacement)}</button>`,
+        ),
+      ].join('');
+      mountedSnippetKey = snippetKey;
+    } else {
+      for (const pill of stripEl.querySelectorAll<HTMLButtonElement>('[data-mpill]')) {
+        const id = Number(pill.dataset.mpill);
+        const pressed = id === 0 ? activeMutant === null : activeMutant?.id === id;
+        pill.setAttribute('aria-pressed', String(pressed));
+      }
+    }
 
     // Source pane with clickable mutant spans (live in-place replacement!)
     srcEl.innerHTML = snippet.sourceLines
@@ -265,6 +280,11 @@ function initChapter2() {
         return `<div class="${cls}"><span class="wt-line__no">${lineNo}</span><span>${html}</span></div>${diffDrawer}`;
       })
       .join('');
+
+    if (focusedSpanIds) {
+      const targetBtn = srcEl.querySelector<HTMLButtonElement>(`[data-line-mutants="${focusedSpanIds}"]`);
+      targetBtn?.focus();
+    }
 
     // Rewritten C# schemata pane
     schEl.innerHTML = snippet.schemataLines
@@ -375,16 +395,43 @@ function initChapter3() {
   let frames: Frame[] = [];
   let frameIdx = 0;
   let selectedMutantId = 'M3';
+  let manualInspectDuringCoverage = false;
   let singleRunMutantId: string | null = null;
   let timerId: number | null = null;
 
+  // Mount the 6 mutant row buttons once and update their status in place so keyboard focus is never lost.
+  const mutantRows = new Map<
+    string,
+    { btn: HTMLButtonElement; icon: HTMLSpanElement; sub: HTMLDivElement; right: HTMLDivElement }
+  >();
+  mutantListEl.innerHTML = '';
+  for (const m of EXECUTION_MUTANTS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'wt-explorer__row';
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', 'false');
+    btn.dataset.mutantRow = m.id;
+    btn.innerHTML = `
+      <span class="wt-icon wt-icon--queued" aria-label="Queued"></span>
+      <div class="wt-explorer__main">
+        <div class="wt-explorer__title">
+          <span>${escapeHtml(m.id)}</span>
+          <code>${escapeHtml(m.diff)}</code>
+        </div>
+        <div class="wt-explorer__sub"></div>
+      </div>
+      <div class="wt-explorer__right"></div>`;
+    const icon = btn.querySelector<HTMLSpanElement>('.wt-icon')!;
+    const sub = btn.querySelector<HTMLDivElement>('.wt-explorer__sub')!;
+    const right = btn.querySelector<HTMLDivElement>('.wt-explorer__right')!;
+    mutantListEl.appendChild(btn);
+    mutantRows.set(m.id, { btn, icon, sub, right });
+  }
+
   const buildFrames = (onlyMutantId: string | null = null): Frame[] => {
     const suite = evaluateExecutionSuite({ includeExact50, includeValidation });
-    const activeTests = EXECUTION_TESTS_V2.filter((t) => {
-      if (t.id === 'T4') return includeExact50;
-      if (t.id === 'T5') return includeValidation;
-      return true;
-    });
+    const activeTests = getActiveExecutionTests({ includeExact50, includeValidation });
 
     const list: Frame[] = [];
     if (!onlyMutantId) {
@@ -415,23 +462,30 @@ function initChapter3() {
     return list;
   };
 
+  const updatePlayLabel = () => {
+    if (timerId !== null) {
+      btnPlay.textContent = '⏸ Pause';
+    } else if (!singleRunMutantId && frameIdx > 0 && frameIdx < frames.length - 1) {
+      btnPlay.textContent = '▶ Resume Sweep';
+    } else {
+      btnPlay.textContent = '▶ Replay Sweep';
+    }
+  };
+
   const stopTimer = () => {
     if (timerId !== null) {
       window.clearTimeout(timerId);
       timerId = null;
     }
-    btnPlay.textContent = '▶ Replay Sweep';
+    updatePlayLabel();
   };
 
   const render = () => {
     const suite = evaluateExecutionSuite({ includeExact50, includeValidation });
-    const activeTests = EXECUTION_TESTS_V2.filter((t) => {
-      if (t.id === 'T4') return includeExact50;
-      if (t.id === 'T5') return includeValidation;
-      return true;
-    });
+    const activeTests = getActiveExecutionTests({ includeExact50, includeValidation });
 
     const curFrame: Frame = frames[frameIdx] ?? { kind: 'complete' };
+    updatePlayLabel();
 
     btnExact50.setAttribute('aria-pressed', String(includeExact50));
     btnExact50.classList.toggle('wt-btn--primary', includeExact50);
@@ -488,71 +542,77 @@ function initChapter3() {
     survivedEl.textContent = String(sCount + ncCount);
     skippedEl.textContent = String(savedRuns);
 
-    mutantHintEl.textContent =
-      curFrame.kind === 'coverage'
-        ? 'Coverage pass in progress…'
-        : runningMutantIdx >= 0
-          ? `Sweeping ${suite.outcomes[runningMutantIdx].mutant.id}…`
-          : 'Click any mutant to inspect';
+    const showingCoverage = curFrame.kind === 'coverage' && !manualInspectDuringCoverage;
 
-    // Left panel: Mutant Explorer list
-    mutantListEl.innerHTML = suite.outcomes
-      .map((o, idx) => {
-        const isSelected = selectedMutantId === o.mutant.id && curFrame.kind !== 'coverage';
-        const isRunning = idx === runningMutantIdx;
-        const isSettled = settledSet.has(idx);
-        const coveringCount = o.steps.filter((s) => s.status !== 'not-covering').length;
+    mutantHintEl.textContent = showingCoverage
+      ? 'Coverage pass in progress…'
+      : runningMutantIdx >= 0
+        ? `Sweeping ${suite.outcomes[runningMutantIdx].mutant.id}…`
+        : 'Click any mutant to inspect';
 
-        let iconHtml = '<span class="wt-icon wt-icon--queued" aria-label="Queued"></span>';
-        let badgeHtml = '<span class="wt-badge wt-badge--neutral">Queued</span>';
+    // Left panel: update mounted Mutant Explorer rows in place (preserves keyboard focus)
+    suite.outcomes.forEach((o, idx) => {
+      const refs = mutantRows.get(o.mutant.id);
+      if (!refs) return;
+      const isSelected = selectedMutantId === o.mutant.id && !showingCoverage;
+      const isRunning = idx === runningMutantIdx;
+      const isSettled = settledSet.has(idx);
+      const coveringCount = o.steps.filter((s) => s.status !== 'not-covering').length;
 
-        if (isRunning) {
-          iconHtml = '<span class="wt-icon wt-icon--spin" aria-label="Running"></span>';
-          badgeHtml = '<span class="wt-badge wt-badge--warn">Running…</span>';
-        } else if (isSettled) {
-          if (o.verdict === 'killed') {
-            iconHtml = '<span class="wt-icon wt-icon--pass" aria-label="Killed">✓</span>';
-            badgeHtml = '<span class="wt-badge wt-badge--good">KILLED</span>';
-          } else if (o.verdict === 'survived') {
-            iconHtml = '<span class="wt-icon wt-icon--fail" aria-label="Survived">!</span>';
-            badgeHtml = '<span class="wt-badge wt-badge--bad">SURVIVED</span>';
-          } else {
-            iconHtml = '<span class="wt-icon wt-icon--nocov" aria-label="No coverage">○</span>';
-            badgeHtml = '<span class="wt-badge wt-badge--bad">NO COV</span>';
-          }
-        } else if (coverageKnown && o.verdict === 'no-coverage') {
-          iconHtml = '<span class="wt-icon wt-icon--nocov" aria-label="No coverage">○</span>';
+      let iconClass = 'wt-icon wt-icon--queued';
+      let iconText = '';
+      let iconLabel = 'Queued';
+      let badgeHtml = '<span class="wt-badge wt-badge--neutral">Queued</span>';
+
+      if (isRunning) {
+        iconClass = 'wt-icon wt-icon--spin';
+        iconLabel = 'Running';
+        badgeHtml = '<span class="wt-badge wt-badge--warn">Running…</span>';
+      } else if (isSettled) {
+        if (o.verdict === 'killed') {
+          iconClass = 'wt-icon wt-icon--pass';
+          iconText = '✓';
+          iconLabel = 'Killed';
+          badgeHtml = '<span class="wt-badge wt-badge--good">KILLED</span>';
+        } else if (o.verdict === 'survived') {
+          iconClass = 'wt-icon wt-icon--fail';
+          iconText = '!';
+          iconLabel = 'Survived';
+          badgeHtml = '<span class="wt-badge wt-badge--bad">SURVIVED</span>';
+        } else {
+          iconClass = 'wt-icon wt-icon--nocov';
+          iconText = '○';
+          iconLabel = 'No coverage';
           badgeHtml = '<span class="wt-badge wt-badge--bad">NO COV</span>';
         }
+      } else if (coverageKnown && o.verdict === 'no-coverage') {
+        iconClass = 'wt-icon wt-icon--nocov';
+        iconText = '○';
+        iconLabel = 'No coverage';
+        badgeHtml = '<span class="wt-badge wt-badge--bad">NO COV</span>';
+      }
 
-        const covLabel = coverageKnown
-          ? `${coveringCount} covering ${coveringCount === 1 ? 'test' : 'tests'}`
-          : 'coverage pending';
+      const covLabel = coverageKnown
+        ? `${coveringCount} covering ${coveringCount === 1 ? 'test' : 'tests'}`
+        : 'coverage pending';
 
-        const rowCls = [
-          'wt-explorer__row',
-          isSelected ? 'wt-explorer__row--selected' : '',
-          isRunning ? 'wt-explorer__row--running' : '',
-        ]
-          .filter(Boolean)
-          .join(' ');
-
-        return `<button type="button" class="${rowCls}" role="option" aria-selected="${isSelected}" data-mutant-row="${o.mutant.id}">
-          ${iconHtml}
-          <div class="wt-explorer__main">
-            <div class="wt-explorer__title">
-              <span>${escapeHtml(o.mutant.id)}</span>
-              <code>${escapeHtml(o.mutant.diff)}</code>
-            </div>
-            <div class="wt-explorer__sub">${escapeHtml(o.mutant.operator)} · ${escapeHtml(covLabel)}</div>
-          </div>
-          <div class="wt-explorer__right">${badgeHtml}</div>
-        </button>`;
-      })
-      .join('');
+      refs.btn.className = [
+        'wt-explorer__row',
+        isSelected ? 'wt-explorer__row--selected' : '',
+        isRunning ? 'wt-explorer__row--running' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      refs.btn.setAttribute('aria-selected', String(isSelected));
+      refs.icon.className = iconClass;
+      refs.icon.textContent = iconText;
+      refs.icon.setAttribute('aria-label', iconLabel);
+      refs.sub.textContent = `${o.mutant.operator} · ${covLabel}`;
+      refs.right.innerHTML = badgeHtml;
+    });
 
     // Right panel: Familiar IDE Test Explorer
-    if (curFrame.kind === 'coverage') {
+    if (showingCoverage && curFrame.kind === 'coverage') {
       runnerTitleEl.textContent = 'Test Explorer · Coverage Pass';
       activeChipEl.textContent = 'ActiveId = 0 (unmutated)';
 
@@ -730,6 +790,7 @@ function initChapter3() {
 
   const playRun = (onlyMutantId: string | null) => {
     stopTimer();
+    manualInspectDuringCoverage = false;
     singleRunMutantId = onlyMutantId;
     frames = buildFrames(onlyMutantId);
     frameIdx = 0;
@@ -749,12 +810,15 @@ function initChapter3() {
       playRun(null);
       return;
     }
+    manualInspectDuringCoverage = false;
     btnPlay.textContent = '⏸ Pause';
+    render();
     scheduleNext();
   });
 
   btnStep.addEventListener('click', () => {
     stopTimer();
+    manualInspectDuringCoverage = false;
     if (singleRunMutantId !== null || frameIdx >= frames.length - 1) {
       singleRunMutantId = null;
       frames = buildFrames(null);
@@ -769,6 +833,7 @@ function initChapter3() {
 
   btnReset.addEventListener('click', () => {
     stopTimer();
+    manualInspectDuringCoverage = false;
     singleRunMutantId = null;
     frames = buildFrames(null);
     frameIdx = 0;
@@ -788,11 +853,12 @@ function initChapter3() {
   mutantListEl.addEventListener('click', (e) => {
     const row = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-mutant-row]');
     if (!row?.dataset.mutantRow) return;
+    // Pause playback without advancing frameIdx so inspection stays separate from completing the sweep
     stopTimer();
-    singleRunMutantId = null;
-    frames = buildFrames(null);
-    frameIdx = frames.length - 1;
     selectedMutantId = row.dataset.mutantRow;
+    if (frames[frameIdx]?.kind === 'coverage') {
+      manualInspectDuringCoverage = true;
+    }
     render();
   });
 
@@ -1138,8 +1204,46 @@ function initChapter5() {
   let scenarioIdx = 0;
   let stepIdx = 0;
   let storyTimerId: number | null = null;
+  let isPlayingStory = false;
+  let mountedStoryScenarioIdx = -1;
+
+  // Mount scenario tabs once so activating or autoplaying never strips keyboard focus
+  tabsEl.innerHTML = HEALTH_SCENARIOS.map(
+    (s, i) => `<button type="button" class="wt-sc-tab" role="tab" data-sc-idx="${i}" aria-selected="${i === 0}">
+      <div class="wt-sc-tab__cat">${escapeHtml(s.category)} · ${escapeHtml(s.badge)}</div>
+      <div class="wt-sc-tab__title">${escapeHtml(s.title)}</div>
+    </button>`,
+  ).join('');
+  const scenarioTabBtns = [...tabsEl.querySelectorAll<HTMLButtonElement>('[data-sc-idx]')];
+
+  let storyCardRefs: Array<{ btn: HTMLButtonElement; icon: HTMLSpanElement }> = [];
+
+  const mountStoryCards = (idx: number) => {
+    const sc = HEALTH_SCENARIOS[idx];
+    storyTrackEl.innerHTML = '';
+    storyCardRefs = sc.steps.map((s, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'wt-story-card';
+      btn.dataset.storyIdx = String(i);
+      btn.setAttribute('aria-current', 'false');
+      const beatLabel = 'beat' in s && typeof s.beat === 'string' ? s.beat : `Step ${i + 1}`;
+      btn.innerHTML = `
+        <div class="wt-story-card__head">
+          <span class="wt-story-card__beat">${escapeHtml(beatLabel)}</span>
+          <span class="wt-icon wt-icon--queued" aria-label="Upcoming"></span>
+        </div>
+        <div class="wt-story-card__title">${escapeHtml(s.title)}</div>
+        <div class="wt-story-card__body">${escapeHtml(s.narration)}</div>`;
+      const icon = btn.querySelector<HTMLSpanElement>('.wt-icon')!;
+      storyTrackEl.appendChild(btn);
+      return { btn, icon };
+    });
+    mountedStoryScenarioIdx = idx;
+  };
 
   const stopStory = () => {
+    isPlayingStory = false;
     if (storyTimerId !== null) {
       window.clearTimeout(storyTimerId);
       storyTimerId = null;
@@ -1153,18 +1257,17 @@ function initChapter5() {
     const step = sc.steps[stepIdx];
     const isLast = stepIdx >= sc.steps.length - 1;
 
-    tabsEl.innerHTML = HEALTH_SCENARIOS.map(
-      (s, i) => `<button type="button" class="wt-sc-tab" role="tab" data-sc-idx="${i}" aria-selected="${i === scenarioIdx}">
-        <div class="wt-sc-tab__cat">${escapeHtml(s.category)} · ${escapeHtml(s.badge)}</div>
-        <div class="wt-sc-tab__title">${escapeHtml(s.title)}</div>
-      </button>`,
-    ).join('');
+    scenarioTabBtns.forEach((tab, i) => {
+      tab.setAttribute('aria-selected', String(i === scenarioIdx));
+    });
 
     prevBtn.disabled = stepIdx === 0;
     nextBtn.disabled = isLast;
-    if (storyTimerId === null) {
-      playBtn.textContent = isLast ? '↻ Replay Story' : '▶ Play Story';
-    }
+    playBtn.textContent = isPlayingStory
+      ? '⏸ Pause'
+      : isLast
+        ? '↻ Replay Story'
+        : '▶ Play Story';
 
     const toneCls =
       sc.verdictBadge.tone === 'good'
@@ -1176,37 +1279,39 @@ function initChapter5() {
     verdictEl.textContent = sc.verdictBadge.label;
     mechEl.textContent = sc.mechanism;
 
-    // Connected 3-act visual storyboard: all 3 beats visible at once!
-    storyTrackEl.innerHTML = sc.steps
-      .map((s, i) => {
-        const isActive = i === stepIdx;
-        const isSeen = i < stepIdx;
-        const cls = [
-          'wt-story-card',
-          isActive ? 'wt-story-card--active' : '',
-          isSeen ? 'wt-story-card--seen' : '',
-        ]
-          .filter(Boolean)
-          .join(' ');
-        const iconHtml =
-          isActive && storyTimerId !== null
-            ? '<span class="wt-icon wt-icon--spin" aria-label="Playing"></span>'
-            : isActive
-              ? '<span class="wt-icon wt-icon--pass" aria-label="Current">●</span>'
-              : isSeen
-                ? '<span class="wt-icon wt-icon--pass" aria-label="Completed">✓</span>'
-                : '<span class="wt-icon wt-icon--queued" aria-label="Upcoming"></span>';
-        const beatLabel = 'beat' in s && typeof s.beat === 'string' ? s.beat : `Step ${i + 1}`;
-        return `<button type="button" class="${cls}" data-story-idx="${i}" aria-current="${isActive ? 'step' : 'false'}">
-          <div class="wt-story-card__head">
-            <span class="wt-story-card__beat">${escapeHtml(beatLabel)}</span>
-            ${iconHtml}
-          </div>
-          <div class="wt-story-card__title">${escapeHtml(s.title)}</div>
-          <div class="wt-story-card__body">${escapeHtml(s.narration)}</div>
-        </button>`;
-      })
-      .join('');
+    // Connected 3-act visual storyboard: keep story cards mounted per scenario and update in place
+    if (mountedStoryScenarioIdx !== scenarioIdx) {
+      mountStoryCards(scenarioIdx);
+    }
+    storyCardRefs.forEach(({ btn, icon }, i) => {
+      const isActive = i === stepIdx;
+      const isSeen = i < stepIdx;
+      btn.className = [
+        'wt-story-card',
+        isActive ? 'wt-story-card--active' : '',
+        isSeen ? 'wt-story-card--seen' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      btn.setAttribute('aria-current', isActive ? 'step' : 'false');
+      if (isActive && isPlayingStory) {
+        icon.className = 'wt-icon wt-icon--spin';
+        icon.textContent = '';
+        icon.setAttribute('aria-label', 'Playing');
+      } else if (isActive) {
+        icon.className = 'wt-icon wt-icon--pass';
+        icon.textContent = '●';
+        icon.setAttribute('aria-label', 'Current');
+      } else if (isSeen) {
+        icon.className = 'wt-icon wt-icon--pass';
+        icon.textContent = '✓';
+        icon.setAttribute('aria-label', 'Completed');
+      } else {
+        icon.className = 'wt-icon wt-icon--queued';
+        icon.textContent = '';
+        icon.setAttribute('aria-label', 'Upcoming');
+      }
+    });
 
     lanesEl.innerHTML = step.lanes
       .map((lane) => {
@@ -1284,7 +1389,7 @@ function initChapter5() {
   const playStoryFrom = (startAt: number) => {
     stopStory();
     stepIdx = startAt;
-    playBtn.textContent = '⏸ Pause';
+    isPlayingStory = true;
     renderScenario();
 
     const advance = () => {
@@ -1321,7 +1426,7 @@ function initChapter5() {
   });
 
   playBtn.addEventListener('click', () => {
-    if (storyTimerId !== null) {
+    if (isPlayingStory) {
       stopStory();
       renderScenario();
       return;
@@ -1362,9 +1467,11 @@ function initChapter5() {
     const clampNote =
       res.clampedBy === 'floor'
         ? 'minimum 1.5s floor'
-        : res.clampedBy === 'ceiling'
-          ? `capped at --timeout (${timeoutSec}s)`
-          : '4× expected time';
+        : res.clampedBy === 'min-headroom'
+          ? `raised above --timeout (${timeoutSec}s) to keep 2× headroom`
+          : res.clampedBy === 'ceiling'
+            ? `capped at --timeout (${timeoutSec}s)`
+            : '4× expected time';
 
     calcOut.innerHTML = `
       <span>Expected normal run: <strong>${res.predictedMs} ms</strong> (${sumBaselinesMs} ms tests + ${testCount}×12 ms runner overhead)</span>
@@ -1394,18 +1501,24 @@ function initChapter6() {
 
   let activeIdx = 0;
 
+  // Mount pipeline stage buttons once and update aria-selected in place to preserve focus
+  nodesEl.innerHTML = PIPELINE_STAGES.map(
+    (s, i) => `<button type="button" class="wt-pipe-node" role="tab" data-pipe-idx="${i}" aria-selected="${i === 0}">
+      <span class="wt-pipe-node__num">STAGE ${escapeHtml(s.step)}</span>
+      <span class="wt-pipe-node__name">${escapeHtml(s.name)}</span>
+    </button>`,
+  ).join('');
+  const pipeBtns = [...nodesEl.querySelectorAll<HTMLButtonElement>('[data-pipe-idx]')];
+
   const render = () => {
     const stage = PIPELINE_STAGES[activeIdx];
     stageBadgeEl.textContent = `Stage ${stage.step} of ${PIPELINE_STAGES.length}`;
     prevBtn.disabled = activeIdx === 0;
     nextBtn.disabled = activeIdx === PIPELINE_STAGES.length - 1;
 
-    nodesEl.innerHTML = PIPELINE_STAGES.map(
-      (s, i) => `<button type="button" class="wt-pipe-node" role="tab" data-pipe-idx="${i}" aria-selected="${i === activeIdx}">
-        <span class="wt-pipe-node__num">STAGE ${escapeHtml(s.step)}</span>
-        <span class="wt-pipe-node__name">${escapeHtml(s.name)}</span>
-      </button>`,
-    ).join('');
+    pipeBtns.forEach((btn, i) => {
+      btn.setAttribute('aria-selected', String(i === activeIdx));
+    });
 
     detailEl.innerHTML = `
       <h3>${escapeHtml(stage.name)} — ${escapeHtml(stage.short)}</h3>

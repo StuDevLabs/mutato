@@ -306,16 +306,15 @@ export const EXECUTION_TESTS = [
   },
   {
     id: 'T5',
-    name: 'ZeroOrder_DoesNotThrow',
-    shortName: 'Zero_NoThrow',
-    baselineMs: 11,
+    name: 'ZeroAndNegative_Validation',
+    shortName: 'Boundary0_Neg',
+    baselineMs: 16,
     optional: true,
     covers: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6'],
-    kills: ['M1', 'M4', 'M5'],
+    kills: ['M1', 'M6'],
     failureDetail: {
       M1: 'Unexpected ArgumentOutOfRangeException on orderTotal = 0m!',
-      M4: 'Assert.Equal(7.50m, actual) failed — got 0m',
-      M5: 'Assert.Equal(7.50m, actual) failed — got 0m',
+      M6: 'Expected ArgumentOutOfRangeException for -5m, but method returned 7.50m!',
     },
   },
 ];
@@ -330,43 +329,25 @@ export const EXECUTION_MUTANTS = [
 ];
 
 /**
- * Computes the coverage map and exact execution verdict for every mutant given which optional tests are enabled.
- * Note: M6 (inside the throw body) is only covered if a negative-order test exists; here T5 covers M1/M6?
- * Wait: T5 passes 0m so it hits line 3 (M1) and doesn't throw — let's keep M6 explicitly uncovered unless
- * `includeNegativeTest` is enabled, OR make T5 `NegativeOrder_Throws` which covers M6 and kills M6!
- * Let's define `evaluateExecutionSuite` cleanly using the tests array.
+ * Returns the active Chapter 3 tests based on which optional tests the user enabled.
+ * Shared across suite evaluation and playback so rows and verdicts stay in sync.
+ * @param {{ includeExact50?: boolean, includeValidation?: boolean }} opts
  */
-export const EXECUTION_TESTS_V2 = [
-  EXECUTION_TESTS[0],
-  EXECUTION_TESTS[1],
-  EXECUTION_TESTS[2],
-  EXECUTION_TESTS[3],
-  {
-    id: 'T5',
-    name: 'ZeroAndNegative_Validation',
-    shortName: 'Boundary0_Neg',
-    baselineMs: 16,
-    optional: true,
-    covers: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6'],
-    kills: ['M1', 'M6'],
-    failureDetail: {
-      M1: 'Unexpected ArgumentOutOfRangeException on orderTotal = 0m!',
-      M6: 'Expected ArgumentOutOfRangeException for -5m, but method returned 7.50m!',
-    },
-  },
-];
-
-/**
- * Evaluates a single mutant against the active test set, honoring coverage filtering and stop-on-first-kill.
- * @param {string} mutantId
- * @param {{ includeExact50: boolean, includeValidation: boolean }} opts
- */
-export function evaluateMutantExecution(mutantId, { includeExact50 = false, includeValidation = false } = {}) {
-  const activeTests = EXECUTION_TESTS_V2.filter((t) => {
+export function getActiveExecutionTests({ includeExact50 = false, includeValidation = false } = {}) {
+  return EXECUTION_TESTS.filter((t) => {
     if (t.id === 'T4') return includeExact50;
     if (t.id === 'T5') return includeValidation;
     return true;
   });
+}
+
+/**
+ * Evaluates a single mutant against the active test set, honoring coverage filtering and stop-on-first-kill.
+ * @param {string} mutantId
+ * @param {{ includeExact50?: boolean, includeValidation?: boolean }} opts
+ */
+export function evaluateMutantExecution(mutantId, opts = {}) {
+  const activeTests = getActiveExecutionTests(opts);
 
   const coveringTests = activeTests.filter((t) => t.covers.includes(mutantId));
   if (coveringTests.length === 0) {
@@ -498,14 +479,24 @@ export function createSchedulerSim({ laneCount = 3, mode = 'mutato' } = {}) {
   const log = [];
 
   for (const m of SCHEDULER_MUTANTS) {
+    if (mode === 'all-cold') {
+      // Unoptimized baseline: no coverage filtering, no warm reuse, no known-killer shortcut.
+      const baselineTicks = m.coldTicks > 0 ? m.coldTicks : 10;
+      coldQueue.push({
+        ...m,
+        phase: 'cold',
+        remaining: baselineTicks,
+        total: baselineTicks,
+        escalated: false,
+      });
+      continue;
+    }
     if (m.route === 'no-coverage') {
       completed.push({ id: m.id, verdict: 'no-coverage', via: 'coverage', reason: m.reason });
       log.push(`Coverage: ${m.id} had 0 hits → marked NoCoverage immediately (0 reruns).`);
       continue;
     }
-    if (mode === 'all-cold') {
-      coldQueue.push({ ...m, phase: 'cold', remaining: m.coldTicks, total: m.coldTicks, escalated: false });
-    } else if (m.route === 'cold') {
+    if (m.route === 'cold') {
       coldQueue.push({ ...m, phase: 'cold', remaining: m.coldTicks, total: m.coldTicks, escalated: false });
     } else {
       warmQueue.push({ ...m, phase: 'warm', remaining: m.warmTicks, total: m.warmTicks, escalated: false });
@@ -615,14 +606,15 @@ export function stepScheduler(prev) {
       slot.current.remaining -= 1;
       if (slot.current.remaining <= 0) {
         const job = slot.current;
-        const ranTests = job.coldKind === 'known-killer' ? 1 : SUITE_TOTAL_TESTS;
+        const useKnownKiller = state.mode === 'mutato' && job.coldKind === 'known-killer';
+        const ranTests = useKnownKiller ? 1 : SUITE_TOTAL_TESTS;
         state.testsExecuted += ranTests;
-        state.completed.push({ id: job.id, verdict: job.verdict, via: 'cold', reason: job.reason });
-        const detail =
-          job.coldKind === 'known-killer'
-            ? 'Known Killer tried first → killed in 1 test without full suite!'
-            : `full suite (${SUITE_TOTAL_TESTS} tests) in fresh process`;
-        state.log.push(`Cold pid ${slot.pid}: ${job.id} → ${job.verdict.toUpperCase()} (${detail}).`);
+        const verdict = state.mode === 'all-cold' && job.verdict === 'no-coverage' ? 'survived' : job.verdict;
+        state.completed.push({ id: job.id, verdict, via: 'cold', reason: job.reason });
+        const detail = useKnownKiller
+          ? 'Known Killer tried first → killed in 1 test without full suite!'
+          : `full suite (${SUITE_TOTAL_TESTS} tests) in fresh process`;
+        state.log.push(`Cold pid ${slot.pid}: ${job.id} → ${verdict.toUpperCase()} (${detail}).`);
         slot.current = null;
         slot.pid = null;
         slot.state = 'idle';
@@ -660,6 +652,7 @@ export function stepScheduler(prev) {
 
 export const BUDGET_CONSTANTS = {
   baselineHeadroom: 4.0,
+  minHeadroom: 2.0,
   floorMs: 1500,
   toleranceAbsMs: 500,
   toleranceRel: 0.1,
@@ -673,7 +666,8 @@ export const BUDGET_CONSTANTS = {
 /**
  * Exact SweepBudget formula from src/Mutato.Cli/Sweep/SweepBudget.cs:
  *   prediction = sumBaselinesMs + testCount * perTestDispatchMs
- *   budget     = clamp(4 * prediction, 1500, timeoutSec * 1000)
+ *   ceiling    = max(timeoutSec * 1000, 2.0 * prediction)
+ *   budget     = clamp(4 * prediction, 1500, ceiling)
  * @param {{ sumBaselinesMs: number, testCount: number, perTestDispatchMs?: number, timeoutSec?: number }} params
  */
 export function computeMutantBudget({
@@ -685,17 +679,21 @@ export function computeMutantBudget({
   const safeSum = Math.max(0, sumBaselinesMs);
   const safeCount = Math.max(0, testCount);
   const safeDispatch = Math.max(0, perTestDispatchMs);
-  const ceilingMs = Math.max(BUDGET_CONSTANTS.floorMs, timeoutSec * 1000);
 
   const dispatchMs = safeCount * safeDispatch;
   const predictedMs = safeSum + dispatchMs;
+  const timeoutMs = Math.max(BUDGET_CONSTANTS.floorMs, timeoutSec * 1000);
+  const minHeadroomCeilingMs = Math.round(BUDGET_CONSTANTS.minHeadroom * predictedMs);
+  const ceilingMs = Math.max(timeoutMs, minHeadroomCeilingMs);
   const rawBudgetMs = BUDGET_CONSTANTS.baselineHeadroom * predictedMs;
   const budgetMs = Math.min(ceilingMs, Math.max(BUDGET_CONSTANTS.floorMs, Math.round(rawBudgetMs)));
   const clampedBy =
     rawBudgetMs < BUDGET_CONSTANTS.floorMs
       ? 'floor'
       : rawBudgetMs > ceilingMs
-        ? 'ceiling'
+        ? ceilingMs > timeoutMs
+          ? 'min-headroom'
+          : 'ceiling'
         : 'predicted';
 
   return {
@@ -721,6 +719,16 @@ export function driftScore(elapsedMs, predictedMs) {
 }
 
 /**
+ * Exact DriftDetector.Leverage from src/Mutato.Cli/Sweep/DriftDetector.cs:
+ *   Leverage = predictedMs / (500 + 0.10 * predictedMs)
+ * @param {number} predictedMs
+ */
+function driftLeverage(predictedMs) {
+  const band = BUDGET_CONSTANTS.toleranceAbsMs + BUDGET_CONSTANTS.toleranceRel * predictedMs;
+  return predictedMs / band;
+}
+
+/**
  * Computes median of a non-empty numeric array.
  * @param {number[]} values
  */
@@ -731,22 +739,45 @@ function median(values) {
 }
 
 /**
+ * Exact DriftDetector.Overshoot from src/Mutato.Cli/Sweep/DriftDetector.cs:
+ * median of (elapsed - predicted) / predicted for runs with predicted >= ToleranceAbsMs, clamped >= 0.
+ * @param {Array<{ elapsedMs: number, predictedMs: number }>} runs
+ */
+function driftOvershoot(runs) {
+  const ratios = [];
+  for (const r of runs) {
+    if (r.predictedMs >= BUDGET_CONSTANTS.toleranceAbsMs) {
+      ratios.push((r.elapsedMs - r.predictedMs) / r.predictedMs);
+    }
+  }
+  return ratios.length === 0 ? 0 : Math.max(0, median(ratios));
+}
+
+/**
  * Evaluates a sequence of completed worker runs with Mutato's DriftDetector logic:
  * - Skips the worker's opening run (#1 is process warm-up, never drift)
  * - Needs a full window of 10 runs after run #1 before firing
- * - Compares median(newest 5) - median(oldest 5) in tolerance bands (fires when > 1.0)
+ * - Computes full-precision Trend = Growth(scores) - Overshoot * max(0, Growth(leverage))
+ * - Fires when unrounded trend > 1.0 (display values are rounded only on output)
  * @param {Array<{ elapsedMs: number, predictedMs: number }>} completedRuns
  */
 export function evaluateDriftWindow(completedRuns) {
-  const scores = completedRuns.map((r, i) => ({
-    runIndex: i + 1,
-    elapsedMs: r.elapsedMs,
-    predictedMs: r.predictedMs,
-    score: Number(driftScore(r.elapsedMs, r.predictedMs).toFixed(2)),
-    skippedAsOpening: i === 0,
-  }));
+  const rawEntries = completedRuns.map((r, i) => {
+    const rawScore = driftScore(r.elapsedMs, r.predictedMs);
+    const rawLeverage = driftLeverage(r.predictedMs);
+    return {
+      runIndex: i + 1,
+      elapsedMs: r.elapsedMs,
+      predictedMs: r.predictedMs,
+      rawScore,
+      rawLeverage,
+      score: Number(rawScore.toFixed(2)),
+      skippedAsOpening: i === 0,
+    };
+  });
 
-  const measured = scores.slice(1); // skip opening run #1
+  const scores = rawEntries.map(({ rawScore: _rs, rawLeverage: _rl, ...pub }) => pub);
+  const measured = rawEntries.slice(1); // skip opening run #1
   if (measured.length < BUDGET_CONSTANTS.driftWindow) {
     return {
       scores,
@@ -759,19 +790,24 @@ export function evaluateDriftWindow(completedRuns) {
   }
 
   const tail = measured.slice(-BUDGET_CONSTANTS.driftWindow);
-  const oldHalf = tail.slice(0, 5).map((s) => s.score);
-  const newHalf = tail.slice(5, 10).map((s) => s.score);
-  const oldMedian = Number(median(oldHalf).toFixed(2));
-  const newMedian = Number(median(newHalf).toFixed(2));
-  const trend = Number((newMedian - oldMedian).toFixed(2));
+  const oldScores = tail.slice(0, 5).map((s) => s.rawScore);
+  const newScores = tail.slice(5, 10).map((s) => s.rawScore);
+  const oldLev = tail.slice(0, 5).map((s) => s.rawLeverage);
+  const newLev = tail.slice(5, 10).map((s) => s.rawLeverage);
+
+  const rawOldMedian = median(oldScores);
+  const rawNewMedian = median(newScores);
+  const scoreGrowth = rawNewMedian - rawOldMedian;
+  const levGrowth = median(newLev) - median(oldLev);
+  const rawTrend = scoreGrowth - driftOvershoot(tail) * Math.max(0, levGrowth);
 
   return {
     scores,
     windowFull: true,
-    oldMedian,
-    newMedian,
-    trend,
-    shouldRecycle: trend > 1.0,
+    oldMedian: Number(rawOldMedian.toFixed(2)),
+    newMedian: Number(rawNewMedian.toFixed(2)),
+    trend: Number(rawTrend.toFixed(2)),
+    shouldRecycle: rawTrend > 1.0,
   };
 }
 
