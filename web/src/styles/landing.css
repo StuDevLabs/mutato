@@ -1,8 +1,8 @@
 /* Mutato landing page — "toy sticker" aesthetic: cream paper, chunky ink
    outlines, hard offset shadows, Fredoka display + Nunito body. */
 
-/* Light and dark follow the system (color-scheme below), unless the visitor picked one in the
-   docs' theme menu: PageHead.astro copies that choice to <html data-theme>. Every themed colour
+/* Light and dark follow the system (color-scheme below), unless the visitor picked one with the
+   nav's switch or the docs' theme menu: PageHead.astro copies that choice to <html data-theme>. Every themed colour
    is a light-dark() pair, light first; the dark side is the docs' Starlight palette. */
 :root {
   color-scheme: light dark;
@@ -369,6 +369,51 @@ h2 > .paper,
 .nav__sponsor:hover {
   background: var(--panel) !important;
   transform: translate(-1px, -1px);
+}
+/* Light/dark switch: a round sticker the height of the pills beside it, showing the moon in light
+   and the sun in dark. Hidden where light-dark() is missing, since those browsers stay light. */
+.theme-toggle {
+  display: inline-grid;
+  place-items: center;
+  padding: 9px;
+  font: inherit;
+  background: var(--panel);
+  color: var(--ink);
+  border: 2.5px solid var(--line);
+  border-radius: 99px;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+.theme-toggle:hover {
+  transform: translate(-1px, -1px);
+}
+/* A line box square, so the button comes out as tall as the pills' text plus the same padding. */
+.theme-toggle svg {
+  grid-area: 1 / 1;
+  width: 1lh;
+  height: 1lh;
+}
+.theme-toggle__sun {
+  display: none;
+}
+:root[data-theme='dark'] .theme-toggle__sun {
+  display: block;
+}
+:root[data-theme='dark'] .theme-toggle__moon {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .theme-toggle__sun {
+    display: block;
+  }
+  :root:not([data-theme='light']) .theme-toggle__moon {
+    display: none;
+  }
+}
+@supports not (color: light-dark(#000, #fff)) {
+  .theme-toggle {
+    display: none;
+  }
 }
 
 /* ---------- hero ---------- */
@@ -738,6 +783,10 @@ h2 > .paper,
   .nav__sponsor {
     padding: 7px 12px !important;
   }
+  .theme-toggle {
+    padding: 7px;
+    font-size: 13.5px;
+  }
 }
 /* Phones: the Sponsor and GitHub pills shrink to their icons and the nav wraps cleanly so every
    link stays visible and reachable down to 320px viewports. */
@@ -754,6 +803,14 @@ h2 > .paper,
   .nav__gh,
   .nav__sponsor {
     padding: 8px 10px !important;
+  }
+  /* The pills here are a bare 16px icon in 8px padding: match their 36px. */
+  .theme-toggle {
+    padding: 6px;
+  }
+  .theme-toggle svg {
+    width: 20px;
+    height: 20px;
   }
   .nav__pill-label {
     position: absolute;
