@@ -4,6 +4,69 @@ All notable changes to the packages (`dotnet-mutato`, `Mutato.Testing`, `Mutato.
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.4 (2026-12)
+
+```bash
+dotnet tool update -g dotnet-mutato
+```
+
+- **Exclude files by glob, and skip generated F# files automatically.** New `--exclude-files` (and
+  `"exclude-files"` in `.mutato/config.json`, `excludeFiles` in MCP `start_run`) keeps matching
+  source files out of mutation without narrowing run scope or being overridden by `--files` or
+  `--include-generated`. `mutato init` imports `!` exclusions from `stryker-config.json` into
+  `exclude-files`. `fsc-mutato` now also detects generated-file headers (`//` and nested `(* *)`
+  comments) and honours `--include-generated`. (#949)
+- **`--target-framework` (`--tf`) selects a multi-targeted test project's framework too**, not only
+  the project under mutation. When a multi-targeted suite doesn't target the requested framework (or
+  several suites don't all share it), mutato falls back to its default framework and says why before
+  building. (#931)
+- **Build summaries and empty runs say what exclusions left out.** `[ExcludeFromCodeCoverage]` types
+  and members, `ignore-methods` calls, and `exclude-files` matches are counted and printed in the
+  build summary (`not mutated: …`), and a run left with no mutants stops before the baseline and
+  names what excluded them instead of printing a bare "nothing to mutate". (#934)
+- **Source generators see analyzer config options during instrumentation, and a mutant `csc` rejects
+  costs only itself.** `csc-mutato` now passes `.editorconfig` and global analyzer config options
+  (including per-file sections) to source generators in the backstop and in the mutated compile. If
+  `csc` still rejects a mutant the backstop missed, mutato drops only the offending mutants and
+  recompiles instead of bailing the whole target. (#952)
+- **The injected runtime no longer adds entries to XML documentation files.** Both `csc-mutato` and
+  `fsc-mutato` strip `///` comments from the injected runtime, fixing duplicate XML doc ID failures
+  in targets built with `GenerateDocumentationFile` (such as `Microsoft.AspNetCore.OpenApi`
+  build-time document generation). (#953)
+- **`x is Kind.A` flips to `x is not Kind.A`**, not to a negated check of the constant's type
+  (`is not Kind`). This removes false survivors on nullable and `object` operands and restores
+  mutants on non-nullable enums and `const` values that previously failed to compile. (#954)
+- **Constant string concatenations stay folded when no mutant is active.** String mutants on
+  expressions like `"a" + "b"` now wrap the whole concatenation so each arm folds to a compile-time
+  constant (`ldstr`), preventing baseline failures in zero-allocation tests. (#939)
+- **`--exclude-test-class` matches TUnit classes with constructor data, and nested TUnit classes
+  filter cleanly.** Classes reported with constructor arguments (such as
+  `SlowTests(SharedFixture)`) now match `--exclude-test-class SlowTests` without a warning (and the
+  suffixed spelling from 0.9.3's hint still works). Nested TUnit classes are spelled `Outer+Inner`
+  in tree filters, fixing both name collisions between nested classes and cold runs that skipped
+  them. (#935, #941)
+- **F# screens five uncompilable mutant shapes up front** instead of emitting and dropping them as
+  compile-error losses: date/time subtraction (`DateTime`, `DateTimeOffset`, `TimeOnly`), `>> Some`
+  and `>> not` (and similar) composition swaps, and `query { }` operators and `join … on` relations.
+  (#948)
+- **Ctrl-C / `SIGINT` stops builds, precompiling and the coverage pass promptly**, killing child
+  processes and exiting 130 instead of waiting for the pass to finish. Mutato also re-enables
+  `SIGINT` handling when launched from a shell or tool that left `SIGINT` ignored, fixing
+  unresponsive detached cancels. (#942)
+- **Test names and messages with lone UTF-16 surrogates no longer crash the worker.** Display names
+  such as TUnit `[Arguments("\uD800")]` are escaped where they enter the worker, every worker writer
+  uses a non-throwing UTF-8 encoding, test UIDs hash lone surrogates without collisions, and fatal
+  worker errors write directly to standard error so they aren't swallowed by a framework's capture
+  buffer. (#932)
+- **A red baseline on a precompiled suite names ReadyToRun precompiling as a possible cause** and
+  lists `--no-precompile` among the next steps, helping catch cases where crossgen2 keeps a boxing
+  allocation the JIT folds away. (#933)
+- **Detached runs on macOS finish with their final status and exit code.** Reaping the run's process
+  group no longer matches macOS's `pid 0` (`kernel_task`), which previously caused the supervisor to
+  signal its own group before writing `status.json`. (#930)
+
+The first run after this update reuses no verdicts from earlier runs.
+
 ## 0.9.3 (2026-12)
 
 ```bash
