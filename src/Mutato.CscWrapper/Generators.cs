@@ -18,7 +18,8 @@ using Microsoft.CodeAnalysis.Text;
 static class Generators
 {
     public static (CSharpCompilation Comp, GeneratorRun? Run) Run(CSharpCompilation comp, CommandLineArguments parsed,
-        string baseDir, CSharpParseOptions parseOptions, Action<string> log)
+        string baseDir, CSharpParseOptions parseOptions, AnalyzerConfigOptionsProvider? optionsProvider,
+        Action<string> log)
     {
         try
         {
@@ -61,10 +62,13 @@ static class Generators
                 .Select(p => (AdditionalText)new SourceTextAdditionalFile(p))
                 .ToList();
 
+            // And the /analyzerconfig options: a generator that reads
+            // build_property.* emits nothing here without them (see AnalyzerConfigs).
             var driver = CSharpGeneratorDriver.Create(
                 generators,
                 additionalTexts: additionalTexts,
-                parseOptions: parseOptions);
+                parseOptions: parseOptions,
+                optionsProvider: optionsProvider);
             var ran = driver.RunGeneratorsAndUpdateCompilation(comp, out var updated, out _);
             var input = comp.SyntaxTrees.ToHashSet();
             var trees = updated.SyntaxTrees.Where(t => !input.Contains(t)).ToList();

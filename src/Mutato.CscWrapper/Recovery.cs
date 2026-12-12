@@ -18,7 +18,7 @@ sealed record RecoveryLoss(
     string Reason,
     int Dropped,
     bool Reverted,
-    string Diagnostic); // Reason: "backstop" | "rewriter"
+    string Diagnostic); // Reason: "backstop" | "csc" | "rewriter"
 
 sealed record RecoveryFile(string File, int Collected, int Kept, RecoveryLoss[] Losses);
 

@@ -3,6 +3,7 @@ using System.Runtime.Loader;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using Mutato;
 
@@ -116,6 +117,12 @@ internal static class Snippets
     /// mutated tree before the backstop sees it, so a test can plant exactly the error it
     /// needs (an attributable arm, an unattributable member) without depending on a rewriter
     /// bug that a later fix would take away.</para>
+    /// <para><paramref name="generatorOptions"/> are the analyzer config options csc hands the
+    /// generators; with <paramref name="blindBackstop"/> the wrapper's own generator pass (the
+    /// rewrite's and the backstop's) runs without them, so its compilation differs from csc's.
+    /// <paramref name="cscRecovery"/> then plays Program.cs's retries: the mutated
+    /// program compiles with the sources at their mutants/ paths, and csc's errors go through
+    /// <see cref="CscRecovery.DropRejected"/> until it compiles or the retries run out.</para>
     /// </summary>
     internal static Rewritten Rewrite(IReadOnlyDictionary<string, string> sources,
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
@@ -123,7 +130,8 @@ internal static class Snippets
         Func<SyntaxTree, SyntaxTree>? damage = null, IReadOnlyList<string>? ignoreMethods = null,
         bool awaitGuard = true, CSharpParseOptions? parseOptions = null,
         IReadOnlyList<IIncrementalGenerator>? generators = null,
-        IEnumerable<string>? scopeFiles = null)
+        IEnumerable<string>? scopeFiles = null, AnalyzerConfigOptionsProvider? generatorOptions = null,
+        bool blindBackstop = false, bool cscRecovery = false)
     {
         // parseOptions stands in for a target's own: an older LangVersion, or a TFM without
         // the symbols a modern one defines (netstandard2.0 has no ValueTask in the BCL).
@@ -148,13 +156,17 @@ internal static class Snippets
             var sourceTrees = pristine.SyntaxTrees.ToHashSet();
             var driver = CSharpGeneratorDriver.Create(
                     generators.Select(g => g.AsSourceGenerator()),
-                    parseOptions: parseOpts)
+                    parseOptions: parseOpts,
+                    optionsProvider: blindBackstop ? null : generatorOptions)
                 .RunGeneratorsAndUpdateCompilation(pristine, out var withGenerated, out _);
             pristine = (CSharpCompilation)withGenerated;
             generatorRun = new GeneratorRun(driver, pristine.SyntaxTrees.Where(t => !sourceTrees.Contains(t)).ToList());
         }
 
-        AssertClean(pristine, "pristine snippet must compile — fix the test corpus");
+        if (!blindBackstop)
+        {
+            AssertClean(pristine, "pristine snippet must compile — fix the test corpus");
+        }
 
         var userSources = scopeFiles is null
             ? (IEnumerable<string>)pathToTree.Keys
@@ -199,31 +211,56 @@ internal static class Snippets
                 generatorRun);
         }
 
-        // Re-parse each mutated tree from its TEXT, as the backstop does: that text is what
-        // the real csc lexes, so a schema that is a valid tree but not valid text (a
-        // preprocessor directive repeated inside a duplicated operand) must fail here too.
-        var mutated = pristine;
-        foreach (var (path, tree) in mutatedTrees)
+        // The real csc's compile. Re-parse each mutated tree from its TEXT, as the backstop
+        // does: that text is what the real csc lexes, so a schema that is a valid tree but not
+        // valid text (a preprocessor directive repeated inside a duplicated operand) must fail here too.
+        CSharpCompilation Real(Func<string, string> pathOf)
         {
-            mutated = mutated.ReplaceSyntaxTree(
-                pathToTree[path],
-                CSharpSyntaxTree.ParseText(tree.ToString(), parseOpts, path));
+            var real = pristine;
+            foreach (var (path, tree) in mutatedTrees)
+            {
+                real = real.ReplaceSyntaxTree(
+                    pathToTree[path],
+                    CSharpSyntaxTree.ParseText(tree.ToString(), parseOpts, pathOf(path)));
+            }
+
+            real = real.AddSyntaxTrees(runtimeTree);
+
+            // The real csc runs the generators over the MUTATED sources: drop the pristine
+            // run's output and generate afresh, so a generator that copies a rewritten body is
+            // judged on the copy csc would compile.
+            if (generators is { Count: > 0 })
+            {
+                real = real.RemoveSyntaxTrees(generatorRun?.Trees ?? []);
+                CSharpGeneratorDriver.Create(generators.Select(g => g.AsSourceGenerator()), parseOptions: parseOpts,
+                        optionsProvider: generatorOptions)
+                    .RunGeneratorsAndUpdateCompilation(real, out var regenerated, out _);
+                real = (CSharpCompilation)regenerated;
+            }
+
+            return real;
         }
 
-        mutated = mutated.AddSyntaxTrees(runtimeTree);
-
-        // The real csc runs the generators over the MUTATED sources: drop the pristine run's
-        // output and generate afresh, so a generator that copies a rewritten body is judged on
-        // the copy csc would compile.
-        if (generatorRun is not null)
+        if (cscRecovery)
         {
-            mutated = mutated.RemoveSyntaxTrees(generatorRun.Trees);
-            CSharpGeneratorDriver.Create(generators!.Select(g => g.AsSourceGenerator()), parseOptions: parseOpts)
-                .RunGeneratorsAndUpdateCompilation(mutated, out var regenerated, out _);
-            mutated = (CSharpCompilation)regenerated;
+            for (var retry = 1; retry <= CscRecovery.MaxRetries; retry++)
+            {
+                var written = mutatedTrees.Keys.ToDictionary(
+                    p => p,
+                    p => p.Replace("/snippets/", "/snippets/mutants/"));
+                var output = string.Join("\n", Real(p => written[p]).GetDiagnostics()
+                    .Where(d => d.Severity == DiagnosticSeverity.Error)
+                    .Select(d => d.ToString()));
+                if (output.Length == 0
+                    || CscRecovery.DropRejected(output, written, mutatedTrees, pathToTree, catalog, ledger, "/",
+                        log.Add) == 0)
+                {
+                    break;
+                }
+            }
         }
 
-        return new Rewritten(catalog, pristine, mutated, log, ledger.Build(catalog));
+        return new Rewritten(catalog, pristine, Real(p => p), log, ledger.Build(catalog));
     }
 
     /// <summary>
