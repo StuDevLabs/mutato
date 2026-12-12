@@ -40,6 +40,7 @@ test('Chapter 2 schemata snippets have valid line references for every mutant', 
       assert.ok(m.line >= 1 && m.line <= snippet.sourceLines.length);
       assert.ok(snippet.sourceLines[m.line - 1].includes(m.original));
       assert.ok(m.schemataLine >= 1 && m.schemataLine <= snippet.schemataLines.length);
+      assert.equal(snippet.schemataLines[m.schemataLine - 1].mutantId, m.id);
     }
   }
 });

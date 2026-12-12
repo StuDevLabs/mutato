@@ -123,7 +123,7 @@ export const SCHEMATA_SNIPPETS = {
         original: 'orderTotal < 0m',
         replacement: 'orderTotal <= 0m',
         explanation: 'Shifts the negative-order validation boundary so a 0m order throws.',
-        schemataLine: 4,
+        schemataLine: 5,
       },
       {
         id: 2,
@@ -134,7 +134,7 @@ export const SCHEMATA_SNIPPETS = {
         original: 'isMember',
         replacement: '!isMember',
         explanation: 'Inverts the member check so non-members get free shipping instead.',
-        schemataLine: 7,
+        schemataLine: 8,
       },
       {
         id: 3,
@@ -145,7 +145,7 @@ export const SCHEMATA_SNIPPETS = {
         original: 'orderTotal >= 50m',
         replacement: 'orderTotal > 50m',
         explanation: 'Drops the equals sign — a classic off-by-one bug at exactly 50m.',
-        schemataLine: 10,
+        schemataLine: 11,
       },
       {
         id: 4,
@@ -156,7 +156,7 @@ export const SCHEMATA_SNIPPETS = {
         original: 'orderTotal >= 50m',
         replacement: 'orderTotal < 50m',
         explanation: 'Inverts the free-shipping threshold completely.',
-        schemataLine: 11,
+        schemataLine: 12,
       },
       {
         id: 5,
@@ -167,13 +167,14 @@ export const SCHEMATA_SNIPPETS = {
         original: '7.50m',
         replacement: '0m',
         explanation: 'Replaces the non-zero return value with default(decimal).',
-        schemataLine: 14,
+        schemataLine: 15,
       },
     ],
     schemataLines: [
-      { text: 'using MutantContext = global::Mutato.MutantContext;', mutantId: null },
+      { text: '// Calls are emitted as global::Mutato.MutantContext.*, shortened here.', mutantId: null },
       { text: 'public static decimal CalculateFee(decimal orderTotal, bool isMember)', mutantId: null },
       { text: '{', mutantId: null },
+      { text: '    MutantContext.GuardStack();', mutantId: 'guard' },
       { text: '    if (MutantContext.IsActive(1) ? (orderTotal <= 0m) : (orderTotal < 0m))', mutantId: 1 },
       { text: '        throw new ArgumentOutOfRangeException(nameof(orderTotal));', mutantId: null },
       { text: '', mutantId: null },
@@ -191,7 +192,7 @@ export const SCHEMATA_SNIPPETS = {
   retry: {
     id: 'retry',
     filename: 'RetryLoop.cs',
-    blurb: 'Loops and awaits containing a mutant also get lightweight hazard guards woven in.',
+    blurb: 'A method holding a mutant also gets hazard guards: a recursion guard at entry, an iteration counter in each loop and a guard around each await.',
     sourceLines: [
       'public static async Task<int> PollAsync(Func<Task<bool>> probe, int maxAttempts)',
       '{',
@@ -215,7 +216,7 @@ export const SCHEMATA_SNIPPETS = {
         original: 'attempts < maxAttempts',
         replacement: 'attempts <= maxAttempts',
         explanation: 'Allows one extra iteration past maxAttempts.',
-        schemataLine: 6,
+        schemataLine: 8,
       },
       {
         id: 2,
@@ -225,22 +226,26 @@ export const SCHEMATA_SNIPPETS = {
         line: 8,
         original: 'attempts++',
         replacement: 'attempts--',
-        explanation: 'Turns the loop into an infinite loop — caught in milliseconds by MutantContext.Guard()!',
-        schemataLine: 11,
+        explanation:
+          'Turns the loop into an infinite one. LoopStep throws once the loop passes its iteration budget, so the test fails instead of hanging.',
+        schemataLine: 13,
       },
     ],
     schemataLines: [
-      { text: 'using MutantContext = global::Mutato.MutantContext;', mutantId: null },
+      { text: '// Calls are emitted as global::Mutato.MutantContext.*, shortened here.', mutantId: null },
       { text: 'public static async Task<int> PollAsync(Func<Task<bool>> probe, int maxAttempts)', mutantId: null },
       { text: '{', mutantId: null },
+      { text: '    MutantContext.GuardStack();', mutantId: 'guard' },
       { text: '    int attempts = 0;', mutantId: null },
-      { text: '    long __guard = 0;', mutantId: 'guard' },
-      { text: '    while (MutantContext.IsActive(1) ? (attempts <= maxAttempts) : (attempts < maxAttempts))', mutantId: 1 },
       { text: '    {', mutantId: null },
-      { text: '        MutantContext.Guard(ref __guard);', mutantId: 'guard' },
-      { text: '        if (await MutantContext.AwaitGuard(probe()))', mutantId: 'guard' },
-      { text: '            return attempts;', mutantId: null },
-      { text: '        if (MutantContext.IsActive(2)) attempts--; else attempts++;', mutantId: 2 },
+      { text: '        long __mut_loop_0 = 0;', mutantId: 'guard' },
+      { text: '        while (MutantContext.IsActive(1) ? (attempts <= maxAttempts) : (attempts < maxAttempts))', mutantId: 1 },
+      { text: '        {', mutantId: null },
+      { text: '            MutantContext.LoopStep(++__mut_loop_0);', mutantId: 'guard' },
+      { text: '            if (await MutantContext.Guard(probe()))', mutantId: 'guard' },
+      { text: '                return attempts;', mutantId: null },
+      { text: '            if (MutantContext.IsActive(2)) { attempts--; } else { attempts++; }', mutantId: 2 },
+      { text: '        }', mutantId: null },
       { text: '    }', mutantId: null },
       { text: '    return -1;', mutantId: null },
       { text: '}', mutantId: null },
@@ -262,7 +267,7 @@ export const EXECUTION_TESTS = [
     covers: ['M1', 'M2'],
     kills: ['M2'],
     failureDetail: {
-      M2: 'Assert.Equal(0m, actual) failed — got 7.50m (member was charged!)',
+      M2: 'Assert.Equal(0m, actual) failed — got 7.50m (member was charged)',
     },
   },
   {
@@ -274,9 +279,9 @@ export const EXECUTION_TESTS = [
     covers: ['M1', 'M2', 'M3', 'M4', 'M5'],
     kills: ['M2', 'M4', 'M5'],
     failureDetail: {
-      M2: 'Assert.Equal(7.50m, actual) failed — got 0m (non-member got free shipping!)',
-      M4: 'Assert.Equal(7.50m, actual) failed — got 0m (small order matched < 50m!)',
-      M5: 'Assert.Equal(7.50m, actual) failed — got 0m (standard fee vanished!)',
+      M2: 'Assert.Equal(7.50m, actual) failed — got 0m (non-member got free shipping)',
+      M4: 'Assert.Equal(7.50m, actual) failed — got 0m (small order matched < 50m)',
+      M5: 'Assert.Equal(7.50m, actual) failed — got 0m (standard fee vanished)',
     },
   },
   {
@@ -288,7 +293,7 @@ export const EXECUTION_TESTS = [
     covers: ['M1', 'M2', 'M3', 'M4'],
     kills: ['M4'],
     failureDetail: {
-      M4: 'Assert.Equal(0m, actual) failed — got 7.50m (100m failed < 50m!)',
+      M4: 'Assert.Equal(0m, actual) failed — got 7.50m (100m failed < 50m)',
     },
   },
   {
@@ -300,7 +305,7 @@ export const EXECUTION_TESTS = [
     covers: ['M1', 'M2', 'M3', 'M4'],
     kills: ['M3', 'M4'],
     failureDetail: {
-      M3: 'Assert.Equal(0m, actual) failed — got 7.50m (50m > 50m is false!)',
+      M3: 'Assert.Equal(0m, actual) failed — got 7.50m (50m > 50m is false)',
       M4: 'Assert.Equal(0m, actual) failed — got 7.50m',
     },
   },
@@ -313,8 +318,8 @@ export const EXECUTION_TESTS = [
     covers: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6'],
     kills: ['M1', 'M6'],
     failureDetail: {
-      M1: 'Unexpected ArgumentOutOfRangeException on orderTotal = 0m!',
-      M6: 'Expected ArgumentOutOfRangeException for -5m, but method returned 7.50m!',
+      M1: 'Unexpected ArgumentOutOfRangeException on orderTotal = 0m',
+      M6: 'Expected ArgumentOutOfRangeException for -5m, but method returned 7.50m',
     },
   },
 ];
@@ -400,7 +405,7 @@ export function evaluateMutantExecution(mutantId, opts = {}) {
         shortName: t.shortName,
         baselineMs: t.baselineMs,
         status: 'failed-kill',
-        detail: t.failureDetail[mutantId] ?? 'Assertion failed — mutant caught!',
+        detail: t.failureDetail[mutantId] ?? 'Assertion failed — mutant caught',
       };
     }
     return {
@@ -459,7 +464,7 @@ export const SCHEDULER_MUTANTS = [
   { id: 'M7', route: 'warm', reason: 'Normal method body', coveringTests: 4, warmTicks: 4, coldTicks: 10, verdict: 'killed' },
   { id: 'M8', route: 'no-coverage', reason: 'Zero tests reached this span in coverage pass', coveringTests: 0, warmTicks: 0, coldTicks: 0, verdict: 'no-coverage' },
   { id: 'M9', route: 'warm', reason: 'Normal method body', coveringTests: 2, warmTicks: 2, coldTicks: 10, verdict: 'killed' },
-  { id: 'M10', route: 'cold', reason: 'First-touch lazy cache (detected by 2nd unmutated pass)', coveringTests: 18, warmTicks: 0, coldTicks: 7, coldKind: 'known-killer', verdict: 'killed' },
+  { id: 'M10', route: 'cold', reason: 'First-touch lazy cache (detected by 2nd unmutated pass); Run History names last run’s killer', coveringTests: 18, warmTicks: 0, coldTicks: 7, coldKind: 'known-killer', verdict: 'killed' },
   { id: 'M11', route: 'warm', reason: 'Normal method body', coveringTests: 3, warmTicks: 3, coldTicks: 10, verdict: 'survived' },
   { id: 'M12', route: 'warm', reason: 'Normal method body', coveringTests: 2, warmTicks: 2, coldTicks: 10, verdict: 'killed' },
 ];
@@ -612,7 +617,7 @@ export function stepScheduler(prev) {
         const verdict = state.mode === 'all-cold' && job.verdict === 'no-coverage' ? 'survived' : job.verdict;
         state.completed.push({ id: job.id, verdict, via: 'cold', reason: job.reason });
         const detail = useKnownKiller
-          ? 'Known Killer tried first → killed in 1 test without full suite!'
+          ? 'last run’s killer from Run History tried alone in the fresh worker → killed in 1 test, no full suite'
           : `full suite (${SUITE_TOTAL_TESTS} tests) in fresh process`;
         state.log.push(`Cold pid ${slot.pid}: ${job.id} → ${verdict.toUpperCase()} (${detail}).`);
         slot.current = null;
@@ -647,7 +652,7 @@ export function stepScheduler(prev) {
 }
 
 // ============================================================================
-// Chapter 5: Policing Worker Health, Budgets & Timeouts (Real Mutato Math!)
+// Chapter 5: Policing Worker Health, Budgets & Timeouts
 // ============================================================================
 
 export const BUDGET_CONSTANTS = {
@@ -834,7 +839,7 @@ export const HEALTH_SCENARIOS = [
         beat: '1 · The Problem',
         title: 'A mutant creates an infinite loop',
         narration:
-          'Mutant M14 changes `attempts++` to `attempts--`. The loop can never end — normally this would freeze the test runner until a long timeout kills the whole process.',
+          'Mutant M14 changes `attempts++` to `attempts--`. The loop can never end — without a guard this would freeze the test runner until a long timeout kills the whole process.',
         lanes: [
           { id: 1, pid: 5101, status: 'warning', mutant: 'M14', elapsedMs: 12, budgetMs: 1500, note: 'Loop spinning forever…' },
           { id: 2, pid: 5102, status: 'healthy', mutant: 'M15', elapsedMs: 42, budgetMs: 1500, note: 'Running normally' },
@@ -847,18 +852,18 @@ export const HEALTH_SCENARIOS = [
         narration:
           'When Mutato rewrote this loop, it inserted a tiny counter check. After too many iterations, the guard trips — and for unguarded hangs, Mutato also gives each mutant a tight clock based on how fast its tests normally run (here, 1.5s).',
         lanes: [
-          { id: 1, pid: 5101, status: 'warning', mutant: 'M14', elapsedMs: 22, budgetMs: 1500, note: 'Loop guard triggered!' },
+          { id: 1, pid: 5101, status: 'warning', mutant: 'M14', elapsedMs: 22, budgetMs: 1500, note: 'Loop guard triggered' },
           { id: 2, pid: 5102, status: 'healthy', mutant: 'M15', elapsedMs: 85, budgetMs: 1500, note: 'Killed M15 cleanly' },
           { id: 3, pid: 5103, status: 'healthy', mutant: 'M16', elapsedMs: 110, budgetMs: 1500, note: 'Running normally' },
         ],
       },
       {
         beat: '3 · What Mutato does',
-        title: 'Test fails cleanly — worker stays warm!',
+        title: 'Test fails cleanly, worker stays warm',
         narration:
           'The guard throws an exception inside the test at 24 ms. The test fails, M14 is scored Killed, and Lane 1 keeps running with the exact same warm worker — zero restart overhead.',
         lanes: [
-          { id: 1, pid: 5101, status: 'killed', mutant: 'M14', elapsedMs: 24, budgetMs: 1500, note: 'Killed in 24 ms · worker stays alive!' },
+          { id: 1, pid: 5101, status: 'killed', mutant: 'M14', elapsedMs: 24, budgetMs: 1500, note: 'Killed in 24 ms · worker stays alive' },
           { id: 2, pid: 5102, status: 'healthy', mutant: 'M17', elapsedMs: 30, budgetMs: 1500, note: 'Next mutant' },
           { id: 3, pid: 5103, status: 'healthy', mutant: 'M18', elapsedMs: 55, budgetMs: 1500, note: 'Next mutant' },
         ],
@@ -878,9 +883,9 @@ export const HEALTH_SCENARIOS = [
     trustNote: 'Trust note: 1 warm worker recycled on Lane 2 after sustained slowdown.',
     verdictBadge: { label: 'WORKER RECYCLED', tone: 'info' },
     chartKind: 'drift',
-    chartCaption: 'Staircase pattern: Lane 2 keeps getting slower run after run → sick worker, recycle it!',
+    chartCaption: 'Staircase pattern: Lane 2 keeps getting slower run after run → sick worker, recycle it',
     driftRuns: [
-      { elapsedMs: 420, predictedMs: 120 }, // Opening run #1 (skipped!)
+      { elapsedMs: 420, predictedMs: 120 }, // Opening run #1 (skipped)
       { elapsedMs: 140, predictedMs: 120 },
       { elapsedMs: 185, predictedMs: 120 },
       { elapsedMs: 240, predictedMs: 120 },
@@ -917,7 +922,7 @@ export const HEALTH_SCENARIOS = [
         driftVisibleCount: 9,
         lanes: [
           { id: 1, pid: 5101, status: 'healthy', mutant: 'M29', elapsedMs: 122, budgetMs: 1500, note: 'Still fast (~120 ms)' },
-          { id: 2, pid: 5102, status: 'warning', mutant: 'M30', elapsedMs: 920, budgetMs: 1500, note: 'Climbing: 140 → 920 ms!' },
+          { id: 2, pid: 5102, status: 'warning', mutant: 'M30', elapsedMs: 920, budgetMs: 1500, note: 'Climbing: 140 → 920 ms' },
           { id: 3, pid: 5103, status: 'healthy', mutant: 'M31', elapsedMs: 130, budgetMs: 1500, note: 'Still fast (~120 ms)' },
         ],
       },
@@ -925,12 +930,12 @@ export const HEALTH_SCENARIOS = [
         beat: '3 · What Mutato does',
         title: 'Retires the sick worker & boots a fresh one',
         narration:
-          'Instead of letting pid 5102 hit the 1,500 ms limit and fake timeout kills, Mutato shuts down pid 5102 and starts a fresh worker (pid 5204). Run times immediately drop back to 124 ms!',
+          'Instead of letting pid 5102 hit the 1,500 ms limit and fake timeout kills, Mutato shuts down pid 5102 and starts a fresh worker (pid 5204). Run times immediately drop back to 124 ms.',
         driftVisibleCount: 11,
         showPostRecycle: true,
         lanes: [
           { id: 1, pid: 5101, status: 'healthy', mutant: 'M33', elapsedMs: 120, budgetMs: 1500, note: 'Unaffected' },
-          { id: 2, pid: 5204, status: 'recycled', mutant: 'M34', elapsedMs: 124, budgetMs: 1500, note: 'Fresh pid 5204 · fast again!' },
+          { id: 2, pid: 5204, status: 'recycled', mutant: 'M34', elapsedMs: 124, budgetMs: 1500, note: 'Fresh pid 5204 · fast again' },
           { id: 3, pid: 5103, status: 'healthy', mutant: 'M35', elapsedMs: 128, budgetMs: 1500, note: 'Unaffected' },
         ],
       },
@@ -942,14 +947,14 @@ export const HEALTH_SCENARIOS = [
     badge: 'Retry Once',
     category: 'CPU Spike',
     summary:
-      'Another build or container steals CPU on your machine. Every lane slows down together — NOT a sick worker, so restarting workers would only make things worse.',
+      'Another build or container steals CPU on your machine. Every lane slows down together. That is not a sick worker, so restarting workers would only make things worse.',
     mechanism: 'Flat slowdown ≠ sick worker → retry timed-out mutant once later',
     naiveOutcome: 'Counts the CPU-spike timeout as KILLED right away — inflating your score with a fake kill.',
-    mutatoOutcome: 'Keeps the workers alive and moves the timed-out mutant to the back of the queue for one retry → honest SURVIVED.',
+    mutatoOutcome: 'Keeps the workers alive and moves the timed-out mutant to the back of the queue for one retry → Survived.',
     trustNote: 'Trust note: 1 mutant timed out under load and was retried once (passed → Survived).',
     verdictBadge: { label: 'FALSE KILL PREVENTED', tone: 'warn' },
     chartKind: 'drift',
-    chartCaption: 'Flat plateau: every run is equally slow (~700 ms) → busy machine, NOT a leaking worker!',
+    chartCaption: 'Flat plateau: every run is equally slow (~700 ms) → busy machine, not a leaking worker',
     driftRuns: [
       { elapsedMs: 380, predictedMs: 120 },
       { elapsedMs: 690, predictedMs: 120 },
@@ -972,13 +977,13 @@ export const HEALTH_SCENARIOS = [
         driftVisibleCount: 11,
         lanes: [
           { id: 1, pid: 5101, status: 'warning', mutant: 'M40', elapsedMs: 700, budgetMs: 1500, note: 'Slowed down by busy CPU' },
-          { id: 2, pid: 5102, status: 'warning', mutant: 'M41', elapsedMs: 1500, budgetMs: 1500, note: 'Timed out at 1,500 ms!' },
+          { id: 2, pid: 5102, status: 'warning', mutant: 'M41', elapsedMs: 1500, budgetMs: 1500, note: 'Timed out at 1,500 ms' },
           { id: 3, pid: 5103, status: 'warning', mutant: 'M42', elapsedMs: 710, budgetMs: 1500, note: 'Slowed down by busy CPU' },
         ],
       },
       {
         beat: '2 · How Mutato spots it',
-        title: 'Slowdown is flat, not climbing — so don’t recycle!',
+        title: 'Slowdown is flat, not climbing, so don’t recycle',
         narration:
           'Compare the chart here to the Slowing Worker: every run is a flat ~700 ms plateau, not a rising staircase. The workers are healthy — restarting them would just burn even more CPU. Instead, Mutato puts M41 at the back of the queue to try once more.',
         driftVisibleCount: 11,
@@ -995,7 +1000,7 @@ export const HEALTH_SCENARIOS = [
           'Later in the run, M41 gets its one retry when the CPU is free. It finishes in 155 ms and every test passes → SURVIVED. (If it timed out a second time while other lanes were busy, Mutato would re-check it completely alone at the end.)',
         driftVisibleCount: 11,
         lanes: [
-          { id: 1, pid: 5101, status: 'survived', mutant: 'M41 (retry)', elapsedMs: 155, budgetMs: 1500, note: 'Finished in 155 ms → Survived!' },
+          { id: 1, pid: 5101, status: 'survived', mutant: 'M41 (retry)', elapsedMs: 155, budgetMs: 1500, note: 'Finished in 155 ms → Survived' },
           { id: 2, pid: 5102, status: 'healthy', mutant: 'M45', elapsedMs: 115, budgetMs: 1500, note: 'Healthy' },
           { id: 3, pid: 5103, status: 'healthy', mutant: 'M46', elapsedMs: 122, budgetMs: 1500, note: 'Healthy' },
         ],
@@ -1022,7 +1027,7 @@ export const HEALTH_SCENARIOS = [
         narration:
           'Mutant M50 on Lane 1 breaks a wait loop and wakes up a whole thread pool, pegging 6.2 CPU cores. Right next door, Lane 2 gets almost zero CPU and slows to a crawl.',
         lanes: [
-          { id: 1, pid: 5101, status: 'spin', mutant: 'M50', elapsedMs: 1100, budgetMs: 1500, cores: 6.2, ticks: '420k/s', note: 'Hogging 6.2 CPU cores!' },
+          { id: 1, pid: 5101, status: 'spin', mutant: 'M50', elapsedMs: 1100, budgetMs: 1500, cores: 6.2, ticks: '420k/s', note: 'Hogging 6.2 CPU cores' },
           { id: 2, pid: 5102, status: 'warning', mutant: 'M51', elapsedMs: 1380, budgetMs: 1500, cores: 0.2, ticks: '1.2k/s', note: 'Starved of CPU by Lane 1' },
           { id: 3, pid: 5103, status: 'healthy', mutant: 'M52', elapsedMs: 280, budgetMs: 1500, cores: 0.4, ticks: '800/s', note: 'Running slower' },
         ],
@@ -1031,7 +1036,7 @@ export const HEALTH_SCENARIOS = [
         beat: '2 · How Mutato spots it',
         title: 'Mutato sees Lane 2 timed out during Lane 1’s spike',
         narration:
-          'Mutato samples each worker’s CPU twice a second. When Lane 2 times out on M51, Mutato sees Lane 1 was spinning wildly at the exact same moment — so it refuses to trust M51’s timeout and holds it aside.',
+          'Mutato samples each worker’s CPU twice a second. When Lane 2 times out on M51, Mutato sees Lane 1 was spinning at the same moment, so it refuses to trust M51’s timeout and holds it aside.',
         lanes: [
           { id: 1, pid: 5101, status: 'killed', mutant: 'M50', elapsedMs: 1500, budgetMs: 1500, cores: 6.2, ticks: '420k/s', note: 'M50 killed (actual hang)' },
           { id: 2, pid: 5102, status: 'held', mutant: 'M51', elapsedMs: 1500, budgetMs: 1500, cores: 0.2, ticks: '1.2k/s', note: 'Held for solo re-check' },
@@ -1042,9 +1047,9 @@ export const HEALTH_SCENARIOS = [
         beat: '3 · What Mutato does',
         title: 'Re-runs M51 completely alone at the end',
         narration:
-          'Once all parallel lanes finish, Mutato runs M51 by itself on a single lane with zero neighbours competing for CPU. It finishes in 92 ms and passes — honestly scored SURVIVED.',
+          'Once all parallel lanes finish, Mutato runs M51 by itself on a single lane with zero neighbours competing for CPU. It finishes in 92 ms and passes, so it is scored Survived.',
         lanes: [
-          { id: 1, pid: 5101, status: 'survived', mutant: 'M51 (solo)', elapsedMs: 92, budgetMs: 1500, cores: 0.9, ticks: '1.1k/s', note: 'Solo run passed → SURVIVED!' },
+          { id: 1, pid: 5101, status: 'survived', mutant: 'M51 (solo)', elapsedMs: 92, budgetMs: 1500, cores: 0.9, ticks: '1.1k/s', note: 'Solo run passed → Survived' },
           { id: 2, pid: null, status: 'idle', mutant: '—', elapsedMs: 0, budgetMs: 1500, cores: 0, ticks: '0/s', note: 'Paused during solo re-check' },
           { id: 3, pid: null, status: 'idle', mutant: '—', elapsedMs: 0, budgetMs: 1500, cores: 0, ticks: '0/s', note: 'Paused during solo re-check' },
         ],
@@ -1069,7 +1074,7 @@ export const HEALTH_SCENARIOS = [
         beat: '1 · The Problem',
         title: 'A test fails — but was it really M62’s fault?',
         narration:
-          'An earlier mutant left a shared `static` table corrupted inside pid 5101. Now Lane 1 runs M62 and `Test_Lookup` fails! A naive runner would immediately celebrate a Kill.',
+          'An earlier mutant left a shared `static` table corrupted inside pid 5101. Now Lane 1 runs M62 and `Test_Lookup` fails. A naive runner would record a kill.',
         lanes: [
           { id: 1, pid: 5101, status: 'warning', mutant: 'M62', elapsedMs: 34, budgetMs: 1500, note: 'Test_Lookup failed — double-checking…' },
           { id: 2, pid: 5102, status: 'healthy', mutant: 'M63', elapsedMs: 52, budgetMs: 1500, note: 'Running normally' },
@@ -1080,9 +1085,9 @@ export const HEALTH_SCENARIOS = [
         beat: '2 · How Mutato spots it',
         title: 'Turns the mutant OFF and runs that test again',
         narration:
-          'Before trusting the kill, Mutato sets `ActiveId = 0` (original code, no bug!) and runs `Test_Lookup` one more time inside the exact same worker. It STILL FAILS — proving the worker itself is poisoned.',
+          'Before trusting the kill, Mutato sets `ActiveId = 0` (original code, no bug) and runs `Test_Lookup` one more time inside the exact same worker. It still fails, proving the worker itself is poisoned.',
         lanes: [
-          { id: 1, pid: 5101, status: 'dirty', mutant: 'No mutant (0)', elapsedMs: 18, budgetMs: 1500, note: 'Failed unmutated → worker is dirty!' },
+          { id: 1, pid: 5101, status: 'dirty', mutant: 'No mutant (0)', elapsedMs: 18, budgetMs: 1500, note: 'Failed unmutated → worker is dirty' },
           { id: 2, pid: 5102, status: 'healthy', mutant: 'M65', elapsedMs: 44, budgetMs: 1500, note: 'Running normally' },
           { id: 3, pid: 5103, status: 'healthy', mutant: 'M66', elapsedMs: 38, budgetMs: 1500, note: 'Running normally' },
         ],
@@ -1091,9 +1096,9 @@ export const HEALTH_SCENARIOS = [
         beat: '3 · What Mutato does',
         title: 'Replaces the worker & re-tests M62 cleanly',
         narration:
-          'Mutato throws away pid 5101, boots a clean worker (pid 5210) in a fresh directory copy, and runs M62 there. Now `Test_Lookup` passes — M62 actually SURVIVED!',
+          'Mutato throws away pid 5101, boots a clean worker (pid 5210) in a fresh directory copy, and runs M62 there. Now `Test_Lookup` passes — M62 actually survived.',
         lanes: [
-          { id: 1, pid: 5210, status: 'survived', mutant: 'M62 (fresh)', elapsedMs: 31, budgetMs: 1500, note: 'Fresh worker → honest SURVIVED!' },
+          { id: 1, pid: 5210, status: 'survived', mutant: 'M62 (fresh)', elapsedMs: 31, budgetMs: 1500, note: 'Fresh worker → Survived' },
           { id: 2, pid: 5102, status: 'healthy', mutant: 'M67', elapsedMs: 49, budgetMs: 1500, note: 'Running normally' },
           { id: 3, pid: 5103, status: 'healthy', mutant: 'M68', elapsedMs: 45, budgetMs: 1500, note: 'Running normally' },
         ],
@@ -1106,7 +1111,7 @@ export const HEALTH_SCENARIOS = [
     badge: 'Hit Tracking',
     category: 'Warm Cache',
     summary:
-      'A mutant lives inside a cache builder that an earlier run already populated. Tests pass green without ever executing the mutated line!',
+      'A mutant lives inside a cache builder that an earlier run already populated. Tests pass green without ever executing the mutated line.',
     mechanism: 'Tracks whether the mutated line actually ran → re-tests in a fresh worker',
     naiveOutcome: 'Reports M71 as a false SURVIVED — sending you on a wild goose chase for a test you already have.',
     mutatoOutcome: 'Notices 0 hits on the mutated line, re-runs M71 in a fresh worker with an empty cache → test fails → KILLED.',
@@ -1116,13 +1121,13 @@ export const HEALTH_SCENARIOS = [
     steps: [
       {
         beat: '1 · The Problem',
-        title: 'Every test passes — because the bug never ran!',
+        title: 'Every test passes, because the bug never ran',
         narration:
           'M71 mutates a cached regex builder. Because an earlier mutant on Lane 3 already warmed up the cache, both tests hit the cache and pass green — completely skipping M71’s code.',
         lanes: [
           { id: 1, pid: 5101, status: 'healthy', mutant: 'M69', elapsedMs: 60, budgetMs: 1500, note: 'Running normally' },
           { id: 2, pid: 5102, status: 'healthy', mutant: 'M70', elapsedMs: 45, budgetMs: 1500, note: 'Running normally' },
-          { id: 3, pid: 5103, status: 'warning', mutant: 'M71', elapsedMs: 14, budgetMs: 1500, note: 'Passed — but M71 ran 0 times!' },
+          { id: 3, pid: 5103, status: 'warning', mutant: 'M71', elapsedMs: 14, budgetMs: 1500, note: 'Passed, but M71 ran 0 times' },
         ],
       },
       {
@@ -1133,18 +1138,18 @@ export const HEALTH_SCENARIOS = [
         lanes: [
           { id: 1, pid: 5101, status: 'healthy', mutant: 'M72', elapsedMs: 55, budgetMs: 1500, note: 'Running normally' },
           { id: 2, pid: 5102, status: 'healthy', mutant: 'M73', elapsedMs: 48, budgetMs: 1500, note: 'Running normally' },
-          { id: 3, pid: 5219, status: 'recycled', mutant: 'M71 (fresh)', elapsedMs: 65, budgetMs: 1500, note: 'Fresh worker · cache empty · M71 hit!' },
+          { id: 3, pid: 5219, status: 'recycled', mutant: 'M71 (fresh)', elapsedMs: 65, budgetMs: 1500, note: 'Fresh worker · cache empty · M71 hit' },
         ],
       },
       {
         beat: '3 · What Mutato does',
-        title: 'Bug actually runs in fresh worker → KILLED!',
+        title: 'Bug runs in a fresh worker → Killed',
         narration:
-          'With an empty cache, the broken regex builder actually runs, `Test_PatternMatch` immediately fails, and M71 is honestly KILLED. (If it still wasn’t reached, Mutato falls back to a full cold suite run.)',
+          'With an empty cache, the broken regex builder actually runs, `Test_PatternMatch` immediately fails, and M71 is scored Killed. (If it still wasn’t reached, Mutato falls back to a full cold suite run.)',
         lanes: [
           { id: 1, pid: 5101, status: 'healthy', mutant: 'M74', elapsedMs: 50, budgetMs: 1500, note: 'Running normally' },
           { id: 2, pid: 5102, status: 'healthy', mutant: 'M75', elapsedMs: 42, budgetMs: 1500, note: 'Running normally' },
-          { id: 3, pid: 5219, status: 'killed', mutant: 'M71', elapsedMs: 74, budgetMs: 1500, note: 'Caught in fresh worker → KILLED!' },
+          { id: 3, pid: 5219, status: 'killed', mutant: 'M71', elapsedMs: 74, budgetMs: 1500, note: 'Caught in fresh worker → Killed' },
         ],
       },
     ],
@@ -1175,7 +1180,7 @@ export const PIPELINE_STAGES = [
     inputs: 'MSBuild compiler invocation + Roslyn semantic model',
     outputs: '1 instrumented target assembly + Mutant Catalog',
     summary:
-      'Hooks CscToolPath/FscToolPath once. Injects type-valid mutants, weaves Guard & AwaitGuard, injects MutantContext source, and runs the compile-error backstop.',
+      'Hooks CscToolPath/FscToolPath once. Injects type-valid mutants, weaves recursion, loop and await guards into mutated methods, injects MutantContext source, and runs the compile-error backstop.',
     invariant: 'One compile total — never a recompile per mutant — and valid IL by construction.',
   },
   {
@@ -1208,7 +1213,7 @@ export const PIPELINE_STAGES = [
     inputs: 'Routed queues + Run History (known killers & reusable verdicts)',
     outputs: 'Raw warm readings, cold verdicts, health telemetry',
     summary:
-      'N long-lived warm workers flip ActiveId (~0 µs) and run only covering tests (known killer first!). Cold one-shots handle .cctor, first-touch, and warm-first survivors.',
+      'N long-lived warm workers flip ActiveId (~0 µs) and run only covering tests (last run’s killer first, from Run History). Cold one-shots handle .cctor, first-touch, and warm-first survivors.',
     invariant: 'DriftDetector, SpinWatch, Clean Replay, and Unreached-Survivor tracking police every worker continuously.',
   },
   {

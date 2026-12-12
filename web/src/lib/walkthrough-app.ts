@@ -164,8 +164,8 @@ function initChapter1() {
       bannerEl.className = 'wt-verdict-banner wt-verdict-banner--survived';
       bannerEl.innerHTML = `
         <div>
-          <div class="wt-verdict-banner__title">⚠ Mutant SURVIVED — despite 100% line coverage!</div>
-          <div class="wt-verdict-banner__sub">All ${state.results.length} tests still passed green! None of them checked <code>orderTotal == 50m</code>, so a real off-by-one bug slipped straight to production. Try adding the boundary test.</div>
+          <div class="wt-verdict-banner__title">⚠ Mutant SURVIVED, despite 100% line coverage</div>
+          <div class="wt-verdict-banner__sub">All ${state.results.length} tests still passed. None of them checked <code>orderTotal == 50m</code>, so a real off-by-one bug slipped straight to production. Try adding the boundary test.</div>
         </div>
         <span class="wt-badge wt-badge--bad">SURVIVED (BAD)</span>`;
     } else {
@@ -175,7 +175,7 @@ function initChapter1() {
           <div class="wt-verdict-banner__title">✓ Mutant KILLED by ${escapeHtml(state.killer ?? '')}!</div>
           <div class="wt-verdict-banner__sub">A test <strong>failed</strong> when we broke the code — and in mutation testing, a failing test is a <strong>win</strong>! Your suite proved it guards the 50m boundary.</div>
         </div>
-        <span class="wt-badge wt-badge--good">KILLED (GOOD!)</span>`;
+        <span class="wt-badge wt-badge--good">KILLED</span>`;
     }
   };
 
@@ -251,7 +251,7 @@ function initChapter2() {
       }
     }
 
-    // Source pane with clickable mutant spans (live in-place replacement!)
+    // Source pane with clickable mutant spans (live in-place replacement)
     srcEl.innerHTML = snippet.sourceLines
       .map((lineText, idx) => {
         const lineNo = idx + 1;
@@ -742,12 +742,12 @@ function initChapter3() {
     } else if (chosen.verdict === 'killed') {
       runnerFootEl.className = 'wt-explorer__foot wt-explorer__foot--good';
       runnerFootEl.innerHTML = `
-        <span>✓ KILLED by ${escapeHtml(chosen.killedBy ?? '')} — failing test caught the bug!</span>
+        <span>✓ KILLED by ${escapeHtml(chosen.killedBy ?? '')} — a failing test caught the bug</span>
         <button type="button" class="wt-btn wt-btn--sm" data-run-one="${escapeHtml(chosen.mutant.id)}">▶ Re-run ${escapeHtml(chosen.mutant.id)}</button>`;
     } else if (chosen.verdict === 'survived') {
       runnerFootEl.className = 'wt-explorer__foot wt-explorer__foot--bad';
       runnerFootEl.innerHTML = `
-        <span>⚠ SURVIVED — every covering test passed green!</span>
+        <span>⚠ SURVIVED — every covering test passed</span>
         <button type="button" class="wt-btn wt-btn--sm" data-run-one="${escapeHtml(chosen.mutant.id)}">▶ Re-run ${escapeHtml(chosen.mutant.id)}</button>`;
     } else {
       runnerFootEl.className = 'wt-explorer__foot wt-explorer__foot--bad';
@@ -1140,10 +1140,10 @@ function renderDriftSvg(
   const expectedY = yOf(120);
   const verdictTag =
     extra.length > 0
-      ? 'Recycled pid 5102 → pid 5204 · back down to ~120 ms!'
+      ? 'Recycled pid 5102 → pid 5204 · back down to ~120 ms'
       : evalResult.windowFull
         ? evalResult.shouldRecycle
-          ? 'Verdict: Climbing steadily → Recycle worker!'
+          ? 'Verdict: Climbing steadily → recycle worker'
           : 'Verdict: Flat plateau → Busy CPU, keep worker'
         : `Watching recent runs (${Math.max(0, slice.length - 1)}/10 collected)`;
 
