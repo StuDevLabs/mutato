@@ -14,6 +14,12 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
   against Mutato's first and second run. Its numbers live in `src/data/benchmarks.json`, written by
   `scripts/realworld/stryker-bench/mkdata.py` from real runs; don't edit the JSON by hand. The
   method and every result are in `docs/BENCHMARK-STRYKER-2026-12.md`.
+- **Playground** — `src/pages/playground.astro` (interactive C# WASM playground at `/playground`).
+  Runs the real `src/Mutato.CscWrapper` Roslyn rewriter client-side inside a module Web Worker
+  (`wasm/worker.js`) built from `wasm/Mutato.Playground.Wasm.csproj` by `npm run build:wasm`
+  (`scripts/build-wasm.mjs`), which publishes `_framework/` and packs the .NET 10 BCL reference
+  assemblies into `public/playground-wasm/bcl-refs.zip` (gitignored). Shareable URLs compress
+  code, options, active view and optional Expected vs. Got issue-triage notes into the URL hash.
 - **Features page** — `src/pages/features.astro` (dedicated marketing overview at `/features`).
 - **vs Stryker page** — `src/pages/vs-stryker.astro` (side-by-side comparison with Stryker.NET at `/vs-stryker`).
 - **Docs** — `src/content/docs/docs/*` (Starlight, served under `/docs`).
@@ -58,16 +64,18 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
 ```bash
 cd web
 npm install
+npm run build:wasm # compile web/wasm into public/playground-wasm/
 npm run dev        # http://localhost:4321
 ```
 
 Other scripts:
 
 ```bash
+npm run build:wasm # publish Mutato.Playground.Wasm + pack .NET 10 ref assemblies
 npm run build      # static build -> ./dist
 npm run preview    # serve the built ./dist locally
-npm run deploy     # build + wrangler deploy (needs Cloudflare creds)
-npm test           # unit tests for worker/index.js
+npm run deploy     # build:wasm + build + wrangler deploy (needs Cloudflare creds)
+npm test           # unit tests for integrations, playground state, worker/index.js
 npx wrangler dev   # serve ./dist the way Cloudflare does, Worker included (build first)
 ```
 

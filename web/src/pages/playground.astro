@@ -1,0 +1,292 @@
+---
+import '../styles/landing.css';
+import '../styles/playground.css';
+import SiteNav from '../components/SiteNav.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import PageHead from '../components/PageHead.astro';
+
+const title = 'Playground — Mutato';
+const description =
+  'Try Mutato’s real Roslyn C# mutation rewriter right in your browser via WebAssembly. Inspect injected mutants, view the rewritten schemata C#, and share Expected vs. Got triage links.';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <PageHead title={title} description={description} />
+  </head>
+  <body>
+    <SiteNav current="playground" />
+
+    <main id="main" tabindex="-1">
+      <div class="pg-wrap" id="pg-root">
+        <header class="pg-head">
+          <div class="pg-head__left">
+            <div class="pg-head__top">
+              <span class="pill">🥔 C# WASM Playground</span>
+            </div>
+            <h1><span class="paper">Try Mutato <em>in your browser</em>.</span></h1>
+            <p class="pg-head__sub">
+              <span class="paper">
+                Runs the real Roslyn <code>csc-mutato</code> rewriter locally in WebAssembly — inspect
+                injected mutants, toggle to the rewritten schemata C#, or share an Expected vs. Got triage link.
+              </span>
+            </p>
+          </div>
+          <div class="pg-status" id="pg-status" data-state="loading" role="status" aria-live="polite">
+            <span class="pg-status__dot" aria-hidden="true"></span>
+            <span id="pg-status-text">Initializing…</span>
+          </div>
+        </header>
+
+        <!-- Toolbar -->
+        <section class="pg-toolbar" aria-label="Playground controls">
+          <div class="pg-toolbar__group">
+            <label class="pg-select-wrap">
+              <span>Example</span>
+              <select class="pg-select" id="pg-preset" aria-label="Choose example C# snippet"></select>
+            </label>
+            <button
+              type="button"
+              class="tool-btn"
+              id="pg-options-btn"
+              aria-expanded="false"
+              aria-controls="pg-options-drawer"
+            >
+              <span>Options</span>
+              <span class="tool-badge" id="pg-options-badge" hidden>0</span>
+            </button>
+          </div>
+
+          <div class="pg-toolbar__group">
+            <button
+              type="button"
+              class="tool-btn"
+              id="pg-triage-btn"
+              aria-expanded="false"
+              aria-controls="pg-triage-panel"
+            >
+              Expected vs. Got (Triage)
+            </button>
+            <button type="button" class="tool-btn tool-btn--primary" id="pg-share-btn">
+              Share link
+            </button>
+          </div>
+        </section>
+
+        <!-- Collapsible Mutato Options Drawer -->
+        <section class="pg-drawer" id="pg-options-drawer" aria-label="Rewriter options" hidden>
+          <div class="pg-drawer__head">
+            <h2 class="pg-drawer__title">Rewriter options</h2>
+            <button type="button" class="tool-btn tool-btn--small" id="pg-reset-options">
+              Reset defaults
+            </button>
+          </div>
+
+          <div class="pg-drawer__section-label">Core &amp; compilation</div>
+          <div class="opt-grid">
+            <label class="opt-check">
+              <input type="checkbox" id="opt-backstop" checked />
+              <span class="opt-check__body">
+                <span class="opt-check__flag">Compile-error backstop</span>
+                <span class="opt-check__desc">Drops any mutant whose rewrite fails to compile</span>
+              </span>
+            </label>
+            <label class="opt-check">
+              <input type="checkbox" id="opt-guards" checked />
+              <span class="opt-check__body">
+                <span class="opt-check__flag">Loop &amp; recursion guards</span>
+                <span class="opt-check__desc">Weaves MutantContext.Guard into mutated loops</span>
+              </span>
+            </label>
+            <label class="opt-check">
+              <input type="checkbox" id="opt-await-guard" checked />
+              <span class="opt-check__body">
+                <span class="opt-check__flag">Await guard</span>
+                <span class="opt-check__desc">Cancels stalled awaits when a mutant hangs</span>
+              </span>
+            </label>
+            <label class="opt-check">
+              <input type="checkbox" id="opt-type-init-brackets" checked />
+              <span class="opt-check__body">
+                <span class="opt-check__flag">Type-init brackets</span>
+                <span class="opt-check__desc">Tracks static constructor execution</span>
+              </span>
+            </label>
+            <label class="opt-check">
+              <input type="checkbox" id="opt-nullable" checked />
+              <span class="opt-check__body">
+                <span class="opt-check__flag">Nullable enabled</span>
+                <span class="opt-check__desc">Compiles snippet with #nullable enable</span>
+              </span>
+            </label>
+            <label class="opt-check">
+              <input type="checkbox" id="opt-numeric-literals" />
+              <span class="opt-check__body">
+                <span class="opt-check__flag">--numeric-literals</span>
+                <span class="opt-check__desc">Also mutate numeric constants (0, 1, -1…)</span>
+              </span>
+            </label>
+            <label class="opt-check">
+              <input type="checkbox" id="opt-data-detail" />
+              <span class="opt-check__body">
+                <span class="opt-check__flag">--data-detail</span>
+                <span class="opt-check__desc">Emit per-element mutants in static data tables</span>
+              </span>
+            </label>
+          </div>
+
+          <div class="pg-drawer__section-label">Opt-in C# operators</div>
+          <div class="opt-grid opt-grid--gated" id="pg-gated-list"></div>
+
+          <div class="pg-ignore-row">
+            <label for="pg-ignore-methods">--ignore-methods</label>
+            <input
+              type="text"
+              id="pg-ignore-methods"
+              class="pg-input"
+              placeholder="Comma-separated method patterns, e.g. Log*, Trace"
+            />
+          </div>
+        </section>
+
+        <!-- Expected vs. Actual (Got) Issue Triage Panel -->
+        <section class="pg-triage" id="pg-triage-panel" aria-label="Issue triage: Expected vs. Actual" hidden>
+          <div class="pg-triage__head">
+            <div class="pg-triage__title-wrap">
+              <span class="pg-triage__badge">Issue Triage</span>
+              <input
+                type="text"
+                id="pg-triage-title"
+                class="pg-triage__title-input"
+                placeholder="Short summary (e.g. `x is Kind.A` should flip to `is not`)"
+                aria-label="Issue summary"
+              />
+            </div>
+            <div class="pg-triage__actions">
+              <button type="button" class="tool-btn tool-btn--small tool-btn--primary" id="pg-triage-copy-link">
+                Copy triage link
+              </button>
+              <button type="button" class="tool-btn tool-btn--small" id="pg-triage-copy-md">
+                Copy Markdown
+              </button>
+              <a
+                class="tool-btn tool-btn--small"
+                id="pg-triage-issue-btn"
+                href="https://github.com/StuDevLabs/mutato/issues/new"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Open GitHub issue ↗
+              </a>
+              <button type="button" class="tool-btn tool-btn--small" id="pg-triage-close" aria-label="Close triage panel">
+                Hide
+              </button>
+            </div>
+          </div>
+
+          <div class="pg-triage__grid">
+            <div class="pg-triage__col">
+              <label class="pg-triage__label" for="pg-triage-expected">Expected</label>
+              <textarea
+                id="pg-triage-expected"
+                class="pg-triage__textarea"
+                placeholder="Describe what mutants you expected Mutato to inject (or skip), or what rewritten C# you expected. Sharing the triage link preserves this note so maintainers see Expected vs. Got side by side."
+              ></textarea>
+            </div>
+            <div class="pg-triage__col">
+              <span class="pg-triage__label">Got (live WASM result)</span>
+              <div class="pg-triage__actual" id="pg-triage-actual">
+                <p class="triage-muted">Waiting for Mutato WASM…</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Main Split Workspace -->
+        <section class="pg-workspace" aria-label="Code editor and mutation output">
+          <!-- Left: C# Editor -->
+          <div class="pg-pane">
+            <div class="pg-pane__head">
+              <div class="pg-pane__title">
+                <span>Snippet.cs</span>
+                <span class="pg-pane__meta" id="pg-editor-meta">C# · .NET 10</span>
+              </div>
+              <button type="button" class="tool-btn tool-btn--small" id="pg-copy-code">
+                Copy code
+              </button>
+            </div>
+            <div class="pg-editor-host" id="pg-editor"></div>
+            <div class="pg-diagnostics" id="pg-diagnostics" hidden></div>
+          </div>
+
+          <!-- Right: Mutants / Rewritten C# -->
+          <div class="pg-pane">
+            <div class="pg-pane__head">
+              <div class="seg" role="tablist" aria-label="Output view">
+                <button
+                  type="button"
+                  role="tab"
+                  class="seg__btn seg__btn--active"
+                  id="pg-tab-mutants"
+                  aria-selected="true"
+                  aria-controls="pg-pane-mutants"
+                >
+                  <span>Mutants</span>
+                  <span class="seg__count" id="pg-tab-mutants-count">0</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="seg__btn"
+                  id="pg-tab-rewritten"
+                  aria-selected="false"
+                  aria-controls="pg-pane-rewritten"
+                >
+                  <span>Rewritten C#</span>
+                </button>
+              </div>
+
+              <div class="pg-rewritten-controls" id="pg-rewritten-controls" hidden>
+                <label class="pg-inline-check" title="Display using MutantContext = global::Mutato.MutantContext; when the snippet has no clash">
+                  <input type="checkbox" id="pg-alias-context" checked />
+                  <span>Alias MutantContext</span>
+                </label>
+                <button type="button" class="tool-btn tool-btn--small" id="pg-copy-rewritten">
+                  Copy C#
+                </button>
+              </div>
+            </div>
+
+            <!-- Mutants Tab Panel -->
+            <div class="pg-pane-body" id="pg-pane-mutants" role="tabpanel" aria-labelledby="pg-tab-mutants">
+              <div class="pg-filters" id="pg-category-filters" hidden></div>
+              <div class="pg-notices" id="pg-notices"></div>
+              <div class="pg-mutant-list" id="pg-mutant-list">
+                <div class="pg-empty">
+                  <p class="pg-empty__title">Booting Mutato in WebAssembly…</p>
+                  <p class="pg-empty__sub">
+                    Loading Roslyn and the .NET 10 BCL reference assemblies locally in your browser.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Rewritten C# Tab Panel -->
+            <div class="pg-pane-body" id="pg-pane-rewritten" role="tabpanel" aria-labelledby="pg-tab-rewritten" hidden>
+              <div class="pg-rewritten-banner" id="pg-rewritten-banner" hidden></div>
+              <div class="pg-rewritten-code" id="pg-rewritten-code" tabindex="0" aria-label="Rewritten C# source code"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <SiteFooter />
+
+    <script>
+      import { mountPlayground } from '../lib/playground-app';
+      void mountPlayground();
+    </script>
+  </body>
+</html>
