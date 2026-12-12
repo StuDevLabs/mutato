@@ -2,7 +2,7 @@
 // Wires CodeMirror 6 (with interactive in-code mutant replacement preview and inline diff drawer),
 // the .NET 10 WASM worker, mutant/rewritten views, options drawer, and Expected vs. Got triage links.
 
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history as editorHistory, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language';
 import { EditorState, StateEffect, StateField } from '@codemirror/state';
 import {
@@ -587,25 +587,64 @@ export async function mountPlayground() {
 
   let wasmInfo: PlaygroundInfo | null = null;
   let lastResult: MutateResponse | null = null;
+  let inputRevision = 0;
+  let lastResultRevision = -1;
   let requestSeq = 0;
   let latestCompletedSeq = 0;
+  const requestRevisions = new Map<number, number>();
+  let issueLinkSeq = 0;
   let debounceTimer: number | null = null;
   let workerReady = false;
+
+  function currentResult(): MutateResponse | null {
+    return lastResultRevision === inputRevision ? lastResult : null;
+  }
+
+  function invalidateInputs(clearEditor = true) {
+    inputRevision++;
+    lastResult = null;
+    lastResultRevision = -1;
+    hoveredMutantId = null;
+    if (selectedMutantId !== null) {
+      selectedMutantId = null;
+      highlightSelectedMutantCard(false);
+    }
+    if (clearEditor && editorViewRef) {
+      editorViewRef.dispatch({
+        effects: setDecorationsEffect.of({
+          code,
+          mutants: [],
+          diagnostics: [],
+          selectedMutantId: null,
+          hoveredMutantId: null,
+          callbacks: widgetCallbacks,
+        }),
+      });
+    }
+    if (triageOpen) {
+      renderTriageActual();
+      void updateIssueLink();
+    }
+  }
 
   const matchingPreset = PRESETS.find((p) => p.code.trim() === code.trim());
   presetSelect.value = matchingPreset ? matchingPreset.id : '__custom__';
   triageTitleInput.value = issueTitle;
   triageExpectedInput.value = expectedNote;
 
+  let editorViewRef: EditorView | null = null;
+
   function selectMutant(id: number | null, opts: { scrollEditor?: boolean; scrollCard?: boolean } = {}) {
+    const res = currentResult();
+    if (id !== null && !res) return;
     selectedMutantId = id;
     syncEditorDecorations();
     highlightSelectedMutantCard(Boolean(opts.scrollCard));
     if (activeView === 'rewritten') {
       renderRewrittenView(false);
     }
-    if (opts.scrollEditor && id !== null && lastResult) {
-      const m = lastResult.mutants.find((x) => x.id === id);
+    if (opts.scrollEditor && id !== null && res) {
+      const m = res.mutants.find((x) => x.id === id);
       if (m) scrollEditorToLine(m.startLine);
     }
   }
@@ -665,6 +704,7 @@ export async function mountPlayground() {
         else set.delete(op.name);
         options = { ...options, gated: [...set].sort() };
         syncCoreOptionInputs();
+        invalidateInputs();
         scheduleMutate(60);
       });
 
@@ -695,7 +735,7 @@ export async function mountPlayground() {
         lineNumbers(),
         highlightActiveLineGutter(),
         highlightActiveLine(),
-        history(),
+        editorHistory(),
         bracketMatching(),
         indentOnInput(),
         csharpLanguage,
@@ -708,7 +748,8 @@ export async function mountPlayground() {
             if (target?.closest('.cm-inline-diff') || target?.closest('.cm-mutant-preview')) {
               return false;
             }
-            if (!lastResult || lastResult.mutants.length === 0) return false;
+            const res = currentResult();
+            if (!res || res.mutants.length === 0) return false;
             if (!view.state.selection.main.empty) return false;
 
             const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
@@ -718,7 +759,7 @@ export async function mountPlayground() {
             const line = lineInfo.number;
             const col = pos - lineInfo.from + 1;
 
-            const hits = lastResult.mutants
+            const hits = res.mutants
               .filter(
                 (m) =>
                   (line > m.startLine || (line === m.startLine && col >= m.startColumn)) &&
@@ -737,10 +778,8 @@ export async function mountPlayground() {
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             code = update.state.doc.toString();
-            if (selectedMutantId !== null) {
-              selectedMutantId = null;
-              highlightSelectedMutantCard(false);
-            }
+            // overlayField clears itself on tr.docChanged; avoid dispatching synchronously inside an update.
+            invalidateInputs(false);
             const match = PRESETS.find((p) => p.code.trim() === code.trim());
             presetSelect.value = match ? match.id : '__custom__';
             scheduleMutate(220);
@@ -749,14 +788,16 @@ export async function mountPlayground() {
       ],
     }),
   });
+  editorViewRef = editorView;
 
   function syncEditorDecorations() {
-    if (!lastResult) return;
+    const res = currentResult();
+    if (!res) return;
     editorView.dispatch({
       effects: setDecorationsEffect.of({
         code,
-        mutants: lastResult.mutants,
-        diagnostics: lastResult.diagnostics,
+        mutants: res.mutants,
+        diagnostics: res.diagnostics,
         selectedMutantId,
         hoveredMutantId,
         callbacks: widgetCallbacks,
@@ -1013,9 +1054,10 @@ export async function mountPlayground() {
   }
 
   function renderRewrittenView(scrollToSelected = false) {
-    if (!lastResult) return;
+    const res = currentResult();
+    if (!res) return;
 
-    const selected = selectedMutantId !== null ? lastResult.mutants.find((m) => m.id === selectedMutantId) ?? null : null;
+    const selected = selectedMutantId !== null ? res.mutants.find((m) => m.id === selectedMutantId) ?? null : null;
     if (selected) {
       rewrittenBanner.hidden = false;
       rewrittenBanner.innerHTML =
@@ -1028,7 +1070,7 @@ export async function mountPlayground() {
       rewrittenBanner.innerHTML = '';
     }
 
-    const fullText = formatReadableRewritten(lastResult.rewrittenCode, code, aliasMutantContext);
+    const fullText = formatReadableRewritten(res.rewrittenCode, code, aliasMutantContext);
     rewrittenCodeEl.innerHTML = renderRewrittenCSharpHtml(fullText, selectedMutantId);
 
     if (scrollToSelected && selectedMutantId !== null) {
@@ -1038,22 +1080,23 @@ export async function mountPlayground() {
   }
 
   function renderTriageActual() {
-    if (!lastResult) {
-      triageActualEl.innerHTML = '<p class="triage-muted">Waiting for Mutato WASM…</p>';
+    const res = currentResult();
+    if (!res) {
+      triageActualEl.innerHTML = `<p class="triage-muted">${workerReady ? 'Updating mutation result…' : 'Waiting for Mutato WASM…'}</p>`;
       return;
     }
 
     const flags = formatOptionFlags(options);
-    const errors = lastResult.diagnostics.filter((d) => d.severity === 'error');
-    const mutants = lastResult.mutants;
+    const errors = res.diagnostics.filter((d) => d.severity === 'error');
+    const mutants = res.mutants;
 
     const headerParts = [
       `<strong>${mutants.length} mutant${mutants.length === 1 ? '' : 's'}</strong>`,
-      `Mutato ${escapeHtml(lastResult.mutatoVersion)}`,
+      `Mutato ${escapeHtml(res.mutatoVersion)}`,
       flags.length > 0 ? `flags: <code>${escapeHtml(flags.join(' '))}</code>` : 'default options',
     ];
-    if (lastResult.recovery.backstopDropped > 0) {
-      headerParts.push(`${lastResult.recovery.backstopDropped} dropped by backstop`);
+    if (res.recovery.backstopDropped > 0) {
+      headerParts.push(`${res.recovery.backstopDropped} dropped by backstop`);
     }
     if (errors.length > 0) {
       headerParts.push(`${errors.length} compile error${errors.length === 1 ? '' : 's'}`);
@@ -1077,27 +1120,42 @@ export async function mountPlayground() {
     triageActualEl.innerHTML = `<div class="triage-summary">${headerParts.join(' · ')}</div>${listHtml}`;
   }
 
-  async function buildShareUrl(): Promise<string> {
-    const hash = await encodePlaygroundHash({
+  function captureSnapshot() {
+    return {
       code,
-      options,
+      options: normalizeOptions(options),
       view: activeView,
       expected: expectedNote,
       title: issueTitle,
       selectedMutantId,
+      result: currentResult(),
+    };
+  }
+
+  async function buildShareUrl(snapshot = captureSnapshot()): Promise<string> {
+    const hash = await encodePlaygroundHash({
+      code: snapshot.code,
+      options: snapshot.options,
+      view: snapshot.view,
+      expected: snapshot.expected,
+      title: snapshot.title,
+      selectedMutantId: snapshot.selectedMutantId,
     });
     return `${window.location.origin}${window.location.pathname}${hash}`;
   }
 
   async function updateIssueLink() {
-    const shareUrl = await buildShareUrl();
+    const seq = ++issueLinkSeq;
+    const snapshot = captureSnapshot();
+    const shareUrl = await buildShareUrl(snapshot);
+    if (seq !== issueLinkSeq) return;
     triageIssueBtn.href = buildGitHubIssueUrl({
       shareUrl,
-      title: issueTitle,
-      expected: expectedNote,
-      code,
-      options,
-      result: lastResult,
+      title: snapshot.title,
+      expected: snapshot.expected,
+      code: snapshot.code,
+      options: snapshot.options,
+      result: snapshot.result,
     });
   }
 
@@ -1111,8 +1169,8 @@ export async function mountPlayground() {
   }
 
   async function copyShareLink(btn: HTMLButtonElement) {
-    const url = await buildShareUrl();
-    history.replaceState(null, '', url);
+    const url = await buildShareUrl(captureSnapshot());
+    window.history.replaceState(null, '', url);
     try {
       await navigator.clipboard.writeText(url);
       flashButton(btn, 'Copied link!');
@@ -1143,10 +1201,13 @@ export async function mountPlayground() {
     }
 
     if (msg.type === 'result') {
-      if (msg.id < latestCompletedSeq) return;
+      const rev = requestRevisions.get(msg.id);
+      requestRevisions.delete(msg.id);
+      if (msg.id < latestCompletedSeq || rev !== inputRevision) return;
       latestCompletedSeq = msg.id;
       const res = msg.result as MutateResponse;
       lastResult = res;
+      lastResultRevision = rev;
 
       if (selectedMutantId !== null && !res.mutants.some((m) => m.id === selectedMutantId)) {
         selectedMutantId = null;
@@ -1174,6 +1235,11 @@ export async function mountPlayground() {
     }
 
     if (msg.type === 'error') {
+      if (typeof msg.id === 'number') {
+        const rev = requestRevisions.get(msg.id);
+        requestRevisions.delete(msg.id);
+        if (rev !== undefined && rev !== inputRevision) return;
+      }
       setStatus('error', `WASM error: ${msg.message}`);
     }
   });
@@ -1185,6 +1251,7 @@ export async function mountPlayground() {
   function runMutateNow() {
     if (!workerReady) return;
     const id = ++requestSeq;
+    requestRevisions.set(id, inputRevision);
     setStatus('busy', 'Mutating…');
     worker.postMessage({
       type: 'mutate',
@@ -1241,6 +1308,7 @@ export async function mountPlayground() {
     input.addEventListener('change', () => {
       options = { ...options, [key]: input.checked };
       syncCoreOptionInputs();
+      invalidateInputs();
       scheduleMutate(60);
     });
   }
@@ -1252,12 +1320,14 @@ export async function mountPlayground() {
       .filter(Boolean);
     options = { ...options, ignoreMethods: list };
     syncCoreOptionInputs();
+    invalidateInputs();
     scheduleMutate(250);
   });
 
   resetOptionsBtn.addEventListener('click', () => {
     options = normalizeOptions(DEFAULT_OPTIONS);
     syncCoreOptionInputs();
+    invalidateInputs();
     scheduleMutate(60);
   });
 
@@ -1278,14 +1348,15 @@ export async function mountPlayground() {
   triageCopyLinkBtn.addEventListener('click', () => void copyShareLink(triageCopyLinkBtn));
 
   triageCopyMdBtn.addEventListener('click', async () => {
-    const shareUrl = await buildShareUrl();
+    const snapshot = captureSnapshot();
+    const shareUrl = await buildShareUrl(snapshot);
     const md = formatTriageMarkdown({
       shareUrl,
-      title: issueTitle,
-      expected: expectedNote,
-      code,
-      options,
-      result: lastResult,
+      title: snapshot.title,
+      expected: snapshot.expected,
+      code: snapshot.code,
+      options: snapshot.options,
+      result: snapshot.result,
     });
     try {
       await navigator.clipboard.writeText(md);
@@ -1305,8 +1376,9 @@ export async function mountPlayground() {
   });
 
   copyRewrittenBtn.addEventListener('click', async () => {
-    if (!lastResult) return;
-    const text = formatReadableRewritten(lastResult.rewrittenCode, code, aliasMutantContext);
+    const res = currentResult();
+    if (!res) return;
+    const text = formatReadableRewritten(res.rewrittenCode, code, aliasMutantContext);
     try {
       await navigator.clipboard.writeText(text);
       flashButton(copyRewrittenBtn, 'Copied C#!');
