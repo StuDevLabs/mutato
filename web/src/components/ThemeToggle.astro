@@ -1,0 +1,63 @@
+---
+// The light/dark switch at the end of the site nav. Pressed means dark. The choice is saved under
+// Starlight's key, so the docs' theme menu and this button share it; PageHead.astro applies it
+// before first paint. Until the visitor presses it, the page follows the system theme.
+---
+
+<button class="theme-toggle" type="button" aria-label="Dark theme" title="Toggle dark theme">
+  <svg class="theme-toggle__moon" viewBox="-3 -3 30 30" aria-hidden="true"
+    ><path fill="currentColor" d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"></path></svg
+  >
+  <svg
+    class="theme-toggle__sun"
+    viewBox="-3 -3 30 30"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2.4"
+    stroke-linecap="round"
+    aria-hidden="true"
+    ><circle cx="12" cy="12" r="4.2" fill="currentColor" stroke="none"></circle><path
+      d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"
+    ></path></svg
+  >
+</button>
+
+<script>
+  const KEY = 'starlight-theme';
+  const root = document.documentElement;
+  const systemDark = matchMedia('(prefers-color-scheme: dark)');
+
+  const isDark = () => (root.dataset.theme ? root.dataset.theme === 'dark' : systemDark.matches);
+
+  // The theme-color metas are keyed to the system scheme; once a theme is picked, only the
+  // matching one may apply, or the browser chrome stays in the other theme.
+  function syncThemeColor() {
+    const theme = root.dataset.theme;
+    for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+      const scheme = meta.dataset.scheme ?? (meta.media.includes('dark') ? 'dark' : 'light');
+      meta.dataset.scheme = scheme;
+      meta.media = theme ? (scheme === theme ? 'all' : 'not all') : `(prefers-color-scheme: ${scheme})`;
+    }
+  }
+
+  function render() {
+    const dark = String(isDark());
+    for (const button of document.querySelectorAll('.theme-toggle')) button.setAttribute('aria-pressed', dark);
+  }
+
+  for (const button of document.querySelectorAll('.theme-toggle')) {
+    button.addEventListener('click', () => {
+      const theme = isDark() ? 'light' : 'dark';
+      root.dataset.theme = theme;
+      try {
+        localStorage.setItem(KEY, theme);
+      } catch {}
+      syncThemeColor();
+      render();
+    });
+  }
+
+  systemDark.addEventListener('change', render);
+  syncThemeColor();
+  render();
+</script>

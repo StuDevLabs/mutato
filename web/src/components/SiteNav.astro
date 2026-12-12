@@ -2,6 +2,7 @@
 import MutatoMark from '../assets/mutato-mark.svg';
 import { sponsorUrl } from '../sponsor.mjs';
 import SponsorHeart from './SponsorHeart.astro';
+import ThemeToggle from './ThemeToggle.astro';
 
 interface Props {
   current?: 'home' | 'features' | 'vs-stryker' | 'playground' | 'walkthrough';
@@ -60,6 +61,7 @@ const repo = 'https://github.com/StuDevLabs/mutato';
         >
         <span class="nav__pill-label">GitHub</span>
       </a>
+      <ThemeToggle />
     </nav>
   </div>
 </header>
