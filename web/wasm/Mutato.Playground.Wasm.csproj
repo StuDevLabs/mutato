@@ -1,0 +1,68 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+
+  <Import Project="..\..\src\Directory.Build.props" />
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Mutato.Playground.Wasm</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <WasmMainJSPath>main.js</WasmMainJSPath>
+    <!-- Trim unused BCL assemblies while keeping Roslyn intact. Linked CLI file-JSON helpers are
+         never called here; PlaygroundExports uses source-generated PlaygroundJsonContext. -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <!-- Cloudflare compresses static assets on the edge; skip emitting duplicate .gz/.br copies. -->
+    <CompressionEnabled>false</CompressionEnabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <TrimmerRootAssembly Include="Microsoft.CodeAnalysis" />
+    <TrimmerRootAssembly Include="Microsoft.CodeAnalysis.CSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Source-link the exact rewrite core csc-mutato ships so the browser playground cannot drift. -->
+    <Compile Include="..\..\src\Shared\MutantCatalog.cs" Link="Shared\MutantCatalog.cs" />
+    <Compile Include="..\..\src\Shared\Exclusions.cs" Link="Shared\Exclusions.cs" />
+    <Compile Include="..\..\src\Shared\GatedOperators.cs" Link="Shared\GatedOperators.cs" />
+    <Compile Include="..\..\src\Shared\InstrumentationRequest.cs" Link="Shared\InstrumentationRequest.cs" />
+    <Compile Include="..\..\src\Shared\EnvKnobs.cs" Link="Shared\EnvKnobs.cs" />
+    <Compile Include="..\..\src\Shared\TypeFilter.cs" Link="Shared\TypeFilter.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\SchemataRewriter.cs" Link="Rewrite\SchemataRewriter.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Binary.cs" Link="Rewrite\Binary.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Literals.cs" Link="Rewrite\Literals.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\DataTables.cs" Link="Rewrite\DataTables.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Unary.cs" Link="Rewrite\Unary.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Calls.cs" Link="Rewrite\Calls.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\StatementRemoval.cs" Link="Rewrite\StatementRemoval.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Conditionals.cs" Link="Rewrite\Conditionals.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\ReturnValues.cs" Link="Rewrite\ReturnValues.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Guards.cs" Link="Rewrite\Guards.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\SiblingSwap.cs" Link="Rewrite\SiblingSwap.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Patterns.cs" Link="Rewrite\Patterns.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\InitializerValue.cs" Link="Rewrite\InitializerValue.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\RangeTables.cs" Link="Rewrite\RangeTables.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\AwaitGuard.cs" Link="Rewrite\AwaitGuard.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\StaticInitReach.cs" Link="Rewrite\StaticInitReach.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\LazyStaticInit.cs" Link="Rewrite\LazyStaticInit.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\TypeInitBrackets.cs" Link="Rewrite\TypeInitBrackets.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\CarveOuts.cs" Link="Rewrite\CarveOuts.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\IgnoredMethods.cs" Link="Rewrite\IgnoredMethods.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Backstop.cs" Link="Rewrite\Backstop.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\RewriteCore.cs" Link="Rewrite\RewriteCore.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Recovery.cs" Link="Rewrite\Recovery.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Injected.cs" Link="Rewrite\Injected.cs" />
+    <EmbeddedResource Include="..\..\src\Mutato.Runtime\MutantContext.cs" LogicalName="MutantContext.cs" />
+  </ItemGroup>
+
+</Project>

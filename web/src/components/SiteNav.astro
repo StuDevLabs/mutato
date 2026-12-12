@@ -4,7 +4,7 @@ import { sponsorUrl } from '../sponsor.mjs';
 import SponsorHeart from './SponsorHeart.astro';
 
 interface Props {
-  current?: 'home' | 'features' | 'vs-stryker';
+  current?: 'home' | 'features' | 'vs-stryker' | 'playground';
 }
 
 const { current } = Astro.props;
@@ -19,6 +19,13 @@ const repo = 'https://github.com/StuDevLabs/mutato';
       <span class="brand__name">Mutato</span>
     </a>
     <nav class="nav__links" aria-label="Primary">
+      <a
+        class:list={['nav__link', current === 'playground' && 'nav__link--active']}
+        href="/playground/"
+        aria-current={current === 'playground' ? 'page' : undefined}
+      >
+        Playground
+      </a>
       <a
         class:list={['nav__link', current === 'features' && 'nav__link--active']}
         href="/features/"

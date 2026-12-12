@@ -16,3 +16,7 @@ pnpm-debug.log*
 .DS_Store
 # wrangler
 .wrangler/
+# WASM playground build output (rebuilt by `npm run build:wasm`)
+public/playground-wasm/
+wasm/bin/
+wasm/obj/
