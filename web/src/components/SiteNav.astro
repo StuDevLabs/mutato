@@ -4,7 +4,7 @@ import { sponsorUrl } from '../sponsor.mjs';
 import SponsorHeart from './SponsorHeart.astro';
 
 interface Props {
-  current?: 'home' | 'features' | 'vs-stryker' | 'playground';
+  current?: 'home' | 'features' | 'vs-stryker' | 'playground' | 'walkthrough';
 }
 
 const { current } = Astro.props;
@@ -33,8 +33,13 @@ const repo = 'https://github.com/StuDevLabs/mutato';
       >
         vs Stryker
       </a>
-      <a class="nav__link nav__docs" href="/docs/">Docs</a>
-      <a class="nav__link nav__docs nav__docs--secondary" href="/docs/how-it-works/">How it works</a>
+      <a
+        class:list={['nav__link', current === 'walkthrough' && 'nav__link--active']}
+        href="/walkthrough/"
+        aria-current={current === 'walkthrough' ? 'page' : undefined}
+      >
+        Walkthrough
+      </a>
       <a
         class:list={['nav__link', current === 'playground' && 'nav__link--active']}
         href="/playground/"
@@ -42,6 +47,7 @@ const repo = 'https://github.com/StuDevLabs/mutato';
       >
         Playground
       </a>
+      <a class="nav__link nav__docs" href="/docs/">Docs</a>
       <a class="nav__sponsor" href={sponsorUrl}>
         <SponsorHeart />
         <span class="nav__pill-label">Sponsor</span>

@@ -730,9 +730,6 @@ h2 > .paper,
   .nav__links {
     gap: 2px;
   }
-  .nav__links .nav__docs--secondary {
-    display: none;
-  }
   .nav__links a {
     padding: 7px 9px;
     font-size: 13.5px;

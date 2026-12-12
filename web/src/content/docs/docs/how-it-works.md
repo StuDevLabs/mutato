@@ -7,6 +7,8 @@ Mutato injects mutants by **rewriting source at compile time**, then runs the
 tests once per mutant in a pool of warm, coverage-filtered hosts. There is
 **one recompile total** — never a recompile per mutant.
 
+> Want to see this visually? Try the [interactive walkthrough](/walkthrough/) to step through injected mutants, coverage-filtered execution, warm lanes vs. cold one-shots, and worker health policing.
+
 ## The compile-time rewrite
 
 ### `csc` hook
