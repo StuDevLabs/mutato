@@ -191,11 +191,8 @@ internal static class Snippets
             }
         }
 
-        // Mirror Program.cs: demote the injected runtime's public types to internal, then
-        // hand the mutated program the same runtime source csc-mutato injects.
-        var runtimeRoot = new RuntimeVisibilityRewriter()
-            .Visit(CSharpSyntaxTree.ParseText(Injected.Source, parseOpts).GetRoot())!;
-        var runtimeTree = CSharpSyntaxTree.ParseText(runtimeRoot.ToFullString(), parseOpts);
+        // Hand the mutated program the same runtime source csc-mutato injects.
+        var runtimeTree = CSharpSyntaxTree.ParseText(Injected.For(parseOpts), parseOpts);
 
         if (backstop)
         {

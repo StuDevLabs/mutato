@@ -33,12 +33,9 @@ public class InjectedSourceTests
     [MethodDataSource(nameof(SymbolSets))]
     public async Task The_injected_runtime_compiles_clean_at_CSharp_7_3(string[] symbols)
     {
-        // Exactly what Program writes to __MutantContext.g.cs: the source with the public types
-        // demoted to internal.
+        // Exactly what Program writes to __MutantContext.g.cs.
         var options = new CSharpParseOptions(Floor, preprocessorSymbols: symbols);
-        var injected = new RuntimeVisibilityRewriter()
-            .Visit(CSharpSyntaxTree.ParseText(Injected.Source, options).GetRoot())!
-            .ToFullString();
+        var injected = Injected.For(options);
 
         var diagnostics = Compile(injected, options, NullableContextOptions.Disable);
 
@@ -82,9 +79,7 @@ public class InjectedSourceTests
         // [RequiresUnreferencedCode] methods (an AOT guard test) reads mutato's code as the
         // library's, and its baseline goes red only under mutato. A modern target's symbols: the pre-.NET 5
         // stack probe still binds Unsafe.ByteOffset by reflection, where no Unsafe can be compiled against.
-        var injected = new RuntimeVisibilityRewriter()
-            .Visit(CSharpSyntaxTree.ParseText(Injected.Source, Snippets.ParseOpts).GetRoot())!
-            .ToFullString();
+        var injected = Injected.For(Snippets.ParseOpts);
         var compilation = CSharpCompilation.Create(
             "Injected",
             [CSharpSyntaxTree.ParseText(injected, Snippets.ParseOpts)],
@@ -155,6 +150,29 @@ public class InjectedSourceTests
         await Assert.That(Injected.FirstErrorIn($"{mentioned}\n{unlocated}\n", injected)).IsNull();
         // A warning located there is not a failure.
         await Assert.That(Injected.FirstErrorIn(located.Replace(": error ", ": warning "), injected)).IsNull();
+    }
+
+    [Test]
+    public async Task A_documented_target_carries_no_runtime_docs_in_its_xml_file()
+    {
+        // An ASP.NET Core app's OpenAPI generator reads a referenced target's XML file and
+        // resolves its IDs against the app's own compilation. When the app is a target too,
+        // runtime entries there match the app's own runtime copy and each key is added twice.
+        var options = new CSharpParseOptions(LanguageVersion.Latest, DocumentationMode.Diagnose);
+        var compilation = CSharpCompilation.Create(
+            "Injected",
+            [CSharpSyntaxTree.ParseText(Injected.For(options), options)],
+            Refs,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        using var xml = new MemoryStream();
+        var emitted = compilation.Emit(image, xmlDocumentationStream: xml);
+        await Assert.That(emitted.Success).IsTrue().Because(string.Join("\n", emitted.Diagnostics));
+
+        xml.Position = 0;
+        var members = XDocument.Load(xml).Descendants("member").Select(m => (string?)m.Attribute("name")).ToList();
+
+        await Assert.That(members).IsEmpty();
     }
 
     // Warnings count too: a target that treats them as errors would fail on one.
