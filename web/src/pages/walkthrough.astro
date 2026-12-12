@@ -1,0 +1,528 @@
+---
+import '../styles/landing.css';
+import '../styles/walkthrough.css';
+import Mascot from '../components/Mascot.astro';
+import SiteNav from '../components/SiteNav.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import PageHead from '../components/PageHead.astro';
+
+const title = 'Interactive Walkthrough — Mutato';
+const description =
+  'An interactive visual guide to mutation testing and Mutato’s internals: injected mutant schemata, why failing tests kill mutants, warm lanes vs. cold one-shots, budgets, drift detection, SpinWatch, and Clean Replay.';
+
+const chapters = [
+  { id: 'coverage-trap', num: '1', label: 'Coverage Trap' },
+  { id: 'schemata', num: '2', label: 'Injected Mutants' },
+  { id: 'execution', num: '3', label: 'Killed vs. Survived' },
+  { id: 'warm-cold', num: '4', label: 'Warm & Cold Lanes' },
+  { id: 'worker-health', num: '5', label: 'Health & Timeouts' },
+  { id: 'full-run', num: '6', label: 'Full Run Blueprint' },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <PageHead title={title} description={description} />
+  </head>
+  <body>
+    <SiteNav current="walkthrough" />
+
+    <main id="main" tabindex="-1">
+      <!-- ============ HERO ============ -->
+      <header class="wt-hero wt-wrap">
+        <div class="wt-hero__top">
+          <span class="pill">🥔 Interactive Explainer</span>
+        </div>
+        <div class="wt-hero__mascot">
+          <Mascot title="The Mutato mascot" />
+        </div>
+        <h1><span class="paper">How mutation testing <em>really</em> works.</span></h1>
+        <p class="wt-hero__lede">
+          <span class="paper">
+            From planting a single deliberate bug to policing parallel warm workers, cold one-shots,
+            tight budgets, and noisy neighbours — click through every stage of Mutato’s engine.
+          </span>
+        </p>
+      </header>
+
+      <!-- ============ STICKY CHAPTER RAIL ============ -->
+      <div class="wt-rail-wrap">
+        <nav class="wt-wrap wt-rail" aria-label="Walkthrough chapters">
+          {
+            chapters.map((ch) => (
+              <a class="wt-rail__link" href={`#${ch.id}`} aria-current="false">
+                <span class="wt-rail__num">{ch.num}</span>
+                <span>{ch.label}</span>
+              </a>
+            ))
+          }
+        </nav>
+      </div>
+
+      <div class="wt-wrap">
+        <!-- ============ CHAPTER 1: THE COVERAGE TRAP ============ -->
+        <section class="wt-chapter" id="coverage-trap">
+          <div class="wt-chapter__head">
+            <div class="wt-chapter__eyebrow"><span class="paper">Chapter 01 · Why Mutation Testing?</span></div>
+            <h2><span class="paper">The lie of 100% line coverage</span></h2>
+            <p>
+              <span class="paper">
+                Line coverage only tells you which lines <em>executed</em> during your tests — never
+                whether any assertion would notice if a line were subtly wrong. Mutation testing flips
+                the question: <strong>if we break your code on purpose, do your tests catch it?</strong>
+              </span>
+            </p>
+          </div>
+
+          <div class="wt-lab">
+            <div class="wt-lab__bar">
+              <div class="wt-lab__title">
+                <span>🧪 Lab 1: The Coverage Trap</span>
+              </div>
+              <span class="wt-badge wt-badge--good" id="ch1-cov-badge">100% line coverage</span>
+            </div>
+            <div class="wt-lab__body">
+              <div class="wt-split">
+                <div class="wt-panel-col">
+                  <div class="wt-codebox">
+                    <div class="wt-codebox__head">
+                      <span>ShippingCalculator.cs</span>
+                      <span>Green dots = covered lines</span>
+                    </div>
+                    <div class="wt-code" id="ch1-code"></div>
+                    <div class="wt-panel-actions" aria-label="Source code controls">
+                      <button type="button" class="wt-btn wt-btn--sm" id="ch1-btn-cov" aria-pressed="true">
+                        Line coverage
+                      </button>
+                      <button type="button" class="wt-btn wt-btn--sm" id="ch1-btn-mutate" aria-pressed="false">
+                        Plant bug (&gt;= → &gt;)
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="wt-panel-col">
+                  <div class="wt-explorer">
+                    <div class="wt-explorer__head">
+                      <span>Test Explorer · ShippingCalculatorTests</span>
+                      <span id="ch1-test-summary">3 passed</span>
+                    </div>
+                    <div class="wt-explorer__list" id="ch1-tests"></div>
+                    <div class="wt-panel-actions" aria-label="Test suite controls">
+                      <button type="button" class="wt-btn wt-btn--sm" id="ch1-btn-boundary" aria-pressed="false">
+                        + Add boundary test (50m)
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="wt-verdict-banner wt-verdict-banner--baseline" id="ch1-banner" role="status" aria-live="polite"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ CHAPTER 2: ONE COMPILE, MANY MUTANTS ============ -->
+        <section class="wt-chapter" id="schemata">
+          <div class="wt-chapter__head">
+            <div class="wt-chapter__eyebrow"><span class="paper">Chapter 02 · Compile-Time Schemata</span></div>
+            <h2><span class="paper">Injecting mutants once — zero recompiles per mutant</span></h2>
+            <p>
+              <span class="paper">
+                Recompiling your project once for every mutant would take forever. Instead, Mutato
+                hooks MSBuild’s compiler once via <code>csc-mutato</code> (or <code>fsc-mutato</code>),
+                uses Roslyn’s semantic model to weave <em>every</em> type-valid mutant into one
+                assembly, and switches between them by writing a single static integer field (~0&nbsp;µs).
+              </span>
+            </p>
+          </div>
+
+          <div class="wt-lab">
+            <div class="wt-lab__bar">
+              <div class="wt-lab__title">
+                <span>🧬 Lab 2: Mutant Schemata Inspector</span>
+              </div>
+              <span class="wt-badge wt-badge--neutral">1 compile · ~0 µs flip</span>
+            </div>
+            <div class="wt-lab__body">
+              <div class="wt-stage-bar" aria-label="Choose example C# file">
+                <span class="wt-lab__footer-label">Example file:</span>
+                <div class="wt-seg" role="group" aria-label="Choose C# snippet">
+                  <button type="button" class="wt-seg__btn" data-ch2-snippet="shipping" aria-pressed="true">
+                    ShippingCalculator.cs
+                  </button>
+                  <button type="button" class="wt-seg__btn" data-ch2-snippet="retry" aria-pressed="false">
+                    RetryLoop.cs (Hazard Guards)
+                  </button>
+                </div>
+              </div>
+
+              <div class="wt-register" role="status" aria-live="polite">
+                <span class="wt-register__val" id="ch2-active-id">MutantContext.ActiveId = 3</span>
+                <span id="ch2-active-desc"></span>
+              </div>
+
+              <div class="wt-split wt-split--even">
+                <div class="wt-codebox">
+                  <div class="wt-codebox__head">
+                    <span id="ch2-src-name">ShippingCalculator.cs</span>
+                    <span>Click any highlighted span to mutate</span>
+                  </div>
+                  <div class="wt-code" id="ch2-src-code"></div>
+                  <div class="wt-panel-actions wt-panel-actions--pills">
+                    <div class="wt-mutant-strip" id="ch2-mutant-strip" role="group" aria-label="Select active mutant"></div>
+                  </div>
+                </div>
+                <div class="wt-codebox">
+                  <div class="wt-codebox__head">
+                    <span>Rewritten C# Schemata (1 compile)</span>
+                    <span>Blue = hazard guards</span>
+                  </div>
+                  <div class="wt-code" id="ch2-schemata-code"></div>
+                </div>
+              </div>
+
+              <div class="wt-compare-bar">
+                <div class="wt-compare-row">
+                  <strong>Naive (compile × N)</strong>
+                  <div class="wt-bar-track" aria-hidden="true">
+                    <div class="wt-bar-seg--naive" style="width:100%"></div>
+                  </div>
+                  <span>~N builds</span>
+                </div>
+                <div class="wt-compare-row">
+                  <strong>Mutato schemata</strong>
+                  <div class="wt-bar-track" aria-hidden="true">
+                    <div class="wt-bar-seg--compile" style="width:12%"></div>
+                    <div class="wt-bar-seg--run" style="width:14%"></div>
+                  </div>
+                  <span>1 build + ~0 µs flip</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ CHAPTER 3: KILLED VS SURVIVED ============ -->
+        <section class="wt-chapter" id="execution">
+          <div class="wt-chapter__head">
+            <div class="wt-chapter__eyebrow"><span class="paper">Chapter 03 · Execution &amp; Scoring</span></div>
+            <h2><span class="paper">The inverted scoreboard: failing tests are the win</span></h2>
+            <p>
+              <span class="paper">
+                First, Mutato runs <strong>one unmutated coverage pass</strong> (<code>ActiveId = 0</code>)
+                to record which tests hit each mutant and each test’s baseline duration. Then it sweeps
+                each mutant against <em>only</em> its covering tests — stopping the instant a test fails.
+              </span>
+            </p>
+          </div>
+
+          <div class="wt-inversion-key">
+            <div class="wt-inv-card wt-inv-card--killed">
+              <h3>✓ Test FAILS → Mutant KILLED (Good!)</h3>
+              <p>
+                We broke your code and a test caught it red-handed! Mutato stops running remaining tests
+                for this mutant immediately and moves on.
+              </p>
+            </div>
+            <div class="wt-inv-card wt-inv-card--survived">
+              <h3>⚠ All Tests PASS (or 0 cover it) → SURVIVED / NO COV (Gap!)</h3>
+              <p>
+                Every covering test stayed green — or no test even reached that line. Either way, a
+                real bug slipped past your suite undetected.
+              </p>
+            </div>
+          </div>
+
+          <div class="wt-lab">
+            <div class="wt-lab__bar">
+              <div class="wt-lab__title"><span>🎯 Lab 3: Coverage Map &amp; Live Sweep</span></div>
+              <span class="wt-badge wt-badge--neutral" id="ch3-mutant-hint">Click any mutant to inspect</span>
+            </div>
+            <div class="wt-lab__body">
+              <div class="wt-score-strip">
+                <div class="wt-stat">
+                  <div class="wt-stat__val" id="ch3-score">50%</div>
+                  <div class="wt-stat__label">Mutation Score</div>
+                </div>
+                <div class="wt-stat">
+                  <div class="wt-stat__val" id="ch3-killed" style="color:var(--green-dark)">3</div>
+                  <div class="wt-stat__label">Killed (Good)</div>
+                </div>
+                <div class="wt-stat">
+                  <div class="wt-stat__val" id="ch3-survived" style="color:var(--red-text)">3</div>
+                  <div class="wt-stat__label">Survived + NoCov</div>
+                </div>
+                <div class="wt-stat">
+                  <div class="wt-stat__val" id="ch3-skipped">0</div>
+                  <div class="wt-stat__label">Test Runs Skipped</div>
+                </div>
+              </div>
+
+              <div class="wt-split wt-split--even">
+                <div class="wt-explorer">
+                  <div class="wt-explorer__head">
+                    <span>Mutants · ShippingCalculator.cs</span>
+                    <span>6 injected</span>
+                  </div>
+                  <div class="wt-explorer__list" id="ch3-mutant-list" role="listbox" aria-label="Injected mutants"></div>
+                  <div class="wt-panel-actions" aria-label="Sweep playback controls">
+                    <button type="button" class="wt-btn wt-btn--sm wt-btn--primary" id="ch3-btn-play">▶ Replay Sweep</button>
+                    <button type="button" class="wt-btn wt-btn--sm" id="ch3-btn-step">Step</button>
+                    <button type="button" class="wt-btn wt-btn--sm" id="ch3-btn-reset">Reset</button>
+                  </div>
+                </div>
+
+                <div class="wt-explorer" aria-live="polite">
+                  <div class="wt-explorer__head">
+                    <span id="ch3-runner-title">Test Explorer · ShippingCalculatorTests</span>
+                    <span class="wt-cov-pill" id="ch3-active-chip">ActiveId = 3</span>
+                  </div>
+                  <div class="wt-explorer__list" id="ch3-test-list"></div>
+                  <div class="wt-explorer__foot" id="ch3-runner-foot"></div>
+                  <div class="wt-panel-actions" aria-label="Add tests to the suite">
+                    <span class="wt-panel-actions__label">Add missing tests:</span>
+                    <button type="button" class="wt-btn wt-btn--sm" id="ch3-toggle-exact50" aria-pressed="false">
+                      + Add Exact50_GetsFreeShipping
+                    </button>
+                    <button type="button" class="wt-btn wt-btn--sm" id="ch3-toggle-val" aria-pressed="false">
+                      + Add ZeroAndNegative_Validation
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ CHAPTER 4: WARM LANES VS COLD ONE-SHOTS ============ -->
+        <section class="wt-chapter" id="warm-cold">
+          <div class="wt-chapter__head">
+            <div class="wt-chapter__eyebrow"><span class="paper">Chapter 04 · Scheduling &amp; Isolation</span></div>
+            <h2><span class="paper">Warm lanes for speed, cold one-shots for correctness</span></h2>
+            <p>
+              <span class="paper">
+                Each warm worker is <em>your own test app</em> (<code>dotnet exec tests.dll</code>)
+                with Mutato’s agent loaded as a .NET startup hook, accelerated by ReadyToRun
+                precompilation and isolated folder copies. Mutants that only execute once per process
+                (<code>.cctor</code> static constructors, first-touch caches, or type-init survivors)
+                route to a fresh <strong>Cold one-shot</strong> process instead — because cold is a
+                correctness route, never a speed route.
+              </span>
+            </p>
+          </div>
+
+          <div class="wt-lab">
+            <div class="wt-lab__bar">
+              <div class="wt-lab__title"><span>⚡ Lab 4: Warm Lanes &amp; Cold Bay Simulator</span></div>
+              <span class="wt-badge wt-badge--good" id="ch4-mode-badge">Warm + Cold</span>
+            </div>
+            <div class="wt-lab__body">
+              <div class="wt-score-strip">
+                <div class="wt-stat">
+                  <div class="wt-stat__val" id="ch4-wall">0.00s</div>
+                  <div class="wt-stat__label">Simulated Wall Time</div>
+                </div>
+                <div class="wt-stat">
+                  <div class="wt-stat__val" id="ch4-procs">3</div>
+                  <div class="wt-stat__label">Processes Booted</div>
+                </div>
+                <div class="wt-stat">
+                  <div class="wt-stat__val" id="ch4-tests">0</div>
+                  <div class="wt-stat__label">Tests Executed</div>
+                </div>
+                <div class="wt-stat">
+                  <div class="wt-stat__val" id="ch4-done">1 / 12</div>
+                  <div class="wt-stat__label">Mutants Settled</div>
+                </div>
+              </div>
+
+              <div class="wt-stage-bar wt-stage-bar--split" aria-label="Lab 4 simulator controls">
+                <div class="wt-lab__controls">
+                  <button type="button" class="wt-btn wt-btn--sm wt-btn--primary" id="ch4-play">▶ Run Simulation</button>
+                  <button type="button" class="wt-btn wt-btn--sm" id="ch4-step">Step</button>
+                  <button type="button" class="wt-btn wt-btn--sm" id="ch4-reset">Reset</button>
+                </div>
+                <div class="wt-lab__controls">
+                  <label class="wt-inline-slider">
+                    <span>Lanes: <strong id="ch4-lanes-val">3</strong></span>
+                    <input type="range" id="ch4-lanes-input" min="1" max="4" value="3" />
+                  </label>
+                  <div class="wt-seg" role="group" aria-label="Scheduling mode">
+                    <button type="button" class="wt-seg__btn" data-ch4-mode="mutato" aria-pressed="true">
+                      Mutato (Warm + Cold)
+                    </button>
+                    <button type="button" class="wt-seg__btn" data-ch4-mode="all-cold" aria-pressed="false">
+                      All-Cold (1 proc / mutant)
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="wt-sched-grid">
+                <div class="wt-queue-box">
+                  <div class="wt-queue-box__head">
+                    <span>Warm Queue (filtered covering tests)</span>
+                    <span class="wt-badge wt-badge--good">~0 µs flip</span>
+                  </div>
+                  <div class="wt-queue-chips" id="ch4-warm-q"></div>
+                </div>
+                <div class="wt-queue-box">
+                  <div class="wt-queue-box__head">
+                    <span>Cold Queue (.cctor · first-touch · escalations)</span>
+                    <span class="wt-badge wt-badge--cold">Fresh PID</span>
+                  </div>
+                  <div class="wt-queue-chips" id="ch4-cold-q"></div>
+                </div>
+              </div>
+
+              <div class="wt-lanes" id="ch4-lanes-list"></div>
+
+              <div class="wt-ticker" id="ch4-ticker" aria-live="polite"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ CHAPTER 5: WORKER HEALTH, BUDGETS & TIMEOUTS ============ -->
+        <section class="wt-chapter" id="worker-health">
+          <div class="wt-chapter__head">
+            <div class="wt-chapter__eyebrow"><span class="paper">Chapter 05 · Worker Health &amp; Score Honesty</span></div>
+            <h2><span class="paper">Policing unhealthy workers, timeouts &amp; noisy neighbours</span></h2>
+            <p>
+              <span class="paper">
+                Warm workers are fast, <em>but their health is an assumption Mutato polices rather
+                than trusts</em>. A slowing worker, a busy CI machine, a thread-pool spin, or leaked
+                static state can fabricate fake kills or fake survivors. Pick a real-world failure
+                below and watch the story play out.
+              </span>
+            </p>
+          </div>
+
+          <div class="wt-lab">
+            <div class="wt-lab__bar">
+              <div class="wt-lab__title"><span>🛡️ Lab 5: Worker Health Incident Replay</span></div>
+              <span class="wt-badge wt-badge--good" id="ch5-verdict">KILLED (guard)</span>
+            </div>
+            <div class="wt-lab__body">
+              <div class="wt-scenario-tabs" id="ch5-tabs" role="tablist" aria-label="Fault scenarios"></div>
+
+              <div class="wt-story-stage">
+                <div class="wt-story-stage__body">
+                  <!-- Connected 3-act visual storyboard (all 3 beats visible together!) -->
+                  <div class="wt-story-track" id="ch5-story-track" aria-live="polite"></div>
+
+                  <!-- Live animated worker lanes & telemetry for the active moment -->
+                  <div class="wt-lanes" id="ch5-lanes"></div>
+
+                  <div class="wt-chart-card" id="ch5-chart" hidden></div>
+
+                  <!-- Crystal-clear Naive vs Mutato takeaway -->
+                  <div class="wt-vs-grid" id="ch5-vs"></div>
+
+                  <div class="wt-trust-box" id="ch5-trust" hidden></div>
+                </div>
+                <div class="wt-panel-actions wt-panel-actions--split" aria-label="Lab 5 story playback">
+                  <div class="wt-lab__controls">
+                    <button type="button" class="wt-btn wt-btn--sm wt-btn--primary" id="ch5-play">▶ Play Story</button>
+                    <button type="button" class="wt-btn wt-btn--sm" id="ch5-prev">← Prev</button>
+                    <button type="button" class="wt-btn wt-btn--sm" id="ch5-next">Next →</button>
+                  </div>
+                  <div class="wt-lab__footer-mech" id="ch5-mech"></div>
+                </div>
+              </div>
+
+              <!-- Interactive SweepBudget calculator -->
+              <div class="wt-budget-calc">
+                <h3>⏱️ How long does Mutato wait before calling a timeout?</h3>
+                <p style="margin:0;font-size:14px;color:var(--muted-strong)">
+                  Each mutant gets its own tight time limit based on how fast its covering tests normally
+                  run (4× normal time, at least 1.5s, never above <code>--timeout</code>) — so real hangs
+                  die quickly without starving slow tests.
+                </p>
+                <div class="wt-sliders">
+                  <div class="wt-slider-field">
+                    <label for="ch5-calc-base">
+                      <span>Normal test time</span>
+                      <strong id="ch5-calc-base-val">450 ms</strong>
+                    </label>
+                    <input type="range" id="ch5-calc-base" min="20" max="4000" step="10" value="450" />
+                  </div>
+                  <div class="wt-slider-field">
+                    <label for="ch5-calc-count">
+                      <span>Covering tests</span>
+                      <strong id="ch5-calc-count-val">8 tests</strong>
+                    </label>
+                    <input type="range" id="ch5-calc-count" min="1" max="50" step="1" value="8" />
+                  </div>
+                  <div class="wt-slider-field">
+                    <label for="ch5-calc-ceil">
+                      <span>Max timeout (--timeout)</span>
+                      <strong id="ch5-calc-ceil-val">10 s</strong>
+                    </label>
+                    <input type="range" id="ch5-calc-ceil" min="2" max="30" step="1" value="10" />
+                  </div>
+                </div>
+                <div class="wt-budget-readout" id="ch5-calc-out"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ CHAPTER 6: FULL RUN PIPELINE ============ -->
+        <section class="wt-chapter" id="full-run">
+          <div class="wt-chapter__head">
+            <div class="wt-chapter__eyebrow"><span class="paper">Chapter 06 · The Big Picture</span></div>
+            <h2><span class="paper">Anatomy of a full Mutato run</span></h2>
+            <p>
+              <span class="paper">
+                Every stage hands typed records to the next — and saves <strong>Run History</strong>
+                keyed by code (never line numbers) so your next run puts known killers first, safely
+                reuses unchanged verdicts, and always prints honest <strong>Trust Notes</strong>.
+              </span>
+            </p>
+          </div>
+
+          <div class="wt-lab">
+            <div class="wt-lab__bar">
+              <div class="wt-lab__title"><span>🗺️ Lab 6: End-to-End Pipeline Blueprint</span></div>
+              <span class="wt-badge wt-badge--good" id="ch6-stage-badge">Stage 01 of 7</span>
+            </div>
+            <div class="wt-lab__body">
+              <div class="wt-pipe-steps" id="ch6-nodes" role="tablist" aria-label="Pipeline stages"></div>
+              <div class="wt-pipe-card-wrap">
+                <div class="wt-pipe-detail" id="ch6-detail" aria-live="polite"></div>
+                <div class="wt-panel-actions wt-panel-actions--split" aria-label="Lab 6 stage controls">
+                  <div class="wt-lab__controls">
+                    <button type="button" class="wt-btn wt-btn--sm" id="ch6-prev">← Previous stage</button>
+                    <button type="button" class="wt-btn wt-btn--sm wt-btn--primary" id="ch6-next">Next stage →</button>
+                  </div>
+                  <span class="wt-lab__footer-label" id="ch6-footer-note">Click any stage above or step through 1 → 7</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ CTA ============ -->
+        <section class="wt-cta">
+          <div class="wt-cta-card">
+            <h2>Ready to see Mutato mutate <em>your</em> C# code?</h2>
+            <p>
+              Try the live WebAssembly Playground right in your browser (running the real Roslyn
+              <code>csc-mutato</code> rewriter), or install the global .NET tool in one command.
+            </p>
+            <div class="wt-cta-actions">
+              <a class="btn btn--primary" href="/playground/">Try the WASM Playground →</a>
+              <a class="btn btn--ghost" href="/docs/getting-started/">Get started in your repo</a>
+              <a class="btn btn--ghost" href="/docs/how-it-works/">Read engine docs</a>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <SiteFooter />
+    <script>
+      import '../lib/walkthrough-app.ts';
+    </script>
+  </body>
+</html>
