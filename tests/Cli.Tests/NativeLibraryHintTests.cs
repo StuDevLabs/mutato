@@ -102,6 +102,38 @@ public class NativeLibraryHintTests
     }
 
     [Test]
+    public async Task A_Bin_folder_is_a_build_output_where_paths_ignore_case()
+    {
+        // Windows and macOS: Bin/ and bin/ are one folder.
+        var tests = DuckDbLayout();
+        Touch("DuckDB.NET.Bindings/Bin/Release/net8.0/libduckdb.so");
+
+        var hint = BaselineFailures.NativeLibraryHint([DuckDbFailure()], TestOutput, dir, tests,
+            StringComparer.OrdinalIgnoreCase);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(Path.Combine("DuckDB.NET.Bindings", "Bin", "Release", "net8.0",
+            "libduckdb.so"));
+        await Assert.That(hint).Contains("doesn't deploy it");
+        await Assert.That(hint).DoesNotContain("fresh clone");
+    }
+
+    [Test]
+    public async Task A_Bin_folder_is_not_a_build_output_where_paths_keep_case()
+    {
+        // Linux: Bin/ is a folder of its own, which a build step may have fetched into.
+        var tests = DuckDbLayout();
+        Touch("DuckDB.NET.Bindings/Bin/Release/net8.0/libduckdb.so");
+
+        var hint = BaselineFailures.NativeLibraryHint([DuckDbFailure()], TestOutput, dir, tests,
+            StringComparer.Ordinal);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains("fresh clone");
+        await Assert.That(hint).DoesNotContain("doesn't deploy it");
+    }
+
+    [Test]
     public async Task A_bin_folder_above_the_project_does_not_make_a_fetched_copy_a_build_output()
     {
         // A checkout at ~/bin/repo puts "bin" in every path; only a bin/ below the project counts.

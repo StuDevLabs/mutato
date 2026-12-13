@@ -94,8 +94,10 @@ internal static class BaselineFailures
     /// <param name="testOutput">The folder the test assembly runs from.</param>
     /// <param name="testsProject">The test project mutato built, whose project folders (and those of every project
     /// it references) are searched for a copy the build didn't deploy.</param>
+    /// <param name="paths">How folder names compare; <see cref="PathCanon.Comparer"/> unless a test reads another
+    /// platform's file system.</param>
     internal static string? NativeLibraryHint(IEnumerable<string> failures, string testOutput, string relativeTo,
-        string? testsProject)
+        string? testsProject, StringComparer? paths = null)
     {
         var names = failures.SelectMany(f => NativeLoadFailure.Matches(f))
             .Select(m => LibraryName(m.Groups["name"].Value))
@@ -123,7 +125,11 @@ internal static class BaselineFailures
 
             lines.Add($"  hint: the failing tests couldn't load the native library '{name}', and the test output ({output})"
                 + " holds no copy of it.");
-            if (testsProject is not null && FetchedCopy(name, testsProject, testOutput) is var (fetched, inBin))
+            if (testsProject is not null && FetchedCopy(
+                    name,
+                    testsProject,
+                    testOutput,
+                    paths ?? PathCanon.Comparer) is var (fetched, inBin))
             {
                 var at = Path.GetRelativePath(relativeTo, fetched);
                 if (inBin)
@@ -231,8 +237,10 @@ internal static class BaselineFailures
     /// <remarks>A copy under an obj/ or other folder comes before one in a bin/ folder: the build step's own copy
     /// names the cause, where a plain build's output only shows that a second build deployed it. Then the copy for the
     /// running RID (runtimes/linux-x64/) before those for others. Whether a copy is in a bin/ folder is read below its
-    /// project's folder: a checkout at ~/bin/repo puts "bin" in every path.</remarks>
-    static (string Path, bool InBin)? FetchedCopy(string name, string testsProject, string testOutput)
+    /// project's folder: a checkout at ~/bin/repo puts "bin" in every path. Where paths ignore case, a Bin/ folder is
+    /// the same bin/ folder.</remarks>
+    static (string Path, bool InBin)? FetchedCopy(string name, string testsProject, string testOutput,
+        StringComparer paths)
     {
         var output = Path.GetFullPath(testOutput);
         return ProjectDiscovery.ReferenceClosure([Path.GetFullPath(testsProject)], built: true)
@@ -241,7 +249,7 @@ internal static class BaselineFailures
             .SelectMany(folder => CopiesOf(name, folder)
                 .Select(f => (Path: f, Below: Segments(Path.GetRelativePath(folder, f)))))
             .Where(f => !Under(f.Path, output))
-            .Select(f => (f.Path, InBin: f.Below.Contains("bin"),
+            .Select(f => (f.Path, InBin: f.Below.Contains("bin", paths),
                 ForRid: f.Below.Contains(RuntimeInformation.RuntimeIdentifier, StringComparer.OrdinalIgnoreCase)))
             .OrderBy(f => f.InBin)
             .ThenBy(f => !f.ForRid)
