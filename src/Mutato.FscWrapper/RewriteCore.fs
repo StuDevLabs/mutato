@@ -3994,7 +3994,8 @@ let private probeBoundMs () =
     | true, n when n >= 0 -> n
     | _ -> ProbeBoundDefaultMs
 
-/// `None` is the compile exceeding `bound` and being killed. The bound is a PARAMETER
+/// `None` is the compile exceeding `bound` and being killed; `Some` carries fsc's exit code
+/// with its output, because a failure need not print a located error. The bound is a PARAMETER
 /// rather than a read of the switch because the splice narrowing asks the same question at a
 /// tighter, machine-derived bound — and because a pass that is deliberately allowed to be
 /// killed must say so at the call site, not have it inferred from the environment.
@@ -4004,7 +4005,7 @@ let private runFscBounded
     (realFscDll: string)
     (rspPath: string)
     (args: string seq)
-    : string list option =
+    : (int * string list) option =
     // One arg per line, VERBATIM (see forwardViaRsp): fsc never splits an rsp line on
     // whitespace, so spaced paths need no quoting — and quoting a switch would break it.
     File.WriteAllLines(rspPath, args)
@@ -4036,7 +4037,7 @@ let private runFscBounded
         None
     else
         p.WaitForExit()
-        Some [ yield! stdout.Result.Split('\n'); yield! stderr.Result.Split('\n') ]
+        Some(p.ExitCode, [ yield! stdout.Result.Split('\n'); yield! stderr.Result.Split('\n') ])
 
 // ---------- entry point (tupled for the harness + Program.fs) ----------
 
@@ -5290,7 +5291,8 @@ let private setLive (cx: Rewrite) (saved: Cand list[]) (idxs: int list) =
             splice mutFiles.[i]
 
 /// This project's own price on THIS machine: the same compile with nothing spliced.
-/// Measured at most once, `0` if it could not be measured at all.
+/// Measured at most once, `0` if it could not be measured at all: a compile that failed
+/// measured nothing the narrowing could scale.
 ///
 /// A derived bound answers the objection that a budget makes the mutant set a function
 /// of machine speed —
@@ -5312,8 +5314,8 @@ let private referenceCompileMs (cx: Rewrite) (saved: Cand list[]) =
 
         cx.RefCompileMs <-
             match probeOnce ProbeBoundDefaultMs with
-            | Some _ -> int rsw.ElapsedMilliseconds
-            | None -> 0
+            | Some(0, _) -> int rsw.ElapsedMilliseconds
+            | _ -> 0
 
         for i in 0 .. mutFiles.Count - 1 do
             mutFiles.[i].Cands <- saved.[i]
@@ -5375,7 +5377,7 @@ let private narrowPathologicalFiles (cx: Rewrite) (dropped: HashSet<int>) : int 
 
         if refMs = 0 then
             say
-                $"[fsc-mutato] splice narrowing: the UNSPLICED project did not compile inside the probe bound either — nothing to narrow against"
+                $"[fsc-mutato] splice narrowing: the UNSPLICED project did not compile cleanly inside the probe bound either — nothing to narrow against"
 
             []
         else
@@ -5526,7 +5528,7 @@ let private backstop (cx: Rewrite) (dropped: HashSet<int>) (frontRunEnabled: boo
                     if frontRunEnabled && cx.FrontRunBoundExpired then
                         cx.FrontRunBoundExpired <- false
                         frontRun cx dropped
-        | Some output ->
+        | Some(exitCode, output) ->
 
             let errors =
                 output
@@ -5543,8 +5545,19 @@ let private backstop (cx: Rewrite) (dropped: HashSet<int>) (frontRunEnabled: boo
                     else
                         None)
 
-            if List.isEmpty errors then
+            if List.isEmpty errors && exitCode = 0 then
                 clean <- true
+            elif List.isEmpty errors then
+                // A crash, or an error without a `file(l,c)` prefix, names no arm; forwarding
+                // the mutated argv would hand the user's build this same failure.
+                let lines = output |> List.map (fun l -> l.Trim()) |> List.filter (fun l -> l <> "")
+
+                let first =
+                    match lines |> List.tryFind (fun l -> l.Contains "error") with
+                    | Some l -> l
+                    | None -> defaultArg (List.tryHead lines) "(no output)"
+
+                verdict <- $"unlocated compile failure: fsc exited {exitCode} with no file(line,col) error: {first}"
             else
                 let mutable changed = false
 
