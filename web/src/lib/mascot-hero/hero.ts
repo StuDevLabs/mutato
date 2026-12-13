@@ -2,7 +2,7 @@
 // on it, the "tests" run, and the mutant is either killed (it eases back) or survives.
 
 import * as THREE from 'three';
-import { killedBy, MUTATIONS, RUNNING, SURVIVED, type Operator } from './mutations';
+import { KILLED, MUTATIONS, statusOf, SURVIVED, SURVIVED_NOTE, type Operator } from './mutations';
 import { ease, INK, loadMascot, outlineMaterial, prefersReducedMotion, renderLoop, setKey, webglAvailable, type Mascot } from './toon';
 
 const leafDrop = new THREE.Vector3();
@@ -109,7 +109,11 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   const button = host.querySelector<HTMLButtonElement>('[data-hero-mutate]')!;
   // One chip per mutation, all stacked in one spot; the current one is shown (see the CSS).
   const chips = [...host.querySelectorAll<HTMLElement>('[data-hero-chips] > .mutation-chip')];
+  const run = host.querySelector<HTMLElement>('[data-hero-run]')!;
+  const testName = host.querySelector<HTMLElement>('[data-hero-test]')!;
   const verdict = host.querySelector<HTMLElement>('[data-hero-verdict]')!;
+  const note = host.querySelector<HTMLElement>('[data-hero-note]')!;
+  const status = host.querySelector<HTMLElement>('[data-hero-status]')!;
   const still = prefersReducedMotion();
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -264,8 +268,19 @@ export async function mountHero(host: HTMLElement): Promise<void> {
     APPLY[active!.operator](mascot, t);
   };
 
+  // A squash on each click, so a tap registers the moment it lands: the potato drops onto its
+  // shadow and wobbles back up.
+  const BOOP = 0.4;
+  let boopAt = -Infinity;
+  const boop = (now: number) => {
+    const k = (now - boopAt) / BOOP;
+    const a = k < 1 ? 0.08 * (1 - k) ** 2 * Math.cos(k * 3 * Math.PI) : 0;
+    turn.scale.set(1 + a / 2, 1 - a, 1 + a / 2);
+  };
+
   const mutate = () => {
     const now = performance.now() / 1000;
+    if (!still) boopAt = now;
     if (active && shown > 0) {
       if (still) APPLY[active.operator](mascot, 0);
       else leaving.push({ m: active, from: shown, start: now });
@@ -279,8 +294,12 @@ export async function mountHero(host: HTMLElement): Promise<void> {
     leaving = leaving.filter((l) => l !== back);
     shown = from;
     chips.forEach((c, j) => c.classList.toggle('is-on', j === i));
-    verdict.textContent = RUNNING;
-    verdict.dataset.state = 'running';
+    testName.textContent = active.test;
+    verdict.textContent = active.survives ? SURVIVED : KILLED;
+    note.textContent = active.survives ? SURVIVED_NOTE : '';
+    run.dataset.state = 'running';
+    status.textContent = '';
+    host.dataset.mutation = 'on';
     phase = 'mutating';
     phaseStart = now;
     loop.wake();
@@ -304,12 +323,14 @@ export async function mountHero(host: HTMLElement): Promise<void> {
       if (t >= 0.9) {
         phase = 'verdict';
         phaseStart = now;
-        verdict.textContent = active.survives ? SURVIVED : killedBy(active.test);
-        verdict.dataset.state = active.survives ? 'survived' : 'killed';
+        run.dataset.state = active.survives ? 'survived' : 'killed';
+        status.textContent = statusOf(active);
       }
     } else if (phase === 'verdict' && !active.survives && t >= 1.1) {
       phase = 'reverting';
       phaseStart = now;
+      // The chip and the test run fade out as the potato goes back (see the CSS).
+      host.dataset.mutation = 'off';
     } else if (phase === 'reverting') {
       show(still ? 0 : Math.max(0, 1 - t / REVERT));
       if (t >= REVERT) {
@@ -331,6 +352,7 @@ export async function mountHero(host: HTMLElement): Promise<void> {
       // A slow float: one smooth rise and fall every five seconds, and a slower, slight lean.
       turn.position.y = Math.sin(now * ((2 * Math.PI) / 5)) * 0.025;
       turn.rotation.z = Math.sin(now * ((2 * Math.PI) / 7)) * 0.02;
+      boop(now);
     }
     lookAt(gaze.set(look.x * 3, 1.05 + look.y * 2.2, 5));
     const stalk = mascot.parts.get('StalkPivot');

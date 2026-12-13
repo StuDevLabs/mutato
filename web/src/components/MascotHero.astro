@@ -3,10 +3,10 @@
 // The model is built in Blender through Baku (web/baku/) and drawn by lib/mascot-hero/hero.ts.
 // Until it has drawn (or if WebGL is missing) a still of its first frame stands in for it.
 import '../styles/mascot-hero.css';
-import { killedBy, MUTATIONS, RUNNING, SURVIVED } from '../lib/mascot-hero/mutations';
+import { KILLED, MUTATIONS, SURVIVED, SURVIVED_NOTE } from '../lib/mascot-hero/mutations';
 ---
 
-<section class="hero mascot-hero wrap" data-hero>
+<section class="hero mascot-hero wrap" data-hero data-mutation="off">
   <div class="mascot-hero__text">
     <slot />
   </div>
@@ -25,7 +25,7 @@ import { killedBy, MUTATIONS, RUNNING, SURVIVED } from '../lib/mascot-hero/mutat
       <button type="button" class="btn btn--ghost mascot-hero__mutate" data-hero-mutate>
         🧪 Mutate the potato
       </button>
-      {/* Every chip and every verdict is here up front, stacked in one spot, so the box is
+      {/* Every chip and every test run is here up front, stacked in one spot, so the box is
           always as tall as its tallest version and nothing below it moves. */}
       <div class="mascot-hero__stack mutation-chips" data-hero-chips>
         {
@@ -38,12 +38,29 @@ import { killedBy, MUTATIONS, RUNNING, SURVIVED } from '../lib/mascot-hero/mutat
           ))
         }
       </div>
-      <p class="mascot-hero__stack mutation-verdict">
-        <span data-hero-verdict aria-live="polite"></span>
-        <span data-state="running" data-sizer>{RUNNING}</span>
-        <span data-state="survived" data-sizer>{SURVIVED}</span>
-        {MUTATIONS.map((m) => <span data-state="killed" data-sizer>{killedBy(m.test)}</span>)}
-      </p>
+      {/* The test that settles the mutant: a spinner while it runs, then a red dot if it fails
+          (the mutant is killed) or a green one if it passes (the mutant survives), with a note
+          on a second line. It is drawn
+          for the eye; the status line below says the same for screen readers. */}
+      <div class="mascot-hero__stack mutation-runs" aria-hidden="true">
+        <p class="test-run" data-hero-run>
+          <span class="test-run__dot"></span>
+          <code class="test-run__name" data-hero-test></code>
+          <span class="test-run__verdict" data-hero-verdict></span>
+          <span class="test-run__note" data-hero-note></span>
+        </p>
+        {
+          MUTATIONS.map((m) => (
+            <p class="test-run" data-state={m.survives ? 'survived' : 'killed'} data-sizer>
+              <span class="test-run__dot" />
+              <code class="test-run__name">{m.test}</code>
+              <span class="test-run__verdict">{m.survives ? SURVIVED : KILLED}</span>
+              {m.survives && <span class="test-run__note">{SURVIVED_NOTE}</span>}
+            </p>
+          ))
+        }
+      </div>
+      <p class="mascot-hero__status" data-hero-status aria-live="polite"></p>
     </div>
   </div>
 </section>

@@ -1,4 +1,4 @@
-// The hero's mutations, as the page shows them: the page renders every chip and verdict up front
+// The hero's mutations, as the page shows them: the page renders every chip and test run up front
 // (so the controls never change height), and hero.ts plays them, in this order, on a loop.
 
 export const MUTATIONS = [
@@ -14,6 +14,10 @@ export const MUTATIONS = [
 
 export type Operator = (typeof MUTATIONS)[number]['operator'];
 
-export const RUNNING = 'Running the tests…';
-export const SURVIVED = 'Survived: no test noticed. That’s a test you haven’t written yet.';
-export const killedBy = (test: string): string => `Killed by ${test}`;
+// Each run shows the test that settles it: it fails and the mutant is killed, or it passes and
+// the mutant survives.
+export const KILLED = 'Mutant killed';
+export const SURVIVED = 'Mutant survived';
+export const SURVIVED_NOTE = 'No test noticed. That’s a test you haven’t written yet.';
+export const statusOf = (m: { test: string; survives: boolean }): string =>
+  m.survives ? `${m.test} passed: mutant survived. ${SURVIVED_NOTE}` : `${m.test} failed: mutant killed`;
