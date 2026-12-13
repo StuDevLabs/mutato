@@ -1,4 +1,4 @@
-// Shared three.js pieces for the potato lab: the mascot GLB (built in Blender by web/baku/), a
+// Shared three.js pieces for the mascot hero: the mascot GLB (built in Blender by web/baku/), a
 // two-band toon look that matches the Blender renders, and inverted-hull sticker outlines.
 
 import * as THREE from 'three';

@@ -1,30 +1,30 @@
-/* Potato lab (/potato-lab/): the 3D hero.
+/* The homepage hero: the page's copy beside the mascot in 3D (components/MascotHero.astro).
    Builds on landing.css: tokens, .paper, .btn, .section scaffolding. */
 
 /* ---------- hero ---------- */
 /* Copy left, the potato right on wide screens; stacked, potato second, on narrow ones. */
-.lab-hero {
+.mascot-hero {
   display: grid;
   gap: 8px 40px;
   align-items: center;
 }
 @media (min-width: 900px) {
-  .lab-hero {
+  .mascot-hero {
     grid-template-columns: 1.1fr 1fr;
     text-align: left;
     padding-block: 32px 24px;
   }
-  .lab-hero h1,
-  .lab-hero .hero__copy,
-  .lab-hero .hero__lede,
-  .lab-hero .hero__sub {
+  .mascot-hero h1,
+  .mascot-hero .hero__copy,
+  .mascot-hero .hero__lede,
+  .mascot-hero .hero__sub {
     margin-inline: 0;
   }
-  .lab-hero .hero__cta {
+  .mascot-hero .hero__cta {
     justify-content: flex-start;
   }
 }
-.lab-hero__stage {
+.mascot-hero__stage {
   position: relative;
   width: min(440px, 86vw);
   aspect-ratio: 1 / 1;
@@ -32,7 +32,7 @@
 }
 /* A soft floor shadow and the green aura, painted behind the transparent canvas. The aura
    brightens with --glow (0 to 1), which hero.ts sets while the potato glows. */
-.lab-hero__stage::before {
+.mascot-hero__stage::before {
   content: '';
   position: absolute;
   inset: 4% 6% 10%;
@@ -45,7 +45,7 @@
   );
   pointer-events: none;
 }
-.lab-hero__stage::after {
+.mascot-hero__stage::after {
   content: '';
   position: absolute;
   left: 22%;
@@ -58,27 +58,27 @@
 }
 /* The still is a frame of the 3D view at rest, the same size and place as the canvas, so the
    two crossfade with nothing jumping. */
-.lab-hero__still,
-.lab-hero__canvas {
+.mascot-hero__still,
+.mascot-hero__canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   transition: opacity 0.6s ease;
 }
-.lab-hero__canvas {
+.mascot-hero__canvas {
   z-index: 1;
   opacity: 0;
   touch-action: pan-y;
 }
-.lab-hero.is-3d .lab-hero__canvas {
+.mascot-hero.is-3d .mascot-hero__canvas {
   opacity: 1;
 }
-.lab-hero.is-3d .lab-hero__still {
+.mascot-hero.is-3d .mascot-hero__still {
   opacity: 0;
 }
 /* The controls keep their space while hidden, so nothing shifts when they appear. */
-.lab-hero__controls {
+.mascot-hero__controls {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -87,32 +87,32 @@
   opacity: 0;
   transition: opacity 0.6s ease;
 }
-.lab-hero.is-3d .lab-hero__controls {
+.mascot-hero.is-3d .mascot-hero__controls {
   visibility: visible;
   opacity: 1;
 }
-.lab-hero__mutate {
+.mascot-hero__mutate {
   font-size: 16px;
   padding: 10px 20px;
 }
 
 /* A stack: every child in the same grid cell, so it is as tall as its tallest child. Only the
    current chip and the live verdict show; the rest just hold the space. */
-.lab-stack {
+.mascot-hero__stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   max-width: 100%;
 }
-.lab-stack > * {
+.mascot-hero__stack > * {
   grid-area: 1 / 1;
   justify-self: center;
 }
-.lab-chip:not(.is-on),
-.lab-verdict [data-sizer] {
+.mutation-chip:not(.is-on),
+.mutation-verdict [data-sizer] {
   visibility: hidden;
 }
 
-.lab-chip {
+.mutation-chip {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -127,7 +127,7 @@
   font-family: var(--font-mono);
   font-size: 13.5px;
 }
-.lab-chip__op {
+.mutation-chip__op {
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 12px;
@@ -135,35 +135,35 @@
   letter-spacing: 0.08em;
   color: var(--muted);
 }
-.lab-chip del {
+.mutation-chip del {
   color: var(--red-text);
   text-decoration-thickness: 2px;
 }
-.lab-chip ins {
+.mutation-chip ins {
   color: var(--green-dark);
   text-decoration: none;
 }
-.lab-chip ins::before {
+.mutation-chip ins::before {
   content: '→ ';
   color: var(--muted);
 }
 
-.lab-verdict {
+.mutation-verdict {
   margin: 0;
   text-align: center;
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 17px;
 }
-.lab-verdict [data-state='running'] {
+.mutation-verdict [data-state='running'] {
   color: var(--muted);
 }
-.lab-verdict [data-state='killed'] {
+.mutation-verdict [data-state='killed'] {
   color: var(--green-dark);
 }
-.lab-verdict [data-state='killed']::before {
+.mutation-verdict [data-state='killed']::before {
   content: '✓ ';
 }
-.lab-verdict [data-state='survived'] {
+.mutation-verdict [data-state='survived'] {
   color: var(--red-text);
 }

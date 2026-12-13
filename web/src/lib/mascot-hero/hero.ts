@@ -1,4 +1,4 @@
-// The potato lab hero: the 3D mascot. Click it (or press "Mutate") and the next mutation lands
+// The homepage hero: the 3D mascot. Click it (or press "Mutate") and the next mutation lands
 // on it, the "tests" run, and the mutant is either killed (it eases back) or survives.
 
 import * as THREE from 'three';
@@ -108,7 +108,7 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   const stage = host.querySelector<HTMLElement>('[data-hero-stage]')!;
   const button = host.querySelector<HTMLButtonElement>('[data-hero-mutate]')!;
   // One chip per mutation, all stacked in one spot; the current one is shown (see the CSS).
-  const chips = [...host.querySelectorAll<HTMLElement>('[data-hero-chips] > .lab-chip')];
+  const chips = [...host.querySelectorAll<HTMLElement>('[data-hero-chips] > .mutation-chip')];
   const verdict = host.querySelector<HTMLElement>('[data-hero-verdict]')!;
   const still = prefersReducedMotion();
 
@@ -116,7 +116,7 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   renderer.setPixelRatio(Math.min(2, devicePixelRatio));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const canvas = renderer.domElement;
-  canvas.className = 'lab-hero__canvas';
+  canvas.className = 'mascot-hero__canvas';
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', 'The Mutato mascot in 3D: a potato with one big eye, an eye on a stalk, four leafy sprouts and an orbit ring');
 
@@ -129,7 +129,7 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   sun.position.set(-3, 4, 4);
   scene.add(sun);
 
-  const mascot = await loadMascot('/potato-lab/mascot.glb');
+  const mascot = await loadMascot('/mascot/mascot.glb');
   // Wrap the mascot: `turn` follows the pointer, `flip` turns it over around its middle.
   const turn = new THREE.Group();
   const flip = new THREE.Group();
@@ -353,7 +353,7 @@ export async function mountHero(host: HTMLElement): Promise<void> {
       drawn = true;
       host.classList.add('is-3d');
       // The canvas now carries the description; the still under it is only a picture.
-      host.querySelector('.lab-hero__still')?.setAttribute('aria-hidden', 'true');
+      host.querySelector('.mascot-hero__still')?.setAttribute('aria-hidden', 'true');
     }
     return !still || phase !== 'idle' || !!leaving;
   });

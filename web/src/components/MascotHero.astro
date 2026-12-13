@@ -1,0 +1,56 @@
+---
+// The homepage hero: the page's copy (the slot) beside the mascot in 3D, which you can mutate.
+// The model is built in Blender through Baku (web/baku/) and drawn by lib/mascot-hero/hero.ts.
+// Until it has drawn (or if WebGL is missing) a still of its first frame stands in for it.
+import '../styles/mascot-hero.css';
+import { killedBy, MUTATIONS, RUNNING, SURVIVED } from '../lib/mascot-hero/mutations';
+---
+
+<section class="hero mascot-hero wrap" data-hero>
+  <div class="mascot-hero__text">
+    <slot />
+  </div>
+  <div class="mascot-hero__play">
+    <div class="mascot-hero__stage" data-hero-stage>
+      <img
+        class="mascot-hero__still"
+        src="/mascot/mascot-still.webp"
+        width="880"
+        height="880"
+        fetchpriority="high"
+        alt="The Mutato mascot: a round potato with one big eye, an eye on a stalk, four leafy sprouts and an orbit ring"
+      />
+    </div>
+    <div class="mascot-hero__controls">
+      <button type="button" class="btn btn--ghost mascot-hero__mutate" data-hero-mutate>
+        🧪 Mutate the potato
+      </button>
+      {/* Every chip and every verdict is here up front, stacked in one spot, so the box is
+          always as tall as its tallest version and nothing below it moves. */}
+      <div class="mascot-hero__stack mutation-chips" data-hero-chips>
+        {
+          MUTATIONS.map((m) => (
+            <div class="mutation-chip">
+              <span class="mutation-chip__op">{m.operator}</span>
+              <del>{m.before}</del>
+              <ins>{m.after}</ins>
+            </div>
+          ))
+        }
+      </div>
+      <p class="mascot-hero__stack mutation-verdict">
+        <span data-hero-verdict aria-live="polite"></span>
+        <span data-state="running" data-sizer>{RUNNING}</span>
+        <span data-state="survived" data-sizer>{SURVIVED}</span>
+        {MUTATIONS.map((m) => <span data-state="killed" data-sizer>{killedBy(m.test)}</span>)}
+      </p>
+    </div>
+  </div>
+</section>
+
+<script>
+  import { mountHero } from '../lib/mascot-hero/hero';
+
+  const hero = document.querySelector<HTMLElement>('[data-hero]');
+  if (hero) mountHero(hero).catch((e) => console.error('mascot hero', e));
+</script>
