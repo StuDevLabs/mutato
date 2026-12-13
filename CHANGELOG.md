@@ -4,7 +4,7 @@ All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
-## Unreleased
+## 0.9.5 (2026-12)
 
 ```bash
 dotnet tool uninstall -g dotnet-mutato
@@ -15,7 +15,14 @@ dotnet tool install -g mutato
   install -g mutato`, or run once with `dnx mutato`. Versions up to 0.9.4 were published as
   `dotnet-mutato`, which gets no further releases. The command, config and reports are unchanged.
   In a tool manifest, run `dotnet tool uninstall dotnet-mutato` then `dotnet tool install mutato`;
-  `dotnet tool run mutato` and `dotnet mutato` keep working.
+  `dotnet tool run mutato` and `dotnet mutato` keep working. (#970)
+- **An F# compile that fails without naming a file and line no longer reads as clean.** When `fsc`
+  crashed or failed with an unlocated error while checking mutants, `fsc-mutato` used to write the
+  catalog and forward the mutated sources, breaking the real build. It now bails to the original
+  sources, and the build summary explains the `unlocated compile failure`. (#968)
+- **The missing-native-library hint recognises a `Bin/` build output on Windows and macOS.** A copy
+  under a differently cased `Bin/` folder no longer gets the "rerun after a fresh clone" advice meant
+  for a fetched `obj/` copy. (#969)
 
 ## 0.9.4 (2026-12)
 
