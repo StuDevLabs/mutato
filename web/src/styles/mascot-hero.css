@@ -25,10 +25,13 @@
   }
 }
 .mascot-hero__stage {
+  --size: min(440px, 86vw);
   position: relative;
-  width: min(440px, 86vw);
+  width: var(--size);
   aspect-ratio: 1 / 1;
-  margin: 0 auto;
+  /* The bottom of the view is mostly floor (it leaves room for the spikes and the flip), so
+     the controls tuck up into it. They sit above the canvas: a falling leaf drops behind them. */
+  margin: 0 auto calc(var(--size) * -0.09);
 }
 /* A soft floor shadow and the green aura, painted behind the transparent canvas. The aura
    brightens with --glow (0 to 1), which hero.ts sets while the potato glows. */
@@ -66,6 +69,12 @@
   height: 100%;
   transition: opacity 0.6s ease;
 }
+/* Mobile browsers flash a box over a tapped element; the potato squashes instead (hero.ts),
+   and the button has its own press. */
+.mascot-hero__canvas,
+.mascot-hero__mutate {
+  -webkit-tap-highlight-color: transparent;
+}
 .mascot-hero__canvas {
   z-index: 1;
   opacity: 0;
@@ -79,6 +88,8 @@
 }
 /* The controls keep their space while hidden, so nothing shifts when they appear. */
 .mascot-hero__controls {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -108,8 +119,20 @@
   justify-self: center;
 }
 .mutation-chip:not(.is-on),
-.mutation-verdict [data-sizer] {
+.mutation-runs [data-sizer] {
   visibility: hidden;
+}
+
+/* The chip and the test run show while a mutant is on the potato, and fade out with it as a
+   killed one goes back (hero.ts sets data-mutation). */
+.mutation-chips,
+.mutation-runs {
+  transition: opacity 0.15s ease;
+}
+.mascot-hero[data-mutation='off'] :is(.mutation-chips, .mutation-runs) {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.6s ease, visibility 0s 0.6s;
 }
 
 .mutation-chip {
@@ -148,22 +171,77 @@
   color: var(--muted);
 }
 
-.mutation-verdict {
+.test-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
   margin: 0;
-  text-align: center;
+}
+.test-run__name {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  color: var(--ink);
+}
+/* The status dot: a spinner while the test runs, then red (it failed) or green (it passed). */
+.test-run__dot {
+  flex: none;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+.test-run[data-state='running'] .test-run__dot {
+  border: 2px solid var(--muted);
+  border-top-color: transparent;
+  animation: test-run-spin 0.7s linear infinite;
+}
+.test-run[data-state='killed'] .test-run__dot {
+  background: var(--red-fill);
+}
+.test-run[data-state='survived'] .test-run__dot {
+  background: var(--green-fill);
+}
+@keyframes test-run-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .test-run[data-state='running'] .test-run__dot {
+    animation: none;
+  }
+}
+.test-run__verdict {
   font-family: var(--font-display);
   font-weight: 600;
-  font-size: 17px;
+  font-size: 16px;
 }
-.mutation-verdict [data-state='running'] {
-  color: var(--muted);
+/* Its outcome holds its space while the test runs, so nothing shifts when it shows. */
+.test-run[data-state='running'] .test-run__verdict {
+  visibility: hidden;
 }
-.mutation-verdict [data-state='killed'] {
+.test-run[data-state='killed'] .test-run__verdict {
   color: var(--green-dark);
 }
-.mutation-verdict [data-state='killed']::before {
+.test-run[data-state='killed'] .test-run__verdict::before {
   content: '✓ ';
 }
-.mutation-verdict [data-state='survived'] {
+.test-run[data-state='survived'] .test-run__verdict {
   color: var(--red-text);
+}
+.test-run[data-state='survived'] .test-run__verdict::before {
+  content: '✗ ';
+}
+
+/* The verdict in words, for screen readers only. */
+.mascot-hero__status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
