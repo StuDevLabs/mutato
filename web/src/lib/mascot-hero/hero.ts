@@ -245,42 +245,39 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   );
 
   // ---- mutations
-  // Clicks step through MUTATIONS in order, looping. The previous mutation, if it is still on
-  // the potato, eases off while the next one comes in. A click while one is still landing or
-  // being tested is held (only one: more clicks don't add to it) and plays a beat after the
-  // verdict shows.
+  // Clicks step through MUTATIONS in order, looping, and each one starts at once: whatever is
+  // still on the potato eases off while the next one comes in, so rapid clicks can have several
+  // easing off together. Each operator moves its own parts, so they don't fight.
   type Mutation = (typeof MUTATIONS)[number];
+  const MUTATE = 0.7;
   const REVERT = 0.6;
   let active: Mutation | null = null;
   let shown = 0; // how far into `active` the potato is
-  let leaving: { m: Mutation; from: number; start: number } | null = null;
+  let from = 0; // where `active` started from: 0, unless it came back round while easing off
+  let leaving: { m: Mutation; from: number; start: number }[] = [];
+  const leftOf = (l: (typeof leaving)[number], now: number) => l.from * Math.max(0, 1 - (now - l.start) / REVERT);
   let phase: 'idle' | 'mutating' | 'testing' | 'verdict' | 'reverting' = 'idle';
   let phaseStart = 0;
   let next = 0;
-  let queued = false;
-  const QUEUED_AFTER = 0.5; // seconds of verdict before a held click plays
   const show = (t: number) => {
     shown = t;
     APPLY[active!.operator](mascot, t);
   };
 
   const mutate = () => {
-    if (phase === 'mutating' || phase === 'testing') {
-      queued = true;
-      return;
-    }
-    queued = false;
     const now = performance.now() / 1000;
-    if (leaving) APPLY[leaving.m.operator](mascot, 0);
-    leaving = null;
     if (active && shown > 0) {
       if (still) APPLY[active.operator](mascot, 0);
-      else leaving = { m: active, from: shown, start: now };
+      else leaving.push({ m: active, from: shown, start: now });
     }
     const i = next;
     next = (next + 1) % MUTATIONS.length;
     active = MUTATIONS[i];
-    shown = 0;
+    // If it is still easing off from a lap ago, it turns round from there.
+    const back = leaving.find((l) => l.m === active);
+    from = back ? leftOf(back, now) : 0;
+    leaving = leaving.filter((l) => l !== back);
+    shown = from;
     chips.forEach((c, j) => c.classList.toggle('is-on', j === i));
     verdict.textContent = RUNNING;
     verdict.dataset.state = 'running';
@@ -293,16 +290,13 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   canvas.style.cursor = 'pointer';
 
   const step = (now: number) => {
-    if (leaving) {
-      const k = Math.min(1, (now - leaving.start) / REVERT);
-      APPLY[leaving.m.operator](mascot, leaving.from * (1 - k));
-      if (k >= 1) leaving = null;
-    }
+    for (const l of leaving) APPLY[l.m.operator](mascot, leftOf(l, now));
+    leaving = leaving.filter((l) => now - l.start < REVERT);
     if (!active) return;
     const t = now - phaseStart;
     if (phase === 'mutating') {
-      show(still ? 1 : Math.min(1, t / 0.7));
-      if (t >= 0.7) {
+      show(still ? 1 : from + (1 - from) * Math.min(1, t / MUTATE));
+      if (t >= MUTATE) {
         phase = 'testing';
         phaseStart = now;
       }
@@ -313,8 +307,6 @@ export async function mountHero(host: HTMLElement): Promise<void> {
         verdict.textContent = active.survives ? SURVIVED : killedBy(active.test);
         verdict.dataset.state = active.survives ? 'survived' : 'killed';
       }
-    } else if (phase === 'verdict' && queued && t >= QUEUED_AFTER) {
-      mutate();
     } else if (phase === 'verdict' && !active.survives && t >= 1.1) {
       phase = 'reverting';
       phaseStart = now;
@@ -358,9 +350,9 @@ export async function mountHero(host: HTMLElement): Promise<void> {
       host.querySelector('.mascot-hero__still')?.setAttribute('aria-hidden', 'true');
     }
     // With reduced motion nothing moves by itself, so frames stop once nothing is pending: idle,
-    // or a survivor left standing with no click queued.
-    const settled = phase === 'idle' || (phase === 'verdict' && !!active?.survives && !queued);
-    return !still || !settled || !!leaving;
+    // or a survivor left standing.
+    const settled = phase === 'idle' || (phase === 'verdict' && !!active?.survives);
+    return !still || !settled || leaving.length > 0;
   });
 
   new ResizeObserver(resize).observe(stage);
