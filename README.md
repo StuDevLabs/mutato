@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/mutato-mascot.svg" alt="The Mutato mascot: a friendly mutant potato" width="190">
+<img src="assets/mutato-mascot.svg" alt="The Mutato mascot: a friendly mutant potato" width="208">
 
 # Mutato
 
