@@ -28,5 +28,5 @@ baku/round.sh export-mascot.js "{\"out\":\"$PWD/public/mascot/mascot.glb\"}"
 # canvas.toDataURL('image/png'). That 880x880 PNG -> sharp .webp({ quality: 88, alphaQuality: 100 }).
 
 # Stop the session when done: it holds GPU memory
-ba --session potato session.shutdown
+ba --session "${BA_SESSION:-potato}" session.shutdown
 ```

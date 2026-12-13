@@ -329,8 +329,10 @@ export async function mountHero(host: HTMLElement): Promise<void> {
 
   const loop = renderLoop(stage, (now, dt) => {
     step(now);
-    const k = 1 - Math.exp(-dt * 4);
-    look.lerp(pointer, k);
+    // The gaze eases after the pointer; with reduced motion it jumps there (the frame a pointer
+    // move wakes has no elapsed time to ease by, and no frames follow it).
+    if (still) look.copy(pointer);
+    else look.lerp(pointer, 1 - Math.exp(-dt * 4));
     turn.rotation.y = look.x * 0.4;
     turn.rotation.x = -look.y * 0.12;
     if (!still) {
@@ -355,7 +357,10 @@ export async function mountHero(host: HTMLElement): Promise<void> {
       // The canvas now carries the description; the still under it is only a picture.
       host.querySelector('.mascot-hero__still')?.setAttribute('aria-hidden', 'true');
     }
-    return !still || phase !== 'idle' || !!leaving;
+    // With reduced motion nothing moves by itself, so frames stop once nothing is pending: idle,
+    // or a survivor left standing with no click queued.
+    const settled = phase === 'idle' || (phase === 'verdict' && !!active?.survives && !queued);
+    return !still || !settled || !!leaving;
   });
 
   new ResizeObserver(resize).observe(stage);
