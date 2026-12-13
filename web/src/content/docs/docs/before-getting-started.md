@@ -63,11 +63,11 @@ The checks are written for a coding agent to act on. Before setting up mutation
 testing, give your agent an instruction like this:
 
 ```text
-Before setting up mutation testing, run `dnx --yes dotnet-mutato doctor --run`
+Before setting up mutation testing, run `dnx --yes mutato doctor --run`
 from the repository root. Fix the problems it reports and the warnings that are
 cheap to fix, following https://mutato.dev/docs/before-getting-started/. Ask me
 before moving slow tests to another project or excluding them. Run it again,
-then run `dnx --yes dotnet-mutato init --yes`.
+then run `dnx --yes mutato init --yes`.
 ```
 
 ## Fast, in-memory, repeatable tests

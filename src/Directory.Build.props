@@ -1,7 +1,7 @@
 <Project>
 
   <!-- What every package under src/ shares: one version and one set of nuget.org metadata. The three
-       packages ship together (dotnet-mutato, Mutato.Testing, Mutato.Runtime), and `mutato init` adds
+       packages ship together (mutato, Mutato.Testing, Mutato.Runtime), and `mutato init` adds
        Mutato.Testing at the tool's own version, so the version lives here and nowhere else.
        A release bumps <Version>; the release workflow refuses a tag that doesn't match it. -->
   <PropertyGroup>

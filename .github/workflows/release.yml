@@ -1,6 +1,6 @@
 name: release
 
-# Ships the three packages to nuget.org: dotnet-mutato (a manifest package plus one package per
+# Ships the three packages to nuget.org: mutato (a manifest package plus one package per
 # RID, each carrying that RID's `--gui` window, built by gui.yml), Mutato.Testing and Mutato.Runtime. The version is <Version> in src/Directory.Build.props.
 #
 #   1. Bump <Version> and add the CHANGELOG.md entry; merge to main.
@@ -93,7 +93,7 @@ jobs:
           # with its own window where `mutato --gui` looks for it (tools/<tfm>/<rid>/gui/) and the
           # worker's startup hook in agent/, which no test run reaches through a package.
           for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
-            pkg="artifacts/dotnet-mutato.$rid.$VERSION.nupkg"
+            pkg="artifacts/mutato.$rid.$VERSION.nupkg"
             test -f "$pkg" || { echo "::error::no $rid package"; exit 1; }
             exe=mutato-gui
             case "$rid" in win-*) exe=mutato-gui.exe ;; esac
@@ -127,8 +127,7 @@ jobs:
             </packageSources>
             <packageSourceMapping>
               <packageSource key="packed">
-                <package pattern="dotnet-mutato" />
-                <package pattern="dotnet-mutato.*" />
+                <package pattern="mutato" />
                 <package pattern="Mutato.*" />
               </packageSource>
               <packageSource key="nuget.org">
@@ -138,7 +137,7 @@ jobs:
           </configuration>
           EOF
           tools="$RUNNER_TEMP/mutato-tool"
-          dotnet tool install dotnet-mutato --tool-path "$tools" --configfile "$config" --version "$VERSION"
+          dotnet tool install mutato --tool-path "$tools" --configfile "$config" --version "$VERSION"
           "$tools/mutato" --version | grep -q "^$VERSION+$GITHUB_SHA"
           work="$RUNNER_TEMP/smoke"
           cp -r sample "$work"
@@ -193,7 +192,7 @@ jobs:
           }
           push "nupkgs/Mutato.Runtime.$VERSION.nupkg"
           push "nupkgs/Mutato.Testing.$VERSION.nupkg"
-          for rid in nupkgs/dotnet-mutato.*-*."$VERSION".nupkg; do
-            push "$rid"
+          for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+            push "nupkgs/mutato.$rid.$VERSION.nupkg"
           done
-          push "nupkgs/dotnet-mutato.$VERSION.nupkg"
+          push "nupkgs/mutato.$VERSION.nupkg"

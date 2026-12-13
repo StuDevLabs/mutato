@@ -23,6 +23,6 @@ dotnet add package Mutato.Testing
 ```
 
 `mutato init --hooks` adds the package for you, at the same version as the tool. You need the
-[`dotnet-mutato`](https://www.nuget.org/packages/dotnet-mutato) tool to run mutation tests.
+[`mutato`](https://www.nuget.org/packages/mutato) tool to run mutation tests.
 
 Guide: <https://mutato.dev/docs/hooks>

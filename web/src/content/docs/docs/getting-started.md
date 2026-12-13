@@ -9,20 +9,20 @@ Mutato needs the [.NET 10 SDK](https://dotnet.microsoft.com/download) and ships
 as a .NET global tool:
 
 ```bash
-dotnet tool install -g dotnet-mutato
+dotnet tool install -g mutato
 ```
 
 Or run it once without installing anything:
 
 ```bash
-dnx dotnet-mutato
+dnx mutato
 ```
 
 To pin the version for CI, install it into a tool manifest instead:
 
 ```bash
 dotnet new tool-manifest      # if the repo has no .config/dotnet-tools.json yet
-dotnet tool install dotnet-mutato
+dotnet tool install mutato
 dotnet tool run mutato
 ```
 
@@ -49,7 +49,7 @@ v=0.0.0-local.$(date +%Y%m%d%H%M%S)
 dotnet pack src/Mutato.Runtime -c Release -p:Version=$v
 dotnet pack src/Mutato.Testing -c Release -p:Version=$v
 dotnet pack src/Mutato.Cli -c Release -p:Version=$v
-dotnet tool install -g --add-source artifacts dotnet-mutato --version $v --allow-downgrade
+dotnet tool install -g --add-source artifacts mutato --version $v --allow-downgrade
 ```
 
 `mutato init --hooks` then adds `Mutato.Testing` at that same local version, which

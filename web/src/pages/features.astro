@@ -5,7 +5,7 @@ import SiteNav from '../components/SiteNav.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import PageHead from '../components/PageHead.astro';
 
-const install = 'dotnet tool install -g dotnet-mutato';
+const install = 'dotnet tool install -g mutato';
 const title = 'Features — Mutato';
 const description =
   'Everything Mutato brings to .NET mutation testing: single-compile Roslyn schemata, low-noise operators, fast in-process test hosts, isolation checks, run history, HTML reports, live GUI, and built-in MCP agent support.';
@@ -690,7 +690,7 @@ const optInFlags = [
         <div class="snippet-grid">
           <div class="snippet" tabindex="0" role="region" aria-label="Connect via MCP">
             <div class="snippet__label">Connect via MCP (e.g. Claude Code)</div>
-            <pre><span class="p">$</span> claude mcp add mutato -- dnx --yes dotnet-mutato mcp</pre>
+            <pre><span class="p">$</span> claude mcp add mutato -- dnx --yes mutato mcp</pre>
           </div>
           <div class="snippet" tabindex="0" role="region" aria-label="Detached runs from the CLI">
             <div class="snippet__label">Or drive detached runs from the CLI</div>

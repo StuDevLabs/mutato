@@ -36,13 +36,13 @@ actually *notice* if that line were wrong.
 
 Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
-**1. Install the tool** from [nuget.org](https://www.nuget.org/packages/dotnet-mutato):
+**1. Install the tool** from [nuget.org](https://www.nuget.org/packages/mutato):
 
 ```bash
-dotnet tool install -g dotnet-mutato
+dotnet tool install -g mutato
 ```
 
-Or run it once without installing: `dnx dotnet-mutato`. To build it yourself, see
+Or run it once without installing: `dnx mutato`. To build it yourself, see
 [Building from source](#building-from-source).
 For tab completion in bash, zsh, PowerShell, fish or Nushell, see
 [Shell completions](https://mutato.dev/docs/getting-started/#shell-completions).
@@ -451,12 +451,12 @@ on runs, list and view survivors, recheck them after adding tests, and cancel ru
 never edits your code — the agent writes the tests):
 
 ```bash
-claude mcp add mutato -- dnx --yes dotnet-mutato mcp
+claude mcp add mutato -- dnx --yes mutato mcp
 ```
 
 > [!NOTE]
 > On Windows, where `dnx` is a `.cmd` shim, invoke it through `cmd`:
-> `claude mcp add mutato -- cmd /c dnx --yes dotnet-mutato mcp`
+> `claude mcp add mutato -- cmd /c dnx --yes mutato mcp`
 
 ### Detached CLI workflow
 
@@ -502,8 +502,8 @@ v=0.0.0-local.$(date +%Y%m%d%H%M%S)
 
 dotnet pack src/Mutato.Runtime -c Release -p:Version=$v   # -> artifacts/Mutato.Runtime.*.nupkg
 dotnet pack src/Mutato.Testing -c Release -p:Version=$v   # -> artifacts/Mutato.Testing.*.nupkg
-dotnet pack src/Mutato.Cli -c Release -p:Version=$v       # -> artifacts/dotnet-mutato.*.nupkg (one per RID)
-dotnet tool install -g --add-source artifacts dotnet-mutato --version $v --allow-downgrade
+dotnet pack src/Mutato.Cli -c Release -p:Version=$v       # -> artifacts/mutato.*.nupkg (one per RID)
+dotnet tool install -g --add-source artifacts mutato --version $v --allow-downgrade
 ```
 
 Releases are cut by tagging `v<Version>`; see [`.github/workflows/release.yml`](.github/workflows/release.yml)

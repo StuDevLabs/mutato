@@ -6,7 +6,7 @@ import SiteNav from '../components/SiteNav.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import PageHead from '../components/PageHead.astro';
 
-const install = 'dotnet tool install -g dotnet-mutato';
+const install = 'dotnet tool install -g mutato';
 const title = 'Mutato vs Stryker.NET — Mutato';
 const description =
   'A side-by-side feature comparison of Mutato and Stryker.NET: compilation architecture, test hosts, mutation operators, noise control, score trustworthiness, incremental runs, reports, and AI agent workflows.';
@@ -845,7 +845,7 @@ const sections = [
 
             <div class="snippet">
               <div class="snippet__label">Migrate an existing Stryker repo</div>
-              <pre><span class="p">$</span> dotnet tool install -g dotnet-mutato
+              <pre><span class="p">$</span> dotnet tool install -g mutato
 <span class="p">$</span> mutato init --from-stryker
 <span class="c"># imports compatible settings into .mutato/config.json</span>
 <span class="c"># audits // Stryker disable comments without editing files</span>

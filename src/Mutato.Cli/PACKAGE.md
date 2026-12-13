@@ -12,13 +12,13 @@ Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download). The test proj
 (Core) target framework; a test project that targets only .NET Framework isn't supported.
 
 ```bash
-dotnet tool install -g dotnet-mutato
+dotnet tool install -g mutato
 ```
 
 Or run it once without installing:
 
 ```bash
-dnx dotnet-mutato
+dnx mutato
 ```
 
 ## Run

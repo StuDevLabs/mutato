@@ -32,9 +32,9 @@ export const GET: APIRoute = async ({ site }) => {
 
 Facts an agent needs first:
 
-- Install the .NET global tool with \`dotnet tool install -g dotnet-mutato\` (needs the .NET 10 SDK), or run it once with \`dnx dotnet-mutato\`. The command is \`mutato\`.
+- Install the .NET global tool with \`dotnet tool install -g mutato\` (needs the .NET 10 SDK), or run it once with \`dnx mutato\`.
 - \`mutato init\` picks the target and test projects and writes \`.mutato/config.json\`; \`mutato\` then runs. Without a config it discovers the project pair itself.
-- Mutato has a built-in MCP server on stdio, \`mutato mcp\`. For Claude Code: \`claude mcp add mutato -- dnx --yes dotnet-mutato mcp\`. Its tools start a detached run, wait on it, list survivors, show one mutant, and recheck mutants after new tests. The same workflow exists as CLI commands (\`mutato run --detach\`, \`status\`, \`survivors\`, \`mutant\`, \`recheck\`, \`cancel\`); see "Agents and background runs".
+- Mutato has a built-in MCP server on stdio, \`mutato mcp\`. For Claude Code: \`claude mcp add mutato -- dnx --yes mutato mcp\`. Its tools start a detached run, wait on it, list survivors, show one mutant, and recheck mutants after new tests. The same workflow exists as CLI commands (\`mutato run --detach\`, \`status\`, \`survivors\`, \`mutant\`, \`recheck\`, \`cancel\`); see "Agents and background runs".
 - Runs take minutes to hours. Start narrow (\`--filter\`, \`--files\`, or the default of a detached run: the working tree's changes against the default branch), and wait rather than poll.
 - A survivor is a signal, not an order to write a test: equivalent mutants can't be killed, and "untrusted" verdicts are not worth a test.
 - \`.mutato/config.json\` has a JSON Schema at ${url('/schema/v1/config.json')}; point the file's \`$schema\` at it.
@@ -45,7 +45,7 @@ ${groups.join('\n\n')}
 ## Optional
 
 - [Source and issues](https://github.com/StuDevLabs/mutato): the GitHub repository, for bugs and feature requests.
-- [NuGet package](https://www.nuget.org/packages/dotnet-mutato): released versions of the \`dotnet-mutato\` tool.
+- [NuGet package](https://www.nuget.org/packages/mutato): released versions of the \`mutato\` tool.
 - [Config JSON Schema](${url('/schema/v1/config.json')}): every \`.mutato/config.json\` key with its type and description.
 `;
   return new Response(text, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
