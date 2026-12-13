@@ -218,10 +218,30 @@ export async function mountHero(host: HTMLElement): Promise<void> {
     }
   };
 
-  // The floating dots orbit along the ring.
+  // The floating dots lap the potato round the ring's centre, on a circle standing up from it:
+  // the ring's x and y axes, where the ring itself lies along x and z.
   const ring = mascot.parts.get('Ring');
   const dots = [0, 1, 2, 3].map((i) => mascot.parts.get(`Dot${i}`)).filter((o): o is THREE.Object3D => !!o);
   const dotPhase = dots.map((_, i) => i * 1.7);
+
+  // Each eye blinks on its own clock, squashing flat around its centre (its mount) and back.
+  // The flat mascot (components/Mascot.astro) blinks its two eyes on the same clocks.
+  const blinkers = (
+    [
+      ['EyeMount', 4.2],
+      ['MutantEyeMount', 4.6],
+      ['StalkTip', 3.8],
+    ] as const
+  ).flatMap(([name, period]) => {
+    const o = mascot.parts.get(name);
+    return o ? [{ o, period }] : [];
+  });
+  /** How open an eye is, 1 to 0.1: shut and open again over the last 8% of each period. */
+  const openness = (now: number, period: number) => {
+    const p = (now % period) / period;
+    if (p < 0.92) return 1;
+    return 1 - 0.9 * ease.inOut(p < 0.96 ? (p - 0.92) / 0.04 : (1 - p) / 0.04);
+  };
 
   stage.append(canvas);
   // The canvas fades in over the still once it has drawn its first frame (see the CSS).
@@ -371,12 +391,17 @@ export async function mountHero(host: HTMLElement): Promise<void> {
     turn.rotation.y = look.x * 0.4;
     turn.rotation.x = -look.y * 0.12;
     if (!still) {
-      // A slow float: one smooth rise and fall every five seconds, and a slower, slight lean.
-      turn.position.y = Math.sin(now * ((2 * Math.PI) / 5)) * 0.025;
-      turn.rotation.z = Math.sin(now * ((2 * Math.PI) / 7)) * 0.02;
+      // A ±2° rock every five seconds, lifting a little at each end of the swing, as the flat
+      // mascot (components/Mascot.astro) rocks.
+      const swing = Math.cos(now * ((2 * Math.PI) / 5));
+      turn.rotation.z = swing * ((2 * Math.PI) / 180);
+      turn.position.y = swing * swing * 0.02;
       boop(now);
     }
+    // The gaze is aimed with the eyes open: a squashed eyeball would skew it.
+    for (const b of blinkers) b.o.scale.y = 1;
     lookAt(gaze.set(look.x * 3, 1.05 + look.y * 2.2, 5));
+    if (!still) for (const b of blinkers) b.o.scale.y = openness(now, b.period);
     const stalk = mascot.parts.get('StalkPivot');
     if (stalk) stalk.rotation.z = -look.x * 0.12 + (still ? 0 : Math.sin(now * 1.1) * 0.03);
     if (ring && !still) {
