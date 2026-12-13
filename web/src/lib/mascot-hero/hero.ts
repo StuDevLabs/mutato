@@ -254,15 +254,29 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   // easing off together. Each operator moves its own parts, so they don't fight.
   type Mutation = (typeof MUTATIONS)[number];
   const MUTATE = 0.7;
+  const TESTING = 0.9;
   const REVERT = 0.6;
   let active: Mutation | null = null;
   let shown = 0; // how far into `active` the potato is
   let from = 0; // where `active` started from: 0, unless it came back round while easing off
   let leaving: { m: Mutation; from: number; start: number }[] = [];
   const leftOf = (l: (typeof leaving)[number], now: number) => l.from * Math.max(0, 1 - (now - l.start) / REVERT);
-  let phase: 'idle' | 'mutating' | 'testing' | 'verdict' | 'reverting' = 'idle';
+  // How long a survivor's results stay up, long enough to read its note. The survivor itself
+  // stays on the potato ('standing') once they fade and the button comes back.
+  const SURVIVOR_HOLD = 4;
+  let phase: 'idle' | 'mutating' | 'testing' | 'verdict' | 'reverting' | 'standing' = 'idle';
   let phaseStart = 0;
   let next = 0;
+  // While the spinner runs, the test name flicks through every test, one a tick, so it reads as
+  // the whole suite running, and lands on the mutant's own test as its verdict comes in.
+  const TICK = 0.06;
+  const TICKS = Math.round((MUTATE + TESTING) / TICK);
+  let at = 0; // the active mutation's place in MUTATIONS
+  let runStart = 0;
+  const runningTest = (now: number) => {
+    const left = Math.max(0, TICKS - Math.floor((now - runStart) / TICK));
+    return MUTATIONS[(((at - left) % MUTATIONS.length) + MUTATIONS.length) % MUTATIONS.length].test;
+  };
   const show = (t: number) => {
     shown = t;
     APPLY[active!.operator](mascot, t);
@@ -294,7 +308,9 @@ export async function mountHero(host: HTMLElement): Promise<void> {
     leaving = leaving.filter((l) => l !== back);
     shown = from;
     chips.forEach((c, j) => c.classList.toggle('is-on', j === i));
-    testName.textContent = active.test;
+    at = i;
+    runStart = now;
+    testName.textContent = still ? active.test : runningTest(now);
     verdict.textContent = active.survives ? SURVIVED : KILLED;
     note.textContent = active.survives ? SURVIVED_NOTE : '';
     run.dataset.state = 'running';
@@ -313,6 +329,7 @@ export async function mountHero(host: HTMLElement): Promise<void> {
     leaving = leaving.filter((l) => now - l.start < REVERT);
     if (!active) return;
     const t = now - phaseStart;
+    if (!still && (phase === 'mutating' || phase === 'testing')) testName.textContent = runningTest(now);
     if (phase === 'mutating') {
       show(still ? 1 : from + (1 - from) * Math.min(1, t / MUTATE));
       if (t >= MUTATE) {
@@ -320,16 +337,21 @@ export async function mountHero(host: HTMLElement): Promise<void> {
         phaseStart = now;
       }
     } else if (phase === 'testing') {
-      if (t >= 0.9) {
+      if (t >= TESTING) {
         phase = 'verdict';
         phaseStart = now;
+        testName.textContent = active.test;
         run.dataset.state = active.survives ? 'survived' : 'killed';
         status.textContent = statusOf(active);
       }
+    } else if (phase === 'verdict' && active.survives && t >= SURVIVOR_HOLD) {
+      phase = 'standing';
+      host.dataset.mutation = 'off';
     } else if (phase === 'verdict' && !active.survives && t >= 1.1) {
       phase = 'reverting';
       phaseStart = now;
-      // The chip and the test run fade out as the potato goes back (see the CSS).
+      // The chip and the test run fade out as the potato goes back, and the button returns
+      // (see the CSS).
       host.dataset.mutation = 'off';
     } else if (phase === 'reverting') {
       show(still ? 0 : Math.max(0, 1 - t / REVERT));
@@ -373,7 +395,7 @@ export async function mountHero(host: HTMLElement): Promise<void> {
     }
     // With reduced motion nothing moves by itself, so frames stop once nothing is pending: idle,
     // or a survivor left standing.
-    const settled = phase === 'idle' || (phase === 'verdict' && !!active?.survives);
+    const settled = phase === 'idle' || phase === 'standing';
     return !still || !settled || leaving.length > 0;
   });
 

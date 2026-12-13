@@ -22,43 +22,53 @@ import { KILLED, MUTATIONS, SURVIVED, SURVIVED_NOTE } from '../lib/mascot-hero/m
       />
     </div>
     <div class="mascot-hero__controls">
-      <button type="button" class="btn btn--ghost mascot-hero__mutate" data-hero-mutate>
-        🧪 Mutate the potato
-      </button>
-      {/* Every chip and every test run is here up front, stacked in one spot, so the box is
-          always as tall as its tallest version and nothing below it moves. */}
-      <div class="mascot-hero__stack mutation-chips" data-hero-chips>
-        {
-          MUTATIONS.map((m) => (
-            <div class="mutation-chip">
-              <span class="mutation-chip__op">{m.operator}</span>
-              <del>{m.before}</del>
-              <ins>{m.after}</ins>
-            </div>
-          ))
-        }
-      </div>
-      {/* The test that settles the mutant: a spinner while it runs, then a red dot if it fails
-          (the mutant is killed) or a green one if it passes (the mutant survives), with a note
-          on a second line. It is drawn
-          for the eye; the status line below says the same for screen readers. */}
-      <div class="mascot-hero__stack mutation-runs" aria-hidden="true">
-        <p class="test-run" data-hero-run>
-          <span class="test-run__dot"></span>
-          <code class="test-run__name" data-hero-test></code>
-          <span class="test-run__verdict" data-hero-verdict></span>
-          <span class="test-run__note" data-hero-note></span>
-        </p>
-        {
-          MUTATIONS.map((m) => (
-            <p class="test-run" data-state={m.survives ? 'survived' : 'killed'} data-sizer>
-              <span class="test-run__dot" />
-              <code class="test-run__name">{m.test}</code>
-              <span class="test-run__verdict">{m.survives ? SURVIVED : KILLED}</span>
-              {m.survives && <span class="test-run__note">{SURVIVED_NOTE}</span>}
+      {/* The button and a mutant's results share one spot: a click swaps the button for the
+          chip and the test run, and the button comes back once they fade out. */}
+      <div class="mascot-hero__stack mascot-hero__swap">
+        <button type="button" class="btn btn--ghost mascot-hero__mutate" data-hero-mutate>
+          🧪 Mutate the potato
+        </button>
+        <div class="mascot-hero__results">
+          {/* Every chip and every test run is here up front, stacked in one spot, so the box is
+              always as tall as its tallest version and nothing below it moves. */}
+          <div class="mascot-hero__stack mutation-chips" data-hero-chips>
+            {
+              MUTATIONS.map((m) => (
+                <div class="mutation-chip">
+                  <span class="mutation-chip__op">{m.operator}</span>
+                  <del>{m.before}</del>
+                  <ins>{m.after}</ins>
+                </div>
+              ))
+            }
+          </div>
+          {/* The test that settles the mutant: a spinner while it runs, then a red dot if it
+              fails (the mutant is killed) or a green one if it passes (the mutant survives), with
+              a note on a second line. It is drawn for the eye; the status line below says the
+              same for screen readers. */}
+          <div
+            class="mascot-hero__stack mutation-runs"
+            style={`--longest-test: ${Math.max(...MUTATIONS.map((m) => m.test.length))}ch`}
+            aria-hidden="true"
+          >
+            <p class="test-run" data-hero-run>
+              <span class="test-run__dot"></span>
+              <code class="test-run__name" data-hero-test></code>
+              <span class="test-run__verdict" data-hero-verdict></span>
+              <span class="test-run__note" data-hero-note></span>
             </p>
-          ))
-        }
+            {
+              MUTATIONS.map((m) => (
+                <p class="test-run" data-state={m.survives ? 'survived' : 'killed'} data-sizer>
+                  <span class="test-run__dot" />
+                  <code class="test-run__name">{m.test}</code>
+                  <span class="test-run__verdict">{m.survives ? SURVIVED : KILLED}</span>
+                  {m.survives && <span class="test-run__note">{SURVIVED_NOTE}</span>}
+                </p>
+              ))
+            }
+          </div>
+        </div>
       </div>
       <p class="mascot-hero__status" data-hero-status aria-live="polite"></p>
     </div>
