@@ -3,7 +3,7 @@
 // The model is built in Blender through Baku (web/baku/) and drawn by lib/mascot-hero/hero.ts.
 // Until it has drawn (or if WebGL is missing) a still of its first frame stands in for it.
 import '../styles/mascot-hero.css';
-import { KILLED, MUTATIONS, SURVIVED } from '../lib/mascot-hero/mutations';
+import { KILLED, MUTATIONS, SURVIVED, SURVIVED_NOTE } from '../lib/mascot-hero/mutations';
 ---
 
 <section class="hero mascot-hero wrap" data-hero data-mutation="off">
@@ -39,13 +39,15 @@ import { KILLED, MUTATIONS, SURVIVED } from '../lib/mascot-hero/mutations';
         }
       </div>
       {/* The test that settles the mutant: a spinner while it runs, then a red dot if it fails
-          (the mutant is killed) or a green one if it passes (the mutant survives). It is drawn
+          (the mutant is killed) or a green one if it passes (the mutant survives), with a note
+          on a second line. It is drawn
           for the eye; the status line below says the same for screen readers. */}
       <div class="mascot-hero__stack mutation-runs" aria-hidden="true">
         <p class="test-run" data-hero-run>
           <span class="test-run__dot"></span>
           <code class="test-run__name" data-hero-test></code>
           <span class="test-run__verdict" data-hero-verdict></span>
+          <span class="test-run__note" data-hero-note></span>
         </p>
         {
           MUTATIONS.map((m) => (
@@ -53,6 +55,7 @@ import { KILLED, MUTATIONS, SURVIVED } from '../lib/mascot-hero/mutations';
               <span class="test-run__dot" />
               <code class="test-run__name">{m.test}</code>
               <span class="test-run__verdict">{m.survives ? SURVIVED : KILLED}</span>
+              {m.survives && <span class="test-run__note">{SURVIVED_NOTE}</span>}
             </p>
           ))
         }

@@ -2,7 +2,7 @@
 // on it, the "tests" run, and the mutant is either killed (it eases back) or survives.
 
 import * as THREE from 'three';
-import { KILLED, MUTATIONS, statusOf, SURVIVED, type Operator } from './mutations';
+import { KILLED, MUTATIONS, statusOf, SURVIVED, SURVIVED_NOTE, type Operator } from './mutations';
 import { ease, INK, loadMascot, outlineMaterial, prefersReducedMotion, renderLoop, setKey, webglAvailable, type Mascot } from './toon';
 
 const leafDrop = new THREE.Vector3();
@@ -112,6 +112,7 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   const run = host.querySelector<HTMLElement>('[data-hero-run]')!;
   const testName = host.querySelector<HTMLElement>('[data-hero-test]')!;
   const verdict = host.querySelector<HTMLElement>('[data-hero-verdict]')!;
+  const note = host.querySelector<HTMLElement>('[data-hero-note]')!;
   const status = host.querySelector<HTMLElement>('[data-hero-status]')!;
   const still = prefersReducedMotion();
 
@@ -295,6 +296,7 @@ export async function mountHero(host: HTMLElement): Promise<void> {
     chips.forEach((c, j) => c.classList.toggle('is-on', j === i));
     testName.textContent = active.test;
     verdict.textContent = active.survives ? SURVIVED : KILLED;
+    note.textContent = active.survives ? SURVIVED_NOTE : '';
     run.dataset.state = 'running';
     status.textContent = '';
     host.dataset.mutation = 'on';

@@ -18,5 +18,6 @@ export type Operator = (typeof MUTATIONS)[number]['operator'];
 // the mutant survives.
 export const KILLED = 'Mutant killed';
 export const SURVIVED = 'Mutant survived';
+export const SURVIVED_NOTE = 'No test noticed. That’s a test you haven’t written yet.';
 export const statusOf = (m: { test: string; survives: boolean }): string =>
-  m.survives ? `${m.test} passed: mutant survived` : `${m.test} failed: mutant killed`;
+  m.survives ? `${m.test} passed: mutant survived. ${SURVIVED_NOTE}` : `${m.test} failed: mutant killed`;
