@@ -123,13 +123,39 @@
   visibility: hidden;
 }
 
-/* The chip and the test run show while a mutant is on the potato, and fade out with it as a
-   killed one goes back (hero.ts sets data-mutation). */
-.mutation-chips,
-.mutation-runs {
-  transition: opacity 0.15s ease;
+/* The button and a mutant's results share one stack (MascotHero.astro): the button at the top,
+   where the chip shows, and the results below it as tall as their tallest version. */
+.mascot-hero__swap {
+  width: 100%;
 }
-.mascot-hero[data-mutation='off'] :is(.mutation-chips, .mutation-runs) {
+.mascot-hero__swap > .mascot-hero__mutate {
+  align-self: start;
+}
+.mascot-hero__results {
+  justify-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* While a mutant is on the potato (hero.ts sets data-mutation) its chip and test run take the
+   button's place at once. When they go, they fade out, and only then does the button fade back.
+   The faded button stays focusable, so a keyboard user can keep mutating, as a tap on the
+   potato can; it just lets clicks through to nothing while it is out of sight. */
+.mascot-hero__swap > .mascot-hero__mutate {
+  transition: transform 0.08s ease, box-shadow 0.08s ease, opacity 0.4s ease 0.6s;
+}
+.mascot-hero[data-mutation='on'] .mascot-hero__swap > .mascot-hero__mutate {
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, opacity 0.15s ease;
+}
+.mascot-hero__results {
+  transition: opacity 0.15s ease 0.1s;
+}
+.mascot-hero[data-mutation='off'] .mascot-hero__results {
   opacity: 0;
   visibility: hidden;
   transition: opacity 0.6s ease, visibility 0s 0.6s;
@@ -229,6 +255,12 @@
 }
 .test-run__note:empty {
   display: none;
+}
+/* While the test runs its name flicks through every test (hero.ts), so it is as wide as the
+   longest one, or the row would jitter from side to side. */
+.test-run[data-state='running'] .test-run__name {
+  min-width: var(--longest-test);
+  text-align: center;
 }
 /* The outcome holds its space while the test runs, so nothing shifts when it shows. */
 .test-run[data-state='running'] :is(.test-run__verdict, .test-run__note) {
