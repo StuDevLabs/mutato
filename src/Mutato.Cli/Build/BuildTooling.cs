@@ -683,15 +683,17 @@ internal sealed class BuildTooling
                     : "mutato's own runtime, compiled into the target as __MutantContext.g.cs, failed to compile there. That is a mutato bug, not the target's or a mutant's: please report it."
             : reason.StartsWith("error outside mutated files", StringComparison.Ordinal)
                 ? "This is the engine failing open on a compile error it could not attribute to any one mutant."
-                : reason.StartsWith("backstop did not converge", StringComparison.Ordinal)
-                    ? "The backstop was still dropping mutants when it ran out of passes, so the mutated sources were never confirmed clean and were not forwarded."
-                    : reason.StartsWith("backstop made no progress", StringComparison.Ordinal)
-                        ? "The errors landed in mutated files, but no remaining mutant could be blamed for them."
-                        : reason.StartsWith("mutated compile failed", StringComparison.Ordinal)
-                            ? "The real compiler rejected mutated sources the backstop had let through, so the wrapper compiled the original sources instead."
-                            : reason.StartsWith("wrapper error", StringComparison.Ordinal)
-                                ? "The wrapper itself failed, so it compiled the original sources rather than break the build."
-                                : null;
+                : reason.StartsWith("unlocated compile failure", StringComparison.Ordinal)
+                    ? "The real compiler failed without naming a file and line, so no mutant could be blamed and the original sources were compiled instead."
+                    : reason.StartsWith("backstop did not converge", StringComparison.Ordinal)
+                        ? "The backstop was still dropping mutants when it ran out of passes, so the mutated sources were never confirmed clean and were not forwarded."
+                        : reason.StartsWith("backstop made no progress", StringComparison.Ordinal)
+                            ? "The errors landed in mutated files, but no remaining mutant could be blamed for them."
+                            : reason.StartsWith("mutated compile failed", StringComparison.Ordinal)
+                                ? "The real compiler rejected mutated sources the backstop had let through, so the wrapper compiled the original sources instead."
+                                : reason.StartsWith("wrapper error", StringComparison.Ordinal)
+                                    ? "The wrapper itself failed, so it compiled the original sources rather than break the build."
+                                    : null;
 
     // Roslyn's "feature not available in C# N" errors (ERR_FeatureNotAvailableInVersion1..14),
     // its preview-feature error, and the two version-gated modifier/member errors. The list grows

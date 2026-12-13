@@ -445,4 +445,59 @@ internal static class Snippets
         asm.GetType(typeName, throwOnError: true)!
             .GetMethod(method, BindingFlags.Public | BindingFlags.Static)!
             .Invoke(null, args);
+
+    /// <summary>
+    /// A stand-in fsc: instant and clean for every argv, except one that lists a SPLICED copy
+    /// of <paramref name="splicedFile"/> (spliced = the schemata's own
+    /// <c>Mutato.MutantContext.IsActive</c> is in the text, which is what tells a rewritten source
+    /// from the original a revert restores). Then it evaluates <paramref name="onSpliced"/>, an
+    /// F# expression whose <c>int</c> is the exit code.
+    /// </summary>
+    /// <remarks>
+    /// It is a real compiler process — <c>dotnet stub-fsc.dll @rsp</c>, launched through the
+    /// wrapper's own <c>MUTATO_REAL_FSC</c> hook. Compiled here rather than shipped as a project
+    /// because the fixtures that need it are the only things that will ever run it.
+    ///
+    /// <para>No deps.json is written on purpose: without one the host probes the app directory,
+    /// which is how the copied FSharp.Core resolves.</para>
+    /// </remarks>
+    internal static string StubFsc(string splicedFile, string onSpliced)
+    {
+        var dir = TempDirs.Create("fsrw stub ");
+        var src = Path.Combine(dir, "StubFsc.fs");
+        File.WriteAllText(src, $$"""
+            module Mutato.Tests.StubFsc
+
+            open System.IO
+            open System.Threading
+
+            [<EntryPoint>]
+            let main argv =
+                let lines =
+                    argv |> Array.collect (fun (a: string) ->
+                        if a.StartsWith "@" then File.ReadAllLines(a.Substring 1) else [| a |])
+                let isSpliced (l: string) =
+                    not (l.StartsWith "-")
+                    && Path.GetFileName l = "{{splicedFile}}"
+                    && (try (File.ReadAllText l).Contains "Mutato.MutantContext.IsActive" with _ -> false)
+                if Array.exists isSpliced lines then {{onSpliced}} else 0
+            """);
+
+        var (dotnet, fscDll) = Toolchain;
+        var dll = Path.Combine(dir, "stub-fsc.dll");
+        Compile(dotnet, fscDll, dir, "stub.rsp",
+            ["--target:exe", "--targetprofile:netcore", "--noframework", "--debug-", $"-o:{dll}", src,
+             .. PlatformRefs.Select(p => "-r:" + p)],
+            "the stub fsc failed to compile");
+
+        var runtimeDir = new DirectoryInfo(Path.GetDirectoryName(typeof(object).Assembly.Location)!);
+        File.WriteAllText(Path.ChangeExtension(dll, ".runtimeconfig.json"), """
+            {"runtimeOptions":{"tfm":"$TFM$","rollForward":"latestMinor","framework":{"name":"Microsoft.NETCore.App","version":"$VER$"}}}
+            """.Replace(
+            "$TFM$",
+            $"net{Environment.Version.Major}.0").Replace("$VER$", runtimeDir.Name));
+        var fsharpCore = PlatformRefs.First(p => Path.GetFileName(p) == "FSharp.Core.dll");
+        File.Copy(fsharpCore, Path.Combine(dir, "FSharp.Core.dll"), overwrite: true);
+        return dll;
+    }
 }

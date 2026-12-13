@@ -153,61 +153,9 @@ public class SpliceNarrowingTests
         await Assert.That(r.ExitCode).IsEqualTo(0).Because(dump);
     }
 
-    /// <summary>
-    /// A stand-in fsc that hangs on exactly one file: instant and clean for every argv, except
-    /// one that lists a SPLICED copy of <paramref name="hangOn"/> (spliced = the schemata's own
-    /// <c>Mutato.MutantContext.IsActive</c> is in the text, which is what tells a rewritten source
-    /// from the original the narrowing reverts it to).
-    /// </summary>
-    /// <remarks>
-    /// It is a real compiler process — <c>dotnet stub-fsc.dll @rsp</c>, launched through the
-    /// wrapper's own <c>MUTATO_REAL_FSC</c> hook — so the pass it hangs is killed and reaped by
-    /// the same watchdog that kills a real one. Compiled here rather than shipped as a project
-    /// because the fixture that needs it is the only thing that will ever run it.
-    ///
-    /// <para>No deps.json is written on purpose: without one the host probes the app directory,
-    /// which is how the copied FSharp.Core resolves.</para>
-    /// </remarks>
-    private static string StubFsc(string hangOn)
-    {
-        var dir = TempDirs.Create("fsrw stub ");
-        var src = Path.Combine(dir, "StubFsc.fs");
-        File.WriteAllText(src, $$"""
-            module Mutato.Tests.StubFsc
-
-            open System.IO
-            open System.Threading
-
-            [<EntryPoint>]
-            let main argv =
-                let lines =
-                    argv |> Array.collect (fun (a: string) ->
-                        if a.StartsWith "@" then File.ReadAllLines(a.Substring 1) else [| a |])
-                let isSplicedHangFile (l: string) =
-                    not (l.StartsWith "-")
-                    && Path.GetFileName l = "{{hangOn}}"
-                    && (try (File.ReadAllText l).Contains "Mutato.MutantContext.IsActive" with _ -> false)
-                if Array.exists isSplicedHangFile lines then Thread.Sleep Timeout.Infinite
-                0
-            """);
-
-        var (dotnet, fscDll) = Snippets.Toolchain;
-        var dll = Path.Combine(dir, "stub-fsc.dll");
-        Snippets.Compile(dotnet, fscDll, dir, "stub.rsp",
-            ["--target:exe", "--targetprofile:netcore", "--noframework", "--debug-", $"-o:{dll}", src,
-             .. Snippets.PlatformRefs.Select(p => "-r:" + p)],
-            "the stub fsc failed to compile");
-
-        var runtimeDir = new DirectoryInfo(Path.GetDirectoryName(typeof(object).Assembly.Location)!);
-        File.WriteAllText(Path.ChangeExtension(dll, ".runtimeconfig.json"), """
-            {"runtimeOptions":{"tfm":"$TFM$","rollForward":"latestMinor","framework":{"name":"Microsoft.NETCore.App","version":"$VER$"}}}
-            """.Replace(
-            "$TFM$",
-            $"net{Environment.Version.Major}.0").Replace("$VER$", runtimeDir.Name));
-        var fsharpCore = Snippets.PlatformRefs.First(p => Path.GetFileName(p) == "FSharp.Core.dll");
-        File.Copy(fsharpCore, Path.Combine(dir, "FSharp.Core.dll"), overwrite: true);
-        return dll;
-    }
+    /// <summary>A stand-in fsc that hangs on exactly one file (<see cref="Snippets.StubFsc"/>):
+    /// the pass it hangs is killed and reaped by the same watchdog that kills a real one.</summary>
+    private static string StubFsc(string hangOn) => Snippets.StubFsc(hangOn, "(Thread.Sleep Timeout.Infinite; 0)");
 
     [Test]
     public async Task No_narrow_falls_back_to_the_probe_bail()

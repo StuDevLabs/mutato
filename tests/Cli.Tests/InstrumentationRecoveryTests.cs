@@ -140,6 +140,10 @@ public class InstrumentationRecoveryTests
             .Contains("ran out of passes");
         await Assert.That(BuildTooling.ExplainBail("backstop made no progress"))
             .DoesNotContain("could not attribute");
+        await Assert.That(
+                BuildTooling.ExplainBail(
+                    "unlocated compile failure: fsc exited 1 with no file(line,col) error: error FS0193: internal error"))
+            .Contains("without naming a file and line");
         // csc-mutato's own verdicts: its backstop never forwards an error it saw, so a
         // failed real compile is csc disagreeing with the in-process one, not an attribution.
         await Assert.That(
