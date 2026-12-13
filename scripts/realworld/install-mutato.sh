@@ -60,7 +60,7 @@ dotnet pack src/Mutato.Cli -c Release -o "$pkgs" -p:Version="$version" \
   -p:RuntimeIdentifiers="$rid" -nologo -v q >&2
 
 echo "installing to $dest ..." >&2
-dotnet tool install dotnet-mutato --tool-path "$dest" --add-source "$pkgs" --version "$version" >&2
+dotnet tool install mutato --tool-path "$dest" --add-source "$pkgs" --version "$version" >&2
 rm -rf "$pkgs"
 
 echo "$dest/mutato"

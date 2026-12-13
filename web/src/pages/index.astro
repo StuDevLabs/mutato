@@ -9,7 +9,7 @@ import SponsorHeart from '../components/SponsorHeart.astro';
 import BenchmarkChart from '../components/BenchmarkChart.astro';
 import { sponsorUrl } from '../sponsor.mjs';
 
-const install = 'dotnet tool install -g dotnet-mutato';
+const install = 'dotnet tool install -g mutato';
 const title = 'Mutato — mutation testing for .NET';
 const description =
   'Your tests think they’re good. Mutato breeds thousands of tiny mutants into your code and checks which ones your suite lets slip past.';
@@ -33,7 +33,7 @@ const structuredData = {
       softwareRequirements: '.NET 10 SDK',
       license: 'https://opensource.org/licenses/MIT',
       offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-      installUrl: 'https://www.nuget.org/packages/dotnet-mutato',
+      installUrl: 'https://www.nuget.org/packages/mutato',
     },
   ],
 };

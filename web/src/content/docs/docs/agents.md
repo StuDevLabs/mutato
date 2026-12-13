@@ -14,11 +14,11 @@ disk, and every other command reads that state.
 Claude Code:
 
 ```bash
-claude mcp add mutato -- dnx --yes dotnet-mutato mcp
+claude mcp add mutato -- dnx --yes mutato mcp
 ```
 
 On Windows, where `dnx` is a `.cmd` shim, start it through `cmd`:
-`claude mcp add mutato -- cmd /c dnx --yes dotnet-mutato mcp`.
+`claude mcp add mutato -- cmd /c dnx --yes mutato mcp`.
 
 | Tool | What it does | CLI |
 | --- | --- | --- |

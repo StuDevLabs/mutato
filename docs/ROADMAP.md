@@ -27,7 +27,7 @@ our machine on Polly" and "a stranger runs it on their repo in CI."
 
 _Highest leverage. The engine is invisible until this exists._
 
-1. ✅ **`dotnet tool` packaging.** `PackAsTool` on `Mutato.Cli` (`PackageId=dotnet-mutato`,
+1. ✅ **`dotnet tool` packaging.** `PackAsTool` on `Mutato.Cli` (`PackageId=mutato`,
    command `mutato`). The `csc-mutato` apphost + its `runtimeconfig`/`deps` and `Mutato.Runtime`/
    `Mutato.Testing` travel in `tools/<tfm>/any/` (they land in publish output via the
    ProjectReference, so no custom pack target is needed). Verified: `dotnet tool install` → `mutato`
@@ -50,7 +50,7 @@ no env vars, no hand-built DLL paths.
 
 > **Adoption ergonomics — ✅ shipped 2026-07-03:** [ERGONOMICS.md](ERGONOMICS.md) — `Mutato.Testing`
 > hooks package (buildTransitive marker, kills the deps.json patch + CS8002 friction) + RID-split
-> `dotnet-mutato` tool (.NET 10 platform-specific tool packages, closes the M1 RID caveat) +
+> `mutato` tool (.NET 10 platform-specific tool packages, closes the M1 RID caveat) +
 > `mutato init` + `/t:Mutate`. This also closes M1's cross-platform packaging caveat.
 > _Later the same day the runtime-delivery concern dissolved entirely: csc-mutato now injects the
 > runtime source into the target, and `MutantContext` copies share state via corlib state cells

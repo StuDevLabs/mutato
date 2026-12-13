@@ -28,7 +28,7 @@ M1 made `mutato` runnable, but three rough edges remain, all visible in the Poll
    (`Program.cs`, `PatchDepsJson`). Idempotent, but it mutates user build output and is exactly the
    kind of magic that breaks on the first unusual publish/test setup.
 
-## Recommended shape: `Mutato.Testing` (package) + `dotnet-mutato` (tool)
+## Recommended shape: `Mutato.Testing` (package) + `mutato` (tool)
 
 Two artifacts, mirroring what test-tooling users already know (coverlet.collector + dotnet-coverage,
 GitVersion.MsBuild + dotnet-gitversion):
@@ -74,7 +74,7 @@ its own `dotnet build` of the target** — global properties flow across the who
 `MUTATO_ONLY` scopes the rewrite to the one assembly. The package's job is hooks + runtime +
 marker; the tool's job is the build orchestration. No change to the engine.
 
-### 2. `dotnet-mutato` — the tool (rename of `dotnet-mutato`)
+### 2. `mutato` — the tool
 
 Already exists and already "shells out to `dotnet ...`" (target build via csc-mutato, incremental
 test build, `dotnet exec` workers). The changes are packaging + verbs:
@@ -84,8 +84,11 @@ test build, `dotnet exec` workers). The changes are packaging + verbs:
   primary manifest package, and `dotnet tool install` picks the right one. The native `csc-mutato`
   apphost rides inside each RID package — the M1 cross-platform caveat disappears without any
   runtime shimming. (Framework-dependent per-RID is enough; no need for self-contained/AOT yet.)
-- **Package id `dotnet-mutato`, command stays `mutato`.** The `dotnet-` prefix means `dnx
-  dotnet-mutato` (one-shot, .NET 10) and PATH-installed `dotnet mutato` both work.
+- **Package id `mutato`, command `mutato`.** `dnx mutato` (one-shot, .NET 10) and the installed
+  command use one name. (0.9.0–0.9.4 shipped as `dotnet-mutato`, on the belief that the prefix made
+  `dotnet mutato` work. The SDK resolves `dotnet <x>` by command name, not package id: from a tool
+  manifest `dotnet mutato` works under either id, and from a global install it works under neither,
+  so the prefix bought nothing but a second name.)
 - **`mutato init`** — the one-command on-ramp:
   1. run discovery (already built) to find the target/test pair, or take `--project/--tests-project`;
   2. (opt-in, `--hooks`) `dotnet add <tests.csproj> package Mutato.Testing` — off by default;
@@ -97,7 +100,7 @@ test build, `dotnet exec` workers). The changes are packaging + verbs:
 Adoption story end-to-end:
 
 ```bash
-dotnet tool install -g dotnet-mutato      # or: dnx dotnet-mutato init
+dotnet tool install -g mutato             # or: dnx mutato init
 cd path/to/repo
 mutato init                               # writes config (add --hooks to also add the package)
 mutato                                    # score + HTML/JSON
@@ -125,8 +128,8 @@ mutato                                    # score + HTML/JSON
 3. ✅ RID-split tool packaging: `RuntimeIdentifiers` on `Mutato.Cli` **and `Mutato.CscWrapper`**
    (the RID flows into the ProjectReference, so each of the six RID packages carries a RID-correct
    `csc-mutato` apphost — verified ELF/Mach-O/PE in linux-x64/osx-arm64/win-x64); primary manifest
-   package `dotnet-mutato` maps them. Command stays `mutato` (`dnx dotnet-mutato` for one-shot;
-   note `dotnet mutato` does NOT resolve — the prefix rule matches the command name, not the id).
+   package `mutato` maps them. Command `mutato` (`dnx mutato` for one-shot; `dotnet mutato` resolves
+   only from a tool manifest — for a global install the SDK looks for `dotnet-mutato` on PATH).
 4. ✅ `mutato init` (`InitCommand.cs`): flags-or-discovery pair, `dotnet add package
    Mutato.Testing` pinned to the tool's own version (`--source` for a local feed),
    commented starter `mutation-config.json` (loader skips comments / allows trailing commas),

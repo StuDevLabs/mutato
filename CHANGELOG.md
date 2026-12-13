@@ -1,8 +1,21 @@
 # Changelog
 
-All notable changes to the packages (`dotnet-mutato`, `Mutato.Testing`, `Mutato.Runtime`) are
+All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime`) are
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
+
+## Unreleased
+
+```bash
+dotnet tool uninstall -g dotnet-mutato
+dotnet tool install -g mutato
+```
+
+- **The tool's package is now `mutato`, the same name as its command.** Install with `dotnet tool
+  install -g mutato`, or run once with `dnx mutato`. Versions up to 0.9.4 were published as
+  `dotnet-mutato`, which gets no further releases. The command, config and reports are unchanged.
+  In a tool manifest, run `dotnet tool uninstall dotnet-mutato` then `dotnet tool install mutato`;
+  `dotnet tool run mutato` and `dotnet mutato` keep working.
 
 ## 0.9.4 (2026-12)
 

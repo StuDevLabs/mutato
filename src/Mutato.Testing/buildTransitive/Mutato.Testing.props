@@ -1,7 +1,7 @@
 <Project>
 
   <!-- Marker: this project has opted into mutation-testing hooks. Read by the
-       dotnet-mutato tool's project discovery (preferred over name heuristics).
+       mutato tool's project discovery (preferred over name heuristics).
        Deliberately the ONLY property this package sets — the compiler hook
        (CscToolPath -> csc-mutato) is injected by the tool as a global property on
        its own build of the TARGET project; it cannot and should not flow from

@@ -232,12 +232,12 @@ internal static class InitCommand
         if (FindToolManifest(cwd) is { } manifest)
         {
             Console.WriteLine(
-                $"  tool  : manifest found ({Rel(manifest)}) — `dotnet tool install dotnet-mutato` there pins it for CI");
+                $"  tool  : manifest found ({Rel(manifest)}) — `dotnet tool install mutato` there pins it for CI");
         }
         else
         {
             Console.WriteLine(
-                "  tip   : pin the tool for CI:  dotnet new tool-manifest && dotnet tool install dotnet-mutato");
+                "  tip   : pin the tool for CI:  dotnet new tool-manifest && dotnet tool install mutato");
         }
 
         Console.WriteLine();

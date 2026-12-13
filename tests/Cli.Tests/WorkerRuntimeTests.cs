@@ -204,7 +204,7 @@ public class WorkerRuntimeTests
     private const string HostMissing = """
         You must install or update .NET to run this application.
 
-        App: /home/u/.dotnet/tools/.store/dotnet-mutato/0.9.0/Mutato.Cli.dll
+        App: /home/u/.dotnet/tools/.store/mutato/0.9.0/Mutato.Cli.dll
         Architecture: x64
         Framework: 'Microsoft.NETCore.App', version '12.0.0' (x64)
         .NET location: /usr/share/dotnet/
