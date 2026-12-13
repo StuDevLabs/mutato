@@ -1,0 +1,4 @@
+.scratch/
+# Rebuilt from the scripts here; see README.md.
+*.blend
+*.blend1

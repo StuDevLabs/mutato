@@ -1,6 +1,6 @@
 ---
 import '../styles/landing.css';
-import Mascot from '../components/Mascot.astro';
+import MascotHero from '../components/MascotHero.astro';
 import MutatoMark from '../assets/mutato-mark.svg';
 import SiteNav from '../components/SiteNav.astro';
 import SiteFooter from '../components/SiteFooter.astro';
@@ -51,11 +51,8 @@ const structuredData = {
 
     <main id="main" tabindex="-1">
       <!-- ============ HERO ============ -->
-      <section class="hero wrap">
+      <MascotHero>
         <span class="pill">🥔 mutation testing for .NET</span>
-        <div class="hero__mascot">
-          <Mascot title="The Mutato mascot: a friendly mutant potato" />
-        </div>
         <h1><span class="paper">Break your code <em>on&nbsp;purpose</em>.</span></h1>
         <div class="hero__copy">
           <p class="hero__lede"><span class="paper">It’s the only way to test your tests.</span></p>
@@ -72,7 +69,7 @@ const structuredData = {
           <a class="btn btn--primary" href="/docs/getting-started/">Get started</a>
           <span class="cmd" translate="no"><span class="prompt">$</span>{install}</span>
         </div>
-      </section>
+      </MascotHero>
 
       <!-- ============ LIVE RUN ============ -->
       <section class="section section--watch wrap" id="watch">
