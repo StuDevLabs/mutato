@@ -1,0 +1,97 @@
+---
+// A prototype landing page built on 3D assets made in Blender through Baku (web/baku/): the
+// mascot as a model you can mutate. Not linked from the site; noindex until it earns a
+// place on the real landing page.
+import '../styles/landing.css';
+import '../styles/potato-lab.css';
+import SiteNav from '../components/SiteNav.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import PageHead from '../components/PageHead.astro';
+import { killedBy, MUTATIONS, RUNNING, SURVIVED } from '../lib/potato-lab/mutations';
+
+const title = 'Potato lab — Mutato';
+const description =
+  'Mutato breeds mutants into your code and checks which ones your tests let slip past. Poke the potato and watch the tests catch its mutations.';
+const install = 'dotnet tool install -g dotnet-mutato';
+
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <PageHead title={title} description={description}>
+      <meta name="robots" content="noindex" />
+    </PageHead>
+  </head>
+  <body class="lab">
+    <SiteNav />
+
+    <main id="main" tabindex="-1">
+      <!-- ============ HERO: the mascot in 3D ============ -->
+      <section class="hero lab-hero wrap" data-hero>
+        <div class="lab-hero__text">
+          <span class="pill">🥔 mutation testing for .NET</span>
+          <h1><span class="paper">Break your code <em>on&nbsp;purpose</em>.</span></h1>
+          <div class="hero__copy">
+            <p class="hero__lede"><span class="paper">It’s the only way to test your tests.</span></p>
+            <p class="hero__sub">
+              <span class="paper">
+                Mutato breeds thousands of tiny mutants into your code, then reruns your suite to
+                see which ones it lets slip past. The survivors are the tests you haven’t written
+                yet.
+              </span>
+            </p>
+          </div>
+          <div class="hero__cta">
+            <a class="btn btn--primary" href="/docs/getting-started/">Get started</a>
+            <span class="cmd" translate="no"><span class="prompt">$</span>{install}</span>
+          </div>
+        </div>
+        <div class="lab-hero__play">
+          <div class="lab-hero__stage" data-hero-stage>
+            <img
+              class="lab-hero__still"
+              src="/potato-lab/mascot-still.webp"
+              width="880"
+              height="880"
+              alt="The Mutato mascot: a round potato with one big eye, an eye on a stalk, four leafy sprouts and an orbit ring"
+            />
+          </div>
+          <div class="lab-hero__controls">
+            <button type="button" class="btn btn--ghost lab-hero__mutate" data-hero-mutate>
+              🧪 Mutate the potato
+            </button>
+            {/* Every chip and every verdict is here up front, stacked in one spot, so the box is
+                always as tall as its tallest version and nothing below it moves. */}
+            <div class="lab-stack lab-chips" data-hero-chips>
+              {
+                MUTATIONS.map((m) => (
+                  <div class="lab-chip">
+                    <span class="lab-chip__op">{m.operator}</span>
+                    <del>{m.before}</del>
+                    <ins>{m.after}</ins>
+                  </div>
+                ))
+              }
+            </div>
+            <p class="lab-stack lab-verdict">
+              <span data-hero-verdict aria-live="polite"></span>
+              <span data-state="running" data-sizer>{RUNNING}</span>
+              <span data-state="survived" data-sizer>{SURVIVED}</span>
+              {MUTATIONS.map((m) => <span data-state="killed" data-sizer>{killedBy(m.test)}</span>)}
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <SiteFooter />
+
+    <script>
+      import { mountHero } from '../lib/potato-lab/hero';
+
+      const hero = document.querySelector<HTMLElement>('[data-hero]');
+      if (hero) mountHero(hero).catch((e) => console.error('potato lab hero', e));
+    </script>
+  </body>
+</html>
