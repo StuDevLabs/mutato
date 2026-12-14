@@ -226,4 +226,44 @@ public class InfectionScreenTests
         // Div's `a / b` -> `a * b` and Checked's overflow: a mutant that throws where the original doesn't is infected.
         await Assert.That(cleanMutants).IsLessThan(infection.Count);
     }
+    // The coverage pass runs suites that assert a warm path allocates nothing (Humanizer's DoNotAllocate tests), so a
+    // screened site must allocate nothing once its first infection is recorded.
+    [Test]
+    public async Task A_warm_screened_site_allocates_nothing_while_screening()
+    {
+        var asm = Weave(screen: true).LoadMutated();
+        var t = asm.GetType("Probe.Chain", throwOnError: true)!;
+        var sum = t.GetMethod("Sum")!.CreateDelegate<Func<int, int, int>>();
+        var shift = t.GetMethod("Shift")!.CreateDelegate<Func<int, int, int>>();
+        var shortCircuit = t.GetMethod("InRanges")!.CreateDelegate<Func<int, bool>>();
+        MutantContext.ClearCoverage();
+        MutantContext.Recording = true;
+        MutantContext.CurrentTest.Value = "alloc";
+        long allocated;
+        try
+        {
+            void Loop()
+            {
+                for (int i = 0; i < 1000; i++)
+                {
+                    sum(i % 7, 3);
+                    shift(i, 5);
+                    shortCircuit(i % 60);
+                }
+            }
+
+            Loop();
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            Loop();
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        finally
+        {
+            MutantContext.Recording = false;
+            MutantContext.CurrentTest.Value = null!;
+            MutantContext.ClearCoverage();
+        }
+
+        await Assert.That(allocated).IsEqualTo(0L);
+    }
 }

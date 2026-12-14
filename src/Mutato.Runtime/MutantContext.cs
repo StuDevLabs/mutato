@@ -846,21 +846,15 @@ namespace Mutato
                 error = e;
             }
 
-            Func<A, T>[] mutants = { m1, m2, m3 };
-            for (int i = 0; i < mutants.Length && mutants[i] != null; i++)
+            Judge(firstId, value, error, a, m1);
+            if (m2 != null)
             {
-                bool infected;
-                try
-                {
-                    var m = mutants[i](a);
-                    infected = error != null || !SameValue(value, m);
-                }
-                catch (Exception e)
-                {
-                    infected = error == null || e.GetType() != error.GetType();
-                }
+                Judge(firstId + 1, value, error, a, m2);
+            }
 
-                Infect(firstId + i, infected, false);
+            if (m3 != null)
+            {
+                Judge(firstId + 2, value, error, a, m3);
             }
 
             if (error != null)
@@ -896,21 +890,15 @@ namespace Mutato
                 error = e;
             }
 
-            Func<A, B, T>[] mutants = { m1, m2, m3 };
-            for (int i = 0; i < mutants.Length && mutants[i] != null; i++)
+            Judge(firstId, value, error, a, b, m1);
+            if (m2 != null)
             {
-                bool infected;
-                try
-                {
-                    var m = mutants[i](a, b);
-                    infected = error != null || !SameValue(value, m);
-                }
-                catch (Exception e)
-                {
-                    infected = error == null || e.GetType() != error.GetType();
-                }
+                Judge(firstId + 1, value, error, a, b, m2);
+            }
 
-                Infect(firstId + i, infected, false);
+            if (m3 != null)
+            {
+                Judge(firstId + 2, value, error, a, b, m3);
             }
 
             if (error != null)
@@ -919,6 +907,39 @@ namespace Mutato
             }
 
             return value;
+        }
+
+        // Allocates nothing: the coverage pass runs suites that assert a warm path doesn't allocate.
+        private static void Judge<A, T>(int id, T value, Exception error, A a, Func<A, T> m)
+        {
+            bool infected;
+            try
+            {
+                var v = m(a);
+                infected = error != null || !Same<T>.Equal(value, v);
+            }
+            catch (Exception e)
+            {
+                infected = error == null || e.GetType() != error.GetType();
+            }
+
+            Infect(id, infected, false);
+        }
+
+        private static void Judge<A, B, T>(int id, T value, Exception error, A a, B b, Func<A, B, T> m)
+        {
+            bool infected;
+            try
+            {
+                var v = m(a, b);
+                infected = error != null || !Same<T>.Equal(value, v);
+            }
+            catch (Exception e)
+            {
+                infected = error == null || e.GetType() != error.GetType();
+            }
+
+            Infect(id, infected, false);
         }
 
         /// <summary>Called just before a short-circuit site evaluates the operand its mutant skips. That operand may
@@ -989,31 +1010,43 @@ namespace Mutato
         }
 
         // The same value to every reader: NaN is NaN whatever its payload, but -0.0 is not 0.0 (1 / x tells them apart),
-        // and 1.0m is not 1.00m (ToString does).
-        private static bool SameValue<T>(T x, T y)
+        // and 1.0m is not 1.00m (ToString does). Picked once per type, so comparing boxes nothing.
+        private static class Same<T>
         {
-            if (x is double dx && y is double dy)
-            {
-                return double.IsNaN(dx)
-                    ? double.IsNaN(dy)
-                    : BitConverter.DoubleToInt64Bits(dx) == BitConverter.DoubleToInt64Bits(dy);
-            }
+            public static readonly Func<T, T, bool> Equal = Pick();
 
-            if (x is float fx && y is float fy)
+            private static Func<T, T, bool> Pick()
             {
-                return float.IsNaN(fx)
-                    ? float.IsNaN(fy)
-                    : BitConverter.DoubleToInt64Bits(fx) == BitConverter.DoubleToInt64Bits(fy);
-            }
+                if (typeof(T) == typeof(double))
+                {
+                    return (Func<T, T, bool>)(object)new Func<double, double, bool>(SameDouble);
+                }
 
-            if (x is decimal mx && y is decimal my)
-            {
-                var bx = decimal.GetBits(mx);
-                var by = decimal.GetBits(my);
-                return bx[0] == by[0] && bx[1] == by[1] && bx[2] == by[2] && bx[3] == by[3];
-            }
+                if (typeof(T) == typeof(float))
+                {
+                    return (Func<T, T, bool>)(object)new Func<float, float, bool>((x, y) => SameDouble(x, y));
+                }
 
-            return EqualityComparer<T>.Default.Equals(x, y);
+                if (typeof(T) == typeof(decimal))
+                {
+                    return (Func<T, T, bool>)(object)new Func<decimal, decimal, bool>(SameDecimal);
+                }
+
+                return EqualityComparer<T>.Default.Equals;
+            }
+        }
+
+        private static bool SameDouble(double x, double y)
+        {
+            return double.IsNaN(x)
+                ? double.IsNaN(y)
+                : BitConverter.DoubleToInt64Bits(x) == BitConverter.DoubleToInt64Bits(y);
+        }
+
+        private static bool SameDecimal(decimal x, decimal y)
+        {
+            return x == y && x.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                == y.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         [ThreadStatic]
