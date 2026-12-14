@@ -156,6 +156,47 @@ public class Tranche2Tests
     }
 
     [Test]
+    public async Task Statement_removal_screens_a_head_holding_a_let_bang_or_use_bang()
+    {
+        // FCS spells `let!` and `use!` as a plain `LetOrUse` with `IsBang` set, so a screen that
+        // found CE keywords by case name alone let a loop holding one through: its schema put
+        // the `let!` inside `do (if … else ignore (…))`, outside the builder (FS0750).
+        var r = Snippets.Collect("""
+            namespace Probe
+
+            open System
+            open System.Collections.Generic
+            open System.Threading.Tasks
+
+            module Ce =
+                let fetch (n: int) = task { return n * 2 }
+
+                let collect (items: int list) =
+                    task {
+                        let local = List<int>()
+                        local.Clear()
+
+                        for batch in items |> List.chunkBySize 2 do
+                            let! fetched = batch |> List.map fetch |> Task.WhenAll
+                            local.AddRange fetched
+                            local.Sort()
+
+                        while local.Count > 10 do
+                            use! d = Task.FromResult({ new IDisposable with member _.Dispose() = () })
+                            local.RemoveAt 0
+                            local.Sort()
+
+                        return local.Count
+                    }
+            """);
+
+        // The loops are screened; the statements inside them, which hold no bang, are not.
+        var removals = r.Catalog.Where(m => m.Category == "BlockRemoval").Select(m => m.LineText.Trim()).ToHashSet();
+        await Assert.That(removals.SetEquals(["local.Clear()", "local.AddRange fetched", "local.RemoveAt 0"]))
+            .IsTrue().Because(r.Dump());
+    }
+
+    [Test]
     public async Task Sibling_pairs_whose_signatures_differ_are_not_in_the_table()
     {
         // Two of the roadmap's fourteen pairs were ranked from name symmetry rather than
