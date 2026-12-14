@@ -116,6 +116,35 @@ public class OperandScreenTests
         await Assert.That(Arithmetic("rebound")).IsEqualTo(1).Because(r.Dump());
     }
 
+    [Test]
+    public async Task An_alias_declared_in_many_modules_is_read_once()
+    {
+        var modules = string.Concat(Enumerable.Range(1, 10).Select(i => $"""
+
+            module A{i} =
+                type Job = Domain.Job
+            """));
+        var r = Snippets.Collect($$"""
+            module Probe.Aliases
+
+            open System
+
+            module Domain =
+                type Job = { DueAt: DateTimeOffset }
+            {{modules}}
+
+            open Domain
+
+            let lateness (job: Job) = (DateTimeOffset.UtcNow - job.DueAt).TotalHours
+            let earlier (job: Job) = job.DueAt - TimeSpan.FromHours 1.0
+            """);
+
+        int Arithmetic(string method) => r.Catalog.Count(m => m.MethodName == method && m.Category == "Arithmetic");
+
+        await Assert.That(Arithmetic("lateness")).IsEqualTo(0).Because(r.Dump());
+        await Assert.That(Arithmetic("earlier")).IsEqualTo(1).Because(r.Dump());
+    }
+
     private const string NotComposed = """
         module Probe.NotComposed
 
@@ -181,6 +210,12 @@ public class OperandScreenTests
         type Label = { L: string }
           with static member (+) (prefix: string, l: Label) : Label = { L = prefix + l.L }
 
+        type Mixed = { Mx: float }
+          with
+            static member (+) (a: Mixed, b: Mixed) : Mixed = { Mx = a.Mx + b.Mx }
+            static member (+) (a: Mixed, k: float) : Mixed = { Mx = a.Mx + k }
+            static member (-) (a: Mixed, b: Mixed) : Mixed = { Mx = a.Mx - b.Mx }
+
         type Offset = { Off: float }
 
         type Amount = { Amt: float }
@@ -213,6 +248,8 @@ public class OperandScreenTests
         let count (n: int) = n * 3
         let grow (a: Scaled) = a * 2.0
         let backdate (a: Amount) (o: Offset) = a - o
+        let combine (a: Mixed) (b: Mixed) = a + b
+        let nudge (a: Mixed) = a + 1.0
         let bump (o: int option) = o.Value + 1
         """;
 
@@ -238,7 +275,7 @@ public class OperandScreenTests
         // `%` → `*` squares it; a type that declares only `+`; points in time, read from a
         // record declared in another file (through an abbreviation too), that subtract to a
         // `TimeSpan`; a type whose `+` and `-` return different types; and a `string + Label`
-        // with no `Label + string` and no `-`.
+        // with no `Label + string` and no `-`; nor `Mixed + float`, which has no `-`.
         foreach (var method in new[]
         {
             "scale",
@@ -253,7 +290,8 @@ public class OperandScreenTests
             "joined",
             "apart",
             "prefixed",
-            "lateBy"
+            "lateBy",
+            "nudge"
         })
         {
             await Assert.That(Arms(method)).IsEmpty().Because($"{method}:\n{r.Dump()}");
@@ -263,7 +301,8 @@ public class OperandScreenTests
             .Because(r.Dump());
 
         // The near misses: each swap compiles at the operands' type, so each keeps its arm;
-        // `Amount - Offset` finds its `+` on `Amount`, though `Offset` declares none.
+        // `Amount - Offset` finds its `+` on `Amount`, though `Offset` declares none, and
+        // `Mixed + Mixed` has its `-` whatever `Mixed + float` lacks.
         foreach (var (method, arm) in new[]
         {
             ("earlier", "+"),
@@ -277,6 +316,7 @@ public class OperandScreenTests
             ("bump", "-"),
             ("grow", "/"),
             ("backdate", "+"),
+            ("combine", "-"),
         })
         {
             await Assert.That(Arms(method).SequenceEqual([arm])).IsTrue().Because($"{method}:\n{r.Dump()}");

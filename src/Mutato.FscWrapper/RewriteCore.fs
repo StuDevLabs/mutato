@@ -77,8 +77,9 @@ type OperandKind =
     | Duration
     /// `string` or `char`: `+` concatenates and nothing else applies.
     | Text
-    /// Any other type, with the arithmetic operators (`op_Addition`, …) it declares.
-    | Declared of operators: Set<OperatorSignature>
+    /// Any other type, by name where it is known, with the arithmetic operators
+    /// (`op_Addition`, …) it declares.
+    | Declared of typeName: string option * operators: Set<OperatorSignature>
 
 /// Per-file symbol-use index from ONE whole-project `ParseAndCheckProject`, keyed by the
 /// use's start position — which is what every syntactic candidate already has in hand.
@@ -363,7 +364,7 @@ let internal operandKindOfType (declaredOperators: FSharpEntity -> Set<OperatorS
                 && measurableNumberNames.Contains(n.Substring(22, n.Length - 24))
                 ->
                 Some OperandKind.Measured
-            | Some _ -> Some(OperandKind.Declared(declaredOperators t.TypeDefinition))
+            | Some _ -> Some(OperandKind.Declared(canonicalType 0 t, declaredOperators t.TypeDefinition))
             | None -> None
     with _ ->
         None
@@ -697,77 +698,86 @@ let private addProjectDecls (decls: ProjectDecls) (input: ParsedInput) =
 
 /// The kinds an annotated type may be, empty when it is none the arithmetic screen knows.
 /// A name the project declares more than once yields every declaration's kind.
-let rec private kindsOfType (decls: ProjectDecls) (depth: int) (ty: SynType) : OperandKind list =
-    let named (ids: Ident list) =
-        let path = ids |> List.map (fun i -> i.idText)
-        let name = List.last path
+let private kindsOfType (decls: ProjectDecls) (ty: SynType) : OperandKind list =
+    // Each name is expanded once: `type Job = Domain.Job` in several modules names `Job` again
+    // from every one of them.
+    let expanded = HashSet<string>(StringComparer.Ordinal)
 
-        let builtIn =
-            match path with
-            | [ _ ]
-            | [ "System"; _ ]
-            | [ "System"; "Numerics"; _ ] -> true
-            | _ -> false
+    let rec kinds (ty: SynType) =
+        let named (ids: Ident list) =
+            let path = ids |> List.map (fun i -> i.idText)
+            let name = List.last path
 
-        if
-            builtIn
-            && (name = "string" || name = "String" || name = "char" || name = "Char")
-        then
-            [ OperandKind.Text ]
-        elif builtIn && pointInTimeTypes.Contains name then
-            [ OperandKind.PointInTime ]
-        elif builtIn && name = "TimeSpan" then
-            [ OperandKind.Duration ]
-        elif builtIn && numberTypeNames.Contains name then
-            [ OperandKind.Number ]
-        elif depth < 8 then
-            match decls.Types.TryGetValue name with
-            | true, ds ->
-                [
-                    for d in ds do
-                        match d with
-                        | Abbreviation rhs -> yield! kindsOfType decls (depth + 1) rhs
-                        | Defined ops -> OperandKind.Declared ops
-                ]
-                |> List.distinct
-            | _ -> []
-        else
-            []
+            let builtIn =
+                match path with
+                | [ _ ]
+                | [ "System"; _ ]
+                | [ "System"; "Numerics"; _ ] -> true
+                | _ -> false
 
-    match ty with
-    | SynType.Paren(inner, _) -> kindsOfType decls depth inner
-    | SynType.LongIdent(SynLongIdent(ids, _, _)) when not ids.IsEmpty -> named ids
-    // `float<m>`: a number with a unit. `int list` is postfix and names `list`.
-    | SynType.App(typeName = SynType.LongIdent(SynLongIdent([ id ], _, _)); typeArgs = [ _ ]; isPostfix = false) when
-        measurableNumberNames.Contains id.idText
-        ->
-        [ OperandKind.Measured ]
-    | SynType.App(typeName = SynType.LongIdent(SynLongIdent(ids, _, _))) when not ids.IsEmpty ->
-        named ids
-        |> List.filter (function
-            | OperandKind.Declared _ -> true
-            | _ -> false)
-    | _ -> []
+            if
+                builtIn
+                && (name = "string" || name = "String" || name = "char" || name = "Char")
+            then
+                [ OperandKind.Text ]
+            elif builtIn && pointInTimeTypes.Contains name then
+                [ OperandKind.PointInTime ]
+            elif builtIn && name = "TimeSpan" then
+                [ OperandKind.Duration ]
+            elif builtIn && numberTypeNames.Contains name then
+                [ OperandKind.Number ]
+            elif expanded.Add name then
+                match decls.Types.TryGetValue name with
+                | true, ds ->
+                    [
+                        for d in ds do
+                            match d with
+                            | Abbreviation rhs -> yield! kinds rhs
+                            | Defined ops -> OperandKind.Declared(Some name, ops)
+                    ]
+                | _ -> []
+            else
+                []
+
+        match ty with
+        | SynType.Paren(inner, _) -> kinds inner
+        | SynType.LongIdent(SynLongIdent(ids, _, _)) when not ids.IsEmpty -> named ids
+        // `float<m>`: a number with a unit. `int list` is postfix and names `list`.
+        | SynType.App(typeName = SynType.LongIdent(SynLongIdent([ id ], _, _)); typeArgs = [ _ ]; isPostfix = false) when
+            measurableNumberNames.Contains id.idText
+            ->
+            [ OperandKind.Measured ]
+        | SynType.App(typeName = SynType.LongIdent(SynLongIdent(ids, _, _))) when not ids.IsEmpty ->
+            named ids
+            |> List.filter (function
+                | OperandKind.Declared _ -> true
+                | _ -> false)
+        | _ -> []
+
+    kinds ty |> List.distinct
 
 /// The record names a type name may stand for: itself, and what each abbreviation of it names
 /// (`type JobAlias = Job`).
-let rec private recordNames (decls: ProjectDecls) (depth: int) (name: string) : string list =
-    let aliased =
-        match decls.Types.TryGetValue name with
-        | true, ds when depth < 8 ->
-            [
+let private recordNames (decls: ProjectDecls) (name: string) : string list =
+    // Each name is expanded once, as `kindsOfType` does.
+    let names = HashSet<string>(StringComparer.Ordinal)
+
+    let rec expand (name: string) =
+        if names.Add name then
+            match decls.Types.TryGetValue name with
+            | true, ds ->
                 for d in ds do
                     match d with
                     | Abbreviation(SynType.LongIdent(SynLongIdent(ids, _, _)))
                     | Abbreviation(SynType.App(typeName = SynType.LongIdent(SynLongIdent(ids, _, _)))) when
                         not ids.IsEmpty
                         ->
-                        yield! recordNames decls (depth + 1) (List.last ids).idText
+                        expand (List.last ids).idText
                     | _ -> ()
-            ]
-        | _ -> []
+            | _ -> ()
 
-    name :: aliased
+    expand name
+    List.ofSeq names
 
 let private opIdent (e: SynExpr) =
     match e with
@@ -3674,7 +3684,7 @@ let rec private operandEvidence (cx: FileScan) (e: SynExpr) : OperandKind list *
         | _ -> None
 
     let annotated (name: string) =
-        annotation name |> Option.map (kindsOfType cx.Decls 0) |> Option.defaultValue []
+        annotation name |> Option.map (kindsOfType cx.Decls) |> Option.defaultValue []
 
     let fields (name: string) =
         match cx.Decls.Fields.TryGetValue name with
@@ -3694,15 +3704,15 @@ let rec private operandEvidence (cx: FileScan) (e: SynExpr) : OperandKind list *
 
         match receiverType with
         | Some(Some record) ->
-            let owners = recordNames cx.Decls 0 record
+            let owners = recordNames cx.Decls record
 
             fields name
             |> List.filter (fun (r, _) -> List.contains r owners)
-            |> List.collect (snd >> kindsOfType cx.Decls 0),
+            |> List.collect (snd >> kindsOfType cx.Decls),
             true
         | Some None -> [], true
         | None ->
-            annotated name @ (fields name |> List.collect (snd >> kindsOfType cx.Decls 0))
+            annotated name @ (fields name |> List.collect (snd >> kindsOfType cx.Decls))
             |> List.distinct,
             false
 
@@ -3756,15 +3766,37 @@ let private arithmeticSwapBreaks (name: string) (l: OperandKind list) (r: Operan
     | Some swapped ->
         // F# finds an operator on either operand's type, so a pair with a declared type keeps
         // the swap only when the two types between them declare the swapped operator, with
-        // the same operands and result as every declaration of the original: `(+) : T * T -> T`
-        // beside `(-) : T * T -> int` changes the site's type. Each kind one operand may be is
-        // paired with each the other may be.
+        // the same operands and result as each declaration of the original that fits the pair:
+        // `(+) : T * T -> T` beside `(-) : T * T -> int` changes the site's type, while a
+        // `(+) : T * float -> T` says nothing of `T + T`. Each kind one operand may be is paired
+        // with each the other may be.
         let declaredBreaks (a: OperandKind option) (b: OperandKind option) =
             let declared =
                 [ a; b ]
                 |> List.choose (function
-                    | Some(OperandKind.Declared ops) -> Some ops
+                    | Some(OperandKind.Declared(_, ops)) -> Some ops
                     | _ -> None)
+
+            // A type by its name alone, without namespace or type arguments, so that an
+            // operator's parameter and an operand compare however each is spelled. Unknown on
+            // either side, the declaration may fit.
+            let baseName (t: string) =
+                let t =
+                    match t.IndexOf '<' with
+                    | -1 -> t
+                    | i -> t.Substring(0, i)
+
+                t.Substring(t.LastIndexOf '.' + 1)
+
+            let typeOf (k: OperandKind option) =
+                match k with
+                | Some(OperandKind.Declared(Some n, _)) -> Some(baseName n)
+                | _ -> None
+
+            let fits (parameter: string option) (operand: string option) =
+                match parameter, operand with
+                | Some p, Some o -> baseName p = o
+                | _ -> true
 
             match declared with
             | [] -> false
@@ -3777,7 +3809,11 @@ let private arithmeticSwapBreaks (name: string) (l: OperandKind list) (r: Operan
                 let replacements = named swapped
 
                 replacements.IsEmpty
-                || named name |> Set.exists (fun o -> not (replacements |> Set.exists o.SameShape))
+                || named name
+                   |> Set.exists (fun o ->
+                       fits o.Left (typeOf a)
+                       && fits o.Right (typeOf b)
+                       && not (replacements |> Set.exists o.SameShape))
 
         let alternatives (ks: OperandKind list) =
             if ks.IsEmpty then [ None ] else List.map Some ks
