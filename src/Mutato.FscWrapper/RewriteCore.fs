@@ -749,6 +749,26 @@ let rec private kindsOfType (decls: ProjectDecls) (depth: int) (ty: SynType) : O
             | _ -> false)
     | _ -> []
 
+/// The record names a type name may stand for: itself, and what each abbreviation of it names
+/// (`type JobAlias = Job`).
+let rec private recordNames (decls: ProjectDecls) (depth: int) (name: string) : string list =
+    let aliased =
+        match decls.Types.TryGetValue name with
+        | true, ds when depth < 8 ->
+            [
+                for d in ds do
+                    match d with
+                    | Abbreviation(SynType.LongIdent(SynLongIdent(ids, _, _)))
+                    | Abbreviation(SynType.App(typeName = SynType.LongIdent(SynLongIdent(ids, _, _)))) when
+                        not ids.IsEmpty
+                        ->
+                        yield! recordNames decls (depth + 1) (List.last ids).idText
+                    | _ -> ()
+            ]
+        | _ -> []
+
+    name :: aliased
+
 let private opIdent (e: SynExpr) =
     match e with
     | SynExpr.Ident id -> Some(id.idText, id.idRange)
@@ -2273,9 +2293,28 @@ let private typeText (ft: FileText) (ty: SynType) =
 /// concrete `A` only: a function of `'a -> 'a` is the identity, which swaps to an equivalent
 /// mutant.
 let private concreteEndomorphism (ft: FileText) (a: SynType) (r: SynType) =
+    // Concrete throughout: a `_` or a type variable anywhere inside is a type of its own at
+    // each annotation, so two `list<_>` functions need not share one.
+    let rec concrete (ty: SynType) =
+        match ty with
+        | SynType.LongIdent _
+        | SynType.StaticConstant _ -> true
+        | SynType.App(typeName = t; typeArgs = args)
+        | SynType.LongIdentApp(typeName = t; typeArgs = args) -> concrete t && List.forall concrete args
+        | SynType.Paren(inner, _) -> concrete inner
+        | SynType.Array(elementType = t) -> concrete t
+        | SynType.Fun(argType = a; returnType = r) -> concrete a && concrete r
+        | SynType.Tuple(path = segments) ->
+            segments
+            |> List.forall (function
+                | SynTupleTypeSegment.Type t -> concrete t
+                | _ -> true)
+        | SynType.MeasurePower(baseMeasure = t) -> concrete t
+        | _ -> false
+
     let ta = typeText ft a
 
-    if ta <> "" && not (ta.StartsWith '\'' || ta.StartsWith '^') && ta = typeText ft r then
+    if ta <> "" && concrete a && ta = typeText ft r then
         Some ta
     else
         None
@@ -3655,8 +3694,10 @@ let rec private operandEvidence (cx: FileScan) (e: SynExpr) : OperandKind list *
 
         match receiverType with
         | Some(Some record) ->
+            let owners = recordNames cx.Decls 0 record
+
             fields name
-            |> List.filter (fun (r, _) -> r = record)
+            |> List.filter (fun (r, _) -> List.contains r owners)
             |> List.collect (snd >> kindsOfType cx.Decls 0),
             true
         | Some None -> [], true
@@ -3713,13 +3754,23 @@ let private arithmeticSwapBreaks (name: string) (l: OperandKind list) (r: Operan
     match swappedTo with
     | None -> false
     | Some swapped ->
-        // A declared type keeps the swap only when every declaration of the operator has one
-        // of the swapped operator with the same operands and result: `(+) : T * T -> T`
-        // beside `(-) : T * T -> int` changes the site's type.
-        let lacks k =
-            match k with
-            | OperandKind.Text -> true
-            | OperandKind.Declared ops ->
+        // F# finds an operator on either operand's type, so a pair with a declared type keeps
+        // the swap only when the two types between them declare the swapped operator, with
+        // the same operands and result as every declaration of the original: `(+) : T * T -> T`
+        // beside `(-) : T * T -> int` changes the site's type. Each kind one operand may be is
+        // paired with each the other may be.
+        let declaredBreaks (a: OperandKind option) (b: OperandKind option) =
+            let declared =
+                [ a; b ]
+                |> List.choose (function
+                    | Some(OperandKind.Declared ops) -> Some ops
+                    | _ -> None)
+
+            match declared with
+            | [] -> false
+            | _ ->
+                let ops = Set.unionMany declared
+
                 let named n =
                     ops |> Set.filter (fun (o: OperatorSignature) -> o.Name = n)
 
@@ -3727,15 +3778,18 @@ let private arithmeticSwapBreaks (name: string) (l: OperandKind list) (r: Operan
 
                 replacements.IsEmpty
                 || named name |> Set.exists (fun o -> not (replacements |> Set.exists o.SameShape))
-            | _ -> false
+
+        let alternatives (ks: OperandKind list) =
+            if ks.IsEmpty then [ None ] else List.map Some ks
 
         // `float<m> * x` keeps its unit under `/` only when `x` has none; `TimeSpan` scales by a
         // number but has no `TimeSpan * TimeSpan`, and a number has no `/ TimeSpan`.
         let carriesUnit k =
             k = OperandKind.Measured || k = OperandKind.Duration
 
-        List.exists lacks l
-        || List.exists lacks r
+        List.contains OperandKind.Text l
+        || List.contains OperandKind.Text r
+        || List.exists (fun a -> List.exists (declaredBreaks a) (alternatives r)) (alternatives l)
         || (match name with
             // Only a point in time subtracts one, and two have no `+`.
             | "op_Subtraction" -> List.contains OperandKind.PointInTime r

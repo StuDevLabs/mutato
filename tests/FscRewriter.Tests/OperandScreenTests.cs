@@ -145,6 +145,7 @@ public class OperandScreenTests
         open System
 
         type Job = { CreatedAt: DateTimeOffset; DueAt: DateTimeOffset }
+        type JobAlias = Job
         type Cents = int64
         """;
 
@@ -180,6 +181,13 @@ public class OperandScreenTests
         type Label = { L: string }
           with static member (+) (prefix: string, l: Label) : Label = { L = prefix + l.L }
 
+        type Offset = { Off: float }
+
+        type Amount = { Amt: float }
+          with
+            static member (+) (a: Amount, o: Offset) : Amount = { Amt = a.Amt + o.Off }
+            static member (-) (a: Amount, o: Offset) : Amount = { Amt = a.Amt - o.Off }
+
         let concat (a: string) (b: string) = a + b
         let scale (k: float) (t: TimeSpan) = k * t
         let ratio (a: TimeSpan) (b: TimeSpan) = a / b
@@ -193,6 +201,7 @@ public class OperandScreenTests
         let joined (a: Pt) (b: Pt) = a + b
         let apart (a: Pt) (b: Pt) : float = a - b
         let prefixed (prefix: string) (l: Label) = prefix + l
+        let lateBy (job: JobAlias) = DateTimeOffset.UtcNow - job.DueAt
 
         let earlier (now: DateTime) = now - TimeSpan.FromHours 1.0
         let halve (t: TimeSpan) = t / 2.0
@@ -203,6 +212,7 @@ public class OperandScreenTests
         let sum (a: Cents) (b: Cents) = a + b
         let count (n: int) = n * 3
         let grow (a: Scaled) = a * 2.0
+        let backdate (a: Amount) (o: Offset) = a - o
         let bump (o: int option) = o.Value + 1
         """;
 
@@ -226,8 +236,9 @@ public class OperandScreenTests
 
         // No `float / TimeSpan`, no `TimeSpan * TimeSpan`; a unit changes under `*` and `/`, and
         // `%` → `*` squares it; a type that declares only `+`; points in time, read from a
-        // record declared in another file, that subtract to a `TimeSpan`; a type whose `+` and
-        // `-` return different types; and a `string + Label` with no `Label + string` and no `-`.
+        // record declared in another file (through an abbreviation too), that subtract to a
+        // `TimeSpan`; a type whose `+` and `-` return different types; and a `string + Label`
+        // with no `Label + string` and no `-`.
         foreach (var method in new[]
         {
             "scale",
@@ -241,7 +252,8 @@ public class OperandScreenTests
             "overdue",
             "joined",
             "apart",
-            "prefixed"
+            "prefixed",
+            "lateBy"
         })
         {
             await Assert.That(Arms(method)).IsEmpty().Because($"{method}:\n{r.Dump()}");
@@ -250,7 +262,8 @@ public class OperandScreenTests
         await Assert.That(r.Catalog.Any(m => m.MethodName == "prefixed" && m.Category == "StringConcat")).IsFalse()
             .Because(r.Dump());
 
-        // The near misses: each swap compiles at the operands' type, so each keeps its arm.
+        // The near misses: each swap compiles at the operands' type, so each keeps its arm;
+        // `Amount - Offset` finds its `+` on `Amount`, though `Offset` declares none.
         foreach (var (method, arm) in new[]
         {
             ("earlier", "+"),
@@ -263,6 +276,7 @@ public class OperandScreenTests
             ("count", "/"),
             ("bump", "-"),
             ("grow", "/"),
+            ("backdate", "+"),
         })
         {
             await Assert.That(Arms(method).SequenceEqual([arm])).IsTrue().Because($"{method}:\n{r.Dump()}");
@@ -286,6 +300,9 @@ public class OperandScreenTests
         let mixed: int list -> int seq = List.rev >> Seq.sort
         let shadowedParameter trim = trim >> lower
         let shadowedLambda = fun trim -> trim >> lower
+        let render (xs: list<_>) : list<_> = List.map string xs
+        let lengths (xs: list<_>) : list<_> = List.map String.length xs
+        let holes (xs: int list) = (render >> lengths) xs
 
         let normalise (s: string) = (trim >> lower) s
         let ordered (xs: int list) = (List.rev >> List.sort) xs
@@ -305,8 +322,8 @@ public class OperandScreenTests
         int Composed(string method) => r.Catalog.Count(m => m.MethodName == method && m.Category == "Composition");
 
         // None of these operands is `A -> A`, and `trim >> trim` swaps to itself. A `list` and a
-        // `seq` stage are `A -> A` for two different `A`s, and a parameter or lambda's `trim`
-        // is not the annotated one.
+        // `seq` stage are `A -> A` for two different `A`s, a parameter or lambda's `trim` is
+        // not the annotated one, and each `list<_>` annotation is a list of its own element.
         foreach (var method in new[]
         {
             "userFunctions",
@@ -317,7 +334,8 @@ public class OperandScreenTests
             "twice",
             "mixed",
             "shadowedParameter",
-            "shadowedLambda"
+            "shadowedLambda",
+            "holes"
         })
         {
             await Assert.That(Composed(method)).IsEqualTo(0).Because($"{method}:\n{r.Dump()}");
