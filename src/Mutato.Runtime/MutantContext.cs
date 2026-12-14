@@ -910,20 +910,35 @@ namespace Mutato
                     _deadlineTs[0] = 0;
                     return;
                 }
-                // The deadline is also surfaced as a CancellationToken (DeadlineToken). Re-arming
-                // DOWN mid-run (the watchdog / bail poison calls ArmDeadline(1)) must fire the SAME
-                // token the in-flight tests already captured; a fresh arm (next mutant run) gets a
-                // fresh source, so a token captured by a previous run can never fire into this one.
+                // The deadline is also surfaced as a CancellationToken (DeadlineToken). Within a run
+                // (armed, not yet disarmed) every arm moves the SAME source: the poison's
+                // ArmDeadline(1) must fire the token in-flight tests captured, and a guard counts only
+                // against the armed source. Once fired, it stays fired for the run. A fresh arm (the
+                // next run) gets a fresh source, so a token captured by a previous run can never fire
+                // into this one.
+                //
+                // A source is never disposed: guards read it and then its token with no lock, on a
+                // test's thread or a flow an earlier run left behind. Disposed, its token throws in
+                // the target's code, and a registration made while it is disposed mid-cancel is
+                // dropped, so the guard never wakes. The old one's timer is stopped instead.
+                var deadline = Stopwatch.GetTimestamp() + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
                 var live = _deadlineCts[0];
-                if (_deadlineTs[0] != 0 && live != null && !live.IsCancellationRequested)
+                if (_deadlineTs[0] != 0 && live != null)
                 {
-                    live.CancelAfter(budgetMs);
+                    if (live.IsCancellationRequested)
+                    {
+                        deadline = Math.Min(deadline, _deadlineTs[0]);
+                    }
+                    else
+                    {
+                        live.CancelAfter(budgetMs);
+                    }
                 }
                 else
                 {
                     if (live != null)
                     {
-                        live.Dispose();
+                        live.CancelAfter(Timeout.Infinite);
                     }
 
                     var cts = new CancellationTokenSource();
@@ -931,7 +946,7 @@ namespace Mutato
                     _deadlineCts[0] = cts;
                 }
 
-                _deadlineTs[0] = Stopwatch.GetTimestamp() + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
+                _deadlineTs[0] = deadline;
             }
         }
 
@@ -956,9 +971,6 @@ namespace Mutato
         {
             get
             {
-                // The armed timestamp first, then the source: a
-                // re-arm disposes the old source before it publishes the new timestamp, so reading
-                // the source first would widen the window for a disposed one paired with a live arm.
                 if (_deadlineTs[0] == 0)
                 {
                     return default(CancellationToken);
