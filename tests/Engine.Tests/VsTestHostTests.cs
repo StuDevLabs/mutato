@@ -399,15 +399,10 @@ public class VsTestHostTests
             .Where(s => s["id"]?.ToString() == addId && (int?)s["failed"] > 0)
             .ToList();
         await Assert.That(killRuns).IsNotEmpty().Because(r.Merged);
-        if (host == "vstest")
-        {
-            // All 33 covering cases fail under "a - b"; VSTest cancellation stops the tail.
-            await Assert.That(killRuns.Max(s => (int)s["failed"]!)).IsLessThanOrEqualTo(5);
-        }
-        else
-        {
-            await Assert.That(killRuns).Contains(s => (bool?)s["replay_passed"] == true).Because(r.Merged);
-        }
+        // All 33 covering cases fail under "a - b". The bail stops the tail: VSTest through the executor's token,
+        // native MSTest through the platform's graceful stop, which a later run in the same worker must not inherit.
+        await Assert.That(killRuns.Max(s => (int)s["failed"]!)).IsLessThanOrEqualTo(5).Because(r.Merged);
+        await Assert.That(killRuns).Contains(s => (bool?)s["replay_passed"] == true).Because(r.Merged);
     }
 
     [Test, NotInParallel("fixture:MsTestMtpHost")]

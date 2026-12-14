@@ -40,6 +40,8 @@ public sealed class MtpTestDriver : IMutatoDriver
         return _shim.RunAsync(args, sink);
     }
 
+    public void RequestStop() => _shim.RequestStop();
+
     /// <summary>Load an assembly by path where THIS assembly binds its references. In the agent's suite-bound
     /// context that is by name, so a suite file already in the default context is never loaded twice; in the default
     /// context (a test of the driver) it is Assembly.LoadFrom.</summary>
@@ -76,6 +78,10 @@ internal abstract class FrameworkShim
     /// (it cuts TEST-side time; the deadline poison only cuts woven-code time).
     /// Empty when the framework has no such option.</summary>
     public virtual string[] FailFastArgs() => Array.Empty<string>();
+    /// <summary>See <see cref="IMutatoDriver.RequestStop"/>.</summary>
+    public virtual void RequestStop()
+    {
+    }
     /// <summary>Bring the framework's static registration into a known-good state before the
     /// first MTP run — a hook for frameworks that need it (TUnit); a no-op otherwise.</summary>
     public virtual void Prime(Assembly testAsm)

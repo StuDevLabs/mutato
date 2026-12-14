@@ -111,7 +111,13 @@ internal sealed class MtpHost : ITestHost
         runArgs.Add(TimeoutArgument(timeoutMs));
         if (mstest)
         {
-            var exitCode = await RunMSTestAsync(runArgs.ToArray(), sink);
+            // The loop cancels the token to bail on a failure or end an overstay: MSTest then starts no further test.
+            int exitCode;
+            using (ct.Register(driver.RequestStop))
+            {
+                exitCode = await RunMSTestAsync(runArgs.ToArray(), sink);
+            }
+
             return new HostRunOutcome(
                 CancelledOverride: exitCode == TestSessionAborted ? true : null,
                 FrameworkSawFailure: exitCode == TestsFailed);

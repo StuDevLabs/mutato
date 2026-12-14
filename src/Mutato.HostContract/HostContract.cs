@@ -56,6 +56,12 @@ public interface IMutatoDriver
     /// stop-on-first-failure option (if it has one). Returns the MTP exit code
     /// (2 = at least one test failed, 3 = session aborted).</summary>
     Task<int> RunAsync(string[] mtpArgs, bool failFast, IMutatoRunSink sink);
+
+    /// <summary>Ask the run in progress to start no further test, for a framework that can stop between tests
+    /// (MSTest); the test already running finishes. A no-op where the framework can't.</summary>
+    void RequestStop()
+    {
+    }
 }
 
 /// <summary>What a driver's failure text can say beyond the test's own failure.</summary>
