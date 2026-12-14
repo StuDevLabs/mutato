@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use gui_model::model::tile_cols;
 use rune::shape::Shape;
-use rune::{El, canvas_with, col, el, memo, row, text};
+use rune::{El, Tx, canvas_with, col, el, memo, row, text};
 
 use crate::Gui;
 use crate::theme::{CAPS, MONO_SMALL, SMALL, UI_BOLD, is_dark, p, thousands};
@@ -137,7 +137,7 @@ fn tile(s: &Gui, f: usize) -> El {
         })
         .key(format!("cells{f}"))
         .size(w, h)
-        .on_press_tx(move |s: &mut Gui, tx| {
+        .on_press(move |s: &mut Gui, tx: &mut Tx| {
             let hit = tx.press_point().and_then(|pt| {
                 let (cx, cy) = ((pt.x / PITCH) as usize, (pt.y / PITCH) as usize);
                 (cx < cols).then(|| ids.get(cy * cols + cx).copied()).flatten()
@@ -178,7 +178,7 @@ fn tile(s: &Gui, f: usize) -> El {
             .radius(6.0)
             .fill(t.panel)
             .border(1.0, t.line)
-            .on_press_tx(move |s: &mut Gui, tx| s.open_file(f, tx))
+            .on_press(move |s: &mut Gui, tx: &mut Tx| s.open_file(f, tx))
             .child(
                 row()
                     .key(format!("tname{f}"))

@@ -10,6 +10,18 @@
     "**/node_modules/**",
     "experiments/**"
   ],
+  "customManagers": [
+    {
+      "description": "Renovate's cargo manager reads gui/Cargo.toml's rune and rune-kit but not its [patch.crates-io] table, so it moved those two alone and every PR built Rune's crates against forks from the old rev (#972, #973). This reads the patch lines too, and the Rune rule below puts all of them in one PR. The names follow the patch list: add or drop one here when a bump changes it.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^gui/Cargo\\.toml$/"],
+      "matchStrings": [
+        "(?<depName>winit|sctk-adwaita|parley_engine|wgpu-hal|naga) = \\{ git = \"(?<packageName>https://github\\.com/anomalyco/rune)\", rev = \"(?<currentDigest>[0-9a-f]{40})\" \\}"
+      ],
+      "currentValueTemplate": "dev",
+      "datasourceTemplate": "git-refs"
+    }
+  ],
   "packageRules": [
     {
       "description": "experiments/ is an archive of finished spikes, kept as they were run so their recorded results stay reproducible; it is never built in CI, so updates there are churn. ignorePaths above did not stop Renovate extracting it (its csproj files still showed on the Dependency Dashboard and in PRs #315, #316, #324, #426), so disable every update under it here too, the same mechanism that already holds the pinned test fixtures below.",
@@ -43,6 +55,12 @@
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
       "groupName": "web npm non-major"
+    },
+    {
+      "description": "Every Rune line in gui/Cargo.toml must share one rev (gui/README.md, Rune), so they move together in one PR. It won't go green on its own: Rune is pre-release, so a bump usually needs the patch list aligned with upstream's Cargo.toml at the new rev and the views fixed for API changes. Finish it on the branch.",
+      "matchDatasources": ["git-refs"],
+      "matchPackageNames": ["https://github.com/anomalyco/rune"],
+      "groupName": "Rune"
     },
     {
       "description": "Workflow edits trigger engine-tests too, so batch action bumps into one weekly PR. Majors are included: actions are pinned by major tag, so a major bump is the normal update.",

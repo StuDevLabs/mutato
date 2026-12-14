@@ -53,10 +53,14 @@ artifacts. A RID with no binary packs without the window, and there `mutato --gu
 ## Rune
 
 Rune is pre-release and git-only, pinned to one `dev` rev in `Cargo.toml`. Every Rune line, including the
-nine `[patch.crates-io]` entries, must share that rev, and `rust-toolchain.toml` follows Rune's pin. To
+`[patch.crates-io]` entries, must share that rev, and `rust-toolchain.toml` follows Rune's pin. To
 bump: read `git show <rev>:Cargo.toml` upstream, align the patch list, and check that `cargo check` reports
 no "Patch … was not used". The views are the only code that touches Rune, so an API change stays in
 `crates/mutato-gui`.
+
+Renovate opens one weekly "Rune" PR that moves every line to `dev`'s head. It won't build as it comes:
+finish it on its branch by aligning the patch list and fixing the views. When the patch list changes, update
+the crate names in `renovate.json`'s Rune `customManagers` entry to match.
 
 Rune notes worth knowing:
 

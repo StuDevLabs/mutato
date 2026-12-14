@@ -2,7 +2,7 @@
 //! progress bar split by outcome.
 
 use gui_model::feed::PhaseState;
-use rune::{Color, ColorScheme, El, col, el, row, text};
+use rune::{Color, ColorScheme, El, Tx, col, el, row, text};
 
 use crate::Gui;
 use crate::theme::{MONO_SMALL, SMALL, UI, UI_BOLD, duration, p, thousands};
@@ -121,7 +121,7 @@ fn scheme_switch(s: &Gui) -> El {
         .radius(6.0)
         .fill(t.panel2)
         .border(1.0, t.line)
-        .on_press_tx(|s: &mut Gui, tx| s.next_scheme(tx))
+        .on_press(|s: &mut Gui, tx: &mut Tx| s.next_scheme(tx))
         .child(text(glyph).font(SMALL).color(t.dim))
 }
 
