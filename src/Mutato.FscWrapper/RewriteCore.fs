@@ -756,7 +756,7 @@ let private kindsOfType (decls: ProjectDecls) (ty: SynType) : OperandKind list =
 
     kinds ty |> List.distinct
 
-/// The record names a type name may stand for: itself, and what each abbreviation of it names
+/// The type names a type name may stand for: itself, and what each abbreviation of it names
 /// (`type JobAlias = Job`).
 let private recordNames (decls: ProjectDecls) (name: string) : string list =
     // Each name is expanded once, as `kindsOfType` does.
@@ -2228,24 +2228,30 @@ type private Annotation =
         End: int
     }
 
+/// Where each recorded name reaches: the innermost binding or binder scope (a lambda, a `match`
+/// clause, a `for` loop, a local `let … in`) around it.
 let private annotationScopes
     (bindings: ResizeArray<Scope>)
+    (binderScopes: ResizeArray<int * int>)
     (annotated: ResizeArray<string * SynType option * string option * AnnotationReach * int * int>)
     : Annotation list =
-    let innermost (holds: Scope -> bool) =
-        bindings
+    let spans =
+        Seq.append (bindings |> Seq.map (fun b -> b.Start, b.End)) binderScopes
+        |> Array.ofSeq
+
+    let innermost (holds: int * int -> bool) =
+        spans
         |> Seq.filter holds
-        |> Seq.sortBy (fun b -> b.End - b.Start)
+        |> Seq.sortBy (fun (s, e) -> e - s)
         |> Seq.tryHead
-        |> Option.map (fun b -> b.Start, b.End)
         |> Option.defaultValue (0, Int32.MaxValue)
 
     [
         for name, ty, endomorphism, reach, s, e in annotated do
             let start, finish =
                 match reach with
-                | AnnotationReach.Pattern -> innermost (fun b -> b.Start <= s && e <= b.End)
-                | AnnotationReach.Value -> innermost (fun b -> b.Start <= s && e <= b.End && (b.Start, b.End) <> (s, e))
+                | AnnotationReach.Pattern -> innermost (fun (bs, be) -> bs <= s && e <= be)
+                | AnnotationReach.Value -> innermost (fun (bs, be) -> bs <= s && e <= be && (bs, be) <> (s, e))
                 | _ -> 0, Int32.MaxValue
 
             {
@@ -2397,6 +2403,16 @@ let private collectExprsAndBindings
     // The names a `SynPat.Typed` already recorded with their type, so the walk's visit to the
     // name inside does not record it again without one.
     let typedNames = HashSet<Range>()
+    // The lexical scopes binders open inside a binding: a lambda's parameters, a `match` clause's
+    // names, a `for` loop's pattern and a local `let … in`'s name reach no further.
+    let binderScopes = ResizeArray<int * int>()
+
+    let binderScope (m: Range) =
+        let s = offsetAt ft m.StartLine m.StartColumn
+        let e = offsetAt ft m.EndLine m.EndColumn
+
+        if s >= 0 && e > s then
+            binderScopes.Add(s, e)
 
     let note (name: string) (ty: SynType option) (endomorphism: string option) (reach: AnnotationReach) (m: Range) =
         let s = offsetAt ft m.StartLine m.StartColumn
@@ -2564,10 +2580,11 @@ let private collectExprsAndBindings
                 // only swaps a node's operator in the gaps between its children: the outer
                 // copy emits unmutated source and can never be killed. Walk the desugared body —
                 // what fsc actually compiles; nothing else in the case carries expressions.
-                // Its parameters are binders all the same: each hides an outer name through the
-                // binding the lambda sits in.
+                // Its parameters are binders all the same: each hides an outer name inside the
+                // lambda.
                 | SynExpr.Lambda(args = SynSimplePats.SimplePats(pats = parameters); body = body) ->
                     exprs.Add e
+                    binderScope e.Range
 
                     let rec parameter (p: SynSimplePat) (ty: SynType option) =
                         match p with
@@ -2582,6 +2599,11 @@ let private collectExprsAndBindings
                         parameter p None
 
                     stack.Push(box body)
+                | SynExpr.ForEach _
+                | SynExpr.LetOrUse _ ->
+                    binderScope e.Range
+                    exprs.Add e
+                    pushFields e
                 | _ ->
                     exprs.Add e
                     pushFields e
@@ -2681,6 +2703,7 @@ let private collectExprsAndBindings
                     pushFields mn
             | :? SynMatchClause as mc ->
                 let (SynMatchClause(whenExpr = w)) = mc
+                binderScope mc.Range
 
                 match w with
                 | Some g ->
@@ -2724,7 +2747,7 @@ let private collectExprsAndBindings
                 elif t.Assembly = compilerAsm || FSharpType.IsUnion t || FSharpType.IsTuple t then
                     pushFields o
 
-    exprs, bindings, guards, unpinned, excluded, annotationScopes bindings annotated
+    exprs, bindings, guards, unpinned, excluded, annotationScopes bindings binderScopes annotated
 
 /// Spans a re-indent must never touch, found by one lex of the source: a token whose
 /// TEXT spans lines and carries content — in practice every flavour of multi-line string
@@ -3751,7 +3774,7 @@ let private operandKinds (cx: FileScan) (e: SynExpr) = fst (operandEvidence cx e
 /// Does the arithmetic swap of `name` (`+` ↔ `-`, `*` ↔ `/`, `%` → `*`) fail to compile, or
 /// change the site's type, for operands that may be of kinds `l` and `r`? Any one kind that
 /// breaks it declines the site; an operand with no kind is taken to be a plain number.
-let private arithmeticSwapBreaks (name: string) (l: OperandKind list) (r: OperandKind list) =
+let private arithmeticSwapBreaks (decls: ProjectDecls) (name: string) (l: OperandKind list) (r: OperandKind list) =
     let swappedTo =
         match name with
         | "op_Addition" -> Some "op_Subtraction"
@@ -3793,9 +3816,10 @@ let private arithmeticSwapBreaks (name: string) (l: OperandKind list) (r: Operan
                 | Some(OperandKind.Declared(Some n, _)) -> Some(baseName n)
                 | _ -> None
 
+            // A parameter spelled with an abbreviation (`OffsetAlias`) fits its target's operand.
             let fits (parameter: string option) (operand: string option) =
                 match parameter, operand with
-                | Some p, Some o -> baseName p = o
+                | Some p, Some o -> recordNames decls (baseName p) |> List.exists (fun n -> baseName n = o)
                 | _ -> true
 
             match declared with
@@ -3808,12 +3832,14 @@ let private arithmeticSwapBreaks (name: string) (l: OperandKind list) (r: Operan
 
                 let replacements = named swapped
 
+                // No declaration that fits says how the original compiles, nor that the swap will.
+                let originals =
+                    named name
+                    |> Set.filter (fun o -> fits o.Left (typeOf a) && fits o.Right (typeOf b))
+
                 replacements.IsEmpty
-                || named name
-                   |> Set.exists (fun o ->
-                       fits o.Left (typeOf a)
-                       && fits o.Right (typeOf b)
-                       && not (replacements |> Set.exists o.SameShape))
+                || originals.IsEmpty
+                || originals |> Set.exists (fun o -> not (replacements |> Set.exists o.SameShape))
 
         let alternatives (ks: OperandKind list) =
             if ks.IsEmpty then [ None ] else List.map Some ks
@@ -3961,7 +3987,7 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
                         && not (cx.JoinRelations.Contains(ss, se))
                         && not (
                             arithmeticOperatorNames.Contains name
-                            && arithmeticSwapBreaks name (operandKinds cx lhs) (operandKinds cx rhs)
+                            && arithmeticSwapBreaks cx.Decls name (operandKinds cx lhs) (operandKinds cx rhs)
                         )
                     then
                         yield! mk mFull mOp newOps category

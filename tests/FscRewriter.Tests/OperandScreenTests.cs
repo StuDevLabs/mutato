@@ -105,6 +105,14 @@ public class OperandScreenTests
             let rebound (x: DateTime) =
                 let x = 3
                 1 - x
+            let afterLambda (x: DateTime) =
+                ignore (fun x -> x)
+                (DateTime.UtcNow - x).TotalHours
+            let afterMatch (x: DateTime) (o: int option) =
+                match o with
+                | Some x -> ignore x
+                | None -> ()
+                (DateTime.UtcNow - x).TotalHours
             """);
 
         int Arithmetic(string method) => r.Catalog.Count(m => m.MethodName == method && m.Category == "Arithmetic");
@@ -114,6 +122,10 @@ public class OperandScreenTests
         await Assert.That(Arithmetic("shadowed")).IsEqualTo(1).Because(r.Dump());
         // An unannotated `let` hides the parameter's annotation: its `x` is not a date.
         await Assert.That(Arithmetic("rebound")).IsEqualTo(1).Because(r.Dump());
+        // A lambda's parameter and a `match` case's name reach only their own body: after it,
+        // `x` is the parameter, a date, again.
+        await Assert.That(Arithmetic("afterLambda")).IsEqualTo(0).Because(r.Dump());
+        await Assert.That(Arithmetic("afterMatch")).IsEqualTo(0).Because(r.Dump());
     }
 
     [Test]
@@ -217,6 +229,12 @@ public class OperandScreenTests
             static member (-) (a: Mixed, b: Mixed) : Mixed = { Mx = a.Mx - b.Mx }
 
         type Offset = { Off: float }
+        type OffsetAlias = Offset
+
+        type Ledger = { Lg: float }
+          with
+            static member (+) (a: Ledger, o: OffsetAlias) : Ledger = { Lg = a.Lg + o.Off }
+            static member (-) (a: Ledger, b: Ledger) : Ledger = { Lg = a.Lg - b.Lg }
 
         type Amount = { Amt: float }
           with
@@ -250,6 +268,7 @@ public class OperandScreenTests
         let backdate (a: Amount) (o: Offset) = a - o
         let combine (a: Mixed) (b: Mixed) = a + b
         let nudge (a: Mixed) = a + 1.0
+        let post (a: Ledger) (o: Offset) = a + o
         let bump (o: int option) = o.Value + 1
         """;
 
@@ -275,7 +294,8 @@ public class OperandScreenTests
         // `%` → `*` squares it; a type that declares only `+`; points in time, read from a
         // record declared in another file (through an abbreviation too), that subtract to a
         // `TimeSpan`; a type whose `+` and `-` return different types; and a `string + Label`
-        // with no `Label + string` and no `-`; nor `Mixed + float`, which has no `-`.
+        // with no `Label + string` and no `-`; nor `Mixed + float`, which has no `-`; nor
+        // `Ledger + Offset`, declared through an abbreviation, with only `Ledger - Ledger`.
         foreach (var method in new[]
         {
             "scale",
@@ -291,7 +311,8 @@ public class OperandScreenTests
             "apart",
             "prefixed",
             "lateBy",
-            "nudge"
+            "nudge",
+            "post"
         })
         {
             await Assert.That(Arms(method)).IsEmpty().Because($"{method}:\n{r.Dump()}");
