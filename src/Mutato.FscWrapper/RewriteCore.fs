@@ -1504,7 +1504,9 @@ let private comprehensionSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (i
 ///
 /// Found by union-case NAME rather than by a hand-written list of `SynExpr` cases: FCS adds
 /// these over time (`while!` arrived in F# 8), and a case this file has never heard of must
-/// screen itself out rather than reach the user's build as a compile error.
+/// screen itself out rather than reach the user's build as a compile error. `let!`, `use!`
+/// and `and!` are the exception the name cannot see: FCS spells them as a `LetOrUse` with
+/// `IsBang` set, the same case as a plain `let`.
 let private ceConstructSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int * int) list =
     let acc = ResizeArray<int * int>()
 
@@ -1515,6 +1517,9 @@ let private ceConstructSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int
             case.EndsWith("Bang", StringComparison.Ordinal)
             || case.StartsWith("YieldOrReturn", StringComparison.Ordinal)
             || case = "JoinIn"
+            || (match e with
+                | SynExpr.LetOrUse lu -> lu.IsBang
+                | _ -> false)
         then
             let s = offsetAt ft e.Range.StartLine e.Range.StartColumn
             let en = offsetAt ft e.Range.EndLine e.Range.EndColumn
@@ -1570,6 +1575,24 @@ let private joinRelationSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : Has
                 if s >= 0 && en > s then
                     acc.Add(s, en) |> ignore
             | None -> ()
+        | _ -> ()
+
+    acc
+
+/// The `_.` shorthand lambdas, keyed by where their body starts, to (body end, whole lambda).
+/// Their body must stay a member chain on the implied `_` (FS3584), so a schema cannot open at
+/// the body's first character: `_.(if … then … else Trim().StartsWith p)` is not one. See `mkAt`.
+let private shorthandBodies (ft: FileText) (exprs: ResizeArray<SynExpr>) : Dictionary<int, int * Range> =
+    let acc = Dictionary<int, int * Range>()
+
+    for e in exprs do
+        match e with
+        | SynExpr.DotLambda(expr = body; range = m) ->
+            let s = offsetAt ft body.Range.StartLine body.Range.StartColumn
+            let en = offsetAt ft body.Range.EndLine body.Range.EndColumn
+
+            if s >= 0 && en > s then
+                acc[s] <- (en, m)
         | _ -> ()
 
     acc
@@ -2614,6 +2637,7 @@ type private FileScan =
         Comprehensions: (int * int) list
         CeConstructs: (int * int) list
         QueryBodies: (int * int) list
+        ShorthandBodies: Dictionary<int, int * Range>
         JoinRelations: HashSet<int * int>
         Annotations: Annotation list
     }
@@ -2634,6 +2658,16 @@ let private mkAt (cx: FileScan) (mFull: Range) (repls: (Range * string) list) (c
 
     let s = offsetAt ft mFull.StartLine mFull.StartColumn
     let e2 = offsetAt ft mFull.EndLine mFull.EndColumn
+
+    // A site that opens a `_.` shorthand's body takes the `_.` into its slice, so each arm is a
+    // shorthand lambda of its own: `(if … then _.Trim().EndsWith p else _.Trim().StartsWith p)`.
+    // That needs the site to run to the body's end; one that stops short of it (`Trim()` in
+    // `_.Trim().ToUpper()`) has no slice that is both atomic and the site, and is not offered.
+    let mFull, s =
+        match cx.ShorthandBodies.TryGetValue s with
+        | true, (be, mLambda) when be = e2 -> mLambda, offsetAt ft mLambda.StartLine mLambda.StartColumn
+        | true, _ -> mFull, -1
+        | _ -> mFull, s
 
     let declType =
         if s >= 0 then
@@ -3450,6 +3484,7 @@ let private candidatesInFile
             Comprehensions = comprehensions
             CeConstructs = ceConstructs
             QueryBodies = queryBodySpans ft exprs
+            ShorthandBodies = shorthandBodies ft exprs
             JoinRelations = joinRelationSpans ft exprs
             Annotations = annotations
         }

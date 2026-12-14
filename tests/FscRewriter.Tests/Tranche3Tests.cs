@@ -241,6 +241,51 @@ public class Tranche3Tests
     }
 
     [Test]
+    public async Task A_shorthand_lambdas_call_is_swapped_as_a_whole_shorthand_lambda()
+    {
+        // A `_.` body must stay a member chain on the implied `_` (FS3584), so the schema cannot
+        // open after the `_.`; it takes the `_.` in, and each arm is a shorthand of its own. A site
+        // that ends inside the chain (`TrimStart()` in `_.TrimStart().ToUpper()`) has no such
+        // slice and is not offered.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            open System
+
+            module Shorthand =
+                let startsWith (prefix: string) (code: string) : bool =
+                    Some code |> Option.exists _.Trim().StartsWith(prefix, StringComparison.InvariantCulture)
+
+                let shouted (xs: string list) : string list = xs |> List.map _.TrimStart().ToUpper()
+            """);
+
+        var rec = r.Recovery ?? throw new InvalidOperationException(r.Dump());
+        await Assert.That(rec.Kept).IsEqualTo(rec.Collected).Because(r.Dump());
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+
+        var swaps = r.Catalog.Where(m => m.Category == "StringMethod").ToList();
+        await Assert.That(swaps.Select(m => (m.MethodName, m.To)).ToHashSet()
+                .SetEquals([("startsWith", "EndsWith"), ("shouted", "ToLower")]))
+            .IsTrue().Because(r.Dump());
+
+        var swap = swaps.Single(m => m.MethodName == "startsWith");
+        await Assert.That(swap.Replacement).IsEqualTo("_.Trim().EndsWith(prefix, StringComparison.InvariantCulture)")
+            .Because(r.Dump());
+        await Assert.That(swap.LineText[(swap.StartColumn - 1)..].StartsWith("_.Trim()", StringComparison.Ordinal))
+            .IsTrue().Because($"the catalogued span opens on the `_`:\n{r.Dump()}");
+
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+        object?[] args = ["AB", " ABC"];
+        await Assert.That(Snippets.Call(mutated, "Probe.Shorthand", "startsWith", args))
+            .IsEqualTo(Snippets.Call(pristine, "Probe.Shorthand", "startsWith", args));
+
+        using var _ = new Activation(swap.Id);
+        await Assert.That((bool)Snippets.Call(mutated, "Probe.Shorthand", "startsWith", args)!).IsFalse()
+            .Because($"the swap never took effect:\n{r.Dump()}");
+    }
+
+    [Test]
     public async Task A_receiver_that_is_not_the_calls_own_type_drops_without_taking_the_file()
     {
         // The no-op half of row 16 is a whole-span row, so its arm must be type-IDENTICAL to
