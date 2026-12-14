@@ -889,7 +889,7 @@ namespace Mutato
             // (deep pipelines tripping the stack probe, swallowed by dispatch catch-alls).
             if (_activeId[0] == 0)
             {
-                if (_fuelOn[0] && (counter & 63) == 0)
+                if (_fuelOn[0] && (counter & 63) == 0 && (unchecked(++_fuelPending) & FuelBatchMask) == 0)
                 {
                     FuelTick();
                 }
@@ -900,7 +900,7 @@ namespace Mutato
             if ((counter & 63) == 0)
             {
                 _mutantTicks[0]++;
-                if (_fuelOn[0])
+                if (_fuelOn[0] && (unchecked(++_fuelPending) & FuelBatchMask) == 0)
                 {
                     FuelTick();
                 }
@@ -970,6 +970,14 @@ namespace Mutato
 
         // The cell the thread charged last, for which test and since which BeginFuel: most ticks on a thread charge the
         // test the one before did, so they skip the lock.
+        // Units a thread has burned since it last charged a test: naming the test costs more than the unit, so a thread
+        // charges a batch of FuelBatch at a time, to the test running at the batch's end.
+        [ThreadStatic]
+        private static int _fuelPending;
+
+        private const int FuelBatch = 16;
+        private const int FuelBatchMask = FuelBatch - 1;
+
         [ThreadStatic]
         private static string _fuelTest;
 
@@ -1010,7 +1018,7 @@ namespace Mutato
                 _fuelCellEpoch = epoch;
             }
 
-            var burned = Interlocked.Increment(ref cell[0]);
+            var burned = Interlocked.Add(ref cell[0], FuelBatch);
             var max = cell[1];
             if (max > 0 && burned > max && _activeId[0] != 0)
             {
@@ -1469,7 +1477,8 @@ namespace Mutato
             {
                 // Fuel counts a guarded call every 64th, as LoopStep counts a loop's passes, with no mutant active too:
                 // the baseline the budget is set from.
-                if (_fuelOn[0] && (unchecked(++_guardTick) & 63) == 0)
+                if (_fuelOn[0] && (unchecked(++_guardTick) & 63) == 0
+                    && (unchecked(++_fuelPending) & FuelBatchMask) == 0)
                 {
                     FuelTick();
                 }
@@ -1481,7 +1490,7 @@ namespace Mutato
             // long-lived warm thread can pass int.MaxValue calls. The low six bits wrap cleanly.
             if ((unchecked(++_guardTick) & 63) == 0)
             {
-                if (_fuelOn[0])
+                if (_fuelOn[0] && (unchecked(++_fuelPending) & FuelBatchMask) == 0)
                 {
                     FuelTick();
                 }
