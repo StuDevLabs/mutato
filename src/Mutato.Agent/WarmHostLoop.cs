@@ -263,6 +263,16 @@ internal static class WarmHostLoop
                 w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
             }
         }
+        // The infection screen, where the build wove one: each screened mutant with the tests it was infected in.
+        var infection = MutantContext.Infection;
+        if (infection.Count > 0)
+        {
+            using var w = new StreamWriter(covFile + ".infect", false, WorkerProtocol.Utf8);
+            foreach (var (mid, uids) in infection)
+            {
+                w.WriteLine(uids.Count == 0 ? $"{mid}" : $"{mid}\t{string.Join("\t", uids)}");
+            }
+        }
         // Per-case baseline durations -> adaptive per-mutant timeout. Invariant, not the
         // ambient culture: this half runs inside the target's test process, which is free
         // to set DefaultThreadCurrentCulture, while CoverageMap reads it back in the CLI's.

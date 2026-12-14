@@ -101,7 +101,8 @@ sealed partial class SchemataRewriter
                 (ExpressionSyntax)BinaryExpression(m.op, m.Item3, m.Item4),
                 $"{node.OperatorToken.Text}  ->  {OpText(m.op)}",
                 $"{node.Left} {OpText(m.op)} {node.Right}")).ToList();
-        return Schemata(node, rewritten, mutants);
+        return ScreenedBinary(node, rewritten, ops.Concat(bitwiseOps).ToList(), mutants)
+            ?? Schemata(node, rewritten, mutants);
     }
 
     // Would `left op right` be a constant csc refuses to fold? Integral results are folded

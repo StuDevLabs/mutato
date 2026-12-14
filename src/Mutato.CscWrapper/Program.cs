@@ -134,7 +134,8 @@ try
         new RewriteOptions(typeMatches, request.Gated, numericLiterals, dataDetail,
             IgnoreMethods: request.IgnoreMethods,
             AwaitGuard: request.AwaitGuard,
-            Guards: EnvKnobs.NoGuards.Value != "1"),
+            Guards: EnvKnobs.NoGuards.Value != "1",
+            Screen: EnvKnobs.Screen.Value is { Length: > 0 }),
         Log, ledger);
     Log(
         $"[csc-mutato] phase rewrite {phase.ElapsedMilliseconds}ms ({userSources.Count} files in scope, {mutatedTrees.Count} touched)");

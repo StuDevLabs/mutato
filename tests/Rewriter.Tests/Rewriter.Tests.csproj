@@ -25,6 +25,7 @@
     <Compile Include="..\..\src\Shared\Exclusions.cs" Link="Shared\Exclusions.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\SchemataRewriter.cs" Link="Rewrite\SchemataRewriter.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Binary.cs" Link="Rewrite\Binary.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Screen.cs" Link="Rewrite\Screen.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Literals.cs" Link="Rewrite\Literals.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\DataTables.cs" Link="Rewrite\DataTables.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Unary.cs" Link="Rewrite\Unary.cs" />

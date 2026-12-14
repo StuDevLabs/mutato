@@ -61,6 +61,9 @@ namespace Mutato
         // ... on this async flow: work a type initializer starts and waits for (Task.Run, Parallel.For) runs under it too
         private static readonly AsyncLocal<int> _typeInitDepth;
         private static readonly bool[][] _typeInitMarked; // box: mutantId -> TypeInit already recorded this pass
+        private static readonly Dictionary<int, HashSet<string>> _infected; // screened mutantId -> tests it was infected in
+        private static readonly bool[][] _screenSeen; // box: mutantId -> its screen ran in the coverage pass
+        private static readonly int[][] _screenOpen; // box: mutantId -> short-circuit evaluations entered, not finished
 
         static MutantContext()
         {
@@ -157,6 +160,13 @@ namespace Mutato
                     cells["MutantTicks"] = new long[1];
                 }
 
+                if (!cells.ContainsKey("Infected"))
+                {
+                    cells["Infected"] = new Dictionary<int, HashSet<string>>();
+                    cells["ScreenSeen"] = new bool[1][];
+                    cells["ScreenOpen"] = new int[1][];
+                }
+
                 if (!cells.ContainsKey("TypeInitActive"))
                 {
                     cells["TypeInitActive"] = new int[1];
@@ -190,6 +200,9 @@ namespace Mutato
             _typeInitActive = (int[])cells["TypeInitActive"];
             _typeInitDepth = (AsyncLocal<int>)cells["TypeInitFlow"];
             _typeInitMarked = (bool[][])cells["TypeInitMarked"];
+            _infected = (Dictionary<int, HashSet<string>>)cells["Infected"];
+            _screenSeen = (bool[][])cells["ScreenSeen"];
+            _screenOpen = (int[][])cells["ScreenOpen"];
             _idBase = ReadIdBase();
         }
 
@@ -782,6 +795,9 @@ namespace Mutato
             lock (_gate)
             {
                 _coverage.Clear();
+                _infected.Clear();
+                _screenSeen[0] = null;
+                _screenOpen[0] = null;
                 Interlocked.Increment(ref _coverageEpoch[0]);
                 _seen[0] = null;
                 _typeInitMarked[0] = null;
@@ -789,6 +805,336 @@ namespace Mutato
                 // A hit that read the old array before the null still compares against the generation:
                 // move it past every stamp in that array.
                 NextGeneration();
+            }
+        }
+
+        // ---- Infection screen (spike) ------------------------------------------------------
+        // A screened site binds its operands once, and while the coverage pass runs (no mutant active), works out each
+        // of its mutants' values beside the original's. A mutant whose value never differs from the original's in any
+        // test leaves every execution as it was, so no test can kill it; one that differs and still survives was seen by
+        // no assertion. Only built by csc-mutato with MUTATO_SCREEN set.
+
+        /// <summary>Recorded beside the tests of a screened mutant when infection was assumed rather than seen: a
+        /// short-circuit swap that would evaluate an operand the original skips. Not a test id.</summary>
+        public const string Assumed = "?";
+
+        /// <summary>True while the coverage pass records which tests reach each mutant, with no mutant active.</summary>
+        public static bool Screening => _recording[0] && !_seenOnly[0] && _activeId[0] == 0;
+
+        public static T Screen<A, T>(int firstId, A a, Func<A, T> orig, Func<A, T> m1)
+        {
+            return Screen(firstId, a, orig, m1, null, null);
+        }
+
+        public static T Screen<A, T>(int firstId, A a, Func<A, T> orig, Func<A, T> m1, Func<A, T> m2)
+        {
+            return Screen(firstId, a, orig, m1, m2, null);
+        }
+
+        // The original runs here too, so a site whose original throws is judged as well: a mutant that returns, or
+        // throws something else, is infected there. The original's exception then goes on as it would have.
+        public static T Screen<A, T>(int firstId, A a, Func<A, T> orig, Func<A, T> m1, Func<A, T> m2, Func<A, T> m3)
+        {
+            T value = default(T);
+            Exception error = null;
+            try
+            {
+                value = orig(a);
+            }
+            catch (Exception e)
+            {
+                error = e;
+            }
+
+            Func<A, T>[] mutants = { m1, m2, m3 };
+            for (int i = 0; i < mutants.Length && mutants[i] != null; i++)
+            {
+                bool infected;
+                try
+                {
+                    var m = mutants[i](a);
+                    infected = error != null || !SameValue(value, m);
+                }
+                catch (Exception e)
+                {
+                    infected = error == null || e.GetType() != error.GetType();
+                }
+
+                Infect(firstId + i, infected, false);
+            }
+
+            if (error != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+            }
+
+            return value;
+        }
+
+        public static T Screen<A, B, T>(int firstId, A a, B b, Func<A, B, T> orig, Func<A, B, T> m1)
+        {
+            return Screen(firstId, a, b, orig, m1, null, null);
+        }
+
+        public static T Screen<A, B, T>(int firstId, A a, B b, Func<A, B, T> orig, Func<A, B, T> m1,
+            Func<A, B, T> m2)
+        {
+            return Screen(firstId, a, b, orig, m1, m2, null);
+        }
+
+        public static T Screen<A, B, T>(int firstId, A a, B b, Func<A, B, T> orig, Func<A, B, T> m1,
+            Func<A, B, T> m2, Func<A, B, T> m3)
+        {
+            T value = default(T);
+            Exception error = null;
+            try
+            {
+                value = orig(a, b);
+            }
+            catch (Exception e)
+            {
+                error = e;
+            }
+
+            Func<A, B, T>[] mutants = { m1, m2, m3 };
+            for (int i = 0; i < mutants.Length && mutants[i] != null; i++)
+            {
+                bool infected;
+                try
+                {
+                    var m = mutants[i](a, b);
+                    infected = error != null || !SameValue(value, m);
+                }
+                catch (Exception e)
+                {
+                    infected = error == null || e.GetType() != error.GetType();
+                }
+
+                Infect(firstId + i, infected, false);
+            }
+
+            if (error != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+            }
+
+            return value;
+        }
+
+        /// <summary>Called just before a short-circuit site evaluates the operand its mutant skips. That operand may
+        /// throw, which the mutant would not: an evaluation that never reaches <see cref="ScreenValue"/> leaves its
+        /// mutant counted infected. Always true.</summary>
+        public static bool ScreenEnter(int id)
+        {
+            try
+            {
+                var global = id + _idBase;
+                if ((uint)global < MemoCap)
+                {
+                    lock (_gate)
+                    {
+                        var counts = _screenOpen[0];
+                        if (counts == null || global >= counts.Length)
+                        {
+                            Array.Resize(ref counts, Math.Max(1024, global * 2));
+                            _screenOpen[0] = counts;
+                        }
+
+                        counts[global]++;
+                    }
+                }
+            }
+            catch
+            {
+                // Screening must not change what the code under test does.
+            }
+
+            return true;
+        }
+
+        /// <summary>A short-circuit swap whose mutant value is known without evaluating anything the original skips:
+        /// <c>a &amp;&amp; b</c> with <c>a</c> true is <c>b</c>, and its <c>a || b</c> is true.</summary>
+        public static bool ScreenValue(int id, bool orig, bool mutant)
+        {
+            try
+            {
+                var global = id + _idBase;
+                if ((uint)global < MemoCap)
+                {
+                    lock (_gate)
+                    {
+                        var counts = _screenOpen[0];
+                        if (counts != null && global < counts.Length)
+                        {
+                            counts[global]--;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Screening must not change what the code under test does.
+            }
+
+            Infect(id, orig != mutant, false);
+            return orig;
+        }
+
+        /// <summary>A short-circuit swap whose mutant would evaluate the operand the original skipped: counted infected.
+        /// </summary>
+        public static bool ScreenAssumed(int id, bool orig)
+        {
+            Infect(id, true, true);
+            return orig;
+        }
+
+        // The same value to every reader: NaN is NaN whatever its payload, but -0.0 is not 0.0 (1 / x tells them apart),
+        // and 1.0m is not 1.00m (ToString does).
+        private static bool SameValue<T>(T x, T y)
+        {
+            if (x is double dx && y is double dy)
+            {
+                return double.IsNaN(dx)
+                    ? double.IsNaN(dy)
+                    : BitConverter.DoubleToInt64Bits(dx) == BitConverter.DoubleToInt64Bits(dy);
+            }
+
+            if (x is float fx && y is float fy)
+            {
+                return float.IsNaN(fx)
+                    ? float.IsNaN(fy)
+                    : BitConverter.DoubleToInt64Bits(fx) == BitConverter.DoubleToInt64Bits(fy);
+            }
+
+            if (x is decimal mx && y is decimal my)
+            {
+                var bx = decimal.GetBits(mx);
+                var by = decimal.GetBits(my);
+                return bx[0] == by[0] && bx[1] == by[1] && bx[2] == by[2] && bx[3] == by[3];
+            }
+
+            return EqualityComparer<T>.Default.Equals(x, y);
+        }
+
+        [ThreadStatic]
+        private static string[] _infectMemo;
+        [ThreadStatic]
+        private static int _infectMemoEpoch;
+
+        // Must not throw: it runs inside the code under test.
+        private static void Infect(int localId, bool infected, bool assumed)
+        {
+            try
+            {
+                var id = localId + _idBase;
+                if ((uint)id >= MemoCap)
+                {
+                    return;
+                }
+
+                var seen = _screenSeen[0];
+                if (seen == null || id >= seen.Length || !seen[id])
+                {
+                    lock (_gate)
+                    {
+                        seen = _screenSeen[0];
+                        if (seen == null || id >= seen.Length)
+                        {
+                            Array.Resize(ref seen, Math.Max(1024, id * 2));
+                            _screenSeen[0] = seen;
+                        }
+
+                        seen[id] = true;
+                    }
+                }
+
+                if (!infected)
+                {
+                    return;
+                }
+
+                var test = ResolveTest(out _);
+                var memo = _infectMemo ?? (_infectMemo = new string[1024]);
+                var epoch = Volatile.Read(ref _coverageEpoch[0]);
+                if (_infectMemoEpoch != epoch)
+                {
+                    Array.Clear(memo, 0, memo.Length);
+                    _infectMemoEpoch = epoch;
+                }
+
+                if (id >= memo.Length)
+                {
+                    int size = memo.Length;
+                    while (size <= id)
+                    {
+                        size *= 2;
+                    }
+
+                    Array.Resize(ref memo, size);
+                    _infectMemo = memo;
+                }
+
+                if (!assumed && string.Equals(memo[id], test))
+                {
+                    return;
+                }
+
+                lock (_gate)
+                {
+                    if (!_infected.TryGetValue(id, out var set))
+                    {
+                        _infected[id] = set = new HashSet<string>();
+                    }
+
+                    set.Add(test);
+                    if (assumed)
+                    {
+                        set.Add(Assumed);
+                    }
+                }
+
+                if (!assumed)
+                {
+                    memo[id] = test;
+                }
+            }
+            catch
+            {
+                // Screening must not change what the code under test does.
+            }
+        }
+
+        /// <summary>Every mutant whose screen ran, with the tests it was infected in: an empty set means never infected.
+        /// </summary>
+        public static IReadOnlyDictionary<int, HashSet<string>> Infection
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    var result = new Dictionary<int, HashSet<string>>();
+                    var seen = _screenSeen[0];
+                    if (seen != null)
+                    {
+                        for (int id = 0; id < seen.Length; id++)
+                        {
+                            if (seen[id])
+                            {
+                                HashSet<string> tests;
+                                result[id] = _infected.TryGetValue(id, out tests)
+                                    ? new HashSet<string>(tests)
+                                    : new HashSet<string>();
+                                var open = _screenOpen[0];
+                                if (open != null && id < open.Length && open[id] != 0)
+                                {
+                                    result[id].Add(Assumed);
+                                }
+                            }
+                        }
+                    }
+
+                    return result;
+                }
             }
         }
 

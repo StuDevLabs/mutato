@@ -321,6 +321,18 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         var baseline = Baseline;
         Data = CoverageMap.Load(baseline.CovFile);
         var coverage = Data;
+        // SPIKE: keep the coverage map and the infection screen for the screen's analysis.
+        if (EnvKnobs.ScreenDump.Value is { Length: > 0 } dump)
+        {
+            Directory.CreateDirectory(dump);
+            var stem = Path.Combine(dump,
+                $"{(suite.Name.Length > 0 ? suite.Name : Path.GetFileNameWithoutExtension(suite.Tests))}-{Environment.ProcessId}");
+            File.Copy(baseline.CovFile, stem + ".cov", overwrite: true);
+            if (File.Exists(baseline.CovFile + ".infect"))
+            {
+                File.Copy(baseline.CovFile + ".infect", stem + ".infect", overwrite: true);
+            }
+        }
         // The lanes and cold runs memory has room for: fewer lanes where a test process grows too far for the
         // run's own concurrency to fit. Sized here, before anything reads the lane count; said with the slow-test
         // note, last before the sweep.
