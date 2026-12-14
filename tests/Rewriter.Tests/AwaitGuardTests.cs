@@ -555,6 +555,129 @@ public class AwaitGuardTests
         await Assert.That(Mutato.MutantContext.GuardFiredCount).IsEqualTo(before);
     }
 
+    // The bail's poison re-arms a deadline that has already fired. A guard parked on it then fires on the pool after the
+    // re-arm, and must still count: a test that catches MutationTimeoutException and passes is a timeout only by the
+    // count.
+    [Test]
+    public async Task A_guard_firing_after_the_poison_still_counts()
+    {
+        var never = new TaskCompletionSource<int>();
+        Mutato.MutantContext.ActiveId = 1;
+        Mutato.MutantContext.ArmDeadline(10_000);
+        var before = Mutato.MutantContext.GuardFiredCount;
+        Exception? thrown = null;
+        try
+        {
+            var guarded = Mutato.MutantContext.Guard(never.Task);
+            // Held over the firing and the poison: the guard counts under this lock, so it counts after the poison.
+            var countLock = Cells()["GuardFired"];
+            lock (countLock)
+            {
+                Mutato.MutantContext.ArmDeadline(1);
+                var fired = Mutato.MutantContext.DeadlineToken;
+                SpinWait.SpinUntil(() => fired.IsCancellationRequested, 5000);
+                Mutato.MutantContext.ArmDeadline(1);
+            }
+
+            try
+            {
+                await guarded.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (Exception e)
+            {
+                thrown = e;
+            }
+        }
+        finally
+        {
+            Mutato.MutantContext.DisarmDeadline();
+            Mutato.MutantContext.ActiveId = 0;
+        }
+
+        await Assert.That(thrown?.GetType().Name).IsEqualTo("MutationTimeoutException").Because($"{thrown}");
+        await Assert.That(Mutato.MutantContext.GuardFiredCount).IsEqualTo(before + 1);
+    }
+
+    // A deadline that fired stays fired for the rest of its run: a later arm within the run (a case starting or
+    // finishing) doesn't give the run's tests back a token that hasn't.
+    [Test]
+    public async Task A_fired_deadline_stays_fired_until_its_run_is_disarmed()
+    {
+        Mutato.MutantContext.ActiveId = 1;
+        try
+        {
+            Mutato.MutantContext.ArmDeadline(1);
+            var fired = Mutato.MutantContext.DeadlineToken;
+            await WhenCancelled(fired);
+            Mutato.MutantContext.ArmDeadline(10_000);
+
+            await Assert.That(Mutato.MutantContext.DeadlineToken).IsEqualTo(fired);
+            await Assert.That(Mutato.MutantContext.Checkpoint).Throws<Mutato.MutationTimeoutException>();
+        }
+        finally
+        {
+            Mutato.MutantContext.DisarmDeadline();
+            Mutato.MutantContext.ActiveId = 0;
+        }
+
+        Mutato.MutantContext.ArmDeadline(10_000);
+        try
+        {
+            await Assert.That(Mutato.MutantContext.DeadlineToken.IsCancellationRequested).IsFalse();
+        }
+        finally
+        {
+            Mutato.MutantContext.DisarmDeadline();
+        }
+    }
+
+    // A guard reads the armed source and then its token, with no lock, on a test's thread or on a flow the last run
+    // left behind. A source a re-arm moves off, within the run or for the next one, may still be read and registered
+    // on: disposed, its token throws ObjectDisposedException in the target's code, and a registration made as it is
+    // disposed mid-cancel is dropped, so the guard never wakes.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_re_arm_leaves_the_source_it_moves_off_usable(bool nextRun)
+    {
+        Mutato.MutantContext.ActiveId = 1;
+        try
+        {
+            Mutato.MutantContext.ArmDeadline(nextRun ? 10_000 : 1);
+            var old = ArmedSource();
+            if (nextRun)
+            {
+                Mutato.MutantContext.DisarmDeadline();
+            }
+            else
+            {
+                await WhenCancelled(old.Token);
+            }
+
+            Mutato.MutantContext.ArmDeadline(1);
+
+            await Assert.That(() => old.Token).ThrowsNothing();
+        }
+        finally
+        {
+            Mutato.MutantContext.DisarmDeadline();
+            Mutato.MutantContext.ActiveId = 0;
+        }
+    }
+
+    private static Dictionary<string, object> Cells() =>
+        (Dictionary<string, object>)AppDomain.CurrentDomain.GetData("Mutato.MutantState.v2")!;
+
+    private static CancellationTokenSource ArmedSource() => ((CancellationTokenSource?[])Cells()["DeadlineCts"])[0]!;
+
+    private static Task WhenCancelled(CancellationToken token) =>
+        Task.Delay(Timeout.Infinite, token).ContinueWith(
+                _ =>
+                {
+                },
+                TaskScheduler.Default)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
     // A task that completed before the deadline fired keeps its result, even when its
     // forwarding continuation was still queued (RunContinuationsAsynchronously) as the deadline
     // cancelled it.
