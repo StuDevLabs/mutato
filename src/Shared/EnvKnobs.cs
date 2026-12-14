@@ -240,7 +240,18 @@ internal static class EnvKnobs
         "=1 turns on the F# typed-AST tier (M6), off by default since Aug",
         new(2027, 3, 31));
 
+    public static readonly Knob Fuel = new(
+        "MUTATO_FUEL",
+        KnobKind.KillSwitch,
+        "The fuel budget prototype (#981): observe logs fuel, k,c stops a test past k times its own fuel plus c; needs MUTATO_FUEL_LOG",
+        new(2027, 3, 31));
+
     // Diagnostics.
+    public static readonly Knob FuelLog = new(
+        "MUTATO_FUEL_LOG",
+        KnobKind.Diagnostic,
+        "A folder for the fuel budget's baseline and per-worker logs (#981)",
+        new(2027, 3, 31));
     public static readonly Knob Trace = new(
         "MUTATO_TRACE",
         KnobKind.Diagnostic,

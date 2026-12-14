@@ -61,6 +61,12 @@ namespace Mutato
         // ... on this async flow: work a type initializer starts and waits for (Task.Run, Parallel.For) runs under it too
         private static readonly AsyncLocal<int> _typeInitDepth;
         private static readonly bool[][] _typeInitMarked; // box: mutantId -> TypeInit already recorded this pass
+        private static readonly bool[] _fuelOn; // count fuel per test, with or without an active mutant
+        private static readonly Dictionary<string, long[]>[] _fuel; // box: test id -> { ticks, limit (0 = none) }
+        private static readonly Dictionary<string, long>[] _fuelLimits; // box: test id -> limit; null = count only
+        private static readonly int[] _fuelEpoch; // bumped by BeginFuel, so a thread's cached cell is dropped
+        private static readonly int[] _fuelFired; // MutationFuelException throws, process-wide
+        private static readonly string[] _fuelFiredTest; // box: the test the latest one fired in
 
         static MutantContext()
         {
@@ -163,6 +169,16 @@ namespace Mutato
                     cells["TypeInitFlow"] = new AsyncLocal<int>();
                     cells["TypeInitMarked"] = new bool[1][];
                 }
+
+                if (!cells.ContainsKey("FuelOn"))
+                {
+                    cells["FuelOn"] = new bool[1];
+                    cells["Fuel"] = new Dictionary<string, long[]>[] { new Dictionary<string, long[]>() };
+                    cells["FuelLimits"] = new Dictionary<string, long>[1];
+                    cells["FuelEpoch"] = new int[1];
+                    cells["FuelFired"] = new int[1];
+                    cells["FuelFiredTest"] = new string[1];
+                }
             }
             _activeId = (int[])cells["ActiveId"];
             _hostActive = (bool[])cells["HostActive"];
@@ -190,6 +206,12 @@ namespace Mutato
             _typeInitActive = (int[])cells["TypeInitActive"];
             _typeInitDepth = (AsyncLocal<int>)cells["TypeInitFlow"];
             _typeInitMarked = (bool[][])cells["TypeInitMarked"];
+            _fuelOn = (bool[])cells["FuelOn"];
+            _fuel = (Dictionary<string, long[]>[])cells["Fuel"];
+            _fuelLimits = (Dictionary<string, long>[])cells["FuelLimits"];
+            _fuelEpoch = (int[])cells["FuelEpoch"];
+            _fuelFired = (int[])cells["FuelFired"];
+            _fuelFiredTest = (string[])cells["FuelFiredTest"];
             _idBase = ReadIdBase();
         }
 
@@ -867,12 +889,21 @@ namespace Mutato
             // (deep pipelines tripping the stack probe, swallowed by dispatch catch-alls).
             if (_activeId[0] == 0)
             {
+                if (_fuelOn[0] && (counter & 63) == 0)
+                {
+                    FuelTick();
+                }
+
                 return;
             }
 
             if ((counter & 63) == 0)
             {
                 _mutantTicks[0]++;
+                if (_fuelOn[0])
+                {
+                    FuelTick();
+                }
             }
 
             if (counter > _loopBudget[0])
@@ -887,6 +918,105 @@ namespace Mutato
             if ((counter & 1023) == 0)
             {
                 Checkpoint();
+            }
+        }
+
+        // ---- Fuel (deterministic work budget) ------------------------------------
+        // Every 64th pass of a woven loop and every 64th guarded call on a thread is one unit of fuel, charged to the
+        // test that runs it (as coverage names tests). A host that turns fuel on counts it in the coverage pass, with no
+        // mutant active, and in each mutant's run; a run given limits ends a test whose fuel passes its own, whatever
+        // the clock or the box's load says. Woven code only: blocked waits and work in unwoven code burn no fuel.
+
+        /// <summary>Count fuel per test. Off: nothing is counted and no limit is checked.</summary>
+        public static bool FuelOn
+        {
+            get => _fuelOn[0]; set => _fuelOn[0] = value;
+        }
+
+        /// <summary>Starts counting afresh. <paramref name="limits"/> gives each test the fuel it may burn before it
+        /// is stopped with <see cref="MutationFuelException"/>; a test not in it, and every test when it is null, is
+        /// only counted.</summary>
+        public static void BeginFuel(Dictionary<string, long> limits)
+        {
+            lock (_gate)
+            {
+                _fuel[0] = new Dictionary<string, long[]>(StringComparer.Ordinal);
+                _fuelLimits[0] = limits;
+                Interlocked.Increment(ref _fuelEpoch[0]);
+            }
+        }
+
+        /// <summary>The fuel each test has burned since <see cref="BeginFuel"/>.</summary>
+        public static Dictionary<string, long> FuelSnapshot()
+        {
+            lock (_gate)
+            {
+                var copy = new Dictionary<string, long>(_fuel[0].Count, StringComparer.Ordinal);
+                foreach (var kv in _fuel[0])
+                {
+                    copy[kv.Key] = Volatile.Read(ref kv.Value[0]);
+                }
+
+                return copy;
+            }
+        }
+
+        /// <summary>How many times a test's fuel limit has thrown <see cref="MutationFuelException"/> in this process.
+        /// </summary>
+        public static int FuelFiredCount => Volatile.Read(ref _fuelFired[0]);
+
+        /// <summary>The test the latest <see cref="MutationFuelException"/> was thrown in.</summary>
+        public static string FuelFiredTest => Volatile.Read(ref _fuelFiredTest[0]);
+
+        // The cell the thread charged last, for which test and since which BeginFuel: most ticks on a thread charge the
+        // test the one before did, so they skip the lock.
+        [ThreadStatic]
+        private static string _fuelTest;
+
+        [ThreadStatic]
+        private static long[] _fuelCell;
+
+        [ThreadStatic]
+        private static int _fuelCellEpoch;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void FuelTick()
+        {
+            var test = ResolveTest(out _);
+            var cell = _fuelCell;
+            var epoch = Volatile.Read(ref _fuelEpoch[0]);
+            if (cell == null || _fuelCellEpoch != epoch || !ReferenceEquals(_fuelTest, test)
+                && !string.Equals(_fuelTest, test, StringComparison.Ordinal))
+            {
+                lock (_gate)
+                {
+                    epoch = _fuelEpoch[0];
+                    if (!_fuel[0].TryGetValue(test, out cell))
+                    {
+                        long limit = 0;
+                        var limits = _fuelLimits[0];
+                        if (limits != null)
+                        {
+                            limits.TryGetValue(test, out limit);
+                        }
+
+                        cell = new long[] { 0, limit };
+                        _fuel[0][test] = cell;
+                    }
+                }
+
+                _fuelTest = test;
+                _fuelCell = cell;
+                _fuelCellEpoch = epoch;
+            }
+
+            var burned = Interlocked.Increment(ref cell[0]);
+            var max = cell[1];
+            if (max > 0 && burned > max && _activeId[0] != 0)
+            {
+                Interlocked.Increment(ref _fuelFired[0]);
+                Volatile.Write(ref _fuelFiredTest[0], test);
+                throw new MutationFuelException(burned, max);
             }
         }
 
@@ -1337,6 +1467,13 @@ namespace Mutato
         {
             if (_activeId[0] == 0)
             {
+                // Fuel counts a guarded call every 64th, as LoopStep counts a loop's passes, with no mutant active too:
+                // the baseline the budget is set from.
+                if (_fuelOn[0] && (unchecked(++_guardTick) & 63) == 0)
+                {
+                    FuelTick();
+                }
+
                 return; // see LoopStep — guards only protect runs with a live mutant
             }
 
@@ -1344,6 +1481,11 @@ namespace Mutato
             // long-lived warm thread can pass int.MaxValue calls. The low six bits wrap cleanly.
             if ((unchecked(++_guardTick) & 63) == 0)
             {
+                if (_fuelOn[0])
+                {
+                    FuelTick();
+                }
+
                 Checkpoint();
             }
 
@@ -1551,6 +1693,18 @@ namespace Mutato
     public sealed class MutationTimeoutException : Exception
     {
         public MutationTimeoutException() : base("Mutation exceeded the cooperative time budget.")
+        {
+        }
+    }
+
+    /// <summary>Thrown by the fuel check (<see cref="MutantContext.BeginFuel"/>) when a test burns more woven-loop and
+    /// guarded-call work than its limit, set from its own fuel with no mutant active. Load can't move it: the same mutant
+    /// burns the same fuel on any box.</summary>
+    public sealed class MutationFuelException : Exception
+    {
+        public MutationFuelException(long burned, long limit) : base(
+            "Mutation burned " + burned + " fuel in one test, past its limit of " + limit
+            + " (likely an infinite or runaway loop).")
         {
         }
     }
