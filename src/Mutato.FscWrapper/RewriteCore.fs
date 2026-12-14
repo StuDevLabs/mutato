@@ -41,6 +41,26 @@ open FSharp.Compiler.Tokenization
 
 // ---------- typed tier (docs/FSHARP-TYPED-TIER-COST.md §5) ----------
 
+/// An arithmetic operator a type declares: its compiled name, and the types of its two operands
+/// and of its result, each `None` where the declaration leaves it to inference.
+type OperatorSignature =
+    {
+        Name: string
+        Left: string option
+        Right: string option
+        Result: string option
+    }
+
+    /// Could `other` stand where this one does: same operands, same result? A type the
+    /// declaration leaves out matches any.
+    member s.SameShape(other: OperatorSignature) =
+        let same a b =
+            match a, b with
+            | Some a, Some b -> a = b
+            | _ -> true
+
+        same s.Left other.Left && same s.Right other.Right && same s.Result other.Result
+
 /// What an arithmetic operand is, as far as the operator swap's arm cares: whether
 /// `+`/`-`, `*`/`/` and `%` exchange on it and keep the site's type. Both tiers answer it: the
 /// typed tier from the checker, the syntactic one from what the project spells out
@@ -58,7 +78,7 @@ type OperandKind =
     /// `string` or `char`: `+` concatenates and nothing else applies.
     | Text
     /// Any other type, with the arithmetic operators (`op_Addition`, …) it declares.
-    | Declared of operators: Set<string>
+    | Declared of operators: Set<OperatorSignature>
 
 /// Per-file symbol-use index from ONE whole-project `ParseAndCheckProject`, keyed by the
 /// use's start position — which is what every syntactic candidate already has in hand.
@@ -325,7 +345,7 @@ let private arithmeticOperatorNames =
 /// The operand kind of a type the checker resolved, or `None` for a generic parameter, a
 /// function, a tuple or anything it cannot name. `declaredOperators` reads a type's
 /// arithmetic operators once per type definition.
-let internal operandKindOfType (declaredOperators: FSharpEntity -> Set<string>) (t: FSharpType) =
+let internal operandKindOfType (declaredOperators: FSharpEntity -> Set<OperatorSignature>) (t: FSharpType) =
     try
         let t = stripAbbreviations t
 
@@ -570,7 +590,7 @@ type private TypeDecl =
     /// `type Cents = int64`: the right-hand side.
     | Abbreviation of SynType
     /// A record, union or class, with the arithmetic operators it declares.
-    | Defined of operators: Set<string>
+    | Defined of operators: Set<OperatorSignature>
 
 /// The type declarations of the whole project, read from every source before any file is
 /// collected: what lets the syntactic tier read a record field or a type that another file
@@ -596,15 +616,46 @@ let private addProjectDecls (decls: ProjectDecls) (input: ParsedInput) =
         | true, xs -> xs.Add v
         | _ -> d.[key] <- ResizeArray [ v ]
 
+    // A type as spelled, the key two of the same declaration's operators are compared by.
+    let rec spelled (ty: SynType) =
+        match ty with
+        | SynType.Paren(inner, _) -> spelled inner
+        | SynType.LongIdent(SynLongIdent(ids, _, _)) when not ids.IsEmpty ->
+            Some(ids |> List.map (fun i -> i.idText) |> String.concat ".")
+        | SynType.App(typeName = name; typeArgs = args) ->
+            match spelled name, args |> List.map spelled with
+            | Some n, parts when parts |> List.forall Option.isSome ->
+                Some(n + "<" + (parts |> List.choose id |> String.concat ",") + ">")
+            | _ -> None
+        | _ -> None
+
+    let parameter (p: SynPat) =
+        match p with
+        | SynPat.Typed(targetType = ty) -> spelled ty
+        | _ -> None
+
     let operators (members: SynMemberDefn list) =
         members
         |> List.choose (fun m ->
             match m with
             | SynMemberDefn.Member(
-                memberDefn = SynBinding(headPat = SynPat.LongIdent(longDotId = SynLongIdent(ids, _, _)))) when
+                memberDefn = SynBinding(
+                    headPat = SynPat.LongIdent(longDotId = SynLongIdent(ids, _, _); argPats = args); returnInfo = ri)) when
                 not ids.IsEmpty && arithmeticOperatorNames.Contains (List.last ids).idText
                 ->
-                Some (List.last ids).idText
+                let left, right =
+                    match args with
+                    | SynArgPats.Pats [ SynPat.Paren(SynPat.Tuple(elementPats = [ l; r ]), _) ] ->
+                        parameter l, parameter r
+                    | _ -> None, None
+
+                Some
+                    {
+                        Name = (List.last ids).idText
+                        Left = left
+                        Right = right
+                        Result = ri |> Option.bind (fun (SynBindingReturnInfo(typeName = ty)) -> spelled ty)
+                    }
             | _ -> None)
         |> Set.ofList
 
@@ -2134,21 +2185,22 @@ type private AnnotationReach =
     | Value = 1
     | Field = 2
 
-/// A name annotated with a type, and the span where that annotation is the name's. `Type` is the
-/// annotated type, `None` for a function whose parameter and result are annotated apart;
-/// `Endomorphism` says the name is a function annotated as `A -> A` for a concrete `A`.
+/// A name a binder introduces, and the span where that binder is the name's. `Type` is the
+/// annotated type, `None` for a binder with no annotation and for a function whose parameter
+/// and result are annotated apart; `Endomorphism` is `A` for a function annotated as `A -> A`
+/// for a concrete `A`.
 type private Annotation =
     {
         Name: string
         Type: SynType option
-        Endomorphism: bool
+        Endomorphism: string option
         Start: int
         End: int
     }
 
 let private annotationScopes
     (bindings: ResizeArray<Scope>)
-    (annotated: ResizeArray<string * SynType option * bool * AnnotationReach * int * int>)
+    (annotated: ResizeArray<string * SynType option * string option * AnnotationReach * int * int>)
     : Annotation list =
     let innermost (holds: Scope -> bool) =
         bindings
@@ -2175,15 +2227,26 @@ let private annotationScopes
             }
     ]
 
-/// The annotation of `name` used at `m`: the innermost one that reaches it, so a shadowing one
-/// of another type wins.
+/// The binder of `name` used at `m`: the innermost one that reaches it, so a shadowing binder
+/// wins, and with no annotation says nothing of the name's type. Two binders that reach just
+/// as far (a parameter and a pattern in its body) cannot be told apart, so they say nothing.
 let private annotationAt (ft: FileText) (annotations: Annotation list) (name: string) (m: Range) =
     let off = offsetAt ft m.StartLine m.StartColumn
 
-    annotations
-    |> List.filter (fun a -> a.Name = name && a.Start <= off && off <= a.End)
-    |> List.sortBy (fun a -> a.End - a.Start)
-    |> List.tryHead
+    match
+        annotations
+        |> List.filter (fun a -> a.Name = name && a.Start <= off && off <= a.End)
+        |> List.sortBy (fun a -> a.End - a.Start)
+    with
+    | [] -> None
+    | [ a ] -> Some a
+    | a :: b :: _ when b.End - b.Start > a.End - a.Start -> Some a
+    | a :: _ ->
+        Some
+            { a with
+                Type = None
+                Endomorphism = None
+            }
 
 /// The source of a type annotation with its whitespace and outer parentheses removed: the
 /// syntactic tier's test for two annotations naming the same type.
@@ -2206,17 +2269,22 @@ let private typeText (ft: FileText) (ty: SynType) =
         else
             t
 
-/// Does annotating a parameter `a` and a result `r` make the function `A -> A`? Only for a
-/// concrete `A`: a function of `'a -> 'a` is the identity, which swaps to an equivalent mutant.
-let private sameConcreteType (ft: FileText) (a: SynType) (r: SynType) =
+/// The `A` that annotating a parameter `a` and a result `r` makes the function `A -> A`, for a
+/// concrete `A` only: a function of `'a -> 'a` is the identity, which swaps to an equivalent
+/// mutant.
+let private concreteEndomorphism (ft: FileText) (a: SynType) (r: SynType) =
     let ta = typeText ft a
-    ta <> "" && not (ta.StartsWith '\'' || ta.StartsWith '^') && ta = typeText ft r
 
-let rec private isEndomorphismType (ft: FileText) (ty: SynType) =
+    if ta <> "" && not (ta.StartsWith '\'' || ta.StartsWith '^') && ta = typeText ft r then
+        Some ta
+    else
+        None
+
+let rec private endomorphismType (ft: FileText) (ty: SynType) =
     match ty with
-    | SynType.Paren(inner, _) -> isEndomorphismType ft inner
-    | SynType.Fun(argType = a; returnType = r) -> sameConcreteType ft a r
-    | _ -> false
+    | SynType.Paren(inner, _) -> endomorphismType ft inner
+    | SynType.Fun(argType = a; returnType = r) -> concreteEndomorphism ft a r
+    | _ -> None
 
 // ---------- AST walk ----------
 // Reflection-based generic traversal: enumerates every SynExpr without hand-writing
@@ -2271,13 +2339,17 @@ let private collectExprsAndBindings
     // silently regeneralises the binding from `('a->'b) -> ('b->'c) -> ('a->'c)` to
     // `('a->'a) -> ('a->'a) -> ('a->'a)`. `inline` bodies never get here (skipped below).
     let unpinned = HashSet<int * int>()
-    // Every name this file annotates with a type, for the point-in-time screen: where the
-    // annotation sits, and how far its name reaches, which `annotationScopes` works out once
-    // every binding is known.
+    // Every name this file binds, with its annotation if it has one, for the operand screens:
+    // where the binder sits, and how far its name reaches, which `annotationScopes` works out
+    // once every binding is known. An unannotated binder is recorded too, so that it hides an
+    // outer annotation of the same name.
     let annotated =
-        ResizeArray<string * SynType option * bool * AnnotationReach * int * int>()
+        ResizeArray<string * SynType option * string option * AnnotationReach * int * int>()
+    // The names a `SynPat.Typed` already recorded with their type, so the walk's visit to the
+    // name inside does not record it again without one.
+    let typedNames = HashSet<Range>()
 
-    let note (name: string) (ty: SynType option) (endomorphism: bool) (reach: AnnotationReach) (m: Range) =
+    let note (name: string) (ty: SynType option) (endomorphism: string option) (reach: AnnotationReach) (m: Range) =
         let s = offsetAt ft m.StartLine m.StartColumn
         let e = offsetAt ft m.EndLine m.EndColumn
 
@@ -2285,7 +2357,7 @@ let private collectExprsAndBindings
             annotated.Add(name, ty, endomorphism, reach, s, e)
 
     let noteAnnotation (name: string) (ty: SynType) (reach: AnnotationReach) (m: Range) =
-        note name (Some ty) (isEndomorphismType ft ty) reach m
+        note name (Some ty) (endomorphismType ft ty) reach m
 
     let stack = Stack<obj>()
     stack.Push(box root)
@@ -2443,8 +2515,23 @@ let private collectExprsAndBindings
                 // only swaps a node's operator in the gaps between its children: the outer
                 // copy emits unmutated source and can never be killed. Walk the desugared body —
                 // what fsc actually compiles; nothing else in the case carries expressions.
-                | SynExpr.Lambda(body = body) ->
+                // Its parameters are binders all the same: each hides an outer name through the
+                // binding the lambda sits in.
+                | SynExpr.Lambda(args = SynSimplePats.SimplePats(pats = parameters); body = body) ->
                     exprs.Add e
+
+                    let rec parameter (p: SynSimplePat) (ty: SynType option) =
+                        match p with
+                        | SynSimplePat.Id(ident = id) ->
+                            match ty with
+                            | Some ty -> noteAnnotation id.idText ty AnnotationReach.Pattern id.idRange
+                            | None -> note id.idText None None AnnotationReach.Pattern id.idRange
+                        | SynSimplePat.Typed(inner, ty, _) -> parameter inner (Some ty)
+                        | SynSimplePat.Attrib(inner, _, _) -> parameter inner ty
+
+                    for p in parameters do
+                        parameter p None
+
                     stack.Push(box body)
                 | _ ->
                     exprs.Add e
@@ -2475,7 +2562,16 @@ let private collectExprsAndBindings
                             longDotId = SynLongIdent([ id ], _, _)
                             argPats = SynArgPats.Pats [ SynPat.Paren(SynPat.Typed(targetType = argTy), _) ])),
                       Some(SynBindingReturnInfo(typeName = ty)) ->
-                        note id.idText None (sameConcreteType ft argTy ty) AnnotationReach.Value b.RangeOfBindingWithRhs
+                        note
+                            id.idText
+                            None
+                            (concreteEndomorphism ft argTy ty)
+                            AnnotationReach.Value
+                            b.RangeOfBindingWithRhs
+                    // Unannotated, the name still hides an outer one: its type is unknown.
+                    | SynBinding(headPat = SynPat.Named(ident = SynIdent(id, _))), None
+                    | SynBinding(headPat = SynPat.LongIdent(longDotId = SynLongIdent([ id ], _, _))), _ ->
+                        note id.idText None None AnnotationReach.Value b.RangeOfBindingWithRhs
                     | _ -> ()
 
                     let m = b.RangeOfBindingWithRhs
@@ -2549,8 +2645,13 @@ let private collectExprsAndBindings
                 pushFields mc
             | :? SynPat as p ->
                 match p with
-                | SynPat.Typed(SynPat.Named(ident = SynIdent(id, _)), ty, m) ->
+                | SynPat.Typed(SynPat.Named(ident = SynIdent(id, _)) as named, ty, m) ->
+                    typedNames.Add named.Range |> ignore
                     noteAnnotation id.idText ty AnnotationReach.Pattern m
+                // A parameter, a `match` case's name or a local `let`'s: unannotated, it hides an
+                // outer annotation of the same name.
+                | SynPat.Named(ident = SynIdent(id, _); range = m) when not (typedNames.Contains m) ->
+                    note id.idText None None AnnotationReach.Pattern m
                 | _ -> ()
 
                 pushFields p
@@ -3612,10 +3713,20 @@ let private arithmeticSwapBreaks (name: string) (l: OperandKind list) (r: Operan
     match swappedTo with
     | None -> false
     | Some swapped ->
+        // A declared type keeps the swap only when every declaration of the operator has one
+        // of the swapped operator with the same operands and result: `(+) : T * T -> T`
+        // beside `(-) : T * T -> int` changes the site's type.
         let lacks k =
             match k with
             | OperandKind.Text -> true
-            | OperandKind.Declared ops -> not (ops.Contains swapped)
+            | OperandKind.Declared ops ->
+                let named n =
+                    ops |> Set.filter (fun (o: OperatorSignature) -> o.Name = n)
+
+                let replacements = named swapped
+
+                replacements.IsEmpty
+                || named name |> Set.exists (fun o -> not (replacements |> Set.exists o.SameShape))
             | _ -> false
 
         // `float<m> * x` keeps its unit under `/` only when `x` has none; `TimeSpan` scales by a
@@ -3633,12 +3744,15 @@ let private arithmeticSwapBreaks (name: string) (l: OperandKind list) (r: Operan
             | "op_Modulus" -> List.exists carriesUnit l || List.exists carriesUnit r
             | _ -> false)
 
-/// The proof the composition swap `f >> g` → `g >> f` needs of one operand: that it is
-/// `A -> A` for a concrete `A`. Then both orders are `A -> A`, wherever the site sits. The
-/// typed tier decides when it resolved the operand; without it, a name annotated as such a
-/// function, a `List`, `Array` or `Seq` stage that keeps its collection's type
-/// (`List.rev`, `Array.filter p`), or a composition of two such operands.
-let rec private isEndomorphism (cx: FileScan) (operand: SynExpr) =
+/// The proof the composition swap `f >> g` → `g >> f` needs of one operand: the `A` it is
+/// `A -> A` for, a concrete `A`. When both operands give the same `A`, both orders are
+/// `A -> A`, wherever the site sits. The typed tier decides when it resolved the operand;
+/// without it, a name annotated as such a function, a `List`, `Array` or `Seq` stage that keeps
+/// its collection's type (`List.rev`, `Array.filter p`), or a composition of two operands that
+/// give the same `A`. A stage's `A` is its module's collection, which an annotation or the
+/// typed tier never names: `List.rev >> Seq.sort` compiles as `int list -> int seq`, and the
+/// swap does not.
+let rec private endomorphismOf (cx: FileScan) (operand: SynExpr) : string option =
     let rec bare (e: SynExpr) =
         match e with
         | SynExpr.Paren(inner, _, _, _) -> bare inner
@@ -3649,14 +3763,19 @@ let rec private isEndomorphism (cx: FileScan) (operand: SynExpr) =
     // function-typed `A` is parenthesised), so `A -> A` is the two halves around the middle arrow.
     let endomorphismKey (k: string) =
         if k.Length < 6 || not (k.StartsWith '(' && k.EndsWith ')') then
-            false
+            None
         else
             let inner = k.Substring(1, k.Length - 2)
             let half = (inner.Length - 4) / 2
 
-            inner.Length = half * 2 + 4
-            && inner.Substring(half, 4) = " -> "
-            && inner.Substring(0, half) = inner.Substring(half + 4)
+            if
+                inner.Length = half * 2 + 4
+                && inner.Substring(half, 4) = " -> "
+                && inner.Substring(0, half) = inner.Substring(half + 4)
+            then
+                Some(inner.Substring(0, half))
+            else
+                None
 
     let rec stage (h: SynExpr) (applied: int) =
         match h with
@@ -3665,24 +3784,31 @@ let rec private isEndomorphism (cx: FileScan) (operand: SynExpr) =
             pipelineStageModules.Contains m.idText || m.idText = "Seq"
             ->
             match pipelineStageArity.TryGetValue f.idText with
-            | true, arity -> arity = applied
-            | _ -> false
-        | _ -> false
+            | true, arity when arity = applied -> Some("stage " + m.idText)
+            | _ -> None
+        | _ -> None
 
-    match cx.TypeIndex.TryType e.Range with
-    | Some k -> endomorphismKey k
-    | None ->
-        match e with
-        | SynExpr.Ident id ->
-            annotationAt cx.Ft cx.Annotations id.idText e.Range
-            |> Option.exists (fun a -> a.Endomorphism)
-        | SynExpr.App(_, _, SynExpr.App(_, true, op, f, _), g, _) when
-            (match opIdent op with
-             | Some(("op_ComposeRight" | "op_ComposeLeft"), _) -> true
-             | _ -> false)
-            ->
-            isEndomorphism cx f && isEndomorphism cx g
-        | _ -> stage e 0
+    match e with
+    | SynExpr.App(_, _, SynExpr.App(_, true, op, f, _), g, _) when
+        (match opIdent op with
+         | Some(("op_ComposeRight" | "op_ComposeLeft"), _) -> true
+         | _ -> false)
+        ->
+        match endomorphismOf cx f, endomorphismOf cx g with
+        | Some a, Some b when a = b -> Some a
+        | _ -> None
+    | _ ->
+        match stage e 0 with
+        | Some _ as s -> s
+        | None ->
+            match cx.TypeIndex.TryType e.Range with
+            | Some k -> endomorphismKey k
+            | None ->
+                match e with
+                | SynExpr.Ident id ->
+                    annotationAt cx.Ft cx.Annotations id.idText e.Range
+                    |> Option.bind (fun a -> a.Endomorphism)
+                | _ -> None
 
 /// The infix operator rows (the C# side's `Binary.cs`): the operator swap, row 5's connective
 /// operands, row 7's string-concat swap, row 11's pipeline stage and row 12's composition swap.
@@ -3698,13 +3824,21 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
             | [], _
             | _, false -> false
             | kinds, true -> kinds |> List.forall ((=) OperandKind.Text))
+    // The operand order swaps only when `+` concatenates both ways: a type may declare
+    // `(+) : string * T -> T` and no `T * string`.
+    let mayBeText (e: SynExpr) =
+        isText e || operandKinds cx e |> List.forall ((=) OperandKind.Text)
 
     [
         match opIdent opExpr with
         | Some(name, mOp) ->
             // `+` on strings has no `-`; the operand SWAP is the row that serves it
             // instead (row 7): for template building the order IS the semantics.
-            let stringConcat = name = "op_Addition" && (isText lhs || isText rhs)
+            let stringConcat =
+                name = "op_Addition"
+                && (isText lhs || isText rhs)
+                && mayBeText lhs
+                && mayBeText rhs
 
             if stringConcat then
                 let ls = offsetAt ft lhs.Range.StartLine lhs.Range.StartColumn
@@ -3769,8 +3903,8 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
             // level, and re-associating the textual swap is a no-op — composition is
             // associative, so `h >> f >> g` means what `h >> (f >> g)` means.
             //
-            // `>>` and `<<` swap only when both operands are shown to be `A -> A`
-            // (`isEndomorphism`): `f: A -> B` and `g: B -> C` compose either way round only
+            // `>>` and `<<` swap only when both operands are shown to be `A -> A` for one `A`
+            // (`endomorphismOf`): `f: A -> B` and `g: B -> C` compose either way round only
             // when all three are one type, and nothing short of that proof tells
             // `trim >> lower` from `length >> positive`. Proven, the swap is `A -> A` like
             // the original, so the site's position does not matter.
@@ -3786,8 +3920,9 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
             if
                 composeOps.Contains composeTok
                 && (if composeTok = ">>" || composeTok = "<<" then
-                        isEndomorphism cx lhs
-                        && isEndomorphism cx rhs
+                        (match endomorphismOf cx lhs, endomorphismOf cx rhs with
+                         | Some a, Some b -> a = b
+                         | _ -> false)
                         && sourceAt ft lhs.Range <> sourceAt ft rhs.Range
                     else
                         (isPinned mFull && not (blocksCompositionSwap lhs || blocksCompositionSwap rhs))
@@ -4708,7 +4843,8 @@ let private typedIndex
                     byFile.[key] <- i
                     i
 
-            let operatorsByType = Dictionary<string, Set<string>>(StringComparer.Ordinal)
+            let operatorsByType =
+                Dictionary<string, Set<OperatorSignature>>(StringComparer.Ordinal)
 
             let declaredOperators (e: FSharpEntity) =
                 let key = defaultArg e.TryFullName e.DisplayName
@@ -4716,24 +4852,27 @@ let private typedIndex
                 match operatorsByType.TryGetValue key with
                 | true, ops -> ops
                 | _ ->
-                    // Only an operator closed over the type, `T * T -> T`, swaps for another
-                    // one between two `T`s: `Instant - Instant` is a `Duration` with no
-                    // `Instant + Instant`, though `Instant + Duration` exists.
-                    let ofType (t: FSharpType) =
-                        let t = stripAbbreviations t
-                        t.HasTypeDefinition && t.TypeDefinition.IsEffectivelySameAs e
-
-                    let closed (m: FSharpMemberOrFunctionOrValue) =
+                    // Each overload with its operand and result types, which the screen pairs
+                    // with the swapped operator's: `Instant - Instant` is a `Duration` that no
+                    // `Instant + Instant` matches, while `T * float -> T` beside
+                    // `T / float -> T` swaps.
+                    let signature (m: FSharpMemberOrFunctionOrValue) =
                         match List.ofSeq m.CurriedParameterGroups with
                         | [ ps ] when ps.Count = 2 ->
-                            ofType ps.[0].Type && ofType ps.[1].Type && ofType m.ReturnParameter.Type
-                        | _ -> false
+                            Some
+                                {
+                                    Name = m.CompiledName
+                                    Left = canonicalType 0 ps.[0].Type
+                                    Right = canonicalType 0 ps.[1].Type
+                                    Result = canonicalType 0 m.ReturnParameter.Type
+                                }
+                        | _ -> None
 
                     let ops =
                         try
                             e.MembersFunctionsAndValues
-                            |> Seq.filter (fun m -> arithmeticOperatorNames.Contains m.CompiledName && closed m)
-                            |> Seq.map (fun m -> m.CompiledName)
+                            |> Seq.filter (fun m -> arithmeticOperatorNames.Contains m.CompiledName)
+                            |> Seq.choose signature
                             |> Set.ofSeq
                         with _ ->
                             Set.empty

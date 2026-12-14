@@ -102,6 +102,9 @@ public class OperandScreenTests
             let elapsed (x: DateTime) (y: DateTime) = (x - y).TotalDays
             let gap x y : int = x - y
             let shadowed (x: int) (y: int) = x - y
+            let rebound (x: DateTime) =
+                let x = 3
+                1 - x
             """);
 
         int Arithmetic(string method) => r.Catalog.Count(m => m.MethodName == method && m.Category == "Arithmetic");
@@ -109,6 +112,8 @@ public class OperandScreenTests
         await Assert.That(Arithmetic("elapsed")).IsEqualTo(0).Because(r.Dump());
         await Assert.That(Arithmetic("gap")).IsEqualTo(1).Because(r.Dump());
         await Assert.That(Arithmetic("shadowed")).IsEqualTo(1).Because(r.Dump());
+        // An unannotated `let` hides the parameter's annotation: its `x` is not a date.
+        await Assert.That(Arithmetic("rebound")).IsEqualTo(1).Because(r.Dump());
     }
 
     private const string NotComposed = """
@@ -162,6 +167,19 @@ public class OperandScreenTests
             static member (+) (a: Vec, b: Vec) = { X = a.X + b.X }
             static member (-) (a: Vec, b: Vec) = { X = a.X - b.X }
 
+        type Pt = { P: float }
+          with
+            static member (+) (a: Pt, b: Pt) : Pt = { P = a.P + b.P }
+            static member (-) (a: Pt, b: Pt) : float = a.P - b.P
+
+        type Scaled = { S: float }
+          with
+            static member (*) (a: Scaled, k: float) : Scaled = { S = a.S * k }
+            static member (/) (a: Scaled, k: float) : Scaled = { S = a.S / k }
+
+        type Label = { L: string }
+          with static member (+) (prefix: string, l: Label) : Label = { L = prefix + l.L }
+
         let concat (a: string) (b: string) = a + b
         let scale (k: float) (t: TimeSpan) = k * t
         let ratio (a: TimeSpan) (b: TimeSpan) = a / b
@@ -172,6 +190,9 @@ public class OperandScreenTests
         let ageSeconds (job: Job) = (DateTimeOffset.UtcNow - job.CreatedAt).TotalSeconds
         let delay (job: Job) = max TimeSpan.Zero (job.DueAt - DateTimeOffset.UtcNow)
         let overdue (now: DateTimeOffset) (job: Job) = job.DueAt - now
+        let joined (a: Pt) (b: Pt) = a + b
+        let apart (a: Pt) (b: Pt) : float = a - b
+        let prefixed (prefix: string) (l: Label) = prefix + l
 
         let earlier (now: DateTime) = now - TimeSpan.FromHours 1.0
         let halve (t: TimeSpan) = t / 2.0
@@ -181,6 +202,7 @@ public class OperandScreenTests
         let shifted (a: Vec) (b: Vec) = a + b
         let sum (a: Cents) (b: Cents) = a + b
         let count (n: int) = n * 3
+        let grow (a: Scaled) = a * 2.0
         let bump (o: int option) = o.Value + 1
         """;
 
@@ -203,8 +225,9 @@ public class OperandScreenTests
             .IsEqualTo(1).Because(r.Dump());
 
         // No `float / TimeSpan`, no `TimeSpan * TimeSpan`; a unit changes under `*` and `/`, and
-        // `%` → `*` squares it; a type that declares only `+`; and points in time, read from a
-        // record declared in another file, that subtract to a `TimeSpan`.
+        // `%` → `*` squares it; a type that declares only `+`; points in time, read from a
+        // record declared in another file, that subtract to a `TimeSpan`; a type whose `+` and
+        // `-` return different types; and a `string + Label` with no `Label + string` and no `-`.
         foreach (var method in new[]
         {
             "scale",
@@ -215,11 +238,17 @@ public class OperandScreenTests
             "total",
             "ageSeconds",
             "delay",
-            "overdue"
+            "overdue",
+            "joined",
+            "apart",
+            "prefixed"
         })
         {
             await Assert.That(Arms(method)).IsEmpty().Because($"{method}:\n{r.Dump()}");
         }
+
+        await Assert.That(r.Catalog.Any(m => m.MethodName == "prefixed" && m.Category == "StringConcat")).IsFalse()
+            .Because(r.Dump());
 
         // The near misses: each swap compiles at the operands' type, so each keeps its arm.
         foreach (var (method, arm) in new[]
@@ -233,6 +262,7 @@ public class OperandScreenTests
             ("sum", "-"),
             ("count", "/"),
             ("bump", "-"),
+            ("grow", "/"),
         })
         {
             await Assert.That(Arms(method).SequenceEqual([arm])).IsTrue().Because($"{method}:\n{r.Dump()}");
@@ -253,6 +283,9 @@ public class OperandScreenTests
         let moduleFunctions (xs: int list list) = (List.concat >> List.length) xs
         let optionFunctions (s: string) = (Option.ofObj >> Option.isSome) s
         let twice = trim >> trim
+        let mixed: int list -> int seq = List.rev >> Seq.sort
+        let shadowedParameter trim = trim >> lower
+        let shadowedLambda = fun trim -> trim >> lower
 
         let normalise (s: string) = (trim >> lower) s
         let ordered (xs: int list) = (List.rev >> List.sort) xs
@@ -271,7 +304,9 @@ public class OperandScreenTests
 
         int Composed(string method) => r.Catalog.Count(m => m.MethodName == method && m.Category == "Composition");
 
-        // None of these operands is `A -> A`, and `trim >> trim` swaps to itself.
+        // None of these operands is `A -> A`, and `trim >> trim` swaps to itself. A `list` and a
+        // `seq` stage are `A -> A` for two different `A`s, and a parameter or lambda's `trim`
+        // is not the annotated one.
         foreach (var method in new[]
         {
             "userFunctions",
@@ -279,7 +314,10 @@ public class OperandScreenTests
             "lambda",
             "moduleFunctions",
             "optionFunctions",
-            "twice"
+            "twice",
+            "mixed",
+            "shadowedParameter",
+            "shadowedLambda"
         })
         {
             await Assert.That(Composed(method)).IsEqualTo(0).Because($"{method}:\n{r.Dump()}");
