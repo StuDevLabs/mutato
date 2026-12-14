@@ -281,7 +281,7 @@ public class Tranche3Tests
             .IsEqualTo(Snippets.Call(pristine, "Probe.Shorthand", "startsWith", args));
 
         using var _ = new Activation(swap.Id);
-        await Assert.That(Snippets.Call(mutated, "Probe.Shorthand", "startsWith", args)).IsFalse()
+        await Assert.That((bool)Snippets.Call(mutated, "Probe.Shorthand", "startsWith", args)!).IsFalse()
             .Because($"the swap never took effect:\n{r.Dump()}");
     }
 
