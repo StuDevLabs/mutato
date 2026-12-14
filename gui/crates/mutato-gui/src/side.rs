@@ -3,7 +3,7 @@
 
 use gui_model::Status;
 use gui_model::feed::Route;
-use rune::{Color, El, col, el, row, text};
+use rune::{Color, El, Tx, col, el, row, text};
 
 use crate::theme::{CAPS, MONO_BIG, MONO_NUM, MONO_SMALL, SMALL, duration, p, thousands};
 use crate::{Gui, Screen};
@@ -277,7 +277,7 @@ fn lanes(s: &Gui) -> El {
             .child(el().grow(1.0))
             .child(text(clock).font(MONO_SMALL).color(t.dim));
         if let Some(m) = lane.mutant {
-            r = r.on_press_tx(move |s: &mut Gui, tx| s.select(m, tx));
+            r = r.on_press(move |s: &mut Gui, tx: &mut Tx| s.select(m, tx));
         }
         c = c.child(r);
     }
@@ -301,7 +301,7 @@ fn cold(s: &Gui) -> El {
                 .w_full()
                 .gap(6.0)
                 .center_y()
-                .on_press_tx(move |s: &mut Gui, tx| s.select(m, tx))
+                .on_press(move |s: &mut Gui, tx: &mut Tx| s.select(m, tx))
                 .child(el().size(8.0, 8.0).radius(2.0).fill(if s.pulse { t.cold_stripe } else { t.cold }))
                 .child(
                     text(format!(

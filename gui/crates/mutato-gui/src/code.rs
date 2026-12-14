@@ -12,7 +12,7 @@ use std::rc::Rc;
 use gui_model::model::File;
 use rune::shape::Shape;
 use rune::text::Span;
-use rune::{Color, El, canvas_with, col, el, row, text};
+use rune::{Color, El, Tx, canvas_with, col, el, row, text};
 use rune_kit::syntax::{self, Highlight, Paint, Syntax};
 
 use crate::theme::{MONO, MONO_SMALL, SMALL, UI_BOLD, p};
@@ -140,7 +140,7 @@ fn line_row(s: &Gui, f: usize, n: u32) -> El {
     })
     .key(format!("marks{n}"))
     .size(marks_w + 2.0, LINE_H)
-    .on_press_tx(move |s: &mut Gui, tx| {
+    .on_press(move |s: &mut Gui, tx: &mut Tx| {
         if let Some(pt) = tx.press_point()
             && let Some(&i) = here.get(((pt.x - 1.0).max(0.0) / MARK_PITCH) as usize)
         {
@@ -329,7 +329,7 @@ fn highlights(lang: &'static str, text: &str) -> Rc<[Highlight]> {
     HIGHLIGHTS.with_borrow_mut(|cache| match cache {
         Some((k, h)) if *k == key => h.clone(),
         _ => {
-            let h = syntax::highlight(Some(lang), text);
+            let h = syntax::Highlighter::builtin().highlight(Some(lang), text);
             *cache = Some((key, h.clone()));
             h
         }
