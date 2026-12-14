@@ -15,8 +15,8 @@ public class Tranche2bTests
         type Pair = Pair of string * string
 
         module T2b =
-            let inc (x: int) = x + 1
-            let dbl (x: int) = x * 2
+            let inc (x: int) : int = x + 1
+            let dbl (x: int) : int = x * 2
             let both (x: int) : int = (inc >> dbl) x
             let mapped (a: int[]) = Array.map (inc >> dbl) a
             let (>=>) (f: int -> int) (g: int -> int) : int -> int = fun x -> g (f x)
@@ -114,17 +114,20 @@ public class Tranche2bTests
         // by `backstop reverted whole file` and `all 4 candidates dropped, pass-through`.
         // Every other mutant in the file went with it. That is what the two assertions below
         // pin: no Composition mutant in `compose`, and the file still carrying its other rows.
+        // Spelled with a generic Kleisli operator: `>>` swaps only between operands shown to be
+        // `A -> A` (OperandScreenTests), and this guard is what the Kleisli spellings keep.
         var r = Snippets.Rewrite("""
             namespace Probe
 
             module Guarded =
+                let (>=>) f g = fun x -> g (f x)
                 let inc (x: int) = x + 1
                 let dbl (x: int) = x * 2
                 let show (x: int) = string x
-                let compose f g = f >> g
+                let compose f g = f >=> g
                 let numeric (n: int) = compose inc dbl n
                 let textual (n: int) = compose inc show n
-                let pinned: int -> int = inc >> dbl
+                let pinned: int -> int = inc >=> dbl
             """);
 
         var composed = r.Catalog.Where(m => m.Category == "Composition").Select(m => m.MethodName).ToHashSet();
@@ -149,17 +152,19 @@ public class Tranche2bTests
         // binding just the same. Both are asserted as absences: the annotated bindings beside
         // them (`pinnedChain`, `pinnedCe`) still carry every link, which is what pins that the
         // screen is the unannotated-result-position rule and not a blanket "no composition here".
+        // A generic Kleisli operator, like the test above.
         var r = Snippets.Rewrite("""
             namespace Probe
 
             module Escapes =
+                let (>=>) f g = fun x -> g (f x)
                 let inc (x: int) = x + 1
                 let dbl (x: int) = x * 2
                 let sq (x: int) = x * x
-                let compose3 f g h = f >> g >> h
-                let pinnedChain: int -> int = inc >> dbl >> sq
-                let built () = async { return inc >> dbl }
-                let pinnedCe: int -> int = inc >> dbl
+                let compose3 f g h = f >=> g >=> h
+                let pinnedChain: int -> int = inc >=> dbl >=> sq
+                let built () = async { return inc >=> dbl }
+                let pinnedCe: int -> int = inc >=> dbl
             """);
 
         var composed = r.Catalog.Where(m => m.Category == "Composition").Select(m => m.MethodName).ToHashSet();

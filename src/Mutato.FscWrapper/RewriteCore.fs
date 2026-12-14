@@ -41,6 +41,25 @@ open FSharp.Compiler.Tokenization
 
 // ---------- typed tier (docs/FSHARP-TYPED-TIER-COST.md §5) ----------
 
+/// What an arithmetic operand is, as far as the operator swap's arm cares: whether
+/// `+`/`-`, `*`/`/` and `%` exchange on it and keep the site's type. Both tiers answer it: the
+/// typed tier from the checker, the syntactic one from what the project spells out
+/// (annotations, record fields, type declarations, literals).
+[<RequireQualifiedAccess>]
+type OperandKind =
+    /// A primitive number with no unit of measure: every arithmetic operator, one type.
+    | Number
+    /// A number carrying a unit of measure: `*` and `/` change the unit.
+    | Measured
+    /// `DateTime`, `DateTimeOffset`, `TimeOnly`: two of them subtract to a `TimeSpan`.
+    | PointInTime
+    /// `TimeSpan`: scales by a number, and divides by another `TimeSpan` into a `float`.
+    | Duration
+    /// `string` or `char`: `+` concatenates and nothing else applies.
+    | Text
+    /// Any other type, with the arithmetic operators (`op_Addition`, …) it declares.
+    | Declared of operators: Set<string>
+
 /// Per-file symbol-use index from ONE whole-project `ParseAndCheckProject`, keyed by the
 /// use's start position — which is what every syntactic candidate already has in hand.
 /// Deliberately narrow: it answers the questions the untyped AST gets *wrong*, and holds
@@ -71,6 +90,11 @@ type TypeIndex =
         /// already a `seq`, because the original arm's `seq<'a>` is what the removed stage
         /// returns and F#'s flexible-type coercion into it happens inside the call.
         Sequences: HashSet<struct (int * int * int * int)>
+
+        /// The operand kind of a value or record-field use, keyed by its whole range like
+        /// `Types`. Record fields are here and not in `Types`: `job.DueAt` is a field use, and
+        /// the arithmetic screen is the one consumer that needs it.
+        Kinds: Dictionary<struct (int * int * int * int), OperandKind>
     }
 
     static member Empty =
@@ -79,6 +103,7 @@ type TypeIndex =
             Types = Dictionary()
             SwapSafeOps = HashSet()
             Sequences = HashSet()
+            Kinds = Dictionary()
         }
 
     /// Recorded when one range carries two DIFFERENT canonical types. A canonical key always
@@ -104,6 +129,11 @@ type TypeIndex =
 
     member this.IsSeq(m: Range) =
         this.Sequences.Contains(struct (m.StartLine, m.StartColumn, m.EndLine, m.EndColumn))
+
+    member this.TryKind(m: Range) =
+        match this.Kinds.TryGetValue(struct (m.StartLine, m.StartColumn, m.EndLine, m.EndColumn)) with
+        | true, k -> Some k
+        | _ -> None
 
 /// `string` and `char` reach FCS as F# type ABBREVIATIONS
 /// (`Microsoft.FSharp.Core.string`), and an abbreviation has no CLR name at all —
@@ -231,6 +261,92 @@ let internal isSeqType (t: FSharpType) =
         && t.TypeDefinition.TryFullName = Some "System.Collections.Generic.IEnumerable`1"
     with _ ->
         false
+
+/// The CLR numbers whose arithmetic operators all take and return the one type.
+let private numberClrNames =
+    HashSet<string>(
+        [
+            "System.SByte"
+            "System.Byte"
+            "System.Int16"
+            "System.UInt16"
+            "System.Int32"
+            "System.UInt32"
+            "System.Int64"
+            "System.UInt64"
+            "System.Int128"
+            "System.UInt128"
+            "System.IntPtr"
+            "System.UIntPtr"
+            "System.Half"
+            "System.Single"
+            "System.Double"
+            "System.Decimal"
+            "System.Numerics.BigInteger"
+        ],
+        StringComparer.Ordinal
+    )
+
+/// The F# names of the numbers that take a unit of measure (`float<m>`), which the checker
+/// keeps as `Microsoft.FSharp.Core.<name>`1` rather than the CLR type.
+let private measurableNumberNames =
+    HashSet<string>(
+        [
+            "float"
+            "float32"
+            "double"
+            "single"
+            "decimal"
+            "int"
+            "int8"
+            "int16"
+            "int32"
+            "int64"
+            "sbyte"
+            "byte"
+            "uint8"
+            "uint16"
+            "uint"
+            "uint32"
+            "uint64"
+            "nativeint"
+            "unativeint"
+        ],
+        StringComparer.Ordinal
+    )
+
+/// The arithmetic operators by compiled name: what `OperandKind.Declared` records of a type.
+let private arithmeticOperatorNames =
+    HashSet<string>(
+        [ "op_Addition"; "op_Subtraction"; "op_Multiply"; "op_Division"; "op_Modulus" ],
+        StringComparer.Ordinal
+    )
+
+/// The operand kind of a type the checker resolved, or `None` for a generic parameter, a
+/// function, a tuple or anything it cannot name. `declaredOperators` reads a type's
+/// arithmetic operators once per type definition.
+let internal operandKindOfType (declaredOperators: FSharpEntity -> Set<string>) (t: FSharpType) =
+    try
+        let t = stripAbbreviations t
+
+        if not t.HasTypeDefinition || t.IsFunctionType || t.IsTupleType then
+            None
+        else
+            match t.TypeDefinition.TryFullName with
+            | Some("System.String" | "System.Char") -> Some OperandKind.Text
+            | Some("System.DateTime" | "System.DateTimeOffset" | "System.TimeOnly") -> Some OperandKind.PointInTime
+            | Some "System.TimeSpan" -> Some OperandKind.Duration
+            | Some n when numberClrNames.Contains n -> Some OperandKind.Number
+            | Some n when
+                n.StartsWith("Microsoft.FSharp.Core.", StringComparison.Ordinal)
+                && n.EndsWith("`1", StringComparison.Ordinal)
+                && measurableNumberNames.Contains(n.Substring(22, n.Length - 24))
+                ->
+                Some OperandKind.Measured
+            | Some _ -> Some(OperandKind.Declared(declaredOperators t.TypeDefinition))
+            | None -> None
+    with _ ->
+        None
 
 // ---------- catalog transport ----------
 //
@@ -441,14 +557,146 @@ let private opSwap =
 let private pointInTimeTypes =
     HashSet<string>([ "DateTime"; "DateTimeOffset"; "TimeOnly" ], StringComparer.Ordinal)
 
-let private isPointInTimeType (ty: SynType) =
+/// The names a number type is spelled by, F# and CLR alike.
+let private numberTypeNames =
+    HashSet<string>(
+        Seq.append measurableNumberNames (numberClrNames |> Seq.map (fun n -> n.Substring(n.LastIndexOf '.' + 1)))
+        |> Seq.append [ "bigint" ],
+        StringComparer.Ordinal
+    )
+
+/// One declaration of a type name somewhere in the project.
+type private TypeDecl =
+    /// `type Cents = int64`: the right-hand side.
+    | Abbreviation of SynType
+    /// A record, union or class, with the arithmetic operators it declares.
+    | Defined of operators: Set<string>
+
+/// The type declarations of the whole project, read from every source before any file is
+/// collected: what lets the syntactic tier read a record field or a type that another file
+/// declares (`job.DueAt`, with `Job` in `Types.fs`).
+type private ProjectDecls =
+    {
+        /// A record field's name, and each record that has one with the field's type.
+        Fields: Dictionary<string, ResizeArray<string * SynType>>
+        /// A type's name, and each declaration of that name.
+        Types: Dictionary<string, ResizeArray<TypeDecl>>
+    }
+
+    static member Empty =
+        {
+            Fields = Dictionary(StringComparer.Ordinal)
+            Types = Dictionary(StringComparer.Ordinal)
+        }
+
+/// Records the record fields, abbreviations and operators `input` declares into `decls`.
+let private addProjectDecls (decls: ProjectDecls) (input: ParsedInput) =
+    let add (d: Dictionary<string, ResizeArray<'v>>) (key: string) (v: 'v) =
+        match d.TryGetValue key with
+        | true, xs -> xs.Add v
+        | _ -> d.[key] <- ResizeArray [ v ]
+
+    let operators (members: SynMemberDefn list) =
+        members
+        |> List.choose (fun m ->
+            match m with
+            | SynMemberDefn.Member(
+                memberDefn = SynBinding(headPat = SynPat.LongIdent(longDotId = SynLongIdent(ids, _, _)))) when
+                not ids.IsEmpty && arithmeticOperatorNames.Contains (List.last ids).idText
+                ->
+                Some (List.last ids).idText
+            | _ -> None)
+        |> Set.ofList
+
+    let typeDefn (SynTypeDefn(typeInfo = SynComponentInfo(longId = ids); typeRepr = repr; members = members)) =
+        match List.tryLast ids with
+        | None -> ()
+        | Some name ->
+            match repr with
+            | SynTypeDefnRepr.Simple(SynTypeDefnSimpleRepr.TypeAbbrev(rhsType = rhs), _) ->
+                add decls.Types name.idText (Abbreviation rhs)
+            | SynTypeDefnRepr.Simple(simple, _) ->
+                match simple with
+                | SynTypeDefnSimpleRepr.Record(_, fields, _) ->
+                    for f in fields do
+                        match f with
+                        | SynFieldOrSpread.Field(SynField(idOpt = Some id; fieldType = ty)) ->
+                            add decls.Fields id.idText (name.idText, ty)
+                        | _ -> ()
+                | _ -> ()
+
+                add decls.Types name.idText (Defined(operators members))
+            | SynTypeDefnRepr.ObjectModel(members = objMembers) ->
+                add decls.Types name.idText (Defined(operators (objMembers @ members)))
+            | _ -> ()
+
+    let rec moduleDecls (ds: SynModuleDecl list) =
+        for d in ds do
+            match d with
+            | SynModuleDecl.Types(typeDefns, _) -> List.iter typeDefn typeDefns
+            | SynModuleDecl.NestedModule(decls = inner) -> moduleDecls inner
+            | SynModuleDecl.NamespaceFragment(SynModuleOrNamespace(decls = inner)) -> moduleDecls inner
+            | _ -> ()
+
+    match input with
+    | ParsedInput.ImplFile(ParsedImplFileInput(contents = modules)) ->
+        for SynModuleOrNamespace(decls = ds) in modules do
+            moduleDecls ds
+    | _ -> ()
+
+/// The kinds an annotated type may be, empty when it is none the arithmetic screen knows.
+/// A name the project declares more than once yields every declaration's kind.
+let rec private kindsOfType (decls: ProjectDecls) (depth: int) (ty: SynType) : OperandKind list =
+    let named (ids: Ident list) =
+        let path = ids |> List.map (fun i -> i.idText)
+        let name = List.last path
+
+        let builtIn =
+            match path with
+            | [ _ ]
+            | [ "System"; _ ]
+            | [ "System"; "Numerics"; _ ] -> true
+            | _ -> false
+
+        if
+            builtIn
+            && (name = "string" || name = "String" || name = "char" || name = "Char")
+        then
+            [ OperandKind.Text ]
+        elif builtIn && pointInTimeTypes.Contains name then
+            [ OperandKind.PointInTime ]
+        elif builtIn && name = "TimeSpan" then
+            [ OperandKind.Duration ]
+        elif builtIn && numberTypeNames.Contains name then
+            [ OperandKind.Number ]
+        elif depth < 8 then
+            match decls.Types.TryGetValue name with
+            | true, ds ->
+                [
+                    for d in ds do
+                        match d with
+                        | Abbreviation rhs -> yield! kindsOfType decls (depth + 1) rhs
+                        | Defined ops -> OperandKind.Declared ops
+                ]
+                |> List.distinct
+            | _ -> []
+        else
+            []
+
     match ty with
-    | SynType.LongIdent(SynLongIdent(ids, _, _)) ->
-        match ids |> List.map (fun i -> i.idText) with
-        | [ name ]
-        | [ "System"; name ] -> pointInTimeTypes.Contains name
-        | _ -> false
-    | _ -> false
+    | SynType.Paren(inner, _) -> kindsOfType decls depth inner
+    | SynType.LongIdent(SynLongIdent(ids, _, _)) when not ids.IsEmpty -> named ids
+    // `float<m>`: a number with a unit. `int list` is postfix and names `list`.
+    | SynType.App(typeName = SynType.LongIdent(SynLongIdent([ id ], _, _)); typeArgs = [ _ ]; isPostfix = false) when
+        measurableNumberNames.Contains id.idText
+        ->
+        [ OperandKind.Measured ]
+    | SynType.App(typeName = SynType.LongIdent(SynLongIdent(ids, _, _))) when not ids.IsEmpty ->
+        named ids
+        |> List.filter (function
+            | OperandKind.Declared _ -> true
+            | _ -> false)
+    | _ -> []
 
 let private opIdent (e: SynExpr) =
     match e with
@@ -573,27 +821,20 @@ let private pipelineStageModules =
 let private composeOps =
     HashSet<string>([ ">>"; "<<"; ">=>"; "<=<" ], StringComparer.Ordinal)
 
-/// FSharp.Core functions that, as a composition operand, make the swap either a compile error
-/// or the same function: a swapped composition keeps its pinned type only when both operands
-/// are `A -> A` for one `A`. `id` swaps to itself; the rest are never `A -> A`.
+/// FSharp.Core functions that, as a Kleisli composition operand, make the swap either a compile
+/// error or the same function. `id` swaps to itself; the rest are never `A -> A`.
 let private composeFixedShapeFns =
-    HashSet<string>([ "id"; "ignore"; "string"; "box"; "fst"; "snd"; "hash"; "isNull" ], StringComparer.Ordinal)
+    HashSet<string>([ "id"; "ignore"; "string"; "box"; "fst"; "snd"; "hash"; "isNull"; "not" ], StringComparer.Ordinal)
 
-/// The typed tier's key for `bool -> bool`, the one partner `not` swaps with.
-let private boolEndomorphismKey = "(System.Boolean -> System.Boolean)"
-
-/// Does `operand`, composed with `partner`, rule the swap out? A bare union case or
-/// constructor (`Some`, `Ok`, `Uri`) builds a value of another type than it takes, and
-/// `composeFixedShapeFns` never fit. `not` fits only a `bool -> bool` partner, which takes the
-/// typed tier to show: without it the partner is almost always a predicate, `'a -> bool`.
-let private blocksCompositionSwap (typeIndex: TypeIndex) (operand: SynExpr) (partner: SynExpr) =
+/// Does `operand` rule a Kleisli swap out? A bare union case or constructor (`Some`, `Ok`, `Uri`)
+/// builds a value of another type than it takes, and `composeFixedShapeFns` never fit.
+let private blocksCompositionSwap (operand: SynExpr) =
     let rec bare (e: SynExpr) =
         match e with
         | SynExpr.Paren(inner, _, _, _) -> bare inner
         | _ -> e
 
     match bare operand with
-    | SynExpr.Ident id when id.idText = "not" -> typeIndex.TryType (bare partner).Range <> Some boolEndomorphismKey
     | SynExpr.Ident id -> Char.IsUpper id.idText.[0] || composeFixedShapeFns.Contains id.idText
     | _ -> false
 
@@ -1893,19 +2134,21 @@ type private AnnotationReach =
     | Value = 1
     | Field = 2
 
-/// A name annotated with a type, the span where that annotation is the name's, and whether the
-/// type is a point in time.
+/// A name annotated with a type, and the span where that annotation is the name's. `Type` is the
+/// annotated type, `None` for a function whose parameter and result are annotated apart;
+/// `Endomorphism` says the name is a function annotated as `A -> A` for a concrete `A`.
 type private Annotation =
     {
         Name: string
-        IsPointInTime: bool
+        Type: SynType option
+        Endomorphism: bool
         Start: int
         End: int
     }
 
 let private annotationScopes
     (bindings: ResizeArray<Scope>)
-    (annotated: ResizeArray<string * bool * AnnotationReach * int * int>)
+    (annotated: ResizeArray<string * SynType option * bool * AnnotationReach * int * int>)
     : Annotation list =
     let innermost (holds: Scope -> bool) =
         bindings
@@ -1916,7 +2159,7 @@ let private annotationScopes
         |> Option.defaultValue (0, Int32.MaxValue)
 
     [
-        for name, isPointInTime, reach, s, e in annotated do
+        for name, ty, endomorphism, reach, s, e in annotated do
             let start, finish =
                 match reach with
                 | AnnotationReach.Pattern -> innermost (fun b -> b.Start <= s && e <= b.End)
@@ -1925,22 +2168,55 @@ let private annotationScopes
 
             {
                 Name = name
-                IsPointInTime = isPointInTime
+                Type = ty
+                Endomorphism = endomorphism
                 Start = start
                 End = finish
             }
     ]
 
-/// Is `name`, used at offset `off`, annotated as a point in time? The innermost annotation of
-/// the name that reaches `off` decides, so a shadowing one of another type wins.
-let private isPointInTimeName (ft: FileText) (annotations: Annotation list) (name: string) (m: Range) =
+/// The annotation of `name` used at `m`: the innermost one that reaches it, so a shadowing one
+/// of another type wins.
+let private annotationAt (ft: FileText) (annotations: Annotation list) (name: string) (m: Range) =
     let off = offsetAt ft m.StartLine m.StartColumn
 
     annotations
     |> List.filter (fun a -> a.Name = name && a.Start <= off && off <= a.End)
     |> List.sortBy (fun a -> a.End - a.Start)
     |> List.tryHead
-    |> Option.exists (fun a -> a.IsPointInTime)
+
+/// The source of a type annotation with its whitespace and outer parentheses removed: the
+/// syntactic tier's test for two annotations naming the same type.
+let private typeText (ft: FileText) (ty: SynType) =
+    let s = offsetAt ft ty.Range.StartLine ty.Range.StartColumn
+    let e = offsetAt ft ty.Range.EndLine ty.Range.EndColumn
+
+    if s < 0 || e <= s then
+        ""
+    else
+        let t =
+            String(
+                ft.Text.Substring(s, e - s)
+                |> Seq.filter (Char.IsWhiteSpace >> not)
+                |> Array.ofSeq
+            )
+
+        if t.StartsWith '(' && t.EndsWith ')' then
+            t.Substring(1, t.Length - 2)
+        else
+            t
+
+/// Does annotating a parameter `a` and a result `r` make the function `A -> A`? Only for a
+/// concrete `A`: a function of `'a -> 'a` is the identity, which swaps to an equivalent mutant.
+let private sameConcreteType (ft: FileText) (a: SynType) (r: SynType) =
+    let ta = typeText ft a
+    ta <> "" && not (ta.StartsWith '\'' || ta.StartsWith '^') && ta = typeText ft r
+
+let rec private isEndomorphismType (ft: FileText) (ty: SynType) =
+    match ty with
+    | SynType.Paren(inner, _) -> isEndomorphismType ft inner
+    | SynType.Fun(argType = a; returnType = r) -> sameConcreteType ft a r
+    | _ -> false
 
 // ---------- AST walk ----------
 // Reflection-based generic traversal: enumerates every SynExpr without hand-writing
@@ -1998,14 +2274,18 @@ let private collectExprsAndBindings
     // Every name this file annotates with a type, for the point-in-time screen: where the
     // annotation sits, and how far its name reaches, which `annotationScopes` works out once
     // every binding is known.
-    let annotated = ResizeArray<string * bool * AnnotationReach * int * int>()
+    let annotated =
+        ResizeArray<string * SynType option * bool * AnnotationReach * int * int>()
 
-    let noteAnnotation (name: string) (ty: SynType) (reach: AnnotationReach) (m: Range) =
+    let note (name: string) (ty: SynType option) (endomorphism: bool) (reach: AnnotationReach) (m: Range) =
         let s = offsetAt ft m.StartLine m.StartColumn
         let e = offsetAt ft m.EndLine m.EndColumn
 
         if s >= 0 && e > s then
-            annotated.Add(name, isPointInTimeType ty, reach, s, e)
+            annotated.Add(name, ty, endomorphism, reach, s, e)
+
+    let noteAnnotation (name: string) (ty: SynType) (reach: AnnotationReach) (m: Range) =
+        note name (Some ty) (isEndomorphismType ft ty) reach m
 
     let stack = Stack<obj>()
     stack.Push(box root)
@@ -2188,6 +2468,14 @@ let private collectExprsAndBindings
                     | SynBinding(headPat = SynPat.Named(ident = SynIdent(id, _))),
                       Some(SynBindingReturnInfo(typeName = ty)) ->
                         noteAnnotation id.idText ty AnnotationReach.Value b.RangeOfBindingWithRhs
+                    // `let normalize (s: string) : string = …`: one annotated parameter and an
+                    // annotated result, which the composition swap reads as `string -> string`.
+                    | SynBinding(
+                        headPat = SynPat.LongIdent(
+                            longDotId = SynLongIdent([ id ], _, _)
+                            argPats = SynArgPats.Pats [ SynPat.Paren(SynPat.Typed(targetType = argTy), _) ])),
+                      Some(SynBindingReturnInfo(typeName = ty)) ->
+                        note id.idText None (sameConcreteType ft argTy ty) AnnotationReach.Value b.RangeOfBindingWithRhs
                     | _ -> ()
 
                     let m = b.RangeOfBindingWithRhs
@@ -2640,6 +2928,7 @@ type private FileScan =
         ShorthandBodies: Dictionary<int, int * Range>
         JoinRelations: HashSet<int * int>
         Annotations: Annotation list
+        Decls: ProjectDecls
     }
 
 /// One candidate spanning `mFull` whose replacements each target their OWN sub-range of
@@ -3232,27 +3521,168 @@ let private callRows (cx: FileScan) (e: SynExpr) =
         | None -> ()
     ]
 
-/// The canonical typed-tier keys of `pointInTimeTypes`.
-let private pointInTimeTypeKeys =
-    HashSet<string>(pointInTimeTypes |> Seq.map (fun t -> "System." + t), StringComparer.Ordinal)
+/// The kinds `e` may be, as an arithmetic operand, empty when nothing says, and whether they
+/// are its type rather than a guess at it. The typed tier decides when it resolved `e`. Without
+/// it: a literal, a name annotated where it is used, a record field through its receiver's
+/// annotation, `DateTime.Now` and its kin, and `TimeSpan.Zero` or `TimeSpan.FromSeconds …`.
+/// A field whose receiver says nothing is matched by name across the project's records: a
+/// guess, which may decline a swap but never offers one.
+let rec private operandEvidence (cx: FileScan) (e: SynExpr) : OperandKind list * bool =
+    let annotation (name: string) =
+        match annotationAt cx.Ft cx.Annotations name e.Range with
+        | Some { Type = Some ty } -> Some ty
+        | _ -> None
 
-/// Is `e` a DateTime, DateTimeOffset or TimeOnly? The typed tier decides when it resolved `e`;
-/// without it, a name annotated as one where it is used, a field of that name, or
-/// `DateTime.Now` and its kin.
-let rec private isPointInTimeExpr (typeIndex: TypeIndex) (isName: string -> Range -> bool) (e: SynExpr) =
-    match e, typeIndex.TryType e.Range with
-    | SynExpr.Paren(inner, _, _, _), _ -> isPointInTimeExpr typeIndex isName inner
-    | _, Some k -> pointInTimeTypeKeys.Contains k
-    | SynExpr.Ident id, None -> isName id.idText e.Range
+    let annotated (name: string) =
+        annotation name |> Option.map (kindsOfType cx.Decls 0) |> Option.defaultValue []
+
+    let fields (name: string) =
+        match cx.Decls.Fields.TryGetValue name with
+        | true, xs -> List.ofSeq xs
+        | _ -> []
+
+    // `job.DueAt` with `job: Job` reads `Job`'s field; with no annotation on `job`, every
+    // record's field of that name, and the name's own annotation, may be the one.
+    let field (receiver: string option) (name: string) =
+        let receiverType =
+            match receiver |> Option.bind annotation with
+            | Some(SynType.LongIdent(SynLongIdent(ids, _, _)))
+            | Some(SynType.App(typeName = SynType.LongIdent(SynLongIdent(ids, _, _)))) when not ids.IsEmpty ->
+                Some(Some (List.last ids).idText)
+            | Some _ -> Some None
+            | None -> None
+
+        match receiverType with
+        | Some(Some record) ->
+            fields name
+            |> List.filter (fun (r, _) -> r = record)
+            |> List.collect (snd >> kindsOfType cx.Decls 0),
+            true
+        | Some None -> [], true
+        | None ->
+            annotated name @ (fields name |> List.collect (snd >> kindsOfType cx.Decls 0))
+            |> List.distinct,
+            false
+
+    match e, cx.TypeIndex.TryKind e.Range with
+    | SynExpr.Paren(inner, _, _, _), _ -> operandEvidence cx inner
+    | _, Some k -> [ k ], true
+    | SynExpr.Const(SynConst.Measure _, _), None -> [ OperandKind.Measured ], true
+    | SynExpr.Const((SynConst.String _ | SynConst.Char _), _), None
+    | SynExpr.InterpolatedString _, None -> [ OperandKind.Text ], true
+    | SynExpr.Const((SynConst.SByte _ | SynConst.Byte _ | SynConst.Int16 _ | SynConst.UInt16 _ | SynConst.Int32 _ | SynConst.UInt32 _ | SynConst.Int64 _ | SynConst.UInt64 _ | SynConst.IntPtr _ | SynConst.UIntPtr _ | SynConst.Single _ | SynConst.Double _ | SynConst.Decimal _ | SynConst.UserNum _),
+                    _),
+      None -> [ OperandKind.Number ], true
+    | SynExpr.Ident id, None -> annotated id.idText, true
     | SynExpr.LongIdent(_, SynLongIdent(ids, _, _), _, _), None ->
         match ids |> List.map (fun i -> i.idText) with
         | [ ty; ("Now" | "UtcNow" | "Today") ]
-        | [ "System"; ty; ("Now" | "UtcNow" | "Today") ] when pointInTimeTypes.Contains ty -> true
-        | _ :: _ :: _ as path -> isName (List.last path) e.Range
-        | _ -> false
+        | [ "System"; ty; ("Now" | "UtcNow" | "Today") ] when pointInTimeTypes.Contains ty ->
+            [ OperandKind.PointInTime ], true
+        | [ "TimeSpan"; ("Zero" | "MinValue" | "MaxValue") ]
+        | [ "System"; "TimeSpan"; ("Zero" | "MinValue" | "MaxValue") ] -> [ OperandKind.Duration ], true
+        | [ receiver; name ] -> field (Some receiver) name
+        | _ :: _ :: _ as path -> field None (List.last path)
+        | _ -> [], false
     | SynExpr.DotGet(longDotId = SynLongIdent(ids, _, _)), None when not ids.IsEmpty ->
-        isName (List.last ids).idText e.Range
-    | _ -> false
+        field None (List.last ids).idText
+    | SynExpr.App(funcExpr = SynExpr.LongIdent(_, SynLongIdent(ids, _, _), _, _)), None ->
+        match ids |> List.map (fun i -> i.idText) with
+        | [ "TimeSpan"; f ]
+        | [ "System"; "TimeSpan"; f ] when f.StartsWith("From", StringComparison.Ordinal) ->
+            [ OperandKind.Duration ], true
+        | _ -> [], false
+    | _ -> [], false
+
+let private operandKinds (cx: FileScan) (e: SynExpr) = fst (operandEvidence cx e)
+
+/// Does the arithmetic swap of `name` (`+` ↔ `-`, `*` ↔ `/`, `%` → `*`) fail to compile, or
+/// change the site's type, for operands that may be of kinds `l` and `r`? Any one kind that
+/// breaks it declines the site; an operand with no kind is taken to be a plain number.
+let private arithmeticSwapBreaks (name: string) (l: OperandKind list) (r: OperandKind list) =
+    let swappedTo =
+        match name with
+        | "op_Addition" -> Some "op_Subtraction"
+        | "op_Subtraction" -> Some "op_Addition"
+        | "op_Multiply" -> Some "op_Division"
+        | "op_Division"
+        | "op_Modulus" -> Some "op_Multiply"
+        | _ -> None
+
+    match swappedTo with
+    | None -> false
+    | Some swapped ->
+        let lacks k =
+            match k with
+            | OperandKind.Text -> true
+            | OperandKind.Declared ops -> not (ops.Contains swapped)
+            | _ -> false
+
+        // `float<m> * x` keeps its unit under `/` only when `x` has none; `TimeSpan` scales by a
+        // number but has no `TimeSpan * TimeSpan`, and a number has no `/ TimeSpan`.
+        let carriesUnit k =
+            k = OperandKind.Measured || k = OperandKind.Duration
+
+        List.exists lacks l
+        || List.exists lacks r
+        || (match name with
+            // Only a point in time subtracts one, and two have no `+`.
+            | "op_Subtraction" -> List.contains OperandKind.PointInTime r
+            | "op_Multiply"
+            | "op_Division" -> List.exists carriesUnit r
+            | "op_Modulus" -> List.exists carriesUnit l || List.exists carriesUnit r
+            | _ -> false)
+
+/// The proof the composition swap `f >> g` → `g >> f` needs of one operand: that it is
+/// `A -> A` for a concrete `A`. Then both orders are `A -> A`, wherever the site sits. The
+/// typed tier decides when it resolved the operand; without it, a name annotated as such a
+/// function, a `List`, `Array` or `Seq` stage that keeps its collection's type
+/// (`List.rev`, `Array.filter p`), or a composition of two such operands.
+let rec private isEndomorphism (cx: FileScan) (operand: SynExpr) =
+    let rec bare (e: SynExpr) =
+        match e with
+        | SynExpr.Paren(inner, _, _, _) -> bare inner
+        | _ -> e
+
+    let e = bare operand
+    // A function key is `(A -> B)`, and `A` holds no top-level ` -> ` of its own (a
+    // function-typed `A` is parenthesised), so `A -> A` is the two halves around the middle arrow.
+    let endomorphismKey (k: string) =
+        if k.Length < 6 || not (k.StartsWith '(' && k.EndsWith ')') then
+            false
+        else
+            let inner = k.Substring(1, k.Length - 2)
+            let half = (inner.Length - 4) / 2
+
+            inner.Length = half * 2 + 4
+            && inner.Substring(half, 4) = " -> "
+            && inner.Substring(0, half) = inner.Substring(half + 4)
+
+    let rec stage (h: SynExpr) (applied: int) =
+        match h with
+        | SynExpr.App(_, false, f, _, _) -> stage f (applied + 1)
+        | SynExpr.LongIdent(_, SynLongIdent([ m; f ], _, _), _, _) when
+            pipelineStageModules.Contains m.idText || m.idText = "Seq"
+            ->
+            match pipelineStageArity.TryGetValue f.idText with
+            | true, arity -> arity = applied
+            | _ -> false
+        | _ -> false
+
+    match cx.TypeIndex.TryType e.Range with
+    | Some k -> endomorphismKey k
+    | None ->
+        match e with
+        | SynExpr.Ident id ->
+            annotationAt cx.Ft cx.Annotations id.idText e.Range
+            |> Option.exists (fun a -> a.Endomorphism)
+        | SynExpr.App(_, _, SynExpr.App(_, true, op, f, _), g, _) when
+            (match opIdent op with
+             | Some(("op_ComposeRight" | "op_ComposeLeft"), _) -> true
+             | _ -> false)
+            ->
+            isEndomorphism cx f && isEndomorphism cx g
+        | _ -> stage e 0
 
 /// The infix operator rows (the C# side's `Binary.cs`): the operator swap, row 5's connective
 /// operands, row 7's string-concat swap, row 11's pipeline stage and row 12's composition swap.
@@ -3262,16 +3692,19 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
     let mk, whole, isPinned, swapWithin, isPipelineStage =
         mk cx, whole cx, isPinned cx, swapWithin cx.Ft, isPipelineStage cx.TypeIndex
 
-    let isPointInTime =
-        isPointInTimeExpr typeIndex (isPointInTimeName cx.Ft cx.Annotations)
+    let isText (e: SynExpr) =
+        isStringish typeIndex e
+        || (match operandEvidence cx e with
+            | [], _
+            | _, false -> false
+            | kinds, true -> kinds |> List.forall ((=) OperandKind.Text))
 
     [
         match opIdent opExpr with
         | Some(name, mOp) ->
             // `+` on strings has no `-`; the operand SWAP is the row that serves it
             // instead (row 7): for template building the order IS the semantics.
-            let stringConcat =
-                name = "op_Addition" && (isStringish typeIndex lhs || isStringish typeIndex rhs)
+            let stringConcat = name = "op_Addition" && (isText lhs || isText rhs)
 
             if stringConcat then
                 let ls = offsetAt ft lhs.Range.StartLine lhs.Range.StartColumn
@@ -3302,7 +3735,10 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
                         && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c))
                         && not (namedArgEqs.Contains(os, oe))
                         && not (cx.JoinRelations.Contains(ss, se))
-                        && not (name = "op_Subtraction" && isPointInTime lhs && isPointInTime rhs)
+                        && not (
+                            arithmeticOperatorNames.Contains name
+                            && arithmeticSwapBreaks name (operandKinds cx lhs) (operandKinds cx rhs)
+                        )
                     then
                         yield! mk mFull mOp newOps category
                 | _ -> ()
@@ -3328,32 +3764,34 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
                     yield! mk mFull mFull [ src ] "Pipeline"
             // Row 12 — composition-operand swap: `f >> g` -> `g >> f`, `f >=> g` ->
             // `g >=> f`. The question it puts is "does the order of your handler,
-            // middleware or parser composition matter, and do your tests know?"
-            //
-            // Emitted wherever the result type is PINNED by something other than the swap
-            // itself (see `isPinned`): every other position contains a mis-typed swap as
-            // one attributable FS0001 on the mutated line, which the backstop drops. A
+            // middleware or parser composition matter, and do your tests know?" A
             // left-nested chain (`f >> g >> h` is `(f >> g) >> h`) yields a candidate per
             // level, and re-associating the textual swap is a no-op — composition is
             // associative, so `h >> f >> g` means what `h >> (f >> g)` means.
             //
-            // The syntactic guard over-screens: most of what it declines compiles. The
-            // exact test is `IsSwapSafeOp` — the operator's own two operand positions are
-            // the same concrete type, so the site's type is fixed whichever operand goes
-            // where and no inferred signature can move. A `>=>` typed
-            // `HttpHandler -> HttpHandler -> HttpHandler` is admitted; `let func = Some >>
-            // Task.FromResult` is not, because `>>` is generic and stays declined. The
-            // syntactic guard remains the answer whenever the typed pass has nothing to
-            // say, which is always with the tier off. A pinned site whose operand is never
-            // `A -> A` (`f >> Some`, `p >> not`) cannot swap and still compile.
+            // `>>` and `<<` swap only when both operands are shown to be `A -> A`
+            // (`isEndomorphism`): `f: A -> B` and `g: B -> C` compose either way round only
+            // when all three are one type, and nothing short of that proof tells
+            // `trim >> lower` from `length >> positive`. Proven, the swap is `A -> A` like
+            // the original, so the site's position does not matter.
+            //
+            // The Kleisli spellings are user-defined and usually monomorphic, so they keep the
+            // looser guard: a site whose type is PINNED by something other than the swap
+            // (see `isPinned`), with neither operand a function that is never `A -> A`
+            // (`f >=> Some`); or one the typed tier shows is `IsSwapSafeOp` — a `>=>` typed
+            // `HttpHandler -> HttpHandler -> HttpHandler` exchanges its operands whatever
+            // they are.
+            let composeTok = sourceAt ft mOp
+
             if
-                composeOps.Contains(sourceAt ft mOp)
-                && ((isPinned mFull
-                     && not (
-                         blocksCompositionSwap typeIndex lhs rhs
-                         || blocksCompositionSwap typeIndex rhs lhs
-                     ))
-                    || typeIndex.IsSwapSafeOp mOp)
+                composeOps.Contains composeTok
+                && (if composeTok = ">>" || composeTok = "<<" then
+                        isEndomorphism cx lhs
+                        && isEndomorphism cx rhs
+                        && sourceAt ft lhs.Range <> sourceAt ft rhs.Range
+                    else
+                        (isPinned mFull && not (blocksCompositionSwap lhs || blocksCompositionSwap rhs))
+                        || typeIndex.IsSwapSafeOp mOp)
             then
                 match swapWithin mFull lhs.Range rhs.Range with
                 | Some swapped -> yield! mk mFull mFull [ swapped ] "Composition"
@@ -3444,6 +3882,7 @@ let private candidatesInFile
     (unshiftable: (int * int) list)
     (typeMatches: string -> bool)
     (typeIndex: TypeIndex)
+    (decls: ProjectDecls)
     (gated: GatedOperator -> bool)
     (say: string -> unit)
     (nextId: unit -> int)
@@ -3497,6 +3936,7 @@ let private candidatesInFile
             ShorthandBodies = shorthandBodies ft exprs
             JoinRelations = joinRelationSpans ft exprs
             Annotations = annotations
+            Decls = decls
         }
 
     let mk, whole, argSwaps = mk cx, whole cx, argSwaps cx
@@ -4255,27 +4695,83 @@ let private typedIndex
 
             let uses = res.GetAllUsesOfAllSymbols()
 
+            // FCS reports FileName as it appeared in argv, which MSBuild writes RELATIVE to the
+            // project directory — while collection looks up by full path. Normalise here or
+            // every lookup silently misses and the tier reads as a no-op.
+            let indexOf (su: FSharpSymbolUse) =
+                let key = Path.GetFullPath su.FileName
+
+                match byFile.TryGetValue key with
+                | true, i -> i
+                | _ ->
+                    let i = TypeIndex.Empty
+                    byFile.[key] <- i
+                    i
+
+            let operatorsByType = Dictionary<string, Set<string>>(StringComparer.Ordinal)
+
+            let declaredOperators (e: FSharpEntity) =
+                let key = defaultArg e.TryFullName e.DisplayName
+
+                match operatorsByType.TryGetValue key with
+                | true, ops -> ops
+                | _ ->
+                    // Only an operator closed over the type, `T * T -> T`, swaps for another
+                    // one between two `T`s: `Instant - Instant` is a `Duration` with no
+                    // `Instant + Instant`, though `Instant + Duration` exists.
+                    let ofType (t: FSharpType) =
+                        let t = stripAbbreviations t
+                        t.HasTypeDefinition && t.TypeDefinition.IsEffectivelySameAs e
+
+                    let closed (m: FSharpMemberOrFunctionOrValue) =
+                        match List.ofSeq m.CurriedParameterGroups with
+                        | [ ps ] when ps.Count = 2 ->
+                            ofType ps.[0].Type && ofType ps.[1].Type && ofType m.ReturnParameter.Type
+                        | _ -> false
+
+                    let ops =
+                        try
+                            e.MembersFunctionsAndValues
+                            |> Seq.filter (fun m -> arithmeticOperatorNames.Contains m.CompiledName && closed m)
+                            |> Seq.map (fun m -> m.CompiledName)
+                            |> Set.ofSeq
+                        with _ ->
+                            Set.empty
+
+                    operatorsByType.[key] <- ops
+                    ops
+
+            // Two uses over one range with different kinds decline, like `Types`' ambiguity.
+            let conflicting = HashSet<struct (string * int * int * int * int)>()
+
+            let noteKind (idx: TypeIndex) (su: FSharpSymbolUse) (t: FSharpType) =
+                let rk =
+                    struct (su.Range.StartLine, su.Range.StartColumn, su.Range.EndLine, su.Range.EndColumn)
+
+                let ck =
+                    struct (su.FileName, su.Range.StartLine, su.Range.StartColumn, su.Range.EndLine, su.Range.EndColumn)
+
+                match operandKindOfType declaredOperators t with
+                | Some k when not (conflicting.Contains ck) ->
+                    match idx.Kinds.TryGetValue rk with
+                    | true, existing when existing <> k ->
+                        idx.Kinds.Remove rk |> ignore
+                        conflicting.Add ck |> ignore
+                    | true, _ -> ()
+                    | _ -> idx.Kinds.[rk] <- k
+                | _ -> ()
+
             for su in uses do
                 // Per-use, not per-project: FullType and TryFullName both throw on
                 // shapes the compiler is happy with, and one of them must not cost the
                 // whole index.
                 try
                     match su.Symbol with
+                    | :? FSharpField as field when not su.IsFromDefinition -> noteKind (indexOf su) su field.FieldType
                     | :? FSharpMemberOrFunctionOrValue as mfv when not su.IsFromDefinition ->
                         let t = stripAbbreviations mfv.FullType
-                        // FCS reports FileName as it appeared in argv, which MSBuild
-                        // writes RELATIVE to the project directory — while collection
-                        // looks up by full path. Normalise here or every lookup silently
-                        // misses and the tier reads as a no-op.
-                        let idx =
-                            let key = Path.GetFullPath su.FileName
-
-                            match byFile.TryGetValue key with
-                            | true, i -> i
-                            | _ ->
-                                let i = TypeIndex.Empty
-                                byFile.[key] <- i
-                                i
+                        let idx = indexOf su
+                        noteKind idx su t
 
                         if t.HasTypeDefinition then
                             match t.TypeDefinition.TryFullName with
@@ -4379,16 +4875,20 @@ let private collectFiles
     // Parse + collect per user source, in argv order (ids are order-stable).
     let phase = Diagnostics.Stopwatch.StartNew()
 
-    let collect (a: string) (full: string) (text: string) (ft: FileText) (unshiftable: (int * int) list) =
+    let parse (full: string) (text: string) =
         let popts =
             { FSharpParsingOptions.Default with
                 SourceFiles = [| full |]
                 ConditionalDefines = defines
             }
 
-        let parsed =
-            checker.ParseFile(full, SourceText.ofString text, popts)
-            |> Async.RunSynchronously
+        checker.ParseFile(full, SourceText.ofString text, popts)
+        |> Async.RunSynchronously
+
+    let decls = ProjectDecls.Empty
+
+    let collect (a: string) (full: string) (text: string) (ft: FileText) (unshiftable: (int * int) list) =
+        let parsed = parse full text
 
         if parsed.ParseHadErrors then
             say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
@@ -4400,6 +4900,7 @@ let private collectFiles
                     unshiftable
                     typeMatches
                     (typedIndexFor full)
+                    decls
                     gated
                     say
                     newId
@@ -4444,6 +4945,16 @@ let private collectFiles
             userSources |> Array.map snd |> Array.filter headerGenerated.Contains,
             userSources.Length
         )
+
+    // Every source declares types for the others, whether it is mutated or not.
+    for _, full in userSources do
+        try
+            let parsed = parse full (File.ReadAllText full)
+
+            if not parsed.ParseHadErrors then
+                addProjectDecls decls parsed.ParseTree
+        with _ ->
+            ()
 
     for a, full in userSources do
         if headerGenerated.Contains full then

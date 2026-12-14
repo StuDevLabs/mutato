@@ -46,7 +46,7 @@ public class BlameFrontRunTests
         new() { ["MUTATO_FSHARP_MUTATE_GENERATED"] = "1", ["MUTATO_FSHARP_NO_BISECT"] = "1" };
 
     // The corpus's one standing backstop shape, and now the front-run's: `+` between two
-    // string-typed VARIABLES is collected as Arithmetic (untyped collection cannot see the
+    // string-typed CALLS is collected as Arithmetic (untyped collection cannot see the
     // operands' type) and the arms that are not `+` do not exist on string. Both compilers
     // blame the mutated line, so the drop is attributable and the file survives.
     //
@@ -58,7 +58,7 @@ public class BlameFrontRunTests
 
         module P =
             let join (a: string) (b: string) =
-                let s = a + b
+                let s = a.Trim() + b.Trim()
                 s.Length
 
             let g (n: int) = if n > 0 then n + 1 else n - 1
@@ -84,17 +84,17 @@ public class BlameFrontRunTests
 
         module P =
             let join (a: string) (b: string) =
-                let s = a + b
+                let s = a.Trim() + b.Trim()
                 s.Length
 
             let tail (a: string) (b: string) =
         # 1 "phantom.fs"
-                let s = a + b
+                let s = a.Trim() + b.Trim()
                 s.Length
         """;
 
     // The file the front-run empties before the unattributable diagnostic arrives. ONE guilty
-    // site (`+` between string variables again), and Arithmetic `+` carries a single arm, so
+    // site (`+` between string-typed calls again), and Arithmetic `+` carries a single arm, so
     // the file's whole candidate set falls to the first diagnostic and it is pristine again
     // while the rest of the check's diagnostics are still unread — a state the front-run
     // must not read as "nothing of ours here". The comment block is padding with a
@@ -113,7 +113,7 @@ public class BlameFrontRunTests
         module Blamed =
 
             let join (a: string) (b: string) =
-                let s = a + b
+                let s = a.Trim() + b.Trim()
                 s.Length
         """;
 
@@ -138,7 +138,7 @@ public class BlameFrontRunTests
         module P =
             let tail (a: string) (b: string) =
         # 1 "$DIR$/Blamed.fs"
-                let s = a + b
+                let s = a.Trim() + b.Trim()
                 s.Length
         """;
 
