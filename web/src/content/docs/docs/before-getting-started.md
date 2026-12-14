@@ -120,11 +120,14 @@ concurrently. Mutato ignores MTP's `maximum-failed-tests` setting so a failure
 cannot stop subsequent runs in the same worker. Use MTP 2.x for suites that
 require Mutato's MTP host; it does not bind MTP 1.x.
 
-MTP is Mutato's slowest host: each run builds a fresh test application, and a
-killed mutant runs all of its covering tests. A native MSTest suite takes roughly
-twice the CPU of the same suite on the VSTest adapter. If your MSTest app has no
-settings in `testconfig.json` or `.runsettings` that change which tests run or how,
-`--host vstest` gives the speed back.
+Each native MSTest run builds a fresh test application and discovers the suite
+again, then stops at the first failing test, like the in-process hosts do. That
+fixed cost grows with the suite: a few ms per run on a few hundred tests, about
+50 ms on 3,500 tests with data rows. On the suites we measured, native MSTest took
+10–40% more CPU than the same suite on the VSTest adapter, with about the same wall
+time. If your MSTest app has no settings in
+`testconfig.json` or `.runsettings` that change which tests run or how,
+`--host vstest` trims that CPU.
 
 One framework per test project: Mutato drives one host for each suite, so a
 project that mixes frameworks may not run all of its tests.
