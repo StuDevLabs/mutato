@@ -71,6 +71,12 @@ internal static class AgentEntry
             hostKind,
             testPath,
             selection);
+        CriuSpike.BeforeReady();
+        if (CriuSpike.ParksCold)
+        {
+            return await CriuSpike.ServeColdAsync(testHost, ipc, hostName);
+        }
+
         await WarmHostLoop.ServeAsync(testHost, Console.In, ipc, TimeProvider.System, hostName, fallbackReason);
         return 0;
     }

@@ -272,6 +272,22 @@ internal static class EnvKnobs
         "Tightens the F# splice narrowing's per-pass bound (#287)",
         new(2027, 3, 31));
 
+    public static readonly Knob SpikePark = new(
+        "MUTATO_SPIKE_PARK",
+        KnobKind.Diagnostic,
+        "CRIU spike: a file the warm worker lists the mutants its start-up reached in, before READY",
+        new(2027, 3, 31));
+    public static readonly Knob SpikeCold = new(
+        "MUTATO_SPIKE_COLD",
+        KnobKind.Diagnostic,
+        "CRIU spike: set, the warm worker parks after READY for one COLD <mutant> <deadline-ms> and runs it as a cold one-shot",
+        new(2027, 3, 31));
+    public static readonly Knob SpikePrejit = new(
+        "MUTATO_SPIKE_PREJIT",
+        KnobKind.Diagnostic,
+        "CRIU spike: set, the warm worker JIT-compiles the suite's and frameworks' methods before READY",
+        new(2027, 3, 31));
+
     // User options.
     public static readonly Knob CacheDir = new(
         "MUTATO_CACHE_DIR",
