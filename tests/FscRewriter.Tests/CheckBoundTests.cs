@@ -26,7 +26,7 @@ namespace FscRewriter.Tests;
 public class CheckBoundTests
 {
     /// <summary>
-    /// The corpus's one standing backstop shape: <c>+</c> between two string-typed VARIABLES
+    /// The corpus's one standing backstop shape: <c>+</c> between two string-typed CALLS
     /// is collected as Arithmetic (untyped collection cannot see the operands' type) and the
     /// arms that are not <c>+</c> do not exist on string. Both compilers blame the mutated
     /// line, so it is attributable at either gate — which is the point here. The front-run
@@ -41,7 +41,7 @@ public class CheckBoundTests
 
         module P =
             let join (a: string) (b: string) =
-                let s = a + b
+                let s = a.Trim() + b.Trim()
                 s.Length
 
             let g (n: int) = if n > 0 then n + 1 else n - 1

@@ -40,7 +40,7 @@ public class GeneratedScreenTests
         module Gen =
         # 1 "grammar.fsy"
             let join (a: string) (b: string) =
-                let s = a + b
+                let s = a.Trim() + b.Trim()
                 s.Length
         # 8 "Gen.fs"
             let arity = 2

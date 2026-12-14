@@ -258,8 +258,8 @@ public class RewriteTests
     [Test]
     public async Task Backstop_drops_only_the_uncompilable_mutant()
     {
-        // `+` on a custom type with no `-` defined: the swap is a type error the
-        // syntactic screens can't see. The type gate must drop exactly that mutant —
+        // `+` on a custom type with no `-` defined, reached through calls: the swap is a type
+        // error the syntactic screens can't see. The type gate must drop exactly that mutant —
         // the int-typed `+` inside the operator's own body stays and compiles.
         // Which gate answers is not this fixture's business: the front-run
         // takes it in-process, and with `MUTATO_FSHARP_NO_FRONTRUN=1` the fsc probe does.
@@ -272,7 +272,7 @@ public class RewriteTests
                 static member (+) (V a, V b) = V (a + b)
 
             module VOps =
-                let combine (a: V) (b: V) = a + b
+                let combine (a: V) (b: V) = id a + id b
             """);
         await Assert.That(r.Log.Any(l => l.Contains("dropped mutant"))).IsTrue().Because(
             $"expected a type-gate drop for combine's `+` on V:\n{r.Dump()}");
@@ -432,7 +432,7 @@ public class RewriteTests
             module Degraded =
                 let addInts (a: int) (b: int) = a + b
                 let greet (name: string) = "hi " + name
-                let joinVars (a: string) (b: string) = a + b
+                let joinCalls (a: string) (b: string) = a.Trim() + b.Trim()
             """);
 
         await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsFalse().Because(
@@ -450,12 +450,12 @@ public class RewriteTests
             .Because(r.Dump());
 
         // And this is the cost of the default, stated rather than hidden: `+` on two
-        // string-typed VARIABLES has no syntactic tell, so it is emitted and a type gate
+        // string-typed CALLS has no syntactic tell, so it is emitted and a type gate
         // rejects it. One diagnostic, no mutant either way — which is exactly why the
         // typed tier does not pay for itself. The gate that catches it
         // is the in-process front-run rather than the fsc probe; the arm is the same arm.
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsTrue().Because(
-            $"the untyped screen cannot see `joinVars`, so a type gate must catch it:\n{r.Dump()}");
+            $"the untyped screen cannot see `joinCalls`, so a type gate must catch it:\n{r.Dump()}");
     }
 
     /// <summary>
@@ -518,8 +518,8 @@ public class RewriteTests
         // that guarantee is WRONG. Until this landed the answer was "the user's build
         // breaks", with no recovery, because the wrapper had already returned.
         //
-        // The failure is manufactured honestly rather than mocked: `a + b` on two string
-        // variables has no syntactic tell, so it is collected by default, and disabling
+        // The failure is manufactured honestly rather than mocked: `+` on two string-typed
+        // calls has no syntactic tell, so it is collected by default, and disabling
         // the backstop stops anything from catching the resulting `a - b`. That is
         // precisely the shape a future emitter bug would have.
         var r = Snippets.RunWrapper(
@@ -527,7 +527,7 @@ public class RewriteTests
             namespace Probe
 
             module Fallback =
-                let joinVars (a: string) (b: string) = a + b
+                let joinCalls (a: string) (b: string) = a.Trim() + b.Trim()
             """,
             new() { ["MUTATO_NO_BACKSTOP"] = "1" });
 

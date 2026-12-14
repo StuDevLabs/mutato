@@ -28,8 +28,8 @@ public class OperandScreenTests
                 |> List.choose id
                 |> List.filter (String.IsNullOrWhiteSpace >> not)
                 |> String.concat " · "
-            let inc (x: int) = x + 1
-            let dbl (x: int) = x * 2
+            let inc (x: int) : int = x + 1
+            let dbl (x: int) : int = x * 2
             let pinned: int -> int = inc >> dbl
 
         module Queries =
@@ -102,6 +102,17 @@ public class OperandScreenTests
             let elapsed (x: DateTime) (y: DateTime) = (x - y).TotalDays
             let gap x y : int = x - y
             let shadowed (x: int) (y: int) = x - y
+            let rebound (x: DateTime) =
+                let x = 3
+                1 - x
+            let afterLambda (x: DateTime) =
+                ignore (fun x -> x)
+                (DateTime.UtcNow - x).TotalHours
+            let afterMatch (x: DateTime) (o: int option) =
+                match o with
+                | Some x -> ignore x
+                | None -> ()
+                (DateTime.UtcNow - x).TotalHours
             """);
 
         int Arithmetic(string method) => r.Catalog.Count(m => m.MethodName == method && m.Category == "Arithmetic");
@@ -109,6 +120,41 @@ public class OperandScreenTests
         await Assert.That(Arithmetic("elapsed")).IsEqualTo(0).Because(r.Dump());
         await Assert.That(Arithmetic("gap")).IsEqualTo(1).Because(r.Dump());
         await Assert.That(Arithmetic("shadowed")).IsEqualTo(1).Because(r.Dump());
+        // An unannotated `let` hides the parameter's annotation: its `x` is not a date.
+        await Assert.That(Arithmetic("rebound")).IsEqualTo(1).Because(r.Dump());
+        // A lambda's parameter and a `match` case's name reach only their own body: after it,
+        // `x` is the parameter, a date, again.
+        await Assert.That(Arithmetic("afterLambda")).IsEqualTo(0).Because(r.Dump());
+        await Assert.That(Arithmetic("afterMatch")).IsEqualTo(0).Because(r.Dump());
+    }
+
+    [Test]
+    public async Task An_alias_declared_in_many_modules_is_read_once()
+    {
+        var modules = string.Concat(Enumerable.Range(1, 10).Select(i => $"""
+
+            module A{i} =
+                type Job = Domain.Job
+            """));
+        var r = Snippets.Collect($$"""
+            module Probe.Aliases
+
+            open System
+
+            module Domain =
+                type Job = { DueAt: DateTimeOffset }
+            {{modules}}
+
+            open Domain
+
+            let lateness (job: Job) = (DateTimeOffset.UtcNow - job.DueAt).TotalHours
+            let earlier (job: Job) = job.DueAt - TimeSpan.FromHours 1.0
+            """);
+
+        int Arithmetic(string method) => r.Catalog.Count(m => m.MethodName == method && m.Category == "Arithmetic");
+
+        await Assert.That(Arithmetic("lateness")).IsEqualTo(0).Because(r.Dump());
+        await Assert.That(Arithmetic("earlier")).IsEqualTo(1).Because(r.Dump());
     }
 
     private const string NotComposed = """
@@ -130,6 +176,237 @@ public class OperandScreenTests
 
         var untyped = Snippets.Collect(NotComposed);
         await Assert.That(untyped.Catalog.Any(m => m.Category == "Composition")).IsFalse().Because(untyped.Dump());
+    }
+
+    /// <summary>Declared in a file of its own, as a project's model types are: the date screen
+    /// and the abbreviation must read them from there.</summary>
+    private const string ModelTypes = """
+        module Probe.Model
+
+        open System
+
+        type Job = { CreatedAt: DateTimeOffset; DueAt: DateTimeOffset }
+        type JobAlias = Job
+        type Cents = int64
+        """;
+
+    private const string ArithmeticSites = """
+        module Probe.Arithmetic
+
+        open System
+        open Probe.Model
+
+        [<Measure>] type m
+        [<Measure>] type s
+
+        type Money = { Amount: int64 }
+          with static member (+) (a: Money, b: Money) = { Amount = a.Amount + b.Amount }
+
+        type Tag = { Value: string }
+
+        type Vec = { X: int }
+          with
+            static member (+) (a: Vec, b: Vec) = { X = a.X + b.X }
+            static member (-) (a: Vec, b: Vec) = { X = a.X - b.X }
+
+        type Pt = { P: float }
+          with
+            static member (+) (a: Pt, b: Pt) : Pt = { P = a.P + b.P }
+            static member (-) (a: Pt, b: Pt) : float = a.P - b.P
+
+        type Scaled = { S: float }
+          with
+            static member (*) (a: Scaled, k: float) : Scaled = { S = a.S * k }
+            static member (/) (a: Scaled, k: float) : Scaled = { S = a.S / k }
+
+        type Label = { L: string }
+          with static member (+) (prefix: string, l: Label) : Label = { L = prefix + l.L }
+
+        type Mixed = { Mx: float }
+          with
+            static member (+) (a: Mixed, b: Mixed) : Mixed = { Mx = a.Mx + b.Mx }
+            static member (+) (a: Mixed, k: float) : Mixed = { Mx = a.Mx + k }
+            static member (-) (a: Mixed, b: Mixed) : Mixed = { Mx = a.Mx - b.Mx }
+
+        type Offset = { Off: float }
+        type OffsetAlias = Offset
+
+        type Ledger = { Lg: float }
+          with
+            static member (+) (a: Ledger, o: OffsetAlias) : Ledger = { Lg = a.Lg + o.Off }
+            static member (-) (a: Ledger, b: Ledger) : Ledger = { Lg = a.Lg - b.Lg }
+
+        type Amount = { Amt: float }
+          with
+            static member (+) (a: Amount, o: Offset) : Amount = { Amt = a.Amt + o.Off }
+            static member (-) (a: Amount, o: Offset) : Amount = { Amt = a.Amt - o.Off }
+
+        let concat (a: string) (b: string) = a + b
+        let scale (k: float) (t: TimeSpan) = k * t
+        let ratio (a: TimeSpan) (b: TimeSpan) = a / b
+        let speed (d: float<m>) (t: float<s>) : float<m/s> = d / t
+        let area (a: float<m>) (b: float<m>) : float<m^2> = a * b
+        let remainder (a: float<m>) (b: float<m>) = a % b
+        let total (a: Money) (b: Money) = a + b
+        let ageSeconds (job: Job) = (DateTimeOffset.UtcNow - job.CreatedAt).TotalSeconds
+        let delay (job: Job) = max TimeSpan.Zero (job.DueAt - DateTimeOffset.UtcNow)
+        let overdue (now: DateTimeOffset) (job: Job) = job.DueAt - now
+        let joined (a: Pt) (b: Pt) = a + b
+        let apart (a: Pt) (b: Pt) : float = a - b
+        let prefixed (prefix: string) (l: Label) = prefix + l
+        let lateBy (job: JobAlias) = DateTimeOffset.UtcNow - job.DueAt
+
+        let earlier (now: DateTime) = now - TimeSpan.FromHours 1.0
+        let halve (t: TimeSpan) = t / 2.0
+        let lengthen (d: float<m>) = d * 2.0
+        let farther (a: float<m>) (b: float<m>) = a + b
+        let difference (a: Set<int>) (b: Set<int>) = a - b
+        let shifted (a: Vec) (b: Vec) = a + b
+        let sum (a: Cents) (b: Cents) = a + b
+        let count (n: int) = n * 3
+        let grow (a: Scaled) = a * 2.0
+        let backdate (a: Amount) (o: Offset) = a - o
+        let combine (a: Mixed) (b: Mixed) = a + b
+        let nudge (a: Mixed) = a + 1.0
+        let post (a: Ledger) (o: Offset) = a + o
+        let bump (o: int option) = o.Value + 1
+        """;
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_arithmetic_swap_is_offered_only_where_its_operator_exists_at_the_same_type(bool typedTier)
+    {
+        var r = Snippets.Rewrite(ArithmeticSites, typedTier: typedTier, extraSources: ("Model.fs", ModelTypes));
+
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+        await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsEqualTo(typedTier).Because(r.Dump());
+
+        string[] Arms(string method) =>
+            r.Catalog.Where(m => m.MethodName == method && m.Category == "Arithmetic").Select(m => m.To).ToArray();
+
+        // `string` has no `-`, so its `+` swaps its operands instead.
+        await Assert.That(Arms("concat")).IsEmpty().Because(r.Dump());
+        await Assert.That(r.Catalog.Count(m => m.MethodName == "concat" && m.Category == "StringConcat"))
+            .IsEqualTo(1).Because(r.Dump());
+
+        // No `float / TimeSpan`, no `TimeSpan * TimeSpan`; a unit changes under `*` and `/`, and
+        // `%` → `*` squares it; a type that declares only `+`; points in time, read from a
+        // record declared in another file (through an abbreviation too), that subtract to a
+        // `TimeSpan`; a type whose `+` and `-` return different types; and a `string + Label`
+        // with no `Label + string` and no `-`; nor `Mixed + float`, which has no `-`; nor
+        // `Ledger + Offset`, declared through an abbreviation, with only `Ledger - Ledger`.
+        foreach (var method in new[]
+        {
+            "scale",
+            "ratio",
+            "speed",
+            "area",
+            "remainder",
+            "total",
+            "ageSeconds",
+            "delay",
+            "overdue",
+            "joined",
+            "apart",
+            "prefixed",
+            "lateBy",
+            "nudge",
+            "post"
+        })
+        {
+            await Assert.That(Arms(method)).IsEmpty().Because($"{method}:\n{r.Dump()}");
+        }
+
+        await Assert.That(r.Catalog.Any(m => m.MethodName == "prefixed" && m.Category == "StringConcat")).IsFalse()
+            .Because(r.Dump());
+
+        // The near misses: each swap compiles at the operands' type, so each keeps its arm;
+        // `Amount - Offset` finds its `+` on `Amount`, though `Offset` declares none, and
+        // `Mixed + Mixed` has its `-` whatever `Mixed + float` lacks.
+        foreach (var (method, arm) in new[]
+        {
+            ("earlier", "+"),
+            ("halve", "*"),
+            ("lengthen", "/"),
+            ("farther", "-"),
+            ("difference", "+"),
+            ("shifted", "-"),
+            ("sum", "-"),
+            ("count", "/"),
+            ("bump", "-"),
+            ("grow", "/"),
+            ("backdate", "+"),
+            ("combine", "-"),
+        })
+        {
+            await Assert.That(Arms(method).SequenceEqual([arm])).IsTrue().Because($"{method}:\n{r.Dump()}");
+        }
+    }
+
+    private const string CompositionSites = """
+        module Probe.Compositions
+
+        let length (s: string) = s.Length
+        let positive (n: int) = n > 0
+        let trim (s: string) : string = s.Trim()
+        let lower (s: string) : string = s.ToLowerInvariant()
+
+        let userFunctions (s: string) = (length >> positive) s
+        let leftCompose (s: string) = (positive << length) s
+        let lambda (n: int) = ((fun (x: int) -> string x) >> length) n
+        let moduleFunctions (xs: int list list) = (List.concat >> List.length) xs
+        let optionFunctions (s: string) = (Option.ofObj >> Option.isSome) s
+        let twice = trim >> trim
+        let mixed: int list -> int seq = List.rev >> Seq.sort
+        let shadowedParameter trim = trim >> lower
+        let shadowedLambda = fun trim -> trim >> lower
+        let render (xs: list<_>) : list<_> = List.map string xs
+        let lengths (xs: list<_>) : list<_> = List.map String.length xs
+        let holes (xs: int list) = (render >> lengths) xs
+
+        let normalise (s: string) = (trim >> lower) s
+        let ordered (xs: int list) = (List.rev >> List.sort) xs
+        let chained = trim >> lower >> trim
+        """;
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_composition_swaps_only_operands_shown_to_be_A_to_A(bool typedTier)
+    {
+        var r = Snippets.Rewrite(CompositionSites, typedTier: typedTier);
+
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+        await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsEqualTo(typedTier).Because(r.Dump());
+
+        int Composed(string method) => r.Catalog.Count(m => m.MethodName == method && m.Category == "Composition");
+
+        // None of these operands is `A -> A`, and `trim >> trim` swaps to itself. A `list` and a
+        // `seq` stage are `A -> A` for two different `A`s, a parameter or lambda's `trim` is
+        // not the annotated one, and each `list<_>` annotation is a list of its own element.
+        foreach (var method in new[]
+        {
+            "userFunctions",
+            "leftCompose",
+            "lambda",
+            "moduleFunctions",
+            "optionFunctions",
+            "twice",
+            "mixed",
+            "shadowedParameter",
+            "shadowedLambda",
+            "holes"
+        })
+        {
+            await Assert.That(Composed(method)).IsEqualTo(0).Because($"{method}:\n{r.Dump()}");
+        }
+
+        // Annotated `string -> string` functions and collection stages that keep their type swap
+        // anywhere, an unannotated binding's result too, and a chain swaps at every link.
+        await Assert.That(Composed("normalise")).IsEqualTo(1).Because(r.Dump());
+        await Assert.That(Composed("ordered")).IsEqualTo(1).Because(r.Dump());
+        await Assert.That(Composed("chained")).IsEqualTo(2).Because(r.Dump());
     }
 
     [Test]

@@ -56,7 +56,7 @@ public class RecoveryRecordTests
                 else 3
         """;
 
-    // The corpus's one standing backstop shape: `+` between two string-typed VARIABLES is
+    // The corpus's one standing backstop shape: `+` between two string-typed CALLS is
     // collected as Arithmetic (untyped collection cannot see the operands' type), and the
     // arms that are not `+` do not exist on string. fsc blames each on the mutated line, so
     // they drop an ARM at a time and the file survives.
@@ -65,7 +65,7 @@ public class RecoveryRecordTests
 
         module P =
             let join (a: string) (b: string) =
-                let s = a + b
+                let s = a.Trim() + b.Trim()
                 s.Length
         """;
 
@@ -87,7 +87,7 @@ public class RecoveryRecordTests
         module P =
             let join (a: string) (b: string) =
         # 1 "phantom.fs"
-                let s = a + b
+                let s = a.Trim() + b.Trim()
                 s.Length
         """;
 

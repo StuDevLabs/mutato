@@ -68,7 +68,7 @@ public class RecoveryBisectTests
 
             let join (x: string) (y: string) =
         # 1 "$DIR$/Snippet.fs"
-                let s = x + y
+                let s = x.Trim() + y.Trim()
                 s.Length
         """;
 
@@ -89,12 +89,12 @@ public class RecoveryBisectTests
 
             let join (x: string) (y: string) =
         # 1 "$DIR$/Snippet.fs"
-                let s = x + y
+                let s = x.Trim() + y.Trim()
                 s.Length
 
             let concat (x: string) (y: string) =
         # 1 "$DIR$/Snippet.fs"
-                let s = x + y
+                let s = x.Trim() + y.Trim()
                 s.Length
         """;
 
@@ -108,7 +108,7 @@ public class RecoveryBisectTests
         module Gen =
         # 1 "grammar.fsy"
             let join (a: string) (b: string) =
-                let s = a + b
+                let s = a.Trim() + b.Trim()
                 s.Length
         # 8 "Gen.fs"
             let arity = 2
@@ -150,7 +150,7 @@ public class RecoveryBisectTests
                 let g{i} (n: int) = if n > {i} then n * {i + 2} else n / {i + 2}
                 let j{i} (x: string) (y: string) =
         # 1 "$DIR$/Snippet.fs"
-                    let s = x + y
+                    let s = x.Trim() + y.Trim()
                     s.Length
 
         """));
