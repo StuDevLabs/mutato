@@ -335,18 +335,13 @@ public class VsTestHostTests
     }
 
     [Test, NotInParallel("fixture:MsTestMtpHost")]
-    public async Task MSTest_on_MTP_runs_through_the_vstest_host_despite_a_newer_platform_than_ours()
+    [Arguments("vstest")]
+    [Arguments("mtp")]
+    public async Task MSTest_on_MTP_can_use_either_host(string host)
     {
-        // MSTest.Sdk deploys MSTest.TestAdapter.dll + MSTestAdapter.PlatformServices.dll and a
-        // Microsoft.Testing.Platform NEWER than the copy the worker bundles for its MTP host.
-        // The worker can't LoadFromAssemblyPath a TPA-shadowed assembly into Default, so
-        // the adapter set + the target's Platform + the test assembly bind in a private
-        // AdapterLoadContext — else MSTest's discovery-time GetTypes throws a "manifest does not
-        // match" FileLoadException and the worker dies before READY. This pins that the ALC path
-        // discovers, baselines green, and produces exact warm + cold verdicts across the boundary.
         Harness.CleanFixture("MsTestMtpHost");
         var fx = Harness.Fixture("MsTestMtpHost");
-        var scratch = Harness.ScratchDir("mstest-mtp-host");
+        var scratch = Harness.ScratchDir($"mstest-mtp-host-{host}");
         var report = Path.Combine(scratch, "report.json");
         var traceFile = Path.Combine(scratch, "trace.jsonl");
 
@@ -354,6 +349,7 @@ public class VsTestHostTests
             new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
             "--project", Path.Combine(fx, "MsTestMtpHost", "MsTestMtpHost.csproj"),
             "--test-project", Path.Combine(fx, "MsTestMtpHost.Tests", "MsTestMtpHost.Tests.csproj"),
+            "--host", host,
             "--json", report,
             "--workers", "2");
 
@@ -362,8 +358,11 @@ public class VsTestHostTests
             .That(r.ExitCode == 0)
             .IsTrue()
             .Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
-        await Assert.That(r.StdOut).Contains("host: vstest");
-        await Assert.That(r.StdOut).Contains("MSTest.TestAdapter.dll");
+        await Assert.That(r.StdOut).Contains(host == "vstest" ? "host: vstest" : "host: mstest");
+        if (host == "vstest")
+        {
+            await Assert.That(r.StdOut).Contains("MSTest.TestAdapter.dll");
+        }
         await Assert.That(r.StdOut).Contains("baseline green");
 
         var rows = Harness.ParseReport(report);
@@ -375,16 +374,67 @@ public class VsTestHostTests
         await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — MSTest one-shot
 
-        // The bail: 33 tests cover Add and every one fails under "a - b". MSTest 4's executor ignores Cancel()
-        // on the VSTest path (its per-test check reads the token it was constructed with, CancellationToken.None),
-        // so the run went on and failed all 33; built with a token of ours, it stops within a test or two.
-        var addId = (string)Harness.ReportMutantNodes(report).Single(m => (string?)m["replacement"] == "a - b")["id"]!;
+        var mutants = Harness.ReportMutantNodes(report);
+        var add = mutants.Single(m => (string?)m["replacement"] == "a - b");
+        var testNames = JsonNode.Parse(File.ReadAllText(report))!["testFiles"]!.AsObject()
+            .SelectMany(file => file.Value!["tests"]!.AsArray())
+            .ToDictionary(test => (string)test!["id"]!, test => (string)test!["name"]!);
+
+        string[] CoveringNames(JsonNode mutant) => mutant["coveredBy"]!.AsArray()
+            .Select(id => testNames[(string)id!]).ToArray();
+
+        var expectedAdd = new[]
+        {
+            "MsTestMtpHost.Tests.CalcTests.Adds",
+            "MsTestMtpHost.Tests.CalcTests.Adds_rows (10,-4,6)",
+            "MsTestMtpHost.Tests.CalcTests.Adds_rows (2,3,5)",
+        }.Concat(Enumerable.Range(1, 30).Select(i => $"MsTestMtpHost.Tests.TailTests.Adds_one ({i})")).ToArray();
+        await Assert.That(CoveringNames(add)).IsEquivalentTo(expectedAdd).Because(r.Merged);
+        await Assert.That(CoveringNames(mutants.Single(m => (string?)m["replacement"] == "n - n")))
+            .IsEquivalentTo(new[] { "MsTestMtpHost.Tests.CalcTests.Twice_zero" }).Because(r.Merged);
+
+        var addId = (string)add["id"]!;
         var killRuns = RunTraceTests.Trace.Read(traceFile)
             .Spans("mutato.warm.run")
             .Where(s => s["id"]?.ToString() == addId && (int?)s["failed"] > 0)
             .ToList();
         await Assert.That(killRuns).IsNotEmpty().Because(r.Merged);
-        await Assert.That(killRuns.Max(s => (int)s["failed"]!)).IsLessThanOrEqualTo(5);
+        if (host == "vstest")
+        {
+            // All 33 covering cases fail under "a - b"; VSTest cancellation stops the tail.
+            await Assert.That(killRuns.Max(s => (int)s["failed"]!)).IsLessThanOrEqualTo(5);
+        }
+        else
+        {
+            await Assert.That(killRuns).Contains(s => (bool?)s["replay_passed"] == true).Because(r.Merged);
+        }
+    }
+
+    [Test, NotInParallel("fixture:MsTestMtpHost")]
+    public async Task MSTest_on_older_MTP_requires_the_compatibility_host()
+    {
+        var root = Harness.CopyFixture("MsTestMtpHost", "mstest-before-blocking-consumer");
+        var tests = Path.Combine(root, "MsTestMtpHost.Tests", "MsTestMtpHost.Tests.csproj");
+        File.WriteAllText(tests, File.ReadAllText(tests).Replace("MSTest.Sdk/4.3.3", "MSTest.Sdk/4.0.0"));
+        string[] args =
+        [
+            "--project", Path.Combine(root, "MsTestMtpHost", "MsTestMtpHost.csproj"),
+            "--test-project", tests, "--baseline-only",
+        ];
+
+        var fallback = Harness.MutateIn(root, args);
+        await Assert.That(fallback.ExitCode).IsEqualTo(0).Because(fallback.Merged);
+        await Assert.That(fallback.Merged).Contains("host: vstest").Because(fallback.Merged);
+        await Assert.That(fallback.Merged).Contains("native runner settings are not applied").Because(fallback.Merged);
+        await Assert.That(fallback.Merged).Contains("baseline green (35 tests)").Because(fallback.Merged);
+
+        foreach (var host in new[] { "mstest", "mtp" })
+        {
+            var explicitNative = Harness.MutateIn(root, [.. args, "--host", host]);
+            await Assert.That(explicitNative.ExitCode).IsNotEqualTo(0).Because(explicitNative.Merged);
+            await Assert.That(explicitNative.Merged).Contains("Native MSTest requires MTP 2.3.1")
+                .Because(explicitNative.Merged);
+        }
     }
 
     [Test, NotInParallel("fixture:MsTestClassic")]

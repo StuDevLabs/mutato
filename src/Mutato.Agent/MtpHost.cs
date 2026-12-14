@@ -18,37 +18,78 @@ namespace Mutato.Cli;
 /// </summary>
 internal sealed class MtpHost : ITestHost
 {
+    private const int TestsFailed = 2;
+    private const int TestSessionAborted = 3;
+    private const int ZeroTests = 8;
+
     private readonly IMutatoDriver driver;
+    private readonly bool mstest;
+    private readonly string[] settingsArgs;
     /// <summary>The selection's class filter for a full pass; empty for the whole suite.</summary>
     private readonly string[] filterArgs;
 
-    private MtpHost(IMutatoDriver driver, string[] filterArgs)
+    private MtpHost(IMutatoDriver driver, string[] filterArgs, bool mstest, string[] settingsArgs)
     {
         this.driver = driver;
         this.filterArgs = filterArgs;
+        this.mstest = mstest;
+        this.settingsArgs = settingsArgs;
     }
 
-    public static MtpHost Create(string testDll, TestSelection? selection)
+    public static MtpHost Create(string testDll, TestSelection? selection, string[]? mstestArgs = null)
     {
+        var mstest = mstestArgs is not null;
+        if (mstestArgs is { Length: 0 })
+        {
+            throw new InvalidOperationException("The MSTest worker needs prepared runner settings.");
+        }
         // Spelled before the driver loads anything, so a selection MTP can't be told about fails without a run.
         var filterArgs = selection is null
             ? []
             : TestHostRegistry.MtpFilterArgs(Path.GetDirectoryName(Path.GetFullPath(testDll))!, selection,
                 TestSelection.CandidateClasses(testDll));
-        var driver = IsolatedMtpHost.CreateDriver(testDll);
+        var driver = IsolatedMtpHost.CreateDriver(testDll, mstest);
         driver.Prime();
-        MutantContext.CurrentTestResolver = driver.BuildCurrentTestResolver();
-        return new MtpHost(driver, filterArgs);
+        MutantContext.CurrentTestResolver = mstest ? VsTestHost.CurrentUidResolver : driver.BuildCurrentTestResolver();
+        return new MtpHost(driver, filterArgs, mstest, mstestArgs ?? []);
+    }
+
+    public static async Task<int> RunColdMSTest(string testDll, string[] mstestArgs, TimeProvider time)
+    {
+        ColdOneShot.Prepare();
+        var host = Create(testDll, selection: null, mstestArgs);
+        var noTests = false;
+        var deadlineMs = ColdOneShot.DeadlineMs;
+        var verdict = await ColdOneShot.RunAsync(_ => null, time, async (sink, cts) =>
+        {
+            var rc = await host.RunMSTestAsync(deadlineMs > 0 ? ["--timeout", TimeoutArgument(deadlineMs)] : [], sink);
+            noTests = rc == ZeroTests;
+            return rc == TestSessionAborted || cts.IsCancellationRequested;
+        });
+        return noTests ? ColdVerdict.DiscoveryEmpty : verdict;
     }
 
     public int TestCount => 0; // MTP can't count cases without a run
     public bool CanRecheck => true;
     // A fail-fast abort can tear the MTP session down before the failing result reaches the
     // consumer (as TUnit --fail-fast can) — the loop re-runs ambiguous bails plain.
-    public bool FailFastMayDropFailure => true;
+    public bool FailFastMayDropFailure => !mstest;
 
-    public async Task RunAllAsync(RunSink sink, CancellationToken ct) =>
-        await driver.RunAsync(filterArgs, failFast: false, sink);
+    public async Task RunAllAsync(RunSink sink, CancellationToken ct)
+    {
+        if (mstest)
+        {
+            var rc = await RunMSTestAsync(filterArgs, sink);
+            if (rc == TestSessionAborted)
+            {
+                throw new InvalidOperationException("The MSTest MTP baseline was aborted.");
+            }
+        }
+        else
+        {
+            await driver.RunAsync(filterArgs, failFast: false, sink);
+        }
+    }
 
     public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
         RunSink sink, CancellationToken ct)
@@ -67,7 +108,14 @@ internal sealed class MtpHost : ITestHost
         // timeout, exactly like the other hosts. (The loop's token has nothing to grab
         // here — the woven-deadline poison it also applies is the cooperative lever.)
         runArgs.Add("--timeout");
-        runArgs.Add((timeoutMs / 1000.0).ToString("0.###", CultureInfo.InvariantCulture) + "s");
+        runArgs.Add(TimeoutArgument(timeoutMs));
+        if (mstest)
+        {
+            var exitCode = await RunMSTestAsync(runArgs.ToArray(), sink);
+            return new HostRunOutcome(
+                CancelledOverride: exitCode == TestSessionAborted ? true : null,
+                FrameworkSawFailure: exitCode == TestsFailed);
+        }
         int rc = 0;
         try
         {
@@ -77,6 +125,30 @@ internal sealed class MtpHost : ITestHost
         // rc 3 = ExitCodes.TestSessionAborted (--timeout / Ctrl+C): the platform's verdict on
         // cancellation outranks the loop's token. rc 2 = AtLeastOneTestFailed: trust it even
         // if the failing result message was dropped by a fail-fast teardown.
-        return new HostRunOutcome(CancelledOverride: rc == 3, FrameworkSawFailure: rc == 2);
+        return new HostRunOutcome(CancelledOverride: rc == TestSessionAborted, FrameworkSawFailure: rc == TestsFailed);
+    }
+
+    private static string TimeoutArgument(int milliseconds) =>
+        (milliseconds / 1000.0).ToString("0.###", CultureInfo.InvariantCulture) + "s";
+
+    private async Task<int> RunMSTestAsync(string[] args, RunSink sink)
+    {
+        VsTestHost.SetCurrentUid(null);
+        try
+        {
+            var rc = await driver.RunAsync([.. settingsArgs, .. args], failFast: false, new VsTestHost.Bracket(sink));
+            if (rc is not (0 or TestsFailed or TestSessionAborted or ZeroTests)
+                || (rc == TestsFailed && sink.Failed == 0))
+            {
+                throw new InvalidOperationException(
+                    $"The MSTest MTP runner exited with code {rc} without a usable result.");
+            }
+
+            return rc;
+        }
+        finally
+        {
+            VsTestHost.SetCurrentUid(null);
+        }
     }
 }

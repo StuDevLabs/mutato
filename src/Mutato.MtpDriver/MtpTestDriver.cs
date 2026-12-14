@@ -20,13 +20,14 @@ public sealed class MtpTestDriver : IMutatoDriver
     private readonly FrameworkShim _shim;
     private readonly Assembly _testAssembly;
 
-    public MtpTestDriver(string testDll)
+    public MtpTestDriver(string testDll, bool mstest)
     {
         var path = Path.GetFullPath(testDll);
         // The MTP adapters locate the test assembly via Assembly.GetEntryAssembly(),
         // so it must be (or become) the entry assembly.
         _testAssembly = TestEntry.Load(path, LoadInOwnContext);
-        _shim = FrameworkShim.Detect(Path.GetDirectoryName(path)!, _testAssembly);
+        var testDir = Path.GetDirectoryName(path)!;
+        _shim = mstest ? new MSTestShim(testDir, _testAssembly) : FrameworkShim.Detect(testDir, _testAssembly);
     }
 
     public void Prime() => _shim.Prime(_testAssembly);
@@ -36,7 +37,7 @@ public sealed class MtpTestDriver : IMutatoDriver
     public Task<int> RunAsync(string[] mtpArgs, bool failFast, IMutatoRunSink sink)
     {
         var args = failFast ? mtpArgs.Concat(_shim.FailFastArgs()).ToArray() : mtpArgs;
-        return _shim.RunAsync(args, new MtpCollector(sink));
+        return _shim.RunAsync(args, sink);
     }
 
     /// <summary>Load an assembly by path where THIS assembly binds its references. In the agent's suite-bound
@@ -68,7 +69,7 @@ internal abstract class FrameworkShim
         TestAsm = testAsm;
     }
 
-    public abstract Task<int> RunAsync(string[] mtpArgs, MtpCollector collector);
+    public abstract Task<int> RunAsync(string[] mtpArgs, IMutatoRunSink sink);
     public abstract Func<string?>? BuildCurrentTestResolver();
     /// <summary>Extra args for mutant RUNs (never COVER) that make the framework stop
     /// the session on the first failure — the strong half of bail-on-first-failure
@@ -154,8 +155,9 @@ internal sealed class XunitMtpShim : FrameworkShim
             ?? throw new InvalidOperationException($"{adapterName}: TestPlatformTestFramework.RunAsync not found");
     }
 
-    public override Task<int> RunAsync(string[] mtpArgs, MtpCollector collector)
+    public override Task<int> RunAsync(string[] mtpArgs, IMutatoRunSink sink)
     {
+        var collector = new MtpCollector(sink);
         // Deliberately skip the assembly's SelfRegisteredExtensions (telemetry, code
         // coverage, CI loggers) — mutation runs want the bare framework + our sink.
         void Register(ITestApplicationBuilder builder, string[] a) =>
@@ -209,11 +211,11 @@ internal sealed class TUnitShim : FrameworkShim
             ?? throw new InvalidOperationException("TUnit.Engine: TestingPlatformBuilderHook.AddExtensions not found");
     }
 
-    public override async Task<int> RunAsync(string[] mtpArgs, MtpCollector collector)
+    public override async Task<int> RunAsync(string[] mtpArgs, IMutatoRunSink sink)
     {
         ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(mtpArgs);
         _addExtensions.Invoke(null, new object[] { builder, mtpArgs });
-        builder.TestHost.AddDataConsumer(_ => collector);
+        builder.TestHost.AddDataConsumer(_ => new MtpCollector(sink));
         using ITestApplication app = await builder.BuildAsync();
         return await app.RunAsync();
     }
@@ -268,7 +270,7 @@ internal sealed class TUnitShim : FrameworkShim
 /// <summary>The MTP results consumer: translates TestNodeUpdateMessage into the
 /// host's corlib-only IMutatoRunSink calls. All counting/first-failure/timing logic
 /// lives host-side in the sink — no MTP type crosses the boundary.</summary>
-internal sealed class MtpCollector : IDataConsumer
+internal class MtpCollector : IDataConsumer
 {
     private readonly IMutatoRunSink _sink;
 

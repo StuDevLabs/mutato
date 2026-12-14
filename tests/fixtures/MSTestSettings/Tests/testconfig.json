@@ -1,0 +1,19 @@
+{
+  "commandLineOptions": {
+    "filter": ["TestCategory!=Noise"],
+    "maximum-failed-tests": ["1"]
+  },
+  "environmentVariables": {
+    "MSTEST_FIXTURE_CONFIG": "json"
+  },
+  "mstest": {
+    "execution": {
+      "mapInconclusiveToFailed": true
+    },
+    "parallelism": {
+      "enabled": true,
+      "workers": 2,
+      "scope": "method"
+    }
+  }
+}

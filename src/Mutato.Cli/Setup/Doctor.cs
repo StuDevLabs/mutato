@@ -124,7 +124,8 @@ internal static class Doctor
                         + "is measured on MSTest 3.x and 4.x",
                         Fix: "upgrade to MSTest 3.x or later (4.x preferred)")
                     : new(DoctorLevel.Ok,
-                        $"MSTest {V(ms)}: mutato runs MSTest's own adapter in process, about 1 ms per run"));
+                        $"MSTest {V(ms)}: native runner for MTP {TestHostRegistry.MSTestMtpFloor}+ in the 2.x series; "
+                        + "in-process VSTest adapter for classic projects or --host vstest"));
         }
 
         if (frameworks == 0)

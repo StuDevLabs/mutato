@@ -18,6 +18,7 @@ internal static class AgentEntry
     public static async Task<int> RunAsync(string[] args)
     {
         string? tests = null, host = null, include = null, exclude = null;
+        var mstestArgs = new List<string>();
         var cold = false;
         for (var i = 0; i < args.Length; i++)
         {
@@ -35,6 +36,15 @@ internal static class AgentEntry
                 case "--exclude-test-class":
                     exclude = args[++i];
                     break;
+                case "--mstest-config":
+                    mstestArgs.AddRange(["--config-file", args[++i]]);
+                    break;
+                case "--mstest-settings":
+                    mstestArgs.AddRange(["--settings", args[++i]]);
+                    break;
+                case "--mstest-filter":
+                    mstestArgs.AddRange(["--filter", args[++i]]);
+                    break;
                 case "--cold-run":
                     cold = true;
                     break;
@@ -50,14 +60,19 @@ internal static class AgentEntry
         BindMissOdometer.Install();
         // The parent passes the host its gate settled on (WorkerPool), so this is normally explicit; auto-selection
         // here is the registry's precedence ladder, the same rule the gate applies.
-        var hostKind = TestHostRegistry.Resolve(testDir, host);
+        var hostKind = TestHostRegistry.Resolve(testDir, host, testPath);
 
         // Cold one-shot: run the suite once and exit with the verdict (see ColdVerdict). It beats a bare exec of the
         // suite: it bails at the first failure, notices a hung mutant going silent, and runs a VSTest app, whose own
         // Main is empty. Hosts without one take the bare-exec path in the orchestrator's cold phase.
         if (cold)
         {
-            return await HostFactory.RunColdAsync(hostKind, testPath, selection, TimeProvider.System);
+            return await HostFactory.RunColdAsync(
+                hostKind,
+                testPath,
+                selection,
+                mstestArgs.ToArray(),
+                TimeProvider.System);
         }
 
         // Before the host loads the suite: a warm lane reruns tests in one process, so libraries that refuse a second
@@ -70,7 +85,8 @@ internal static class AgentEntry
         var (testHost, hostName, fallbackReason) = await HostFactory.CreateWarmHostAsync(
             hostKind,
             testPath,
-            selection);
+            selection,
+            mstestArgs.ToArray());
         await WarmHostLoop.ServeAsync(testHost, Console.In, ipc, TimeProvider.System, hostName, fallbackReason);
         return 0;
     }

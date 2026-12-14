@@ -106,18 +106,19 @@ version:
 | **xUnit v3** 3.x or 4.x | Recommended | In process, on the suite's own xUnit. Under 1 ms per rerun. Mutato owns xUnit's cancellation token, so a stalled test is cancelled about a second past its own time. |
 | **TUnit** | Recommended | TUnit's own engine, in process. The `CancellationToken` TUnit injects into a test is Mutato's deadline. |
 | **NUnit** 3.14 or later (4.x preferred) | Recommended | In process, without the VSTest adapter. A few ms per run. |
-| **MSTest** 3.x or 4.x | Good | MSTest's own adapter, in process, about 1 ms per run. Mutato cancels the test through `TestContext`'s token. |
+| **MSTest** 3.x or 4.x | Good | Native MSTest on MTP 2.3.1 or later in the 2.x series, with `testconfig.json` or the project's `RunSettingsFilePath`. Classic suites and unsupported MTP versions use the in-process VSTest adapter when deployed. |
 | NUnit before 3.14 | Upgrade | The VSTest adapter in process: about 50–70 ms more per run. |
 | xUnit v2 | Migrate to xUnit v3 | The VSTest adapter in process, one test at a time. xUnit v2 gives tests no cancellation token. |
 | MSTest 2.x | Upgrade | Runs, but Mutato's MSTest support is measured on 3.x and 4.x. |
 
 **Do I need to move to Microsoft.Testing.Platform (MTP)?** Not for Mutato.
-Moving `dotnet test` from VSTest to MTP can speed up your own runs, but Mutato
-doesn't go through either runner when a framework has an in-process host. Mutato
-falls back to MTP only when no in-process host fits, and it's the slowest of its
-hosts. On Polly, a rerun through MTP cost about 50 ms, against under 1 ms on the
-in-process xUnit host. If your tests do run on MTP, use MTP 2.x. Mutato refuses
-suites on MTP 1.x.
+Moving `dotnet test` from VSTest to MTP can speed up your own runs. Mutato prefers
+in-process framework hosts when available and uses native MTP for MSTest test apps
+on supported MTP versions to preserve their runner settings. MSTest runs serially within each
+mutation worker for coverage attribution, while workers run different mutants
+concurrently. Mutato ignores MTP's `maximum-failed-tests` setting so a failure
+cannot stop subsequent runs in the same worker. Use MTP 2.x for suites that
+require Mutato's MTP host; it does not bind MTP 1.x.
 
 One framework per test project: Mutato drives one host for each suite, so a
 project that mixes frameworks may not run all of its tests.
