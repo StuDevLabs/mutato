@@ -148,6 +148,74 @@ public class ActivationTests
         await Assert.That(Mutato.MutantContext.MutantTicks - before).IsEqualTo(0L);
     }
 
+    /// <summary>Fuel is a unit every 64th woven loop pass, charged to the running test 16 units at a time, with or
+    /// without a mutant active; a limit stops the test only while one is.</summary>
+    [Test]
+    public async Task Fuel_counts_per_test_and_its_limit_stops_only_a_mutant_run()
+    {
+        // A fresh thread each time: a thread carries its part-filled batch from one count to the next.
+        static T OnFreshThread<T>(Func<T> body)
+        {
+            T result = default!;
+            var t = new Thread(() => result = body());
+            t.Start();
+            t.Join();
+            return result;
+        }
+
+        static void Loop(long passes)
+        {
+            for (long i = 1; i <= passes; i++)
+            {
+                Mutato.MutantContext.LoopStep(i);
+            }
+        }
+
+        try
+        {
+            Mutato.MutantContext.FuelOn = true;
+            Mutato.MutantContext.BeginFuel(null!);
+            var baseline = OnFreshThread(() =>
+            {
+                Mutato.MutantContext.CurrentTest.Value = "T";
+                Loop(64 * 32);
+                return Mutato.MutantContext.FuelSnapshot().GetValueOrDefault("T");
+            });
+            await Assert.That(baseline).IsEqualTo(32L);
+
+            // No mutant active, the limit is never enforced.
+            Mutato.MutantContext.BeginFuel(new Dictionary<string, long> { ["T"] = 16 });
+            var unmutated = OnFreshThread(() =>
+            {
+                Mutato.MutantContext.CurrentTest.Value = "T";
+                Loop(64 * 32);
+                return Mutato.MutantContext.FuelFiredCount;
+            });
+            await Assert.That(unmutated).IsEqualTo(0);
+
+            Mutato.MutantContext.BeginFuel(new Dictionary<string, long> { ["T"] = 16 });
+            var stopped = Activation.With(1, () => OnFreshThread(() =>
+            {
+                Mutato.MutantContext.CurrentTest.Value = "T";
+                try
+                {
+                    Loop(64 * 32);
+                    return (Threw: false, Test: (string?)null);
+                }
+                catch (Mutato.MutationFuelException)
+                {
+                    return (Threw: true, Test: Mutato.MutantContext.FuelFiredTest);
+                }
+            }));
+            await Assert.That(stopped).IsEqualTo((true, (string?)"T"));
+        }
+        finally
+        {
+            Mutato.MutantContext.FuelOn = false;
+            Mutato.MutantContext.BeginFuel(null!);
+        }
+    }
+
     [Test]
     public async Task Selecting_one_mutant_leaves_every_other_mutation_point_original()
     {

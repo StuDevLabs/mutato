@@ -50,12 +50,11 @@ internal static class FuelBudget
                 log ??= new StreamWriter(
                     new FileStream(Path.Combine(Dir!, $"fuel-{Environment.ProcessId}.tsv"), FileMode.Append,
                         FileAccess.Write, FileShare.ReadWrite),
-                    WorkerProtocol.Utf8) { AutoFlush = true };
+                    WorkerProtocol.Utf8)
+                { AutoFlush = true };
                 log.WriteLine(line);
             }
-            catch (IOException)
-            {
-            }
+            catch (IOException) { }
         }
     }
 
@@ -95,9 +94,7 @@ internal static class FuelBudget
                 File.WriteAllLines(Path.Combine(Dir!, $"baseline-{Environment.ProcessId}.tsv"),
                     fuel.Select(kv => FormattableString.Invariant($"{kv.Key}\t{kv.Value}")), WorkerProtocol.Utf8);
             }
-            catch (IOException)
-            {
-            }
+            catch (IOException) { }
         }
     }
 
@@ -125,9 +122,7 @@ internal static class FuelBudget
                 }
             }
         }
-        catch (IOException)
-        {
-        }
+        catch (IOException) { }
 
         return baseline = b;
     }
