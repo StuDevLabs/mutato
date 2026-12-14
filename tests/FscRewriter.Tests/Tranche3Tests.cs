@@ -286,6 +286,42 @@ public class Tranche3Tests
     }
 
     [Test]
+    public async Task A_whole_span_arm_on_a_shorthand_body_takes_the_underscore_with_it()
+    {
+        // The no-op and the operand swap replace the WHOLE call, so once the site widens over
+        // the `_.` their arms must widen too. Left on the body alone, the string literals inside
+        // it split the slice into gaps that each hold only part of the arm, and the arm renders
+        // as the original: catalogued, dispatched, and unkillable.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Shorthand =
+                let scrub (s: string) : string = s |> _.Trim().Replace("a", "b")
+            """);
+
+        var rec = r.Recovery ?? throw new InvalidOperationException(r.Dump());
+        await Assert.That(rec.Kept).IsEqualTo(rec.Collected).Because(r.Dump());
+
+        var arms = r.Catalog.Where(m => m.Category is "Unwrap" or "Argument").ToList();
+        await Assert.That(arms.Select(m => m.Replacement).ToHashSet()
+                .SetEquals(["_.Trim()", "_.Trim().Replace(\"b\", \"a\")"]))
+            .IsTrue().Because(r.Dump());
+
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+        object?[] args = [" axa "];
+        await Assert.That(Snippets.Call(mutated, "Probe.Shorthand", "scrub", args))
+            .IsEqualTo(Snippets.Call(pristine, "Probe.Shorthand", "scrub", args));
+
+        foreach (var m in arms)
+        {
+            using var _ = new Activation(m.Id);
+            await Assert.That(Snippets.Call(mutated, "Probe.Shorthand", "scrub", args)).IsEqualTo("axa")
+                .Because($"mutant #{m.Id} `{m.Symbol}` never took effect:\n{r.RenderedSnippet()}");
+        }
+    }
+
+    [Test]
     public async Task A_receiver_that_is_not_the_calls_own_type_drops_without_taking_the_file()
     {
         // The no-op half of row 16 is a whole-span row, so its arm must be type-IDENTICAL to
