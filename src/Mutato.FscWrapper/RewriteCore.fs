@@ -2663,6 +2663,8 @@ let private mkAt (cx: FileScan) (mFull: Range) (repls: (Range * string) list) (c
     // shorthand lambda of its own: `(if … then _.Trim().EndsWith p else _.Trim().StartsWith p)`.
     // That needs the site to run to the body's end; one that stops short of it (`Trim()` in
     // `_.Trim().ToUpper()`) has no slice that is both atomic and the site, and is not offered.
+    let bodyStart = s
+
     let mFull, s =
         match cx.ShorthandBodies.TryGetValue s with
         | true, (be, mLambda) when be = e2 -> mLambda, offsetAt ft mLambda.StartLine mLambda.StartColumn
@@ -2688,6 +2690,14 @@ let private mkAt (cx: FileScan) (mFull: Range) (repls: (Range * string) list) (c
                 for (mRepl, newOp) in repls do
                     let os = offsetAt ft mRepl.StartLine mRepl.StartColumn
                     let oe = offsetAt ft mRepl.EndLine mRepl.EndColumn
+                    // A replacement of the whole shorthand body widens with the site and carries the
+                    // `_.` itself: `render` reads a whole-span arm by its range covering the slice, and
+                    // spliced into the gaps instead, it is lost wherever a child splits them.
+                    let os, newOp =
+                        if os = bodyStart && oe = e2 && s < bodyStart then
+                            s, ft.Text.Substring(s, bodyStart - s) + newOp
+                        else
+                            os, newOp
                     // A replacement textually equal to what it replaces is a phantom —
                     // catalogued, dispatched, and unkillable. One check here covers every row
                     // rather than each row re-deriving its own (`""` → `""`, `when true` →
