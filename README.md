@@ -179,7 +179,8 @@ automatically picks the cheapest host that can run your suite:
 | TUnit | in-process TUnit engine | Auto-selected; skips the MTP pipeline (~85 ms/run saved) while keeping TUnit's hooks, injection, and skips. |
 | xUnit v3 on `xunit.v3.core.mtp-v2` (another major, or `--host mtp`) | Microsoft Testing Platform | Framework-agnostic. |
 | NUnit 3.14 and later | in-process NUnit framework | Auto-selected; the suite's own NUnit without the VSTest adapter (~50 ms/run saved), so the adapter is optional. A suite that also deploys another framework's VSTest adapter falls back to the VSTest host when no higher-priority host applies. |
-| MSTest (classic or `MSTest.Sdk`) | in-process VSTest adapter | Auto-selected (`host: vstest`). MSTest's adapter is its own runner, so a run costs about 1 ms on top of the tests, and a kill stops at its first failure. |
+| MSTest executable on MTP 2.3.1–2.x | native MSTest on Microsoft.Testing.Platform | Auto-selected (`host: mstest`). Uses MSTest's native runner settings in coverage, warm reruns and cold one-shots. |
+| Classic MSTest, or MSTest on another MTP version | in-process VSTest adapter | Compatibility path (`host: vstest`); does not use native MTP runner settings. |
 | xUnit v2, older NUnit | in-process VSTest adapter | Fallback; no `vstest.console` or `testhost`. |
 
 ### Troubleshooting test discovery
@@ -282,7 +283,7 @@ See the full mapping table at
 | `--filter <prefix>` / `--files <glob>` | Scope by type/namespace, or by source file when a partial type spans files. |
 | `--exclude-files <glob>` | Never mutate matching source files (checked-in generator output); not a scope, so it applies under any `--files`. |
 | `--since <git-ref>` | Mutate only code changed since a git ref (merge-base semantics, uncommitted edits included) — ideal for PR gates. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
-| `--host <xunit\|mtp\|tunit\|nunit\|vstest>` | Override auto-detected test host (see note below). |
+| `--host <xunit\|mtp\|tunit\|nunit\|mstest\|vstest>` | Override auto-detected test host (see note below). |
 | `--workers <n>` / `--timeout <s>` | Warm lane count and per-mutant timeout ceiling. |
 | `--configuration <name>` | Build configuration (default `Debug`). Use `Release` for suites that only pass optimised, or to skip `#if DEBUG` code. |
 | `--json` / `--html` / `--no-html` | Control report outputs. |
@@ -294,11 +295,26 @@ See the full mapping table at
 > NUnit 3.14+ suites default to `nunit` (the framework driven in-process) unless another
 > framework's VSTest adapter is beside the tests; when NUnit3TestAdapter is deployed, `--host vstest`
 > runs them through it instead.
+> A native MSTest app on MTP 2.3.1 or later in the 2.x series uses `mstest` with auto selection or `--host mtp`.
+> `--host vstest` explicitly selects the compatibility adapter.
 >
 > Whatever the host, the tests run inside their own test app (`dotnet exec tests.dll`) on the runtime and with the
 > settings its `runtimeconfig.json` names, with Mutato's small worker loaded as a .NET startup hook. None of Mutato's
 > own dependencies is ever in the tests' process, so a suite can ship any version of Roslyn, FSharp.Core or a test
 > framework. Tests that target a runtime older than .NET 8 run on the newest .NET installed instead.
+
+The native MSTest host reads the built `<test-assembly>.testconfig.json` (copied from
+`testconfig.json` by MTP) and the project's MSBuild `RunSettingsFilePath`, resolved relative to
+the test project. This includes MSTest settings, test run parameters, and test environment
+variables. MSTest itself rejects configuring its settings in both formats at once. Mutato
+combines `--test-class` with a configured MSTest filter and runs tests serially *within* each
+worker for coverage attribution; `--workers` still controls concurrency across mutants.
+It ignores MTP's `maximum-failed-tests` setting because MSTest's native stop would also
+stop subsequent runs in the same worker, and checks `minimum-expected-tests` only on the
+baseline, and only when no `--test-class` selection narrows it. Cold one-shots use Mutato's existing first-failure
+handling. Mutato registers MSTest, not the test app's optional retry, coverage or reporting extensions, so it
+leaves out their `commandLineOptions` (such as `report-trx`) and names them at setup. An app that calls
+`AddMSTest` itself is refused: its assembly list is the app's own code, which Mutato doesn't run.
 
 ### Run history
 

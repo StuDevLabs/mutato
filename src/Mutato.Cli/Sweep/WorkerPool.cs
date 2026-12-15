@@ -8,6 +8,7 @@ using Mutato.Cli.Build;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Presentation;
+using Mutato.Cli.Setup;
 using Mutato.Cli.Tracing;
 
 namespace Mutato.Cli.Sweep;
@@ -38,7 +39,7 @@ internal sealed class WorkerPool : IDisposable
     /// decision cannot drift between parent and child. Null: workers get <paramref name="host"/>.</param>
     /// <param name="time">The clock its workers' waits and readings go by.</param>
     public WorkerPool(string tests, string self, string? host, TestSelection? selection, TimeProvider time,
-        string? effectiveHost = null, IdBases? idBases = null)
+        string? effectiveHost = null, IdBases? idBases = null, MSTestConfiguration? mstestSettings = null)
     {
         Time = time;
         Cpu = new ProcessCpuMeter(time);
@@ -48,6 +49,7 @@ internal sealed class WorkerPool : IDisposable
         this.host = host;
         spawnHost = effectiveHost ?? host;
         this.selection = selection;
+        this.mstestSettings = mstestSettings;
         RuntimeSetup = RuntimeSetupOf(tests, out rollsForward);
         hooksOnConfig = HooksOnCopy(tests);
         Folder = new OutputFolder(tests, spawnHost is not { } sh || TestHostRegistry.Info(sh).StartsInCopies);
@@ -71,6 +73,7 @@ internal sealed class WorkerPool : IDisposable
     // The tests ask for a runtime older than the agent's floor (net6.0, netcoreapp3.1), so their app starts with
     // `--roll-forward LatestMajor`, on the newest .NET installed.
     readonly bool rollsForward;
+    readonly MSTestConfiguration? mstestSettings;
 
     // A copy of the tests' runtimeconfig with startup hooks turned back on, when theirs turns them off (see
     // HooksOff); every worker starts with `--runtimeconfig` naming it. Null: the tests' own file is used as is.
@@ -509,6 +512,29 @@ internal sealed class WorkerPool : IDisposable
         if (cold)
         {
             args.Add("--cold-run");
+        }
+        if (mstestSettings is { } settings)
+        {
+            args.AddRange(["--mstest-config", settings.TestConfig]);
+            if (settings.RunSettings is { } runSettings)
+            {
+                args.AddRange(["--mstest-settings", runSettings]);
+            }
+            if (settings.Filter is { } filter)
+            {
+                args.AddRange(["--mstest-filter", filter]);
+            }
+            if (settings.MinimumExpectedTests is { } minimum && selection is null)
+            {
+                args.AddRange([
+                    "--mstest-minimum",
+                    minimum.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                ]);
+            }
+            foreach (var (name, value) in settings.EnvironmentVariables)
+            {
+                psi.Environment[name] = value;
+            }
         }
 
         // The suite's own app, under its own runtimeconfig and deps.json, from its own folder, with the agent as a

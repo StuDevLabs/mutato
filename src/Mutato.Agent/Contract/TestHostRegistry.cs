@@ -30,11 +30,14 @@ internal static class TestHostRegistry
         "mtp",
         "tunit",
         "nunit",
+        "mstest",
         "vstest"
     };
 
     /// <summary>The oldest nunit.framework the in-process NUnit host drives; older suites take the VSTest host.</summary>
     public static readonly Version NUnitFloor = new(3, 14);
+
+    internal static readonly Version MSTestMtpFloor = new(2, 3, 1);
 
     public static bool IsKnown(string host) => KnownHosts.Contains(host);
 
@@ -57,8 +60,15 @@ internal static class TestHostRegistry
     /// everything the others can't touch (xUnit v2, older NUnit, classic MSTest). A bare
     /// Microsoft.Testing.Platform.dll with no bindable shim and no VSTest adapter still
     /// routes to mtp, so FrameworkShim.Detect can name what's missing.</summary>
-    public static string Resolve(string testDir, string? explicitHost)
+    public static string Resolve(string testDir, string? explicitHost, string? testDll = null)
     {
+        if ((explicitHost is null or "mtp") && IsNativeMSTest(testDll))
+        {
+            return explicitHost is null && !MtpCanServeMSTest(testDir) && AdapterFiles(testDir).Length > 0
+                ? "vstest"
+                : "mstest";
+        }
+
         if (explicitHost is not null)
         {
             return explicitHost;
@@ -94,6 +104,19 @@ internal static class TestHostRegistry
 
         return AdapterFiles(testDir).Length > 0 ? "vstest" : "mtp";
     }
+
+    internal static bool IsNativeMSTest(string? testDll) =>
+        testDll is not null && AssemblyAttributes.MSTestRegistrationOf(testDll) == MSTestRegistration.Hook;
+
+    /// <summary>The app calls <c>AddMSTest</c> itself: its assembly list is the app's own code, which no host here
+    /// runs, so any of them would score a different set of tests than the app's own runner does.</summary>
+    internal static bool IsCustomMSTestRegistration(string? testDll) =>
+        testDll is not null && AssemblyAttributes.MSTestRegistrationOf(testDll) == MSTestRegistration.Custom;
+
+    internal static Version? DeployedMtp(string testDir) => ReadVersion(testDir, "Microsoft.Testing.Platform");
+
+    internal static bool MtpCanServeMSTest(string testDir) =>
+        DeployedMtp(testDir) is { Major: 2 } version && version >= MSTestMtpFloor;
 
     /// <summary>Whether the in-process NUnit host can take the suite beside the tests: an nunit.framework at or
     /// above <see cref="NUnitFloor"/>, and no VSTest adapter for another framework (a project that mixes NUnit
@@ -173,6 +196,12 @@ internal static class TestHostRegistry
             ColdViaWorker: true,
             UsesMtpPlatform: false,
             RequiresVsTestAdapters: true),
+        "mstest" => new TestHostInfo(
+            host,
+            ColdViaWorker: true,
+            UsesMtpPlatform: true,
+            RequiresVsTestAdapters: false,
+            StartsInCopies: false),
         "mtp" or "tunit" =>
             new TestHostInfo(
                 host,

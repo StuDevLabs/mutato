@@ -678,14 +678,18 @@ internal sealed class RunHistory
 
     /// <summary>A hash of the runner settings files beside <paramref name="testDll"/> that the in-process hosts load
     /// (xUnit's xunit.runner.json and &lt;assembly&gt;.xunit.runner.json, and Microsoft.Testing.Platform's
-    /// &lt;assembly&gt;.testconfig.json; see <c>XunitTestConfig</c>), by name and content, or empty when there are
+    /// &lt;assembly&gt;.testconfig.json, plus the MSTest runsettings file if selected), by name and content, or empty when there are
     /// none. An edit to one changes the setup, so no verdict decided under the old settings is reused. A file
     /// that can't be read hashes as unreadable, which differs from any content it could have.</summary>
-    public static string RunnerSettingsOf(string testDll)
+    public static string RunnerSettingsOf(string testDll, string? runSettings = null)
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(testDll))!;
         var name = Path.GetFileNameWithoutExtension(testDll);
-        string[] candidates = [$"{name}.xunit.runner.json", "xunit.runner.json", $"{name}.testconfig.json"];
+        List<string> candidates = [$"{name}.xunit.runner.json", "xunit.runner.json", $"{name}.testconfig.json"];
+        if (runSettings is not null)
+        {
+            candidates.Add(runSettings);
+        }
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var any = false;
         foreach (var file in candidates)
@@ -705,8 +709,10 @@ internal sealed class RunHistory
             {
                 content = null;
             }
-            // Length-prefixed, so no name or content can run into the next; -1 marks an unreadable file.
-            hash.AppendData(Encoding.UTF8.GetBytes($"{file.Length}:{file}\0{content?.Length ?? -1}\0"));
+            // Length-prefixed, so no name or content can run into the next; -1 marks an unreadable file. The runsettings
+            // file goes by its checkout-relative path, so two worktrees with the same settings agree.
+            var identity = file == runSettings ? HistoryStore.SuiteId(file) : file;
+            hash.AppendData(Encoding.UTF8.GetBytes($"{identity.Length}:{identity}\0{content?.Length ?? -1}\0"));
             hash.AppendData(content ?? []);
         }
         return any ? Convert.ToHexStringLower(hash.GetHashAndReset())[..16] : "";

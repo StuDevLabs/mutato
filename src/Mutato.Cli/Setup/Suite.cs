@@ -84,6 +84,11 @@ internal sealed class Suite : IDisposable
     {
         get;
     }
+    public MSTestConfiguration? MSTestSettings
+    {
+        get;
+        private set;
+    }
     public IdBases? IdBases
     {
         get;
@@ -200,6 +205,41 @@ internal sealed class Suite : IDisposable
                     abort);
             }
             return false;
+        }
+        if (effHost == "mstest")
+        {
+            try
+            {
+                string? settings = null;
+                if (Plan.TestsProject is { } project)
+                {
+                    var (tfm, _) = TfmPolicy.TestsTf(Plan.Bt.DetectTfms(project), Plan.Tf, Plan.TestsTf,
+                        Path.GetFileName(project));
+                    var configured = Plan.Bt.GetProp(project, tfm, "RunSettingsFilePath");
+                    if (!string.IsNullOrWhiteSpace(configured))
+                    {
+                        settings = Path.GetFullPath(configured, Path.GetDirectoryName(project)!);
+                    }
+                }
+                MSTestSettings = MSTestConfiguration.Prepare(Tests, settings, Plan.Selection);
+                if (MSTestSettings.DroppedOptions.Count > 0)
+                {
+                    SetupLog.Line($"  ! MSTest settings: not applying {string.Join(", ", MSTestSettings.DroppedOptions)} "
+                        + "from testconfig.json: mutato runs MSTest without the app's reporting, coverage, dump or "
+                        + "retry extensions.");
+                }
+                if (MSTestSettings.MinimumExpectedTests is { } minimum && Plan.Selection is not null)
+                {
+                    SetupLog.Line($"  ! MSTest settings: minimum-expected-tests {minimum} not checked: the test-class "
+                        + "selection runs part of the suite.");
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Xml.XmlException
+                or FormatException or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
+            {
+                SetupLog.Refuse($"Cannot load MSTest settings for {Path.GetFileName(Tests)}: {e.Message}");
+                return false;
+            }
         }
 
         // No runtime to deploy, and no copy-count to police: the runtime (MutantContext) is
@@ -325,7 +365,8 @@ internal sealed class Suite : IDisposable
             Plan.Selection,
             Plan.Time,
             EffHost,
-            IdBases);
+            IdBases,
+            MSTestSettings);
         Pool.TraceRun = run;
         // A worker that keeps failing to bind one assembly name says so, unprompted, and the
         // run says it once. Loud on FIRST fire only — the same rule the recycle warning follows

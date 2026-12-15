@@ -9,7 +9,7 @@ internal static class HostFactory
     /// <returns>The host, the name it goes by, and why that differs from
     /// <paramref name="hostKind"/> when it does.</returns>
     public static async Task<(ITestHost Host, string Name, string? FallbackReason)> CreateWarmHostAsync(
-        string hostKind, string testDll, TestSelection? selection)
+        string hostKind, string testDll, TestSelection? selection, string[] mstestArgs)
     {
         switch (hostKind)
         {
@@ -19,6 +19,8 @@ internal static class HostFactory
                 return (VsTestHost.Create(testDll, selection), hostKind, null);
             case "nunit":
                 return (NUnitHost.Create(testDll, selection), hostKind, null);
+            case "mstest":
+                return (MtpHost.Create(testDll, selection: null, mstestArgs), hostKind, null);
             case "tunit":
                 try
                 {
@@ -52,11 +54,13 @@ internal static class HostFactory
         string hostKind,
         string testDll,
         TestSelection? selection,
+        string[] mstestArgs,
         TimeProvider time) => hostKind switch
         {
             "vstest" => await VsTestHost.RunCold(testDll, selection, time),
             "nunit" => await NUnitHost.RunCold(testDll, selection, time),
             "xunit" => await XunitDriverHost.RunCold(testDll, selection, time),
+            "mstest" => await MtpHost.RunColdMSTest(testDll, mstestArgs, time),
             _ => throw new InvalidOperationException($"no cold runner for host '{hostKind}'"),
         };
 }

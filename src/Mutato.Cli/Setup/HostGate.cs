@@ -11,7 +11,7 @@ namespace Mutato.Cli.Setup;
 /// an in-process Microsoft.Testing.Platform host (markers: xunit.v3.mtp-v*.dll, or a bare
 /// Microsoft.Testing.Platform.dll), the in-process NUnit host (marker: nunit.framework.dll 3.14+), and
 /// — LAST — the in-process VSTest adapter host (marker: *TestAdapter.dll) for VSTest-only suites (xUnit v2,
-/// older NUnit, classic MSTest).
+/// older NUnit, classic MSTest). An executable MSTest app is identified by its native registration hook.
 /// A project deploying none of these has nothing we can bind; fail fast with a
 /// comprehensible message instead of dying mid-flight in a worker.
 /// </summary>
@@ -83,8 +83,46 @@ internal static class HostGate
             return default;
         }
 
-        var effHost = TestHostRegistry.Resolve(testDir, host);
+        if (TestHostRegistry.IsCustomMSTestRegistration(tests))
+        {
+            const string why = "registers MSTest by calling AddMSTest itself, and the assemblies it names are known only "
+                + "to the app's own code, which mutato's hosts don't run";
+            if (host != "vstest")
+            {
+                err.WriteLine($"unsupported: {Path.GetFileName(tests)} {why}: mutato would score a different set of tests "
+                    + "than the app runs.");
+                err.WriteLine("  Fix: use the entry point MSTest generates (EnableMSTestRunner, no custom Main), or, if "
+                    + "every test is in this assembly, --host vstest.");
+                return default;
+            }
+
+            SetupLog.Host($"  {Path.GetFileName(tests)} {why}: --host vstest runs this assembly's tests only.");
+        }
+
+        var effHost = TestHostRegistry.Resolve(testDir, host, tests);
         var info = TestHostRegistry.Info(effHost);
+        var isNativeMSTest = (effHost == "mstest" || (host is null && effHost == "vstest"))
+            && TestHostRegistry.IsNativeMSTest(tests);
+        if (effHost == "mstest" && !isNativeMSTest)
+        {
+            err.WriteLine("  --host mstest needs an executable MSTest suite registered with Microsoft.Testing.Platform. "
+                + "Use --host vstest for classic MSTest projects.");
+            return new HostDecision(null);
+        }
+
+        if (isNativeMSTest && !TestHostRegistry.MtpCanServeMSTest(testDir))
+        {
+            var version = TestHostRegistry.DeployedMtp(testDir)?.ToString(3) ?? "unknown";
+            var why = $"Native MSTest requires MTP {TestHostRegistry.MSTestMtpFloor} or later in the 2.x series "
+                + $"for reliable per-test coverage (this suite: {version}).";
+            if (effHost == "mstest")
+            {
+                err.WriteLine(why + (hasVsTestAdapter ? " Use --host vstest or upgrade the test suite."
+                        : " Use a supported MTP version."));
+                return default;
+            }
+            SetupLog.Host($"  {why} Using the VSTest adapter; native runner settings are not applied.");
+        }
 
         // An adapterless NUnit suite passes the runner check above on the NUnit host alone, and the xUnit checks
         // below only read a marker that is there: an explicit --host xunit with none would reach the worker's
@@ -163,6 +201,12 @@ internal static class HostGate
             }
             SetupLog.Host(
                 $"  host: vstest — in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
+        }
+
+        if (effHost == "mstest")
+        {
+            SetupLog.Host("  host: mstest — native Microsoft.Testing.Platform, serial execution within each worker "
+                + "(--host vstest uses the compatibility adapter instead)");
         }
 
         // The MTP-based warm hosts (mtp, and the TUnit hosts' mtp fallback) run in-process. The

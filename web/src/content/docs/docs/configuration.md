@@ -660,6 +660,25 @@ keeps NUnit-host verdicts apart from VSTest-host ones, so the first run after th
 Older NUnit, and a test project that also carries another framework's VSTest adapter, run on the VSTest host.
 `--host vstest` asks for the adapter on any NUnit suite that deploys `NUnit3TestAdapter`.
 
+## MSTest host
+
+MSTest executables on Microsoft.Testing.Platform 2.3.1 or later in the 2.x series default to the
+native MSTest host. It uses inline test boundary notifications for reliable per-test coverage.
+Use `--host mstest` or `--host mtp` to require the native host. Classic MSTest and
+unsupported MTP versions use the VSTest compatibility adapter when deployed, without applying native
+runner settings. `--host vstest` also selects that adapter explicitly.
+
+The native host uses the built `<test-assembly>.testconfig.json` and the test project's
+`RunSettingsFilePath` for the selected target framework. MSTest itself rejects defining
+MSTest settings in both formats. Mutato passes test parameters and environment variables
+to all workers, intersects a configured filter with Mutato's class selection, and runs tests
+serially within a worker. It ignores `maximum-failed-tests` to keep warm workers usable
+after a failure, and checks `minimum-expected-tests` on the baseline only, when no `--test-class`
+selection narrows it. It does not load optional test app extensions for retry, coverage or
+reporting, so their `commandLineOptions` (such as `report-trx`) are left out, and setup names them.
+An app that registers MSTest by calling `AddMSTest` itself is refused: the assemblies it names are
+known only to its own code, so Mutato would score a different set of tests.
+
 ## TUnit host
 
 For **TUnit** suites mutato runs TUnit's own engine in-process (`--host tunit`, the default; `tunit-runner` is an older spelling of it).
