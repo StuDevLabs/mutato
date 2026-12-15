@@ -1265,4 +1265,48 @@ public class WarmHostLoopTests
         await Assert.That(host.Calls[0].TimeoutMs).IsEqualTo(10_000);
         await Assert.That(host.Calls[1].TimeoutMs).IsEqualTo(1_500);
     }
+
+    /// <summary>A host that hands back a cancelled run before its framework has delivered every message: the
+    /// stragglers reach the old run's sink while the next run is going. The orchestrator reads any <c>PRG</c> as news of
+    /// the run it is waiting on, so nothing about a run may follow its <c>RES</c>.</summary>
+    [Test]
+    public async Task A_host_reporting_after_its_cancelled_run_returned_writes_nothing_after_the_result()
+    {
+        var time = new FakeTimeProvider();
+        RunSink? cancelledRun = null;
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, ct) =>
+            {
+                if (cancelledRun is null)
+                {
+                    cancelledRun = sink;
+                    var returned = new TaskCompletionSource<HostRunOutcome>();
+                    ct.Register(() => returned.TrySetResult(default));
+                    sink.CaseStarting("A", "A");
+                    sink.Result("A", passed: false, 1.0, "boom");
+                    sink.CaseFinished("A");
+                    return returned.Task;
+                }
+
+                // Past both heartbeat intervals, so neither is held back by the last beat.
+                time.Advance(TimeSpan.FromSeconds(1));
+                cancelledRun.CaseStarting("B", "B");
+                time.Advance(TimeSpan.FromSeconds(1));
+                cancelledRun.Result("B", passed: true, 1.0, null);
+                cancelledRun.CaseFinished("B");
+                sink.Result(uids[0], passed: true, 1.0, null);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host, time,
+            RunCommand.Format(1, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }),
+            RunCommand.Format(2, 30_000, 500, 0, new[] { ("C", 100) }),
+            "BYE");
+
+        var afterFirst = lines.SkipWhile(l => !l.StartsWith("RES 1 ", StringComparison.Ordinal)).Skip(1).ToArray();
+        await Assert.That(afterFirst.Where(l => l == "PRG 1" || l.StartsWith("PRG 1 ", StringComparison.Ordinal)))
+            .IsEmpty();
+        await Assert.That(afterFirst.Any(l => l.StartsWith("RES 2 ", StringComparison.Ordinal))).IsTrue();
+    }
 }

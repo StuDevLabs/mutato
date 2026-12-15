@@ -63,7 +63,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
     private readonly System.Collections.IDictionary? _contextRegistry;
     private Dictionary<string, (string DisplayName, string? ClassName)> _tests = new(StringComparer.Ordinal);
     private List<string>? _classTestIds;
-    private volatile RunBus? _currentRun;
+    private Action<string?>? _publishRunningTest;
 
     public TUnitSessionDriver(string testDll)
     {
@@ -114,7 +114,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
 
     public async Task DiscoverAsync(Func<string?, bool>? classFilter)
     {
-        var bus = new RunBus(sink: null, this);
+        var bus = new RunBus(sink: null, this, publishRunningTest: null);
         await RunSessionAsync(session => new DiscoverTestExecutionRequest(session), bus, CancellationToken.None);
         _tests = bus.Discovered;
 
@@ -126,7 +126,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
 
     public Func<string?> BuildCurrentTestResolver() => _currentTest;
 
-    public Func<string?> BuildRunningTestResolver() => () => _currentRun?.SoleRunningTestId;
+    public void PublishRunningTest(Action<string?> publish) => _publishRunningTest = publish;
 
     public string? DisplayName(string uid) => _tests.TryGetValue(uid, out var test) ? test.DisplayName : null;
 
@@ -138,8 +138,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
             : _classTestIds;
 
         _services.Options.Set(failFast);
-        var bus = new RunBus(sink, this);
-        _currentRun = bus;
+        var bus = new RunBus(sink, this, _publishRunningTest);
         try
         {
             if (uids.Count > 0)
@@ -184,7 +183,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
         }
         finally
         {
-            _currentRun = null;
+            bus.Running.Close();
         }
 
         // A selected test that reported nothing could not be built: its data source or constructor threw
@@ -447,10 +446,15 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
     /// and terminal updates into the host's sink calls, and tracks which tests are running so the host can
     /// name the one running test from any thread.
     /// </summary>
-    private sealed class RunBus(IMutatoRunSink? sink, TUnitSessionDriver driver) : IMessageBus
+    private sealed class RunBus(
+        IMutatoRunSink? sink,
+        TUnitSessionDriver driver,
+        Action<string?>? publishRunningTest) : IMessageBus
     {
-        private readonly Dictionary<string, long> _running = new(StringComparer.Ordinal);
-        private volatile string? _sole;
+        public RunningTests Running
+        {
+            get;
+        } = new(publishRunningTest);
 
         public Dictionary<string, (string DisplayName, string? ClassName)> Discovered
         {
@@ -475,13 +479,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
         public void FailFastTornDown()
         {
             TornDown = true;
-            string[] inProgress;
-            lock (_running)
-            {
-                inProgress = [.. _running.Keys];
-            }
-
-            foreach (var uid in inProgress)
+            foreach (var uid in Running.Snapshot())
             {
                 Finish(
                     uid,
@@ -494,13 +492,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
 
         public void FailStillRunning()
         {
-            string[] inProgress;
-            lock (_running)
-            {
-                inProgress = [.. _running.Keys];
-            }
-
-            foreach (var uid in inProgress)
+            foreach (var uid in Running.Snapshot())
             {
                 Finish(uid, passed: false, "failed: TUnit started this test but never reported its result");
             }
@@ -511,8 +503,6 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
                 uid,
                 passed: false,
                 "the test produced no result: it could not be built under this mutant (a data source or constructor threw)");
-
-        public string? SoleRunningTestId => _sole;
 
         public Task PublishAsync(IDataProducer dataProducer, IData data)
         {
@@ -529,12 +519,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
                     Discovered[uid] = (node.DisplayName, TestNodeClass.Of(node));
                     break;
                 case InProgressTestNodeStateProperty:
-                    lock (_running)
-                    {
-                        _running[uid] = Stopwatch.GetTimestamp();
-                        _sole = _running.Count == 1 ? uid : null;
-                    }
-
+                    Running.Start(uid, Stopwatch.GetTimestamp());
                     sink?.CaseStarting(uid, driver.DisplayName(uid) ?? node.DisplayName,
                         driver._tests.TryGetValue(uid, out var test) ? test.ClassName : TestNodeClass.Of(node));
                     break;
@@ -562,18 +547,8 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
                 Reported.Add(uid);
             }
 
-            double millis;
-            bool started;
-            lock (_running)
-            {
-                started = _running.Remove(uid, out var start);
-                millis = started ? Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
-                _sole = null;
-                foreach (var running in _running.Keys)
-                {
-                    _sole = _running.Count == 1 ? running : null;
-                }
-            }
+            var started = Running.TryFinish(uid, out var start);
+            var millis = started ? Stopwatch.GetElapsedTime(start).TotalMilliseconds : 0;
 
             if (passed == false)
             {
