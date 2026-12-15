@@ -57,7 +57,7 @@ internal sealed partial class WarmSweep
     // The per-mutant budget arithmetic (adaptive/inactivity/envelope), extracted so it is
     // unit-testable without a sweep — see SweepBudget.
     private readonly SweepBudget budget;
-    private readonly ConcurrentQueue<Mutant> queue;
+    private readonly LaneQueue<Mutant> queue;
     private readonly CancellationToken abort;
     // Mutants also hit outside any test, and where the ones that get through their named
     // tests go next. Empty for a sweep with nothing to confirm, and for the audit.
@@ -252,7 +252,7 @@ internal sealed partial class WarmSweep
     public bool StoppedOnHangs => stopAlone;
 
     /// <summary>The mutants this sweep never took from its queue: what the alone re-score left once it stopped.</summary>
-    public IReadOnlyCollection<Mutant> Untaken => queue.ToArray();
+    public IReadOnlyCollection<Mutant> Untaken => queue.Untaken;
 
     /// <summary>How the alone re-score of <see cref="HeldForAlone"/> came out.</summary>
     public AloneRescoreTally AloneTally;
@@ -371,7 +371,7 @@ internal sealed partial class WarmSweep
         // the LPT drain-tail optimisation, which the audit (a fraction of the catalog, run
         // while the cold phase is still going) can afford.
         // The alone re-score keeps its caller's order, most doubtful first, since it may stop part way.
-        queue = new ConcurrentQueue<Mutant>(kind == SweepKind.AloneRescore
+        queue = new LaneQueue<Mutant>(kind == SweepKind.AloneRescore
             ? warmCovered
             : kind == SweepKind.Audit
                 ? warmCovered.OrderBy(m => budget.AdaptiveMs(covTests[m.Id]))
@@ -999,8 +999,6 @@ internal sealed partial class WarmSweep
     private volatile bool measureLanes;
     // A lane whose first worker never started: adding lanes then only repeats the failure.
     private volatile bool laneSpawnFailed;
-    // Lanes above this number stop after their current mutant. Never below the starting count.
-    private volatile int allowedLanes = int.MaxValue;
 
     public async Task RunAsync(int workers, LaneGrowth? growth = null)
     {
@@ -1010,7 +1008,7 @@ internal sealed partial class WarmSweep
         var lanes = new List<Task>(starting);
         if (measureLanes)
         {
-            allowedLanes = workers;
+            queue.Allowed = workers;
             laneMeasured = new bool[workers + 1];
             lanes.Add(GrowAsync(workers, growth!, starting));
         }
@@ -1022,7 +1020,10 @@ internal sealed partial class WarmSweep
             : Task.CompletedTask;
         try
         {
-            await Task.WhenAll(lanes);
+            // What the lanes left is read on one more, but not on an abort, nor once the alone re-score stopped (its
+            // caller scores what it left), nor where a lane's worker never started: another would only repeat that.
+            await queue.RunAsync(lanes, DriveAsync,
+                () => !abort.IsCancellationRequested && !stopAlone && !laneSpawnFailed);
         }
         finally
         {
@@ -1098,7 +1099,7 @@ internal sealed partial class WarmSweep
     private async Task GrowAsync(int workers, LaneGrowth growth, IReadOnlyList<Task> starting)
     {
         // Every lane by its number, 1 to the target: the starting ones, then those added here. A number
-        // whose lane has ended is free again, so the numbers stay within the count allowedLanes caps.
+        // whose lane has ended is free again, so the numbers stay within the count the queue allows.
         var slots = new Task?[growth.Target + 1];
         for (var i = 0; i < starting.Count; i++)
         {
@@ -1143,7 +1144,7 @@ internal sealed partial class WarmSweep
                 var running = slots.Count(t => t is { IsCompleted: false });
                 var next = Math.Min(fit, running + 1);
                 // Never below the starting count: the lanes numbered up to it never stop for memory.
-                allowedLanes = Math.Max(workers, next);
+                queue.Allowed = Math.Max(workers, next);
                 if (next > running)
                 {
                     var free = Enumerable.Range(1, growth.Target).First(
@@ -1399,15 +1400,15 @@ internal sealed partial class WarmSweep
         Interlocked.Increment(ref lanesStarted);
         var lane = new Lane(this, number, gap, first);
 
-        while (!abort.IsCancellationRequested && lane.Number <= allowedLanes && !stopAlone
-            && queue.TryDequeue(out var m))
-        {
-            var read = new MutantRead(this, lane, m);
-            var next = await read.DecideAsync();
-            if (next == AfterRead.EndLane || (next == AfterRead.CheckWorker && !await read.KeepOrRecycleWorkerAsync()))
+        if (!await queue.ReadAsync(number, () => !abort.IsCancellationRequested && !stopAlone, async m =>
             {
-                return;
-            }
+                var read = new MutantRead(this, lane, m);
+                var next = await read.DecideAsync();
+                return next != AfterRead.EndLane
+                    && (next != AfterRead.CheckWorker || await read.KeepOrRecycleWorkerAsync());
+            }))
+        {
+            return;
         }
 
         // On abort the worker may already be gone (shared SIGINT) — a broken pipe on the
