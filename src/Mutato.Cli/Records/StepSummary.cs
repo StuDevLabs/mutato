@@ -82,6 +82,13 @@ internal static class StepSummary
                     $"> [!WARNING]\n> The run was aborted: {N(outcome.Pending)} of {N(outcome.Scored)} mutants were never scored.")
                 .AppendLine();
         }
+        else if (outcome.Pending > 0)
+        {
+            md.AppendLine()
+                .Append(
+                    $"> [!WARNING]\n> {N(outcome.Pending)} of {N(outcome.Scored)} mutants were never scored, so the score leaves them out.")
+                .AppendLine();
+        }
 
         if (detail != Detail.Headline)
         {

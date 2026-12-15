@@ -61,6 +61,17 @@ public class StepSummaryTests
     }
 
     [Test]
+    public async Task A_mutant_left_unscored_by_a_run_that_finished_is_called_out()
+    {
+        var md = Render(Outcome(
+            (Sourced(1, "src/Calc.cs", 10), MutantStatus.Killed),
+            (Sourced(2, "src/Calc.cs", 11), MutantStatus.Pending)));
+
+        await Assert.That(md).Contains(
+            "> [!WARNING]\n> 1 of 2 mutants were never scored, so the score leaves them out.".ReplaceLineEndings());
+    }
+
+    [Test]
     public async Task A_score_below_break_says_so_and_names_the_exit_code()
     {
         var md = Render(Outcome(
