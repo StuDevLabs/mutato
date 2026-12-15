@@ -1,7 +1,8 @@
 # Spike: CRIU checkpoint/restore of a warm worker for cold runs
 
-**Status: no-go (2026-12-14).** Issue #982. The prototype (a park mode in the agent behind three `MUTATO_SPIKE_*`
-diagnostic knobs) and the harness under `scripts/spike-criu/` are on the spike branch only.
+**Status: no-go (2026-12-14).** Issue #982. Only this write-up and the harness in
+`experiments/E982_CriuWarmRestore/` are kept. The prototype (a park mode in the agent behind three `MUTATO_SPIKE_*`
+diagnostic knobs) was removed before merge; it is in commit `d041d5e4` on PR #987, and the harness needs it.
 
 **The question.** Can a cold one-shot (a fresh process whose statics are initialised under the mutant) start from a
 CRIU checkpoint of a worker that has already loaded its driver, discovered its tests and JIT-compiled its framework,
@@ -40,7 +41,7 @@ could carry ready-compiled is precompiled already.
   woven deadline, clear `HostActive` and run mutato's own `ColdOneShot` over the warm host's `RunAllAsync`. It exits
   on the first failure, as a cold one-shot does, with its verdict lines on the real stderr.
 
-**Harness** (`scripts/spike-criu/criu_harness.py`): spawn the worker as `WorkerPool` does (`dotnet exec tests.dll`
+**Harness** (`experiments/E982_CriuWarmRestore/criu_harness.py`): spawn the worker as `WorkerPool` does (`dotnet exec tests.dll`
 with the agent as a startup hook, the same environment scrub, plus `DOTNET_EnableDiagnostics=0`), wait for READY,
 `criu dump` it, and per mutant:
 
@@ -235,14 +236,14 @@ accelerator it would need root or a capability set users shouldn't be asked to g
 
 ```bash
 sudo apt-get install -y criu                                # Ubuntu criu 4.2 (left installed)
-scripts/realworld/install-mutato.sh                          # the tool with the park mode
-job run criu-spike-base-<suite> --mem 8G -E MSBUILDDISABLENODEREUSE=1 -E LANG -- scripts/spike-criu/baseline-run.sh <suite>
-python3 scripts/spike-criu/cold_mutants.py <trace.jsonl> <suite>.cold.tsv
-python3 scripts/spike-criu/criu_harness.py cover <suite>     # every test uid
-job run criu-spike-measure --mem 8G -E LANG -- scripts/spike-criu/measure.sh polly dynamicexpresso kevlar
-scripts/spike-criu/par.sh polly dynamicexpresso              # 8 restores of one image at once
-python3 scripts/spike-criu/summarize.py
-SPIKE_UNPRIV=1 python3 scripts/spike-criu/criu_harness.py ...   # file-caps criu copy, no root
+scripts/realworld/install-mutato.sh   # from a checkout of d041d5e4: the tool with the park mode
+job run criu-spike-base-<suite> --mem 8G -E MSBUILDDISABLENODEREUSE=1 -E LANG -- experiments/E982_CriuWarmRestore/baseline-run.sh <suite>
+python3 experiments/E982_CriuWarmRestore/cold_mutants.py <trace.jsonl> <suite>.cold.tsv
+python3 experiments/E982_CriuWarmRestore/criu_harness.py cover <suite>     # every test uid
+job run criu-spike-measure --mem 8G -E LANG -- experiments/E982_CriuWarmRestore/measure.sh polly dynamicexpresso kevlar
+experiments/E982_CriuWarmRestore/par.sh polly dynamicexpresso              # 8 restores of one image at once
+python3 experiments/E982_CriuWarmRestore/summarize.py
+SPIKE_UNPRIV=1 python3 experiments/E982_CriuWarmRestore/criu_harness.py ...   # file-caps criu copy, no root
 ```
 
 Data: `~/.cache/criu-warm-worker-restore-spike/runs/` (`run-*.jsonl` per arm, `dump-*.json` per image, `probe-*`,

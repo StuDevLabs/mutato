@@ -3,7 +3,7 @@
 # read every cold-routed mutant in each arm. Each step holds the shared timing lock on its own, so sibling runs on
 # the box interleave between steps instead of waiting out the whole sweep. Resumable: a step whose output exists
 # is skipped (the run step resumes per mutant).
-# Run it under job: job run criu-spike-measure --mem 8G -E LANG -- scripts/spike-criu/measure.sh polly dynamicexpresso kevlar
+# Run it under job: job run criu-spike-measure --mem 8G -E LANG -- experiments/E982_CriuWarmRestore/measure.sh polly dynamicexpresso kevlar
 set -uo pipefail
 H=$(cd "$(dirname "$0")" && pwd)/criu_harness.py
 S=$HOME/.cache/criu-warm-worker-restore-spike

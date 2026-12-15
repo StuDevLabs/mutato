@@ -2,7 +2,7 @@
 # baseline-run.sh <suite>: one plain mutato run on a spike clone, with the trace on, so the harness has an
 # instrumented build, the cold-routed mutants and mutato's own verdicts to compare restores against.
 # Run it under job (pass LANG: a unit starts with none, and an invariant culture fails culture-sensitive suites):
-# job run criu-spike-base-<suite> --mem 8G -E MSBUILDDISABLENODEREUSE=1 -E LANG -- scripts/spike-criu/baseline-run.sh <suite>
+# job run criu-spike-base-<suite> --mem 8G -E MSBUILDDISABLENODEREUSE=1 -E LANG -- experiments/E982_CriuWarmRestore/baseline-run.sh <suite>
 set -euo pipefail
 suite=$1; shift
 S=$HOME/.cache/criu-warm-worker-restore-spike
