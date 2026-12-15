@@ -82,16 +82,25 @@ The semantics are Stryker.NET's, taken from its `CommentParser` and `MutationCon
 - One difference from Stryker: an unknown name disables nothing and gets a warning naming the file and line. Stryker
   logs an error and, through an unset array slot, disables `Statement` instead.
 
-The same table maps `ignore-mutations` in `init --from-stryker` (§3), and a test pins it. A comment splits `Pattern` as the table does; `exclude-operators` names whole operators, so an imported `Equality` or `Logical` excludes all of `Pattern`:
+The same table maps `ignore-mutations` in `init --from-stryker` (§3), and a test pins it. Two operators are shared
+between Stryker mutators, and a comment splits them by site as the table does: `Pattern` between `Equality` and
+`Logical`, and `ForcedConditional` between `Conditional` (a ternary's condition, forced true and false as mutato
+does) and `Boolean`, whose NegateConditionMutator negates an `if`'s or a `while`'s condition except `!x`, `==`, `!=`
+and a bare `is` pattern. A forced condition Stryker makes no mutant for (a loop other than `while`, or one of those
+shapes) is covered only by `all`. `exclude-operators` names whole operators, so an import excludes a shared one only
+when it ignores every mutator that shares it; until then it lists the entry as imported in part. Excluding all of
+`ForcedConditional` for an ignored `Boolean` would also drop the ternary mutants of the `Conditional` the config
+keeps, which are on by default:
 
 | Stryker | mutato |
 |---|---|
 | `Statement`, `Block` | `BlockRemoval`, and the opt-in `CallRemoval`, `AssignmentRemoval`, `GuardRemoval` |
 | `Equality` | `Equality`, `Comparison` (Stryker's covers `<` `<=` `>` `>=` too), and `Pattern` for relational and `not` patterns |
-| `Conditional` | `ForcedConditional` |
+| `Boolean` | `Boolean`, and `ForcedConditional` on the `if` and `while` conditions Stryker negates |
+| `Conditional` | `ForcedConditional` on a ternary's condition |
 | `Logical` | `Logical`, and `Pattern` for `and`/`or` patterns |
 | `Linq` | `Linq`, `LinqUnwrap` |
-| `Arithmetic`, `Boolean`, `Unary`, `Update`, `Assignment`, `String`, `StringMethod`, `Bitwise`, `Math` | the operator of the same name |
+| `Arithmetic`, `Unary`, `Update`, `Assignment`, `String`, `StringMethod`, `Bitwise`, `Math` | the operator of the same name |
 | `Checked`, `Regex`, `Initializer`, `CollectionExpression`, `NullCoalescing` | none: mutato has no such operators (its `InitializerValue` changes a value, not the collection's shape), so the name is valid and disables nothing |
 
 #### The `mutation` spelling: the extended grammar
@@ -147,7 +156,9 @@ only counted: the comment is about particular mutants, and the reader should be 
 **Warnings.** mutato knows which mutants each comment took out, so it says when the answer is none:
 
 - a `disable` that leaves no mutant out (the code under it changed, or the operator never applied there), with its
-  file and line, the way IDE0079 reports a suppression that suppresses nothing;
+  file and line, the way IDE0079 reports a suppression that suppresses nothing. A forced condition counts
+  while `force-conditionals` is off, as an excluded operator's mutant does: a `Stryker disable once Boolean` above
+  an `if` is in use either way;
 - a `mutation restore` with nothing to restore (a `Stryker restore` that restores nothing is common, a
   `restore all` closing a `disable once` habit, so it stays quiet);
 - a comment that begins `Stryker disable`, `mutation disable` or either word's `restore`, but doesn't parse;

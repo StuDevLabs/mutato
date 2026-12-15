@@ -33,6 +33,9 @@ sealed partial class DisableComments
         strykerAt = directives.Where(d => d.Stryker && d.Applies).ToDictionary(d => d.Trivia.SpanStart);
     }
 
+    /// <summary>True for a file without a disable comment.</summary>
+    public bool IsEmpty => directives.Count == 0;
+
     /// <summary>The disable comments in <paramref name="tree"/>, <see cref="None"/> for a file without any.</summary>
     public static DisableComments Read(SyntaxTree tree, string file)
     {
@@ -64,7 +67,8 @@ sealed partial class DisableComments
     }
 
     /// <summary>Why a comment takes out the mutant of <paramref name="category"/> at <paramref name="loc"/>, or null
-    /// when none does. <paramref name="symbol"/> tells Stryker's two kinds of pattern mutant apart.</summary>
+    /// when none does. <paramref name="loc"/> and <paramref name="symbol"/> tell apart the mutants of one category that
+    /// Stryker makes with different mutators.</summary>
     public string? Reason(SyntaxNode loc, string category, string symbol)
     {
         if (directives.Count == 0)
@@ -72,7 +76,8 @@ sealed partial class DisableComments
             return null;
         }
 
-        if (stryker.TryGetValue(loc, out var context) && context.Categories.Contains(StrykerKind(category, symbol)))
+        if (stryker.TryGetValue(loc, out var context)
+            && context.Categories.Contains(StrykerKind(loc, category, symbol)))
         {
             context.Source.Used = true;
             return context.Source.Reason;
@@ -115,21 +120,43 @@ sealed partial class DisableComments
 
     // ----- the Stryker spelling -----
 
-    // Stryker splits what mutato calls Pattern: its logical mutator swaps `and` and `or`, its equality mutator does the
-    // rest. A Stryker comment holds these two in place of Pattern.
-    private const string PatternAndOr = "Pattern(and/or)";
-    private const string PatternOther = "Pattern(other)";
+    // A category Stryker spreads over several mutators (MutationOperators.StrykerShared) is held as one kind per
+    // mutator, `Pattern(Logical)`. Each mutant of it is the kind of the mutator that makes the same change; a forced
+    // condition Stryker makes no mutant for keeps the bare category, which only `all` holds.
+    private static string Part(string category, string mutator) => $"{category}({mutator})";
 
-    private static string StrykerKind(string category, string symbol) =>
-        category != "Pattern" ? category
-            : symbol is "and -> or" or "or -> and" ? PatternAndOr
-                : PatternOther;
+    private static string StrykerKind(SyntaxNode loc, string category, string symbol) => category switch
+    {
+        "Pattern" => Part(category, symbol is "and -> or" or "or -> and" ? "Logical" : "Equality"),
+        "ForcedConditional" when loc.Parent is ConditionalExpressionSyntax t && t.Condition == loc
+            => Part(category, "Conditional"),
+        "ForcedConditional" when StrykerNegates(loc) => Part(category, "Boolean"),
+        _ => category,
+    };
 
-    // The kinds a Stryker mutator name covers: Logical holds the and/or pattern mutants, Equality the other ones.
+    // The kinds a Stryker mutator name covers.
     private static IEnumerable<string> StrykerKinds(string mutator, IEnumerable<string> categories) =>
-        categories.Select(c => c != "Pattern" ? c
-            : mutator.Equals("Logical", StringComparison.OrdinalIgnoreCase) ? PatternAndOr
-                : PatternOther);
+        categories.Select(c => MutationOperators.StrykerShared.TryGetValue(c, out var owners)
+            ? Part(c, owners.First(o => o.Equals(mutator, StringComparison.OrdinalIgnoreCase)))
+            : c);
+
+    // Stryker's Boolean mutator negates an `if`'s or a `while`'s condition (its NegateConditionMutator), except an `is`
+    // pattern written bare and the conditions its other mutators already flip: `!x`, `==` and `!=`, in parentheses
+    // or not.
+    private static bool StrykerNegates(SyntaxNode loc) =>
+        loc is ExpressionSyntax condition and not IsPatternExpressionSyntax
+        && loc.Parent switch
+        {
+            IfStatementSyntax s => s.Condition == loc,
+            WhileStatementSyntax s => s.Condition == loc,
+            _ => false,
+        }
+        && !FlippedByOthers(condition);
+
+    private static bool FlippedByOthers(ExpressionSyntax e) =>
+        e is ParenthesizedExpressionSyntax p ? FlippedByOthers(p.Expression)
+            : e.Kind() is SyntaxKind.LogicalNotExpression or SyntaxKind.EqualsExpression
+                or SyntaxKind.NotEqualsExpression;
 
     // Stryker.NET's orchestrators, in order down the tree: a block or a member gets a context of its own, then the
     // comments before the node apply to the context in hand. `once` applies to a copy that only the node's subtree
@@ -453,7 +480,8 @@ sealed partial class DisableComments
             if (what.Equals("all", StringComparison.OrdinalIgnoreCase))
             {
                 categories.UnionWith(MutationOperators.Categories);
-                categories.UnionWith([PatternAndOr, PatternOther]);
+                categories.UnionWith(MutationOperators.StrykerShared.SelectMany(
+                    shared => shared.Value.Select(mutator => Part(shared.Key, mutator))));
             }
             else
             {

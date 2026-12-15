@@ -278,12 +278,17 @@ internal static class StrykerImport
 
     // Each Stryker mutator becomes the operators that make the same kind of change (MutationOperators.Stryker), the
     // table `// Stryker disable` comments read. Stryker's finer entries (`linq.Sum`, `string.empty`) name one change
-    // of a mutator; mutato excludes whole operators, so those are named rather than widened.
+    // of a mutator; mutato excludes whole operators, so those are named rather than widened. An operator Stryker
+    // spreads over several mutators (MutationOperators.StrykerShared) is excluded only once every one of them is
+    // ignored; until then the entry is named as imported in part, since excluding the operator would also drop the
+    // mutants of a mutator the config keeps.
     static void MapIgnoreMutations(IEnumerable<string> entries, MutationConfig cfg, List<string> imported,
         List<Dropped> dropped)
     {
+        var list = entries.Select(e => e.Trim()).Where(e => e.Length > 0).ToList();
+        var ignored = list.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var operators = new List<string>();
-        foreach (var entry in entries.Select(e => e.Trim()).Where(e => e.Length > 0))
+        foreach (var entry in list)
         {
             if (entry.Contains('.'))
             {
@@ -300,7 +305,24 @@ internal static class StrykerImport
             }
             else
             {
-                operators.AddRange(categories.Select(MutationOperators.Name));
+                foreach (var category in categories)
+                {
+                    var kept = MutationOperators.StrykerShared.GetValueOrDefault(category, [])
+                        .Where(m => !ignored.Contains(m))
+                        .ToList();
+                    if (kept.Count == 0)
+                    {
+                        operators.Add(MutationOperators.Name(category));
+                    }
+                    else
+                    {
+                        var name = MutationOperators.Name(category);
+                        dropped.Add(new($"ignore-mutations ({entry})",
+                            $"`{name}` not excluded: some of its mutants are Stryker's {string.Join(" and ", kept)}, "
+                            + $"which the config keeps; add `{name}` to exclude-operators to drop them all, or use a "
+                            + $"`// Stryker disable {entry}` comment where it matters"));
+                    }
+                }
             }
         }
 
