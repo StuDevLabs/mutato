@@ -50,43 +50,39 @@ list is designed here and built later.
 
 ### 1. Disable comments (build now)
 
-mutato reads one comment grammar under two words: `Stryker`, so a migrated repo keeps its comments unchanged, and
-`mutation`, the neutral spelling for everyone else. Both words, every keyword and every operator name are
-case-insensitive.
+mutato reads disable comments under two words, and each word has its own grammar:
+
+- **`Stryker`** is read exactly as Stryker.NET reads it, quirks included, so a migrated repo loses the same mutants
+  under mutato as under Stryker. This grammar never grows.
+- **`mutation`** is the neutral spelling for everyone else. Its grammar is a superset of Stryker's form that fixes
+  the quirks and adds what Stryker lacks. No other tool owns it, so it can grow.
+
+Both words, every keyword and every operator name are case-insensitive. Both read `//` and `/* */` comments.
+
+#### The `Stryker` spelling: compatibility
 
 ```text
-// <word> disable [once] all|<op>[,<op>…] [: <reason>]
-// <word> restore all|<op>[,<op>…]
-/* <word> disable … */
+// Stryker disable [once] all|<mutator>[,<mutator>…] [: <reason>]
+// Stryker restore all|<mutator>[,<mutator>…]
 ```
 
-```csharp
-// mutation disable once block-removal : pool return only affects capacity, not logic
-Pool.Return(context);
-```
-
-The grammar isn't Stryker's invention: it is C#'s `#pragma warning disable` / `restore` with ReSharper's
-`disable once`, which is why it reads naturally in C#.
-
-**Semantics are Stryker.NET's**, taken from its `CommentParser` and `MutationContext.FilterMutators` (5.2), so a
-migrated repo loses the same mutants under mutato as under Stryker:
+The semantics are Stryker.NET's, taken from its `CommentParser` and `MutationContext.FilterMutators` (5.2):
 
 - A comment counts if it is in the leading trivia of a syntax node, or in the trailing trivia of the token just
-  before that node. So a comment at the end of the previous line counts.
+  before that node. So a comment at the end of one line applies to the code on the *next* line.
 - `once` covers that node and everything inside it. A `disable once` above an `if` covers the whole `if`, body
   included.
 - Without `once`, the comment applies from there until a `restore` takes its operators back off, or else to the
-  end of the scope Stryker gives it. Our `init` scan assumes the end of the file. **To check against Stryker.NET before
-  building:** whether its context ends the region at the enclosing member instead.
+  end of the scope Stryker gives it. Our `init` scan assumes the end of the file. **To check against Stryker.NET
+  before building:** whether its context ends the region at the enclosing member instead.
 - `disable` *replaces* the set of disabled operators; it doesn't add to it. `restore` removes operators from the set.
-- One difference from Stryker: an operator name neither tool knows disables nothing and gets a warning naming the
-  file and line. Stryker logs an error and, through an unset array slot, disables `Statement` instead.
+- Names are Stryker's mutator names (its `Mutator` enum), mapped to mutato operators by the table below. `all` means
+  every mutato operator, including the families Stryker doesn't have (return value, initializer value), so a
+  migrated `disable once all` covers those too.
+- One difference from Stryker: an unknown name disables nothing and gets a warning naming the file and line. Stryker
+  logs an error and, through an unset array slot, disables `Statement` instead.
 
-**Operator names.** The grammar accepts Stryker's mutator names (its `Mutator` enum) and mutato's operator names, as
-either `BlockRemoval` or `block-removal`, whichever word comes first. That way the neutral spelling isn't tied to
-mutato's vocabulary. `all` means every mutato operator, including the families Stryker doesn't have (return value,
-initializer value), so a migrated `disable once all` covers those too. One table maps Stryker names to mutato
-operators, shared with `init --from-stryker`'s `ignore-mutations` import (§3), and a test pins it. A first cut:
+The same table maps `ignore-mutations` in `init --from-stryker` (§3), and a test pins it. A first cut:
 
 | Stryker | mutato |
 |---|---|
@@ -99,25 +95,67 @@ operators, shared with `init --from-stryker`'s `ignore-mutations` import (§3), 
 | `Initializer`, `CollectionExpression`, `NullCoalescing` | to settle when built |
 | `Checked`, `Regex` | none: mutato has no such operators, so the name is valid and disables nothing |
 
-**Effect.** A disabled mutant still goes into the catalog, with its location, handle and reason, but it isn't
-compiled into the schemata and it is never run. The report lists it as `Ignored`, with the comment's reason as
-`statusReason` (Stryker's wording when there is none: "Ignored via code comment."). Like every `Ignored` mutant, it
-is out of the score. The build summary counts it beside the other exclusions ("12 disabled by comment"). Unlike an
-`[ExcludeFromCodeCoverage]` exclusion, it is listed rather than only counted: the comment is about particular
-mutants, and the reader should be able to see which ones.
+#### The `mutation` spelling: the extended grammar
+
+```text
+// mutation disable [once] [<op>[,<op>…]] [: <reason>]    on its own line
+<code>  // mutation disable [<op>[,<op>…]] [: <reason>]    at the end of a line of code
+// mutation restore [<op>[,<op>…]]
+```
+
+```csharp
+Pool.Return(context); // mutation disable block-removal : only affects capacity, not logic
+
+// mutation disable once : retries are timing-only; no test can tell
+await Task.Delay(backoff, token);
+
+// mutation disable string, return : diagnostic text
+…
+// mutation restore
+```
+
+The shape is C#'s own `#pragma warning disable` / `restore` plus ReSharper's `disable once`, which is why it reads
+naturally in C#. Where it differs from the `Stryker` spelling:
+
+| | `Stryker` | `mutation` |
+|---|---|---|
+| Operator list | required: `all` or names | optional; leaving it out means all |
+| `restore` with no list | doesn't parse | restores everything |
+| Comment at the end of a line of code | applies to the *next* node | applies to the statement that line ends |
+| `once` on its own line | the node it leads, also reached from the previous line's end | the next statement or declaration |
+| Region with no `restore` | ends where Stryker ends it (see above) | ends at the closing brace of the innermost block, type or namespace around it |
+| A second `disable` | replaces the disabled set | adds to it |
+| Names | Stryker's mutator names, mapped | mutato's operator names: the ones `exclude-operators` takes (`block-removal`, …) |
+
+- **End-of-line comments.** The comment covers the innermost statement or member declaration that ends on its
+  line, and everything inside it. If no statement ends there (the comment follows an opening `{`), it disables
+  nothing and gets a warning that suggests `once` on the line above.
+- **One vocabulary per spelling.** The two tools use the same names for different sets: Stryker's `Equality`
+  includes `<` and `>=`, and mutato's doesn't. So each spelling takes one tool's names, with no guessing. The
+  `mutation` spelling uses mutato's, because those are the names its config and report already use.
+
+
+**Effect, for both spellings.** A disabled mutant still goes into the catalog, with its location, handle and
+reason, but it isn't compiled into the schemata and it is never run. The report lists it as `Ignored`, with the
+comment's reason as `statusReason`. A `Stryker` comment with no reason gets Stryker's own wording, "Ignored via code
+comment.". Like every `Ignored` mutant, it is out of the score. The build summary counts it beside the other
+exclusions ("12 disabled by comment"). Unlike an `[ExcludeFromCodeCoverage]` exclusion, it is listed rather than
+only counted: the comment is about particular mutants, and the reader should be able to see which ones.
 
 **Warnings.** mutato knows which mutants each comment took out, so it says when the answer is none:
 
 - a `disable` that leaves no mutant out (the code under it changed, or the operator never applied there), with its
   file and line, the way IDE0079 reports a suppression that suppresses nothing;
 - a `restore` with nothing to restore;
-- a comment that begins `<word> disable` or `<word> restore` but doesn't parse.
+- a comment that begins `Stryker disable`, `mutation disable` or either word's `restore`, but doesn't parse;
+- an end-of-line `mutation disable` that ends no statement.
 
 A missing reason isn't a warning; the report says "no reason given".
 
-**Where.** csc-mutato reads both words in C#. fsc-mutato reads the same grammar in a later slice. FCS gives the
-comments as ranges, not trivia attached to nodes, so `once` attaches to the next expression or binding that starts
-after the comment. `init` stops suggesting `[ExcludeFromCodeCoverage]` for each Stryker comment and says the comments
+**Where.** csc-mutato reads both spellings in C#. fsc-mutato reads only the `mutation` spelling, in a later slice:
+Stryker doesn't mutate F#, so there are no Stryker comments to keep. FCS gives comments as ranges, not trivia
+attached to nodes, so `once` attaches to the next expression or binding that starts after the comment, and an
+end-of-line comment to the expression or binding that ends on its line. `init` stops suggesting `[ExcludeFromCodeCoverage]` for each Stryker comment and says the comments
 are read as they are.
 
 ### 2. Accepted mutants (designed, not built)
@@ -190,13 +228,14 @@ and the build summary counts them like the other exclusions.
   accepted mutants, and each one's `statusReason` says which.
 - Adding or removing a comment changes the member's code. That invalidates its reused verdicts in the run history,
   as any edit there does.
-- Two spellings of one grammar, both supported for good. The neutral one has to stay compatible with Stryker's.
+- Two grammars, both supported for good. The `Stryker` one is frozen at Stryker.NET's behaviour; the `mutation` one
+  can grow without asking anyone.
 - The README's and the configuration page's "Coming from Stryker.NET" sections change once §1 ships: the comments
   are read, and `init` no longer suggests `[ExcludeFromCodeCoverage]` for them.
 
 ## Slices
 
-1. Disable comments in C#, both words; `Ignored` rows; the warnings; `exclude-operators` and the `ignore-mutations`
+1. Disable comments in C#, both spellings; `Ignored` rows; the warnings; `exclude-operators` and the `ignore-mutations`
    import, sharing one Stryker-name table; `init`, README and docs updated.
 2. The accepted list, the `accept` command, and the MCP tool.
 3. Disable comments in F#.
