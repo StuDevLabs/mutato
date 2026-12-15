@@ -299,4 +299,8 @@ internal static class EnvKnobs
         "MUTATO_NO_ARTIFACT_UPLOAD",
         KnobKind.UserOption,
         "Set, a run in GitHub Actions doesn't upload the HTML report as an artifact");
+    public static readonly Knob NoPullRequestArtifacts = new(
+        "MUTATO_NO_PR_ARTIFACTS",
+        KnobKind.UserOption,
+        "Set, a run on a pull request in GitHub Actions doesn't publish its reports to the pull request's Artifacts tab");
 }

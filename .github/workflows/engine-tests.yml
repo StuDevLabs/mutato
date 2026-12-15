@@ -362,12 +362,16 @@ jobs:
           if-no-files-found: ignore
 
   # Mutato on its own sample, as a user's workflow runs it (web/src/content/docs/docs/ci.md): the run's section of
-  # this job's summary, and the HTML report uploaded as an artifact and linked from it.
+  # this job's summary, the HTML report uploaded as an artifact, and on a pull request both reports on its Artifacts
+  # tab.
   job-summary:
     name: job summary (sample)
     if: ${{ github.event_name != 'schedule' }}
     runs-on: depot-ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v7
 
@@ -388,3 +392,5 @@ jobs:
           --project sample/SampleLib/SampleLib.csproj
           --test-project sample/SampleLib.Tests/SampleLib.Tests.csproj
           --plain
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

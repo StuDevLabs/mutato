@@ -332,8 +332,9 @@ internal static class RunReport
                 outcome.Unverified) ? ExitCodes.BelowBreak
                 : ExitCodes.Completed;
 
-    /// <summary>The HTML report as an artifact of the workflow run, when the workflow lets the step upload one, and
-    /// the run's section of the job summary, linking it.</summary>
+    /// <summary>The HTML report as an artifact of the workflow run, when the workflow lets the step upload one; the
+    /// reports on the pull request's Artifacts tab, when the job is on one and has the token to publish; and the run's
+    /// section of the job summary, linking the report.</summary>
     private static void WriteGitHub(RunUi ui, GitHubActionsRun gh, RunOutcome outcome, RunSummary summary,
         ReportContext ctx, string? htmlPath)
     {
@@ -352,6 +353,11 @@ internal static class RunReport
             }
         }
 
+        if (gh.PublishesToPullRequest)
+        {
+            reportUrl = PublishToPullRequest(ui, gh, outcome, summary, ctx, htmlPath, reportUrl) ?? reportUrl;
+        }
+
         if (!gh.WritesSummary)
         {
             return;
@@ -359,8 +365,10 @@ internal static class RunReport
 
         var file = gh.StepSummary!;
         var room = StepSummary.MaxBytes - (File.Exists(file) ? new FileInfo(file).Length : 0);
-        var section = StepSummary.Render(outcome, summary, ctx.TargetFileName, ctx.TargetOf, gh, reportUrl,
-            uploadTip: htmlPath is not null && !gh.UploadOff && !gh.CanUpload, room);
+        var tip = gh.CouldPublishToPullRequest ? SummaryTip.PullRequest
+            : htmlPath is not null && !gh.UploadOff && !gh.CanUpload && !gh.PublishesToPullRequest ? SummaryTip.Upload
+                : SummaryTip.None;
+        var section = StepSummary.Render(outcome, summary, ctx.TargetFileName, ctx.TargetOf, gh, reportUrl, tip, room);
         if (section is null)
         {
             ui.Report("  note      : no room left in the GitHub job summary (1 MiB a step) for the run's section");
@@ -375,6 +383,49 @@ internal static class RunReport
         {
             ui.Report($"  note      : couldn't write the GitHub job summary: {e.Message}");
         }
+    }
+
+    /// <summary>The HTML report and the summary, as Markdown that links it, on the pull request's Artifacts tab. The
+    /// Markdown is the job summary's section, which reviewers read on the tab and agents read through the API.</summary>
+    /// <param name="uploadedUrl">The report uploaded as an artifact of the run, for the summary to link when the
+    /// report itself couldn't be published to the pull request.</param>
+    /// <returns>The HTML report's page on the pull request, or null when it wasn't published.</returns>
+    private static string? PublishToPullRequest(RunUi ui, GitHubActionsRun gh, RunOutcome outcome, RunSummary summary,
+        ReportContext ctx, string? htmlPath, string? uploadedUrl)
+    {
+        string? reportUrl = null;
+        if (htmlPath is not null)
+        {
+            var html = PullRequestArtifact.Publish(gh, PullRequestArtifact.Name(ctx.TargetFileName, "report"),
+                PullRequestArtifact.Html, () => File.OpenText(htmlPath), ctx.Plan.Time);
+            if (html.Url is null)
+            {
+                ui.Report($"  note      : the HTML report wasn't published to the pull request: {html.Failure}");
+                if (html.Refused)
+                {
+                    return null;
+                }
+            }
+            else
+            {
+                ui.Report($"  pr report : {html.Url}");
+                reportUrl = html.Url;
+            }
+        }
+
+        var footer = gh.RunUrl is { } run ? $"<sub>From workflow run [{gh.RunId}]({run}).</sub>" : null;
+        if (StepSummary.Render(outcome, summary, ctx.TargetFileName, ctx.TargetOf, gh, reportUrl ?? uploadedUrl,
+                SummaryTip.None, StepSummary.MaxBytes, footer) is not { } markdown)
+        {
+            return reportUrl;
+        }
+
+        var md = PullRequestArtifact.Publish(gh, PullRequestArtifact.Name(ctx.TargetFileName, "summary"),
+            PullRequestArtifact.Markdown, () => new StringReader(markdown), ctx.Plan.Time);
+        ui.Report(md.Url is { } url
+            ? $"  pr summary: {url}"
+            : $"  note      : the summary wasn't published to the pull request: {md.Failure}");
+        return reportUrl;
     }
 
     internal static void WriteArtifact(string path, string content)

@@ -42,9 +42,10 @@ public class StepSummaryTests
     }
 
     private static string Render(RunOutcome o, int? thresholdBreak = null, string? reportUrl = null,
-        bool uploadTip = false, Func<Mutant, string>? targetOf = null, long room = StepSummary.MaxBytes) =>
+        SummaryTip tip = SummaryTip.None, Func<Mutant, string>? targetOf = null, long room = StepSummary.MaxBytes,
+        string? footer = null) =>
         StepSummary.Render(o, Summary(o, thresholdBreak) with { TotalS = 72 }, "Calc.dll", targetOf, Gh, reportUrl,
-            uploadTip, room)!;
+            tip, room, footer)!;
 
     [Test]
     public async Task The_heading_carries_the_score_graded_as_the_console_grades_it()
@@ -145,7 +146,7 @@ public class StepSummaryTests
             (Sourced(1, "src/Core.cs", 1), MutantStatus.Killed),
             (Sourced(2, "src/Extras.cs", 1), MutantStatus.Killed));
         var md = StepSummary.Render(o, Summary(o, null) with { SystemicHardKills = 2 }, "Calc.dll",
-            m => m.Id == 1 ? "Core.dll" : "Extras.dll", Gh, null, false, StepSummary.MaxBytes)!;
+            m => m.Id == 1 ? "Core.dll" : "Extras.dll", Gh, null, SummaryTip.None, StepSummary.MaxBytes)!;
 
         await Assert.That(md).StartsWith("### 🔴 Mutato: no score: all 2 warm run(s) were hard-killed");
         await Assert.That(md).Contains("| Core.dll | — | 1 | 0 | 0 |");
@@ -163,7 +164,20 @@ public class StepSummaryTests
             "### 🟢 Mutato: 100.0% — Calc.dll · [View report](https://github.com/acme/calc/actions/runs/42/artifacts/7)");
         await Assert.That(linked).DoesNotContain(StepSummary.UploadDocsUrl);
 
-        await Assert.That(Render(o, uploadTip: true)).Contains($"[how]({StepSummary.UploadDocsUrl})");
+        await Assert.That(Render(o, tip: SummaryTip.Upload)).Contains($"[how]({StepSummary.UploadDocsUrl})");
+        await Assert.That(Render(o, tip: SummaryTip.PullRequest)).Contains($"[how]({StepSummary.PullRequestDocsUrl})");
+    }
+
+    [Test]
+    public async Task The_footer_is_kept_when_the_section_shrinks_to_its_headline()
+    {
+        var o = Outcome([
+            .. Enumerable.Range(1, 50).Select(i => (Sourced(i, "src/Calc.cs", i), MutantStatus.Survived))
+        ]);
+        const string footer = "<sub>From workflow run [42](https://github.com/acme/calc/actions/runs/42).</sub>";
+
+        await Assert.That(Render(o, footer: footer)).EndsWith(footer + Environment.NewLine + Environment.NewLine);
+        await Assert.That(Render(o, footer: footer, room: 600)).Contains(footer);
     }
 
     [Test]
@@ -198,7 +212,7 @@ public class StepSummaryTests
         await Assert.That(Encoding.UTF8.GetByteCount(headline)).IsLessThanOrEqualTo(400);
 
         await Assert.That(
-            StepSummary.Render(o, Summary(o, null), "Calc.dll", null, Gh, null, false, room: 10)).IsNull();
+            StepSummary.Render(o, Summary(o, null), "Calc.dll", null, Gh, null, SummaryTip.None, room: 10)).IsNull();
     }
 
     [Test]
