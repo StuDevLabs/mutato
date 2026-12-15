@@ -104,7 +104,7 @@ internal sealed class MtpHost : ITestHost
             if (rc == MinimumExpectedTestsNotMet)
             {
                 throw new InvalidOperationException(
-                    $"The suite ran {sink.AccountedTests} tests, fewer than the {wholeSuiteArgs[1]} its testconfig.json "
+                    $"The suite ran {sink.Passed + sink.Failed + sink.Skipped} tests, fewer than the {wholeSuiteArgs[1]} its testconfig.json "
                     + "sets as minimum-expected-tests.");
             }
         }

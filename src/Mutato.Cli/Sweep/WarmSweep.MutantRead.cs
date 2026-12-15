@@ -615,6 +615,10 @@ internal sealed partial class WarmSweep
             Interlocked.Add(ref sweep.Reads.Replay.Ms, (long)Time.GetElapsedTime(replayStart).TotalMilliseconds);
             // The drift watch times the deciding run alone: a replay after it isn't the worker slowing.
             lastRunAt += Time.GetTimestamp() - replayStart;
+            if (clean is null && !sweep.abort.IsCancellationRequested)
+            {
+                await RefuseOnHostErrorAsync();
+            }
 
             return clean is { Failed: 0, Cancelled: false } replayed
                 && !replayed.UnderRan(1);
@@ -926,6 +930,21 @@ internal sealed partial class WarmSweep
                     ResGraceMs), overrun, margin);
         }
 
+        // A worker whose test runner refused to run stops the run: no reading of this mutant, or any other, can be
+        // trusted.
+        private async Task RefuseOnHostErrorAsync()
+        {
+            if (lane.Worker.ExitCodeWithin(WarmKills.CrashExitWaitMs) != WorkerExit.HostError)
+            {
+                return;
+            }
+
+            var stderr = await lane.Worker.StderrTailAsync();
+            var reason = stderr?.Split('\n').Select(l => l.Trim())
+                .FirstOrDefault(l => l.StartsWith(WorkerExit.HostErrorLine, StringComparison.Ordinal))?[WorkerExit.HostErrorLine.Length..];
+            throw ExitException.Refused(WorkerExit.HostErrorRefusal(reason));
+        }
+
         private async Task<AfterRead> SettleUnansweredAsync()
         {
             if (sweep.abort.IsCancellationRequested)
@@ -939,13 +958,7 @@ internal sealed partial class WarmSweep
                 return AfterRead.EndLane;
             }
 
-            if (lane.Worker.ExitCodeWithin(WarmKills.CrashExitWaitMs) == WorkerExit.HostError)
-            {
-                var stderr = await lane.Worker.StderrTailAsync();
-                var reason = stderr?.Split('\n').Select(l => l.Trim())
-                    .FirstOrDefault(l => l.StartsWith(WorkerExit.HostErrorLine, StringComparison.Ordinal))?[WorkerExit.HostErrorLine.Length..];
-                throw ExitException.Refused(WorkerExit.HostErrorRefusal(reason));
-            }
+            await RefuseOnHostErrorAsync();
 
             var unanswered = MutantDecision.SettleUnanswered(
                 new UnansweredReading(sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),

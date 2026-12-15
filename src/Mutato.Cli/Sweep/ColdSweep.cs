@@ -38,13 +38,18 @@ internal static class ColdSweep
         string tests, string testDir, TestSelection? selection, int baselinePassed, int slots, ColdAdmission admission, ColdBudget budget,
         VerdictLedger ledger,
         Func<Mutant, string> route,
-        CancellationToken abort,
+        CancellationToken runAbort,
         bool quiet = false,
         Activity? trace = null,
         Func<Mutant, Activity?, Func<Task<FreshKill?>>?>? freshKill = null,
         Func<string, string?>? uidOfPrinted = null)
     {
         var outcome = new ColdPhaseOutcome();
+        // A worker whose test runner refused to run stops the phase as an abort does: no new cold run starts, the
+        // ones running are killed and left unscored, and the refusal is what the phase ends with.
+        using var refused = new CancellationTokenSource();
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(runAbort, refused.Token);
+        var abort = stopping.Token;
         // Cold cooperative deadline: a one-shot subprocess has no host to call ArmDeadline, so pass
         // the budget via env and let MutantContext's cctor arm it (woven checkpoints +
         // MutationTesting.CancellationToken then work cold too). See ColdBudget for the sizing.
@@ -370,6 +375,7 @@ internal static class ColdSweep
                             reason = hostError;
                         }
 
+                        refused.Cancel();
                         throw ExitException.Refused(WorkerExit.HostErrorRefusal(reason));
                     }
 
@@ -476,10 +482,17 @@ internal static class ColdSweep
         }
 
         var running = new List<Task>();
-        await foreach (var m in cold.ReadAllAsync())
+        try
         {
-            outcome.Ran[m.Id] = true;
-            running.Add(RunOneMutantAsync(m));
+            await foreach (var m in cold.ReadAllAsync(refused.Token))
+            {
+                outcome.Ran[m.Id] = true;
+                running.Add(RunOneMutantAsync(m));
+            }
+        }
+        catch (OperationCanceledException) when (refused.IsCancellationRequested)
+        {
+            // Refused: the mutants still queued stay Pending.
         }
 
         await Task.WhenAll(running);

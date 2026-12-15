@@ -111,9 +111,15 @@ internal sealed record MSTestConfiguration(
 
         // A floor on the tests a run executes holds for the whole suite, never for a rerun of a few: the baseline
         // checks it (when it runs the whole suite), the workers' runs don't.
-        var minimum = options?["minimum-expected-tests"] is { } floor
-            ? int.Parse(OptionValue(floor)!, System.Globalization.CultureInfo.InvariantCulture)
-            : (int?)null;
+        int? minimum = null;
+        if (options?["minimum-expected-tests"] is { } floor)
+        {
+            minimum = int.TryParse(OptionValue(floor), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var n) && n >= 0
+                ? n
+                : throw new FormatException(
+                    $"minimum-expected-tests must be a whole number of tests, not {floor.ToJsonString()}.");
+        }
         options?.Remove("filter");
         options?.Remove("settings");
         options?.Remove("minimum-expected-tests");
