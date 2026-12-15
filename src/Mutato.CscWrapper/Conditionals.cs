@@ -67,8 +67,10 @@ sealed partial class SchemataRewriter
         bool forceTrue = true, bool forceFalse = true)
     {
         var kind = ConditionKind(Unparenthesize(cond));
-        if (!(_gated.Contains(GatedOperator.ForceConditionals) || site == "ternary" && kind == "bare") || !ExprMutable(
-                cond)
+        var on = _gated.Contains(GatedOperator.ForceConditionals)
+            || kind == "bare" && (site == "ternary"
+                || site is "if" or "if-else" && _gated.Contains(GatedOperator.BareIfConditions));
+        if (!on || !ExprMutable(cond)
             || _model.GetTypeInfo(cond).Type?.SpecialType != SpecialType.System_Boolean
             || _model.GetConstantValue(cond).HasValue
             || DeclaresVariable(cond) || FirstAssignsOuterVariable(cond))

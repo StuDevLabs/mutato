@@ -137,7 +137,8 @@
           "date-time-units",
           "numeric-unary",
           "for-increments",
-          "pattern-bounds"
+          "pattern-bounds",
+          "bare-if-conditions"
         ],
         "enumDescriptions": [
           "Also mutate numeric literals. Off by default because it tends to produce noisy survivors.",
@@ -154,7 +155,8 @@
           "C#: swap units in DateTime/DateTimeOffset adders (AddDays/AddHours, etc.) and TimeSpan factories (FromSeconds/FromMinutes, etc.). Off by default because most survivors are constant timeouts or intervals that tests do not assert.",
           "C#: flip numeric signs (-x <-> +x) and drop bitwise complement (~x -> x). Off by default because it mostly mutates -1 sentinel values.",
           "C#: swap ++ and -- in a for loop's incrementor (i++ -> i--). Off by default because kills are usually index faults or loop timeouts rather than failed assertions; ++ and -- elsewhere are mutated by default.",
-          "C#: shift the bound of a relational pattern (is >= 1000 -> is > 1000). Off by default because few survivors point at a rule worth testing: most are equivalent, show only with other locale data, or are char and Unicode range edges."
+          "C#: shift the bound of a relational pattern (is >= 1000 -> is > 1000). Off by default because few survivors point at a rule worth testing: most are equivalent, show only with other locale data, or are char and Unicode range edges.",
+          "C#: force an if condition that is a bare bool (if (task.IsCompleted), if (got)) to true and to false: the sites Stryker's negate-condition mutant reaches. A subset of force-conditionals. Off by default while it is measured."
         ]
       },
       "uniqueItems": true,

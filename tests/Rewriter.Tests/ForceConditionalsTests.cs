@@ -66,6 +66,13 @@ public class ForceConditionalsTests
                 return n;
             }
 
+            // A bare-bool guard: forced true only, as Clamp.
+            public static int Halt(bool done)
+            {
+                if (done) return 0;
+                return 1;
+            }
+
             public static int Count(int n)
             {
                 var i = 0;
@@ -112,6 +119,35 @@ public class ForceConditionalsTests
     }
 
     [Test]
+    public async Task The_bare_if_gate_opens_only_bare_bool_if_conditions()
+    {
+        // --bare-if-conditions is the bare-bool slice of --force-conditionals: an `if` or
+        // `if`/`else` whose condition no shipped operator mutates. Comparison, negation,
+        // pattern and compound conditions and loops stay behind the wider flag.
+        var r = Snippets.Rewrite(Shapes, gated: [GatedOperator.BareIfConditions]);
+        await Snippets.AssertMutatedCompiles(r);
+        var rows = r.Catalog.Where(m => m.Category == "ForcedConditional")
+            .Select(m => $"{m.MethodName}: {m.Symbol}").Order().ToArray();
+        await Assert.That(rows).IsEquivalentTo(new[]
+        {
+            "Bump: force if false (bare)",
+            "Bump: force if true (bare)",
+            "Either: force if-else false (bare)",
+            "Either: force if-else true (bare)",
+            "Halt: force if true (bare)",
+            "Para: force ternary false (bare)",
+            "Para: force ternary true (bare)",
+        }).Because(r.Dump());
+
+        // With the wider flag on too, the bare sites carry the same mutants: one site, one schema.
+        var both = Snippets.Rewrite(Shapes, gated: [GatedOperator.BareIfConditions, GatedOperator.ForceConditionals]);
+        await Snippets.AssertMutatedCompiles(both);
+        var wide = Snippets.Rewrite(Shapes, gated: [GatedOperator.ForceConditionals]);
+        await Assert.That(both.Catalog.Where(m => m.Category == "ForcedConditional").Select(m => m.Symbol).Order())
+            .IsEquivalentTo(wide.Catalog.Where(m => m.Category == "ForcedConditional").Select(m => m.Symbol).Order());
+    }
+
+    [Test]
     public async Task Labels_every_site_with_its_sub_shape_and_condition_kind()
     {
         var r = Snippets.Rewrite(Shapes, gated: [GatedOperator.ForceConditionals]);
@@ -154,6 +190,8 @@ public class ForceConditionalsTests
         var alone = Snippets.Rewrite(Shapes, gated: [GatedOperator.ForceConditionals]);
         await Assert.That(Symbols(alone, "Clamp")).IsEquivalentTo(new[] { "force if true (comparison)" })
             .Because($"force-false on a jump-bodied else-less if IS guard removal (#357)\n{alone.Dump()}");
+        await Assert.That(Symbols(alone, "Halt")).IsEquivalentTo(new[] { "force if true (bare)" })
+            .Because(alone.Dump());
 
         var both = Snippets.Rewrite(Shapes, gated: [GatedOperator.GuardRemoval, GatedOperator.ForceConditionals]);
         await Snippets.AssertMutatedCompiles(both);
@@ -269,6 +307,8 @@ public class ForceConditionalsTests
             ("Both", [true, false]),
             ("Clamp", [-1]),
             ("Clamp", [3]),
+            ("Halt", [true]),
+            ("Halt", [false]),
             ("Count", [3]),
             ("Once", [3]),
             ("Sum", [3]),

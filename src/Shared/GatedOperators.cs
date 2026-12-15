@@ -24,6 +24,7 @@ internal enum GatedOperator
     NumericUnary,
     ForIncrements,
     PatternBounds,
+    BareIfConditions,
 }
 
 internal static class GatedOperators
@@ -44,6 +45,7 @@ internal static class GatedOperators
     public const string NumericUnary = "numeric-unary";
     public const string ForIncrements = "for-increments";
     public const string PatternBounds = "pattern-bounds";
+    public const string BareIfConditions = "bare-if-conditions";
 
     /// <summary>Declaration order is the canonical CSV order — the order the CLI emitted
     /// before the set was typed, so <see cref="Csv"/> stays byte-stable against existing
@@ -66,6 +68,7 @@ internal static class GatedOperators
         GatedOperator.NumericUnary => NumericUnary,
         GatedOperator.ForIncrements => ForIncrements,
         GatedOperator.PatternBounds => PatternBounds,
+        GatedOperator.BareIfConditions => BareIfConditions,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -100,6 +103,8 @@ internal static class GatedOperators
             "C#: also swap ++ and -- in a for loop's incrementor (for (...; ...; i++) -> i--). Off by default on the value floor: on six corpus targets none of 88 covered survived and four in five died of an index fault or the loop budget rather than a failed assertion, so a kill says the loop ran, which coverage already says. ++ and -- everywhere else (a statement, buf[pos++], if (--refs == 0)) are mutated by default",
         GatedOperator.PatternBounds =>
             "C#: also shift the bound of a relational pattern onto or off its constant (is >= 1000 and < 2000 -> is > 1000 and < 2000), wherever the shifted pattern binds; in a switch, a shift whose constant an earlier arm already takes is left alone. Off by default on the noise floor: on five corpus targets survivors ran at the binary boundary shift's own rate, but of 49, 19 were equivalent or showed only with other locale data and 22 were char or Unicode range edges",
+        GatedOperator.BareIfConditions =>
+            "C#: also force an `if` condition that is a bare bool (if (task.IsCompleted), if (got), if (options.Enabled)) to true and to false, with or without an else — the sites Stryker's negate-condition mutant reaches and no shipped operator does. A subset of --force-conditionals, which also forces comparison, negation, pattern and compound conditions. Off by default: under measurement",
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -114,7 +119,8 @@ internal static class GatedOperators
         GatedOperator.ForceConditionals or GatedOperator.PatternConstants => true,
         GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval or GatedOperator.CallRemoval
             or GatedOperator.LinqUnwrap or GatedOperator.MathMethods or GatedOperator.DateTimeUnits
-            or GatedOperator.NumericUnary or GatedOperator.ForIncrements or GatedOperator.PatternBounds => frontEnd == InstrumentationFrontEnd.Csc,
+            or GatedOperator.NumericUnary or GatedOperator.ForIncrements or GatedOperator.PatternBounds
+            or GatedOperator.BareIfConditions => frontEnd == InstrumentationFrontEnd.Csc,
         _ => frontEnd == InstrumentationFrontEnd.Fsc,
     };
 

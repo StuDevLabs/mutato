@@ -51,6 +51,7 @@ public class ParityTests
         ("C# gated: numeric-unary", "a C# row; not ported to F#"),
         ("C# gated: for-increments", "a C# row; not ported to F#"),
         ("C# gated: pattern-bounds", "a C# row; not ported to F#"),
+        ("C# gated: bare-if-conditions", "F# forces every if-condition under force-conditionals; it has no bare-only row"),
         ("F# gated: collection-literals", "an F# row; not ported to C#"),
         ("F# gated: option-defaults", "an F# row: `Option.defaultValue` has no C# spelling"),
         ("F# gated: blank-predicates", "an F# row; not ported to C#"),
