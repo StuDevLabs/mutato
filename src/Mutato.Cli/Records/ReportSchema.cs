@@ -62,7 +62,7 @@ internal static class ReportSchema
             : (sourceCache[f] = File.Exists(f) ? File.ReadAllText(f) : "");
 
         var files = new JsonObject();
-        foreach (var byFile in outcome.Catalog.Where(m => m.Source is not null)
+        foreach (var byFile in outcome.Catalog.Concat(outcome.Disabled).Where(m => m.Source is not null)
             .GroupBy(m => m.Source!.File))
         {
             var src = Source(byFile.Key);
@@ -100,7 +100,7 @@ internal static class ReportSchema
                     // Static-data-table entries (--data-detail) and unverified first-touch survivors are
                     // reported as Ignored so the Stryker viewer/dashboard leaves them out of the score, exactly as we
                     // do; the real Killed/Survived outcome is preserved in statusReason.
-                    ["status"] = m.IsData || unverified ? "Ignored" : Status(verdict.Status),
+                    ["status"] = m.IsData || unverified || m.Disabled is not null ? "Ignored" : Status(verdict.Status),
                     ["location"] = location,
                 };
                 // Beside the schema's own fields, which it allows: the target, for a reader of a run with several.
@@ -114,10 +114,12 @@ internal static class ReportSchema
                 {
                     node["killedBy"] = new JsonArray(killer);
                 }
-                // Most specific first: why an Ignored mutant is ignored (its data or unverified marker, with the
-                // verdict it would have had), then a caveat on the verdict, then the path that decided it.
+                // Most specific first: why an Ignored mutant is ignored (the disable comment's reason, or its data or
+                // unverified marker with the verdict it would have had), then a caveat on the verdict, then the path
+                // that decided it.
                 string?[] reasons =
                 [
+                    m.Disabled,
                     m.IsData ? $"data-coverage: {Status(verdict.Status)}" : null,
                     unverified ? "unverified: Survived" : null,
                     firstTouch ? RunOutcome.FirstTouchLeftWarmReason : null,

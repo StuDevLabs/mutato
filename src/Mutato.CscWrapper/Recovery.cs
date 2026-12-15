@@ -25,14 +25,16 @@ sealed record RecoveryFile(string File, int Collected, int Kept, RecoveryLoss[] 
 /// <summary><c>Outcome</c> is "ok" or "bail"; on a bail <c>Reason</c> carries the verdict
 /// and every file's <c>Kept</c> is zero, because the wrapper forwarded the ORIGINAL argv
 /// and nothing is instrumented. <c>Excluded</c> counts what the rewrite left out on purpose (<see cref="Exclusions"/>),
-/// which no file's <c>Collected</c> holds.</summary>
+/// which no file's <c>Collected</c> holds, a mutant a disable comment took out among them. <c>Warnings</c> names each
+/// disable comment that took nothing out or couldn't be read.</summary>
 sealed record RecoveryRecord(
     string Outcome,
     string Reason,
     int Collected,
     int Kept,
     RecoveryFile[] Files,
-    RecoveryExclusion[] Excluded);
+    RecoveryExclusion[] Excluded,
+    string[] Warnings);
 
 /// <summary>
 /// Collects the record as the rewrite runs: RewriteCore reports what each file offered,
@@ -44,6 +46,7 @@ sealed class RecoveryLedger
     private readonly Dictionary<string, int> collected = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<RecoveryLoss>> losses = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<ExcludedSite> excluded = [];
+    private readonly List<string> warnings = [];
 
     /// <summary>Set when the backstop stopped with errors still standing: the mutated
     /// sources were never confirmed clean, so a failed real compile is explained by THIS
@@ -63,6 +66,8 @@ sealed class RecoveryLedger
     }
 
     public void Exclude(IEnumerable<ExcludedSite> sites) => excluded.AddRange(sites);
+
+    public void Warn(IEnumerable<string> lines) => warnings.AddRange(lines);
 
     /// <summary>Records <paramref name="dropped"/> arms lost in <paramref name="file"/> at
     /// one gate. Repeated arm-at-a-time losses of the same reason MERGE — the backstop drops
@@ -98,7 +103,7 @@ sealed class RecoveryLedger
     /// candidates survived.</summary>
     public RecoveryRecord Build(IEnumerable<CatalogMutant> catalog, string bailReason = "")
     {
-        var kept = catalog.GroupBy(m => m.File, StringComparer.OrdinalIgnoreCase)
+        var kept = catalog.Where(m => m.Disabled is null).GroupBy(m => m.File, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
         var files = collected
             .OrderBy(kv => kv.Key, StringComparer.Ordinal)
@@ -107,7 +112,7 @@ sealed class RecoveryLedger
                 losses.TryGetValue(kv.Key, out var l) ? l.ToArray() : []))
             .ToArray();
         return new RecoveryRecord(bailReason.Length > 0 ? "bail" : "ok", bailReason,
-            files.Sum(f => f.Collected), files.Sum(f => f.Kept), files, Exclusions.Tally(excluded));
+            files.Sum(f => f.Collected), files.Sum(f => f.Kept), files, Exclusions.Tally(excluded), [.. warnings]);
     }
 
     public static string PathFor(string catalogPath) => catalogPath + ".recovery";

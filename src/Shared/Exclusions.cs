@@ -9,9 +9,10 @@ internal sealed record RecoveryExclusion(string Reason, string Kind, int Count);
 
 /// <summary>
 /// What both wrappers leave unmutated on purpose, counted beside the catalog so a run that comes out empty, or short,
-/// can say why. The reasons: the author's <c>[ExcludeFromCodeCoverage]</c>, the project's <c>ignore-methods</c> and
-/// <c>exclude-files</c>, and the invariant calls (asserts, argument guards, disposal) no wrapper ever mutates. Generated
-/// files and package sources are left out a file at a time too, and have sidecars of their own.
+/// can say why. The reasons: the author's <c>[ExcludeFromCodeCoverage]</c> and disable comments, the project's
+/// <c>ignore-methods</c>, <c>exclude-files</c> and <c>exclude-operators</c>, and the invariant calls (asserts, argument
+/// guards, disposal) no wrapper ever mutates. Generated files and package sources are left out a file at a time too, and
+/// have sidecars of their own. A mutant a disable comment took out is in the catalog as well, so the report can list it.
 /// </summary>
 internal static class Exclusions
 {
@@ -19,11 +20,14 @@ internal static class Exclusions
     public const string IgnoreMethods = "ignore-methods";
     public const string Invariant = "invariant";
     public const string ExcludeFiles = "exclude-files";
+    public const string ExcludeOperators = "exclude-operators";
+    public const string DisableComment = "disable-comment";
 
     public const string Type = "type";
     public const string Member = "member";
     public const string Call = "call";
     public const string File = "file";
+    public const string Mutant = "mutant";
 
     /// <summary>Each distinct site once, counted by reason and kind, in a fixed order.</summary>
     public static RecoveryExclusion[] Tally(IEnumerable<ExcludedSite> sites) =>
@@ -45,6 +49,8 @@ internal static class Exclusions
         IgnoreMethods or Member => 1,
         ExcludeFiles or File => 2,
         Invariant or Call => 3,
-        _ => 4,
+        DisableComment or Mutant => 4,
+        ExcludeOperators => 5,
+        _ => 6,
     };
 }

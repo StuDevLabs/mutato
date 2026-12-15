@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace Rewriter.Tests;
 
 /// <summary>
@@ -699,6 +701,9 @@ public class HostileShapesTests
             // A row the rewriter leaves untouched proves nothing; make it mutate something.
             await Assert.That(r.Catalog).IsNotEmpty();
             await Snippets.AssertMutatedCompiles(r);
+            // exclude-operators and the disable comments name operators from this list.
+            await Assert.That(r.Catalog.Select(m => m.Category).Where(c => !MutationOperators.Categories.Contains(c)))
+                .IsEmpty();
         }
     }
 }

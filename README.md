@@ -249,6 +249,11 @@ Key options at a glance:
     `Type.ctor`). Matching applies to both the call as written and its resolved
     `Namespace.Type.Method`: no mutant is created inside the call, and removing the call is not a
     mutant either.
+  - `exclude-operators` (C# only, config only) turns operators off for the whole project, by the
+    names the report shows: `["block-removal", "string"]`.
+  - A `// mutation disable` comment (C# only) takes the mutants out of one statement, or of the
+    rest of a block until `// mutation restore`, with an optional `: reason`. The reports list
+    those mutants as Ignored, and the score leaves them out.
 
 Full option reference: [mutato.dev/docs/configuration](https://mutato.dev/docs/configuration).
 
@@ -258,13 +263,11 @@ When `mutato init` finds a `stryker-config.json` (in the current directory or th
 folder), it offers to import compatible settings:
 
 - **Imported:** `thresholds.high`/`break`, `since` target, `concurrency` → `workers`,
-  `configuration`, `target-framework`, `ignore-methods`, compatible `mutate` globs → `files` (and `!`
-  exclusions → `exclude-files`), and
+  `configuration`, `target-framework`, `ignore-methods`, `ignore-mutations` → `exclude-operators`,
+  compatible `mutate` globs → `files` (and `!` exclusions → `exclude-files`), and
   `test-projects` (pre-checked in the checklist). Anything else is listed as not imported.
-- **`// Stryker disable` comments:** Mutato doesn't read them and `init` never edits your source.
-  Instead, `init` lists each comment: regions covering whole declarations get a suggested
-  `[ExcludeFromCodeCoverage(Justification = "<reason>")]`, and other regions note why there is no
-  direct equivalent.
+- **`// Stryker disable` comments:** Mutato reads them as Stryker.NET does, so the same mutants
+  stay out of the score, listed as Ignored with the comment's reason.
 - **Automation flags:** Interactive terminals prompt before importing; non-interactive runs skip
   import by default. Pass `--from-stryker [path]` to import without asking, or `--no-stryker` to
   skip it.

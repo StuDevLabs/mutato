@@ -372,7 +372,7 @@ internal static class RunReport
         }
     }
 
-    private static void WriteArtifact(string path, string content)
+    internal static void WriteArtifact(string path, string content)
     {
         if (Path.GetDirectoryName(path) is { Length: > 0 } dir)
         {

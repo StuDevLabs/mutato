@@ -53,6 +53,7 @@ public class MutationConfigTests : IDisposable
               "audit-percent": 25,
               "recheck": true,
               "operators": ["numeric-literals", "guard-removal"],
+              "exclude-operators": ["block-removal", "String"],
               "data-detail": true,
               "include-generated": true,
               "precompile": false,
@@ -85,6 +86,7 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.HasOperator(MutationConfig.NumericLiteralsOperator)).IsTrue();
         await Assert.That(cfg.HasOperator(GatedOperators.GuardRemoval)).IsTrue();
         await Assert.That(cfg.HasOperator(GatedOperators.CallRemoval)).IsFalse();
+        await Assert.That(cfg.ExcludeOperators).IsEquivalentTo(["block-removal", "String"]);
         await Assert.That(cfg.DataDetail).IsTrue();
         await Assert.That(cfg.IncludeGenerated).IsTrue();
         await Assert.That(cfg.Precompile).IsFalse();
@@ -106,7 +108,8 @@ public class MutationConfigTests : IDisposable
             "exclude-files",
             "test-classes",
             "exclude-test-classes",
-            "operators"
+            "operators",
+            "exclude-operators"
         })
         {
             await Assert
@@ -127,6 +130,20 @@ public class MutationConfigTests : IDisposable
 
         await Assert.That(cfg.HasOperator(GatedOperators.GuardRemoval)).IsTrue();
         await Assert.That(diag.ToString()).Contains("unknown operator 'guard-remval'");
+    }
+
+    [Test]
+    public async Task An_unknown_excluded_operator_warns_and_the_rest_reach_the_wrapper()
+    {
+        Write(".mutato/config.json", """{ "exclude-operators": ["block-removal", "Statement", null, "string"] }""");
+
+        var diag = new StringWriter();
+        var cfg = MutationConfig.Load(null, _root, out _, diag);
+
+        await Assert.That(diag.ToString()).Contains("exclude-operators: unknown operator 'Statement'");
+        await Assert.That(diag.ToString()).Contains("exclude-operators: unknown operator ''");
+        await Assert.That(cfg.ExcludedCategories())
+            .IsEquivalentTo(["BlockRemoval", "String"]);
     }
 
     [Test]
@@ -295,6 +312,14 @@ public class MutationConfigTests : IDisposable
         var operators = root.GetProperty("properties").GetProperty("operators").GetProperty("items")
             .GetProperty("enum").EnumerateArray().Select(e => e.GetString()!).ToArray();
         await Assert.That(operators).IsEquivalentTo(MutationConfig.OperatorNames);
+        var excludable = root.GetProperty("properties").GetProperty("exclude-operators").GetProperty("items")
+            .GetProperty("enum").EnumerateArray().Select(e => e.GetString()!).ToArray();
+        // Both spellings the docs give: kebab case and the report's own.
+        await Assert.That(excludable)
+            .IsEquivalentTo([
+                .. MutationOperators.Categories.Select(MutationOperators.Name),
+                .. MutationOperators.Categories
+            ]);
     }
 
     [Test]

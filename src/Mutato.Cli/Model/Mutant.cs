@@ -115,6 +115,16 @@ internal sealed class Mutant
         get; init;
     }
 
+    /// <summary>
+    /// A disable comment took the mutant out (ADR 0004), with the reason the report gives. The build left it unwoven,
+    /// so the run never schedules it: the reports list it as Ignored and the score leaves it out. Null for every
+    /// mutant the run tests.
+    /// </summary>
+    public string? Disabled
+    {
+        get; init;
+    }
+
     /// <summary>This mutant under another id: a target's catalog numbers its mutants from 1, and a run with several
     /// targets moves each target's ids up by its base (ADR 0002). Everything else is the same.</summary>
     public Mutant WithId(int id) => new()
@@ -130,6 +140,7 @@ internal sealed class Mutant
         IsLazyInit = IsLazyInit,
         MemberHash = MemberHash,
         Idiom = Idiom,
+        Disabled = Disabled,
         Source = Source,
     };
 

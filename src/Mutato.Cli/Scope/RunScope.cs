@@ -14,11 +14,13 @@ internal static class RunScope
 {
     /// <summary>The mutants of <paramref name="catalog"/> the run's scope leaves in. <paramref name="stop"/> is the
     /// exit code the run ends with, after saying why, when it leaves none; null when it goes on, which under
-    /// --baseline-only it does with none left, so a caller goes by <paramref name="stop"/>, not the count.</summary>
+    /// --baseline-only it does with none left, so a caller goes by <paramref name="stop"/>, not the count.
+    /// <paramref name="disabled"/> are the in-scope mutants a disable comment took out: never run, only reported.</summary>
     public static IReadOnlyList<Mutant> Narrow(RunPlan plan, IReadOnlyList<Mutant> catalog,
-        IReadOnlyList<BuildOutput> builds, out int? stop)
+        IReadOnlyList<BuildOutput> builds, out int? stop, out IReadOnlyList<Mutant> disabled)
     {
         stop = null;
+        disabled = [];
         // --since line filter: csc-mutato already skipped unchanged FILES (via
         // MUTATO_SINCE_FILES; fsc-mutato doesn't read it and instruments the whole
         // project — this filter is what keeps --since CORRECT there, at the cost of
@@ -33,15 +35,24 @@ internal static class RunScope
             SetupLog.Fact(SetupFact.Scope,
                 $"  --since {plan.Since}: {catalog.Count} of {total} mutants intersect the changed lines",
                 $"{catalog.Count:N0} of {total:N0} mutants intersect lines changed since {RunCards.Esc(plan.Since!)}");
-            if (catalog.Count == 0 && !plan.BaselineOnly)
+            if (catalog.All(m => m.Disabled is not null) && !plan.BaselineOnly)
             {
+                disabled = catalog;
                 // What the build left out explains an empty run only when the build itself had nothing; mutants the
                 // changed lines miss are not its doing.
-                stop = SinceNothingToMutate(plan, "no mutants in the changed lines",
+                stop = SinceNothingToMutate(plan,
+                    catalog.Count == 0 ? "no mutants in the changed lines"
+                        : "only mutants disabled by comments in the changed lines",
                     GeneratedInScope(GeneratedSkips(builds), plan.Files, plan.ExcludeFiles, sinceScope.ChangedFiles),
-                    total == 0 ? Excluded(builds) : null);
-                return catalog;
+                    total == 0 ? Excluded(builds) : null, disabled);
+                return [];
             }
+        }
+        // A mutant a disable comment took out has no arm to run: it goes to the reports alone, as Ignored.
+        disabled = [.. catalog.Where(m => m.Disabled is not null)];
+        if (disabled.Count > 0)
+        {
+            catalog = [.. catalog.Where(m => m.Disabled is null)];
         }
         // A build that left nothing to mutate stops here, before the baseline. --baseline-only still runs: its point is
         // the suite green-check, not the mutants.
@@ -50,16 +61,20 @@ internal static class RunScope
             stop = NothingToMutate(plan,
                 NothingToMutateWhy(GeneratedInScope(GeneratedSkips(builds), plan.Files, plan.ExcludeFiles, null),
                     plan.ScopeLabel(),
-                    Excluded(builds)));
+                    Excluded(builds)),
+                disabled);
         }
         return catalog;
     }
 
     /// <summary>--since found nothing to run: report the empty scope as a pass (exit 0).
     /// An empty Stryker JSON is still written when asked for, so CI report parsers see a
-    /// well-formed artifact; the HTML report is skipped — this message is the artifact. <paramref name="excluded"/> is
-    /// what the build left out on purpose, from <see cref="InstrumentationRecovery.ExcludedSaid"/>.</summary>
-    public static int SinceNothingToMutate(RunPlan plan, string why, int generated = 0, string? excluded = null)
+    /// well-formed artifact; the HTML report only when disabled mutants are left to list — else this message is the
+    /// artifact. <paramref name="excluded"/> is
+    /// what the build left out on purpose, from <see cref="InstrumentationRecovery.ExcludedSaid"/>; <paramref
+    /// name="disabled"/> the mutants left in scope that a disable comment took out, which both reports still list.</summary>
+    public static int SinceNothingToMutate(RunPlan plan, string why, int generated = 0, string? excluded = null,
+        IReadOnlyList<Mutant>? disabled = null)
     {
         var baseSha = plan.SinceScope!.BaseSha;
         var mergeBase = baseSha[..Math.Min(12, baseSha.Length)];
@@ -71,7 +86,7 @@ internal static class RunScope
         Out.Say($"  --since {plan.Since}: {why} since merge-base {mergeBase}{left} — nothing to mutate{hint}.");
         // A detached run's status says so too, or `status` reads a bare "completed".
         RunReporter.Current?.NothingToMutate($"{why} since {plan.Since}, merge-base {mergeBase}{left}{hint}");
-        return WriteEmptyReport(plan);
+        return WriteEmptyReport(plan, disabled ?? []);
     }
 
     /// <summary>What each target's compile skipped as generated. A target an earlier suite built is read again by a
@@ -119,24 +134,37 @@ internal static class RunScope
 
     /// <summary>A build that left no mutants: said, and the run ends completed with an empty report, as a --since run
     /// with nothing changed does. An empty scope passes unmeasured (<c>ExitCodes.IsBelowBreak</c>).</summary>
-    private static int NothingToMutate(RunPlan plan, string why)
+    private static int NothingToMutate(RunPlan plan, string why, IReadOnlyList<Mutant> disabled)
     {
         SetupLog.Urgent($"mutato: {why} — nothing to mutate, so the run stops before the baseline.");
         RunReporter.Current?.NothingToMutate(why);
-        return WriteEmptyReport(plan);
+        return WriteEmptyReport(plan, disabled);
     }
 
-    private static int WriteEmptyReport(RunPlan plan)
+    // Nothing ran, so nothing scored: the JSON, when asked for, is well-formed and empty but for the mutants a disable
+    // comment took out. Those are the one thing a report says here, so the HTML report is written only for them.
+    private static int WriteEmptyReport(RunPlan plan, IReadOnlyList<Mutant> disabled)
     {
+        var outcome = RunOutcome.Empty with { Disabled = disabled };
         if (plan.Json is { } jf)
         {
-            if (Path.GetDirectoryName(jf) is { Length: > 0 } dir)
+            RunReport.WriteArtifact(jf, ReportSchema.BuildReport(outcome));
+            Out.Say($"  Stryker JSON: {jf}");
+        }
+
+        if (disabled.Count > 0 && !plan.NoHtml)
+        {
+            var hf = plan.Html ?? RunReporter.Current?.DefaultHtmlReport
+                ?? MutatoDir.DefaultHtmlReportPath(Directory.GetCurrentDirectory());
+            if (plan.Html is null)
             {
-                Directory.CreateDirectory(dir);
+                MutatoDir.EnsureCreated(Directory.GetCurrentDirectory());
             }
 
-            File.WriteAllText(jf, ReportSchema.BuildReport(RunOutcome.Empty));
-            Out.Say($"  Stryker JSON: {jf}");
+            RunReport.WriteArtifact(hf, HtmlReport.Render(outcome, Path.GetFileName(plan.Project), plan.Time,
+                noScore: "every mutant in scope is disabled by a comment, so none ran"));
+            RunReporter.Current?.ReportWritten(hf);
+            Out.Say($"  report: {hf}");
         }
 
         return 0;

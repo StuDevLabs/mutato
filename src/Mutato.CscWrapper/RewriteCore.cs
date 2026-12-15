@@ -20,7 +20,9 @@ sealed record RewriteOptions(
     string? FaultFile = null,
     IReadOnlyList<string>? IgnoreMethods = null,
     bool AwaitGuard = true,
-    bool TypeInitBrackets = true);
+    bool TypeInitBrackets = true,
+    IReadOnlySet<string>? ExcludeOperators = null,
+    bool WarnUnusedComments = true);
 
 static class RewriteCore
 {
@@ -29,6 +31,7 @@ static class RewriteCore
         public SyntaxNode? NewRoot;
         public List<CatalogMutant>? Catalog;
         public List<ExcludedSite> Excluded = [];
+        public List<string> Warnings = [];
         public Exception? Error;
     }
 
@@ -106,13 +109,15 @@ static class RewriteCore
 
                 var model = modelCache.GetOrAdd(tree, static (t, c) => c.GetSemanticModel(t), comp);
                 var origRoot = tree.GetRoot();
+                var comments = DisableComments.Read(tree, abs);
                 var rewriter = new SchemataRewriter(model, abs, () => localNextId++, localCatalog, options, staticInit,
-                    ignoredMethods);
+                    ignoredMethods, comments);
                 var newRoot = rewriter.Visit(origRoot)!;
-                var mutated = localCatalog.Count > 0 || !ReferenceEquals(newRoot, origRoot);
+                var woven = localCatalog.Any(m => m.Disabled is null);
+                var mutated = woven || !ReferenceEquals(newRoot, origRoot);
                 // Second pass: weave loop/recursion guards into the mutated methods. Keys off the
                 // IsActive() markers so only scopes that actually contain a mutation are guarded.
-                if (localCatalog.Count > 0 && options.Guards)
+                if (woven && options.Guards)
                 {
                     newRoot = new GuardRewriter().Visit(newRoot)!;
                 }
@@ -132,6 +137,7 @@ static class RewriteCore
                     NewRoot = mutated ? newRoot : null,
                     Catalog = localCatalog,
                     Excluded = rewriter.Excluded,
+                    Warnings = [.. comments.Warnings(options.WarnUnusedComments)],
                 };
             }
             catch (Exception ex)
@@ -164,7 +170,7 @@ static class RewriteCore
             {
                 // Roll back any mutants this file contributed before the throw so they never
                 // orphan the catalog as phantom NoCoverage survivors.
-                var lost = r.Catalog?.Count ?? 0;
+                var lost = r.Catalog?.Count(m => m.Disabled is null) ?? 0;
                 if (lost > 0)
                 {
                     ledger?.Collect(abs, lost);
@@ -176,6 +182,11 @@ static class RewriteCore
             }
 
             ledger?.Exclude(r.Excluded);
+            ledger?.Warn(r.Warnings);
+            foreach (var warning in r.Warnings)
+            {
+                log($"[csc-mutato] {warning}");
+            }
             var localCatalog = r.Catalog!;
             var offset = nextId - 1;
             offsets[i] = offset;
@@ -185,7 +196,7 @@ static class RewriteCore
                 catalog.Add(offset == 0 ? m : m with { Id = m.Id + offset });
             }
 
-            ledger?.Collect(abs, localCatalog.Count);
+            ledger?.Collect(abs, localCatalog.Count(m => m.Disabled is null));
         }
 
         var finalTrees = new SyntaxTree?[files.Count];
