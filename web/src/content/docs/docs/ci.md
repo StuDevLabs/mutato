@@ -112,6 +112,19 @@ the counts. The HTML report always has everything.
 
 Set `MUTATO_NO_GITHUB_SUMMARY=1` to leave the summary alone.
 
+### Survivors on their lines
+
+A run in GitHub Actions also annotates each line that has surviving mutants,
+with the changes no test noticed. A pull request's **Files changed** tab shows
+the annotation beside the line, and the run's page lists them all. With
+`--since`, every survivor is on a line the pull request changed.
+
+GitHub shows ten warnings a step, so a run with survivors on more lines
+annotates the first ten, by file and line, and adds a notice that the rest are
+in the job summary and the HTML report.
+
+Set `MUTATO_NO_GITHUB_ANNOTATIONS=1` to leave the lines alone.
+
 ### The report as an artifact
 
 A run that isn't on a pull request, such as a push to `main`, has no Artifacts
