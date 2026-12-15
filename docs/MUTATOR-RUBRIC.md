@@ -172,7 +172,8 @@ a rubric bug.**
 | 1 | Arithmetic | `+↔-`, `*↔/`, `%→*` (numeric-gated) | ✅ | ✅ | ✅ / ✅ / ✅ | default-on | default-on ✔ |
 | 2 | Equality | `==↔!=` | ✅ | ✅ | ✅ / ✅ / ✅ | default-on | default-on ✔ |
 | 3 | Logical | `&&↔\|\|`, `&↔\|` | ✅ | ✅ | ✅ / ✅ / ✅ | default-on | default-on ✔ |
-| 4 | Comparison | relational boundary + negation (numeric-gated) | ✅ | ✅ | ✅ / ✅ / ✅ | default-on | default-on ✔ |
+| 4 | Comparison | relational boundary + negation, wherever the swapped operator binds (#1000) | ✅* | ✅ | ✅ / ✅ / ✅ | default-on | default-on ✔ |
+| 4b | ↳ relational-pattern bound | `is >= C` → `is > C` (`--pattern-bounds`) | ✅* | ✅ | ✅ / **✗** / ✅ | opt-in / gated (N-floor, composition) | opt-in ✔ |
 | 5 | Boolean | `true↔false`, **ConfigureAwait arg carved out** | ✅ | ✅* | ✅ / ✅ / ✅ | default-on + G2 carve-out | default-on ✔ |
 | 6 | String | `"x"→""`; `""` and `string.Empty`→marker (#528) | ✅ | ✅ | ✅ / **🟡** / ✅ | default-on *(N is the close call — see F1)* | default-on ⚠ |
 | 7 | Literal | numeric `n→n±1` (`--numeric-literals`) | ✅ | ✅ | ✅ / **✗** / ✅ | opt-in / gated (N-floor) | opt-in ✔ |
@@ -191,6 +192,8 @@ a rubric bug.**
 sub-context (Boolean→ConfigureAwait, Linq→`Count`/arity, Assignment→string/delegate `+=`,
 GuardRemoval→`Else: null` + jump-only body, which is what keeps CS0161 out of reach;
 Update→no user-defined `++` and no fix swap where the value is discarded;
+Comparison→a swap offered only where the replacement operator binds and keeps `bool`, a pattern
+bound only where the shifted pattern binds;
 AssignmentRemoval→Roslyn's `DefinitelyAssignedOnEntry` for locals and parameters, which is what
 keeps CS0165 out of reach). Those carve-outs are the rubric's G1/G2 mechanics already embodied in
 code — validation that the engine and the rubric agree.
