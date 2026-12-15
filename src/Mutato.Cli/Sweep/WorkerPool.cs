@@ -825,9 +825,15 @@ internal sealed class Worker : ITracedWorker
         get; init;
     }
 
+    private bool killed;
+
+    /// <summary>Whether the run has killed this worker: one that ends without being killed ended itself.</summary>
+    internal bool Killed => Volatile.Read(ref killed);
+
     /// <param name="why">Why it's being killed, for the run trace.</param>
     public void Kill(string why = "killed")
     {
+        Volatile.Write(ref killed, true);
         OnKill?.Invoke();
         // Before the kill: a worker that had already died is what makes this a crash, not a kill.
         EndSpan(why);

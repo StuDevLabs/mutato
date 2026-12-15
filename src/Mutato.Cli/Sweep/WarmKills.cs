@@ -100,4 +100,8 @@ internal static class WarmKills
 
     /// <summary>How long a hard-killed worker is given to show it exited (<see cref="HardKillOverrun"/>).</summary>
     internal const int CrashExitWaitMs = 100;
+
+    /// <summary>How long a worker that ended itself is given to finish exiting: what is left of its teardown after it
+    /// stopped answering, bounded as the wait for its stderr is.</summary>
+    internal const int SelfExitWaitMs = 2_000;
 }
