@@ -6,20 +6,18 @@ namespace Rewriter.Tests;
 /// Comparisons past the primitive numerics: the Comparison row's boundary shift and negation
 /// (<c>&lt;</c> → <c>&lt;=</c>, <c>&lt;</c> → <c>&gt;=</c>) on <c>DateTime</c>,
 /// <c>DateTimeOffset</c>, <c>TimeSpan</c>, enums, lifted (nullable) operands and user-defined
-/// operators, and the same shift on the bound of a relational pattern. What is pinned here:
+/// operators. What is pinned here:
 ///
-/// 1. <b>Exact rows per method</b> for every operand family.
-/// 2. <b>The numeric rows don't move</b> when the gate opens.
-/// 3. <b>Only a swap that binds is offered.</b> A user type need only declare <c>&lt;</c> with
+/// 1. <b>Exact rows per method</b> for every operand family, beside the numeric row they join.
+/// 2. <b>Only a swap that binds is offered.</b> A user type need only declare <c>&lt;</c> with
 ///    <c>&gt;</c> and <c>&lt;=</c> with <c>&gt;=</c>, and its <c>&lt;=</c> may return another
-///    type; dynamic binds at run time. A pattern bound that empties the pattern
-///    (<c>&lt;= 0</c> on a <c>uint</c>) or subsumes a later arm is refused.
+///    type; dynamic binds at run time.
+/// 3. <b>Return keeps its negation where Comparison has no twin for it</b>: a lifted comparison,
+///    or a user type without the swapped operator.
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class WideComparisonTests
 {
-    private static readonly GatedOperator[] Gate = [GatedOperator.WideComparisons, GatedOperator.PatternBounds];
-
     private const string Rules = """
         namespace Probe;
 
@@ -52,22 +50,6 @@ public class WideComparisonTests
             public static bool Severe(Level level) => level >= Level.Mid;
 
             public static bool Affordable(Money price, Money budget) => price <= budget;
-
-            public static bool InRange(int code) => code is >= 1000 and < 2000;
-
-            public static bool Positive(Money? m) => m is { Amount: > 0 };
-
-            public static string Grade(int score) => score switch { >= 90 => "A", >= 80 => "B", _ => "C" };
-
-            public static int Clamp(int x)
-            {
-                switch (x)
-                {
-                    case > 100: return 100;
-                    case < 0: return 0;
-                    default: return x;
-                }
-            }
         }
         """;
 
@@ -100,28 +82,6 @@ public class WideComparisonTests
 
             public static System.Linq.Expressions.Expression<Func<DateTime, bool>> Tree(DateTime t) => d => d < t;
 
-            // < 0 on a uint never matches (CS8518)
-            public static bool Unsigned(uint u) => u is <= 0;
-
-            // either shift empties the pattern
-            public static bool One(int x) => x is >= 1 and <= 1;
-
-            // <= 0 would subsume the 0 arm (CS8510), and the 0 arm takes 0 before >= 0 could
-            public static string Sign(int x) => x switch { < 0 => "neg", 0 => "zero", > 0 => "pos" };
-
-            // either shift makes the discard arm unreachable (CS8510)
-            public static string Split(int x) => x switch { < 0 => "neg", > 0 => "pos", _ => "zero" };
-
-            // the case 0 label takes 0 before > 0 could
-            public static int Cased(int x)
-            {
-                switch (x)
-                {
-                    case 0: return 0;
-                    case >= 0: return 1;
-                    default: return -1;
-                }
-            }
         }
         """;
 
@@ -129,23 +89,9 @@ public class WideComparisonTests
         r.In(method).Where(m => m.Category == "Comparison" && m.DeclaringType == "Probe.Rules");
 
     [Test]
-    public async Task Emits_nothing_new_unless_the_gate_is_open()
-    {
-        var closed = Snippets.Rewrite(Rules);
-        await Assert.That(
-                closed
-                    .Catalog
-                    .Where(m => m.Category == "Comparison" && m.DeclaringType == "Probe.Rules")
-                    .Select(m => m.MethodName)
-                    .Distinct())
-            .IsEquivalentTo(new[] { "BeforeLimit" })
-            .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
-    }
-
-    [Test]
     public async Task Shifts_and_negates_each_comparison_whose_swap_binds()
     {
-        var r = Snippets.Rewrite(Rules, gated: Gate);
+        var r = Snippets.Rewrite(Rules);
         await Snippets.AssertMutatedCompiles(r);
 
         async Task Expect(string method, params string[] rows) =>
@@ -153,35 +99,20 @@ public class WideComparisonTests
                 .IsEquivalentTo(rows.Order().ToArray()).Because(r.Dump());
 
         await Expect("BeforeLimit", "<  ->  <= => value <= limit", "<  ->  >= => value >= limit");
-        await Expect("BeforeStart", "<  ->  <= [time] => now <= start", "<  ->  >= [time] => now >= start");
-        await Expect("After", ">  ->  >= [time] => now >= start", ">  ->  <= [time] => now <= start");
-        await Expect("WithinBudget", "<=  ->  < [time] => elapsed < budget", "<=  ->  > [time] => elapsed > budget");
-        await Expect("HasItems", ">  ->  >= [numeric?] => count >= 0", ">  ->  <= [numeric?] => count <= 0");
-        await Expect("BeforeEnd", "<  ->  <= [time?] => now <= end", "<  ->  >= [time?] => now >= end");
-        await Expect("NonEmpty", ">  ->  >= [numeric?] => s?.Length >= 0", ">  ->  <= [numeric?] => s?.Length <= 0");
-        await Expect("Severe", ">=  ->  > [enum] => level > Level.Mid", ">=  ->  < [enum] => level < Level.Mid");
-        await Expect("Affordable", "<=  ->  < [user] => price < budget", "<=  ->  > [user] => price > budget");
-        await Expect("InRange", "is >=  ->  is > => > 1000", "is <  ->  is <= => <= 2000");
-        await Expect("Positive", "is >  ->  is >= => >= 0");
-        await Expect("Grade", "is >=  ->  is > => > 90", "is >=  ->  is > => > 80");
-        await Expect("Clamp", "is >  ->  is >= => >= 100", "is <  ->  is <= => <= 0");
-    }
-
-    [Test]
-    public async Task The_numeric_rows_do_not_move_when_the_gate_opens()
-    {
-        static string[] Numeric(Rewritten r) => r.In("BeforeLimit")
-            .Select(m => $"{m.Category} {m.Symbol} {m.StartLine}:{m.StartColumn} {m.Replacement}")
-            .Order().ToArray();
-
-        await Assert.That(Numeric(Snippets.Rewrite(Rules, gated: Gate))).IsEquivalentTo(
-            Numeric(Snippets.Rewrite(Rules)));
+        await Expect("BeforeStart", "<  ->  <= => now <= start", "<  ->  >= => now >= start");
+        await Expect("After", ">  ->  >= => now >= start", ">  ->  <= => now <= start");
+        await Expect("WithinBudget", "<=  ->  < => elapsed < budget", "<=  ->  > => elapsed > budget");
+        await Expect("HasItems", ">  ->  >= => count >= 0", ">  ->  <= => count <= 0");
+        await Expect("BeforeEnd", "<  ->  <= => now <= end", "<  ->  >= => now >= end");
+        await Expect("NonEmpty", ">  ->  >= => s?.Length >= 0", ">  ->  <= => s?.Length <= 0");
+        await Expect("Severe", ">=  ->  > => level > Level.Mid", ">=  ->  < => level < Level.Mid");
+        await Expect("Affordable", "<=  ->  < => price < budget", "<=  ->  > => price > budget");
     }
 
     [Test]
     public async Task Leaves_alone_every_swap_that_does_not_bind()
     {
-        var r = Snippets.Rewrite(Refused, gated: Gate);
+        var r = Snippets.Rewrite(Refused);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "Comparison" && m.DeclaringType == "Probe.Refused"))
@@ -192,8 +123,7 @@ public class WideComparisonTests
     [Test]
     public async Task A_returned_comparison_keeps_its_negation_only_where_comparison_does_not_offer_it()
     {
-        var r = Snippets.Rewrite(new Dictionary<string, string> { ["Rules.cs"] = Rules, ["Refused.cs"] = Refused },
-            gated: Gate);
+        var r = Snippets.Rewrite(new Dictionary<string, string> { ["Rules.cs"] = Rules, ["Refused.cs"] = Refused });
         await Snippets.AssertMutatedCompiles(r);
 
         string[] Negated(string method) =>
@@ -214,12 +144,11 @@ public class WideComparisonTests
     [Test]
     public async Task Activating_the_mutant_moves_the_boundary()
     {
-        var r = Snippets.Rewrite(Rules, gated: Gate);
+        var r = Snippets.Rewrite(Rules);
         var asm = r.LoadMutated();
         var t = new DateTime(2026, 1, 1);
         var shift = ComparisonRows(r, "BeforeStart").Single(m => m.Replacement == "now <= start").Id;
         var lifted = ComparisonRows(r, "HasItems").Single(m => m.Replacement == "count >= 0").Id;
-        var bound = ComparisonRows(r, "InRange").Single(m => m.Replacement == "> 1000").Id;
 
         await Assert.That((bool)Snippets.Call(asm, "Probe.Rules", "BeforeStart", t, t)!).IsFalse();
         await Assert.That(Activation.With(shift, () => (bool)Snippets.Call(asm, "Probe.Rules", "BeforeStart", t, t)!))
@@ -227,9 +156,6 @@ public class WideComparisonTests
         await Assert.That(Activation.With(lifted, () => (bool)Snippets.Call(asm, "Probe.Rules", "HasItems", 0)!))
             .IsTrue();
         await Assert.That(Activation.With(lifted, () => (bool)Snippets.Call(asm, "Probe.Rules", "HasItems", [null])!))
-            .IsFalse();
-        await Assert.That((bool)Snippets.Call(asm, "Probe.Rules", "InRange", 1000)!).IsTrue();
-        await Assert.That(Activation.With(bound, () => (bool)Snippets.Call(asm, "Probe.Rules", "InRange", 1000)!))
             .IsFalse();
     }
 }

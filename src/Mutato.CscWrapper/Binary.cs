@@ -1,7 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Mutato;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 sealed partial class SchemataRewriter
@@ -78,7 +77,7 @@ sealed partial class SchemataRewriter
         ops.RemoveAll(op => FoldsToError(node, op));
         // A user type's & / | / && / || swap compiles only if the type has the counterpart
         // (a type may define `|` alone: CS0019).
-        // == and != always come in pairs (CS0216), and the numeric rows never see a user type.
+        // == and != always come in pairs (CS0216); a user type's comparison is asked below.
         if (node.Kind() is SyntaxKind.BitwiseAndExpression or SyntaxKind.BitwiseOrExpression
                 or SyntaxKind.LogicalAndExpression or SyntaxKind.LogicalOrExpression
             && IsUserDefinedOperator(node))
@@ -86,11 +85,9 @@ sealed partial class SchemataRewriter
             ops.RemoveAll(op => !UserOperatorSwapBinds(node, op));
         }
 
-        var wideKind = "";
         if (category == "Comparison" && IsWideComparison(node))
         {
             ops.RemoveAll(op => !WideComparisonBinds(node, op));
-            wideKind = $" [{WideKind(node)}]";
         }
 
         if (ops.Count == 0 && bitwiseOps.Count == 0)
@@ -107,7 +104,7 @@ sealed partial class SchemataRewriter
             .Select(m => (
                 m.Item1,
                 (ExpressionSyntax)BinaryExpression(m.op, m.Item3, m.Item4),
-                $"{node.OperatorToken.Text}  ->  {OpText(m.op)}{(m.Item1 == category ? wideKind : "")}",
+                $"{node.OperatorToken.Text}  ->  {OpText(m.op)}",
                 $"{node.Left} {OpText(m.op)} {node.Right}")).ToList();
         return Schemata(node, rewritten, mutants);
     }
@@ -212,9 +209,7 @@ sealed partial class SchemataRewriter
         {
             // A relational swap keeps the expression's type, so past the primitive numerics it
             // needs only the replacement operator to bind (MutateBinary asks, per swap).
-            return _gated.Contains(GatedOperator.WideComparisons) && ComparisonSwaps(node.Kind()) is { } wide
-                ? ("Comparison", wide)
-                : ("", new());
+            return ComparisonSwaps(node.Kind()) is { } wide ? ("Comparison", wide) : ("", new());
         }
 
         return node.Kind() switch
@@ -270,29 +265,6 @@ sealed partial class SchemataRewriter
 
     private static bool IsLifted(ITypeSymbol? t) =>
         t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
-
-    // Measurement only: the operand family a wide comparison was offered on.
-    private string WideKind(BinaryExpressionSyntax node)
-    {
-        var t = _model.GetTypeInfo(node.Left).ConvertedType;
-        var lifted = t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
-        if (lifted)
-        {
-            t = ((INamedTypeSymbol)t!).TypeArguments[0];
-        }
-
-        var kind = t switch
-        {
-            { SpecialType: SpecialType.System_DateTime } => "time",
-            { ContainingNamespace.Name: "System", Name: "DateTimeOffset" or "TimeSpan" or "DateOnly" or "TimeOnly" }
-                => "time",
-            { TypeKind: TypeKind.Enum } => "enum",
-            _ when IsNumeric(t) => "numeric",
-            _ when IsUserDefinedOperator(node) => "user",
-            _ => "other",
-        };
-        return lifted ? kind + "?" : kind;
-    }
 
     // & <-> | is the same swap on every operand type, but on integers and flags enums (nullable or not) it is a bit
     // operation, which the by-operator summary reports as Bitwise; on bools, and a user type's own operator, Logical.

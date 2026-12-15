@@ -41,9 +41,7 @@ public class InstrumentationRequestTests
             GatedOperator.MathMethods,
             GatedOperator.DateTimeUnits,
             GatedOperator.NumericUnary,
-            GatedOperator.ForIncrements,
-            GatedOperator.WideComparisons,
-            GatedOperator.PatternBounds
+            GatedOperator.ForIncrements
         },
         IncludeGenerated = true,
         IgnoreMethods = ["*Exception.ctor", "Lib.*.Throw*"],
@@ -317,9 +315,7 @@ public class InstrumentationRequestTests
                 "--math-methods",
                 "--date-time-units",
                 "--numeric-unary",
-                "--for-increments",
-                "--wide-comparisons",
-                "--pattern-bounds"
+                "--for-increments"
             ])).IsTrue()
             .Because(string.Join(" ", req.UnhonouredBy(InstrumentationFrontEnd.Fsc)));
 
@@ -351,10 +347,10 @@ public class InstrumentationRequestTests
         // Each csc row is appended LAST in the enum, so adding one can't shift any existing name's
         // position in the CSV and every cache stamp written before it still matches.
         var parsed = GatedOperators.Parse(
-            "pattern-bounds,wide-comparisons,for-increments,numeric-unary,date-time-units,math-methods,linq-unwrap,call-removal,assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
+            "for-increments,numeric-unary,date-time-units,math-methods,linq-unwrap,call-removal,assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
 
         await Assert.That(GatedOperators.Csv(parsed)).IsEqualTo(
-            "collection-literals,blank-predicates,guard-removal,assignment-removal,call-removal,linq-unwrap,math-methods,date-time-units,numeric-unary,for-increments,wide-comparisons,pattern-bounds");
+            "collection-literals,blank-predicates,guard-removal,assignment-removal,call-removal,linq-unwrap,math-methods,date-time-units,numeric-unary,for-increments");
         await Assert.That(GatedOperators.Csv(GatedOperators.Parse(null))).IsEqualTo("");
     }
 }

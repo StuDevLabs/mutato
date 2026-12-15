@@ -617,6 +617,37 @@ public class HostileShapesTests
 
             public static bool Both(Vote a, Vote b) => a && b ? true : false;
             """);
+        yield return () => new("CS0019 comparisons on types without the swapped operator", """
+            public readonly struct Rank
+            {
+                public readonly int Value;
+                public Rank(int value) => Value = value;
+                public static bool operator <(Rank a, Rank b) => a.Value < b.Value;
+                public static bool operator >(Rank a, Rank b) => a.Value > b.Value;
+            }
+
+            public readonly struct Mask
+            {
+                public static Mask operator <(Mask a, Mask b) => a;
+                public static Mask operator >(Mask a, Mask b) => b;
+                public static Mask operator <=(Mask a, Mask b) => a;
+                public static Mask operator >=(Mask a, Mask b) => b;
+            }
+
+            public static bool Ranked(Rank a, Rank b) => a < b || a > b;
+
+            public static Mask Masked(Mask a, Mask b) => a <= b;
+
+            public static bool Dyn(dynamic d, DateTime t) => d < 5 && t > d;
+
+            public static unsafe bool Before(int* p, int* q) => p < q;
+
+            public static bool Lifted(DateTime? a, TimeSpan? b, Color? c) => a > DateTime.MinValue && b <= TimeSpan.Zero && c >= Color.Green;
+
+            public static Expression<Func<DateTime?, Color, bool>> Tree() => (d, c) => d < DateTime.MaxValue && c > Color.Red;
+
+            public static bool Exact(DateTimeOffset a, DateTimeOffset b, out int v) => Read(out v) > 0 && a < b;
+            """);
         yield return () => new("CS0165 a call whose &local argument is the local's first write", """
             private static unsafe void Tokenize(int n, int** tokens, uint* size)
             {
