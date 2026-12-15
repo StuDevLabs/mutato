@@ -112,6 +112,7 @@ public class SurvivorReuseTests
             "--json", report,
             "--workers", "2",
             "--history", history,
+            "--reuse",
             .. extra,
         ]);
 
@@ -159,6 +160,7 @@ public class SurvivorReuseTests
             "--json", report,
             "--workers", "2",
             "--history", history,
+            "--reuse",
             .. extra,
         ]);
         // ParseReport's order is stable for one source, and two mutants can share line, operator and replacement.
@@ -188,6 +190,22 @@ public class SurvivorReuseTests
         await Assert.That(rf.StdOut).DoesNotContain("reused, not re-run").Because(rf.Merged);
         await Assert.That(rf.StdOut).DoesNotContain("re-checked").Because(rf.Merged);
         await Assert.That(string.Join(",", Verdicts(fresh))).IsEqualTo(string.Join(",", before)).Because(rf.Merged);
+
+        // Without --reuse, the same history hands back no verdict: every one is observed in the run that reports it.
+        var plain = Path.Combine(scratch, "default.json");
+        var rd = Harness.MutateIn(root,
+        [
+            "--project", Path.Combine(root, "KnownVerdicts", "KnownVerdicts.csproj"),
+            "--test-project", Path.Combine(root, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+            "--json", plain,
+            "--workers", "2",
+            "--history", history,
+        ]);
+        await Assert.That(rd.StdOut).DoesNotContain("reused, not re-run").Because(rd.Merged);
+        await Assert.That(Harness.ReportMutantNodes(plain)
+                .Count(m => m["statusReason"]?.GetValue<string>().StartsWith("reused from the run history") == true))
+            .IsEqualTo(0).Because(rd.Merged);
+        await Assert.That(string.Join(",", Verdicts(plain))).IsEqualTo(string.Join(",", before)).Because(rd.Merged);
 
         // Close ZeroBlind's gap: non-zero operands tell every variant apart.
         var testsFile = Path.Combine(root, "KnownVerdicts.Tests", "VerdictsTests.cs");

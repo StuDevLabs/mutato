@@ -163,8 +163,8 @@ internal sealed class MutationConfig
     {
         get; set;
     }
-    /// <summary>Take steady verdicts from the run history when their code and covering tests are unchanged.
-    /// Default: on.</summary>
+    /// <summary>Take steady verdicts from the run history when their code and covering tests are unchanged: true
+    /// does, false takes nothing from the history but which test runs first. Default: neither (<see cref="ReuseMode.Shortcuts"/>).</summary>
     public bool? Reuse
     {
         get; set;

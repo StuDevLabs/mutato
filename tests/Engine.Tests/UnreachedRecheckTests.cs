@@ -23,6 +23,7 @@ public class UnreachedRecheckTests
             "--workers", "1",
             "--no-recheck",
             "--history", history,
+            "--reuse",
         ]);
 
     /// <summary>The mutants of <paramref name="file"/>'s Measure, from the report.</summary>

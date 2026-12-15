@@ -1227,6 +1227,18 @@ verbatim** (`Mutato.CscWrapper/Support.cs`), so both front-ends draw the line in
 place. Above it both collection literals and pattern constants are **declined out loud** in
 the rewrite log — a silent cap reads as "covered everything" when it did not.
 
+**A large literal's per-element mutants are bounded by what fsc can emit, not only by noise.**
+With debug info on (Debug and Release builds alike), F# 10+ stores the whole evaluation stack in
+fresh locals before each schema's `if`. A list literal compiles to nested `Cons(head, tail)`
+calls, so a table of n entries with a schema per entry costs about 3n² locals in one method: a
+160-pair table declares 76,801, past the CLR's limit of 65,535 (InvalidProgramException in the
+static initializer). Well before that limit, the frame alone can overflow a thread's stack. An
+array literal costs a constant few per schema. Collection therefore estimates each literal's
+spilled locals and keeps a file's literals under 8,192 (`SpillBudget`), declining the costliest
+literal's mutants first. Each declined literal is logged and counted in the recovery record's
+`Excluded` rows (`large-literal`). Collapsing such a table into one mutant, as the C# front-end
+does, would put mutants back on it.
+
 **Bool pattern constants are excluded, and it is a law rather than a threshold.** A bool
 pattern has exactly two constants, so negating one always produces a duplicate or unreachable
 arm — FS0026, a warning most of the time and a build break under `--warnaserror`. Nothing is
