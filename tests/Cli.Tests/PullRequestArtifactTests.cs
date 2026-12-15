@@ -144,7 +144,56 @@ public class PullRequestArtifactTests
     [Arguments("Ünïcödé.Lib.dll", "Ünïcödé.Lib mutation report")]
     [Arguments("+++.dll", "Mutation report")]
     public async Task The_name_is_the_targets_where_the_api_allows_its_characters(string target, string name) =>
-        await Assert.That(PullRequestArtifact.Name(target, "report")).IsEqualTo(name);
+        await Assert.That(PullRequestArtifact.Name([target], "report")).IsEqualTo(name);
+
+    [Test]
+    public async Task A_run_with_several_targets_names_each_so_it_keeps_apart_from_a_run_of_one()
+    {
+        await Assert.That(PullRequestArtifact.Name(["Core.dll", "Extras.dll"], "summary"))
+            .IsEqualTo("Core Extras mutation summary");
+        await Assert.That(PullRequestArtifact.Name(["Core.dll", "Extras.dll"], "summary"))
+            .IsNotEqualTo(PullRequestArtifact.Name(["Core.dll"], "summary"));
+    }
+
+    [Test]
+    public async Task A_throttled_write_waits_as_long_as_the_api_asks()
+    {
+        var api = new FakeApi(n => n == 1
+            ? new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Headers = { RetryAfter = new(TimeSpan.FromSeconds(5)) }
+            }
+            : Created(n));
+        var clock = new SteppedClock();
+        using var publish = new PullRequestArtifact(api, clock);
+
+        var work = publish.PublishAsync(Gh, "Calc mutation summary", PullRequestArtifact.Markdown,
+            () => new StringReader("# score"));
+        await clock.NextWaitAsync();
+        clock.Advance(TimeSpan.FromSeconds(4));
+        await Assert.That(work.IsCompleted).IsFalse();
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        await Assert.That((await work).Url).IsEqualTo("https://github.com/acme/calc/pull/7/artifacts/3");
+    }
+
+    [Test]
+    public async Task A_throttle_longer_than_a_minute_is_reported_not_waited_out()
+    {
+        var api = new FakeApi(_ => new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+        {
+            Headers = { RetryAfter = new(TimeSpan.FromMinutes(10)) },
+        });
+        var clock = new SteppedClock();
+        using var publish = new PullRequestArtifact(api, clock);
+
+        var result = await publish.PublishAsync(Gh, "Calc mutation summary", PullRequestArtifact.Markdown,
+            () => new StringReader("# score"));
+
+        await Assert.That(result.Failure!).StartsWith("publish answered 429");
+        await Assert.That(api.Requests.Count).IsEqualTo(1);
+        await Assert.That(clock.Waits).IsEqualTo(0);
+    }
 
     [Test]
     public async Task The_pull_request_and_its_head_come_from_the_events_payload()

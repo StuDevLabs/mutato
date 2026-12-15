@@ -7,15 +7,16 @@ using Mutato.Cli.Verdicts;
 namespace Mutato.Cli.Records;
 
 /// <summary>What a summary says the workflow could add to have the report linked from it.</summary>
+[Flags]
 internal enum SummaryTip
 {
-    None,
+    None = 0,
 
     /// <summary>The step that hands mutato the token to upload the report as an artifact of the run.</summary>
-    Upload,
+    Upload = 1,
 
     /// <summary>The workflow's token in mutato's step, to publish the reports to the pull request.</summary>
-    PullRequest,
+    PullRequest = 2,
 }
 
 /// <summary>
@@ -49,16 +50,19 @@ internal static class StepSummary
     }
 
     /// <param name="room">The bytes the summary file has left before GitHub's limit.</param>
-    /// <param name="reportUrl">The uploaded HTML report, linked from the heading.</param>
+    /// <param name="reportUrl">The HTML report, linked from the heading.</param>
     /// <param name="tip">What, if anything, to say the workflow could add.</param>
     /// <param name="footer">A last line, kept at every level of detail.</param>
+    /// <param name="pullRequestUrl">The report on the pull request's Artifacts tab, linked beside
+    /// <paramref name="reportUrl"/>: the tab shows only to those who have turned its preview on.</param>
     /// <returns>The section, or null when not even its headline fits.</returns>
     public static string? Render(RunOutcome outcome, RunSummary summary, string target, Func<Mutant, string>? targetOf,
-        GitHubActionsRun gh, string? reportUrl, SummaryTip tip, long room, string? footer = null)
+        GitHubActionsRun gh, string? reportUrl, SummaryTip tip, long room, string? footer = null,
+        string? pullRequestUrl = null)
     {
         foreach (var detail in new[] { Detail.Full, Detail.Brief, Detail.Headline })
         {
-            var text = Render(outcome, summary, target, targetOf, gh, reportUrl, tip, footer, detail);
+            var text = Render(outcome, summary, target, targetOf, gh, reportUrl, pullRequestUrl, tip, footer, detail);
             if (Encoding.UTF8.GetByteCount(text) <= room)
             {
                 return text;
@@ -69,13 +73,14 @@ internal static class StepSummary
     }
 
     private static string Render(RunOutcome outcome, RunSummary s, string target, Func<Mutant, string>? targetOf,
-        GitHubActionsRun gh, string? reportUrl, SummaryTip tip, string? footer, Detail detail)
+        GitHubActionsRun gh, string? reportUrl, string? pullRequestUrl, SummaryTip tip, string? footer, Detail detail)
     {
         var md = new StringBuilder();
         var (color, verdict) = SummaryRenderer.ScoreStyle(s);
         var (score, measured) = SummaryRenderer.MeasuredScore(s);
         var scoreText = measured ? $"{Pct(score)}{(verdict.Length > 0 ? $" · {verdict}" : "")}" : verdict;
-        var link = reportUrl is null ? "" : $" · [View report]({reportUrl})";
+        var link = (reportUrl is null ? "" : $" · [View report]({reportUrl})")
+            + (pullRequestUrl is null ? "" : $" · [On the pull request]({pullRequestUrl})");
         md.Append($"### {Dot(color)} Mutato: {Cell(scoreText)} — {Cell(target)}{link}")
             .AppendLine()
             .AppendLine();
@@ -120,20 +125,20 @@ internal static class StepSummary
             }
         }
 
-        switch (tip)
+        if (tip.HasFlag(SummaryTip.PullRequest))
         {
-            case SummaryTip.Upload:
-                md.AppendLine()
-                    .Append(
-                        $"> [!TIP]\n> Add one step to the workflow to have the HTML report uploaded as an artifact and linked here: [how]({UploadDocsUrl}).")
-                    .AppendLine();
-                break;
-            case SummaryTip.PullRequest:
-                md.AppendLine()
-                    .Append(
-                        $"> [!TIP]\n> Give mutato's step the workflow's token to have the reports published to the pull request's Artifacts tab and linked here: [how]({PullRequestDocsUrl}).")
-                    .AppendLine();
-                break;
+            md.AppendLine()
+                .Append(
+                    $"> [!TIP]\n> Give mutato's step the workflow's token to have the reports published to the pull request's Artifacts tab and linked here: [how]({PullRequestDocsUrl}).")
+                .AppendLine();
+        }
+
+        if (tip.HasFlag(SummaryTip.Upload))
+        {
+            md.AppendLine()
+                .Append(
+                    $"> [!TIP]\n> Add one step to the workflow to have the HTML report uploaded as an artifact and linked here: [how]({UploadDocsUrl}).")
+                .AppendLine();
         }
 
         if (footer is not null)
