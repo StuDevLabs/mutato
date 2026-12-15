@@ -14,8 +14,8 @@ namespace Mutato.Cli;
 /// </summary>
 internal static class IsolatedMtpHost
 {
-    public static IMutatoDriver CreateDriver(string testDll) =>
-        Create<IMutatoDriver>(testDll, "Mutato.MtpDriver", "Mutato.MtpDriver.MtpTestDriver");
+    public static IMutatoDriver CreateDriver(string testDll, bool mstest) =>
+        Create<IMutatoDriver>(testDll, "Mutato.MtpDriver", "Mutato.MtpDriver.MtpTestDriver", mstest);
 
     /// <summary>The same loading for the xUnit v3 4.x driver: the suite's own xUnit wins the bind.</summary>
     public static IMutatoXunitDriver CreateXunitDriver(string testDll) =>
@@ -36,7 +36,7 @@ internal static class IsolatedMtpHost
     /// <summary>The context a driver loads in: see <see cref="SuiteBoundLoadContext"/>.</summary>
     internal static AssemblyLoadContext TestContext => SuiteBoundLoadContext.Instance;
 
-    private static T Create<T>(string testDll, string driverAssembly, string implementation)
+    private static T Create<T>(string testDll, string driverAssembly, string implementation, params object[] args)
     {
         var mutatoBin = Path.GetDirectoryName(typeof(IsolatedMtpHost).Assembly.Location)!;
         var testPath = Path.GetFullPath(testDll);
@@ -44,7 +44,7 @@ internal static class IsolatedMtpHost
         var implType = driverAsm.GetType(implementation, throwOnError: true)!;
         // The cast works because the interface lives in Mutato.HostContract, which the driver's context binds from the
         // default context: one shared type identity.
-        return (T)Activator.CreateInstance(implType, testPath)!;
+        return (T)Activator.CreateInstance(implType, [testPath, .. args])!;
     }
 }
 

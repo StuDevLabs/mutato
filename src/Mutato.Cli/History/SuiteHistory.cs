@@ -87,7 +87,11 @@ internal sealed class SuiteHistory(Suite suite)
             ? HistoryStore.SuiteId(setupProject)
             : Path.GetFileName(suite.Tests);
 
-        var runnerSettings = RunHistory.RunnerSettingsOf(suite.Tests);
+        var runnerSettings = RunHistory.RunnerSettingsOf(suite.Tests, suite.MSTestSettings?.SourceRunSettings);
+        if (suite.MSTestSettings?.InlineSettingsHash is { } hash)
+        {
+            runnerSettings += ":" + hash;
+        }
         // A suite the selection leaves nothing in opens no pool, and takes no part in the history.
         var runtime = suite.Pool?.RuntimeSetup ?? "";
 

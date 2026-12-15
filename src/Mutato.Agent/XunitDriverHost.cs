@@ -91,6 +91,9 @@ internal sealed class XunitDriverHost : ITestHost
 /// </summary>
 internal static class ColdOneShot
 {
+    internal static int DeadlineMs =>
+        int.TryParse(Environment.GetEnvironmentVariable("MUTANT_DEADLINE_MS"), out var ms) && ms > 0 ? ms : 0;
+
     /// <summary>Snapshot failures a cold run tolerates before stopping. Collisions are occasional, and
     /// a mutant that fails this many has probably broken them for real.</summary>
     private const int SnapshotFailureLimit = 3;
@@ -117,9 +120,7 @@ internal static class ColdOneShot
     {
         // MutantContext's cctor already armed the WOVEN deadline off MUTANT_DEADLINE_MS; mirror the
         // same budget onto the pipeline token so xUnit also stops scheduling further cases.
-        var deadlineMs = int.TryParse(Environment.GetEnvironmentVariable("MUTANT_DEADLINE_MS"), out var dl) && dl > 0
-            ? dl
-            : 0;
+        var deadlineMs = DeadlineMs;
         using var cts = new CancellationTokenSource(
             deadlineMs > 0 ? TimeSpan.FromMilliseconds(deadlineMs) : Timeout.InfiniteTimeSpan, time);
 

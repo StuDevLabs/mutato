@@ -35,6 +35,8 @@ internal sealed record Knob(string Name, KnobKind Kind, string Purpose, DateOnly
 /// </summary>
 internal static class EnvKnobs
 {
+    public const string Prefix = "MUTATO_";
+
     // Protocol: the CLI sets these for the compiler wrappers (the instrumentation request and the real compilers).
     public static readonly Knob AgentArgs = new(
         "MUTATO_AGENT_ARGS",

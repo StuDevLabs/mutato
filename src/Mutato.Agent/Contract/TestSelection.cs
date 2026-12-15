@@ -334,6 +334,14 @@ internal sealed class TestSelection
                 : ["--filter-class", .. selected];
     }
 
+    public string? MSTestClassFilter(IReadOnlyList<string> classes)
+    {
+        var selected = classes.Where(Matches).ToArray();
+        return selected.Length == 0 ? $"ClassName={NoClass}"
+            : selected.Length == classes.Count ? null
+                : string.Join('|', selected.Select(c => "ClassName=" + c));
+    }
+
     /// <summary>A class name no test class has, for a filter that must run nothing.</summary>
     private const string NoClass = "MutatoNoTestClassMatchesTheSelection";
 
