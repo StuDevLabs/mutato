@@ -1076,7 +1076,7 @@ internal sealed partial class WarmSweep
     /// beside another lane's spin neither counts nor breaks the run.</summary>
     private void ReadAlone(Mutant m, bool confirmed)
     {
-        if (aloneStreak.Read(confirmed, StreakExempt.Contains(m.Id)))
+        if (aloneStreak.Read(confirmed, StreakExempt.Contains(m.Id)) && EnvKnobs.WaitCause.Value != "observe-all")
         {
             stopAlone = true;
         }

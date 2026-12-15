@@ -240,7 +240,18 @@ internal static class EnvKnobs
         "=1 turns on the F# typed-AST tier (M6), off by default since Aug",
         new(2027, 3, 31));
 
+    public static readonly Knob WaitCause = new(
+        "MUTATO_WAIT_CAUSE",
+        KnobKind.KillSwitch,
+        "The wait-cause spike (#989): observe logs what moves in a worker while a mutant runs; observe-all also reads every held kill alone; needs MUTATO_WAIT_CAUSE_LOG",
+        new(2027, 3, 31));
+
     // Diagnostics.
+    public static readonly Knob WaitCauseLog = new(
+        "MUTATO_WAIT_CAUSE_LOG",
+        KnobKind.Diagnostic,
+        "A folder for the wait-cause spike's per-worker logs (#989)",
+        new(2027, 3, 31));
     public static readonly Knob Trace = new(
         "MUTATO_TRACE",
         KnobKind.Diagnostic,
