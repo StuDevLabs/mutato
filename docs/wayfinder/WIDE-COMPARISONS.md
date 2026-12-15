@@ -128,5 +128,5 @@ binary row leaves:
 - Cake's one is equivalent: `GenericTypeArguments is { Length: > 0 }` behind `IsGenericType`.
 
 The pattern operator is on the branch `pattern-bounds-1000` (commit `5e61c2e4`, gated behind
-`--pattern-bounds`), not on main. Whether it ships, and default-on or opt-in, is open: see the
-follow-up issue.
+`--pattern-bounds`), not on main. Whether it ships, and default-on or opt-in, is open:
+[#1017](https://github.com/StuDevLabs/mutato/issues/1017).
