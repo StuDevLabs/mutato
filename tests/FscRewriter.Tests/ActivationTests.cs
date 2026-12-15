@@ -256,6 +256,84 @@ public class ActivationTests
     }
 
     [Test]
+    public async Task The_injected_runtime_reads_the_shared_cells_only_under_their_lock()
+    {
+        // Every runtime copy in the process shares one Dictionary of cells. A copy that reads it with no lock while
+        // another copy adds to it (a resize) can miss a key, and an F# module that throws in its initializer fails every
+        // test that reaches the target. So the F# copy's initializer touches the dictionary only under the rendezvous
+        // lock. Watched through the dictionary's comparer, which every lookup calls: the cells here are the same
+        // objects the host's copy already holds, in a dictionary that notes each lookup made without the lock.
+        var r = Snippets.Rewrite(Calc);
+        var mutated = r.LoadMutated();
+        const string Key = "Mutato.MutantState.v2";
+        var rendezvous = string.Intern(Key);
+        _ = global::Mutato.MutantContext.ActiveId;
+        var watch = new LockWatch(rendezvous, Thread.CurrentThread);
+        Dictionary<string, object> shared;
+        lock (rendezvous)
+        {
+            shared = (Dictionary<string, object>)AppDomain.CurrentDomain.GetData(Key)!;
+            AppDomain.CurrentDomain.SetData(Key, new Dictionary<string, object>(shared, watch));
+        }
+
+        try
+        {
+            // The module's first use runs its initializer, on this thread.
+            Snippets.Call(mutated, "Probe.Calc", "add", [1, 2]);
+        }
+        finally
+        {
+            lock (rendezvous)
+            {
+                AppDomain.CurrentDomain.SetData(Key, shared);
+            }
+        }
+
+        await Assert.That(watch.Lookups).IsGreaterThan(0);
+        await Assert.That(watch.Unlocked).IsEmpty();
+    }
+
+    /// <summary>A comparer that notes each key looked up on <paramref name="watched"/> without the lock held.</summary>
+    private sealed class LockWatch(object rendezvous, Thread watched) : IEqualityComparer<string>
+    {
+        public List<string> Unlocked
+        {
+            get;
+        } = [];
+
+        public int Lookups
+        {
+            get; private set;
+        }
+
+        public bool Equals(string? x, string? y)
+        {
+            Note(x);
+            return string.Equals(x, y, StringComparison.Ordinal);
+        }
+
+        public int GetHashCode(string key)
+        {
+            Note(key);
+            return StringComparer.Ordinal.GetHashCode(key);
+        }
+
+        private void Note(string? key)
+        {
+            if (Thread.CurrentThread != watched)
+            {
+                return;
+            }
+
+            Lookups++;
+            if (!Monitor.IsEntered(rendezvous))
+            {
+                Unlocked.Add(key ?? "(null)");
+            }
+        }
+    }
+
+    [Test]
     public async Task Every_mutant_inside_a_lambda_is_live()
     {
         // The duplicate-candidate regression at its observable end: before the

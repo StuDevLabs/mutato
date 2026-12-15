@@ -36,13 +36,12 @@ public class ParityTests
         ("C# carve Call: System.Diagnostics.Debug.*", "not ported: F# carves `Debug.Assert`/`Fail` only"),
         ("C# carve Call: System.Diagnostics.Trace.*", "not ported: F# carves `Trace.Assert`/`Fail` only"),
         ("C# carve Call: System.GC.SuppressFinalize", "not ported to F#"),
-        ("C# cell: GuardFired",
+        ("C# behaviour: the GuardFired cell is counted",
             "F# weaves no await guard (#540): an F# mutant that never completes a task rides the overstay watchdog "
-            + "to a hard kill"),
-        .. Each("C# cell: ",
+            + "to a hard kill. The F# copy only creates the cell, so whichever copy loads first creates them all"),
+        ("C# behaviour: the TypeInit cells are marked",
             "#825: fsc-mutato doesn't bracket an F# target's type initialization (`static let`, `static do`), so the F# "
-            + "copy has no type-init hit to mark",
-            "TypeInitActive", "TypeInitFlow", "TypeInitMarked"),
+            + "copy has no type-init hit to mark. It only creates the cells, as with GuardFired"),
         ("C# gated: guard-removal", "a C# row; not ported to F#"),
         ("C# gated: assignment-removal", "a C# row; not ported to F#"),
         ("C# gated: call-removal", "a C# row; not ported to F#"),

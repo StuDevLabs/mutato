@@ -23,83 +23,103 @@ open System.Threading
 
 module internal MutantContext =
 
+    // Acquire-or-create the cells under one lock. Lock target must be one object ALL copies see: String.Intern returns
+    // the single process-wide instance for the literal. Whichever copy creates the cells creates every cell any copy
+    // names, the C# copy's included, so once one copy has left this lock no copy adds to the Dictionary again.
+    //
+    // The cells the C# copy added without bumping the key: SeenOnly/Seen: the second unmutated pass records only which
+    // mutants ran. TestGen/GenMemo: on a host that signals its test boundaries (TestChanged), a mutant is recorded once
+    // per test. RunningTest: the test a serial host is running, for a hit off the test's async flow. Reached/ReachTests/
+    // ReachHits: the active mutant's reach. MutantTicks: how often the active mutant's code ran, for the spin watch; the
+    // F# copy weaves no loop guard, so only its point ticks. GuardFired and the TypeInit cells: created here, used only
+    // by the C# copy.
+    let private rendezvous = String.Intern "Mutato.MutantState.v2"
+
     let private cells: Dictionary<string, obj> =
-        // Acquire-or-create. Lock target must be one object ALL copies see:
-        // String.Intern returns the single process-wide instance for the literal.
         let key = "Mutato.MutantState.v2"
         let domain = AppDomain.CurrentDomain
 
-        lock (String.Intern key) (fun () ->
-            match domain.GetData key with
-            | :? Dictionary<string, obj> as existing -> existing
-            | _ ->
-                let d = Dictionary<string, obj>()
-                d.["ActiveId"] <- box (Array.zeroCreate<int> 1)
-                d.["HostActive"] <- box (Array.zeroCreate<bool> 1)
-                d.["Recording"] <- box (Array.zeroCreate<bool> 1)
-                d.["Gate"] <- obj ()
-                d.["Coverage"] <- box (Dictionary<int, HashSet<string>>())
-                d.["CoverageEpoch"] <- box (Array.zeroCreate<int> 1)
-                d.["CurrentTest"] <- box (AsyncLocal<string>())
-                d.["Resolver"] <- box (Array.zeroCreate<Func<string>> 1)
-                d.["EnvelopeCeiling"] <- box (Array.zeroCreate<double> 1)
-                d.["EnvelopeBaseline"] <- box (Dictionary<string, double>())
-                d.["DeadlineTs"] <- box (Array.zeroCreate<int64> 1)
-                d.["DeadlineCts"] <- box (Array.zeroCreate<CancellationTokenSource> 1)
-                d.["LoopBudget"] <- box [| 1_000_000L |]
-                // SELF-HOSTING (cold) process: no host is in-process to set ActiveId, so
-                // the cells' creator seeds it from the env var the orchestrator passed.
-                match Int32.TryParse(Environment.GetEnvironmentVariable "MUTANT_ACTIVE_ID") with
-                | true, id ->
-                    (d.["ActiveId"] :?> int[]).[0] <- id
-                    // Cold deadline parity with the C# copy: arm the shared cells so a
-                    // C#-side guard in a mixed-language process still fires.
-                    match Int32.TryParse(Environment.GetEnvironmentVariable "MUTANT_DEADLINE_MS") with
-                    | true, ms when ms > 0 ->
-                        let cts = new CancellationTokenSource()
-                        cts.CancelAfter ms
-                        (d.["DeadlineCts"] :?> CancellationTokenSource[]).[0] <- cts
-
-                        (d.["DeadlineTs"] :?> int64[]).[0] <-
-                            Diagnostics.Stopwatch.GetTimestamp()
-                            + int64 (float ms * (float Diagnostics.Stopwatch.Frequency / 1000.0))
-                    | _ -> ()
-                | _ -> ()
-
-                domain.SetData(key, d)
-                d)
-
-    let private activeId = cells.["ActiveId"] :?> int[]
-    let private recording = cells.["Recording"] :?> bool[]
-    let private gate = cells.["Gate"]
-    let private coverage = cells.["Coverage"] :?> Dictionary<int, HashSet<string>>
-    let private currentTest = cells.["CurrentTest"] :?> AsyncLocal<string>
-    let private resolver = cells.["Resolver"] :?> Func<string>[]
-
-    // The cells the C# copy added without bumping the key: whichever copy loads first creates them, and the host sets
-    // and reads them through its own copy. SeenOnly/Seen: the second unmutated pass records only which mutants ran.
-    // TestGen/GenMemo: on a host that signals its test boundaries (TestChanged), a mutant is recorded once per
-    // test. RunningTest: the test a serial host is running, for a hit off the test's async flow. Reached/ReachTests/
-    // ReachHits: the active mutant's reach. MutantTicks: how often the active mutant's code ran, for the spin
-    // watch; the F# copy weaves no loop guard, so only its point ticks.
-    let private seenOnly, seen, runningTest, testGen, genMemo, reached, reachTests, reachHits, mutantTicks =
-        lock (String.Intern "Mutato.MutantState.v2") (fun () ->
-            let cell name (fresh: 'T) : 'T =
-                match cells.TryGetValue name with
-                | true, existing -> existing :?> 'T
+        lock rendezvous (fun () ->
+            let cells =
+                match domain.GetData key with
+                | :? Dictionary<string, obj> as existing -> existing
                 | _ ->
-                    cells.[name] <- box fresh
-                    fresh
+                    let d = Dictionary<string, obj>()
+                    d.["ActiveId"] <- box (Array.zeroCreate<int> 1)
+                    d.["HostActive"] <- box (Array.zeroCreate<bool> 1)
+                    d.["Recording"] <- box (Array.zeroCreate<bool> 1)
+                    d.["Gate"] <- obj ()
+                    d.["Coverage"] <- box (Dictionary<int, HashSet<string>>())
+                    d.["CoverageEpoch"] <- box (Array.zeroCreate<int> 1)
+                    d.["CurrentTest"] <- box (AsyncLocal<string>())
+                    d.["Resolver"] <- box (Array.zeroCreate<Func<string>> 1)
+                    d.["EnvelopeCeiling"] <- box (Array.zeroCreate<double> 1)
+                    d.["EnvelopeBaseline"] <- box (Dictionary<string, double>())
+                    d.["DeadlineTs"] <- box (Array.zeroCreate<int64> 1)
+                    d.["DeadlineCts"] <- box (Array.zeroCreate<CancellationTokenSource> 1)
+                    d.["LoopBudget"] <- box [| 1_000_000L |]
+                    // SELF-HOSTING (cold) process: no host is in-process to set ActiveId, so
+                    // the cells' creator seeds it from the env var the orchestrator passed.
+                    match Int32.TryParse(Environment.GetEnvironmentVariable "MUTANT_ACTIVE_ID") with
+                    | true, id ->
+                        (d.["ActiveId"] :?> int[]).[0] <- id
+                        // Cold deadline parity with the C# copy: arm the shared cells so a
+                        // C#-side guard in a mixed-language process still fires.
+                        match Int32.TryParse(Environment.GetEnvironmentVariable "MUTANT_DEADLINE_MS") with
+                        | true, ms when ms > 0 ->
+                            let cts = new CancellationTokenSource()
+                            cts.CancelAfter ms
+                            (d.["DeadlineCts"] :?> CancellationTokenSource[]).[0] <- cts
 
-            cell "SeenOnly" (Array.zeroCreate<bool> 1),
-            cell "Seen" (Array.zeroCreate<bool[]> 1),
-            cell "RunningTest" (Array.zeroCreate<string> 1),
-            cell "TestGen" (Array.zeroCreate<int> 1),
-            cell "GenMemo" (Array.zeroCreate<int[]> 1),
-            cell "Reached" (Array.zeroCreate<bool> 1),
-            cell "ReachTests" (Array.zeroCreate<HashSet<string>> 1),
-            cell "ReachHits" (Array.zeroCreate<int> 1),
-            cell "MutantTicks" (Array.zeroCreate<int64> 1))
+                            (d.["DeadlineTs"] :?> int64[]).[0] <-
+                                Diagnostics.Stopwatch.GetTimestamp()
+                                + int64 (float ms * (float Diagnostics.Stopwatch.Frequency / 1000.0))
+                        | _ -> ()
+                    | _ -> ()
+
+                    domain.SetData(key, d)
+                    d
+
+            let cell name (fresh: obj) =
+                if not (cells.ContainsKey name) then
+                    cells.[name] <- fresh
+
+            cell "SeenOnly" (Array.zeroCreate<bool> 1)
+            cell "Seen" (Array.zeroCreate<bool[]> 1)
+            cell "RunningTest" (Array.zeroCreate<string> 1)
+            cell "GuardFired" (Array.zeroCreate<int> 1)
+            cell "TestGen" (Array.zeroCreate<int> 1)
+            cell "GenMemo" (Array.zeroCreate<int[]> 1)
+            cell "Reached" (Array.zeroCreate<bool> 1)
+            cell "ReachTests" (Array.zeroCreate<HashSet<string>> 1)
+            cell "ReachHits" (Array.zeroCreate<int> 1)
+            cell "MutantTicks" (Array.zeroCreate<int64> 1)
+            cell "TypeInitActive" (Array.zeroCreate<int> 1)
+            cell "TypeInitFlow" (AsyncLocal<int>())
+            cell "TypeInitMarked" (Array.zeroCreate<bool[]> 1)
+            cells)
+
+    // Read under the lock too: a read that met another copy's add (a copy of another build that names a cell this one
+    // doesn't) could catch the Dictionary mid-resize and miss its key, failing the module's initialization and every
+    // test that reaches the target.
+    let private read<'T> name : 'T =
+        lock rendezvous (fun () -> cells.[name] :?> 'T)
+
+    let private activeId: int[] = read "ActiveId"
+    let private recording: bool[] = read "Recording"
+    let private gate: obj = read "Gate"
+    let private coverage: Dictionary<int, HashSet<string>> = read "Coverage"
+    let private currentTest: AsyncLocal<string> = read "CurrentTest"
+    let private resolver: Func<string>[] = read "Resolver"
+    let private seenOnly: bool[] = read "SeenOnly"
+    let private seen: bool[][] = read "Seen"
+    let private runningTest: string[] = read "RunningTest"
+    let private testGen: int[] = read "TestGen"
+    let private genMemo: int[][] = read "GenMemo"
+    let private reached: bool[] = read "Reached"
+    let private reachTests: HashSet<string>[] = read "ReachTests"
+    let private reachHits: int[] = read "ReachHits"
+    let private mutantTicks: int64[] = read "MutantTicks"
 
     // Mirrors the C# MutantContext.ReachHitCap.
     let private reachHitCap = 1 <<< 16

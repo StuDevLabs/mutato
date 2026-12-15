@@ -163,33 +163,36 @@ namespace Mutato
                     cells["TypeInitFlow"] = new AsyncLocal<int>();
                     cells["TypeInitMarked"] = new bool[1][];
                 }
+
+                // Read under the lock too: no copy touches the Dictionary outside it, so a read never meets another
+                // copy's add mid-resize.
+                _activeId = (int[])cells["ActiveId"];
+                _hostActive = (bool[])cells["HostActive"];
+                _recording = (bool[])cells["Recording"];
+                _gate = cells["Gate"];
+                _coverage = (Dictionary<int, HashSet<string>>)cells["Coverage"];
+                _coverageEpoch = (int[])cells["CoverageEpoch"];
+                _currentTest = (AsyncLocal<string>)cells["CurrentTest"];
+                _resolver = (Func<string>[])cells["Resolver"];
+                _envelopeCeiling = (double[])cells["EnvelopeCeiling"];
+                _envelopeBaseline = (Dictionary<string, double>)cells["EnvelopeBaseline"];
+                _deadlineTs = (long[])cells["DeadlineTs"];
+                _deadlineCts = (CancellationTokenSource[])cells["DeadlineCts"];
+                _loopBudget = (long[])cells["LoopBudget"];
+                _seenOnly = (bool[])cells["SeenOnly"];
+                _seen = (bool[][])cells["Seen"];
+                _runningTest = (string[])cells["RunningTest"];
+                _guardFired = (int[])cells["GuardFired"];
+                _testGen = (int[])cells["TestGen"];
+                _genMemo = (int[][])cells["GenMemo"];
+                _reached = (bool[])cells["Reached"];
+                _reachTests = (HashSet<string>[])cells["ReachTests"];
+                _reachHits = (int[])cells["ReachHits"];
+                _mutantTicks = (long[])cells["MutantTicks"];
+                _typeInitActive = (int[])cells["TypeInitActive"];
+                _typeInitDepth = (AsyncLocal<int>)cells["TypeInitFlow"];
+                _typeInitMarked = (bool[][])cells["TypeInitMarked"];
             }
-            _activeId = (int[])cells["ActiveId"];
-            _hostActive = (bool[])cells["HostActive"];
-            _recording = (bool[])cells["Recording"];
-            _gate = cells["Gate"];
-            _coverage = (Dictionary<int, HashSet<string>>)cells["Coverage"];
-            _coverageEpoch = (int[])cells["CoverageEpoch"];
-            _currentTest = (AsyncLocal<string>)cells["CurrentTest"];
-            _resolver = (Func<string>[])cells["Resolver"];
-            _envelopeCeiling = (double[])cells["EnvelopeCeiling"];
-            _envelopeBaseline = (Dictionary<string, double>)cells["EnvelopeBaseline"];
-            _deadlineTs = (long[])cells["DeadlineTs"];
-            _deadlineCts = (CancellationTokenSource[])cells["DeadlineCts"];
-            _loopBudget = (long[])cells["LoopBudget"];
-            _seenOnly = (bool[])cells["SeenOnly"];
-            _seen = (bool[][])cells["Seen"];
-            _runningTest = (string[])cells["RunningTest"];
-            _guardFired = (int[])cells["GuardFired"];
-            _testGen = (int[])cells["TestGen"];
-            _genMemo = (int[][])cells["GenMemo"];
-            _reached = (bool[])cells["Reached"];
-            _reachTests = (HashSet<string>[])cells["ReachTests"];
-            _reachHits = (int[])cells["ReachHits"];
-            _mutantTicks = (long[])cells["MutantTicks"];
-            _typeInitActive = (int[])cells["TypeInitActive"];
-            _typeInitDepth = (AsyncLocal<int>)cells["TypeInitFlow"];
-            _typeInitMarked = (bool[][])cells["TypeInitMarked"];
             _idBase = ReadIdBase();
         }
 
