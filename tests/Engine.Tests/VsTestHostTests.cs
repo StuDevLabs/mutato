@@ -336,12 +336,12 @@ public class VsTestHostTests
     }
 
     /// <summary>The fixture's MSTest.Sdk, swapped for <paramref name="sdk"/> in a copy when one is given. The fixture
-    /// takes every MSTest release; 4.4.1 is the last before MSTest cleared a stop left by an earlier run itself, so
-    /// the native host clears it by reflection there.</summary>
+    /// takes every MSTest release; 4.3.3 never clears a stop left by an earlier run itself, so the native host must
+    /// clear it by reflection there, or every run after the first stop would end before its first test.</summary>
     [Test, NotInParallel("fixture:MsTestMtpHost")]
     [Arguments("vstest", null)]
     [Arguments("mtp", null)]
-    [Arguments("mtp", "4.4.1")]
+    [Arguments("mtp", "4.3.3")]
     public async Task MSTest_on_MTP_can_use_either_host(string host, string? sdk)
     {
         string fx;

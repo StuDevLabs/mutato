@@ -12,8 +12,9 @@ namespace Mutato.MtpDriver;
 internal sealed class MSTestShim : FrameworkShim
 {
     private readonly Action<ITestApplicationBuilder, string[]> register;
-    /// <summary>The first MSTest that clears a stop left by an earlier run when the next run starts, and keeps one
-    /// already asked of the run it starts.</summary>
+    /// <summary>The MSTest from which the shim relies on MSTest to clear a stop left by an earlier run when the next run
+    /// starts, keeping one already asked of the run it starts. 4.4 already does; 4.5 is the release its maintainers say
+    /// to rely on.</summary>
     private static readonly Version ClearsOwnStop = new(4, 5);
 
     /// <summary>Clears a stop left by an earlier run, or null when nothing can. Before 4.5 the flag a stop sets is
