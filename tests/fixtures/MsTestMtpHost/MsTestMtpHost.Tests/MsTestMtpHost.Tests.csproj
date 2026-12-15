@@ -1,6 +1,6 @@
 <!-- Deploys both MSTest runner paths and an MTP newer than the driver's compile-time floor,
      so the native driver must bind the suite's copy rather than its own. -->
-<Project Sdk="MSTest.Sdk/4.3.3">
+<Project Sdk="MSTest.Sdk/4.5.3">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>

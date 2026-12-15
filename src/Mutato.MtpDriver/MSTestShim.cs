@@ -12,8 +12,14 @@ namespace Mutato.MtpDriver;
 internal sealed class MSTestShim : FrameworkShim
 {
     private readonly Action<ITestApplicationBuilder, string[]> register;
-    /// <summary>Clears MSTest's stop flag, or null when this MSTest has none we can reach. Before 4.5 the flag a stop
-    /// sets is never cleared, and every later run in the process would stop before its first test.</summary>
+    /// <summary>The MSTest from which the shim relies on MSTest to clear a stop left by an earlier run when the next run
+    /// starts, keeping one already asked of the run it starts. 4.4 already does; 4.5 is the release its maintainers say
+    /// to rely on.</summary>
+    private static readonly Version ClearsOwnStop = new(4, 5);
+
+    /// <summary>Clears a stop left by an earlier run, or null when nothing can. Before 4.5 the flag a stop sets is
+    /// never cleared, and every later run in the process would stop before its first test, so this writes it back by
+    /// reflection. From 4.5 MSTest clears it itself, and this does nothing.</summary>
     private readonly Action? clearStop;
     /// <summary>The run in progress's stop, null between runs.</summary>
     private volatile IGracefulStopTestExecutionCapability? stop;
@@ -34,7 +40,11 @@ internal sealed class MSTestShim : FrameworkShim
             ?? throw new InvalidOperationException(
                 "The MSTest adapter has no native MTP registration hook. Use --host vstest for this suite.");
         register = hook.CreateDelegate<Action<ITestApplicationBuilder, string[]>>();
-        clearStop = ClearStopOf(testDir);
+        clearStop = adapter.GetName().Version >= ClearsOwnStop
+            ? static () =>
+            {
+            }
+        : ClearStopOf(testDir);
     }
 
     private static Action? ClearStopOf(string testDir)
