@@ -57,7 +57,9 @@ internal sealed record ReportContext(
     // The tests the reports name, by suite.
     ReportTests? Tests = null,
     // The GitHub Actions job the run is in, which gets the run's section of its summary; null outside Actions.
-    GitHubActionsRun? GitHub = null)
+    GitHubActionsRun? GitHub = null,
+    // Every target's file name, in a run with several; null for a run's only target, which is TargetFileName.
+    IReadOnlyList<string>? TargetFileNames = null)
 {
     /// <summary>Each mutant's covering tests as the reports list them: the "*" of a hit with no test running names
     /// no test.</summary>

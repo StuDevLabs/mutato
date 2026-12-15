@@ -105,7 +105,8 @@ internal static class SuiteReports
                 .TestsForReport(
                     catalog.Where(s.Suite.Considers).Select(m => s.Suite.Ledger[m.Id].KilledBy).OfType<string>(),
                     several ? s.Name : null))),
-            GitHub: GitHubActionsRun.Current()));
+            GitHub: GitHubActionsRun.Current(),
+            TargetFileNames: targets.Count > 1 ? targets.Select(t => t.TargetFileName).ToList() : null));
         if (targets.Count > 1)
         {
             ReportTargets(ui, targets, outcome, scored: stats.Runs.SystemicHardKills == 0);

@@ -50,6 +50,10 @@ internal static class TestHostEnv
         // The token a workflow exports so mutato can upload its report would let a framework upload one per mutant.
         psi.Environment.Remove("ACTIONS_RUNTIME_TOKEN");
         psi.Environment.Remove("ACTIONS_RESULTS_URL");
+        // The token a workflow hands mutato's step to publish to the pull request can write to the repository: the
+        // code under test, mutated or not, has no use for it.
+        psi.Environment.Remove("GITHUB_TOKEN");
+        psi.Environment.Remove("GH_TOKEN");
 
         // The same misread, one layer down. TUnit writes a JSON sidecar next to its HTML report
         // and — when pointed at a directory shared by sibling test processes — merges every

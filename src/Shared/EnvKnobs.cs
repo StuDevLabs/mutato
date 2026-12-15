@@ -299,6 +299,10 @@ internal static class EnvKnobs
         "MUTATO_NO_ARTIFACT_UPLOAD",
         KnobKind.UserOption,
         "Set, a run in GitHub Actions doesn't upload the HTML report as an artifact");
+    public static readonly Knob NoPullRequestArtifacts = new(
+        "MUTATO_NO_PR_ARTIFACTS",
+        KnobKind.UserOption,
+        "Set, a run on a pull request in GitHub Actions doesn't publish its reports to the pull request's Artifacts tab");
 
     /// <summary>The knobs a compiler wrapper reads from the environment it inherits, outside the instrumentation
     /// request, that change which mutants it keeps or how it weaves them. MSBuild's up-to-date check can't see them, so
