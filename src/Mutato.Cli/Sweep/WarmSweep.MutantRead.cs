@@ -931,12 +931,10 @@ internal sealed partial class WarmSweep
         }
 
         // A worker whose test runner refused to run stops the run: no reading of this mutant, or any other, can be
-        // trusted. One that ended itself may still be tearing down after writing why, so its exit gets as long as its
-        // stderr would; one the run killed exits at once.
+        // trusted.
         private async Task RefuseOnHostErrorAsync()
         {
-            var exitWaitMs = lane.Worker.Killed ? WarmKills.CrashExitWaitMs : WarmKills.SelfExitWaitMs;
-            if (lane.Worker.ExitCodeWithin(exitWaitMs) != WorkerExit.HostError)
+            if (lane.Worker.ExitCodeWithin(WarmKills.CrashExitWaitMs) != WorkerExit.HostError)
             {
                 return;
             }
