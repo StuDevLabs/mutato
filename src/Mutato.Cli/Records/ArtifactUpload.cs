@@ -19,8 +19,6 @@ internal sealed record ArtifactUploadResult(string? ArtifactId, string? Failure)
 internal sealed class ArtifactUpload(HttpMessageHandler handler, TimeProvider time) : IDisposable
 {
     private const string Service = "twirp/github.actions.results.api.v1.ArtifactService";
-    private const int Attempts = 3;
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(2);
 
     private readonly HttpClient http = new(handler, disposeHandler: false) { Timeout = TimeSpan.FromMinutes(2) };
 
@@ -118,32 +116,22 @@ internal sealed class ArtifactUpload(HttpMessageHandler handler, TimeProvider ti
         return (null, fileName);
     }
 
-    /// <summary>Sends a request, again after a pause when the service answers with a status worth retrying. Anything
-    /// else that isn't a success throws: a missing API (GitHub Enterprise Server) or a refused token answers the same
-    /// every time.</summary>
+    /// <summary>Sends a request through <see cref="HttpRetry"/>; an answer that is still a failure throws. A 404 is a
+    /// host with no such API: GitHub Enterprise Server.</summary>
     private async Task<HttpResponseMessage> SendAsync(Func<HttpRequestMessage> request, string step,
         CancellationToken ct, HttpStatusCode? accept = null)
     {
-        for (var attempt = 1; ; attempt++)
+        var response = await HttpRetry.SendAsync(http, request, time, ct, accept);
+        if (response.IsSuccessStatusCode || response.StatusCode == accept)
         {
-            using var message = request();
-            var response = await http.SendAsync(message, ct);
-            if (response.IsSuccessStatusCode || response.StatusCode == accept)
-            {
-                return response;
-            }
-
-            var status = (int)response.StatusCode;
-            var body = await response.Content.ReadAsStringAsync(ct);
-            response.Dispose();
-            if (attempt == Attempts || status is not (408 or 429 or >= 500))
-            {
-                throw new UploadException(
-                    $"{step} answered {status}{(status == 404 ? " (no artifact API on this host)" : "")}: {body.Trim()}");
-            }
-
-            await Task.Delay(RetryDelay * attempt, time, ct);
+            return response;
         }
+
+        var status = (int)response.StatusCode;
+        var body = await response.Content.ReadAsStringAsync(ct);
+        response.Dispose();
+        throw new UploadException(
+            $"{step} answered {status}{(status == 404 ? " (no artifact API on this host)" : "")}: {body.Trim()}");
     }
 
     /// <summary>A reply's body, when the service says it did what was asked. Proto3 JSON leaves a false field out, so a

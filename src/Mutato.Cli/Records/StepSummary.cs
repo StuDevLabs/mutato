@@ -6,11 +6,24 @@ using Mutato.Cli.Verdicts;
 
 namespace Mutato.Cli.Records;
 
+/// <summary>What a summary says the workflow could add to have the report linked from it.</summary>
+[Flags]
+internal enum SummaryTip
+{
+    None = 0,
+
+    /// <summary>The step that hands mutato the token to upload the report as an artifact of the run.</summary>
+    Upload = 1,
+
+    /// <summary>The workflow's token in mutato's step, to publish the reports to the pull request.</summary>
+    PullRequest = 2,
+}
+
 /// <summary>
 /// The run's section of a GitHub Actions job summary, in GitHub-flavoured Markdown: the score as the console grades
 /// it, the verdict counts, then the surviving mutants with links to their lines and a score per file, both folded.
 /// GitHub refuses a step's summary over 1 MiB, so a section that would push the file past it drops its tables, then
-/// everything but the headline.
+/// everything but the headline. The same section is the summary published to a pull request's Artifacts tab.
 /// </summary>
 internal static class StepSummary
 {
@@ -18,6 +31,10 @@ internal static class StepSummary
 
     /// <summary>Where the summary's tip sends a reader whose workflow doesn't let the report be uploaded.</summary>
     public const string UploadDocsUrl = "https://mutato.dev/docs/ci/#the-report-as-an-artifact";
+
+    /// <summary>Where the summary's tip sends a reader whose workflow doesn't let the run publish to the pull request.
+    /// </summary>
+    public const string PullRequestDocsUrl = "https://mutato.dev/docs/ci/#the-reports-on-the-pull-request";
 
     private const int SurvivorRows = 100;
     private const int FewSurvivorRows = 20;
@@ -33,15 +50,19 @@ internal static class StepSummary
     }
 
     /// <param name="room">The bytes the summary file has left before GitHub's limit.</param>
-    /// <param name="reportUrl">The uploaded HTML report, linked from the heading.</param>
-    /// <param name="uploadTip">Whether to say how to have the report uploaded.</param>
+    /// <param name="reportUrl">The HTML report, linked from the heading.</param>
+    /// <param name="tip">What, if anything, to say the workflow could add.</param>
+    /// <param name="footer">A last line, kept at every level of detail.</param>
+    /// <param name="pullRequestUrl">The report on the pull request's Artifacts tab, linked beside
+    /// <paramref name="reportUrl"/>: the tab shows only to those who have turned its preview on.</param>
     /// <returns>The section, or null when not even its headline fits.</returns>
     public static string? Render(RunOutcome outcome, RunSummary summary, string target, Func<Mutant, string>? targetOf,
-        GitHubActionsRun gh, string? reportUrl, bool uploadTip, long room)
+        GitHubActionsRun gh, string? reportUrl, SummaryTip tip, long room, string? footer = null,
+        string? pullRequestUrl = null)
     {
         foreach (var detail in new[] { Detail.Full, Detail.Brief, Detail.Headline })
         {
-            var text = Render(outcome, summary, target, targetOf, gh, reportUrl, uploadTip, detail);
+            var text = Render(outcome, summary, target, targetOf, gh, reportUrl, pullRequestUrl, tip, footer, detail);
             if (Encoding.UTF8.GetByteCount(text) <= room)
             {
                 return text;
@@ -52,13 +73,14 @@ internal static class StepSummary
     }
 
     private static string Render(RunOutcome outcome, RunSummary s, string target, Func<Mutant, string>? targetOf,
-        GitHubActionsRun gh, string? reportUrl, bool uploadTip, Detail detail)
+        GitHubActionsRun gh, string? reportUrl, string? pullRequestUrl, SummaryTip tip, string? footer, Detail detail)
     {
         var md = new StringBuilder();
         var (color, verdict) = SummaryRenderer.ScoreStyle(s);
         var (score, measured) = SummaryRenderer.MeasuredScore(s);
         var scoreText = measured ? $"{Pct(score)}{(verdict.Length > 0 ? $" · {verdict}" : "")}" : verdict;
-        var link = reportUrl is null ? "" : $" · [View report]({reportUrl})";
+        var link = (reportUrl is null ? "" : $" · [View report]({reportUrl})")
+            + (pullRequestUrl is null ? "" : $" · [On the pull request]({pullRequestUrl})");
         md.Append($"### {Dot(color)} Mutato: {Cell(scoreText)} — {Cell(target)}{link}")
             .AppendLine()
             .AppendLine();
@@ -103,12 +125,25 @@ internal static class StepSummary
             }
         }
 
-        if (uploadTip)
+        if (tip.HasFlag(SummaryTip.PullRequest))
+        {
+            md.AppendLine()
+                .Append(
+                    $"> [!TIP]\n> Give mutato's step the workflow's token to have the reports published to the pull request's Artifacts tab and linked here: [how]({PullRequestDocsUrl}).")
+                .AppendLine();
+        }
+
+        if (tip.HasFlag(SummaryTip.Upload))
         {
             md.AppendLine()
                 .Append(
                     $"> [!TIP]\n> Add one step to the workflow to have the HTML report uploaded as an artifact and linked here: [how]({UploadDocsUrl}).")
                 .AppendLine();
+        }
+
+        if (footer is not null)
+        {
+            md.AppendLine().AppendLine(footer);
         }
 
         return md.AppendLine().ToString();

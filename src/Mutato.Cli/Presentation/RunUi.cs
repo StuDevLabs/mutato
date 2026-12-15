@@ -157,6 +157,9 @@ internal abstract class RunUi : IAsyncDisposable
     public abstract void Summary(RunSummary summary);
     /// <summary>Report-tail line (summary, survivors). May be multi-line.</summary>
     public abstract void Report(string text);
+    /// <summary>A GitHub Actions workflow command. The runner reads it from standard output as a whole line and doesn't
+    /// show it, so it goes there as it is in every UI, never into a card or a window's notes.</summary>
+    public void WorkflowCommand(string command) => Console.Out.WriteLine(command);
     /// <summary>Stop any live rendering NOW — called before error output on early-exit paths.</summary>
     public abstract Task StopAsync();
 
