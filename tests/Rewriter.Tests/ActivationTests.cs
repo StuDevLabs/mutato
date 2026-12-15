@@ -113,6 +113,71 @@ public class ActivationTests
         await Assert.That(capped).IsEqualTo((false, true, (int?)1)).Because(r.Dump());
     }
 
+    /// <summary>A point of the last mutant still running on another thread (work a test left behind) can pass its
+    /// active check just before the host moves to the next mutant. When it gets on with recording its reach, the next
+    /// mutant is active and its reach was cleared: the straggler must record nothing there, or the next mutant reads as
+    /// reached by a test that never ran its point. Paused in that window by the test resolver it calls.</summary>
+    [Test]
+    public async Task A_straggler_of_the_last_mutant_does_not_reach_the_next()
+    {
+        var r = Snippets.Rewrite(Calc);
+        var mutated = r.LoadMutated();
+        var last = r.Catalog.First(m => m.MethodName == "Add");
+        var next = r.Catalog.First(m => m.MethodName == "Big");
+        var reach = StragglerReach(
+            last.Id,
+            next.Id,
+            () => Snippets.Call(mutated, "Probe.Calc", "Add", [1, 2]));
+
+        await Assert.That(reach).IsEqualTo((false, (int?)0)).Because(r.Dump());
+    }
+
+    /// <summary>Runs <paramref name="lastsPoint"/> on a thread with <paramref name="last"/> active, holds it in the test
+    /// resolver its reach calls, moves the host to <paramref name="next"/> as the warm loop does, then lets it go: what
+    /// the next mutant's reach reads.</summary>
+    private static (bool Reached, int? Tests) StragglerReach(int last, int next, Action lastsPoint)
+    {
+        using var inWindow = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Thread? straggler = null;
+        Mutato.MutantContext.CurrentTestResolver = () =>
+        {
+            if (Thread.CurrentThread != straggler)
+            {
+                return null!;
+            }
+
+            inWindow.Set();
+            release.Wait();
+            return "last";
+        };
+        try
+        {
+            return Activation.With(last, () =>
+            {
+                Mutato.MutantContext.BeginReach(perTest: true);
+                straggler = new Thread(() => lastsPoint());
+                straggler.Start();
+                if (!inWindow.Wait(TimeSpan.FromSeconds(10)))
+                {
+                    throw new TimeoutException("the straggler never resolved its test");
+                }
+
+                Mutato.MutantContext.ActiveId = 0;
+                Mutato.MutantContext.ActiveId = next;
+                Mutato.MutantContext.BeginReach(perTest: true);
+                release.Set();
+                straggler.Join();
+                return (Mutato.MutantContext.ActiveReached, Mutato.MutantContext.ReachedTests()?.Count);
+            });
+        }
+        finally
+        {
+            release.Set();
+            Mutato.MutantContext.CurrentTestResolver = null!;
+        }
+    }
+
     /// <summary>The spin watch asks how fast the active mutant's own code runs: a tick each time its point runs,
     /// and one every 64th pass of a woven loop while a mutant is active. Another mutant's point never ticks it.</summary>
     [Test]

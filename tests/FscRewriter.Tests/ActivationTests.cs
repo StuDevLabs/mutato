@@ -205,6 +205,57 @@ public class ActivationTests
     }
 
     [Test]
+    public async Task A_straggler_of_the_last_mutant_does_not_reach_the_next()
+    {
+        // A point of the last mutant still running on another thread can pass its active check just before the host
+        // moves to the next mutant. When it gets on with recording its reach, the next mutant is active and its reach
+        // was cleared: the straggler must record nothing there. Paused in that window by the test resolver it calls.
+        var r = Snippets.Rewrite(Calc);
+        var mutated = r.LoadMutated();
+        var last = r.Catalog.Single(m => m.MethodName == "add");
+        using var inWindow = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Thread? straggler = null;
+        global::Mutato.MutantContext.CurrentTestResolver = () =>
+        {
+            if (Thread.CurrentThread != straggler)
+            {
+                return null!;
+            }
+
+            inWindow.Set();
+            release.Wait();
+            return "last";
+        };
+        try
+        {
+            using (new Activation(last.Id))
+            {
+                global::Mutato.MutantContext.BeginReach(perTest: true);
+                straggler = new Thread(() => Snippets.Call(mutated, "Probe.Calc", "add", [1, 2]));
+                straggler.Start();
+                await Assert
+                    .That(inWindow.Wait(TimeSpan.FromSeconds(10)))
+                    .IsTrue()
+                    .Because("the straggler never resolved its test");
+
+                global::Mutato.MutantContext.ActiveId = 0;
+                global::Mutato.MutantContext.ActiveId = last.Id + 10_000;
+                global::Mutato.MutantContext.BeginReach(perTest: true);
+                release.Set();
+                straggler.Join();
+                await Assert.That(global::Mutato.MutantContext.ActiveReached).IsFalse().Because(r.Dump());
+                await Assert.That(global::Mutato.MutantContext.ReachedTests()!.Count).IsEqualTo(0).Because(r.Dump());
+            }
+        }
+        finally
+        {
+            release.Set();
+            global::Mutato.MutantContext.CurrentTestResolver = null!;
+        }
+    }
+
+    [Test]
     public async Task Every_mutant_inside_a_lambda_is_live()
     {
         // The duplicate-candidate regression at its observable end: before the

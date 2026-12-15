@@ -323,7 +323,7 @@ namespace Mutato
                 return false;
             }
 
-            Reach();
+            Reach(id);
             return true;
         }
 
@@ -381,28 +381,38 @@ namespace Mutato
         /// <see cref="BeginReach"/>: <see cref="ReachedTests"/> may miss tests it ran in after that.</summary>
         public static bool ReachCapped => Volatile.Read(ref _reachHits[0]) >= ReachHitCap;
 
-        // Out of line, so IsActive stays small at every other point. Read before the write: the point can sit in a hot
-        // loop, and a store on every pass would bounce the cache line between the threads running it. The tick is the
-        // one store every pass makes.
+        // Out of line, so IsActive stays small at every other point. Once the point has run and its tests are recorded,
+        // a pass is the tick and two reads: the point can sit in a hot loop, and a store on every pass would bounce the
+        // cache line between the threads running it.
+        //
+        // The record is made under the gate, and only while `id` is still active. IsActive checked it with no lock, and
+        // the host may have moved on to the next mutant since: its BeginReach holds the gate after setting ActiveId, so
+        // a point of the last mutant that gets here after it records nothing in the next one's reach.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        private static void Reach()
+        private static void Reach(int id)
         {
             _mutantTicks[0]++;
-            if (!_reached[0])
-            {
-                Volatile.Write(ref _reached[0], true);
-            }
-
-            if (_reachTests[0] == null || Volatile.Read(ref _reachHits[0]) >= ReachHitCap)
+            var perTest = _reachTests[0] != null && Volatile.Read(ref _reachHits[0]) < ReachHitCap;
+            if (!perTest && Volatile.Read(ref _reached[0]))
             {
                 return;
             }
 
-            var test = ResolveTest(out _);
+            var test = perTest ? ResolveTest(out _) : null;
             lock (_gate)
             {
+                if (_activeId[0] != id)
+                {
+                    return;
+                }
+
+                if (!_reached[0])
+                {
+                    Volatile.Write(ref _reached[0], true);
+                }
+
                 var tests = _reachTests[0];
-                if (tests != null && _reachHits[0] < ReachHitCap)
+                if (test != null && tests != null && _reachHits[0] < ReachHitCap)
                 {
                     _reachHits[0]++;
                     tests.Add(test);

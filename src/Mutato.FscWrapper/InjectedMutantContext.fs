@@ -268,21 +268,30 @@ module internal MutantContext =
         let active = activeId.[0] = id
 
         if active then
-            // The C# copy's Reach: a tick, read before the write, and tests attributed up to the cap.
+            // The C# copy's Reach: a tick, then the record under the gate and only while this mutant is still active,
+            // since the host may have moved on (and cleared the reach) since the check above.
             mutantTicks.[0] <- mutantTicks.[0] + 1L
 
-            if not (Volatile.Read(&reached.[0])) then
-                Volatile.Write(&reached.[0], true)
+            let perTest =
+                not (isNull reachTests.[0]) && Volatile.Read(&reachHits.[0]) < reachHitCap
 
-            if not (isNull reachTests.[0]) && Volatile.Read(&reachHits.[0]) < reachHitCap then
-                let mutable offFlow = false
-                let test = resolveTest &offFlow
+            if perTest || not (Volatile.Read(&reached.[0])) then
+                let test =
+                    if perTest then
+                        let mutable offFlow = false
+                        resolveTest &offFlow
+                    else
+                        null
 
                 lock gate (fun () ->
-                    let tests = reachTests.[0]
+                    if activeId.[0] = id then
+                        if not reached.[0] then
+                            Volatile.Write(&reached.[0], true)
 
-                    if not (isNull tests) && reachHits.[0] < reachHitCap then
-                        reachHits.[0] <- reachHits.[0] + 1
-                        tests.Add test |> ignore)
+                        let tests = reachTests.[0]
+
+                        if not (isNull test) && not (isNull tests) && reachHits.[0] < reachHitCap then
+                            reachHits.[0] <- reachHits.[0] + 1
+                            tests.Add test |> ignore)
 
         active
