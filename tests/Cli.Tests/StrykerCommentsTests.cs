@@ -28,5 +28,6 @@ public class StrykerCommentsTests
 
         await Assert.That(count).IsEqualTo(3);
         await Assert.That(StrykerComments.Count("class C { }")).IsEqualTo(0);
+        await Assert.That(StrykerComments.Count("""class C { string s = "// Stryker disable all"; }""")).IsEqualTo(0);
     }
 }

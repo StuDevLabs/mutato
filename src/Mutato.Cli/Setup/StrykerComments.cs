@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace Mutato.Cli.Setup;
 
@@ -18,10 +20,15 @@ internal static partial class StrykerComments
             .Order(StringComparer.Ordinal);
 
     /// <summary>How many `// Stryker disable` and `/* Stryker disable */` comments <paramref name="source"/>
-    /// holds.</summary>
+    /// holds: comments only, not the same text in a string.</summary>
     public static int Count(string source) =>
-        source.Contains("Stryker", StringComparison.OrdinalIgnoreCase) ? Disable().Count(source) : 0;
+        source.Contains("Stryker", StringComparison.OrdinalIgnoreCase)
+            ? CSharpSyntaxTree.ParseText(source).GetRoot().DescendantTrivia(descendIntoTrivia: false)
+                .Count(t => (t.IsKind(SyntaxKind.SingleLineCommentTrivia) || t.IsKind(
+                    SyntaxKind.MultiLineCommentTrivia))
+                    && Disable().IsMatch(t.ToString()))
+            : 0;
 
-    [GeneratedRegex(@"(?://|/\*)[ \t]*Stryker[ \t]+disable\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?://|/\*)[ \t]*Stryker[ \t]+disable\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Disable();
 }

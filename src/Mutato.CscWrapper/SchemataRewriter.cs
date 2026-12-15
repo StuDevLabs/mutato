@@ -395,7 +395,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private int? Admit(SyntaxNode loc, string type, string method, string category, string symbol, string replacement)
     {
         // Asked first, so a comment that names an excluded operator still counts as used and isn't warned about.
-        var disabled = _comments.Reason(loc, category);
+        var disabled = _comments.Reason(loc, category, symbol);
         if (_excludeOperators.Contains(category))
         {
             Excluded.Add(new ExcludedSite(Exclusions.ExcludeOperators, Exclusions.Mutant,

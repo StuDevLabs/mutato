@@ -239,7 +239,7 @@ What maps, and what doesn't:
 | `solution` | Not imported: mutato builds the target/test pair. |
 | `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of measured test time isn't mutato's per-mutant ceiling (`timeout`). |
 | `ignore-methods` | `ignore-methods`, as-is: the glob syntax is the same. |
-| `ignore-mutations` | `exclude-operators`: each mutator becomes the operators that make the same kind of change (the table below). A finer entry such as `linq.Sum`, and a mutator mutato has no counterpart to, are listed as not imported. |
+| `ignore-mutations` | `exclude-operators`: each mutator becomes the operators that make the same kind of change (the table below; `Equality` or `Logical` excludes all of `pattern`, which an operator list can't split). A finer entry such as `linq.Sum`, and a mutator mutato has no counterpart to, are listed as not imported. |
 | `mutation-level`, `reporters`, `dashboard-*`, `baseline`, … | Not imported (no equivalent). |
 
 Every key that isn't imported is listed in init's output with the reason. YAML
@@ -263,8 +263,8 @@ init says how many it found. The rules are Stryker's, not those of the
 | Stryker mutator | mutato operators |
 | --- | --- |
 | `Statement`, `Block` | `block-removal`, `call-removal`, `assignment-removal`, `guard-removal` |
-| `Equality` | `equality`, `comparison`, `pattern` |
-| `Logical` | `logical`, `pattern` |
+| `Equality` | `equality`, `comparison`, and the `pattern` mutants that don't swap `and` and `or` |
+| `Logical` | `logical`, and the `pattern` mutants that swap `and` and `or` |
 | `Linq` | `linq`, `linq-unwrap` |
 | `Conditional` | `forced-conditional` |
 | `Arithmetic`, `Boolean`, `Assignment`, `Unary`, `Update`, `String`, `Bitwise`, `Math`, `StringMethod` | the operator of the same name |

@@ -135,12 +135,13 @@ public class MutationConfigTests : IDisposable
     [Test]
     public async Task An_unknown_excluded_operator_warns_and_the_rest_reach_the_wrapper()
     {
-        Write(".mutato/config.json", """{ "exclude-operators": ["block-removal", "Statement", "string"] }""");
+        Write(".mutato/config.json", """{ "exclude-operators": ["block-removal", "Statement", null, "string"] }""");
 
         var diag = new StringWriter();
         var cfg = MutationConfig.Load(null, _root, out _, diag);
 
         await Assert.That(diag.ToString()).Contains("exclude-operators: unknown operator 'Statement'");
+        await Assert.That(diag.ToString()).Contains("exclude-operators: unknown operator ''");
         await Assert.That(cfg.ExcludedCategories())
             .IsEquivalentTo(["BlockRemoval", "String"]);
     }
@@ -313,7 +314,12 @@ public class MutationConfigTests : IDisposable
         await Assert.That(operators).IsEquivalentTo(MutationConfig.OperatorNames);
         var excludable = root.GetProperty("properties").GetProperty("exclude-operators").GetProperty("items")
             .GetProperty("enum").EnumerateArray().Select(e => e.GetString()!).ToArray();
-        await Assert.That(excludable).IsEquivalentTo(MutationOperators.Categories.Select(MutationOperators.Name));
+        // Both spellings the docs give: kebab case and the report's own.
+        await Assert.That(excludable)
+            .IsEquivalentTo([
+                .. MutationOperators.Categories.Select(MutationOperators.Name),
+                .. MutationOperators.Categories
+            ]);
     }
 
     [Test]

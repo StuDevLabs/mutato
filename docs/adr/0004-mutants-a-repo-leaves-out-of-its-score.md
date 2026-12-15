@@ -82,7 +82,7 @@ The semantics are Stryker.NET's, taken from its `CommentParser` and `MutationCon
 - One difference from Stryker: an unknown name disables nothing and gets a warning naming the file and line. Stryker
   logs an error and, through an unset array slot, disables `Statement` instead.
 
-The same table maps `ignore-mutations` in `init --from-stryker` (§3), and a test pins it:
+The same table maps `ignore-mutations` in `init --from-stryker` (§3), and a test pins it. A comment splits `Pattern` as the table does; `exclude-operators` names whole operators, so an imported `Equality` or `Logical` excludes all of `Pattern`:
 
 | Stryker | mutato |
 |---|---|

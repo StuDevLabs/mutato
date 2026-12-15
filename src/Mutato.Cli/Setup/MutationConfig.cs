@@ -141,7 +141,7 @@ internal sealed class MutationConfig
     /// <summary>The catalog categories <see cref="ExcludeOperators"/> names, each once; an unknown name, which the
     /// loader warned about, names none.</summary>
     public IReadOnlyList<string> ExcludedCategories() =>
-        [.. (ExcludeOperators ?? []).Select(MutationOperators.Category).OfType<string>().Distinct()];
+        [.. (ExcludeOperators ?? []).OfType<string>().Select(MutationOperators.Category).OfType<string>().Distinct()];
     public bool? IncludeGenerated
     {
         get; set;
@@ -286,7 +286,8 @@ internal sealed class MutationConfig
             diag.WriteLine(
                 $"warning: {path}: unknown operator '{op}' ignored (one of: {string.Join(", ", OperatorNames)})");
         }
-        foreach (var op in (cfg.ExcludeOperators ?? []).Where(o => MutationOperators.Category(o) is null))
+        // A JSON null in the list reads as a null entry: it names nothing, so it's warned about like a misspelling.
+        foreach (var op in (cfg.ExcludeOperators ?? []).Where(o => o is null || MutationOperators.Category(o) is null))
         {
             diag.WriteLine($"warning: {path}: exclude-operators: unknown operator '{op}' ignored (one of: "
                 + $"{string.Join(", ", MutationOperators.Categories.Select(MutationOperators.Name))})");

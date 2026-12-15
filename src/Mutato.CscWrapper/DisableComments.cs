@@ -64,15 +64,15 @@ sealed partial class DisableComments
     }
 
     /// <summary>Why a comment takes out the mutant of <paramref name="category"/> at <paramref name="loc"/>, or null
-    /// when none does.</summary>
-    public string? Reason(SyntaxNode loc, string category)
+    /// when none does. <paramref name="symbol"/> tells Stryker's two kinds of pattern mutant apart.</summary>
+    public string? Reason(SyntaxNode loc, string category, string symbol)
     {
         if (directives.Count == 0)
         {
             return null;
         }
 
-        if (stryker.TryGetValue(loc, out var context) && context.Categories.Contains(category))
+        if (stryker.TryGetValue(loc, out var context) && context.Categories.Contains(StrykerKind(category, symbol)))
         {
             context.Source.Used = true;
             return context.Source.Reason;
@@ -114,6 +114,22 @@ sealed partial class DisableComments
     }
 
     // ----- the Stryker spelling -----
+
+    // Stryker splits what mutato calls Pattern: its logical mutator swaps `and` and `or`, its equality mutator does the
+    // rest. A Stryker comment holds these two in place of Pattern.
+    private const string PatternAndOr = "Pattern(and/or)";
+    private const string PatternOther = "Pattern(other)";
+
+    private static string StrykerKind(string category, string symbol) =>
+        category != "Pattern" ? category
+            : symbol is "and -> or" or "or -> and" ? PatternAndOr
+                : PatternOther;
+
+    // The kinds a Stryker mutator name covers: Logical holds the and/or pattern mutants, Equality the other ones.
+    private static IEnumerable<string> StrykerKinds(string mutator, IEnumerable<string> categories) =>
+        categories.Select(c => c != "Pattern" ? c
+            : mutator.Equals("Logical", StringComparison.OrdinalIgnoreCase) ? PatternAndOr
+                : PatternOther);
 
     // Stryker.NET's orchestrators, in order down the tree: a block or a member gets a context of its own, then the
     // comments before the node apply to the context in hand. `once` applies to a copy that only the node's subtree
@@ -437,6 +453,7 @@ sealed partial class DisableComments
             if (what.Equals("all", StringComparison.OrdinalIgnoreCase))
             {
                 categories.UnionWith(MutationOperators.Categories);
+                categories.UnionWith([PatternAndOr, PatternOther]);
             }
             else
             {
@@ -444,7 +461,7 @@ sealed partial class DisableComments
                 {
                     if (MutationOperators.Stryker.TryGetValue(label, out var mapped))
                     {
-                        categories.UnionWith(mapped);
+                        categories.UnionWith(StrykerKinds(label, mapped));
                     }
                     else
                     {

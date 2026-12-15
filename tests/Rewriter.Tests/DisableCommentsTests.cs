@@ -202,6 +202,39 @@ public partial class DisableCommentsTests
     }
 
     [Test]
+    public async Task Strykers_Equality_and_Logical_split_the_pattern_mutants()
+    {
+        var r = Snippets.Rewrite("""
+            namespace Probe
+            {
+                public static class P
+                {
+                    public static bool Eq(object o, int n)
+                    {
+                        // Stryker disable once Equality
+                        return o is string && n is > 0 and < 10;
+                    }
+
+                    public static bool Log(object o, int n)
+                    {
+                        // Stryker disable once Logical
+                        return o is string && n is > 0 and < 10;
+                    }
+                }
+            }
+            """);
+
+        List<string> Symbols(string member, bool disabled) =>
+            [.. r.In(member).Where(m => m.Category == "Pattern" && (m.Disabled is not null) == disabled)
+                    .Select(m => m.Symbol).Distinct()];
+
+        await Assert.That(Symbols("Eq", disabled: false)).IsEquivalentTo(["and -> or"]).Because(r.Dump());
+        await Assert.That(Symbols("Eq", disabled: true)).IsEquivalentTo(["is -> is not"]).Because(r.Dump());
+        await Assert.That(Symbols("Log", disabled: false)).IsEquivalentTo(["is -> is not"]).Because(r.Dump());
+        await Assert.That(Symbols("Log", disabled: true)).IsEquivalentTo(["and -> or"]).Because(r.Dump());
+    }
+
+    [Test]
     public async Task Mutation_once_covers_the_statement_below_it()
     {
         var r = Snippets.Rewrite(Mutation);
