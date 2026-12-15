@@ -332,12 +332,13 @@ public class Tranche2Tests
             $"the non-unit statement removal never took effect:\n{r.Dump()}");
     }
     [Test]
-    public async Task A_statement_followed_on_its_own_line_is_not_removed()
+    public async Task A_statement_followed_on_its_own_line_keeps_the_sequence_s_value()
     {
         // The schema is spelled `do (…)`, and `do` takes the rest of its line as its body. On
         // `(f.Invoke(); a + 1)` that made `do (…); a + 1` one `do`, so the sequence turned
         // `unit` with no mutant active: `lazy` built a `Lazy<unit>`, and a C# caller of the
-        // member failed to compile against it.
+        // member failed to compile against it. With the tail on the head's line the schema
+        // goes without the `do`, so the removal is offered and the value stays.
         var r = Snippets.Rewrite("""
             namespace Probe
 
@@ -350,7 +351,7 @@ public class Tranche2Tests
             """);
 
         var removals = r.Catalog.Where(m => m.Category == "BlockRemoval").Select(m => m.MethodName).ToHashSet();
-        await Assert.That(removals.SetEquals(["split"])).IsTrue().Because(r.Dump());
+        await Assert.That(removals.SetEquals(["cached", "oneLine", "split"])).IsTrue().Because(r.Dump());
 
         var mutated = r.LoadMutated();
         var noop = new Action(() =>

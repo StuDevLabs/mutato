@@ -533,7 +533,7 @@ type private Cand =
         EndCol: int
         MultiLine: bool
         /// Text emitted immediately BEFORE the schema's opening paren. Empty for every row
-        /// but row 14, which needs `do ` — see the `SynExpr.Sequential` branch.
+        /// but row 14, which needs `do ` — see `statementRemovalRows`.
         Prefix: string
         /// Text wrapped around the ELSE (original) arm — `("ignore (", ")")` for row 14, `("", "")`
         /// everywhere else. Row 14 replaces a STATEMENT head with `()`, so the two `if` arms are
@@ -1416,21 +1416,34 @@ let private appCall (e: SynExpr) : (string list * SynExpr list) option =
 let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<int * int> * HashSet<string> =
     let acc = HashSet<int * int>()
 
-    let stringLit (e: SynExpr) =
+    // The literals an argument's value can be: the argument itself, or one in result position of a `match` or an
+    // `if` that chooses it, `sprintf (match digits with 2 -> "%.2f" | _ -> "%.0f") value`. Each of them takes the
+    // argument's type, so a format chosen by a `match` is as much a format as a bare one.
+    let rec stringLits (e: SynExpr) =
         match e with
-        | SynExpr.Const(SynConst.String(text, _, _), m) -> Some(text, m)
-        | SynExpr.Paren(SynExpr.Const(SynConst.String(text, _, _), m), _, _, _) -> Some(text, m)
-        | _ -> None
+        | SynExpr.Const(SynConst.String(text, _, _), m) -> [ text, m ]
+        | SynExpr.Paren(inner, _, _, _) -> stringLits inner
+        | SynExpr.IfThenElse(thenExpr = t; elseExpr = el) ->
+            stringLits t @ (el |> Option.map stringLits |> Option.defaultValue [])
+        | SynExpr.Match(clauses = cs) ->
+            [
+                for SynMatchClause(resultExpr = r) in cs do
+                    yield! stringLits r
+            ]
+        | SynExpr.LetOrUse lu -> stringLits lu.Body
+        | SynExpr.Sequential(expr2 = t) -> stringLits t
+        | _ -> []
+
+    let addSpan (m: Range) =
+        let s = offsetAt ft m.StartLine m.StartColumn
+        let e2 = offsetAt ft m.EndLine m.EndColumn
+
+        if s >= 0 && e2 > s then
+            acc.Add(s, e2) |> ignore
 
     let addIfString (e: SynExpr) =
-        match stringLit e with
-        | Some(_, m) ->
-            let s = offsetAt ft m.StartLine m.StartColumn
-            let e2 = offsetAt ft m.EndLine m.EndColumn
-
-            if s >= 0 && e2 > s then
-                acc.Add(s, e2) |> ignore
-        | None -> ()
+        for _, m in stringLits e do
+            addSpan m
 
     /// The name-independent printf rule: a literal carrying a conversion specifier is a
     /// format wherever it is applied, so a wrapper the name list has never heard of is
@@ -1445,9 +1458,9 @@ let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<i
     /// literal that happens to read as a conversion — `logf "%s" "%d"` carves both — which
     /// is one mutant, the cheap side of the registry's standing asymmetry.
     let addIfFormat (e: SynExpr) =
-        match stringLit e with
-        | Some(text, _) when hasPrintfSpecifier text -> addIfString e
-        | _ -> ()
+        for text, m in stringLits e do
+            if hasPrintfSpecifier text then
+                addSpan m
     // ---- printf-wrapper discovery, and the veto that bounds it ----
     // `wrapperIdx` is the discovery: callee name -> the argument POSITIONS a specifier
     // carrying literal was found at. Positional, exactly as the BCL registry is, so a
@@ -1950,6 +1963,21 @@ let private implicitYieldHeadSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) 
         | _ -> ()
 
     acc
+
+/// Spans of every computation expression's body. Row 14's bare `(if …)` form is FS0792 as a
+/// statement of one.
+let private ceBodySpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int * int) list =
+    [
+        for e in exprs do
+            match e with
+            | SynExpr.ComputationExpr _ ->
+                let s = offsetAt ft e.Range.StartLine e.Range.StartColumn
+                let en = offsetAt ft e.Range.EndLine e.Range.EndColumn
+
+                if s >= 0 && en > s then
+                    yield s, en
+            | _ -> ()
+    ]
 
 /// Spans of a query join's relation, the `a = b` of `join x in xs on (a = b)`: the builder
 /// accepts only `=`, `=?`, `?=` and `?=?` there (FS3125), so its operator takes no swap.
@@ -3185,6 +3213,7 @@ type private FileScan =
         CeConstructs: (int * int) list
         ImplicitYieldHeads: HashSet<int * int>
         QueryBodies: (int * int) list
+        CeBodies: (int * int) list
         ShorthandBodies: Dictionary<int, int * Range>
         JoinRelations: HashSet<int * int>
         Annotations: Annotation list
@@ -4150,6 +4179,11 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
 // this row's site IS the statement. `do (…)` is legal in all four positions a
 // sequential head can occupy — plain body, match arm, `seq`/`task` CE, loop body —
 // so the prefix is unconditional rather than CE-detected.
+//
+// Except where the tail goes on on the head's own line, `add n ; true`: there `do` takes the
+// whole rest of the line, `do ((if …) ; true)`, and the sequence becomes `unit`. Outside a
+// computation expression the bare `(if …)` is a statement like any other; inside one the
+// bare form is FS0792 and the `do` form changes the result, so the row is skipped there.
 let private statementRemovalRows (cx: FileScan) (head: SynExpr) (tail: SynExpr) =
     let ft, printers, isInvariant, comprehensions, ceConstructs, whole =
         cx.Ft, cx.Printers, cx.IsInvariant, cx.Comprehensions, cx.CeConstructs, whole cx
@@ -4157,6 +4191,11 @@ let private statementRemovalRows (cx: FileScan) (head: SynExpr) (tail: SynExpr) 
     [
         let hs = offsetAt ft head.Range.StartLine head.Range.StartColumn
         let he = offsetAt ft head.Range.EndLine head.Range.EndColumn
+
+        let within (spans: (int * int) list) =
+            spans |> List.exists (fun (s, e2) -> hs >= s && he <= e2)
+
+        let tailOnHeadLine = tail.Range.StartLine = head.Range.EndLine
 
         match head with
         // `do expr` is a statement keyword, not an expression — the schema would put it
@@ -4166,22 +4205,20 @@ let private statementRemovalRows (cx: FileScan) (head: SynExpr) (tail: SynExpr) 
         // one no assertion inspects, so removing it manufactures a survivor.
         | _ when isDiagnosticStatement printers isInvariant head -> ()
         | _ when hs < 0 || he <= hs -> ()
-        // `do` takes the rest of its line as its body, so `do (…); b` makes `b` part of the
-        // `do`: the sequence turns `unit` and its value is lost with no mutant active.
-        | _ when tail.Range.StartLine = head.Range.EndLine -> ()
         // `[ a; b ]` is a Sequential whose parts are ELEMENTS, not statements.
         | _ when comprehensions |> List.exists (fun (s, e2) -> hs >= s && he <= e2) -> ()
         // …and the head must CONTAIN no CE keyword construct, not merely fail to be one.
         | _ when ceConstructs |> List.exists (fun (s, e2) -> s >= hs && e2 <= he) -> ()
-        | _ when cx.QueryBodies |> List.exists (fun (s, e2) -> hs >= s && he <= e2) -> ()
+        | _ when within cx.QueryBodies -> ()
         // A builder's non-unit line may be a yield, which the `unit` schema would drop.
         | _ when cx.ImplicitYieldHeads.Contains(hs, he) -> ()
+        | _ when tailOnHeadLine && within cx.CeBodies -> ()
         | _ ->
             yield!
                 (whole head.Range [ "()" ] "BlockRemoval"
                  |> List.map (fun c ->
                      { c with
-                         Prefix = "do "
+                         Prefix = if tailOnHeadLine then "" else "do "
                          ElseWrap = ("ignore (", ")")
                      }))
     ]
@@ -4218,6 +4255,118 @@ let private deferredSpans
         acc.Add(b.Start, b.End)
 
     List.ofSeq acc
+
+/// Spans a schema would cost a generic module value its generalization: the right-hand side of a parameterless,
+/// unannotated module-level value, `let constant = { Name = "constant"; Read = fun _ -> 1 }`, with a lambda's body
+/// cut out of it (the second list). A value is generic only when its right-hand side is a generalizable expression
+/// (constants, names, constructors, records, tuples, lists, lambdas) with a type variable in it; an `if` is not one,
+/// so any schema there turns that value into FS0030 at its own name, which no arm's range holds. Recovery then
+/// bisects the file for each such value, and a file of them runs out of budget and reverts whole.
+///
+/// The type variable's source is read from the syntax: a lambda, an empty list or array, `None`. A value whose type
+/// is pinned anyway (a record type with no type parameter) loses its mutants here too, the cheap side of the trade.
+let private generalizableValueSpans
+    (ft: FileText)
+    (parsed: ParsedInput)
+    (exprs: ResizeArray<SynExpr>)
+    : (int * int) list * (int * int) list =
+    let spanOf (m: Range) =
+        let s = offsetAt ft m.StartLine m.StartColumn
+        let e = offsetAt ft m.EndLine m.EndColumn
+        if s >= 0 && e > s then Some(s, e) else None
+
+    let isUpper (id: Ident) =
+        id.idText.Length > 0 && Char.IsUpper id.idText.[0]
+
+    let rec generalizable (e: SynExpr) =
+        match e with
+        | SynExpr.Const _
+        | SynExpr.Null _
+        | SynExpr.Ident _
+        | SynExpr.LongIdent _
+        | SynExpr.Lambda _
+        | SynExpr.MatchLambda _ -> true
+        | SynExpr.Paren(expr = inner) -> generalizable inner
+        | SynExpr.Tuple(exprs = es)
+        | SynExpr.ArrayOrList(exprs = es) -> List.forall generalizable es
+        | SynExpr.ArrayOrListComputed(expr = inner) -> generalizable inner
+        | SynExpr.Sequential(expr1 = a; expr2 = b) -> generalizable a && generalizable b
+        | SynExpr.Record(baseInfo = None; copyInfo = None; recordFields = fields) ->
+            fields
+            |> List.forall (function
+                | SynExprRecordFieldOrSpread.Field(field = SynExprRecordField(expr = v)) ->
+                    Option.forall generalizable v
+                | SynExprRecordFieldOrSpread.Spread _ -> false)
+        | SynExpr.AnonRecd(copyInfo = None; recordFields = fields) ->
+            fields
+            |> List.forall (function
+                | SynExprAnonRecordFieldOrSpread.Field(field = SynExprAnonRecordField(expr = v)) -> generalizable v
+                | SynExprAnonRecordFieldOrSpread.Spread _ -> false)
+        // A union case applied: by the naming convention, as the untyped tier reads `Some` and `Ok`.
+        | SynExpr.App(_, false, SynExpr.Ident id, arg, _) when isUpper id -> generalizable arg
+        | SynExpr.App(_, false, SynExpr.LongIdent(longDotId = SynLongIdent(ids, _, _)), arg, _) when
+            not ids.IsEmpty && isUpper (List.last ids)
+            ->
+            generalizable arg
+        | _ -> false
+
+    let rhs = ResizeArray<int * int>()
+
+    let rec decls (ds: SynModuleDecl list) =
+        for d in ds do
+            match d with
+            | SynModuleDecl.Let(bindings = bs) ->
+                for b in bs do
+                    match b with
+                    | SynBinding(
+                        isMutable = false; headPat = SynPat.Named _; returnInfo = None; isInline = false; expr = e) when
+                        generalizable e
+                        ->
+                        spanOf e.Range |> Option.iter rhs.Add
+                    | _ -> ()
+            | SynModuleDecl.NestedModule(decls = inner) -> decls inner
+            | _ -> ()
+
+    match parsed with
+    | ParsedInput.ImplFile(ParsedImplFileInput(contents = modules)) ->
+        for SynModuleOrNamespace(decls = ds) in modules do
+            decls ds
+    | _ -> ()
+
+    if rhs.Count = 0 then
+        [], []
+    else
+        let inside (s, e) =
+            rhs |> Seq.exists (fun (rs, re) -> s >= rs && e <= re)
+
+        let spansWhere pred =
+            [
+                for x in exprs do
+                    if pred x then
+                        match spanOf x.Range with
+                        | Some sp when inside sp -> yield sp
+                        | _ -> ()
+            ]
+
+        let lambdas =
+            spansWhere (function
+                | SynExpr.Lambda _
+                | SynExpr.MatchLambda _ -> true
+                | _ -> false)
+
+        let sources =
+            spansWhere (function
+                | SynExpr.ArrayOrList(exprs = []) -> true
+                | SynExpr.Ident id -> id.idText = "None" || id.idText = "ValueNone"
+                | _ -> false)
+            @ lambdas
+
+        let generic =
+            rhs
+            |> Seq.filter (fun (rs, re) -> sources |> List.exists (fun (s, e) -> s >= rs && e <= re))
+            |> List.ofSeq
+
+        generic, lambdas
 
 /// What one file's list and array literals may cost in spilled IL locals, by `spillCost`'s estimate.
 ///
@@ -4340,6 +4489,7 @@ let private candidatesInFile
     let namedArgEqs = namedArgEqSpans ft exprs
     let comprehensions = comprehensionSpans ft exprs
     let ceConstructs = ceConstructSpans ft exprs
+    let ceBodies = ceBodySpans ft exprs
 
     let cx =
         {
@@ -4364,6 +4514,7 @@ let private candidatesInFile
             CeConstructs = ceConstructs
             ImplicitYieldHeads = implicitYieldHeadSpans ft exprs
             QueryBodies = queryBodySpans ft exprs
+            CeBodies = ceBodies
             ShorthandBodies = shorthandBodies ft exprs
             JoinRelations = joinRelationSpans ft exprs
             Annotations = annotations
@@ -4474,6 +4625,14 @@ let private candidatesInFile
     // `(List.head c.Muts)` would let two candidates over one span agree on their first
     // replacement and disagree on the rest, and one of them — whichever the walk reached
     // second — would be dropped as a duplicate it is not.
+    |> fun cands ->
+        match generalizableValueSpans ft parsed exprs with
+        | [], _ -> cands
+        | values, lambdas ->
+            let within (spans: (int * int) list) (c: Cand) =
+                spans |> List.exists (fun (s, e) -> c.Start >= s && c.End <= e)
+
+            cands |> List.filter (fun c -> not (within values c) || within lambdas c)
     |> List.distinctBy (fun c -> c.Start, c.End, c.Category, [ for m in c.Muts -> m.OpStart, m.OpEnd, m.NewOp ])
     |> boundSpill ft exprs say
     |> fun (cands, declined) ->
