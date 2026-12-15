@@ -934,11 +934,15 @@ namespace Mutato
                 // test's thread or a flow an earlier run left behind. Disposed, its token throws in
                 // the target's code, and a registration made while it is disposed mid-cancel is
                 // dropped, so the guard never wakes. The old one's timer is stopped instead.
-                var deadline = Stopwatch.GetTimestamp() + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
+                //
+                // A deadline the Stopwatch has passed has fired too, though its timer may not have run yet: a checkpoint
+                // may already have thrown on it, and counts that throw only while the armed deadline has passed.
+                var now = Stopwatch.GetTimestamp();
+                var deadline = now + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
                 var live = _deadlineCts[0];
                 if (_deadlineTs[0] != 0 && live != null)
                 {
-                    if (live.IsCancellationRequested)
+                    if (live.IsCancellationRequested || now > _deadlineTs[0])
                     {
                         deadline = Math.Min(deadline, _deadlineTs[0]);
                     }
@@ -956,7 +960,9 @@ namespace Mutato
 
                     var cts = new CancellationTokenSource();
                     cts.CancelAfter(budgetMs);
-                    _deadlineCts[0] = cts;
+                    // Before the deadline, and released: a checkpoint that reads this source reads this run's
+                    // deadline or 0 after it, never the last run's (see Checkpoint).
+                    Volatile.Write(ref _deadlineCts[0], cts);
                 }
 
                 _deadlineTs[0] = deadline;
@@ -996,10 +1002,13 @@ namespace Mutato
 
         public static void Checkpoint()
         {
+            // The run's source, read before its deadline: an arm within the run may move the deadline forward before
+            // this throw is counted, and the next run's arm replaces the source, so the source says whose throw it is.
+            var owner = Volatile.Read(ref _deadlineCts[0]);
             var d = _deadlineTs[0];
             if (d != 0 && Stopwatch.GetTimestamp() > d)
             {
-                CountFired(null);
+                CountFired(owner);
                 throw new MutationTimeoutException();
             }
         }
@@ -1011,11 +1020,10 @@ namespace Mutato
         /// exception and pass.</summary>
         public static int GuardFiredCount => Volatile.Read(ref _guardFired[0]);
 
-        // Count a guard throw for the run that owns it: only while a deadline is armed and, for an
-        // await guard, only if that deadline is still the one it captured (owner). A checkpoint
-        // (owner null) read the deadline before taking the lock, so it counts only if the armed
-        // deadline has expired too: a checkpoint that saw an earlier run's deadline can't charge a
-        // run armed since, whose deadline is still ahead. A guard of an earlier run that fires late
+        // Count a guard throw for the run that owns it: only while a deadline is armed, and only if
+        // the armed source is still the one the guard captured (owner), so a guard that saw an
+        // earlier run's deadline can't charge a run armed since. With no owner (no source was ever
+        // armed) it counts only if the armed deadline has expired. A guard of an earlier run that fires late
         // (its queued Fire, a leaked chain) changes nothing, and since DisarmDeadline takes the
         // same lock, no count for a run can land after its disarm, where the next run's
         // before-snapshot would see it.
