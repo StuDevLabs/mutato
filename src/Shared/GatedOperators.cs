@@ -23,6 +23,8 @@ internal enum GatedOperator
     DateTimeUnits,
     NumericUnary,
     ForIncrements,
+    WideComparisons,
+    PatternBounds,
 }
 
 internal static class GatedOperators
@@ -42,6 +44,8 @@ internal static class GatedOperators
     public const string DateTimeUnits = "date-time-units";
     public const string NumericUnary = "numeric-unary";
     public const string ForIncrements = "for-increments";
+    public const string WideComparisons = "wide-comparisons";
+    public const string PatternBounds = "pattern-bounds";
 
     /// <summary>Declaration order is the canonical CSV order — the order the CLI emitted
     /// before the set was typed, so <see cref="Csv"/> stays byte-stable against existing
@@ -63,6 +67,8 @@ internal static class GatedOperators
         GatedOperator.DateTimeUnits => DateTimeUnits,
         GatedOperator.NumericUnary => NumericUnary,
         GatedOperator.ForIncrements => ForIncrements,
+        GatedOperator.WideComparisons => WideComparisons,
+        GatedOperator.PatternBounds => PatternBounds,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -95,6 +101,10 @@ internal static class GatedOperators
             "C#: also flip the sign of a numeric operand (-x <-> +x) and drop a bitwise complement (~x -> x), reported as Unary beside !x -> x. Unsigned operands and constants that only convert because they are constant are left alone. Off by default on the noise floor: survivors run at the shipped set's own rate, but on five corpus targets every sign flip it offered was a -1 literal, so it acts as the opt-in numeric-literal operator, and its survivors are -1 sentinels overwritten or guarded before they are read",
         GatedOperator.ForIncrements =>
             "C#: also swap ++ and -- in a for loop's incrementor (for (...; ...; i++) -> i--). Off by default on the value floor: on six corpus targets none of 88 covered survived and four in five died of an index fault or the loop budget rather than a failed assertion, so a kill says the loop ran, which coverage already says. ++ and -- everywhere else (a statement, buf[pos++], if (--refs == 0)) are mutated by default",
+        GatedOperator.WideComparisons =>
+            "C#: also shift the boundary of < <= > >= and negate it where the operands are not primitive numerics: DateTime, DateTimeOffset, TimeSpan, enums, lifted (nullable) operands and user-defined comparison operators, wherever the replacement operator binds. Being measured",
+        GatedOperator.PatternBounds =>
+            "C#: also shift the bound of a relational pattern (is >= 1000 and < 2000 -> is > 1000 and < 2000), wherever the shifted pattern binds. Being measured",
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -109,7 +119,8 @@ internal static class GatedOperators
         GatedOperator.ForceConditionals or GatedOperator.PatternConstants => true,
         GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval or GatedOperator.CallRemoval
             or GatedOperator.LinqUnwrap or GatedOperator.MathMethods or GatedOperator.DateTimeUnits
-            or GatedOperator.NumericUnary or GatedOperator.ForIncrements => frontEnd == InstrumentationFrontEnd.Csc,
+            or GatedOperator.NumericUnary or GatedOperator.ForIncrements or GatedOperator.WideComparisons
+            or GatedOperator.PatternBounds => frontEnd == InstrumentationFrontEnd.Csc,
         _ => frontEnd == InstrumentationFrontEnd.Fsc,
     };
 

@@ -1,3 +1,4 @@
+using Mutato;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -85,6 +86,13 @@ sealed partial class SchemataRewriter
             ops.RemoveAll(op => !UserOperatorSwapBinds(node, op));
         }
 
+        var wideKind = "";
+        if (category == "Comparison" && IsWideComparison(node))
+        {
+            ops.RemoveAll(op => !WideComparisonBinds(node, op));
+            wideKind = $" [{WideKind(node)}]";
+        }
+
         if (ops.Count == 0 && bitwiseOps.Count == 0)
         {
             return rewritten;
@@ -99,7 +107,7 @@ sealed partial class SchemataRewriter
             .Select(m => (
                 m.Item1,
                 (ExpressionSyntax)BinaryExpression(m.op, m.Item3, m.Item4),
-                $"{node.OperatorToken.Text}  ->  {OpText(m.op)}",
+                $"{node.OperatorToken.Text}  ->  {OpText(m.op)}{(m.Item1 == category ? wideKind : "")}",
                 $"{node.Left} {OpText(m.op)} {node.Right}")).ToList();
         return Schemata(node, rewritten, mutants);
     }
@@ -202,7 +210,11 @@ sealed partial class SchemataRewriter
         var rt = _model.GetTypeInfo(node.Right).ConvertedType;
         if (!(IsNumeric(lt) && IsNumeric(rt)))
         {
-            return ("", new());
+            // A relational swap keeps the expression's type, so past the primitive numerics it
+            // needs only the replacement operator to bind (MutateBinary asks, per swap).
+            return _gated.Contains(GatedOperator.WideComparisons) && ComparisonSwaps(node.Kind()) is { } wide
+                ? ("Comparison", wide)
+                : ("", new());
         }
 
         return node.Kind() switch
@@ -212,29 +224,62 @@ sealed partial class SchemataRewriter
             SyntaxKind.MultiplyExpression => ("Arithmetic", new() { SyntaxKind.DivideExpression }),
             SyntaxKind.DivideExpression => ("Arithmetic", new() { SyntaxKind.MultiplyExpression }),
             SyntaxKind.ModuloExpression => ("Arithmetic", new() { SyntaxKind.MultiplyExpression }),
-            // Relational: boundary shift + negation (Stryker-principled, symmetric).
-            SyntaxKind.LessThanExpression => ("Comparison", new()
-                {
-                    SyntaxKind.LessThanOrEqualExpression,
-                    SyntaxKind.GreaterThanOrEqualExpression
-                }),
-            SyntaxKind.LessThanOrEqualExpression => ("Comparison", new()
-                {
-                    SyntaxKind.LessThanExpression,
-                    SyntaxKind.GreaterThanExpression
-                }),
-            SyntaxKind.GreaterThanExpression => ("Comparison", new()
-                {
-                    SyntaxKind.GreaterThanOrEqualExpression,
-                    SyntaxKind.LessThanOrEqualExpression
-                }),
-            SyntaxKind.GreaterThanOrEqualExpression => ("Comparison", new()
-                {
-                    SyntaxKind.GreaterThanExpression,
-                    SyntaxKind.LessThanExpression
-                }),
+            _ when ComparisonSwaps(node.Kind()) is { } swaps => ("Comparison", swaps),
             _ => ("", new())
         };
+    }
+
+    // Relational: boundary shift + negation (Stryker-principled, symmetric).
+    private static List<SyntaxKind>? ComparisonSwaps(SyntaxKind kind) => kind switch
+    {
+        SyntaxKind.LessThanExpression =>
+            [SyntaxKind.LessThanOrEqualExpression, SyntaxKind.GreaterThanOrEqualExpression],
+        SyntaxKind.LessThanOrEqualExpression => [SyntaxKind.LessThanExpression, SyntaxKind.GreaterThanExpression],
+        SyntaxKind.GreaterThanExpression =>
+            [SyntaxKind.GreaterThanOrEqualExpression, SyntaxKind.LessThanOrEqualExpression],
+        SyntaxKind.GreaterThanOrEqualExpression => [SyntaxKind.GreaterThanExpression, SyntaxKind.LessThanExpression],
+        _ => null,
+    };
+
+    // A comparison outside the primitive numerics: built-in operators (enums, lifted numerics,
+    // pointers) come in full sets of four, so any swap binds; a user-defined one (DateTime,
+    // TimeSpan, a domain type) need only declare < with > and <= with >=, so the swap must bind
+    // to an operator whose result keeps the expression's type. Dynamic binds at run time: left alone.
+    private bool IsWideComparison(BinaryExpressionSyntax node) =>
+        ComparisonSwaps(node.Kind()) is not null
+        && !(IsNumeric(_model.GetTypeInfo(node.Left).ConvertedType)
+            && IsNumeric(_model.GetTypeInfo(node.Right).ConvertedType));
+
+    private bool WideComparisonBinds(BinaryExpressionSyntax node, SyntaxKind op) =>
+        _model.GetSymbolInfo(node).Symbol switch
+        {
+            _ when _model.GetTypeInfo(node).Type is not { SpecialType: SpecialType.System_Boolean } => false,
+            IMethodSymbol { MethodKind: MethodKind.BuiltinOperator } => true,
+            IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator } => UserOperatorSwapBinds(node, op),
+            _ => false,
+        };
+
+    // Measurement only: the operand family a wide comparison was offered on.
+    private string WideKind(BinaryExpressionSyntax node)
+    {
+        var t = _model.GetTypeInfo(node.Left).ConvertedType;
+        var lifted = t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
+        if (lifted)
+        {
+            t = ((INamedTypeSymbol)t!).TypeArguments[0];
+        }
+
+        var kind = t switch
+        {
+            { SpecialType: SpecialType.System_DateTime } => "time",
+            { ContainingNamespace.Name: "System", Name: "DateTimeOffset" or "TimeSpan" or "DateOnly" or "TimeOnly" }
+                => "time",
+            { TypeKind: TypeKind.Enum } => "enum",
+            _ when IsNumeric(t) => "numeric",
+            _ when IsUserDefinedOperator(node) => "user",
+            _ => "other",
+        };
+        return lifted ? kind + "?" : kind;
     }
 
     // & <-> | is the same swap on every operand type, but on integers and flags enums (nullable or not) it is a bit

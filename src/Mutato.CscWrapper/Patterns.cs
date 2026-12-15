@@ -170,7 +170,7 @@ sealed partial class SchemataRewriter
         foreach (var s in slots)
         {
             var i = node.Arms.IndexOf(a => a.Pattern.Span.Contains(s.Target.Span));
-            if (!Binds(s.Target, s.Replacement))
+            if (!Binds(s.Target, s.Replacement) || BoundTakenEarlier(s))
             {
                 continue;
             }
@@ -209,7 +209,7 @@ sealed partial class SchemataRewriter
         foreach (var s in slots)
         {
             var i = labels.FindIndex(l => l.Span.Contains(s.Target.Span));
-            if (!Binds(s.Target, s.Replacement))
+            if (!Binds(s.Target, s.Replacement) || BoundTakenEarlier(s))
             {
                 continue;
             }
@@ -264,6 +264,17 @@ sealed partial class SchemataRewriter
             }
         }
 
+        if (_gated.Contains(GatedOperator.PatternBounds))
+        {
+            foreach (var r in root.DescendantNodesAndSelf().OfType<RelationalPatternSyntax>())
+            {
+                if (ShiftedBound(r) is { } shifted)
+                {
+                    yield return shifted;
+                }
+            }
+        }
+
         if (!_gated.Contains(GatedOperator.PatternConstants))
         {
             yield break;
@@ -281,6 +292,40 @@ sealed partial class SchemataRewriter
             }
         }
     }
+
+    // The relational pattern's boundary moved onto or off its constant: `>= C` <-> `> C`,
+    // `<= C` <-> `< C`. The shift can empty a pattern (`<= 0` on a uint, `>= 1 and <= 1`) or
+    // subsume a later arm, so every one is bound on its own (Binds) before it is offered.
+    private static PatternSlot? ShiftedBound(RelationalPatternSyntax r)
+    {
+        var (kind, text) = r.OperatorToken.Kind() switch
+        {
+            SyntaxKind.LessThanToken => (SyntaxKind.LessThanEqualsToken, "<="),
+            SyntaxKind.LessThanEqualsToken => (SyntaxKind.LessThanToken, "<"),
+            SyntaxKind.GreaterThanToken => (SyntaxKind.GreaterThanEqualsToken, ">="),
+            SyntaxKind.GreaterThanEqualsToken => (SyntaxKind.GreaterThanToken, ">"),
+            _ => (SyntaxKind.None, ""),
+        };
+        if (kind == SyntaxKind.None)
+        {
+            return null;
+        }
+
+        var op = r.OperatorToken;
+        var shifted = r.WithOperatorToken(Token(op.LeadingTrivia, kind, op.TrailingTrivia));
+        return new(r, shifted, "Comparison", $"is {op.Text}  ->  is {text}");
+    }
+
+    // A shifted bound changes its arm only where the bounded value is the constant itself. With
+    // the constant in the bound's place, the arm matches just those inputs (or more, under an
+    // `or`); if an earlier arm already takes them all, that arm is subsumed (CS8510, CS8120) and
+    // the shift is equivalent. Under `not` the constant would match the complement: not asked.
+    private bool BoundTakenEarlier(PatternSlot s) =>
+        s is { Category: "Comparison", Target: RelationalPatternSyntax r }
+        && !r.Ancestors().TakeWhile(a => a is not (SwitchExpressionArmSyntax or SwitchLabelSyntax))
+            .Any(a => a.IsKind(SyntaxKind.NotPattern))
+        && AddedErrors(r, ConstantPattern(r.Expression.WithoutTrivia()).WithTriviaFrom(r)) is { } added
+        && (added.Contains("CS8510") || added.Contains("CS8120"));
 
     // A constant, or an `or` of constants, possibly parenthesised.
     private static bool ConstantsOnly(PatternSyntax p) => p switch
@@ -417,6 +462,11 @@ sealed partial class SchemataRewriter
     // combinators and exotic input types.
     private bool IsPatternSlotBinds(IsPatternExpressionSyntax node, PatternSlot s)
     {
+        if (s.Category == "Comparison")
+        {
+            return Binds(s.Target, s.Replacement);
+        }
+
         if (s.Target == node.Pattern)
         {
             var srcType = _model.GetTypeInfo(node.Expression).Type;
@@ -653,7 +703,11 @@ sealed partial class SchemataRewriter
     // are not errors here: the mutated build runs with /warn:0 /warnaserror- (Program.cs).
     // A primary constructor's base argument (`class D(Mask a, Mask b) : B(a | b)`) belongs to
     // no member, so the type it sits in is bound instead.
-    private bool Binds(SyntaxNode target, SyntaxNode replacement)
+    private bool Binds(SyntaxNode target, SyntaxNode replacement) =>
+        AddedErrors(target, replacement) is { Count: 0 };
+
+    // The errors the replacement adds to its member, by id; null when it sits in no member.
+    private HashSet<string>? AddedErrors(SyntaxNode target, SyntaxNode replacement)
     {
         var member = target.Ancestors().OfType<MemberDeclarationSyntax>()
             .FirstOrDefault(m => m is not BaseTypeDeclarationSyntax and not BaseNamespaceDeclarationSyntax)
@@ -662,7 +716,7 @@ sealed partial class SchemataRewriter
                 : null);
         if (member is null)
         {
-            return false;
+            return null;
         }
 
         var tree = target.SyntaxTree;
@@ -680,7 +734,7 @@ sealed partial class SchemataRewriter
             _memberErrors[member] = before;
         }
 
-        return Errors(model.GetDiagnostics(span)).IsSubsetOf(before);
+        return Errors(model.GetDiagnostics(span)).Except(before).Select(e => e.Item1).ToHashSet();
     }
 
     private readonly Dictionary<SyntaxNode, HashSet<(string, string)>> _memberErrors = new();
