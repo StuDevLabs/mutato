@@ -3,6 +3,9 @@
 Issue #989. Branch `wait-cause-spike`. December 14–15, 2026, stu-devbox (16 cores, 27 GB, shared with other sessions:
 load 1–18 during the "quiet" runs).
 
+**Status: no-go (2026-12-15).** Only this write-up and the scripts in `experiments/E989_WaitCause/` are kept. The
+prototype was removed before merge; it is in commit `c419f048` on PR #990.
+
 **Verdict: no-go.** The woven runtime can see whether anything in a worker is still moving when a held kill fires,
 and cheaply. On a quiet box, "nothing moving" picks out most of Kevlar's and DedicatedThreadPool's real hangs. But it
 fails both halves of the go bar:
@@ -47,9 +50,9 @@ A prototype behind `MUTATO_WAIT_CAUSE` (kill switch, off by default, so no `Verd
   That read is the ground truth here.
 - **Not built:** a settling path in the CLI. The data below says no rule earns one.
 
-Scripts and all run data are in `~/.cache/wait-cause-spike/`: `bin/analyze.py` joins each held kill with its worker's
-samples and its alone verdict, `bin/simulate.py` replays main's alone pass, `bin/report.py` prints the tables and
-`bin/cost.py` the sampler's cost. Runs are in `runs/<suite>-<all|load>-<n>.{log,json,trace.jsonl,wait/}`.
+Scripts are in `experiments/E989_WaitCause/`: `analyze.py` joins each held kill with its worker's samples and its
+alone verdict, `simulate.py` replays main's alone pass, `report.py` prints the tables and `cost.py` the sampler's
+cost. Run data is in `~/.cache/wait-cause-spike/runs/<suite>-<all|load>-<n>.{log,json,trace.jsonl,wait/}`.
 
 ## Method
 

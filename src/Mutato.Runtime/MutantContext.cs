@@ -57,8 +57,6 @@ namespace Mutato
         private static readonly HashSet<string>[] _reachTests; // box: the tests it ran in; null = not tracked
         private static readonly int[] _reachHits; // its hits since BeginReach, counted up to ReachHitCap
         private static readonly long[] _mutantTicks; // the active mutant's code running, for the spin watch
-        private static readonly long[] _waitCause; // the wait-cause spike's counters (WaitCause*), off unless _waitOn
-        private static readonly bool[] _waitOn;
         private static readonly int[] _typeInitActive; // type initializers running now, process-wide
         // ... on this async flow: work a type initializer starts and waits for (Task.Run, Parallel.For) runs under it too
         private static readonly AsyncLocal<int> _typeInitDepth;
@@ -159,12 +157,6 @@ namespace Mutato
                     cells["MutantTicks"] = new long[1];
                 }
 
-                if (!cells.ContainsKey("WaitCause"))
-                {
-                    cells["WaitCause"] = new long[WaitCauseSlots];
-                    cells["WaitCauseOn"] = new bool[1];
-                }
-
                 if (!cells.ContainsKey("TypeInitActive"))
                 {
                     cells["TypeInitActive"] = new int[1];
@@ -195,8 +187,6 @@ namespace Mutato
             _reachTests = (HashSet<string>[])cells["ReachTests"];
             _reachHits = (int[])cells["ReachHits"];
             _mutantTicks = (long[])cells["MutantTicks"];
-            _waitCause = (long[])cells["WaitCause"];
-            _waitOn = (bool[])cells["WaitCauseOn"];
             _typeInitActive = (int[])cells["TypeInitActive"];
             _typeInitDepth = (AsyncLocal<int>)cells["TypeInitFlow"];
             _typeInitMarked = (bool[][])cells["TypeInitMarked"];
@@ -386,42 +376,6 @@ namespace Mutato
         /// few ticks on threads racing each other can be lost: it is read as a rate, how fast the mutant's code is
         /// running, which tells a mutant that spins from a lane busy with the suite's own threads.</summary>
         public static long MutantTicks => Volatile.Read(ref _mutantTicks[0]);
-
-        // ---- Wait-cause spike (#989) ----------------------------------------
-        // Counters a worker samples to tell a run parked with nothing moving from one only slow on a busy box. Off
-        // unless the agent sets WaitCauseOn, and then counted only where a mutant is active: guarded calls (every
-        // 64th per thread, as the checkpoint is paced), guarded waits that parked (the task incomplete at the guard),
-        // and how those ended: the task completed (a resume, with its time), or the deadline fired.
-        private const int WaitCalls = 0, WaitParks = 1, WaitEnds = 2, WaitResumes = 3, WaitLastResumeTs = 4;
-        private const int WaitCauseSlots = 5;
-
-        /// <summary>Turns the wait-cause counters on, process-wide.</summary>
-        public static bool WaitCauseOn
-        {
-            get => _waitOn[0]; set => _waitOn[0] = value;
-        }
-
-        /// <summary>The wait-cause counters: guarded calls / 64, guarded waits parked, ended (resumed or fired),
-        /// resumed, and the Stopwatch timestamp of the latest resume (0 for none).</summary>
-        public static void WaitCauseRead(out long calls, out long parks, out long ends, out long resumes,
-            out long lastResumeTs)
-        {
-            calls = Volatile.Read(ref _waitCause[WaitCalls]);
-            parks = Volatile.Read(ref _waitCause[WaitParks]);
-            ends = Volatile.Read(ref _waitCause[WaitEnds]);
-            resumes = Volatile.Read(ref _waitCause[WaitResumes]);
-            lastResumeTs = Volatile.Read(ref _waitCause[WaitLastResumeTs]);
-        }
-
-        /// <summary>The armed deadline's source, whose CancelAfter timer is mutato's own.</summary>
-        public static object WaitCauseDeadlineSource => _deadlineCts[0];
-
-        private static void WaitResumed()
-        {
-            Interlocked.Increment(ref _waitCause[WaitEnds]);
-            Interlocked.Increment(ref _waitCause[WaitResumes]);
-            Volatile.Write(ref _waitCause[WaitLastResumeTs], Stopwatch.GetTimestamp());
-        }
 
         /// <summary>True once the active mutant's point has run <see cref="ReachHitCap"/> times since
         /// <see cref="BeginReach"/>: <see cref="ReachedTests"/> may miss tests it ran in after that.</summary>
@@ -1155,27 +1109,12 @@ namespace Mutato
                 return;
             }
 
-            var counted = _waitOn[0];
-            if (counted)
-            {
-                Interlocked.Increment(ref _waitCause[WaitParks]);
-            }
-
             try
             {
                 task.Wait(cts.Token);
-                if (counted)
-                {
-                    WaitResumed();
-                }
             }
             catch (OperationCanceledException)
             {
-                if (counted)
-                {
-                    Interlocked.Increment(ref _waitCause[WaitEnds]);
-                }
-
                 // The deadline's token, not the task (whose own cancellation is an
                 // AggregateException). If the task got there too, the caller sees its outcome.
                 if (!task.IsCompleted)
@@ -1187,10 +1126,6 @@ namespace Mutato
             catch (AggregateException)
             {
                 // The task's own fault or cancellation: the caller's wait rethrows it as it was.
-                if (counted)
-                {
-                    WaitResumed();
-                }
             }
         }
 
@@ -1217,10 +1152,6 @@ namespace Mutato
             {
                 _owner = owner;
                 _source = task;
-                if (_waitOn[0])
-                {
-                    Interlocked.Increment(ref _waitCause[WaitParks]);
-                }
                 _deadline = owner.Token.Register(s => ((GuardPromise<T>)s).Fire(), this);
                 // Cancellable by the deadline: once it fires (and Fire completes the promise), the
                 // forwarding continuation is removed from the task, so a task that never completes (a
@@ -1255,11 +1186,6 @@ namespace Mutato
                         return;
                     }
 
-                    if (_waitOn[0])
-                    {
-                        Interlocked.Increment(ref _waitCause[WaitEnds]);
-                    }
-
                     CountFired(p._owner);
                     p.TrySetException(new MutationTimeoutException());
                 }, this);
@@ -1269,11 +1195,6 @@ namespace Mutato
                 if (Interlocked.CompareExchange(ref _won, 1, 0) != 0)
                 {
                     return; // the deadline won
-                }
-
-                if (_waitOn[0])
-                {
-                    WaitResumed();
                 }
 
                 _deadline.Dispose();
@@ -1423,11 +1344,6 @@ namespace Mutato
             // long-lived warm thread can pass int.MaxValue calls. The low six bits wrap cleanly.
             if ((unchecked(++_guardTick) & 63) == 0)
             {
-                if (_waitOn[0])
-                {
-                    _waitCause[WaitCalls]++;
-                }
-
                 Checkpoint();
             }
 

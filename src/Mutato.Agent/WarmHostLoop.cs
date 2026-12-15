@@ -403,7 +403,6 @@ internal static class WarmHostLoop
         // or not the recheck is on: with it off, the orchestrator still keeps such a survivor out of the history.
         MutantContext.BeginReach(perTest: true);
         CarriedExceptions.BeginRun(cmd.MutantId);
-        WaitCause.Begin(cmd.MutantId);
         // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on
         // INACTIVITY (silence) instead of waiting out the full total budget.
         long prgLast = 0;
@@ -435,10 +434,6 @@ internal static class WarmHostLoop
             // below tells the orchestrator so (an idle heartbeat), so neither clock reads set-up
             // or teardown as a hang.
             using var cts = new CancellationTokenSource(Timeout.InfiniteTimeSpan, time);
-            WaitCause.RunSource = cts;
-            using var waitCancelled = WaitCause.On
-                ? cts.Token.Register(() => WaitCause.Sample(cmd.MutantId, 'c', -1))
-                : default;
             var gate = new object();
             // Under gate: begun once the first test starts; poisoned once a bail or an overstay has cut the run
             // short, whose deadline must stand; stopped once the run is over, so nothing re-arms after the disarm.
@@ -603,7 +598,6 @@ internal static class WarmHostLoop
                     {
                         await Task.Delay(TimeSpan.FromMilliseconds(100), time, wdStop.Token).ConfigureAwait(false);
                         var now = Clock.NowMs(time);
-                        var waitSample = -1;
                         // No test running: set-up, teardown or the gap between classes, which is not silence.
                         // Checked and written under the gate, so a start can't slip between them and be outdated.
                         lock (gate)
@@ -620,13 +614,7 @@ internal static class WarmHostLoop
                             {
                                 ticksLast = now;
                                 WorkerProtocol.Ticks(ipc, cmd.MutantId, now, MutantContext.MutantTicks);
-                                waitSample = running.Count;
                             }
-                        }
-
-                        if (waitSample >= 0)
-                        {
-                            WaitCause.Sample(cmd.MutantId, 't', waitSample);
                         }
 
                         foreach (var kv in inflight)
@@ -653,14 +641,11 @@ internal static class WarmHostLoop
                                     WorkerProtocol.Overstay(ipc, cmd.MutantId, kv.Key);
                                 }
                             }
-                            WaitCause.Sample(cmd.MutantId, 'o', inflight.Count);
                             Poison();
                             await Task.Delay(TimeSpan.FromMilliseconds(500), time).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
                             {
                                 onOverstayExit?.Invoke();
-                                WaitCause.Sample(cmd.MutantId, 'x', inflight.Count);
-                                WaitCause.End(cmd.MutantId, -1, -1, false, false);
                                 Environment.Exit(WorkerExit.Overstay);
                             }
 
@@ -733,7 +718,6 @@ internal static class WarmHostLoop
         int carriedFrom = CarriedExceptions.EndRun();
         var runMs = time.GetElapsedTime(commandStarted).TotalMilliseconds;
         var guardKill = guardFirst && failed > 0 && !cancelled;
-        WaitCause.End(cmd.MutantId, rsink.Passed, failed, cancelled, guardKill);
         var reach = cmd.MutantId == 0 ? Reach.Ran : ReachOf(rsink);
         var messageHash = rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null;
 
