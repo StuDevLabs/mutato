@@ -159,6 +159,16 @@ public static class Harness
         psi.Environment["TESTINGPLATFORM_TELEMETRY_OPTOUT"] = "1";
         psi.Environment["DiffEngine_Disabled"] = "true";
         psi.Environment["Verify_DisableClipboard"] = "true";
+        // CI runs this suite in GitHub Actions: a fixture run would write its section into the suite's own job summary.
+        foreach (var gitHub in (string[])[
+            "GITHUB_ACTIONS",
+            "GITHUB_STEP_SUMMARY",
+            "ACTIONS_RUNTIME_TOKEN",
+            "ACTIONS_RESULTS_URL"
+        ])
+        {
+            psi.Environment.Remove(gitHub);
+        }
         foreach (var (k, v) in env ?? new Dictionary<string, string>())
         {
             psi.Environment[k] = v;

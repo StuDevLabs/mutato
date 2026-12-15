@@ -1,0 +1,42 @@
+using System.Text.RegularExpressions;
+
+namespace Engine.Tests;
+
+/// <summary>
+/// A run in GitHub Actions appends its section to the job summary without being asked: the score, the survivors
+/// linked to their lines, and, with no runtime token to upload the report, the tip that says how.
+/// </summary>
+[NotInParallel("fixture-copy:GitHubSummary")]
+public class GitHubSummaryTests
+{
+    [Test]
+    public async Task A_run_in_GitHub_Actions_appends_its_section_to_the_job_summary()
+    {
+        var fx = Harness.CopyFixture("KnownVerdicts", "github-summary-fixture");
+        var summary = Path.Combine(Harness.ScratchDir("github-summary"), "summary.md");
+        File.WriteAllText(summary, "An earlier step's section.\n\n");
+
+        var r = Harness.MutateIn(fx, new Dictionary<string, string>
+        {
+            ["GITHUB_ACTIONS"] = "true",
+            ["GITHUB_STEP_SUMMARY"] = summary,
+            ["GITHUB_SERVER_URL"] = "https://github.com",
+            ["GITHUB_REPOSITORY"] = "acme/fixture",
+            ["GITHUB_SHA"] = "abc123",
+            ["GITHUB_WORKSPACE"] = fx,
+        },
+            "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
+            "--test-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+            "--workers", "2");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because(r.Merged);
+        var md = File.ReadAllText(summary);
+        await Assert.That(md).StartsWith("An earlier step's section.");
+        await Assert.That(Regex.IsMatch(md, @"^### \S+ Mutato: \d+\.\d% — KnownVerdicts\.dll$", RegexOptions.Multiline))
+            .IsTrue().Because(md);
+        await Assert.That(md).Contains("https://github.com/acme/fixture/blob/abc123/KnownVerdicts/Verdicts.cs#L");
+        await Assert.That(md).Contains("| KnownVerdicts/Verdicts.cs | ");
+        await Assert.That(md).Contains("https://mutato.dev/docs/ci/#the-report-as-an-artifact");
+    }
+}

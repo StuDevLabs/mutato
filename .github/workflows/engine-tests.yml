@@ -360,3 +360,30 @@ jobs:
           path: ${{ env.REPORT_DIR }}/${{ env.MERGED_REPORT }}
           archive: false
           if-no-files-found: ignore
+
+  # Mutato on its own sample, as a user's workflow runs it (web/src/content/docs/docs/ci.md): the run's section of
+  # this job's summary, and the HTML report uploaded as an artifact and linked from it.
+  job-summary:
+    name: job summary (sample)
+    if: ${{ github.event_name != 'schedule' }}
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN);
+            core.exportVariable('ACTIONS_RESULTS_URL', process.env.ACTIONS_RESULTS_URL);
+
+      - name: Mutation test the sample
+        run: >-
+          dotnet run --project src/Mutato.Cli -c Debug --
+          --project sample/SampleLib/SampleLib.csproj
+          --test-project sample/SampleLib.Tests/SampleLib.Tests.csproj
+          --plain
