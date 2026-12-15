@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Engine.Tests;
 
@@ -334,18 +335,32 @@ public class VsTestHostTests
         await Assert.That(killRuns.Max(s => (int)s["failed"]!)).IsLessThanOrEqualTo(30);
     }
 
+    /// <summary>The fixture's MSTest.Sdk, swapped for <paramref name="sdk"/> in a copy when one is given. The fixture
+    /// takes every MSTest release; 4.4.1 is the last before MSTest cleared a stop left by an earlier run itself, so
+    /// the native host clears it by reflection there.</summary>
     [Test, NotInParallel("fixture:MsTestMtpHost")]
-    [Arguments("vstest")]
-    [Arguments("mtp")]
-    public async Task MSTest_on_MTP_can_use_either_host(string host)
+    [Arguments("vstest", null)]
+    [Arguments("mtp", null)]
+    [Arguments("mtp", "4.4.1")]
+    public async Task MSTest_on_MTP_can_use_either_host(string host, string? sdk)
     {
-        Harness.CleanFixture("MsTestMtpHost");
-        var fx = Harness.Fixture("MsTestMtpHost");
-        var scratch = Harness.ScratchDir($"mstest-mtp-host-{host}");
+        string fx;
+        if (sdk is null)
+        {
+            Harness.CleanFixture("MsTestMtpHost");
+            fx = Harness.Fixture("MsTestMtpHost");
+        }
+        else
+        {
+            fx = Harness.CopyFixture("MsTestMtpHost", $"mstest-mtp-host-{host}-sdk-{sdk}");
+            WithMSTestSdk(fx, sdk);
+        }
+
+        var scratch = Harness.ScratchDir($"mstest-mtp-host-{host}{(sdk is null ? "" : "-" + sdk)}");
         var report = Path.Combine(scratch, "report.json");
         var traceFile = Path.Combine(scratch, "trace.jsonl");
 
-        var r = Harness.Mutate("MsTestMtpHost",
+        var r = Harness.MutateIn(fx,
             new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
             "--project", Path.Combine(fx, "MsTestMtpHost", "MsTestMtpHost.csproj"),
             "--test-project", Path.Combine(fx, "MsTestMtpHost.Tests", "MsTestMtpHost.Tests.csproj"),
@@ -405,12 +420,19 @@ public class VsTestHostTests
         await Assert.That(killRuns).Contains(s => (bool?)s["replay_passed"] == true).Because(r.Merged);
     }
 
+    private static void WithMSTestSdk(string root, string version)
+    {
+        var tests = Path.Combine(root, "MsTestMtpHost.Tests", "MsTestMtpHost.Tests.csproj");
+        File.WriteAllText(tests,
+            Regex.Replace(File.ReadAllText(tests), @"Sdk=""MSTest\.Sdk/[^""]+""", $"Sdk=\"MSTest.Sdk/{version}\""));
+    }
+
     [Test, NotInParallel("fixture:MsTestMtpHost")]
     public async Task MSTest_on_older_MTP_requires_the_compatibility_host()
     {
         var root = Harness.CopyFixture("MsTestMtpHost", "mstest-before-blocking-consumer");
         var tests = Path.Combine(root, "MsTestMtpHost.Tests", "MsTestMtpHost.Tests.csproj");
-        File.WriteAllText(tests, File.ReadAllText(tests).Replace("MSTest.Sdk/4.3.3", "MSTest.Sdk/4.0.0"));
+        WithMSTestSdk(root, "4.0.0");
         string[] args =
         [
             "--project", Path.Combine(root, "MsTestMtpHost", "MsTestMtpHost.csproj"),
