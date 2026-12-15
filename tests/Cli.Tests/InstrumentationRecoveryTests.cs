@@ -216,7 +216,7 @@ public class InstrumentationRecoveryTests
         });
 
         await Assert.That(rec.ExcludedSaid(invariants: false)).IsEqualTo(
-            "12 mutants excluded by exclude-operators; 4 mutants disabled by comments, reported as ignored");
+            "12 mutants excluded by exclude-operators; 4 mutants disabled by comments");
         var lines = rec.BuildLines().ToList();
         await Assert.That(lines[1]).IsEqualTo(
             "  ! disable comment A.cs:1: `// mutation disable linq` leaves no mutant out");

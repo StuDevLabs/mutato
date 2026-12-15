@@ -190,8 +190,8 @@ A disabled mutant is never run and isn't in the score. The reports list it as
 Ignored, with the comment's reason as its `statusReason` in the JSON report.
 
 The build summary counts what these left out, for example `not mutated: 20 types
-excluded by [ExcludeFromCodeCoverage]; 47 files excluded by exclude-files; 6 mutants disabled by comments, reported
-as ignored`. When they leave no mutants at all, the run stops before the baseline and the same count says why. It
+excluded by [ExcludeFromCodeCoverage]; 47 files excluded by exclude-files; 6 mutants disabled by comments`. When
+they leave no mutants to run at all, the run stops before the baseline, with no report, and the same count says why. It
 also warns about each comment that did nothing: a `disable` that left no mutant out, a `restore` with nothing to
 restore, an end-of-line comment that ends no statement, or an operator name mutato doesn't know.
 

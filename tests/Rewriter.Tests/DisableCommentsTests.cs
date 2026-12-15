@@ -223,6 +223,60 @@ public partial class DisableCommentsTests
     }
 
     [Test]
+    public async Task An_end_of_line_comment_after_a_braceless_else_covers_only_its_statement()
+    {
+        var r = Snippets.Rewrite("""
+            namespace Probe
+            {
+                public static class E
+                {
+                    private static int _n;
+
+                    public static void Branch(int a, int max)
+                    {
+                        if (a > max)
+                        {
+                            _n = a - 1;
+                        }
+                        else
+                            _n = a + 1; // mutation disable : the else is cosmetic
+                    }
+                }
+            }
+            """);
+
+        await Assert.That(Disabled(r, "Branch")).IsEquivalentTo([
+                "_n = a + 1; // mutation disable : the else is cosmetic"
+            ])
+            .Because(r.Dump());
+        await Assert.That(r.In("Branch").Where(m => m.Disabled is null).Select(m => m.Category)).Contains("Comparison")
+            .Because(r.Dump());
+    }
+
+    [Test]
+    public async Task A_comment_on_an_excluded_operator_is_not_warned_about()
+    {
+        var r = Snippets.Rewrite("""
+            namespace Probe
+            {
+                public static class X
+                {
+                    public static int Add(int a, int b)
+                    {
+                        // Stryker disable once Arithmetic : migrated
+                        return a + b;
+                    }
+                }
+            }
+            """, excludeOperators: [
+            "Arithmetic"
+        ]);
+
+        await Assert.That(r.Recovery.Warnings).IsEmpty();
+        await Assert.That(r.Catalog.Where(m => m.Category == "Arithmetic")).IsEmpty();
+    }
+
+    [Test]
     public async Task Mutation_disables_add_up_until_a_restore()
     {
         var r = Snippets.Rewrite(Mutation);

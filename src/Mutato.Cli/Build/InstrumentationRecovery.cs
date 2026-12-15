@@ -138,7 +138,7 @@ internal sealed record InstrumentationRecovery(
         }
         if (Counted(Exclusions.DisableComment) is { Length: > 0 } comments)
         {
-            said.Add($"{comments} disabled by comments, reported as ignored");
+            said.Add($"{comments} disabled by comments");
         }
         if (invariants && Counted(Exclusions.Invariant) is { Length: > 0 } invariant)
         {

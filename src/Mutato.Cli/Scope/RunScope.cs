@@ -35,11 +35,13 @@ internal static class RunScope
             SetupLog.Fact(SetupFact.Scope,
                 $"  --since {plan.Since}: {catalog.Count} of {total} mutants intersect the changed lines",
                 $"{catalog.Count:N0} of {total:N0} mutants intersect lines changed since {RunCards.Esc(plan.Since!)}");
-            if (catalog.Count == 0 && !plan.BaselineOnly)
+            if (catalog.All(m => m.Disabled is not null) && !plan.BaselineOnly)
             {
                 // What the build left out explains an empty run only when the build itself had nothing; mutants the
                 // changed lines miss are not its doing.
-                stop = SinceNothingToMutate(plan, "no mutants in the changed lines",
+                stop = SinceNothingToMutate(plan,
+                    catalog.Count == 0 ? "no mutants in the changed lines"
+                        : "only mutants disabled by comments in the changed lines",
                     GeneratedInScope(GeneratedSkips(builds), plan.Files, plan.ExcludeFiles, sinceScope.ChangedFiles),
                     total == 0 ? Excluded(builds) : null);
                 return catalog;

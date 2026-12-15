@@ -141,7 +141,7 @@ naturally in C#. Where it differs from the `Stryker` spelling:
 reason, but it isn't compiled into the schemata and it is never run. The report lists it as `Ignored`, with the
 comment's reason as `statusReason`. A `Stryker` comment with no reason gets Stryker's own wording, "Ignored via code
 comment.". Like every `Ignored` mutant, it is out of the score. The build summary counts it beside the other
-exclusions ("12 mutants disabled by comments, reported as ignored"). Unlike an `[ExcludeFromCodeCoverage]` exclusion, it is listed rather than
+exclusions ("12 mutants disabled by comments"). Unlike an `[ExcludeFromCodeCoverage]` exclusion, it is listed rather than
 only counted: the comment is about particular mutants, and the reader should be able to see which ones.
 
 **Warnings.** mutato knows which mutants each comment took out, so it says when the answer is none:

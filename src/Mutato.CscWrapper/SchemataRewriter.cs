@@ -394,6 +394,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // reason and an id that no arm tests, so the report can list it and nothing runs it.
     private int? Admit(SyntaxNode loc, string type, string method, string category, string symbol, string replacement)
     {
+        // Asked first, so a comment that names an excluded operator still counts as used and isn't warned about.
+        var disabled = _comments.Reason(loc, category);
         if (_excludeOperators.Contains(category))
         {
             Excluded.Add(new ExcludedSite(Exclusions.ExcludeOperators, Exclusions.Mutant,
@@ -402,7 +404,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         var id = _nextId();
-        var disabled = _comments.Reason(loc, category);
         Record(id, loc, type, method, category, symbol, replacement, disabled);
         if (disabled is null)
         {

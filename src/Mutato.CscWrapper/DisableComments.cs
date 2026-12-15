@@ -245,22 +245,18 @@ sealed partial class DisableComments
         }
     }
 
-    // The outermost statement or declaration that `token` ends, not past the member it sits in.
+    // The innermost statement or declaration that `token` ends: after a braceless `else`, its statement, not the
+    // whole `if` the same `;` ends.
     private static SyntaxNode? StatementEnding(SyntaxToken token)
     {
-        SyntaxNode? found = null;
         for (var n = token.Parent; n is not null && n.GetLastToken() == token; n = n.Parent)
         {
             if (n is StatementSyntax or MemberDeclarationSyntax or AccessorDeclarationSyntax)
             {
-                found = n;
-            }
-            if (n is MemberDeclarationSyntax)
-            {
-                break;
+                return n;
             }
         }
-        return found;
+        return null;
     }
 
     // The outermost node that starts at `token`, short of the whole file.
