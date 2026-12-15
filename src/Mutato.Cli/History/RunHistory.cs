@@ -123,7 +123,7 @@ internal sealed class RunHistory
     /// one is seen again within that many runs.</summary>
     public const int RecheckEvery = 20;
 
-    /// <summary>Days after which a reused verdict is worth a full run (<c>--no-reuse</c>). Reuse can't see package
+    /// <summary>Days after which a reused verdict is worth a full run (one without <c>--reuse</c>). Reuse can't see package
     /// versions, files a test reads or code outside the project, and the rotating re-check only bounds staleness in
     /// runs, so a history run rarely can carry verdicts long after those have moved.</summary>
     public const int RefreshDays = 30;

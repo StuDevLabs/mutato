@@ -237,7 +237,7 @@ internal static class SetupLog
 
         var history = !id.History
             ? Dim("off")
-            : id.Reuse ? $"on {Dim("· steady verdicts reused")}" : $"on {Dim("· reuse off")}";
+            : id.Reuse ? $"on {Dim("· steady verdicts reused")}" : $"on {Dim("· verdicts re-run")}";
         var right = new VStack(
             Mk(Row("scope", Esc(id.Scope))),
             Mk(Row("workers", $"{id.Workers} warm lanes {Dim($"· ≤{id.ColdSlots} cold")}")),

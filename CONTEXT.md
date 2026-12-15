@@ -185,8 +185,8 @@ What earlier runs learned about each mutant, kept in the user's cache and shared
 (CI keeps it with its own cache step): its verdict and, for a kill, the test that scored it. Runs merge into
 it and never replace it; what no run has seen for 90 days ages out. Mutants are keyed by what they are (file, member, operator,
 the source lines of their span), never by line number or catalog id; tests by display name, never by uid,
-which can carry the checkout path. It decides which test runs first (#501), and lets a survivor stand without
-a re-run when everything that decided it is unchanged (a **reused verdict**, #502). It also keeps the second
+which can carry the checkout path. It decides which test runs first (#501), and, only under `--reuse`, lets a
+survivor stand without a re-run when everything that decided it is unchanged (a **reused verdict**, #502). It also keeps the second
 unmutated pass's answer per build of the tests, a **remembered recheck** (#549).
 _Avoid_: baseline (that is a test's unmutated duration), cache (the instrument cache is a build artifact)
 
@@ -218,7 +218,8 @@ several and a miss delays the cold run; shelved once most of its tries miss.
 _Avoid_: cold runner, direct cold host
 
 **Reused verdict**:
-A survivor, kill or hang taken from the run history instead of re-run: same key, same code in the rest of the
+A survivor, kill or hang taken from the run history instead of re-run, only when the run asks for it (`--reuse` or
+`"reuse": true`; off by default, since it can't see a change elsewhere in the code under test): same key, same code in the rest of the
 mutant's own member (a method, property or field, with its lambdas and local functions), same covering tests by name
 and by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same verdict epoch and host,
 the same test selection, and for a mutant any test can reach, the same suite.
@@ -232,7 +233,7 @@ recorded as a flip. A survivor of a mutant last run saw killed under the same co
 again in a fresh worker too (#611), so a cache a lane filled first doesn't turn a kill into a false survivor. Its kill
 stands only if the failing test passes with no mutant active, in that worker or alone twice in a new one (the clean
 replay's vet); otherwise a cold full-suite run decides, and the history keeps that as a cold verdict.
-A run that reuses verdicts last run over 30 days ago suggests a periodic full run (`--no-reuse`), since reuse can't see
+A run that reuses verdicts last run over 30 days ago suggests a periodic full run (without `--reuse`), since reuse can't see
 package versions or files the tests read.
 _Avoid_: cached verdict
 

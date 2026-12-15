@@ -108,6 +108,7 @@ public class ColdProbeTests
             "--json", report,
             "--workers", "2",
             "--history", history,
+            "--reuse",
         ];
 
         var first = Path.Combine(scratch, "first.json");
