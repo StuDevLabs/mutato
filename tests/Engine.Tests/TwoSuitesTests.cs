@@ -43,7 +43,7 @@ public class TwoSuitesTests
         [
             "--project", Lib,
             .. suites.SelectMany(s => new[] { "--test-project", s }),
-            "--json", report, "--history", history, "--workers", "2",
+            "--json", report, "--history", history, "--workers", "2", "--reuse",
         ]);
 
         var first = Path.Combine(scratch, "first.json");

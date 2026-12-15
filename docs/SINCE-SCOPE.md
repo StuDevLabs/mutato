@@ -27,8 +27,8 @@ but on a large project a PR-scoped run is the difference between "runs on every 
 - **Scoping, not verdict caching.** `--since` drops what's out of scope rather than
   reusing a verdict for it, so the report covers the diff only. Every mutant in scope is
   scored against today's suite; its own lines changed, so the run history (#501, #502)
-  holds nothing to reuse for it. The other way of working is a full run accelerated by
-  the history, which reports the whole target and re-runs only what changed.
+  holds nothing to reuse for it. The other way of working is a full run with `--reuse`,
+  which reports the whole target and re-runs only what changed (as far as reuse can see).
 
 ## What actually gets cheaper
 

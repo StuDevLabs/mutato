@@ -39,6 +39,7 @@ internal sealed record MutateOptions(
     int? ThresholdBreak,
     string? History = null,
     bool NoHistory = false,
+    bool Reuse = false,
     bool NoReuse = false,
     bool NoAwaitGuard = false,
     bool NoPrecompile = false,

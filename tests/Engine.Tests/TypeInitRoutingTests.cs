@@ -19,6 +19,7 @@ public class TypeInitRoutingTests
             "--json", report,
             "--workers", "1",
             "--history", history,
+            "--reuse",
         ]);
 
     /// <summary>The mutants of the initializer on the line of Options.cs that holds <paramref name="text"/>.</summary>

@@ -296,7 +296,8 @@ mutato's operator names.
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
 | `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by the clone's worktrees). |
 | `--no-history` | Neither read nor write the run history. |
-| `--no-reuse` | Re-run every mutant instead of reusing its verdict from the run history. |
+| `--reuse` | Report [steady verdicts](#run-history) from the run history without re-running them. Off by default. |
+| `--no-reuse` | Take nothing from the run history but which test runs first (overrides `--reuse` and `"reuse": true`). |
 | `--no-precompile` | Don't [precompile](#precompiling-the-suite) the suite before the run. |
 | `--no-optimize` | Compile the code under test [without optimizations](#optimized-code-under-test), as its configuration builds it. |
 | `--gui` | Open a window beside the terminal that follows the run: its phases, a map of every mutant by source file that changes colour as workers take and score them, and each file's source with its mutants marked. It stays open after the run. Without a display, or without the `mutato-gui` binary the tool package carries (`MUTATO_GUI` can point at another), the run goes on without it. |
@@ -343,15 +344,16 @@ kills one. A selection that matches no test stops the run before any mutant is
 scored.
 
 The selection is part of what the [run history](#run-history) records about
-each run, so repeating a run with the same selection reuses its steady
-verdicts, and a run with another selection, or none, decides them again. The
+each run, so with `--reuse` repeating a run with the same selection reuses its
+steady verdicts, and a run with another selection, or none, decides them again. The
 order the patterns are written in doesn't matter.
 
 ## Run history
 
 Every run ends by merging what it learned about each mutant into its run
 history: the verdict, the test that killed it, how it was decided, and how
-steady that has been. The next run uses it two ways.
+steady that has been. The next run uses it to run the right test first, and,
+only if you ask, to skip mutants whose verdict it can take from the history.
 
 **Known killers run first.** Every kill is still observed in the run that
 reports it; the history only picks which test goes first.
@@ -368,7 +370,9 @@ reports it; the history only picks which test goes first.
 If last run's killer no longer fails, the mutant is decided exactly as it would
 be without a history.
 
-**Steady verdicts are reused.** A mutant isn't run again when nothing that
+**Steady verdicts are reused, with `--reuse`.** By default every verdict in a
+report is observed in the run that reports it. Pass `--reuse`, or set
+`"reuse": true`, and a mutant isn't run again when nothing that
 decided it has changed: its own source lines, the rest of the method, property
 or field it sits in (an edit to a comment or to spacing doesn't count; in F#
 indentation and line breaks do), the tests that cover it, how it
@@ -390,8 +394,11 @@ unchanged, since any test can reach it.
 
 What isn't checked: a change to code outside the mutant's own method,
 property or field (another method, or a field it reads) that alters what a
-test sees, files a test reads (snapshots, data files), and package versions. Pass `--no-reuse` after changing those. Three kinds of
-verdict qualify:
+test sees, files a test reads (snapshots, data files), and package versions.
+Most edits touch code like that, and a reused verdict counts toward the score
+and `--threshold-break` just as an observed one does, which is why reuse is off
+unless asked for. It pays on a slow suite, for reruns while you
+add tests. Three kinds of verdict qualify:
 
 - **Survivors**, the expensive part of a run, since a survivor runs every
   covering test. One run is enough.
@@ -405,8 +412,9 @@ verdict qualify:
   tests take unmutated (a busy machine slows a run by two or three times, not
   five), or crashed the test process on its own, as a stack overflow does.
 
-A kill that mutato normally reads twice (one hit outside a test, or off its
-test's flow) is read once when last run saw the same test kill it.
+With or without `--reuse`, a kill that mutato normally reads twice (one hit
+outside a test, or off its test's flow) is read once when last run saw the same
+test kill it.
 The other way round, a kill of a mutant that survived last run is read a
 second time in a fresh worker. A test can fail on what an earlier mutant left
 behind in the same worker, and such a kill doesn't repeat there, so it isn't
@@ -428,16 +436,16 @@ it could reuse and checks the history against it, so every reused verdict is
 observed again at least every 20 runs, and a disagreement stops it being
 reused. A verdict no run has observed for 40 runs is re-checked whatever its
 turn, for runs that alternate between `--filter` scopes. Reused verdicts say so in the report's status reason and on the trust
-banner. Pass `--no-reuse`, or set `"reuse": false`, to re-run them all.
+banner. A run without `--reuse` re-runs them all.
 
-**Refresh it now and then.** The rotation bounds how many runs a verdict goes
+**Refresh it now and then, if you reuse.** The rotation bounds how many runs a verdict goes
 unchecked, not how many days, and what reuse can't see (package versions,
 files a test reads) drifts with time. When a run reuses verdicts that last ran
 more than 30 days ago, it says how many and suggests a full run. A scheduled
-`--no-reuse` run, weekly say, re-runs everything and writes it all back, so
+run without `--reuse`, weekly say, re-runs everything and writes it all back, so
 every run after it reuses fresh verdicts. In CI, see below.
 
-**The second unmutated pass is remembered too.** The default `--recheck` pass
+**The second unmutated pass is remembered, with or without `--reuse`.** The default `--recheck` pass
 runs the suite twice in one process, to check it can be run twice and to find
 mutants that only run on first touch. Its answer depends on every test, all the
 code under test and the packages they load, so the history keeps it against a
@@ -519,9 +527,9 @@ save runs on `always()` so a run that fails `--threshold-break` still keeps what
 it learned. Any CI cache works the same way: restore the directory, run with
 `MUTATO_CACHE_DIR` pointing at it, save it.
 
-For the periodic refresh, run the same job on a schedule with `--no-reuse` and
-no `--since`. It runs on the default branch and saves under that branch's key,
-which pull requests restore from:
+If your jobs pass `--reuse`, refresh the history now and then: run the same job
+on a schedule without `--reuse` and with no `--since`. It runs on the default
+branch and saves under that branch's key, which pull requests restore from:
 
 ```yaml
 on:
@@ -530,7 +538,7 @@ on:
 
 # ... the same restore and save steps as above, with:
       - name: Mutation test (full refresh)
-        run: mutato --no-reuse --plain
+        run: mutato --plain
         env:
           MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
 ```
