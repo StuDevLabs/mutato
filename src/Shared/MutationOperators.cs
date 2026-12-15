@@ -41,7 +41,8 @@ internal static class MutationOperators
             ["Block"] = ["BlockRemoval", "CallRemoval", "AssignmentRemoval", "GuardRemoval"],
             // Stryker's equality mutator also flips <, <=, > and >=, and relational and is-not patterns.
             ["Equality"] = ["Equality", "Comparison", "Pattern"],
-            ["Boolean"] = ["Boolean"],
+            // Stryker's Boolean also negates `if` and `while` conditions; mutato forces them.
+            ["Boolean"] = ["Boolean", "ForcedConditional"],
             // and/or patterns are Stryker's logical mutator.
             ["Logical"] = ["Logical", "Pattern"],
             ["Assignment"] = ["Assignment"],
@@ -58,6 +59,18 @@ internal static class MutationOperators
             ["StringMethod"] = ["StringMethod"],
             ["Conditional"] = ["ForcedConditional"],
             ["CollectionExpression"] = [],
+        };
+
+    /// <summary>The categories whose mutants Stryker.NET spreads over several of its mutators, each with those
+    /// mutators: Equality flips relational and <c>not</c> patterns where Logical swaps <c>and</c> and <c>or</c>;
+    /// Conditional forces a ternary's condition where Boolean negates an <c>if</c>'s or a <c>while</c>'s. A comment
+    /// tells the parts apart by site. <c>exclude-operators</c> names whole operators, so an import excludes one of
+    /// these only when it ignores every mutator listed.</summary>
+    public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> StrykerShared =
+        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+        {
+            ["Pattern"] = ["Equality", "Logical"],
+            ["ForcedConditional"] = ["Boolean", "Conditional"],
         };
 
     private static string Key(string name) =>

@@ -67,6 +67,8 @@ sealed partial class SchemataRewriter
     //   read unassigned in the body;
     // - a condition that is what assigns an outer local (`int v; if (TryGet(out v)) Use(v)`):
     //   forced true skips the write, CS0165 — FirstAssignsOuterVariable, as for `&&`↔`||`.
+    // A site the gate holds back still shows its mutants to the disable comments, so one written for them (a Stryker
+    // `Boolean` above an `if`) isn't warned about as covering nothing, just as one naming an excluded operator isn't.
     private ExpressionSyntax? ForceCondition(ExpressionSyntax cond, ExpressionSyntax rewritten, string site,
         bool forceTrue = true, bool forceFalse = true)
     {
@@ -74,7 +76,7 @@ sealed partial class SchemataRewriter
         var on = _gated.Contains(GatedOperator.ForceConditionals)
             || kind == "bare" && (site is "ternary" or "if-else"
                 || site == "if" && _gated.Contains(GatedOperator.BareIfConditions));
-        if (!on || !ExprMutable(cond)
+        if (!on && _comments.IsEmpty || !ExprMutable(cond)
             || _model.GetTypeInfo(cond).Type?.SpecialType != SpecialType.System_Boolean
             || _model.GetConstantValue(cond).HasValue
             || DeclaresVariable(cond) || FirstAssignsOuterVariable(cond))
@@ -92,6 +94,15 @@ sealed partial class SchemataRewriter
         {
             mutants.Add(
                 (LiteralExpression(SyntaxKind.FalseLiteralExpression), $"force {site} false ({kind})", "false"));
+        }
+
+        if (!on)
+        {
+            foreach (var (_, sym, _) in mutants)
+            {
+                _comments.Reason(cond, "ForcedConditional", sym);
+            }
+            return null;
         }
 
         return mutants.Count == 0 ? null : Schemata(cond, rewritten, "ForcedConditional", mutants);

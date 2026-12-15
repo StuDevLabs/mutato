@@ -234,6 +234,130 @@ public partial class DisableCommentsTests
         await Assert.That(Symbols("Log", disabled: true)).IsEquivalentTo(["and -> or"]).Because(r.Dump());
     }
 
+    // Stryker.NET's Boolean mutator also negates `if` and `while` conditions (NegateConditionMutator), except `!x`,
+    // `==`, `!=` and a bare `is` pattern; its Conditional mutator forces a ternary's condition. mutato forces both.
+    private const string Conditions = """
+        namespace Probe
+        {
+            public static class C
+            {
+                private static int _n;
+
+                public static void If(bool flag, int a)
+                {
+                    // Stryker disable once Boolean : no means to test this
+                    if (flag) _n = a; else _n = -a;
+                }
+
+                public static void While(int a)
+                {
+                    // Stryker disable once Boolean
+                    while (a > _n) _n++;
+                }
+
+                public static void NotNegated(bool flag, object o, int a)
+                {
+                    // Stryker disable once Boolean
+                    if (!flag) _n = a;
+                    // Stryker disable once Boolean
+                    if ((a == _n)) _n = 0;
+                    // Stryker disable once Boolean
+                    if (o is null) _n = 1;
+                    // Stryker disable once Boolean
+                    do _n++; while (_n < a);
+                }
+
+                public static int Ternary(bool flag, int a)
+                {
+                    // Stryker disable once Boolean
+                    return flag ? a : -a;
+                }
+
+                public static int TernaryConditional(bool flag, int a)
+                {
+                    // Stryker disable once Conditional
+                    return flag ? a : -a;
+                }
+
+                public static void IfConditional(bool flag, int a)
+                {
+                    // Stryker disable once Conditional
+                    if (flag) _n = a; else _n = -a;
+                }
+
+                public static void RestoreBoolean(bool flag, int a)
+                {
+                    // Stryker disable all
+                    // Stryker restore Boolean
+                    if (flag) _n = a; else _n = -a;
+                }
+            }
+        }
+        """;
+
+    [Test]
+    public async Task Strykers_Boolean_covers_the_forced_if_and_while_conditions_it_would_negate()
+    {
+        var r = Snippets.Rewrite(Conditions, gated: [GatedOperator.ForceConditionals]);
+        await Snippets.AssertMutatedCompiles(r);
+
+        List<string> Forced(string member, bool disabled) =>
+            [.. r.In(member).Where(m => m.Category == "ForcedConditional" && (m.Disabled is not null) == disabled)
+                    .Select(m => m.Symbol)];
+
+        await Assert.That(Forced("If", disabled: true))
+            .IsEquivalentTo(["force if-else true (bare)", "force if-else false (bare)"]).Because(r.Dump());
+        await Assert.That(r.In("If").Where(m => m.Category == "ForcedConditional").Select(m => m.Disabled!).Distinct())
+            .IsEquivalentTo(["no means to test this"]);
+        await Assert.That(Forced("While", disabled: true)).IsEquivalentTo(["force while false (comparison)"])
+            .Because(r.Dump());
+        await Assert.That(Forced("RestoreBoolean", disabled: false)).Count().IsEqualTo(2).Because(r.Dump());
+
+        // Stryker makes no negation here, and a ternary's condition is its Conditional mutator's.
+        await Assert.That(Forced("NotNegated", disabled: false)).IsEquivalentTo([
+            "force if true (negation)", "force if false (negation)", "force if true (comparison)",
+            "force if false (comparison)", "force if true (pattern)", "force if false (pattern)",
+            "force do false (comparison)",
+        ]).Because(r.Dump());
+        foreach (var member in new[] { "NotNegated", "Ternary", "IfConditional" })
+        {
+            await Assert.That(Forced(member, disabled: true)).IsEmpty().Because(r.Dump());
+            await Assert.That(Forced(member, disabled: false)).IsNotEmpty().Because(r.Dump());
+        }
+        await Assert.That(Forced("TernaryConditional", disabled: false)).IsEmpty().Because(r.Dump());
+        await Assert.That(Forced("TernaryConditional", disabled: true)).Count().IsEqualTo(2).Because(r.Dump());
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_Stryker_Boolean_above_an_if_counts_as_used_with_forcing_on_or_off(bool forcing)
+    {
+        var r = Snippets.Rewrite("""
+            namespace Probe
+            {
+                public static class G
+                {
+                    private static int _n;
+
+                    public static void If(bool flag, int a)
+                    {
+                        // Stryker disable once Boolean : no means to test this
+                        if (flag) _n = a;
+                        // Stryker disable once Boolean
+                        _n = a + 1;
+                    }
+                }
+            }
+            """, gated: forcing
+                ? [GatedOperator.ForceConditionals]
+                : []);
+
+        await Assert.That(r.Catalog.Any(m => m.Category == "ForcedConditional")).IsEqualTo(forcing).Because(r.Dump());
+        await Assert.That(r.Recovery.Warnings)
+            .IsEquivalentTo(["Snippet.cs:11: `// Stryker disable once Boolean` leaves no mutant out"]);
+    }
+
     [Test]
     public async Task Mutation_once_covers_the_statement_below_it()
     {
