@@ -3,6 +3,9 @@
 Issue #981. Branch `deterministic-fuel-budgets-spike`. December 14, 2026, stu-devbox (16 cores, 27 GB, shared
 with the #980 and #982 spikes).
 
+**Status: no-go (2026-12-14).** Only this write-up and the scripts in `experiments/E981_FuelBudget/` are kept. The
+prototype was removed before merge; it is in commit `c039ec31` on PR #985.
+
 **Verdict: no-go.** Fuel is stable enough to count. Where it fires, it fires on genuine spins. But it fires on too
 few of today's runaway kills to matter. Most held kills burn no more than twice the fuel their tests did unmutated:
 all of Polly's, 86–87% of Kevlar's, 87–95% of Fluid's and 68% of DedicatedThreadPool's. Such a mutant is parked
@@ -36,8 +39,8 @@ folder for the baseline and per-worker logs), both registered in `src/Shared/Env
 - **Not built:** cold runs, F#, and plumbing the baseline through the RUN command. Workers read it from the log
   folder, which is spike-only.
 
-Analysis scripts and all run data: `~/.cache/deterministic-fuel-budgets-spike/` (`fuel.py`, `grid.py`,
-`cmp.py`, `agree.py`, `summary.py`; `runs/<suite>-<mode>-<n>.{log,json,trace.jsonl,fuel/}`).
+Analysis scripts: `experiments/E981_FuelBudget/` (`fuel.py`, `grid.py`, `cmp.py`, `agree.py`, `summary.py`). Run
+data: `~/.cache/deterministic-fuel-budgets-spike/runs/<suite>-<mode>-<n>.{log,json,trace.jsonl,fuel/}`.
 
 ## Method
 

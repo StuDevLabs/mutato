@@ -242,12 +242,10 @@ internal static class WarmHostLoop
                 WorkerProtocol.Heartbeat(ipc, time, ref prgLast, ref prgDone);
             }
         };
-        FuelBudget.BeginPass();
         using (running)
         {
             await host.RunAllAsync(sink, CancellationToken.None);
         }
-        FuelBudget.EndPass(recheck);
         MutantContext.Recording = false;
         MutantContext.SeenOnly = false;
 
@@ -581,12 +579,6 @@ internal static class WarmHostLoop
                     WorkerProtocol.Heartbeat(ipc, time, ref prgLast, cmd.MutantId, 200);
                 },
             };
-            if (reportTicks)
-            {
-                FuelBudget.BeginRun(runUids);
-            }
-
-            var fuelStarted = Clock.NowMs(time);
             MutantContext.EnvelopeCeiling = cmd.EnvelopeCeiling; // arm the cooperative envelope guard (0 = off)
             // The woven deadline is armed from the start, paused: a host can report a case started after its body has
             // begun (xUnit, from its message thread), and a guarded wait entered before any deadline is armed holds no
@@ -622,7 +614,6 @@ internal static class WarmHostLoop
                             {
                                 ticksLast = now;
                                 WorkerProtocol.Ticks(ipc, cmd.MutantId, now, MutantContext.MutantTicks);
-                                FuelBudget.Sample(cmd.MutantId, now - fuelStarted);
                             }
                         }
 
@@ -726,24 +717,7 @@ internal static class WarmHostLoop
         }
         int carriedFrom = CarriedExceptions.EndRun();
         var runMs = time.GetElapsedTime(commandStarted).TotalMilliseconds;
-        // A test burned past its fuel limit: a kill whatever the clock or the test's own catch made of it.
-        var (fuelFired, fuelTest) = FuelBudget.Fired();
-        string? killedBy = rsink.FirstFailedUid, killDetail = rsink.FirstFailDetail;
-        if (fuelFired)
-        {
-            if (failed == 0 || cancelled)
-            {
-                killedBy = fuelTest;
-                killDetail = nameof(MutationFuelException) + ": the test burned past its fuel limit";
-            }
-
-            failed = Math.Max(failed, 1);
-            cancelled = false;
-            guardFirst = false;
-        }
-
         var guardKill = guardFirst && failed > 0 && !cancelled;
-        FuelBudget.EndRun(cmd.MutantId, (long)runMs, rsink.Passed, failed, cancelled, guardKill);
         var reach = cmd.MutantId == 0 ? Reach.Ran : ReachOf(rsink);
         var messageHash = rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null;
 
@@ -754,7 +728,7 @@ internal static class WarmHostLoop
             if (Interlocked.Exchange(ref resWritten, 1) == 0)
             {
                 ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
-                    killedBy, killDetail, carriedFrom, runMs, testMs, messageHash,
+                    rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom, runMs, testMs, messageHash,
                     guardKill: guardKill, skipped: rsink.CreditedSkips, passedTests: rsink.PassedTests,
                     reach: reach, cleanReplay: replay));
             }
