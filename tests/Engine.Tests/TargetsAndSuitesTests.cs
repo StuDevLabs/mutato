@@ -58,7 +58,7 @@ public class TargetsAndSuitesTests
         ProcResult Run(string report) => Harness.Mutate("TargetsSuites",
             "--project", Extras, "--project", Core,
             "--test-project", CoreTests, "--test-project", AllTests,
-            "--json", report, "--history", history, "--workers", "2");
+            "--json", report, "--history", history, "--workers", "2", "--reuse");
 
         var first = Path.Combine(scratch, "first.json");
         var r = Run(first);

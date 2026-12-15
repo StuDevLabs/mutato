@@ -324,6 +324,9 @@ never needs committing:
 
 - **Faster reruns:** The next run tries each mutant's previous killer first (every kill is still
   re-observed in the current run). Pass `--no-history` to skip history for a single run.
+- **Reused verdicts, opt-in:** With `--reuse`, steady verdicts whose mutant, member and covering
+  tests are unchanged are reported from the history instead of re-run. It doesn't see changes
+  elsewhere in the code under test, files a test reads or package versions, so it is off by default.
 - **Flakiness detection:** Each run flags mutants whose verdict flipped between survived and killed
   when neither the code nor its covering tests changed — pointing straight at a flaky test or
   leftover worker state.

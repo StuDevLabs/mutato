@@ -68,8 +68,8 @@ internal sealed partial record RunPlan(
     int? ThresholdBreak,
     /// <summary>The first target's run history file, or null under --no-history.</summary>
     string? HistoryPath,
-    /// <summary>Take survivors from the history when their code and covering tests are unchanged.</summary>
-    bool Reuse,
+    /// <summary>What the run takes from the history besides which test runs first (<see cref="ReuseMode"/>).</summary>
+    ReuseMode Reuse,
     /// <summary>Weave the await guard: on unless --no-await-guard or config await-guard: false.</summary>
     bool AwaitGuard,
     /// <summary>Precompile the suite before the run (<see cref="Build.Precompile"/>): on unless --no-precompile or
@@ -162,5 +162,16 @@ internal sealed partial record RunPlan(
 
     public SetupIdentity Identity(string target, string targetTf, string tests, string testsTf) =>
         new(target, targetTf, tests, testsTf, ScopeLabel(), Workers, ColdSlots, HistoryPath is not null,
-            Reuse);
+            Reuse == ReuseMode.Verdicts);
+}
+
+/// <summary>What a run takes from its history besides which test runs first. <see cref="Shortcuts"/> is the default:
+/// every verdict is observed in the run that reports it, and the history only spares work that re-reads it (the
+/// remembered second unmutated pass, a repeat kill read once). <see cref="Verdicts"/> (--reuse) also takes steady
+/// verdicts without running them; <see cref="None"/> (--no-reuse) takes neither.</summary>
+internal enum ReuseMode
+{
+    None,
+    Shortcuts,
+    Verdicts,
 }
