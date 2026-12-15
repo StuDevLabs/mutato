@@ -54,6 +54,7 @@ public class RecoveryShapesTests
     public async Task A_custom_operation_in_any_builder_is_not_a_removable_statement()
     {
         // `require … "…"` is the builder's own operation, which `do (if … else ignore (require …))` is not (FS3095).
+        // Row 14 leaves a non-unit line of any builder but async/task alone (it may be a yield, or an operation).
         // Its arguments keep their mutants.
         var r = Snippets.Collect("""
             module Probe.CustomOps

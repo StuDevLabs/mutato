@@ -1882,41 +1882,102 @@ let private queryBodySpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int *
             | _ -> ()
     ]
 
-/// The builders that declare no custom operation: inside them a statement is a statement.
-let private opLessBuilders =
-    HashSet<string>([ "seq"; "async"; "task"; "backgroundTask" ], StringComparer.Ordinal)
+/// The builders known to have no `Yield`, so a line of theirs is never an implicit yield. They
+/// are FSharp.Core's, which is what makes the names evidence; any other builder may have one.
+let private yieldlessBuilders =
+    HashSet<string>([ "async"; "task"; "backgroundTask" ], StringComparer.Ordinal)
 
-/// Spans of every computation expression's body, and of those whose builder may declare custom operations: any
-/// builder but `query` (its own span list) and the ones in `opLessBuilders`. A custom operation's line reads exactly
-/// like a call statement, `require (age > 17) "too young"`, and the builder alone says it is one, so row 14 leaves
-/// call-shaped statements in those bodies alone (FS3095).
-let private ceBodySpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int * int) list * (int * int) list =
-    let all = ResizeArray<int * int>()
-    let withOps = ResizeArray<int * int>()
+/// A statement that is `unit` by its syntax alone: an assignment, `ignore`, or `assert`. Only a
+/// non-unit line can be an implicit yield, so such a head stays a statement in any builder.
+let private isUnitStatement (e: SynExpr) =
+    match e with
+    | SynExpr.LongIdentSet _
+    | SynExpr.Set _
+    | SynExpr.DotSet _
+    | SynExpr.DotIndexedSet _
+    | SynExpr.NamedIndexedPropertySet _
+    | SynExpr.DotNamedIndexedPropertySet _
+    | SynExpr.Assert _ -> true
+    | SynExpr.App(_, false, SynExpr.Ident f, _, _) when f.idText = "ignore" -> true
+    | SynExpr.App(_, false, SynExpr.App(_, true, opExpr, _, _), SynExpr.Ident f, _) when f.idText = "ignore" ->
+        match opIdent opExpr with
+        | Some("op_PipeRight", _) -> true
+        | _ -> false
+    | _ -> false
 
-    let span (body: SynExpr) =
-        let s = offsetAt ft body.Range.StartLine body.Range.StartColumn
-        let en = offsetAt ft body.Range.EndLine body.Range.EndColumn
-        if s >= 0 && en > s then Some(s, en) else None
+/// Spans of the sequential heads that may be IMPLICIT YIELDS rather than statements. In a
+/// `seq { }`, or in any builder with a `Yield` whose body has no explicit `yield`, each non-unit
+/// line is yielded: `seq { 1 ⏎ 2 ⏎ 3 }` is three elements. The parser spells that exactly as it
+/// spells `f (); g ()`, and only the checker decides between them. Row 14's schema is `unit`
+/// whichever way it goes, so on a yield it silently drops the element with no mutant active.
+///
+/// The walk follows only the positions the builder translates: the branches of `if` and
+/// `match`, loop bodies, `try` bodies and handlers, and the body after a `let`. A lambda or a
+/// nested expression inside a line is ordinary code again and is left alone. Without types the
+/// builder's `Yield` is unknown, so every builder but `yieldlessBuilders` is taken to have one.
+let private implicitYieldHeadSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<int * int> =
+    let acc = HashSet<int * int>()
+
+    let add (e: SynExpr) =
+        let s = offsetAt ft e.Range.StartLine e.Range.StartColumn
+        let en = offsetAt ft e.Range.EndLine e.Range.EndColumn
+
+        if s >= 0 && en > s then
+            acc.Add(s, en) |> ignore
+
+    let rec walk (e: SynExpr) =
+        match e with
+        | SynExpr.Sequential(expr1 = h; expr2 = t) ->
+            if not (isUnitStatement h) then
+                add h
+
+            walk h
+            walk t
+        | SynExpr.IfThenElse(thenExpr = t; elseExpr = el) ->
+            walk t
+            Option.iter walk el
+        | SynExpr.Match(clauses = cs)
+        | SynExpr.MatchBang(clauses = cs) ->
+            for SynMatchClause(resultExpr = r) in cs do
+                walk r
+        | SynExpr.TryWith(tryExpr = t; withCases = cs) ->
+            walk t
+
+            for SynMatchClause(resultExpr = r) in cs do
+                walk r
+        | SynExpr.TryFinally(tryExpr = t) -> walk t
+        | SynExpr.For(doBody = b)
+        | SynExpr.ForEach(bodyExpr = b)
+        | SynExpr.While(doExpr = b)
+        | SynExpr.WhileBang(doExpr = b) -> walk b
+        | SynExpr.LetOrUse lu -> walk lu.Body
+        | _ -> ()
 
     for e in exprs do
         match e with
-        | SynExpr.ComputationExpr _ -> span e |> Option.iter all.Add
+        | SynExpr.App(_, false, SynExpr.Ident builder, SynExpr.ComputationExpr _, _) when
+            yieldlessBuilders.Contains builder.idText
+            ->
+            ()
+        | SynExpr.App(_, false, _, SynExpr.ComputationExpr(expr = body), _) -> walk body
         | _ -> ()
 
-        match e with
-        | SynExpr.App(_, false, builder, (SynExpr.ComputationExpr _ as body), _) ->
-            let name =
-                match builder with
-                | SynExpr.Ident id -> id.idText
-                | SynExpr.LongIdent(longDotId = SynLongIdent(ids, _, _)) when not ids.IsEmpty -> (List.last ids).idText
-                | _ -> ""
+    acc
 
-            if name <> "query" && not (opLessBuilders.Contains name) then
-                span body |> Option.iter withOps.Add
-        | _ -> ()
+/// Spans of every computation expression's body. Row 14's bare `(if …)` form is FS0792 as a
+/// statement of one.
+let private ceBodySpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int * int) list =
+    [
+        for e in exprs do
+            match e with
+            | SynExpr.ComputationExpr _ ->
+                let s = offsetAt ft e.Range.StartLine e.Range.StartColumn
+                let en = offsetAt ft e.Range.EndLine e.Range.EndColumn
 
-    List.ofSeq all, List.ofSeq withOps
+                if s >= 0 && en > s then
+                    yield s, en
+            | _ -> ()
+    ]
 
 /// Spans of a query join's relation, the `a = b` of `join x in xs on (a = b)`: the builder
 /// accepts only `=`, `=?`, `?=` and `?=?` there (FS3125), so its operator takes no swap.
@@ -3146,9 +3207,9 @@ type private FileScan =
         NamedArgEqs: HashSet<int * int>
         Comprehensions: (int * int) list
         CeConstructs: (int * int) list
+        ImplicitYieldHeads: HashSet<int * int>
         QueryBodies: (int * int) list
         CeBodies: (int * int) list
-        CustomOpBodies: (int * int) list
         ShorthandBodies: Dictionary<int, int * Range>
         JoinRelations: HashSet<int * int>
         Annotations: Annotation list
@@ -4132,13 +4193,6 @@ let private statementRemovalRows (cx: FileScan) (head: SynExpr) (tail: SynExpr) 
 
         let tailOnHeadLine = tail.Range.StartLine = head.Range.EndLine
 
-        // A custom operation's shape: a bare name, alone or applied, `distinct` or `require ok "message"`.
-        let rec bareCallee (e: SynExpr) =
-            match e with
-            | SynExpr.Ident _ -> true
-            | SynExpr.App(_, false, f, _, _) -> bareCallee f
-            | _ -> false
-
         match head with
         // `do expr` is a statement keyword, not an expression — the schema would put it
         // inside parens. Its operand is reachable as its own site anyway.
@@ -4152,7 +4206,8 @@ let private statementRemovalRows (cx: FileScan) (head: SynExpr) (tail: SynExpr) 
         // …and the head must CONTAIN no CE keyword construct, not merely fail to be one.
         | _ when ceConstructs |> List.exists (fun (s, e2) -> s >= hs && e2 <= he) -> ()
         | _ when within cx.QueryBodies -> ()
-        | _ when bareCallee head && within cx.CustomOpBodies -> ()
+        // A builder's non-unit line may be a yield, which the `unit` schema would drop.
+        | _ when cx.ImplicitYieldHeads.Contains(hs, he) -> ()
         | _ when tailOnHeadLine && within cx.CeBodies -> ()
         | _ ->
             yield!
@@ -4343,7 +4398,7 @@ let private candidatesInFile
     let namedArgEqs = namedArgEqSpans ft exprs
     let comprehensions = comprehensionSpans ft exprs
     let ceConstructs = ceConstructSpans ft exprs
-    let ceBodies, customOpBodies = ceBodySpans ft exprs
+    let ceBodies = ceBodySpans ft exprs
 
     let cx =
         {
@@ -4366,9 +4421,9 @@ let private candidatesInFile
             NamedArgEqs = namedArgEqs
             Comprehensions = comprehensions
             CeConstructs = ceConstructs
+            ImplicitYieldHeads = implicitYieldHeadSpans ft exprs
             QueryBodies = queryBodySpans ft exprs
             CeBodies = ceBodies
-            CustomOpBodies = customOpBodies
             ShorthandBodies = shorthandBodies ft exprs
             JoinRelations = joinRelationSpans ft exprs
             Annotations = annotations
