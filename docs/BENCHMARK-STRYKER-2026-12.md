@@ -48,8 +48,10 @@ that omission can only flatter Stryker.NET.
   second Stryker.NET run was killed when the job passed 20 GB of memory, so its Stryker time is one
   run.
 - **The second run** reuses Mutato's run history: it re-checks each previous kill with the test
-  that killed it, and reuses survivors whose code and covering tests haven't changed. Stryker.NET's
-  incremental mode (`--since`, `--with-baseline`) is opt-in and was not used.
+  that killed it, and reuses survivors whose code and covering tests haven't changed. Survivor
+  reuse was on by default then; it is opt-in (`--reuse`) since, so these second runs are
+  `--reuse` runs. Stryker.NET's incremental mode (`--since`, `--with-baseline`) is opt-in and was
+  not used.
 
 ## Results
 

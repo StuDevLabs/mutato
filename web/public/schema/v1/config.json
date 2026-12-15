@@ -276,8 +276,7 @@
     },
     "reuse": {
       "type": "boolean",
-      "default": true,
-      "description": "Reuse stable verdicts from the run history when the mutant's code, its covering tests (names and compiled IL), mutato's version, and the run configuration are unchanged and the verdict has never flipped (default: true). Applies to survivors, kills observed across two consecutive runs, and hangs observed across three consecutive runs (or two if they crashed the test process or ran at least 5x their unmutated time). Override for one run with --no-reuse."
+      "description": "true: report stable verdicts from the run history without re-running them, when the mutant's code and the rest of its member, its covering tests (names and compiled IL), mutato's verdict epoch, and the run configuration are unchanged and the verdict has never flipped. Applies to survivors, kills observed across two consecutive runs, and hangs observed across three consecutive runs (or two if they crashed the test process or ran at least 5x their unmutated time). A change elsewhere in the code under test, a file a test reads, or a package version is not seen. false: take nothing from the history but which test runs first. Unset (the default): every verdict is observed in the run that reports it, and the history still orders tests and remembers the second unmutated pass. Override for one run with --reuse or --no-reuse."
     },
     "await-guard": {
       "type": "boolean",

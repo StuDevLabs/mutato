@@ -2194,18 +2194,22 @@ let private elementCases =
         StringComparer.Ordinal
     )
 
-let private listElements (e: SynExpr) =
+/// A literal's elements: a list or array written out, `[ a; b ]` or `[| a; b |]`.
+let private sequentialParts (inner: SynExpr) =
     let rec parts (x: SynExpr) acc =
         match x with
         | SynExpr.Sequential(expr1 = a; expr2 = b) -> parts a (parts b acc)
         | _ -> x :: acc
 
+    parts inner []
+
+let private listElements (e: SynExpr) =
     let isValue (x: SynExpr) = elementCases.Contains(x.GetType().Name)
 
     match e with
     | SynExpr.ArrayOrList(_, elems, m) -> Some(elems, m)
     | SynExpr.ArrayOrListComputed(_, inner, m) ->
-        let ps = parts inner []
+        let ps = sequentialParts inner
         if ps |> List.forall isValue then Some(ps, m) else None
     | _ -> None
 
@@ -4364,6 +4368,93 @@ let private generalizableValueSpans
 
         generic, lambdas
 
+/// What one file's list and array literals may cost in spilled IL locals, by `spillCost`'s estimate.
+///
+/// With debug info on, which Debug and Release builds both ask for, fsc stores the whole evaluation
+/// stack in fresh locals before each schema's `if` and reloads it after. A list literal compiles to
+/// nested `Cons(head, tail)` calls, so the schemata in element i run over i pending heads, and a table
+/// of n entries costs about 3n² locals in one method. The CLR rejects a method with more than 65,535
+/// locals (InvalidProgramException), and well below that the frame alone overflows a thread's stack.
+/// A file's module-level values share one static initializer, so the budget is per file.
+let private SpillBudget = 8_192
+
+/// Every list or array literal in the file, as (start, end, is array, element spans). A comprehension
+/// counts too: the estimate is safe on the side of declining.
+let private literalsIn (ft: FileText) (exprs: ResizeArray<SynExpr>) =
+    let span (r: Range) =
+        offsetAt ft r.StartLine r.StartColumn, offsetAt ft r.EndLine r.EndColumn
+
+    [
+        for e in exprs do
+            let lit =
+                match e with
+                | SynExpr.ArrayOrList(isArray, elems, m) -> Some(isArray, elems, m)
+                | SynExpr.ArrayOrListComputed(isArray, inner, m) -> Some(isArray, sequentialParts inner, m)
+                | _ -> None
+
+            match lit with
+            | Some(isArray, elems, m) when List.length elems > 1 ->
+                let s, en = span m
+
+                if s >= 0 && en > s then
+                    yield s, en, isArray, [| for x in elems -> span x.Range |]
+            | _ -> ()
+    ]
+
+/// The spilled locals one literal costs: about three per pending stack entry at each arm's `if`. An
+/// array element runs over a constant few (the array, its copy, the index); a list element over every
+/// head before it.
+let private spillCost (cands: Cand list) (isArray: bool) (elems: (int * int)[]) =
+    let elementOf (c: Cand) =
+        let mutable lo, hi, found = 0, elems.Length - 1, -1
+
+        while found < 0 && lo <= hi do
+            let mid = (lo + hi) / 2
+            let s, e = elems.[mid]
+
+            if c.End <= s then hi <- mid - 1
+            elif c.Start >= e then lo <- mid + 1
+            elif c.Start >= s && c.End <= e then found <- mid
+            else lo <- hi + 1
+
+        found
+
+    cands
+    |> List.sumBy (fun c ->
+        match elementOf c with
+        | -1 -> 0L
+        | i -> int64 (List.length c.Muts) * 3L * (if isArray then 4L else int64 (i + 1)))
+
+/// Declines the costliest literals' mutants until the file's literals fit `SpillBudget`, so the
+/// instrumented method stays a valid program with a frame that fits a stack. Returns the kept
+/// candidates and, per declined literal, its start offset.
+let private boundSpill (ft: FileText) (exprs: ResizeArray<SynExpr>) (say: string -> unit) (cands: Cand list) =
+    let literals = literalsIn ft exprs
+
+    let inside (s, e) (c: Cand) = c.Start >= s && c.End <= e
+
+    let rec decline (kept: Cand list) (declined: int list) =
+        let costs =
+            literals
+            |> List.map (fun (s, e, isArray, elems) ->
+                (s, e, elems.Length), spillCost (kept |> List.filter (inside (s, e))) isArray elems)
+
+        if List.sumBy snd costs <= int64 SpillBudget then
+            kept, List.rev declined
+        else
+            let (s, e, n), cost = costs |> List.maxBy snd
+            let dropped, rest = kept |> List.partition (inside (s, e))
+
+            say
+                $"[fsc-mutato] large literal: declined {List.sumBy (fun c -> List.length c.Muts) dropped} mutants in a {n}-element literal at line {lineAt ft s} (about {cost:N0} spilled IL locals, over the file's budget of {SpillBudget:N0})"
+
+            decline rest (s :: declined)
+
+    if List.isEmpty literals then
+        cands, []
+    else
+        decline cands []
+
 let private candidatesInFile
     (ft: FileText)
     (parsed: ParsedInput)
@@ -4543,12 +4634,18 @@ let private candidatesInFile
 
             cands |> List.filter (fun c -> not (within values c) || within lambdas c)
     |> List.distinctBy (fun c -> c.Start, c.End, c.Category, [ for m in c.Muts -> m.OpStart, m.OpEnd, m.NewOp ])
-    |> List.map (fun c ->
-        { c with
-            Muts = c.Muts |> List.map (fun m -> { m with Id = nextId () })
-        })
-    |> fun cands ->
-        cands, deferredSpans ft exprs bindingScopes, excludedSites types typeMatches excludedDecls invariants
+    |> boundSpill ft exprs say
+    |> fun (cands, declined) ->
+        cands
+        |> List.map (fun c ->
+            { c with
+                Muts = c.Muts |> List.map (fun m -> { m with Id = nextId () })
+            }),
+        deferredSpans ft exprs bindingScopes,
+        [
+            yield! excludedSites types typeMatches excludedDecls invariants
+            for s in declined -> Exclusions.LargeLiteral, Exclusions.Literal, s
+        ]
 
 // ---------- splicing ----------
 // Schemata — one IsActive chain per site, one arm per replacement, the F# spelling of the

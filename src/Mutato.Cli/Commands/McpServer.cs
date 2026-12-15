@@ -701,7 +701,7 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
     {
         Name = "recheck",
         Description = "After writing tests, look at the mutants you aimed at again: a background run over the files they "
-            + "are in, with the flags and scope of the run they came from (quick: what nothing changed for is reused). Returns its "
+            + "are in, with the flags and scope of the run they came from (only those files, so quicker than a full run). Returns its "
             + "run id at once; once it ends, run_status gives each handle's verdict before and now. One run at a time "
             + "per clone. Never edits code.",
         InputSchema = new InputSchema

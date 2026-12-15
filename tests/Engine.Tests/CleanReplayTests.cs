@@ -57,7 +57,7 @@ public class CleanReplayTests
         // Run 1's warm kills name no test, since nothing checked them: the history neither reuses them nor lets them
         // skip the replay.
         var onReport = Path.Combine(scratch, "on.json");
-        var on = Run(root, onReport, replay: true, "--history", history);
+        var on = Run(root, onReport, replay: true, "--history", history, "--reuse");
         await Assert.That(on.TimedOut).IsFalse().Because(on.Merged);
         var guardOn = Guard(root, onReport);
         await Assert.That(guardOn.Any(m => m.Status == "Survived")).IsTrue().Because(
