@@ -70,7 +70,7 @@ internal sealed class ArtifactUpload(HttpMessageHandler handler, TimeSpan? retry
             });
             using var done = await SendAsync(() => Post(origin, "FinalizeArtifact", runtimeToken, finalize), "finalize",
                 ct);
-            using var doc = JsonDocument.Parse(await done.Content.ReadAsStringAsync(ct));
+            using var doc = await AcceptedAsync(done, "finalize", ct);
             return new(doc.RootElement.GetProperty("artifact_id").ToString(), null);
         }
         catch (Exception e) when (e is UploadException or HttpRequestException or IOException or JsonException
@@ -106,7 +106,7 @@ internal sealed class ArtifactUpload(HttpMessageHandler handler, TimeSpan? retry
                 continue;
             }
 
-            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            using var doc = await AcceptedAsync(response, "create", ct);
             return (doc.RootElement.GetProperty("signed_upload_url").GetString(), name);
         }
 
@@ -139,6 +139,22 @@ internal sealed class ArtifactUpload(HttpMessageHandler handler, TimeSpan? retry
 
             await Task.Delay(retryDelay * attempt, TimeProvider.System, ct);
         }
+    }
+
+    /// <summary>A reply's body, when the service says it did what was asked. Proto3 JSON leaves a false field out, so a
+    /// reply with no <c>ok</c> is a refusal too, as <c>actions/upload-artifact</c> reads it.</summary>
+    private static async Task<JsonDocument> AcceptedAsync(HttpResponseMessage response, string step,
+        CancellationToken ct)
+    {
+        var body = await response.Content.ReadAsStringAsync(ct);
+        var doc = JsonDocument.Parse(body);
+        if (doc.RootElement.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True)
+        {
+            return doc;
+        }
+
+        doc.Dispose();
+        throw new UploadException($"{step} was refused: {body.Trim()}");
     }
 
     private static HttpRequestMessage Post(string origin, string method, string token, string body) =>

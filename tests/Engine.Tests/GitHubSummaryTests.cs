@@ -33,7 +33,8 @@ public class GitHubSummaryTests
         await Assert.That(r.ExitCode).IsEqualTo(0).Because(r.Merged);
         var md = File.ReadAllText(summary);
         await Assert.That(md).StartsWith("An earlier step's section.");
-        await Assert.That(Regex.IsMatch(md, @"^### \S+ Mutato: \d+\.\d% — KnownVerdicts\.dll$", RegexOptions.Multiline))
+        await Assert.That(
+                Regex.IsMatch(md, @"^### \S+ Mutato: \d+\.\d% — KnownVerdicts\.dll\r?$", RegexOptions.Multiline))
             .IsTrue().Because(md);
         await Assert.That(md).Contains("https://github.com/acme/fixture/blob/abc123/KnownVerdicts/Verdicts.cs#L");
         await Assert.That(md).Contains("| KnownVerdicts/Verdicts.cs | ");

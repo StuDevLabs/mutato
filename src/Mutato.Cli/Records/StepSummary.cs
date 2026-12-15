@@ -87,12 +87,12 @@ internal static class StepSummary
         {
             if (targetOf is not null)
             {
-                AppendTargets(md, outcome, targetOf);
+                AppendTargets(md, outcome, targetOf, scored: s.SystemicHardKills == 0);
             }
             AppendSurvivors(md, outcome, gh, detail == Detail.Full ? SurvivorRows : FewSurvivorRows, reportUrl);
             if (detail == Detail.Full)
             {
-                AppendFiles(md, outcome, gh);
+                AppendFiles(md, outcome, gh, scored: s.SystemicHardKills == 0);
             }
         }
 
@@ -107,7 +107,8 @@ internal static class StepSummary
         return md.AppendLine().ToString();
     }
 
-    private static void AppendTargets(StringBuilder md, RunOutcome outcome, Func<Mutant, string> targetOf)
+    private static void AppendTargets(StringBuilder md, RunOutcome outcome, Func<Mutant, string> targetOf,
+        bool scored)
     {
         md.AppendLine()
             .AppendLine("| Target | Score | Killed | Survived | No coverage |")
@@ -116,7 +117,7 @@ internal static class StepSummary
         {
             var o = RunOutcome.From(group.ToList(), outcome.Verdicts, outcome.FirstTouchLeftWarm);
             md.Append(
-                    $"| {Cell(group.Key)} | {Score(o.Killed, o.Survived, o.NoCoverage)} | {N(o.Killed)} | {N(o.Survived)} | {N(o.NoCoverage)} |")
+                    $"| {Cell(group.Key)} | {Score(o.Killed, o.Survived, o.NoCoverage, scored)} | {N(o.Killed)} | {N(o.Survived)} | {N(o.NoCoverage)} |")
                 .AppendLine();
         }
     }
@@ -158,7 +159,7 @@ internal static class StepSummary
             .AppendLine("</details>");
     }
 
-    private static void AppendFiles(StringBuilder md, RunOutcome outcome, GitHubActionsRun gh)
+    private static void AppendFiles(StringBuilder md, RunOutcome outcome, GitHubActionsRun gh, bool scored)
     {
         var files = outcome.Catalog
             .Where(m => !m.IsData && m.Source is not null)
@@ -186,7 +187,7 @@ internal static class StepSummary
         foreach (var f in files.Take(FileRows))
         {
             md.Append(
-                    $"| {Cell(Relative(f.File, gh))} | {Score(f.Killed, f.Survived, f.NoCoverage)} | {N(f.Killed)} | {N(f.Survived)} | {N(f.NoCoverage)} |")
+                    $"| {Cell(Relative(f.File, gh))} | {Score(f.Killed, f.Survived, f.NoCoverage, scored)} | {N(f.Killed)} | {N(f.Survived)} | {N(f.NoCoverage)} |")
                 .AppendLine();
         }
         if (files.Count > FileRows)
@@ -255,10 +256,12 @@ internal static class StepSummary
         .Replace("\r", "", StringComparison.Ordinal)
         .Replace("\n", " ", StringComparison.Ordinal);
 
-    private static string Score(int killed, int survived, int noCoverage)
+    /// <summary>A row's score, or a dash where there is none: no mutants, or a run whose kills measure nothing
+    /// (every warm run hard-killed with no test running).</summary>
+    private static string Score(int killed, int survived, int noCoverage, bool scored)
     {
         var denom = killed + survived + noCoverage;
-        return denom == 0 ? "—" : Pct(100.0 * killed / denom);
+        return denom == 0 || !scored ? "—" : Pct(100.0 * killed / denom);
     }
 
     private static string Pct(double score) => score.ToString("F1", CultureInfo.InvariantCulture) + "%";

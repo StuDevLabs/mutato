@@ -128,6 +128,24 @@ public class ArtifactUploadTests
     }
 
     [Test]
+    [Arguments("""{"ok":false,"artifact_id":"0"}""")]
+    [Arguments("""{"artifact_id":"0"}""")]
+    public async Task A_finalize_the_service_refuses_links_no_artifact(string reply)
+    {
+        var service = new FakeService((r, _) => r.RequestUri!.AbsolutePath.EndsWith(
+            "/FinalizeArtifact",
+            StringComparison.Ordinal)
+            ? Json(reply)
+            : Service(r));
+        using var upload = new ArtifactUpload(service, TimeSpan.Zero);
+
+        var result = await upload.UploadAsync(Report(), RunToken, ResultsUrl);
+
+        await Assert.That(result.ArtifactId).IsNull();
+        await Assert.That(result.Failure!).StartsWith("finalize was refused");
+    }
+
+    [Test]
     public async Task A_token_without_a_results_scope_uploads_nothing()
     {
         var service = new FakeService((r, _) => Service(r));

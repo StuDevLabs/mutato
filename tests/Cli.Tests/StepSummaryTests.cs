@@ -128,6 +128,21 @@ public class StepSummaryTests
     }
 
     [Test]
+    public async Task A_run_with_no_score_puts_no_percentage_in_its_tables()
+    {
+        var o = Outcome(
+            (Sourced(1, "src/Core.cs", 1), MutantStatus.Killed),
+            (Sourced(2, "src/Extras.cs", 1), MutantStatus.Killed));
+        var md = StepSummary.Render(o, Summary(o, null) with { SystemicHardKills = 2 }, "Calc.dll",
+            m => m.Id == 1 ? "Core.dll" : "Extras.dll", Gh, null, false, StepSummary.MaxBytes)!;
+
+        await Assert.That(md).StartsWith("### 🔴 Mutato: no score: all 2 warm run(s) were hard-killed");
+        await Assert.That(md).Contains("| Core.dll | — | 1 | 0 | 0 |");
+        await Assert.That(md).Contains("| src/Core.cs | — | 1 | 0 | 0 |");
+        await Assert.That(md).DoesNotContain("100.0%");
+    }
+
+    [Test]
     public async Task The_uploaded_report_is_linked_and_otherwise_the_tip_says_how()
     {
         var o = Outcome((Sourced(1, "src/Calc.cs", 10), MutantStatus.Killed));
