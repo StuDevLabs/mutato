@@ -14,13 +14,13 @@ instead of from `dotnet exec`? A restore would keep fresh statics but skip the s
 |---|---|
 | 1. Does `dotnet` survive a CRIU round trip? | **Yes.** A trivial app, and mutato's real worker on xUnit v3, NUnit and TUnit suites, dump and restore with W^X on, memfd double mapping, 5–23 threads, timers and the thread pool intact. Two things had to change: the diagnostics IPC socket (`DOTNET_EnableDiagnostics=0`) and the stdio pipes (`--inherit-fd`). |
 | 2. Is there a checkpoint point before any suite static runs? | **Yes, for all three**: right after READY (driver loaded, tests discovered). TUnit (Kevlar) and NUnit (DynamicExpresso) reach no mutant before it. xUnit (Polly) reaches 3, through discovery-time data. Recording during start-up names them, and they must stay on fresh processes. |
-| 3. Cost | Start-up drops **3–4×** (Polly 151 → 42 ms, Kevlar 295 → 59 ms CPU). But a cold read is start-up plus a whole-suite run, and the run dominates. Per-mutant medians: DynamicExpresso kills **halve** (0.16 → 0.08 s CPU), Polly kills fall a quarter (1.17 → 0.88 s), Kevlar gains **nothing** (6.8 vs 5.8 s CPU against a fresh spawn of the same parked worker: restore costs *more*). Summed over each suite's cold-routed mutants: Polly −16%, DynamicExpresso +1%, Kevlar +20%. |
+| 3. Cost | Start-up drops **3–4×** (Polly 151 → 42 ms, Kevlar 295 → 59 ms CPU). But a cold read is start-up plus a whole-suite run, and the run dominates. Per-mutant medians: DynamicExpresso kills **halve** (0.16 → 0.08 s CPU), Polly kills fall a quarter (1.17 → 0.88 s), Kevlar gains **nothing** (6.8 vs 5.8 s CPU against a fresh spawn of the same parked worker: restore costs *more*). Summed over each suite's cold-routed mutants, against a fresh spawn of the same parked worker (the fair baseline): Polly −15%, DynamicExpresso +3%, Kevlar +20%. Against mutato's cold one-shot: −16%, +1% and −16%, but Kevlar's saving there comes from the parked worker's sequential run, not the restore (§ 3, side finding). |
 | 4. Verdicts | **164 of 165** pre-JIT restores agree with a fresh process (plus 72/72 plain, 28/28 root-free, 77/77 run 8 at a time). The miss (Kevlar 222) hung once and was killed on both reruns. Against mutato's own run, the only other differences are 2 Kevlar cold kills that were SIGABRT crashes under load, which every fresh arm here read Survived too. |
 | 5. Deployability | A **root-free mode works**: a copy of `criu` with `cap_checkpoint_restore,cap_sys_ptrace,cap_sys_resource` file caps restores serially (28/28 Polly). Parallel restores of one image need pid namespaces, which need `CAP_SYS_ADMIN` here, since Ubuntu's AppArmor blocks unprivileged user namespaces. No macOS or Windows path. In containers it needs `--privileged`-class capabilities. |
 
 **Go bar** (restore-to-result at most half a fresh worker's CPU *and* wall on two suites, verdicts agree, an acceptable
-privilege story). **Not met.** Only DynamicExpresso's kills halve. Over whole cold phases restores save 16% on Polly, nothing on
-DynamicExpresso and cost 20% more on Kevlar, and
+privilege story). **Not met.** Only DynamicExpresso's kills halve. Over whole cold phases, against a fresh spawn of the same
+worker, restores save 15% on Polly, nothing on DynamicExpresso (+3%) and cost 20% more on Kevlar, and
 the deployable mode is either root-equivalent (`CAP_SYS_ADMIN`) or serial, with a `CAP_SYS_PTRACE` binary on the
 user's box. The earlier spikes already found the cause: a fresh worker's cost is fresh *code*, and most of it is
 JIT'd and run **during the suite**, after any checkpoint that still has fresh statics. The suite's and target's code
@@ -238,7 +238,9 @@ accelerator it would need root or a capability set users shouldn't be asked to g
 sudo apt-get install -y criu                                # Ubuntu criu 4.2 (left installed)
 scripts/realworld/install-mutato.sh   # from a checkout of d041d5e4: the tool with the park mode
 job run criu-spike-base-<suite> --mem 8G -E MSBUILDDISABLENODEREUSE=1 -E LANG -- experiments/E982_CriuWarmRestore/baseline-run.sh <suite>
-python3 experiments/E982_CriuWarmRestore/cold_mutants.py <trace.jsonl> <suite>.cold.tsv
+B=~/.cache/criu-warm-worker-restore-spike/runs/baseline     # where baseline-run.sh writes, and measure.sh reads
+python3 experiments/E982_CriuWarmRestore/cold_mutants.py $B/<suite>.trace.jsonl $B/<suite>.cold.tsv
+cp experiments/E982_CriuWarmRestore/polly.extra.tsv $B/       # Polly's 24 warm-routed extras, picked by hand
 python3 experiments/E982_CriuWarmRestore/criu_harness.py cover <suite>     # every test uid
 job run criu-spike-measure --mem 8G -E LANG -- experiments/E982_CriuWarmRestore/measure.sh polly dynamicexpresso kevlar
 experiments/E982_CriuWarmRestore/par.sh polly dynamicexpresso              # 8 restores of one image at once
