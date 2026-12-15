@@ -124,15 +124,37 @@ public class StrykerImportTests
 
         await Assert.That(m.Config.ExcludeOperators).IsEquivalentTo([
             "block-removal", "call-removal", "assignment-removal", "guard-removal", "string", "equality", "comparison",
-            "pattern",
         ]);
         await Assert.That(m.Imported.Any(i => i.StartsWith("exclude-operators ", StringComparison.Ordinal))).IsTrue();
-        // A mutator mutato has no counterpart to, a finer entry and an unknown name are each named, not lost.
+        // A mutator mutato has no counterpart to, a finer entry, an unknown name and an operator the config's
+        // Logical still makes mutants of are each named, not lost.
         await Assert.That(DroppedKeys(m)).IsEquivalentTo([
-            "ignore-mutations (regex)", "ignore-mutations (linq.Sum)", "ignore-mutations (frobnicate)",
+            "ignore-mutations (Equality)", "ignore-mutations (regex)", "ignore-mutations (linq.Sum)",
+            "ignore-mutations (frobnicate)",
         ]);
         await Assert.That(Map("""{ "stryker-config": { "ignore-mutations": [] } }""").Config.ExcludeOperators)
             .IsNull();
+    }
+
+    [Test]
+    public async Task An_operator_Stryker_shares_between_mutators_is_excluded_once_all_of_them_are_ignored()
+    {
+        // Boolean's negated `if` and `while` conditions are forced conditions in mutato, as are Conditional's ternaries.
+        var boolean = Map("""{ "stryker-config": { "ignore-mutations": ["boolean"] } }""");
+        await Assert.That(boolean.Config.ExcludeOperators).IsEquivalentTo(["boolean"]);
+        await Assert.That(boolean.NotImported.Select(d => (d.Key, d.Why))).IsEquivalentTo([
+            ("ignore-mutations (boolean)",
+                "`forced-conditional` not excluded: some of its mutants are Stryker's Conditional, which the config "
+                + "keeps; add `forced-conditional` to exclude-operators to drop them all, or use a "
+                + "`// Stryker disable boolean` comment where it matters"),
+        ]);
+
+        var both = Map(
+            """{ "stryker-config": { "ignore-mutations": ["Boolean", "conditional", "equality", "logical"] } }""");
+        await Assert.That(both.Config.ExcludeOperators).IsEquivalentTo([
+            "boolean", "forced-conditional", "equality", "comparison", "pattern", "logical",
+        ]);
+        await Assert.That(both.NotImported).IsEmpty();
     }
 
     [Test]

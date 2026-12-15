@@ -195,7 +195,9 @@ excluded by [ExcludeFromCodeCoverage]; 47 files excluded by exclude-files; 6 mut
 they leave no mutants to run at all, the run stops before the baseline and the same count says why; the reports are
 still written when comments disabled some of them, listing those as Ignored. It
 also warns about each comment that did nothing: a `disable` that left no mutant out, a `restore` with nothing to
-restore, an end-of-line comment that ends no statement, or an operator name mutato doesn't know.
+restore, an end-of-line comment that ends no statement, or an operator name mutato doesn't know. A comment over
+mutants `exclude-operators` drops isn't warned about, and nor is one over a forced condition while
+`force-conditionals` is off.
 
 `//` comments and trailing commas are allowed, the same leniency as
 `appsettings.json` and `launchSettings.json`. The `$schema` line, which
@@ -239,7 +241,7 @@ What maps, and what doesn't:
 | `solution` | Not imported: mutato builds the target/test pair. |
 | `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of measured test time isn't mutato's per-mutant ceiling (`timeout`). |
 | `ignore-methods` | `ignore-methods`, as-is: the glob syntax is the same. |
-| `ignore-mutations` | `exclude-operators`: each mutator becomes the operators that make the same kind of change (the table below; `Equality` or `Logical` excludes all of `pattern`, which an operator list can't split). A finer entry such as `linq.Sum`, and a mutator mutato has no counterpart to, are listed as not imported. |
+| `ignore-mutations` | `exclude-operators`: each mutator becomes the operators that make the same kind of change (the table below). An operator two mutators share, `pattern` (`Equality`, `Logical`) or `forced-conditional` (`Boolean`, `Conditional`), is excluded only when both are ignored, since an operator list can't split it; with one of them, init lists the entry as imported in part. A finer entry such as `linq.Sum`, and a mutator mutato has no counterpart to, are listed as not imported. |
 | `mutation-level`, `reporters`, `dashboard-*`, `baseline`, … | Not imported (no equivalent). |
 
 Every key that isn't imported is listed in init's output with the reason. YAML
@@ -266,9 +268,12 @@ init says how many it found. The rules are Stryker's, not those of the
 | `Equality` | `equality`, `comparison`, and the `pattern` mutants that don't swap `and` and `or` |
 | `Logical` | `logical`, and the `pattern` mutants that swap `and` and `or` |
 | `Linq` | `linq`, `linq-unwrap` |
-| `Conditional` | `forced-conditional` |
-| `Arithmetic`, `Boolean`, `Assignment`, `Unary`, `Update`, `String`, `Bitwise`, `Math`, `StringMethod` | the operator of the same name |
+| `Boolean` | `boolean`, and the `forced-conditional` mutants on an `if` or `while` condition, which Stryker negates (not on `!x`, `==`, `!=` or a bare `is` pattern, which it leaves to other mutators) |
+| `Conditional` | the `forced-conditional` mutants on a ternary's condition |
+| `Arithmetic`, `Assignment`, `Unary`, `Update`, `String`, `Bitwise`, `Math`, `StringMethod` | the operator of the same name |
 | `Checked`, `Initializer`, `Regex`, `NullCoalescing`, `CollectionExpression` | none: mutato makes no such mutants |
+
+A forced condition Stryker makes no mutant for, such as a `for` loop's, is covered only by `all`.
 
 Rewriting a comment from `Stryker` to `mutation` means following the `mutation`
 rules: move an end-of-line comment to the end of the line it covers, and use
