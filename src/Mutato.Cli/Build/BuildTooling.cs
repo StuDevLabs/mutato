@@ -452,27 +452,42 @@ internal sealed class BuildTooling
             compiled);
     }
 
+    /// <param name="env">The environment the build inherits; the process's own when null.</param>
     internal static string Stamp(string engine, string csc, string proj, string projTf, string configuration,
-        InstrumentationRequest request) => string.Join("\n",
-            "format: 1",
-            $"mutato: {Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion}",
-            $"engine: {engine}",
-            $"csc: {csc}",
-            $"project: {proj}",
-            $"tf: {projTf}",
-            // A configuration switch is invisible to MSBuild's check — each configuration has
-            // its own obj dir, up to date on its own terms — so a catalog is only ever valid for
-            // the configuration that built it. The per-configuration catalog names
-            // (InstrumentCache) already keep them apart; this line is what makes a stray reuse
-            // across them impossible, and lets `cat` on the stamp say which one built it.
-            $"configuration: {configuration}",
-            // The request's own lines (scope + flags) are DERIVED from the same fields its
-            // env payload is written from — a knob added to the env cannot miss the stamp.
-            // Includes the --since changed-file SET (not ranges — those filter CLI-side per
-            // run): the same worktree diffed against a different ref changes the set with no
-            // source mtime moving, which MSBuild's check can never see; the stamp must.
-            request.CacheKey(),
-            "");
+        InstrumentationRequest request, Func<string, string?>? env = null) => string.Join("\n", new[]
+    {
+        "format: 1",
+        $"mutato: {Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion}",
+        $"engine: {engine}",
+        $"csc: {csc}",
+        $"project: {proj}",
+        $"tf: {projTf}",
+        // A configuration switch is invisible to MSBuild's check — each configuration has
+        // its own obj dir, up to date on its own terms — so a catalog is only ever valid for
+        // the configuration that built it. The per-configuration catalog names
+        // (InstrumentCache) already keep them apart; this line is what makes a stray reuse
+        // across them impossible, and lets `cat` on the stamp say which one built it.
+        $"configuration: {configuration}",
+        // The request's own lines (scope + flags) are DERIVED from the same fields its
+        // env payload is written from — a knob added to the env cannot miss the stamp.
+        // Includes the --since changed-file SET (not ranges — those filter CLI-side per
+        // run): the same worktree diffed against a different ref changes the set with no
+        // source mtime moving, which MSBuild's check can never see; the stamp must.
+        request.CacheKey(),
+        // The wrappers read these from the environment the build inherits, so they are as invisible to MSBuild
+        // as the request is: switching MUTATO_FSHARP_TYPES between two runs must not reuse the first run's tier.
+        // Only when one is set, so a run without any stamps as before.
+        WrapperInputsLine(env ?? Environment.GetEnvironmentVariable),
+        "",
+    }.OfType<string>());
+
+    static string? WrapperInputsLine(Func<string, string?> env) =>
+        EnvKnobs.WrapperBuildInputs.Select(k => (k.Name, Value: env(k.Name)))
+            .Where(k => !string.IsNullOrEmpty(k.Value))
+            .Select(k => $"{k.Name}={k.Value}")
+            .ToList() is { Count: > 0 } set
+            ? "env: " + string.Join(' ', set)
+            : null;
 
     // The wrapper's managed assembly beside the apphost; hash the apphost itself only if
     // the dll is somehow absent (then any layout change still busts the cache).

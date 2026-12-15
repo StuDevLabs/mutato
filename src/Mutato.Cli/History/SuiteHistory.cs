@@ -113,7 +113,7 @@ internal sealed class SuiteHistory(Suite suite)
         // Only the default recheck takes the history's answer: --recheck asks for the pass itself. The files are read
         // again when the answer would be taken, every reached target's as at the start (the suite's records are in
         // those), so a failed pass another run saved since the start still counts.
-        RememberedRecheck = TestBuild is { } builtTests && plan.Reuse
+        RememberedRecheck = TestBuild is { } builtTests && plan.Reuse != ReuseMode.None
             && plan.Recheck == RecheckMode.Auto && plan.HistoryPaths is { } historyPaths
             && suite.Reach.Select(k => historyPaths[k]).ToList() is var recheckPaths
             ? host =>
@@ -240,7 +240,7 @@ internal sealed class SuiteHistory(Suite suite)
     // ---- what the sweep takes from earlier runs --------------------------------------------------------------
     /// <summary>Warm kills the history already saw on the same test, under the same code and tests.</summary>
     public HashSet<int> KillsSeenBefore(IEnumerable<Mutant> warmCovered) =>
-        Loaded is { } history && suite.Plan.Reuse
+        Loaded is { } history && suite.Plan.Reuse != ReuseMode.None
             ? warmCovered.Where(m => history.Keys.TryGetValue(m.Id, out var key)
                     && history.File.Entries.TryGetValue(key, out var e) && !history.File.RecheckTurn(key, e)
                     && history.File.CanTrustKill(

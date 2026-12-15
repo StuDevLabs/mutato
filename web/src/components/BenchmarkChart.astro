@@ -192,11 +192,12 @@ const mutatoNotes = charted.flatMap((p) => (p.mutatoNote ? [p.mutatoNote] : []))
           mutants. {mutatoNotes.join(' ')}
         </p>
         <p>
-          <b>The second run</b> is Mutato again with no code changes. Mutato keeps a run history by
-          default: it re-checks each previous kill with the test that killed it, and reuses
-          survivors whose code and covering tests haven’t changed. Stryker.NET has an opt-in
-          incremental mode (<code>--since</code> and <code>--with-baseline</code>) that we didn’t
-          use, so there is no Stryker second run to compare.
+          <b>The second run</b> is Mutato again with no code changes, with <code>--reuse</code>.
+          Mutato keeps a run history: it re-checks each previous kill with the test that killed it,
+          and with <code>--reuse</code> (opt-in) it reuses survivors whose code and covering tests
+          haven’t changed. Stryker.NET has an opt-in incremental mode (<code>--since</code> and
+          <code>--with-baseline</code>) that we didn’t use, so there is no Stryker second run to
+          compare.
         </p>
         <p>
           <b>Not the same mutants.</b> The tools have different operators and skip different

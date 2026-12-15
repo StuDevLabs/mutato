@@ -346,14 +346,14 @@ internal static class RunReport
             }
         }
 
-        string? reportUrl = null;
+        string? uploadedUrl = null;
         if (htmlPath is not null && gh.CanUpload)
         {
             var uploaded = ArtifactUpload.Upload(htmlPath, gh.RuntimeToken!, gh.ResultsUrl!, ctx.Plan.Time);
             if (uploaded.ArtifactId is { } id)
             {
-                reportUrl = gh.ArtifactUrl(id);
-                ui.Report($"  artifact  : {reportUrl ?? $"the HTML report, artifact {id}"}");
+                uploadedUrl = gh.ArtifactUrl(id);
+                ui.Report($"  artifact  : {uploadedUrl ?? $"the HTML report, artifact {id}"}");
             }
             else
             {
@@ -361,10 +361,9 @@ internal static class RunReport
             }
         }
 
-        if (gh.PublishesToPullRequest)
-        {
-            reportUrl = PublishToPullRequest(ui, gh, outcome, summary, ctx, htmlPath, reportUrl) ?? reportUrl;
-        }
+        var pullRequestUrl = gh.PublishesToPullRequest
+            ? PublishToPullRequest(ui, gh, outcome, summary, ctx, htmlPath, uploadedUrl)
+            : null;
 
         if (!gh.WritesSummary)
         {
@@ -373,10 +372,13 @@ internal static class RunReport
 
         var file = gh.StepSummary!;
         var room = StepSummary.MaxBytes - (File.Exists(file) ? new FileInfo(file).Length : 0);
-        var tip = gh.CouldPublishToPullRequest ? SummaryTip.PullRequest
-            : htmlPath is not null && !gh.UploadOff && !gh.CanUpload && !gh.PublishesToPullRequest ? SummaryTip.Upload
-                : SummaryTip.None;
-        var section = StepSummary.Render(outcome, summary, ctx.TargetFileName, ctx.TargetOf, gh, reportUrl, tip, room);
+        var tip = (gh.CouldPublishToPullRequest ? SummaryTip.PullRequest : SummaryTip.None)
+            | (htmlPath is not null && !gh.UploadOff && !gh.CanUpload ? SummaryTip.Upload : SummaryTip.None);
+        // The run's own copy opens for anyone who can read the repository; the pull request's, only for those who have
+        // turned its preview on, so it leads only when it is the one there is.
+        var reportUrl = uploadedUrl ?? pullRequestUrl;
+        var section = StepSummary.Render(outcome, summary, ctx.TargetFileName, ctx.TargetOf, gh, reportUrl, tip, room,
+            pullRequestUrl: uploadedUrl is null ? null : pullRequestUrl);
         if (section is null)
         {
             ui.Report("  note      : no room left in the GitHub job summary (1 MiB a step) for the run's section");
@@ -404,7 +406,9 @@ internal static class RunReport
         string? reportUrl = null;
         if (htmlPath is not null)
         {
-            var html = PullRequestArtifact.Publish(gh, PullRequestArtifact.Name(ctx.TargetFileName, "report"),
+            var html = PullRequestArtifact.Publish(gh, PullRequestArtifact.Name(
+                ctx.TargetFileNames ?? [ctx.TargetFileName],
+                "report"),
                 PullRequestArtifact.Html, () => File.OpenText(htmlPath), ctx.Plan.Time);
             if (html.Url is null)
             {
@@ -428,7 +432,9 @@ internal static class RunReport
             return reportUrl;
         }
 
-        var md = PullRequestArtifact.Publish(gh, PullRequestArtifact.Name(ctx.TargetFileName, "summary"),
+        var md = PullRequestArtifact.Publish(gh, PullRequestArtifact.Name(
+            ctx.TargetFileNames ?? [ctx.TargetFileName],
+            "summary"),
             PullRequestArtifact.Markdown, () => new StringReader(markdown), ctx.Plan.Time);
         ui.Report(md.Url is { } url
             ? $"  pr summary: {url}"

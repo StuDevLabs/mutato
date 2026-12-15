@@ -136,7 +136,8 @@
           "math-methods",
           "date-time-units",
           "numeric-unary",
-          "for-increments"
+          "for-increments",
+          "pattern-bounds"
         ],
         "enumDescriptions": [
           "Also mutate numeric literals. Off by default because it tends to produce noisy survivors.",
@@ -152,7 +153,8 @@
           "C#: swap paired System.Math and System.MathF methods (Min/Max, Floor/Ceiling, Round/Truncate). Off by default because it tends to produce noisy survivors.",
           "C#: swap units in DateTime/DateTimeOffset adders (AddDays/AddHours, etc.) and TimeSpan factories (FromSeconds/FromMinutes, etc.). Off by default because most survivors are constant timeouts or intervals that tests do not assert.",
           "C#: flip numeric signs (-x <-> +x) and drop bitwise complement (~x -> x). Off by default because it mostly mutates -1 sentinel values.",
-          "C#: swap ++ and -- in a for loop's incrementor (i++ -> i--). Off by default because kills are usually index faults or loop timeouts rather than failed assertions; ++ and -- elsewhere are mutated by default."
+          "C#: swap ++ and -- in a for loop's incrementor (i++ -> i--). Off by default because kills are usually index faults or loop timeouts rather than failed assertions; ++ and -- elsewhere are mutated by default.",
+          "C#: shift the bound of a relational pattern (is >= 1000 -> is > 1000). Off by default because few survivors point at a rule worth testing: most are equivalent, show only with other locale data, or are char and Unicode range edges."
         ]
       },
       "uniqueItems": true,
@@ -276,8 +278,7 @@
     },
     "reuse": {
       "type": "boolean",
-      "default": true,
-      "description": "Reuse stable verdicts from the run history when the mutant's code, its covering tests (names and compiled IL), mutato's version, and the run configuration are unchanged and the verdict has never flipped (default: true). Applies to survivors, kills observed across two consecutive runs, and hangs observed across three consecutive runs (or two if they crashed the test process or ran at least 5x their unmutated time). Override for one run with --no-reuse."
+      "description": "true: report stable verdicts from the run history without re-running them, when the mutant's code and the rest of its member, its covering tests (names and compiled IL), mutato's verdict epoch, and the run configuration are unchanged and the verdict has never flipped. Applies to survivors, kills observed across two consecutive runs, and hangs observed across three consecutive runs (or two if they crashed the test process or ran at least 5x their unmutated time). A change elsewhere in the code under test, a file a test reads, or a package version is not seen. false: take nothing from the history but which test runs first. Unset (the default): every verdict is observed in the run that reports it, and the history still orders tests and remembers the second unmutated pass. Override for one run with --reuse or --no-reuse."
     },
     "await-guard": {
       "type": "boolean",

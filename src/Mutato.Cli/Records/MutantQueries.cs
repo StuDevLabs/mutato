@@ -150,8 +150,7 @@ internal sealed partial class MutantQueriesJsonContext : JsonSerializerContext;
 
 /// <summary>
 /// Reading one mutant in full, and rechecking mutants by handle, for both the CLI and the MCP server. A recheck
-/// is a detached run narrowed to the files the mutants are in, within the setup and scope of the run they came from; the run
-/// history keeps it quick (what nothing changed for is reused), and its status reports on each handle it was for.
+/// is a detached run narrowed to the files the mutants are in, within the setup and scope of the run they came from, and its status reports on each handle it was for.
 /// </summary>
 internal static class MutantQueries
 {

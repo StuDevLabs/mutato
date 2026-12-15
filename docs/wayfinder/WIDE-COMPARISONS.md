@@ -1,10 +1,12 @@
 # Comparison past the primitive numerics (#1000)
 
-**Shipped default-on 2026-12-15.** The Comparison row's boundary shift and negation
+**Shipped default-on 2026-12-15**; relational-pattern bounds shipped opt-in behind
+`--pattern-bounds` (#1017). The Comparison row's boundary shift and negation
 (`<`→`<=`, `<`→`>=`, and the rest of the quartet) now reach every comparison whose swapped
 operator binds: `DateTime`, `DateTimeOffset`, `TimeSpan`, enums, lifted (nullable) operands and
-user-defined comparison operators. Relational-pattern bounds (`is >= 1000 and < 2000`) were
-measured beside it and are **held for a decision** (last section).
+user-defined comparison operators. The boundary shift also reaches relational-pattern bounds
+(`is >= 1000 and < 2000` → `is > 1000 …`), measured beside it and shipped opt-in after Stu's
+call on #1017 (last section).
 
 Raw output: [`experiments/E1000_WideComparisons/`](../../experiments/E1000_WideComparisons/)
 (`run.sh` holds the exact commands, `results/` each target's `analysis.txt` and survivors).
@@ -25,7 +27,7 @@ The issue's repro (xUnit, a suite that never pins a boundary) shows it: mutato 0
 boundary mutants only on the `int` control line, Stryker.NET 5.2.0 on all six. With this change
 mutato's boundary survivors there match Stryker's on the five comparison lines (`DateTime`,
 `DateTimeOffset`, `TimeSpan`, `int?`, `DateTime?`) and the negations die; the two pattern bounds
-survive too behind `--pattern-bounds`, which is not on main.
+survive too behind `--pattern-bounds`.
 
 ## The rule (G1)
 
@@ -99,9 +101,9 @@ negation at 7.5%. The new boundary shifts survive at 35% (14 of 40), the new neg
   tense, and the `DateOnly` overload returns early on `==`. No carve-out can spot that a later
   branch hides the tie.
 
-## Relational-pattern bounds: held for a decision
+## Relational-pattern bounds (#1017)
 
-`--pattern-bounds` shifts a bound inside a relational pattern (`>= C` ↔ `> C`, `<= C` ↔ `< C`),
+Measured as `--pattern-bounds`, this shifts a bound inside a relational pattern (`>= C` ↔ `> C`, `<= C` ↔ `< C`),
 the pattern spelling of the boundary shift. Every shift is bound on its own: one that empties
 the pattern (`u is <= 0` on a `uint`, `x is >= 1 and <= 1`) or subsumes a later arm is refused,
 and in a switch a shift whose constant an earlier arm already takes (`< 0 => …, 0 => …, > 0 =>
@@ -117,16 +119,33 @@ and in a switch a shift whose constant an earlier arm already takes (`< 0 => …
 
 That fails #407's rule against the whole shipped set (17%), but not against the row it joins:
 the binary boundary shift survives at 46% in the same runs, and on Humanizer, where nearly all
-the sites are, 47% against the pattern spelling's 49%. The survivors are the same kind the
-binary row leaves:
+the sites are, 47% against the pattern spelling's 49%. The rate passes; the composition does not.
+Of the 49 survivors (`results/*.survivors.tsv`, rows whose symbol starts `is`):
 
-- Shouldly's 10 are Unicode range edges (`codepoint is >= 0x200B and <= 0x200F`); the same
-  file's binary spellings (`cp >= 0x1F1E6 && cp <= 0x1F1FF`) already survive the same flips.
-- Humanizer's are minute and count boundaries in clock notation and number forms
-  (`normalizedMinutes is > 25 and < 30`, `% 100 is >= 11 and <= 99`) and char classes
-  (`c is >= 'A' and <= 'Z'`): genuine untested edges for the most part.
-- Cake's one is equivalent: `GenericTypeArguments is { Length: > 0 }` behind `IsGenericType`.
+- **10 equivalent.** 8 in Humanizer's `ResolveMinuteSuffixForRange`
+  (`PhraseClockNotationConverter.cs` 320–332, an `if`/`else if` chain of `> 0 and < 25`,
+  `> 25 and < 30`, …): it runs only after `GetRangeTemplate` matched, and that never matches at
+  a bound (0, 25, 30, 35), so a shifted bound there is unreachable. 1 is an `if` chain within a method
+  (`units is > 1 and < 5` after `if (units == 1) return …`). Cake's one,
+  `GenericTypeArguments is { Length: > 0 }` behind `IsGenericType`.
+- **9 observable only with other locale data.** `GetRangeTemplate`'s arms (371–374): the bucket
+  template for 0, 25, 30 and 35 is tried first, so a shifted bound shows only in a locale whose
+  bucket template is empty (7); the zero-filler test `normalizedMinutes is > 0 and < 10` shows
+  only in a locale with a zero filler (2).
+- **22 genuine but low-value.** Char classes (`c is >= 'A' and <= 'Z'`, Humanizer 12) and
+  Shouldly's Unicode range edges (`codepoint is >= 0x200B and <= 0x200F`, 10), whose binary
+  spellings in the same file already survive the same flips.
+- **8 genuine edges**: argument validation (`maxUnit is < TimeUnit.Second or > TimeUnit.Year`),
+  an `int` range on a decimal, a `DataUnit` enum range, Arabic plural bands
+  (`% 100 is >= 3 and <= 10`) and a 28-to-30-day band.
 
-The pattern operator is on the branch `pattern-bounds-1000` (commit `5e61c2e4`, gated behind
-`--pattern-bounds`), not on main. Whether it ships, and default-on or opt-in, is open:
-[#1017](https://github.com/StuDevLabs/mutato/issues/1017).
+Refusing all 10 equivalents would leave 39 of 80 surviving (49%), so the rate stays at the binary
+row's; it is the share of survivors that point at a rule a suite should pin, 8 of 49, that keeps it
+opt-in.
+
+**Decision (Stu, 2026-12-15): opt-in**, behind `--pattern-bounds` (config key `pattern-bounds`),
+on the rubric's N floor (composition), like the other middling rows. Its mutants are category
+`Comparison`, symbols `is >=  ->  is >` and so on. **What flips it:** an equivalence refusal that
+reaches the two classes above, `if`/`else if` chains (a bound an earlier branch already takes)
+and code reached only from a matching range, then a re-measure on targets where pattern ranges
+carry business rules rather than character classes.

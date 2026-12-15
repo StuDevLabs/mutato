@@ -307,4 +307,20 @@ internal static class EnvKnobs
         "MUTATO_NO_GITHUB_ANNOTATIONS",
         KnobKind.UserOption,
         "Set, a run in GitHub Actions doesn't annotate the lines that have surviving mutants");
+
+    /// <summary>The knobs a compiler wrapper reads from the environment it inherits, outside the instrumentation
+    /// request, that change which mutants it keeps or how it weaves them. MSBuild's up-to-date check can't see them, so
+    /// the instrument cache's stamp carries the ones set (<c>BuildTooling.Stamp</c>): a run that sets one must not reuse
+    /// a build made without it. The probe and check bounds stay out: they move only how long a recovery may take.</summary>
+    public static readonly IReadOnlyList<Knob> WrapperBuildInputs =
+    [
+        FSharpTypes,
+        FSharpMutateGenerated,
+        FSharpNoFrontRun,
+        FSharpNoBisect,
+        FSharpNoNarrow,
+        NoBackstop,
+        NoGuards,
+        Runtime,
+    ];
 }

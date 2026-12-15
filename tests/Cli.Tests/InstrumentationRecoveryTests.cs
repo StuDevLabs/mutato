@@ -226,6 +226,19 @@ public class InstrumentationRecoveryTests
     }
 
     [Test]
+    public async Task Literals_too_large_to_instrument_are_said_in_the_build_summary()
+    {
+        var rec = RoundTrip(Record("ok", "", [File("Table.fs", 2, 2)]) with
+        {
+            Excluded = [new(Exclusions.LargeLiteral, Exclusions.Literal, 2)],
+        });
+
+        await Assert.That(rec.BuildLines()).IsEquivalentTo([
+            "  not mutated: 2 literals left unmutated as too large to instrument in one method",
+        ]);
+    }
+
+    [Test]
     public async Task A_record_without_warnings_reads_as_none()
     {
         var rec = Written("""{"Outcome":"ok","Collected":3,"Kept":3,"Files":[]}""")!;

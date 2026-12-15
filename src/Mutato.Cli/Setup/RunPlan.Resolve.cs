@@ -312,7 +312,7 @@ internal sealed partial record RunPlan
             // In the user's cache by default, shared by every worktree of the clone (HistoryStore).
             HistoryPath: opts.NoHistory ? null
                 : HistoryPathFor(project, targets.Count, opts.History is { } h ? Path.GetFullPath(h) : config.History),
-            Reuse: !opts.NoReuse && (config.Reuse ?? true),
+            Reuse: ReuseModeOf(opts.Reuse, opts.NoReuse, config.Reuse),
             AwaitGuard: !opts.NoAwaitGuard && (config.AwaitGuard ?? true),
             Precompile: !opts.NoPrecompile && (config.Precompile ?? true) && tests is null && !sharedOutput,
             Optimize: !opts.NoOptimize && (config.Optimize ?? true),
@@ -345,6 +345,18 @@ internal sealed partial record RunPlan
     internal static string? TimeoutRefusal(int? timeoutSec) => timeoutSec < SweepBudget.MinTimeoutSec
         ? $"timeout must be at least {SweepBudget.MinTimeoutSec} seconds (the least budget a mutant gets is 1.5 s), got {timeoutSec}"
         : null;
+
+    /// <summary>The flags win over the config, and --no-reuse over --reuse: a run asked both ways takes the side that
+    /// can't report a verdict it didn't observe.</summary>
+    internal static ReuseMode ReuseModeOf(bool reuseFlag, bool noReuseFlag, bool? config) =>
+        noReuseFlag ? ReuseMode.None
+            : reuseFlag ? ReuseMode.Verdicts
+                : config switch
+                {
+                    true => ReuseMode.Verdicts,
+                    false => ReuseMode.None,
+                    null => ReuseMode.Shortcuts,
+                };
 
     /// <summary>
     /// What a run of several suites keeps when those at <paramref name="left"/> are left out: the other suites,

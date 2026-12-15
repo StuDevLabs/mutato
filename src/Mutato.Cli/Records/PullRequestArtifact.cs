@@ -87,14 +87,16 @@ internal sealed class PullRequestArtifact(HttpMessageHandler handler, TimeProvid
         }
     }
 
-    /// <summary>The artifact's name for a target's document: the target's name where the API allows its characters,
-    /// so the legs of a matrix that test different projects don't replace each other's.</summary>
-    public static string Name(string target, string document)
+    /// <summary>The artifact's name for a run's document: its targets' names where the API allows their characters,
+    /// so the legs of a matrix that test different projects, or different sets of them, don't replace each other's.
+    /// </summary>
+    public static string Name(IReadOnlyList<string> targets, string document)
     {
-        var stem = new string(Path.GetFileNameWithoutExtension(target)
-                .Where(c => char.IsLetterOrDigit(c) || c is ' ' or '.' or '-' or '_')
-                .ToArray())
-            .Trim(' ', '.', '-', '_');
+        var stem = string.Join(' ', targets.Select(t => new string(Path.GetFileNameWithoutExtension(t)
+                    .Where(c => char.IsLetterOrDigit(c) || c is ' ' or '.' or '-' or '_')
+                    .ToArray())
+                    .Trim(' ', '.', '-', '_'))
+                    .Where(t => t.Length > 0));
         if (stem.Length > NameChars)
         {
             stem = stem[..NameChars].TrimEnd(' ', '.', '-', '_');

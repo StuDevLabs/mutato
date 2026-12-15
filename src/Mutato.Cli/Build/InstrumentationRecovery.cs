@@ -140,6 +140,10 @@ internal sealed record InstrumentationRecovery(
         {
             said.Add($"{comments} disabled by comments");
         }
+        if (Counted(Exclusions.LargeLiteral) is { Length: > 0 } literals)
+        {
+            said.Add($"{literals} left unmutated as too large to instrument in one method");
+        }
         if (invariants && Counted(Exclusions.Invariant) is { Length: > 0 } invariant)
         {
             said.Add($"{invariant} left unmutated as invariants (asserts, argument guards, disposal)");

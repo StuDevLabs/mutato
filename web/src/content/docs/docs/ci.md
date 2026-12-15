@@ -3,15 +3,30 @@ title: Running in CI
 description: Mutation-test pull requests in GitHub Actions, with the reports on the pull request's Artifacts tab and the score in the job summary.
 ---
 
-Mutato needs nothing set to run in CI. In GitHub Actions it also notices where
-it is: it writes the run's results into the job summary, and on a pull request,
-given the workflow's token, it publishes its reports to the pull request's
-**Artifacts** tab.
+Mutato needs nothing set to run in CI. In GitHub Actions it notices where it
+is and puts its results where a reviewer looks, as far as the workflow lets it:
+
+| What you get | What the workflow needs |
+| --- | --- |
+| The score and the survivors in the **job summary** | Nothing |
+| The HTML report as an **artifact of the run**, linked from the summary | One `actions/github-script` step |
+| The report and the summary on the **pull request's Artifacts tab** | `pull-requests: write` and the workflow's token in mutato's step |
+
+Each one works without the others: a run skips what its workflow doesn't
+allow, and its summary says how to add the token or the step it is missing.
+
+:::note[Pull request artifacts are in public preview]
+Mutato publishes to the pull request's **Artifacts** tab without anyone turning
+anything on. While the tab is in preview, each person who wants to see it turns
+on **Pull Request Artifacts** under **Feature preview** in their GitHub profile
+menu. Everyone else still has the job summary and the run's copy of the report,
+which is why the workflow below keeps both.
+:::
 
 ## GitHub Actions
 
-This workflow mutation-tests the code each pull request changes, puts the
-reports on the pull request and shows the result on the run's summary page:
+This workflow mutation-tests the code each pull request changes and turns on
+all three:
 
 ```yaml
 name: Mutation tests
@@ -37,10 +52,18 @@ jobs:
 
       - run: dotnet tool restore
 
+      # The report as an artifact of the run.
+      - name: Enable automated report artifact upload
+        uses: actions/github-script@v9
+        with:
+          script: |
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN);
+            core.exportVariable('ACTIONS_RESULTS_URL', process.env.ACTIONS_RESULTS_URL);
+
       - name: Mutation test
         run: dotnet tool run mutato --since origin/${{ github.base_ref }} --plain
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }} # the reports on the pull request
 ```
 
 It runs the mutato version pinned in the repo's tool manifest (see
@@ -86,9 +109,6 @@ output, and the summary links the report uploaded to the run instead, if there
 is one. GitHub Enterprise Server has no pull request artifacts. Set
 `MUTATO_NO_PR_ARTIFACTS=1` to keep the token in the step but not publish.
 
-Pull request artifacts are in public preview: to see the tab, turn on **Pull
-Request Artifacts** under **Feature preview** in your GitHub profile menu.
-
 ### The job summary
 
 When `GITHUB_ACTIONS` is `true`, a run appends a section to the job summary,
@@ -103,8 +123,9 @@ the page a workflow run opens on. It has:
 - a score for each file, lowest first, and for each target in a run with
   several.
 
-Its heading links the HTML report: on the pull request when the run published
-it there, else uploaded to the run (see below).
+Its heading links the HTML report: **View report** opens the run's copy, which
+anyone who can read the repository can open, and **On the pull request** opens
+the one on the Artifacts tab. A run with only one of them links that one.
 
 GitHub allows 1 MiB of summary per step. A section that would go past it leaves
 out the file scores, then lists fewer survivors, then keeps only the score and
@@ -127,9 +148,9 @@ Set `MUTATO_NO_GITHUB_ANNOTATIONS=1` to leave the lines alone.
 
 ### The report as an artifact
 
-A run that isn't on a pull request, such as a push to `main`, has no Artifacts
-tab to publish to. It can upload the HTML report as an artifact of the workflow
-run instead, which also gives a pull request's run a copy to download.
+The run's copy of the report opens for anyone who can read the repository,
+whether or not they have turned on the Artifacts tab's preview, and it is the
+only copy a run that isn't on a pull request has, such as a push to `main`.
 
 GitHub doesn't give a `run:` step the token a process needs to upload an
 artifact; only JavaScript and container actions get it. This step, before
@@ -145,13 +166,11 @@ mutato's, hands it on to the steps after it:
 ```
 
 With it, mutato uploads its HTML report as an artifact of the run and links it
-from the summary's heading, unless the report is on the pull request. The
-artifact is the HTML file itself, not a zip, so the link opens the report in the
-browser. It is the step TUnit's docs give for its own report, so a workflow that
-already has it for TUnit needs nothing more.
+from the summary's heading. The artifact is the HTML file itself, not a zip, so
+the link opens the report in the browser. It is the step TUnit's docs give for
+its own report, so a workflow that already has it for TUnit needs nothing more.
 
-Without that step, on a run that isn't on a pull request, the summary says how
-to add it. To keep the step but not upload, set `MUTATO_NO_ARTIFACT_UPLOAD=1`.
+Without that step, the summary says how to add it. To keep the step but not upload, set `MUTATO_NO_ARTIFACT_UPLOAD=1`.
 Or upload the report yourself:
 
 ```yaml

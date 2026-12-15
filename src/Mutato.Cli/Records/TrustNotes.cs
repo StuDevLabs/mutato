@@ -47,7 +47,7 @@ internal static class TrustNotes
                 + $"file a test reads, is what would not be caught. {ru.Rechecked:N0} other reusable verdict(s) were re-run as "
                 + "this run's re-check, and "
                 + (ru.Disagreed == 0 ? "all agreed. " : $"{ru.Disagreed:N0} disagreed (no longer reused). ")
-                + "--no-reuse re-scores them all.");
+                + "A run without --reuse re-scores them all.");
         }
         // Not a verdict problem but a DENOMINATOR problem, and it belongs in the same
         // banner for the same reason: the percentage on the page is not about the library,

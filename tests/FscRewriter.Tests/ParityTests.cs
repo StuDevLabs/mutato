@@ -50,6 +50,7 @@ public class ParityTests
         ("C# gated: date-time-units", "F# ships its copy of the DateTime tables default-on, ungated"),
         ("C# gated: numeric-unary", "a C# row; not ported to F#"),
         ("C# gated: for-increments", "a C# row; not ported to F#"),
+        ("C# gated: pattern-bounds", "a C# row; not ported to F#"),
         ("F# gated: collection-literals", "an F# row; not ported to C#"),
         ("F# gated: option-defaults", "an F# row: `Option.defaultValue` has no C# spelling"),
         ("F# gated: blank-predicates", "an F# row; not ported to C#"),

@@ -165,7 +165,16 @@ public class StepSummaryTests
         await Assert.That(linked).DoesNotContain(StepSummary.UploadDocsUrl);
 
         await Assert.That(Render(o, tip: SummaryTip.Upload)).Contains($"[how]({StepSummary.UploadDocsUrl})");
+
+        var both = StepSummary.Render(o, Summary(o, null), "Calc.dll", null, Gh,
+            "https://github.com/acme/calc/actions/runs/42/artifacts/7", SummaryTip.None, StepSummary.MaxBytes,
+            pullRequestUrl: "https://github.com/acme/calc/pull/9/artifacts/1")!;
+        await Assert.That(both).StartsWith(
+            "### 🟢 Mutato: 100.0% — Calc.dll · [View report](https://github.com/acme/calc/actions/runs/42/artifacts/7) · [On the pull request](https://github.com/acme/calc/pull/9/artifacts/1)");
         await Assert.That(Render(o, tip: SummaryTip.PullRequest)).Contains($"[how]({StepSummary.PullRequestDocsUrl})");
+        var bothTips = Render(o, tip: SummaryTip.PullRequest | SummaryTip.Upload);
+        await Assert.That(bothTips).Contains($"[how]({StepSummary.PullRequestDocsUrl})");
+        await Assert.That(bothTips).Contains($"[how]({StepSummary.UploadDocsUrl})");
     }
 
     [Test]
