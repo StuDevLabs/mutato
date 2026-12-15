@@ -476,7 +476,11 @@ internal static class WarmHostLoop
                     busySince = Clock.NowMs(time);
                     Arm((int)Math.Max(1, runTimeoutMs - busyMs));
                     // Under the gate, as the idle beat is: the last word the orchestrator reads is the latest state.
-                    WorkerProtocol.Heartbeat(ipc, time, ref prgLast, cmd.MutantId, 0);
+                    // A host may still report once its run has returned; the orchestrator would read that as the next run's.
+                    if (!stopped)
+                    {
+                        WorkerProtocol.Heartbeat(ipc, time, ref prgLast, cmd.MutantId, 0);
+                    }
                 }
             }
 
@@ -575,8 +579,12 @@ internal static class WarmHostLoop
                             begun = true;
                             Arm(runTimeoutMs);
                         }
+
+                        if (!stopped)
+                        {
+                            WorkerProtocol.Heartbeat(ipc, time, ref prgLast, cmd.MutantId, 200);
+                        }
                     }
-                    WorkerProtocol.Heartbeat(ipc, time, ref prgLast, cmd.MutantId, 200);
                 },
             };
             MutantContext.EnvelopeCeiling = cmd.EnvelopeCeiling; // arm the cooperative envelope guard (0 = off)
