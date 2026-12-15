@@ -1,0 +1,5 @@
+target            result  A     B     new  revert  new surv/cov  shipped surv/cov
+humanizer-bounds  ok      1641  1742  101  PASS    44/97 45.4%   245/1603 15.3%
+justsaying        ok      1223  1247  24   PASS    14/18 77.8%   249/664 37.5%
+CLI: 5e61c2e461a4a2c12f3ce76be98a12ea147cfbec  flags: --wide-comparisons --pattern-bounds
+  justsaying extra: --exclude-test-class JustSaying.UnitTests.Messaging.Channels.ChannelsTests

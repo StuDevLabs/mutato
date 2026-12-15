@@ -1,0 +1,36 @@
+== polly
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                  473   454    40   8.8%    0   414    50   300    64  12.1%
+   shipped Update (stmt)      6     6     0   0.0%    0     6     0     6     0   0.0%
+   NEW                       28    18     0   0.0%    0    18     5    10     3  27.8%
+     stmt flip               28    18     0   0.0%    0    18     5    10     3  27.8%
+== cake
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                 3209  2549   397  15.6%    0  2152   307  1384   461  14.3%
+   shipped Update (stmt)     18    17     2  11.8%    0    15    11     3     1  73.3%
+   NEW                       27    19     1   5.3%    0    18     0    10     8   0.0%
+     stmt flip               27    19     1   5.3%    0    18     0    10     8   0.0%
+== shouldly
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                 2799  2193   355  16.2%    0  1838   175  1600    63   9.5%
+   shipped Update (stmt)     24    18     0   0.0%    0    18    10     8     0  55.6%
+   NEW                       18    18    10  55.6%    0     8     0     8     0   0.0%
+     stmt flip               18    18    10  55.6%    0     8     0     8     0   0.0%
+== humanizer-bounds
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                 1641  1603   245  15.3%    0  1358   131  1156    71   9.6%
+   shipped Update (stmt)     25    22     2   9.1%    0    20     9    11     0  45.0%
+   NEW                      101    97    44  45.4%    0    53     5    47     1   9.4%
+     stmt flip              101    97    44  45.4%    0    53     5    47     1   9.4%
+== justsaying
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                 1223   664   249  37.5%    0   415    48   113   254  11.6%
+   shipped Update (stmt)      2     2     1  50.0%    0     1     0     0     1   0.0%
+   NEW                       24    18    14  77.8%    0     4     0     0     4   0.0%
+     stmt flip               24    18    14  77.8%    0     4     0     0     4   0.0%
+== pooled (polly, cake, shouldly, humanizer-bounds, justsaying)
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                 9345  7463  1286  17.2%    0  6177   711  4553   913  11.5%
+   shipped Update (stmt)     75    65     5   7.7%    0    60    30    28     2  50.0%
+   NEW                      198   170    69  40.6%    0   101    10    75    16   9.9%
+     stmt flip              198   170    69  40.6%    0   101    10    75    16   9.9%

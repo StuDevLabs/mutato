@@ -236,13 +236,18 @@ sealed partial class SchemataRewriter
 
     // Where a shipped operator already offers this exact negation, `!(e)` would be the same
     // mutant twice: a literal (Boolean flips it), `!x` (Unary gives `x`), `a == b` / `a != b`
-    // (Equality), and a numeric comparison (Comparison's `<` -> `>=` is `!(a < b)`, except on
-    // a floating-point NaN: a mutant only a NaN input can tell apart is a duplicate here).
+    // (Equality), and a comparison whose negation Comparison offers (`<` -> `>=` is `!(a < b)`,
+    // except on a floating-point NaN: a mutant only a NaN input can tell apart is a duplicate here).
     private bool NegationShipped(ExpressionSyntax bare) => bare switch
     {
         LiteralExpressionSyntax => true,
         PrefixUnaryExpressionSyntax u when u.IsKind(SyntaxKind.LogicalNotExpression) => true,
-        BinaryExpressionSyntax b => BinaryCandidates(b).Category is "Equality" or "Comparison",
+        BinaryExpressionSyntax b => BinaryCandidates(b) switch
+        {
+            { Category: "Equality" } => true,
+            { Category: "Comparison", Ops: [_, var negation] } => ComparisonNegates(b, negation),
+            _ => false,
+        },
         _ => false,
     };
 

@@ -1,0 +1,56 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=1223 mutants, B=1247, of which 24 new in B
+   PASS: 3 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   SqsBasicConfiguration.cs                 Comparison                    0     16      0     16
+   MessagingConfigurationBuilder.cs         Comparison                    0      2      0      2
+   SubscriptionGroupSettingsValidation.cs   Comparison                   10     16      0      6
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    1223    664    249   37.5%     0
+   NEW                                        24     18     14   77.8%     0
+   -- new, by category --
+   Comparison                                 24     18     14   77.8%     0
+   -- new, by symbol --
+   <  ->  <= [time]                            6      5      5  100.0%     0
+   <  ->  >= [time]                            6      5      3   60.0%     0
+   >  ->  <= [time]                            5      4      3   75.0%     0
+   >  ->  >= [time]                            5      4      3   75.0%     0
+   >  ->  <= [numeric?]                        1      0      0    nan%     0
+   >  ->  >= [numeric?]                        1      0      0    nan%     0
+   -- new, top files (total / covered / survived) --
+   SqsBasicConfiguration.cs                    16 /    12 /    12
+   SubscriptionGroupSettingsValidation.cs       6 /     6 /     2
+   MessagingConfigurationBuilder.cs             2 /     0 /     0
+
+== 3. survivors of the new set: all of 14 (seed 408)
+   #408   Survived   <  ->  >= [time] · SqsBasicConfiguration.Validate · SqsBasicConfiguration.cs:26
+          if (MessageRetention < JustSayingConstants.MinimumRetentionPeriod ||  =>  MessageRetention >= JustSayingConstants.MinimumRetentionPeriod
+   #407   Survived   <  ->  <= [time] · SqsBasicConfiguration.Validate · SqsBasicConfiguration.cs:26
+          if (MessageRetention < JustSayingConstants.MinimumRetentionPeriod ||  =>  MessageRetention <= JustSayingConstants.MinimumRetentionPeriod
+   #410   Survived   >  ->  <= [time] · SqsBasicConfiguration.Validate · SqsBasicConfiguration.cs:27
+          MessageRetention > JustSayingConstants.MaximumRetentionPeriod)  =>  MessageRetention <= JustSayingConstants.MaximumRetentionPeriod
+   #409   Survived   >  ->  >= [time] · SqsBasicConfiguration.Validate · SqsBasicConfiguration.cs:27
+          MessageRetention > JustSayingConstants.MaximumRetentionPeriod)  =>  MessageRetention >= JustSayingConstants.MaximumRetentionPeriod
+   #412   Survived   <  ->  <= [time] · SqsBasicConfiguration.Validate · SqsBasicConfiguration.cs:33
+          if (ErrorQueueRetentionPeriod < JustSayingConstants.MinimumRetentionPeriod ||  =>  ErrorQueueRetentionPeriod <= JustSayingConstants.MinimumRetentionPeriod
+   #413   Survived   <  ->  >= [time] · SqsBasicConfiguration.Validate · SqsBasicConfiguration.cs:33
+          if (ErrorQueueRetentionPeriod < JustSayingConstants.MinimumRetentionPeriod ||  =>  ErrorQueueRetentionPeriod >= JustSayingConstants.MinimumRetentionPeriod
+   #415   Survived   >  ->  <= [time] · SqsBasicConfiguration.Validate · SqsBasicConfiguration.cs:34
+          ErrorQueueRetentionPeriod > JustSayingConstants.MaximumRetentionPeriod)  =>  ErrorQueueRetentionPeriod <= JustSayingConstants.MaximumRetentionPeriod
+   #414   Survived   >  ->  >= [time] · SqsBasicConfiguration.Validate · SqsBasicConfiguration.cs:34
+          ErrorQueueRetentionPeriod > JustSayingConstants.MaximumRetentionPeriod)  =>  ErrorQueueRetentionPeriod >= JustSayingConstants.MaximumRetentionPeriod
+   #417   Survived   <  ->  <= [time] · SqsBasicConfiguration.Validate · SqsBasicConfiguration.cs:40
+          if (DeliveryDelay < JustSayingConstants.MinimumDeliveryDelay ||  =>  DeliveryDelay <= JustSayingConstants.MinimumDeliveryDelay
+   #418   Survived   <  ->  >= [time] · SqsBasicConfiguration.Validate · SqsBasicConfiguration.cs:40
+          if (DeliveryDelay < JustSayingConstants.MinimumDeliveryDelay ||  =>  DeliveryDelay >= JustSayingConstants.MinimumDeliveryDelay
+   #420   Survived   >  ->  <= [time] · SqsBasicConfiguration.Validate · SqsBasicConfiguration.cs:41
+          DeliveryDelay > JustSayingConstants.MaximumDeliveryDelay)  =>  DeliveryDelay <= JustSayingConstants.MaximumDeliveryDelay
+   #419   Survived   >  ->  >= [time] · SqsBasicConfiguration.Validate · SqsBasicConfiguration.cs:41
+          DeliveryDelay > JustSayingConstants.MaximumDeliveryDelay)  =>  DeliveryDelay >= JustSayingConstants.MaximumDeliveryDelay
+   #995   Survived   <  ->  <= [time] · SubscriptionGroupSettingsValidation.Validate · SubscriptionGroupSettingsValidation.cs:32
+          if (settings.ReceiveBufferReadTimeout < TimeSpan.Zero)  =>  settings.ReceiveBufferReadTimeout <= TimeSpan.Zero
+   #997   Survived   <  ->  <= [time] · SubscriptionGroupSettingsValidation.Validate · SubscriptionGroupSettingsValidation.cs:37
+          if (settings.ReceiveMessagesWaitTime < TimeSpan.Zero)  =>  settings.ReceiveMessagesWaitTime <= TimeSpan.Zero
+   full listing: /home/stu/.cache/corpus-ab/e1000b/justsaying/survivors.tsv

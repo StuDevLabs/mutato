@@ -1,0 +1,8 @@
+  single-pass: building JustSaying.UnitTests.csproj (net10.0) + instrumented JustSaying.dll (net8.0) via csc-mutato …
+  built + instrumented in 6.2s -> JustSaying.UnitTests.dll
+  precompile: 54 assemblies native (54 from cache, 0 compiled, 4 Debug left to the JIT) in 0.1s
+mutato: 1223 mutants (1223 source-mapped) in all types — 1204 warm, 19 cold(.cctor), 4 workers
+  … baseline 177/285 tests  (5s)
+  second unmutated pass (recheck; --no-recheck skips it): re-running the suite in the same process …
+  … baseline 177/285 tests  (11s)
+  baseline green (285 tests)
