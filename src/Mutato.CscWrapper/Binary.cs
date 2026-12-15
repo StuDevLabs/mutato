@@ -1,7 +1,7 @@
-using Mutato;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Mutato;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 sealed partial class SchemataRewriter
@@ -258,6 +258,18 @@ sealed partial class SchemataRewriter
             IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator } => UserOperatorSwapBinds(node, op),
             _ => false,
         };
+
+    // Is Comparison's negation swap offered here, and the complement of the original? A lifted
+    // comparison is false on null both ways round, so `!(n > 0)` is not `n <= 0`; and a user type
+    // may lack the swapped operator.
+    private bool ComparisonNegates(BinaryExpressionSyntax node, SyntaxKind negation) =>
+        !IsWideComparison(node)
+        || (!IsLifted(_model.GetTypeInfo(node.Left).ConvertedType)
+            && !IsLifted(_model.GetTypeInfo(node.Right).ConvertedType)
+            && WideComparisonBinds(node, negation));
+
+    private static bool IsLifted(ITypeSymbol? t) =>
+        t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
 
     // Measurement only: the operand family a wide comparison was offered on.
     private string WideKind(BinaryExpressionSyntax node)

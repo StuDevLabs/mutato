@@ -132,7 +132,12 @@ public class WideComparisonTests
     public async Task Emits_nothing_new_unless_the_gate_is_open()
     {
         var closed = Snippets.Rewrite(Rules);
-        await Assert.That(closed.Catalog.Where(m => m.Category == "Comparison" && m.DeclaringType == "Probe.Rules").Select(m => m.MethodName).Distinct())
+        await Assert.That(
+                closed
+                    .Catalog
+                    .Where(m => m.Category == "Comparison" && m.DeclaringType == "Probe.Rules")
+                    .Select(m => m.MethodName)
+                    .Distinct())
             .IsEquivalentTo(new[] { "BeforeLimit" })
             .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
     }
@@ -169,7 +174,8 @@ public class WideComparisonTests
             .Select(m => $"{m.Category} {m.Symbol} {m.StartLine}:{m.StartColumn} {m.Replacement}")
             .Order().ToArray();
 
-        await Assert.That(Numeric(Snippets.Rewrite(Rules, gated: Gate))).IsEquivalentTo(Numeric(Snippets.Rewrite(Rules)));
+        await Assert.That(Numeric(Snippets.Rewrite(Rules, gated: Gate))).IsEquivalentTo(
+            Numeric(Snippets.Rewrite(Rules)));
     }
 
     [Test]
@@ -181,6 +187,28 @@ public class WideComparisonTests
         await Assert.That(r.Catalog.Where(m => m.Category == "Comparison" && m.DeclaringType == "Probe.Refused"))
             .IsEmpty()
             .Because($"every comparison here is refused\n{r.Dump()}");
+    }
+
+    [Test]
+    public async Task A_returned_comparison_keeps_its_negation_only_where_comparison_does_not_offer_it()
+    {
+        var r = Snippets.Rewrite(new Dictionary<string, string> { ["Rules.cs"] = Rules, ["Refused.cs"] = Refused },
+            gated: Gate);
+        await Snippets.AssertMutatedCompiles(r);
+
+        string[] Negated(string method) =>
+            r.In(method).Where(m => m.Category == "Return").Select(m => m.Replacement).ToArray();
+
+        // `a >= b` is `!(a < b)`: the Return row would be its twin.
+        await Assert.That(Negated("BeforeStart")).IsEmpty().Because(r.Dump());
+        await Assert.That(Negated("Severe")).IsEmpty().Because(r.Dump());
+        await Assert.That(Negated("Affordable")).IsEmpty().Because(r.Dump());
+        // Lifted: null fails `count > 0` and `count <= 0` alike, but passes `!(count > 0)`.
+        await Assert.That(Negated("HasItems")).IsEquivalentTo(new[] { "!(count > 0)" }).Because(r.Dump());
+        await Assert.That(Negated("BeforeEnd")).IsEquivalentTo(new[] { "!(now < end)" }).Because(r.Dump());
+        // No >= on Rank, and Fuzzy's is no bool: Comparison offers no negation.
+        await Assert.That(Negated("Ranked")).IsEquivalentTo(new[] { "!(a < b)" }).Because(r.Dump());
+        await Assert.That(Negated("Fuzzed")).IsEquivalentTo(new[] { "!(a < b)" }).Because(r.Dump());
     }
 
     [Test]
