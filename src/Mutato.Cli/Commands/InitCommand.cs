@@ -176,13 +176,13 @@ internal static class InitCommand
             }
         }
 
-        // Source-level Stryker scoping: report each `// Stryker disable` with its tool-neutral
-        // equivalent. Read-only, so it runs whether or not the config was imported.
+        // Source-level Stryker scoping: say that the `// Stryker disable` comments carry over. Read-only, so it runs
+        // whether or not the config was imported.
         if (stryker != StrykerMode.Skip)
         {
             foreach (var dir in projects.Select(p => Path.GetDirectoryName(p)!).Distinct(PathCanon.Comparer))
             {
-                ReportStrykerComments(dir, cwd);
+                ReportStrykerComments(dir);
             }
         }
 
@@ -470,26 +470,17 @@ internal static class InitCommand
     // subset of the commented lines can be uncommented without touching its neighbours.
     // mutato doesn't read Stryker's comments. A region of whole declarations maps to
     // [ExcludeFromCodeCoverage]; anything else is named with the reason it has no equivalent.
-    static void ReportStrykerComments(string projectDir, string cwd)
+    static void ReportStrykerComments(string projectDir)
     {
-        const string Indent = "             ";
-        var found = StrykerComments.Sources(projectDir)
-            .SelectMany(f => StrykerComments.Scan(File.ReadAllText(f)).Select(r => (File: f, Region: r)))
-            .ToList();
-        if (found.Count == 0)
+        var found = StrykerComments.Sources(projectDir).Sum(f => StrykerComments.Count(File.ReadAllText(f)));
+        if (found == 0)
         {
             return;
         }
 
         Console.WriteLine(
-            $"  stryker: {found.Count} `// Stryker disable` comment{(found.Count == 1 ? "" : "s")} in the source; mutato doesn't read them:");
-        foreach (var (file, r) in found)
-        {
-            var at = $"{Path.GetRelativePath(cwd, file).Replace('\\', '/')}:{r.Line}";
-            Console.WriteLine(r.Why is null
-                ? $"{Indent}{at}  add {r.Attribute} to {string.Join(", ", r.Declarations)}"
-                : $"{Indent}{at}  no equivalent: it {r.Why}");
-        }
+            $"  stryker: {found} `// Stryker disable` comment{(found == 1 ? "" : "s")} in the source; mutato reads them as "
+            + "Stryker.NET does and reports their mutants as ignored (new ones can say `// mutation disable`)");
     }
 
     static string StarterConfig(
@@ -506,6 +497,7 @@ internal static class InitCommand
             Configuration = stryker?.Configuration,
             TargetFramework = stryker?.TargetFramework,
             IgnoreMethods = stryker?.IgnoreMethods,
+            ExcludeOperators = stryker?.ExcludeOperators,
             Thresholds = stryker?.Thresholds,
         };
         cfg.Schema = MutationConfig.SchemaUrl;

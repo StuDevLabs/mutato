@@ -110,7 +110,6 @@ internal static class StrykerImport
         ["additional-timeout"] = "Stryker's slack on top of the measured test time — not mutato's per-mutant ceiling (timeout)",
         ["timeout-ratio"] = "mutato budgets each mutant from its own coverage, not a ratio of the baseline",
         ["mutation-level"] = "mutato has one operator set (plus opt-in flags such as --numeric-literals)",
-        ["ignore-mutations"] = "no mutato equivalent",
         ["reporters"] = "mutato always writes its HTML report (and --json for the Stryker-schema JSON)",
         ["report-file-name"] = "set html-report / json-report to the report paths instead",
         ["project-info"] = "dashboard identifiers — mutato has no dashboard upload",
@@ -234,6 +233,14 @@ internal static class StrykerImport
                     }
                     break;
 
+                case "ignore-mutations" when v.ValueKind == JsonValueKind.Array:
+                    MapIgnoreMutations(
+                        v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!),
+                        cfg,
+                        imported,
+                        dropped);
+                    break;
+
                 case "target-framework" when v.ValueKind == JsonValueKind.String:
                     cfg.TargetFramework = v.GetString();
                     imported.Add($"target-framework {cfg.TargetFramework}");
@@ -259,7 +266,7 @@ internal static class StrykerImport
 
                 default:
                     dropped.Add(new(prop.Name, Unmapped.TryGetValue(prop.Name, out var why) ? why
-                        : prop.Name is "thresholds" or "since" or "mutate" or "concurrency" or "configuration" or "target-framework" or "project" or "test-projects" or "ignore-methods"
+                        : prop.Name is "thresholds" or "since" or "mutate" or "concurrency" or "configuration" or "target-framework" or "project" or "test-projects" or "ignore-methods" or "ignore-mutations"
                             ? "unexpected value type"
                             : "no mutato equivalent"));
                     break;
@@ -267,6 +274,41 @@ internal static class StrykerImport
         }
 
         return new Mapping(cfg, imported, dropped, projectName, testProjects);
+    }
+
+    // Each Stryker mutator becomes the operators that make the same kind of change (MutationOperators.Stryker), the
+    // table `// Stryker disable` comments read. Stryker's finer entries (`linq.Sum`, `string.empty`) name one change
+    // of a mutator; mutato excludes whole operators, so those are named rather than widened.
+    static void MapIgnoreMutations(IEnumerable<string> entries, MutationConfig cfg, List<string> imported,
+        List<Dropped> dropped)
+    {
+        var operators = new List<string>();
+        foreach (var entry in entries.Select(e => e.Trim()).Where(e => e.Length > 0))
+        {
+            if (entry.Contains('.'))
+            {
+                dropped.Add(new($"ignore-mutations ({entry})",
+                    "mutato excludes whole operators: use a `// mutation disable` comment where it matters"));
+            }
+            else if (!MutationOperators.Stryker.TryGetValue(entry, out var categories))
+            {
+                dropped.Add(new($"ignore-mutations ({entry})", "not one of Stryker's mutators"));
+            }
+            else if (categories.Count == 0)
+            {
+                dropped.Add(new($"ignore-mutations ({entry})", "mutato makes no such mutants"));
+            }
+            else
+            {
+                operators.AddRange(categories.Select(MutationOperators.Name));
+            }
+        }
+
+        if (operators.Count > 0)
+        {
+            cfg.ExcludeOperators = [.. operators.Distinct(StringComparer.Ordinal)];
+            imported.Add($"exclude-operators {string.Join(", ", cfg.ExcludeOperators)} (from ignore-mutations)");
+        }
     }
 
     // Stryker's file-config since is an object, implicitly enabled when present ({"since": {}}

@@ -46,7 +46,7 @@
 .Survived { --ic: var(--ic-warn) }
 .NoCoverage { --ic: var(--ic-circle) }
 .Unverified, .ic.FirstTouch { --ic: var(--ic-warn) }
-.Pending, .Data { --ic: var(--ic-dot) }
+.Pending, .Data, .Ignored { --ic: var(--ic-dot) }
 * { box-sizing: border-box }
 html, body { height: 100% }
 body {
@@ -305,7 +305,7 @@ td .meter i { transition: none }
   background: color-mix(in srgb, var(--nocov) 11%, transparent);
 }
 .mut.Pending { border-color: var(--pending) }
-.mut.Data { border-color: var(--data); border-bottom-style: dotted }
+.mut.Data, .mut.Ignored { border-color: var(--data); border-bottom-style: dotted }
 
 /* Indicator button after a span (inside the prehighlighted line HTML).
    Emitted for survivors only — see HtmlReport.Indicators. */
@@ -347,7 +347,7 @@ td .meter i { transition: none }
 .mrow button.Survived .ic { color: var(--survived) }
 .mrow button.NoCoverage .ic { color: var(--nocov) }
 .mrow button.Unverified .ic { color: var(--suspect) }
-.mrow button.Pending .ic, .mrow button.Data .ic { color: var(--pending) }
+.mrow button.Pending .ic, .mrow button.Data .ic, .mrow button.Ignored .ic { color: var(--pending) }
 /* No margin-left:auto here — .mrow is width:fit-content, so an auto margin has
    no free space to eat and instead forces the button onto a second row. */
 .mrow .revert {
@@ -368,7 +368,7 @@ td .meter i { transition: none }
 .badge.NoCoverage { background: #232b38; color: var(--nocov) }
 .badge.Unverified { background: color-mix(in srgb, var(--suspect) 16%, transparent); color: var(--suspect) }
 .badge.Pending { background: #1b2230; color: var(--pending) }
-.badge.Data { background: #171d28; color: var(--data) }
+.badge.Data, .badge.Ignored { background: #171d28; color: var(--data) }
 /* A qualifier beside the status badge, not a status of its own. */
 .badge.FirstTouch {
   background: color-mix(in srgb, var(--suspect) 12%, transparent); color: var(--suspect);

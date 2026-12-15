@@ -201,6 +201,40 @@ public class InstrumentationRecoveryTests
     }
 
     [Test]
+    public async Task Excluded_operators_disabled_mutants_and_comment_warnings_are_said()
+    {
+        var rec = RoundTrip(Record("ok", "", [File("A.cs", 40, 40)]) with
+        {
+            Excluded =
+            [
+                new(Exclusions.DisableComment, Exclusions.Mutant, 4),
+                new(Exclusions.ExcludeOperators, Exclusions.Mutant, 12),
+            ],
+            Warnings = [
+                .. Enumerable.Range(1, 12).Select(i => $"A.cs:{i}: `// mutation disable linq` leaves no mutant out")
+            ],
+        });
+
+        await Assert.That(rec.ExcludedSaid(invariants: false)).IsEqualTo(
+            "12 mutants excluded by exclude-operators; 4 mutants disabled by comments, reported as ignored");
+        var lines = rec.BuildLines().ToList();
+        await Assert.That(lines[1]).IsEqualTo(
+            "  ! disable comment A.cs:1: `// mutation disable linq` leaves no mutant out");
+        await Assert.That(lines.Count(l => l.StartsWith("  ! disable comment", StringComparison.Ordinal))).IsEqualTo(
+            10);
+        await Assert.That(lines[^1]).IsEqualTo("      … and 2 more disable comment warning(s)");
+    }
+
+    [Test]
+    public async Task A_record_without_warnings_reads_as_none()
+    {
+        var rec = Written("""{"Outcome":"ok","Collected":3,"Kept":3,"Files":[]}""")!;
+
+        await Assert.That(rec.Warnings).IsEmpty();
+        await Assert.That(rec.BuildLines()).IsEmpty();
+    }
+
+    [Test]
     public async Task Invariants_alone_are_no_build_line()
     {
         var rec = Record("ok", "", [File("A.cs", 40, 40)]) with

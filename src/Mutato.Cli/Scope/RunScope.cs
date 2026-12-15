@@ -14,11 +14,13 @@ internal static class RunScope
 {
     /// <summary>The mutants of <paramref name="catalog"/> the run's scope leaves in. <paramref name="stop"/> is the
     /// exit code the run ends with, after saying why, when it leaves none; null when it goes on, which under
-    /// --baseline-only it does with none left, so a caller goes by <paramref name="stop"/>, not the count.</summary>
+    /// --baseline-only it does with none left, so a caller goes by <paramref name="stop"/>, not the count.
+    /// <paramref name="disabled"/> are the in-scope mutants a disable comment took out: never run, only reported.</summary>
     public static IReadOnlyList<Mutant> Narrow(RunPlan plan, IReadOnlyList<Mutant> catalog,
-        IReadOnlyList<BuildOutput> builds, out int? stop)
+        IReadOnlyList<BuildOutput> builds, out int? stop, out IReadOnlyList<Mutant> disabled)
     {
         stop = null;
+        disabled = [];
         // --since line filter: csc-mutato already skipped unchanged FILES (via
         // MUTATO_SINCE_FILES; fsc-mutato doesn't read it and instruments the whole
         // project — this filter is what keeps --since CORRECT there, at the cost of
@@ -42,6 +44,12 @@ internal static class RunScope
                     total == 0 ? Excluded(builds) : null);
                 return catalog;
             }
+        }
+        // A mutant a disable comment took out has no arm to run: it goes to the reports alone, as Ignored.
+        disabled = [.. catalog.Where(m => m.Disabled is not null)];
+        if (disabled.Count > 0)
+        {
+            catalog = [.. catalog.Where(m => m.Disabled is null)];
         }
         // A build that left nothing to mutate stops here, before the baseline. --baseline-only still runs: its point is
         // the suite green-check, not the mutants.

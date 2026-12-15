@@ -133,6 +133,13 @@ internal sealed record RunOutcome(
         };
     }
 
+    /// <summary>The mutants a disable comment took out (ADR 0004): never run, so in no count or score, and kept apart
+    /// from <see cref="Catalog"/> for the reports that list them as Ignored.</summary>
+    public IReadOnlyList<Mutant> Disabled
+    {
+        get; init;
+    } = [];
+
     /// <summary>The <c>statusReason</c> lead for a mutant in <see cref="FirstTouchLeftWarm"/>.</summary>
     public const string FirstTouchLeftWarmReason =
         "first touch only, left in a warm lane past the reroute budget: this verdict depends on what ran before it in "

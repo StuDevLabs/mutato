@@ -45,6 +45,7 @@ public class InstrumentationRequestTests
         },
         IncludeGenerated = true,
         IgnoreMethods = ["*Exception.ctor", "Lib.*.Throw*"],
+        ExcludeOperators = ["BlockRemoval", "Return"],
         // Default-on: the full payload is the one that carries the opt-outs.
         AwaitGuard = false,
         Optimize = false,
@@ -76,6 +77,7 @@ public class InstrumentationRequestTests
         await Assert.That(back.Gated.SetEquals(req.Gated)).IsTrue();
         await Assert.That(back.IncludeGenerated).IsEqualTo(req.IncludeGenerated);
         await Assert.That(back.IgnoreMethods.SequenceEqual(req.IgnoreMethods)).IsTrue();
+        await Assert.That(back.ExcludeOperators.SequenceEqual(req.ExcludeOperators)).IsTrue();
         await Assert.That(back.AwaitGuard).IsEqualTo(req.AwaitGuard);
         await Assert.That(back.Optimize).IsEqualTo(req.Optimize);
     }
@@ -99,13 +101,14 @@ public class InstrumentationRequestTests
         await Assert.That(back.Gated).IsEmpty();
         await Assert.That(back.IncludeGenerated).IsFalse();
         await Assert.That(back.IgnoreMethods).IsEmpty();
+        await Assert.That(back.ExcludeOperators).IsEmpty();
         // The await guard and optimization are on by default, so an empty request (a bare wrapper run) has both.
         await Assert.That(back.AwaitGuard).IsTrue();
         await Assert.That(back.Optimize).IsTrue();
     }
 
     [Test]
-    public async Task The_payload_is_exactly_the_fourteen_documented_keys()
+    public async Task The_payload_is_exactly_the_fifteen_documented_keys()
     {
         var keys = Full().ToEnvironment().Keys.ToHashSet();
 
@@ -123,6 +126,7 @@ public class InstrumentationRequestTests
             EnvKnobs.Gated.Name,
             EnvKnobs.IncludeGenerated.Name,
             EnvKnobs.IgnoreMethods.Name,
+            EnvKnobs.ExcludeOperators.Name,
             EnvKnobs.NoAwaitGuard.Name,
             EnvKnobs.NoOptimize.Name,
         ])).IsTrue().Because($"got: {string.Join(", ", keys)}");
@@ -240,6 +244,7 @@ public class InstrumentationRequestTests
             ("Gated", baseline with { Gated = new HashSet<GatedOperator> { GatedOperator.CollectionLiterals } }),
             ("IncludeGenerated", baseline with { IncludeGenerated = false }),
             ("IgnoreMethods", baseline with { IgnoreMethods = ["*Exception.ctor"] }),
+            ("ExcludeOperators", baseline with { ExcludeOperators = ["Return"] }),
             // Adds no mutant, but changes the woven code: a cached build woven without the
             // guard must not be reused for a run that wants it.
             ("AwaitGuard", baseline with { AwaitGuard = true }),
@@ -288,7 +293,7 @@ public class InstrumentationRequestTests
         };
 
         // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/EXCLUDE_FILES/GATED/INCLUDE_GENERATED; the C#-only knobs must surface,
-        // and config-only ignore-methods by its key, as it has no flag.
+        // and config-only ignore-methods and exclude-operators by their keys, as they have no flag.
         // --since is deliberately absent: the CLI re-filters line-level after
         // instrumentation, so on F# it is wasted work, not a wrong answer.
         // --guard-removal, --assignment-removal, --call-removal, --linq-unwrap, --math-methods,
@@ -302,6 +307,7 @@ public class InstrumentationRequestTests
                 "--numeric-literals",
                 "--data-detail",
                 "ignore-methods",
+                "exclude-operators",
                 "--guard-removal",
                 "--assignment-removal",
                 "--call-removal",

@@ -786,6 +786,7 @@ internal sealed class BuildTooling
             IsLazyInit = w.LazyInit,
             MemberHash = w.Member,
             Idiom = w.Idiom,
+            Disabled = w.Disabled,
             Source = new SourceInfo(w.File, w.StartLine, w.StartColumn, w.EndLine, w.EndColumn, w.LineText)
         }).ToList();
     }

@@ -25,6 +25,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly StaticInitReach _staticInit;
     private readonly IReadOnlyList<SiblingTable> _siblingTables;
     private readonly IgnoredMethods _ignoredMethods;
+    private readonly IReadOnlySet<string> _excludeOperators;
+    private readonly DisableComments _comments;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -38,7 +40,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private const int DataTableMinElements = 8;
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<CatalogMutant> catalog,
-        RewriteOptions options, StaticInitReach staticInit, IgnoredMethods ignoredMethods)
+        RewriteOptions options, StaticInitReach staticInit, IgnoredMethods ignoredMethods,
+        DisableComments? comments = null)
     {
         _model = model;
         _file = file;
@@ -53,6 +56,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             _gated.Contains(GatedOperator.MathMethods), _gated.Contains(GatedOperator.DateTimeUnits));
         _ignoredMethods = ignoredMethods;
         _awaitGuard = options.AwaitGuard;
+        _excludeOperators = options.ExcludeOperators ?? new HashSet<string>();
+        _comments = comments ?? DisableComments.None;
     }
 
     // A declaration marked [ExcludeFromCodeCoverage] is returned untouched: no mutant inside
@@ -236,16 +241,24 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         var (type, method) = Describe(loc);
-        var ids = mutants.Select(_ => _nextId()).ToList();
-        for (int i = 0; i < mutants.Count; i++)
+        var woven = new List<(int id, ExpressionSyntax mut)>();
+        foreach (var m in mutants)
         {
-            Record(ids[i], loc, type, method, mutants[i].category, mutants[i].sym, mutants[i].repl);
+            if (Admit(loc, type, method, m.category, m.sym, m.repl) is { } id)
+            {
+                woven.Add((id, m.mut));
+            }
+        }
+
+        if (woven.Count == 0)
+        {
+            return original;
         }
 
         ExpressionSyntax chain = ParenNoTrivia(original);
-        for (int i = mutants.Count - 1; i >= 0; i--)
+        for (int i = woven.Count - 1; i >= 0; i--)
         {
-            chain = ConditionalExpression(IsActive(ids[i]), ParenNoTrivia(Deschema(mutants[i].mut)), chain)
+            chain = ConditionalExpression(IsActive(woven[i].id), ParenNoTrivia(Deschema(woven[i].mut)), chain)
                 .WithAdditionalAnnotations(SchemaArm);
         }
 
@@ -319,8 +332,11 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         ExpressionStatementSyntax mutated, string category, string symbol, string replacement)
     {
         var (type, method) = Describe(loc);
-        var id = _nextId();
-        Record(id, loc, type, method, category, symbol, replacement);
+        if (Admit(loc, type, method, category, symbol, replacement) is not { } id)
+        {
+            return original;
+        }
+
         return Block(IfStatement(IsActive(id), Block(mutated.WithoutTrivia()))
             .WithElse(ElseClause(Block(original.WithoutTrivia())))).WithTriviaFrom(loc);
     }
@@ -332,16 +348,24 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         string category, List<(ExpressionStatementSyntax mutated, string symbol, string replacement)> mutants)
     {
         var (type, method) = Describe(loc);
-        var ids = mutants.Select(_ => _nextId()).ToList();
-        for (int i = 0; i < mutants.Count; i++)
+        var woven = new List<(int id, ExpressionStatementSyntax mutated)>();
+        foreach (var m in mutants)
         {
-            Record(ids[i], loc, type, method, category, mutants[i].symbol, mutants[i].replacement);
+            if (Admit(loc, type, method, category, m.symbol, m.replacement) is { } id)
+            {
+                woven.Add((id, m.mutated));
+            }
+        }
+
+        if (woven.Count == 0)
+        {
+            return original;
         }
 
         StatementSyntax chain = Block(original.WithoutTrivia());
-        for (int i = mutants.Count - 1; i >= 0; i--)
+        for (int i = woven.Count - 1; i >= 0; i--)
         {
-            chain = Block(IfStatement(IsActive(ids[i]), Block(mutants[i].mutated.WithoutTrivia()))
+            chain = Block(IfStatement(IsActive(woven[i].id), Block(woven[i].mutated.WithoutTrivia()))
                 .WithElse(ElseClause(chain)));
         }
 
@@ -356,10 +380,37 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         string category, string symbol)
     {
         var (type, method) = Describe(loc);
-        var id = _nextId();
-        Record(id, loc, type, method, category, symbol, ""); // "" = statement removed
+        if (Admit(loc, type, method, category, symbol, "") is not { } id) // "" = statement removed
+        {
+            return original;
+        }
+
         var cond = PrefixUnaryExpression(SyntaxKind.LogicalNotExpression, IsActive(id));
         return Block(IfStatement(cond, Block(original.WithoutTrivia()))).WithTriviaFrom(loc);
+    }
+
+    // A mutant the run gets: its id, once it is recorded, or null for one to leave unwoven. An operator
+    // `exclude-operators` names makes no mutant at all; one a disable comment covers is recorded with the comment's
+    // reason and an id that no arm tests, so the report can list it and nothing runs it.
+    private int? Admit(SyntaxNode loc, string type, string method, string category, string symbol, string replacement)
+    {
+        if (_excludeOperators.Contains(category))
+        {
+            Excluded.Add(new ExcludedSite(Exclusions.ExcludeOperators, Exclusions.Mutant,
+                $"{_file}:{loc.SpanStart}:{loc.Span.Length}:{category}:{symbol}:{replacement}"));
+            return null;
+        }
+
+        var id = _nextId();
+        var disabled = _comments.Reason(loc, category);
+        Record(id, loc, type, method, category, symbol, replacement, disabled);
+        if (disabled is null)
+        {
+            return id;
+        }
+
+        Excluded.Add(new ExcludedSite(Exclusions.DisableComment, Exclusions.Mutant, $"{_file}:{id}"));
+        return null;
     }
 
     private void Record(
@@ -369,7 +420,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         string method,
         string category,
         string symbol,
-        string replacement)
+        string replacement,
+        string? disabled = null)
     {
         var span = loc.GetLocation().GetLineSpan();
         var lineText = loc.SyntaxTree.GetText().Lines[span.StartLinePosition.Line].ToString();
@@ -377,7 +429,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
             span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable,
             _staticInit.Covers(loc, _model), MemberHash(loc), Idiom(loc, category, replacement),
-            LazyStaticInit.Covers(loc, _model, _staticInit)));
+            LazyStaticInit.Covers(loc, _model, _staticInit), disabled));
     }
 
     // The report groups a fluent overload's Return survivors: `return this;`, or an extension method handing

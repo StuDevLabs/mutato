@@ -27,10 +27,16 @@ internal sealed record RecoveryFile(string File, int Collected, int Kept, Recove
 /// or an older wrapper) — every reader here treats null as "nothing to report".</para>
 /// <para><paramref name="Excluded"/>: what the rewrite left out on purpose (<see cref="Exclusions"/>), outside
 /// <paramref name="Collected"/>; empty from a wrapper that doesn't count it.</para>
+/// <para><paramref name="Warnings"/>: each disable comment that took nothing out or couldn't be read, as
+/// <c>File.cs:12: `comment` why</c>; empty from a wrapper that doesn't read them.</para>
 /// </summary>
 internal sealed record InstrumentationRecovery(
-    string Outcome, string Reason, int Collected, int Kept, RecoveryFile[] Files, RecoveryExclusion[]? Excluded = null)
+    string Outcome, string Reason, int Collected, int Kept, RecoveryFile[] Files, RecoveryExclusion[]? Excluded = null,
+    string[]? Warnings = null)
 {
+    /// <summary>The most disable-comment warnings the build lines show; the rest are counted.</summary>
+    private const int WarningsShown = 10;
+
     /// <summary>The wrapper forwarded the ORIGINAL argv: the assembly built unmutated and
     /// there is no catalog. Distinguishing this from a project with nothing to mutate is
     /// half of what the sidecar exists for — otherwise both look like a missing file.</summary>
@@ -58,6 +64,7 @@ internal sealed record InstrumentationRecovery(
                 Kept = present.Sum(r => r.Kept),
                 Files = [.. present.SelectMany(r => r.Files)],
                 Excluded = Exclusions.Sum(present.SelectMany(r => r.Excluded ?? [])),
+                Warnings = [.. present.SelectMany(r => r.Warnings ?? []).Distinct(StringComparer.Ordinal)],
             },
         };
     }
@@ -89,6 +96,7 @@ internal sealed record InstrumentationRecovery(
                     }).ToArray(),
                 }).ToArray(),
                 Excluded = (rec.Excluded ?? []).Where(x => x is { Reason: not null, Kind: not null }).ToArray(),
+                Warnings = (rec.Warnings ?? []).OfType<string>().ToArray(),
             };
         }
         catch (Exception e) when (e is IOException or JsonException)
@@ -124,6 +132,14 @@ internal sealed record InstrumentationRecovery(
         {
             said.Add($"{files} excluded by exclude-files");
         }
+        if (Counted(Exclusions.ExcludeOperators) is { Length: > 0 } operators)
+        {
+            said.Add($"{operators} excluded by exclude-operators");
+        }
+        if (Counted(Exclusions.DisableComment) is { Length: > 0 } comments)
+        {
+            said.Add($"{comments} disabled by comments, reported as ignored");
+        }
         if (invariants && Counted(Exclusions.Invariant) is { Length: > 0 } invariant)
         {
             said.Add($"{invariant} left unmutated as invariants (asserts, argument guards, disposal)");
@@ -131,9 +147,9 @@ internal sealed record InstrumentationRecovery(
         return said.Count == 0 ? null : string.Join("; ", said);
     }
 
-    /// <summary>The build-phase lines: what each file lost and why, then what the author excluded. Ordered by loss, so
-    /// the whole-file reverts — the ones worth acting on — come first. Empty when nothing was lost or excluded, which
-    /// is the common case and should print nothing at all.</summary>
+    /// <summary>The build-phase lines: what each file lost and why, then what the author excluded, then the disable
+    /// comments that did nothing. Ordered by loss, so the whole-file reverts — the ones worth acting on — come first.
+    /// Empty when nothing was lost or excluded, which is the common case and should print nothing at all.</summary>
     public IEnumerable<string> BuildLines()
     {
         foreach (var line in LossLines())
@@ -143,6 +159,15 @@ internal sealed record InstrumentationRecovery(
         if (ExcludedSaid(invariants: false) is { } excluded)
         {
             yield return $"  not mutated: {excluded}";
+        }
+        var warnings = Warnings ?? [];
+        foreach (var warning in warnings.Take(WarningsShown))
+        {
+            yield return $"  ! disable comment {warning}";
+        }
+        if (warnings.Length > WarningsShown)
+        {
+            yield return $"      … and {warnings.Length - WarningsShown} more disable comment warning(s)";
         }
     }
 

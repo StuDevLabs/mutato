@@ -93,10 +93,11 @@ internal static class Snippets
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
         bool backstop = false, string? faultFile = null, IEnumerable<GatedOperator>? gated = null,
         Func<SyntaxTree, SyntaxTree>? damage = null, IReadOnlyList<string>? ignoreMethods = null,
-        bool awaitGuard = true, CSharpParseOptions? parseOptions = null)
+        bool awaitGuard = true, CSharpParseOptions? parseOptions = null,
+        IReadOnlyCollection<string>? excludeOperators = null)
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
             typeFilter, numericLiterals, dataDetail, backstop, faultFile, gated, damage, ignoreMethods, awaitGuard,
-            parseOptions);
+            parseOptions, excludeOperators: excludeOperators);
 
     /// <summary>Run one source file through the rewrite core with every opt-in operator on:
     /// numeric literals and each row of <see cref="GatedOperators.All"/> that csc honours.
@@ -131,7 +132,7 @@ internal static class Snippets
         bool awaitGuard = true, CSharpParseOptions? parseOptions = null,
         IReadOnlyList<IIncrementalGenerator>? generators = null,
         IEnumerable<string>? scopeFiles = null, AnalyzerConfigOptionsProvider? generatorOptions = null,
-        bool blindBackstop = false, bool cscRecovery = false)
+        bool blindBackstop = false, bool cscRecovery = false, IReadOnlyCollection<string>? excludeOperators = null)
     {
         // parseOptions stands in for a target's own: an older LangVersion, or a TFM without
         // the symbols a modern one defines (netstandard2.0 has no ValueTask in the BCL).
@@ -180,7 +181,9 @@ internal static class Snippets
                 dataDetail,
                 FaultFile: faultFile,
                 IgnoreMethods: ignoreMethods,
-                AwaitGuard: awaitGuard),
+                AwaitGuard: awaitGuard,
+                ExcludeOperators: (excludeOperators ?? []).ToHashSet(),
+                WarnUnusedComments: typeFilter is null),
             log.Add, ledger);
 
         if (damage is not null)

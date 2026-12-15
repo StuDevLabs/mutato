@@ -8,8 +8,9 @@
   const R = window.REPORT;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const KILLED = s => s === "Killed" || s === "Timeout";
-  const cls = m => m.data ? "Data" : m.firstTouch && m.status === "Survived" ? "Unverified" : m.status;
-  const label = m => m.data ? "data" : m.status === "NoCoverage" ? "no cover"
+  const cls = m => m.ignored != null ? "Ignored" : m.data ? "Data"
+    : m.firstTouch && m.status === "Survived" ? "Unverified" : m.status;
+  const label = m => m.ignored != null ? "ignored" : m.data ? "data" : m.status === "NoCoverage" ? "no cover"
     : m.firstTouch && m.status === "Survived" ? "unverified" : m.status.toLowerCase();
   // Icons are CSS masks keyed off a status class (see .ic in report.css) — text
   // glyphs like "⚠" get emoji-substituted by the platform font at random sizes.
@@ -41,10 +42,12 @@
     + "to decide them in a fresh process.";
 
   function counts(ms) {
-    let k = 0, s = 0, n = 0, p = 0, d = 0, f = 0, u = 0;
+    let k = 0, s = 0, n = 0, p = 0, d = 0, f = 0, u = 0, i = 0;
     for (const m of ms) {
       if (m.firstTouch && !m.data) f++;
-      if (m.data) d++;
+      // Taken out by a disable comment: never run, in no count but its own.
+      if (m.ignored != null) i++;
+      else if (m.data) d++;
       else if (KILLED(m.status)) k++;
       else if (UNVERIFIED(m)) u++;
       else if (m.status === "Survived") s++;
@@ -52,7 +55,7 @@
       else p++;
     }
     const denom = k + s + n;
-    return { k, s, n, p, d, f, u, score: denom ? 100 * k / denom : 0 };
+    return { k, s, n, p, d, f, u, i, score: denom ? 100 * k / denom : 0 };
   }
   const fc = R.files.map(f => counts(f.mutants));
   const total = counts(R.files.flatMap(f => f.mutants));
@@ -114,6 +117,7 @@
           ${total.u ? `<span class="chip u" title="${esc(UV_TITLE)}"><b>${total.u}</b> unverified</span>` : ""}
           <span class="chip n"><b>${total.n}</b> no cover</span>
           ${total.d ? `<span class="chip"><b>${total.d}</b> data</span>` : ""}
+          ${total.i ? `<span class="chip" title="taken out by disable comments: never run, not in the score"><b>${total.i}</b> ignored</span>` : ""}
           ${total.f ? `<span class="chip f" title="${esc(FT_TITLE)}"><b>${total.f}</b> first touch</span>` : ""}
           ${total.p ? `<span class="chip"><b>${total.p}</b> pending</span>` : ""}
         </div>
@@ -275,7 +279,7 @@
           <td><span class="badge ${cls(m)}">${icon()}${label(m)}</span>${ftBadge(m)}</td>
           <td class="r">${m.line}</td>
           <td class="d">${esc(m.op)}</td>
-          <td><span class="d">${esc(m.desc)}</span>${testsLine(m)}</td>
+          <td><span class="d">${esc(m.desc)}</span>${m.ignored != null ? `<span class="cov">${esc(m.ignored)}</span>` : testsLine(m)}</td>
           <td class="r">${m.tests || ""}</td>
           <td>${m.ml ? `<button class="viewbtn" data-m="${m.id}" data-line="${m.line}">view</button>` : ""}</td>
         </tr>`;

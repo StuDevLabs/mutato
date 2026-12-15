@@ -319,7 +319,9 @@ static class Backstop
         foreach (var (f, first) in revertFiles)
         {
             mutated.Remove(f);
-            var lost = catalog.RemoveAll(m => string.Equals(m.File, f, StringComparison.OrdinalIgnoreCase));
+            // A mutant a disable comment took out has no arm to revert: it stays, for the report to list.
+            var lost = catalog.RemoveAll(m =>
+                m.Disabled is null && string.Equals(m.File, f, StringComparison.OrdinalIgnoreCase));
             var (full, where) = describe(first);
             ledger?.AddLoss(f, "backstop", lost, reverted: true, full);
             log(

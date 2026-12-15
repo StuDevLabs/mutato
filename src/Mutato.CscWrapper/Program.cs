@@ -134,7 +134,10 @@ try
         new RewriteOptions(typeMatches, request.Gated, numericLiterals, dataDetail,
             IgnoreMethods: request.IgnoreMethods,
             AwaitGuard: request.AwaitGuard,
-            Guards: EnvKnobs.NoGuards.Value != "1"),
+            Guards: EnvKnobs.NoGuards.Value != "1",
+            ExcludeOperators: request.ExcludeOperators.ToHashSet(StringComparer.Ordinal),
+            // A rewrite the type filter narrowed didn't visit every mutant a comment might cover.
+            WarnUnusedComments: string.IsNullOrEmpty(request.TypeFilter)),
         Log, ledger);
     Log(
         $"[csc-mutato] phase rewrite {phase.ElapsedMilliseconds}ms ({userSources.Count} files in scope, {mutatedTrees.Count} touched)");

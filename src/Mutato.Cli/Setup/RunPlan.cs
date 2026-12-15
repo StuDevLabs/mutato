@@ -111,6 +111,7 @@ internal sealed partial record RunPlan(
         Gated = Gated,
         IncludeGenerated = IncludeGenerated,
         IgnoreMethods = Config.IgnoreMethods ?? [],
+        ExcludeOperators = Config.ExcludedCategories(),
         AwaitGuard = AwaitGuard,
         Optimize = Optimize,
     };

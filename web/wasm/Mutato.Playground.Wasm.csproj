@@ -34,6 +34,7 @@
     <!-- Source-link the exact rewrite core csc-mutato ships so the browser playground cannot drift. -->
     <Compile Include="..\..\src\Shared\MutantCatalog.cs" Link="Shared\MutantCatalog.cs" />
     <Compile Include="..\..\src\Shared\Exclusions.cs" Link="Shared\Exclusions.cs" />
+    <Compile Include="..\..\src\Shared\MutationOperators.cs" Link="Shared\MutationOperators.cs" />
     <Compile Include="..\..\src\Shared\GatedOperators.cs" Link="Shared\GatedOperators.cs" />
     <Compile Include="..\..\src\Shared\InstrumentationRequest.cs" Link="Shared\InstrumentationRequest.cs" />
     <Compile Include="..\..\src\Shared\EnvKnobs.cs" Link="Shared\EnvKnobs.cs" />
@@ -58,6 +59,7 @@
     <Compile Include="..\..\src\Mutato.CscWrapper\TypeInitBrackets.cs" Link="Rewrite\TypeInitBrackets.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\CarveOuts.cs" Link="Rewrite\CarveOuts.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\IgnoredMethods.cs" Link="Rewrite\IgnoredMethods.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\DisableComments.cs" Link="Rewrite\DisableComments.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Backstop.cs" Link="Rewrite\Backstop.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\RewriteCore.cs" Link="Rewrite\RewriteCore.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Recovery.cs" Link="Rewrite\Recovery.cs" />

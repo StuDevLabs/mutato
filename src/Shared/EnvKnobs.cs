@@ -83,6 +83,10 @@ internal static class EnvKnobs
         "MUTATO_IGNORE_METHODS",
         KnobKind.Protocol,
         "--ignore-methods: methods whose calls get no mutants");
+    public static readonly Knob ExcludeOperators = new(
+        "MUTATO_EXCLUDE_OPERATORS",
+        KnobKind.Protocol,
+        "exclude-operators: the operators that make no mutants, as a CSV");
     public static readonly Knob NoAwaitGuard = new("MUTATO_NO_AWAIT_GUARD", KnobKind.Protocol, "--no-await-guard");
     public static readonly Knob NoOptimize = new("MUTATO_NO_OPTIMIZE", KnobKind.Protocol, "--no-optimize");
     public static readonly Knob RealCsc = new(

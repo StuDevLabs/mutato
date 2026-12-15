@@ -13,10 +13,13 @@ namespace FscRewriter.Tests;
 public class CatalogParityTests
 {
     /// <summary>The fields fsc-mutato leaves to the reader: the F# front-end routes nothing cold for static or lazy
-    /// initialization and groups no idioms. A field added on either side without the other fails the test until it is
-    /// written by both or named here.</summary>
+    /// initialization, groups no idioms and reads no disable comments yet. A field added on either side without the
+    /// other fails the test until it is written by both or named here.</summary>
     private static readonly string[] LeftToDefaults =
-        [nameof(CatalogMutant.StaticInit), nameof(CatalogMutant.Idiom), nameof(CatalogMutant.LazyInit)];
+    [
+        nameof(CatalogMutant.StaticInit), nameof(CatalogMutant.Idiom), nameof(CatalogMutant.LazyInit),
+        nameof(CatalogMutant.Disabled),
+    ];
 
     private const string Source = """
         namespace Probe
