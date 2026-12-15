@@ -66,7 +66,7 @@ public class ArtifactUploadTests
     public async Task The_report_is_created_put_and_finalized_as_an_unzipped_html_artifact()
     {
         var service = new FakeService((r, _) => Service(r));
-        using var upload = new ArtifactUpload(service, TimeSpan.Zero);
+        using var upload = new ArtifactUpload(service, new SteppedClock());
 
         var result = await upload.UploadAsync(Report(), RunToken, ResultsUrl);
 
@@ -95,7 +95,7 @@ public class ArtifactUploadTests
             r.RequestUri!.AbsolutePath.EndsWith("/CreateArtifact", StringComparison.Ordinal) && ++creates == 1
                 ? Json("{}", HttpStatusCode.Conflict)
                 : Service(r));
-        using var upload = new ArtifactUpload(service, TimeSpan.Zero);
+        using var upload = new ArtifactUpload(service, new SteppedClock());
 
         var result = await upload.UploadAsync(Report(), RunToken, ResultsUrl);
 
@@ -112,13 +112,16 @@ public class ArtifactUploadTests
         var calls = 0;
         var busy = new FakeService(
             (r, _) => ++calls == 1 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : Service(r));
-        using (var upload = new ArtifactUpload(busy, TimeSpan.Zero))
+        var clock = new SteppedClock();
+        using (var upload = new ArtifactUpload(busy, clock))
         {
-            await Assert.That((await upload.UploadAsync(Report(), RunToken, ResultsUrl)).ArtifactId).IsEqualTo("9001");
+            var result = await clock.Drive(upload.UploadAsync(Report(), RunToken, ResultsUrl), TimeSpan.FromSeconds(2));
+            await Assert.That(result.ArtifactId).IsEqualTo("9001");
+            await Assert.That(clock.Waits).IsEqualTo(1);
         }
 
         var missing = new FakeService((_, _) => new HttpResponseMessage(HttpStatusCode.NotFound));
-        using (var upload = new ArtifactUpload(missing, TimeSpan.Zero))
+        using (var upload = new ArtifactUpload(missing, new SteppedClock()))
         {
             var result = await upload.UploadAsync(Report(), RunToken, ResultsUrl);
             await Assert.That(result.ArtifactId).IsNull();
@@ -137,7 +140,7 @@ public class ArtifactUploadTests
             StringComparison.Ordinal)
             ? Json(reply)
             : Service(r));
-        using var upload = new ArtifactUpload(service, TimeSpan.Zero);
+        using var upload = new ArtifactUpload(service, new SteppedClock());
 
         var result = await upload.UploadAsync(Report(), RunToken, ResultsUrl);
 
@@ -149,7 +152,7 @@ public class ArtifactUploadTests
     public async Task A_token_without_a_results_scope_uploads_nothing()
     {
         var service = new FakeService((r, _) => Service(r));
-        using var upload = new ArtifactUpload(service, TimeSpan.Zero);
+        using var upload = new ArtifactUpload(service, new SteppedClock());
 
         var result = await upload.UploadAsync(Report(), Token("Actions.GenericRead:1"), ResultsUrl);
 

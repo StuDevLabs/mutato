@@ -13,21 +13,22 @@ internal sealed record ArtifactUploadResult(string? ArtifactId, string? Failure)
 /// Uploads one file as an unzipped GitHub Actions artifact, through the results service's API that
 /// <c>actions/upload-artifact</c> calls: create the artifact, put the bytes to the signed URL it returns, finalize. An
 /// unzipped HTML file opens in the browser from the run's page, which is what the self-contained report is built for.
-/// The runtime token names the workflow run and job the artifact belongs to.
+/// The runtime token names the workflow run and job the artifact belongs to. The file is read from disk for each try,
+/// never held whole in memory: a report on a large codebase runs to tens of megabytes.
 /// </summary>
-internal sealed class ArtifactUpload(HttpMessageHandler handler, TimeSpan? retryDelay = null) : IDisposable
+internal sealed class ArtifactUpload(HttpMessageHandler handler, TimeProvider time) : IDisposable
 {
     private const string Service = "twirp/github.actions.results.api.v1.ArtifactService";
     private const int Attempts = 3;
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(2);
 
     private readonly HttpClient http = new(handler, disposeHandler: false) { Timeout = TimeSpan.FromMinutes(2) };
-    private readonly TimeSpan retryDelay = retryDelay ?? TimeSpan.FromSeconds(2);
 
-    public static ArtifactUploadResult Upload(string file, string runtimeToken, string resultsUrl,
+    public static ArtifactUploadResult Upload(string file, string runtimeToken, string resultsUrl, TimeProvider time,
         CancellationToken ct = default)
     {
         using var handler = new SocketsHttpHandler();
-        using var upload = new ArtifactUpload(handler);
+        using var upload = new ArtifactUpload(handler, time);
         return upload.UploadAsync(file, runtimeToken, resultsUrl, ct).GetAwaiter().GetResult();
     }
 
@@ -44,7 +45,7 @@ internal sealed class ArtifactUpload(HttpMessageHandler handler, TimeSpan? retry
         try
         {
             var origin = new Uri(resultsUrl).GetLeftPart(UriPartial.Authority);
-            var bytes = await File.ReadAllBytesAsync(file, ct);
+            var (size, hash) = await SizeAndHashAsync(file, ct);
             var name = Path.GetFileName(file);
             var (signedUrl, accepted) = await CreateAsync(origin, runtimeToken, runId, jobId, name, ct);
             if (signedUrl is null)
@@ -52,12 +53,16 @@ internal sealed class ArtifactUpload(HttpMessageHandler handler, TimeSpan? retry
                 return new(null, $"an artifact named {name} already exists in this job");
             }
 
-            await SendAsync(() =>
+            using var put = await SendAsync(() =>
             {
-                var put = new HttpRequestMessage(HttpMethod.Put, signedUrl) { Content = new ByteArrayContent(bytes) };
-                put.Content.Headers.ContentType = new MediaTypeHeaderValue("text/html");
-                put.Headers.Add("x-ms-blob-type", "BlockBlob");
-                return put;
+                var request = new HttpRequestMessage(HttpMethod.Put, signedUrl)
+                {
+                    Content = new StreamContent(File.OpenRead(file)),
+                };
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("text/html");
+                request.Content.Headers.ContentLength = size;
+                request.Headers.Add("x-ms-blob-type", "BlockBlob");
+                return request;
             }, "upload", ct);
 
             var finalize = Json(w =>
@@ -65,8 +70,8 @@ internal sealed class ArtifactUpload(HttpMessageHandler handler, TimeSpan? retry
                 w.WriteString("workflow_run_backend_id", runId);
                 w.WriteString("workflow_job_run_backend_id", jobId);
                 w.WriteString("name", accepted);
-                w.WriteString("size", bytes.LongLength.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                w.WriteString("hash", "sha256:" + Convert.ToHexStringLower(SHA256.HashData(bytes)));
+                w.WriteString("size", size.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                w.WriteString("hash", "sha256:" + hash);
             });
             using var done = await SendAsync(() => Post(origin, "FinalizeArtifact", runtimeToken, finalize), "finalize",
                 ct);
@@ -137,7 +142,7 @@ internal sealed class ArtifactUpload(HttpMessageHandler handler, TimeSpan? retry
                     $"{step} answered {status}{(status == 404 ? " (no artifact API on this host)" : "")}: {body.Trim()}");
             }
 
-            await Task.Delay(retryDelay * attempt, TimeProvider.System, ct);
+            await Task.Delay(RetryDelay * attempt, time, ct);
         }
     }
 
@@ -155,6 +160,13 @@ internal sealed class ArtifactUpload(HttpMessageHandler handler, TimeSpan? retry
 
         doc.Dispose();
         throw new UploadException($"{step} was refused: {body.Trim()}");
+    }
+
+    private static async Task<(long Size, string Sha256)> SizeAndHashAsync(string file, CancellationToken ct)
+    {
+        await using var stream = File.OpenRead(file);
+        var hash = await SHA256.HashDataAsync(stream, ct);
+        return (stream.Length, Convert.ToHexStringLower(hash));
     }
 
     private static HttpRequestMessage Post(string origin, string method, string token, string body) =>

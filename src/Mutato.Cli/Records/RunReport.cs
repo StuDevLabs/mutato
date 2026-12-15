@@ -335,7 +335,7 @@ internal static class RunReport
         string? reportUrl = null;
         if (htmlPath is not null && gh.CanUpload)
         {
-            var uploaded = ArtifactUpload.Upload(htmlPath, gh.RuntimeToken!, gh.ResultsUrl!);
+            var uploaded = ArtifactUpload.Upload(htmlPath, gh.RuntimeToken!, gh.ResultsUrl!, ctx.Plan.Time);
             if (uploaded.ArtifactId is { } id)
             {
                 reportUrl = gh.ArtifactUrl(id);
