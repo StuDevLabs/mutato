@@ -1020,7 +1020,10 @@ internal sealed partial class WarmSweep
             : Task.CompletedTask;
         try
         {
-            await queue.RunAsync(lanes);
+            // What the lanes left is read on one more, but not on an abort, nor once the alone re-score stopped (its
+            // caller scores what it left), nor where a lane's worker never started: another would only repeat that.
+            await queue.RunAsync(lanes, DriveAsync,
+                () => !abort.IsCancellationRequested && !stopAlone && !laneSpawnFailed);
         }
         finally
         {

@@ -22,6 +22,11 @@ internal static class RunReport
             ui.Report(
                 $"  ! run aborted — partial results below; {outcome.Pending} of {outcome.Scored} mutants were never scored");
         }
+        else if (outcome.Pending > 0)
+        {
+            ui.Report(
+                $"  ! {outcome.Pending} of {outcome.Scored} mutants were never scored, so the score leaves them out");
+        }
         // The HTML report is the default artifact (.mutato/reports/mutation-report.html
         // unless --html points elsewhere; --no-html opts out). With it on, per-mutant
         // detail (survivor diffs, the hard-kill tail) moves off stdout — the report is

@@ -43,6 +43,16 @@ internal sealed class LaneQueue<T>(IEnumerable<T> items)
         return true;
     }
 
-    /// <summary>Waits until every lane in <paramref name="lanes"/> has ended.</summary>
-    public async Task RunAsync(IEnumerable<Task> lanes) => await Task.WhenAll(lanes);
+    /// <summary>Waits until every lane in <paramref name="lanes"/> has ended, then reads on one more lane what they
+    /// left, while <paramref name="mayRead"/> holds. A lane above <see cref="Allowed"/> can put an item back after the
+    /// lanes allowed found the queue empty and ended, and it may not take that item itself.</summary>
+    /// <param name="lane">Starts lane number n and reads until it ends; lane 1 is always allowed.</param>
+    public async Task RunAsync(IEnumerable<Task> lanes, Func<int, Task> lane, Func<bool> mayRead)
+    {
+        await Task.WhenAll(lanes);
+        if (!queue.IsEmpty && mayRead())
+        {
+            await lane(1);
+        }
+    }
 }
