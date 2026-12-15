@@ -46,6 +46,28 @@ public class ConfigurationTests
         await Assert.That(StampFor("Release")).Contains("configuration: Release");
     }
 
+    static string StampWith(params (string Name, string Value)[] env) =>
+        BuildTooling.Stamp("engine", "/sdk/csc.dll", "/repo/Lib/Lib.csproj", "net10.0", "Debug", Request(),
+            name => env.FirstOrDefault(e => e.Name == name).Value);
+
+    [Test]
+    public async Task The_cache_key_moves_with_a_wrapper_knob_the_build_inherits()
+    {
+        // fsc-mutato reads MUTATO_FSHARP_TYPES from the environment, not from the request: a second run that switches
+        // the typed tier must rebuild, not reuse the first run's instrumented assembly and catalog.
+        var plain = StampWith();
+        var typed = StampWith((EnvKnobs.FSharpTypes.Name, "1"));
+
+        await Assert.That(typed).IsNotEqualTo(plain);
+        await Assert.That(typed).Contains("env: MUTATO_FSHARP_TYPES=1");
+        await Assert.That(StampWith((EnvKnobs.NoGuards.Name, "1"))).IsNotEqualTo(plain);
+        // A knob that only bounds how long recovery may take is no build input.
+        await Assert.That(StampWith((EnvKnobs.FSharpProbeBoundMs.Name, "100"))).IsEqualTo(plain);
+        // With none set the stamp keeps its old text, so an upgrade doesn't re-instrument every target.
+        await Assert.That(plain).DoesNotContain("env:");
+        await Assert.That(plain).EndsWith(Request().CacheKey() + "\n");
+    }
+
     [Test]
     public async Task Debug_keeps_the_historical_cache_file_names()
     {
