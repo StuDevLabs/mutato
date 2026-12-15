@@ -709,8 +709,10 @@ internal sealed class RunHistory
             {
                 content = null;
             }
-            // Length-prefixed, so no name or content can run into the next; -1 marks an unreadable file.
-            hash.AppendData(Encoding.UTF8.GetBytes($"{file.Length}:{file}\0{content?.Length ?? -1}\0"));
+            // Length-prefixed, so no name or content can run into the next; -1 marks an unreadable file. The runsettings
+            // file goes by its checkout-relative path, so two worktrees with the same settings agree.
+            var identity = file == runSettings ? HistoryStore.SuiteId(file) : file;
+            hash.AppendData(Encoding.UTF8.GetBytes($"{identity.Length}:{identity}\0{content?.Length ?? -1}\0"));
             hash.AppendData(content ?? []);
         }
         return any ? Convert.ToHexStringLower(hash.GetHashAndReset())[..16] : "";
