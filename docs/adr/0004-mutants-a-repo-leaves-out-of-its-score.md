@@ -123,7 +123,7 @@ naturally in C#. Where it differs from the `Stryker` spelling:
 | `restore` with no list | doesn't parse | restores everything |
 | Comment at the end of a line of code | applies to the *next* node | applies to the statement that line ends |
 | `once` on its own line | the node it leads, also reached from the previous line's end | the next statement or declaration |
-| Region with no `restore` | ends where Stryker ends it (see above) | ends at the closing brace of the innermost block, type or namespace around it |
+| Region with no `restore` | ends where Stryker ends it (see above) | ends at the closing brace of the innermost block, type or namespace around it; with none (top-level statements, a file-scoped namespace), at the end of the file |
 | A second `disable` | replaces the disabled set | adds to it |
 | Names | Stryker's mutator names, mapped | mutato's operator names: the ones `exclude-operators` takes (`block-removal`, …) |
 
@@ -176,14 +176,19 @@ a before-and-after edit:
   "reason": "pool return: perf only" }
 ```
 
-- **Matching.** An entry matches a mutant when the file, the member, and `code` and `to` (whitespace ignored) are
-  equal. The catalog already holds the span and the exact replacement text for every operator (`CatalogMutant`), and
+- **Matching.** An entry matches a mutant when the file, the member, and `code` and `to` are equal, compared token
+  by token: whitespace and comments between tokens don't count, and whitespace inside a string or character literal
+  does, so `Save("a b")` and `Save("ab")` stay apart. The catalog already holds the span and the exact replacement text for every operator (`CatalogMutant`), and
   that is enough on its own. Where one span carries several mutants (a ternary condition forced `true` and
   `false`; `<` → `<=` beside `<` → `>=`), `to` tells them apart. On NHibernate's 52,031-mutant catalog, 2,764 spans
   carry two or three mutants, 97.4% of spans are one line, and the longest is 45 lines (removing a call whose
   argument is a lambda). Long spans are stored whole. An operator name or handle may be stored too, for people to
   read; matching ignores both.
-- **Identical mutants** (same code, same replacement, same member) all match one entry.
+- **Identical mutants** (same code, same replacement, same member) are told apart by `nth`, their place among
+  each other in source order, the ordinal `MutantKeys` already gives twins. `accept` writes it only for a member
+  that holds twins, and an entry without it matches only a mutant that has none, so accepting one twin never
+  accepts the other, or a twin added later. An edit elsewhere in the member leaves `nth` alone; adding or removing
+  a twin before it moves the entry onto its neighbour, the one edit this key can't follow.
 - **A matched mutant isn't run.** It is reported `Ignored`, with "equivalent: <reason>" or "accepted: <reason>".
 - **A stale entry is reported every run.** That's an entry that matches nothing, because the code changed or the
   method or file moved. This needs nothing to run.
