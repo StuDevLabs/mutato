@@ -32,8 +32,8 @@ jobs:
 
       - run: dotnet tool restore
 
-      # Lets mutato upload the HTML report as an artifact and link it from the summary.
-      - uses: actions/github-script@v9
+      - name: Enable automated report artifact upload
+        uses: actions/github-script@v9
         with:
           script: |
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN);
@@ -71,11 +71,22 @@ Set `MUTATO_NO_GITHUB_SUMMARY=1` to leave the summary alone.
 ### The report as an artifact
 
 GitHub doesn't give a `run:` step the token a process needs to upload an
-artifact; only JavaScript and container actions get it. The
-`actions/github-script` step above hands it on to the steps after it. With it,
-mutato uploads its HTML report as an artifact of the run and links it from the
-summary's heading. The artifact is the HTML file itself, not a zip, so the link
-opens the report in the browser.
+artifact; only JavaScript and container actions get it. This step, before
+mutato's, hands it on to the steps after it:
+
+```yaml
+      - name: Enable automated report artifact upload
+        uses: actions/github-script@v9
+        with:
+          script: |
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN);
+            core.exportVariable('ACTIONS_RESULTS_URL', process.env.ACTIONS_RESULTS_URL);
+```
+
+With it, mutato uploads its HTML report as an artifact of the run and links it
+from the summary's heading. The artifact is the HTML file itself, not a zip, so
+the link opens the report in the browser. It is the step TUnit's docs give for
+its own report, so a workflow that already has it for TUnit needs nothing more.
 
 Without that step, the summary says how to add it. To keep the step but not
 upload, set `MUTATO_NO_ARTIFACT_UPLOAD=1`. Or upload the report yourself:

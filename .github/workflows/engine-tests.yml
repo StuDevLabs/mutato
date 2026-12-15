@@ -375,7 +375,8 @@ jobs:
         with:
           global-json-file: global.json
 
-      - uses: actions/github-script@v9
+      - name: Enable automated report artifact upload
+        uses: actions/github-script@v9
         with:
           script: |
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN);
