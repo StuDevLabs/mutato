@@ -332,12 +332,20 @@ internal static class RunReport
                 outcome.Unverified) ? ExitCodes.BelowBreak
                 : ExitCodes.Completed;
 
-    /// <summary>The HTML report as an artifact of the workflow run, when the workflow lets the step upload one; the
-    /// reports on the pull request's Artifacts tab, when the job is on one and has the token to publish; and the run's
-    /// section of the job summary, linking the report.</summary>
+    /// <summary>The survivors as annotations on their lines; the HTML report as an artifact of the workflow run, when
+    /// the workflow lets the step upload one; the reports on the pull request's Artifacts tab, when the job is on one
+    /// and has the token to publish; and the run's section of the job summary, linking the report.</summary>
     private static void WriteGitHub(RunUi ui, GitHubActionsRun gh, RunOutcome outcome, RunSummary summary,
         ReportContext ctx, string? htmlPath)
     {
+        if (!gh.AnnotationsOff)
+        {
+            foreach (var command in SurvivorAnnotations.Commands(outcome, gh))
+            {
+                ui.WorkflowCommand(command);
+            }
+        }
+
         string? uploadedUrl = null;
         if (htmlPath is not null && gh.CanUpload)
         {

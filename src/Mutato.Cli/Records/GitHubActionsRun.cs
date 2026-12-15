@@ -26,7 +26,8 @@ internal sealed record GitHubActionsRun(
     string? Token = null,
     string? ApiUrl = null,
     PullRequestRef? PullRequest = null,
-    bool PullRequestOff = false)
+    bool PullRequestOff = false,
+    bool AnnotationsOff = false)
 {
     public static GitHubActionsRun? Current()
     {
@@ -49,7 +50,8 @@ internal sealed record GitHubActionsRun(
             Token: Var("GITHUB_TOKEN") ?? Var("GH_TOKEN"),
             ApiUrl: Var("GITHUB_API_URL"),
             PullRequest: Var("GITHUB_EVENT_PATH") is { } eventPath ? PullRequestOf(eventPath) : null,
-            PullRequestOff: EnvKnobs.NoPullRequestArtifacts.Value is { Length: > 0 });
+            PullRequestOff: EnvKnobs.NoPullRequestArtifacts.Value is { Length: > 0 },
+            AnnotationsOff: EnvKnobs.NoGitHubAnnotations.Value is { Length: > 0 });
 
         static string? Var(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? v : null;
     }
@@ -105,9 +107,16 @@ internal sealed record GitHubActionsRun(
 
     /// <summary>A link to a line of a file in the commit the job checked out, or null for a file outside the
     /// workspace.</summary>
-    public string? SourceUrl(string file, int line)
+    public string? SourceUrl(string file, int line) =>
+        ServerUrl is null || Repository is null || Sha is null || RepoPath(file) is not { } path
+            ? null
+            : $"{ServerUrl.TrimEnd('/')}/{Repository}/blob/{Sha}/{string.Join('/', path.Split('/').Select(Uri.EscapeDataString))}#L{line}";
+
+    /// <summary>A file's path in the repository the job checked out, with forward slashes, or null for a file outside
+    /// the workspace.</summary>
+    public string? RepoPath(string file)
     {
-        if (ServerUrl is null || Repository is null || Sha is null || Workspace is null)
+        if (Workspace is null)
         {
             return null;
         }
@@ -119,8 +128,6 @@ internal sealed record GitHubActionsRun(
             return null;
         }
 
-        var path = string.Join('/', relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            .Select(Uri.EscapeDataString));
-        return $"{ServerUrl.TrimEnd('/')}/{Repository}/blob/{Sha}/{path}#L{line}";
+        return string.Join('/', relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
     }
 }
