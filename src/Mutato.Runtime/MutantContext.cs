@@ -163,33 +163,36 @@ namespace Mutato
                     cells["TypeInitFlow"] = new AsyncLocal<int>();
                     cells["TypeInitMarked"] = new bool[1][];
                 }
+
+                // Read under the lock too: no copy touches the Dictionary outside it, so a read never meets another
+                // copy's add mid-resize.
+                _activeId = (int[])cells["ActiveId"];
+                _hostActive = (bool[])cells["HostActive"];
+                _recording = (bool[])cells["Recording"];
+                _gate = cells["Gate"];
+                _coverage = (Dictionary<int, HashSet<string>>)cells["Coverage"];
+                _coverageEpoch = (int[])cells["CoverageEpoch"];
+                _currentTest = (AsyncLocal<string>)cells["CurrentTest"];
+                _resolver = (Func<string>[])cells["Resolver"];
+                _envelopeCeiling = (double[])cells["EnvelopeCeiling"];
+                _envelopeBaseline = (Dictionary<string, double>)cells["EnvelopeBaseline"];
+                _deadlineTs = (long[])cells["DeadlineTs"];
+                _deadlineCts = (CancellationTokenSource[])cells["DeadlineCts"];
+                _loopBudget = (long[])cells["LoopBudget"];
+                _seenOnly = (bool[])cells["SeenOnly"];
+                _seen = (bool[][])cells["Seen"];
+                _runningTest = (string[])cells["RunningTest"];
+                _guardFired = (int[])cells["GuardFired"];
+                _testGen = (int[])cells["TestGen"];
+                _genMemo = (int[][])cells["GenMemo"];
+                _reached = (bool[])cells["Reached"];
+                _reachTests = (HashSet<string>[])cells["ReachTests"];
+                _reachHits = (int[])cells["ReachHits"];
+                _mutantTicks = (long[])cells["MutantTicks"];
+                _typeInitActive = (int[])cells["TypeInitActive"];
+                _typeInitDepth = (AsyncLocal<int>)cells["TypeInitFlow"];
+                _typeInitMarked = (bool[][])cells["TypeInitMarked"];
             }
-            _activeId = (int[])cells["ActiveId"];
-            _hostActive = (bool[])cells["HostActive"];
-            _recording = (bool[])cells["Recording"];
-            _gate = cells["Gate"];
-            _coverage = (Dictionary<int, HashSet<string>>)cells["Coverage"];
-            _coverageEpoch = (int[])cells["CoverageEpoch"];
-            _currentTest = (AsyncLocal<string>)cells["CurrentTest"];
-            _resolver = (Func<string>[])cells["Resolver"];
-            _envelopeCeiling = (double[])cells["EnvelopeCeiling"];
-            _envelopeBaseline = (Dictionary<string, double>)cells["EnvelopeBaseline"];
-            _deadlineTs = (long[])cells["DeadlineTs"];
-            _deadlineCts = (CancellationTokenSource[])cells["DeadlineCts"];
-            _loopBudget = (long[])cells["LoopBudget"];
-            _seenOnly = (bool[])cells["SeenOnly"];
-            _seen = (bool[][])cells["Seen"];
-            _runningTest = (string[])cells["RunningTest"];
-            _guardFired = (int[])cells["GuardFired"];
-            _testGen = (int[])cells["TestGen"];
-            _genMemo = (int[][])cells["GenMemo"];
-            _reached = (bool[])cells["Reached"];
-            _reachTests = (HashSet<string>[])cells["ReachTests"];
-            _reachHits = (int[])cells["ReachHits"];
-            _mutantTicks = (long[])cells["MutantTicks"];
-            _typeInitActive = (int[])cells["TypeInitActive"];
-            _typeInitDepth = (AsyncLocal<int>)cells["TypeInitFlow"];
-            _typeInitMarked = (bool[][])cells["TypeInitMarked"];
             _idBase = ReadIdBase();
         }
 
@@ -323,7 +326,7 @@ namespace Mutato
                 return false;
             }
 
-            Reach();
+            Reach(id);
             return true;
         }
 
@@ -381,28 +384,38 @@ namespace Mutato
         /// <see cref="BeginReach"/>: <see cref="ReachedTests"/> may miss tests it ran in after that.</summary>
         public static bool ReachCapped => Volatile.Read(ref _reachHits[0]) >= ReachHitCap;
 
-        // Out of line, so IsActive stays small at every other point. Read before the write: the point can sit in a hot
-        // loop, and a store on every pass would bounce the cache line between the threads running it. The tick is the
-        // one store every pass makes.
+        // Out of line, so IsActive stays small at every other point. Once the point has run and its tests are recorded,
+        // a pass is the tick and two reads: the point can sit in a hot loop, and a store on every pass would bounce the
+        // cache line between the threads running it.
+        //
+        // The record is made under the gate, and only while `id` is still active. IsActive checked it with no lock, and
+        // the host may have moved on to the next mutant since: its BeginReach holds the gate after setting ActiveId, so
+        // a point of the last mutant that gets here after it records nothing in the next one's reach.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        private static void Reach()
+        private static void Reach(int id)
         {
             _mutantTicks[0]++;
-            if (!_reached[0])
-            {
-                Volatile.Write(ref _reached[0], true);
-            }
-
-            if (_reachTests[0] == null || Volatile.Read(ref _reachHits[0]) >= ReachHitCap)
+            var perTest = _reachTests[0] != null && Volatile.Read(ref _reachHits[0]) < ReachHitCap;
+            if (!perTest && Volatile.Read(ref _reached[0]))
             {
                 return;
             }
 
-            var test = ResolveTest(out _);
+            var test = perTest ? ResolveTest(out _) : null;
             lock (_gate)
             {
+                if (_activeId[0] != id)
+                {
+                    return;
+                }
+
+                if (!_reached[0])
+                {
+                    Volatile.Write(ref _reached[0], true);
+                }
+
                 var tests = _reachTests[0];
-                if (tests != null && _reachHits[0] < ReachHitCap)
+                if (test != null && tests != null && _reachHits[0] < ReachHitCap)
                 {
                     _reachHits[0]++;
                     tests.Add(test);
@@ -921,11 +934,15 @@ namespace Mutato
                 // test's thread or a flow an earlier run left behind. Disposed, its token throws in
                 // the target's code, and a registration made while it is disposed mid-cancel is
                 // dropped, so the guard never wakes. The old one's timer is stopped instead.
-                var deadline = Stopwatch.GetTimestamp() + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
+                //
+                // A deadline the Stopwatch has passed has fired too, though its timer may not have run yet: a checkpoint
+                // may already have thrown on it, and counts that throw only while the armed deadline has passed.
+                var now = Stopwatch.GetTimestamp();
+                var deadline = now + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
                 var live = _deadlineCts[0];
                 if (_deadlineTs[0] != 0 && live != null)
                 {
-                    if (live.IsCancellationRequested)
+                    if (live.IsCancellationRequested || now > _deadlineTs[0])
                     {
                         deadline = Math.Min(deadline, _deadlineTs[0]);
                     }
@@ -943,7 +960,9 @@ namespace Mutato
 
                     var cts = new CancellationTokenSource();
                     cts.CancelAfter(budgetMs);
-                    _deadlineCts[0] = cts;
+                    // Before the deadline, and released: a checkpoint that reads this source reads this run's
+                    // deadline or 0 after it, never the last run's (see Checkpoint).
+                    Volatile.Write(ref _deadlineCts[0], cts);
                 }
 
                 _deadlineTs[0] = deadline;
@@ -983,10 +1002,13 @@ namespace Mutato
 
         public static void Checkpoint()
         {
+            // The run's source, read before its deadline: an arm within the run may move the deadline forward before
+            // this throw is counted, and the next run's arm replaces the source, so the source says whose throw it is.
+            var owner = Volatile.Read(ref _deadlineCts[0]);
             var d = _deadlineTs[0];
             if (d != 0 && Stopwatch.GetTimestamp() > d)
             {
-                CountFired(null);
+                CountFired(owner);
                 throw new MutationTimeoutException();
             }
         }
@@ -998,11 +1020,10 @@ namespace Mutato
         /// exception and pass.</summary>
         public static int GuardFiredCount => Volatile.Read(ref _guardFired[0]);
 
-        // Count a guard throw for the run that owns it: only while a deadline is armed and, for an
-        // await guard, only if that deadline is still the one it captured (owner). A checkpoint
-        // (owner null) read the deadline before taking the lock, so it counts only if the armed
-        // deadline has expired too: a checkpoint that saw an earlier run's deadline can't charge a
-        // run armed since, whose deadline is still ahead. A guard of an earlier run that fires late
+        // Count a guard throw for the run that owns it: only while a deadline is armed, and only if
+        // the armed source is still the one the guard captured (owner), so a guard that saw an
+        // earlier run's deadline can't charge a run armed since. With no owner (no source was ever
+        // armed) it counts only if the armed deadline has expired. A guard of an earlier run that fires late
         // (its queued Fire, a leaked chain) changes nothing, and since DisarmDeadline takes the
         // same lock, no count for a run can land after its disarm, where the next run's
         // before-snapshot would see it.

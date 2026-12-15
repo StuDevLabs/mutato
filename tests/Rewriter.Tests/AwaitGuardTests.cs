@@ -598,6 +598,73 @@ public class AwaitGuardTests
         await Assert.That(Mutato.MutantContext.GuardFiredCount).IsEqualTo(before + 1);
     }
 
+    // A checkpoint reads the deadline with no lock, throws once the Stopwatch has passed it, and only then takes the
+    // count's lock. What moves the deadline meanwhile decides whether the throw counts: every arm within the run (a case
+    // starting or finishing, the bail's poison, a run token's cancel) keeps it counted, whether the arm came in the gap
+    // before the source's timer fired (and so keeps the passed deadline) or read the clock a moment before the deadline
+    // passed (and so moved it forward); the next run's arm doesn't. Held open here: the deadline is set behind the
+    // Stopwatch with the timer 10 s out, and the checkpoint waits on the count's lock while the arm runs.
+    [Test]
+    [Arguments("re-arm in the gap", 1)]
+    [Arguments("re-arm that read the clock before the deadline passed", 1)]
+    [Arguments("next run", 0)]
+    public async Task A_checkpoint_throw_counts_for_its_own_run_whatever_arm_comes_before_the_count(
+        string arm,
+        int counted)
+    {
+        Mutato.MutantContext.ActiveId = 1;
+        Mutato.MutantContext.ArmDeadline(10_000);
+        var before = Mutato.MutantContext.GuardFiredCount;
+        Exception? thrown = null;
+        try
+        {
+            var countLock = Cells()["GuardFired"];
+            var deadlineTs = (long[])Cells()["DeadlineTs"];
+            var checkpoint = new Thread(() =>
+            {
+                try
+                {
+                    Mutato.MutantContext.Checkpoint();
+                }
+                catch (Exception e)
+                {
+                    thrown = e;
+                }
+            });
+            lock (countLock)
+            {
+                deadlineTs[0] = Stopwatch.GetTimestamp() - 1;
+                checkpoint.Start();
+                SpinWait.SpinUntil(
+                    () => (checkpoint.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0,
+                    5000);
+                switch (arm)
+                {
+                    case "re-arm in the gap":
+                        Mutato.MutantContext.ArmDeadline(10_000);
+                        break;
+                    case "next run":
+                        Mutato.MutantContext.DisarmDeadline();
+                        Mutato.MutantContext.ArmDeadline(10_000);
+                        break;
+                    default:
+                        deadlineTs[0] = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 10;
+                        break;
+                }
+            }
+
+            checkpoint.Join();
+        }
+        finally
+        {
+            Mutato.MutantContext.DisarmDeadline();
+            Mutato.MutantContext.ActiveId = 0;
+        }
+
+        await Assert.That(thrown?.GetType().Name).IsEqualTo("MutationTimeoutException").Because($"{thrown}");
+        await Assert.That(Mutato.MutantContext.GuardFiredCount).IsEqualTo(before + counted);
+    }
+
     // A deadline that fired stays fired for the rest of its run: a later arm within the run (a case starting or
     // finishing) doesn't give the run's tests back a token that hasn't.
     [Test]
