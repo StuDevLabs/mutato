@@ -55,7 +55,9 @@ internal sealed record ReportContext(
     // Each test's unmutated duration, from every suite's coverage pass (the first suite's, for a uid two share).
     IReadOnlyDictionary<string, double>? Baselines = null,
     // The tests the reports name, by suite.
-    ReportTests? Tests = null)
+    ReportTests? Tests = null,
+    // The GitHub Actions job the run is in, which gets the run's section of its summary; null outside Actions.
+    GitHubActionsRun? GitHub = null)
 {
     /// <summary>Each mutant's covering tests as the reports list them: the "*" of a hit with no test running names
     /// no test.</summary>

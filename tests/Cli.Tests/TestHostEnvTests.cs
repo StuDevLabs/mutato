@@ -30,6 +30,18 @@ public class TestHostEnvTests
     }
 
     [Test]
+    [Arguments("GITHUB_STEP_SUMMARY")]
+    [Arguments("ACTIONS_RUNTIME_TOKEN")]
+    [Arguments("ACTIONS_RESULTS_URL")]
+    public async Task A_test_host_cannot_write_the_job_summary_or_upload_artifacts(string name)
+    {
+        var psi = new ProcessStartInfo("dotnet");
+        psi.Environment[name] = "x";
+        TestHostEnv.Scrub(psi);
+        await Assert.That(psi.Environment.ContainsKey(name)).IsFalse();
+    }
+
+    [Test]
     [Arguments("DOTNET_TieredPGO")]
     [Arguments("COMPlus_TieredPGO")]
     public async Task A_tiered_PGO_setting_the_user_made_is_kept(string name)

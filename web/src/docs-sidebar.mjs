@@ -17,6 +17,7 @@ export const docsSidebar = [
     items: [
       { label: 'How it works', slug: 'docs/how-it-works' },
       { label: 'Configuration', slug: 'docs/configuration' },
+      { label: 'Running in CI', slug: 'docs/ci' },
       { label: 'Cooperative hooks', slug: 'docs/hooks' },
       { label: 'Agents and background runs', slug: 'docs/agents' },
     ],

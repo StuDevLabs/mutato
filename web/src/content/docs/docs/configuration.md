@@ -425,7 +425,8 @@ else. `--no-history` skips it for one run.
 
 ### In CI
 
-Point `MUTATO_CACHE_DIR` at a directory your CI caches. On GitHub Actions:
+Point `MUTATO_CACHE_DIR` at a directory your CI caches. On GitHub Actions (the
+rest of the workflow is in [Running in CI](/docs/ci/)):
 
 ```yaml
       - name: Restore mutato history
