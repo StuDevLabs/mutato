@@ -130,6 +130,18 @@ internal sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>The operators that make no mutants (ADR 0004), by the names <see cref="MutationOperators"/> takes
+    /// (<c>block-removal</c>, <c>string</c>): a policy for the whole project, where a disable comment covers code. A
+    /// name the loader doesn't know is warned about. Config-only: no CLI flag. C# targets only.</summary>
+    public string[]? ExcludeOperators
+    {
+        get; set;
+    }
+
+    /// <summary>The catalog categories <see cref="ExcludeOperators"/> names, each once; an unknown name, which the
+    /// loader warned about, names none.</summary>
+    public IReadOnlyList<string> ExcludedCategories() =>
+        [.. (ExcludeOperators ?? []).OfType<string>().Select(MutationOperators.Category).OfType<string>().Distinct()];
     public bool? IncludeGenerated
     {
         get; set;
@@ -273,6 +285,12 @@ internal sealed class MutationConfig
         {
             diag.WriteLine(
                 $"warning: {path}: unknown operator '{op}' ignored (one of: {string.Join(", ", OperatorNames)})");
+        }
+        // A JSON null in the list reads as a null entry: it names nothing, so it's warned about like a misspelling.
+        foreach (var op in (cfg.ExcludeOperators ?? []).Where(o => o is null || MutationOperators.Category(o) is null))
+        {
+            diag.WriteLine($"warning: {path}: exclude-operators: unknown operator '{op}' ignored (one of: "
+                + $"{string.Join(", ", MutationOperators.Categories.Select(MutationOperators.Name))})");
         }
 
         var dir = Path.GetDirectoryName(path)!;

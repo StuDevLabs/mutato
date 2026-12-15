@@ -133,7 +133,7 @@ internal static partial class Orchestrator
         var displayName = SuiteBuild.DisplayName(targets.Select(t => t.TargetFileName).ToList());
         // The run history keys mutants from the whole build (keyCatalog): --since drops mutants by line, and a key's
         // ordinal counts identical mutants in the same member, so a scoped catalog would renumber them.
-        var catalog = RunScope.Narrow(plan, keyCatalog, builds, out var scopeStop);
+        var catalog = RunScope.Narrow(plan, keyCatalog, builds, out var scopeStop, out var disabled);
         if (scopeStop is { } nothingToMutate)
         {
             return nothingToMutate;
@@ -190,8 +190,8 @@ internal static partial class Orchestrator
                     return 1;
                 }
             }
-            return await ScoreAsync(plan, run, abort, runBegan, suites, catalog, keyCatalog, targets, displayName, recovery,
-                tBuild, onBaseline);
+            return await ScoreAsync(plan, run, abort, runBegan, suites, catalog, disabled, keyCatalog, targets, displayName,
+                recovery, tBuild, onBaseline);
         }
         finally
         {
@@ -205,7 +205,8 @@ internal static partial class Orchestrator
     /// <summary>Everything after the build: each suite's coverage pass, then each suite's sweep, then the report and
     /// the run history (ADR 0002).</summary>
     private static async Task<int> ScoreAsync(RunPlan plan, Activity? run, AbortSignal abort, long runBegan,
-        IReadOnlyList<SuiteRun> suites, IReadOnlyList<Mutant> catalog, IReadOnlyList<Mutant> keyCatalog,
+        IReadOnlyList<SuiteRun> suites, IReadOnlyList<Mutant> catalog, IReadOnlyList<Mutant> disabled,
+        IReadOnlyList<Mutant> keyCatalog,
         IReadOnlyList<BuiltTarget> targets, string displayName, InstrumentationRecovery? recovery, TimeSpan tBuild,
         Action<BaselineDigest>? onBaseline)
     {
@@ -390,9 +391,10 @@ internal static partial class Orchestrator
         // 5. Report. An aborted run still reports (and writes the HTML/JSON for) whatever
         // was scored before the Ctrl-C — partial results beat no results.
         using var reportPhase = RunTrace.Phase(run, "report");
-        var outcome = several
+        var outcome = (several
             ? SuiteVerdicts.MergeRun(scored.Select(s => s.Tally()).ToList(), catalog)
-            : first.Outcome(catalog);
+            : first.Outcome(catalog)) with
+        { Disabled = disabled };
         var sweeps = swept.Select(s => s.Sweep!).ToList();
         var stats = sweeps.Select(s => s.Warm.Stats()).Aggregate(SweepStats.Plus);
         var coldOutcome = ColdPhaseOutcome.Combine(sweeps.Select(s => s.ColdOutcome).ToList());

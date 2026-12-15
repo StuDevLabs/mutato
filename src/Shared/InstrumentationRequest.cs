@@ -125,6 +125,13 @@ internal sealed record InstrumentationRequest
         get; init;
     } = [];
 
+    /// <summary>exclude-operators: the categories (<see cref="MutationOperators.Categories"/>) that make no mutants.
+    /// Empty = none. C# only.</summary>
+    public IReadOnlyList<string> ExcludeOperators
+    {
+        get; init;
+    } = [];
+
     /// <summary>The await guard: every wait on a task in target code goes through
     /// <c>MutantContext.Guard</c>, so a mutant that leaves a task forever incomplete unwinds
     /// in-process when its deadline fires instead of being hard-killed. On by default;
@@ -204,6 +211,7 @@ internal sealed record InstrumentationRequest
         EnvKnobs.Gated,
         EnvKnobs.IncludeGenerated,
         EnvKnobs.IgnoreMethods,
+        EnvKnobs.ExcludeOperators,
         EnvKnobs.NoAwaitGuard,
         EnvKnobs.NoOptimize,
     ];
@@ -280,6 +288,11 @@ internal sealed record InstrumentationRequest
         if (IgnoreMethods.Count > 0)
         {
             env[EnvKnobs.IgnoreMethods.Name] = string.Join(IgnoreMethodsSeparator, IgnoreMethods);
+        }
+
+        if (ExcludeOperators.Count > 0)
+        {
+            env[EnvKnobs.ExcludeOperators.Name] = string.Join(',', ExcludeOperators);
         }
 
         // Default-on, so the keys carry the opt-outs: a bare wrapper invocation guards and optimizes too.
@@ -423,6 +436,9 @@ internal sealed record InstrumentationRequest
             IgnoreMethods = (env(EnvKnobs.IgnoreMethods.Name) ?? "").Split(
                 IgnoreMethodsSeparator,
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            ExcludeOperators = (env(EnvKnobs.ExcludeOperators.Name) ?? "").Split(
+                ',',
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             AwaitGuard = env(EnvKnobs.NoAwaitGuard.Name) != "1",
             Optimize = env(EnvKnobs.NoOptimize.Name) != "1",
             Targets = env(EnvKnobs.Targets.Name) is { Length: > 0 } targets ? ReadTargets(targets) : null,
@@ -436,15 +452,21 @@ internal sealed record InstrumentationRequest
     /// same properties <see cref="ToEnvironment"/> writes, so a knob added to the env
     /// cannot silently miss the stamp. CatalogPath is deliberately absent — it is where
     /// output lands, not an input that shapes the mutant set. The since line digests the
-    /// file SET (order-independent), never the list file it travels in.</summary>
-    public string CacheKey() => string.Join("\n",
+    /// file SET (order-independent), never the list file it travels in. The exclude-operators line is there only when
+    /// the list is set, so a run without it stamps as before.</summary>
+    public string CacheKey() => string.Join("\n", new[]
+    {
         $"only: {OnlyAssembly} {OnlyTargetFramework}",
         $"filter: {TypeFilter}",
         $"files: {FileGlobs}",
         $"exclude-files: {ExcludeFileGlobs}",
         $"since: {SinceDigest()}",
         $"ignore-methods: {string.Join(IgnoreMethodsSeparator, IgnoreMethods)}",
-        $"flags: numeric={NumericLiterals} data={DataDetail} gated={GatedOperators.Csv(Gated)} generated={IncludeGenerated} await-guard={AwaitGuard} optimize={Optimize}");
+        $"flags: numeric={NumericLiterals} data={DataDetail} gated={GatedOperators.Csv(Gated)} generated={IncludeGenerated} await-guard={AwaitGuard} optimize={Optimize}",
+        ExcludeOperators.Count > 0
+            ? $"exclude-operators: {string.Join(',', ExcludeOperators.Order(StringComparer.Ordinal))}"
+            : null,
+    }.OfType<string>());
 
     string SinceDigest()
     {
@@ -492,6 +514,11 @@ internal sealed record InstrumentationRequest
             if (IgnoreMethods.Count > 0)
             {
                 flags.Add("ignore-methods");
+            }
+
+            if (ExcludeOperators.Count > 0)
+            {
+                flags.Add("exclude-operators");
             }
         }
         // Each gated row names the front-ends that act on it (GatedOperators.HonouredBy);

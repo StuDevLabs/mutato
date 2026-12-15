@@ -266,6 +266,58 @@ public class VerdictLedgerTests
     }
 
     [Test]
+    public async Task Disabled_mutants_are_listed_as_ignored_and_counted_nowhere()
+    {
+        // A disable comment took the mutant out at build time: never run, so in no count or score, but both reports
+        // list it, with the comment's reason.
+        var dir = Directory.CreateTempSubdirectory("verdict-ledger-disabled");
+        try
+        {
+            var src = Path.Combine(dir.FullName, "Calc.cs");
+            await File.WriteAllTextAsync(src, "class Calc { int Add(int a, int b) => a + b; }\n");
+            var ledger = new VerdictLedger();
+            ledger.Record(1, MutantStatus.Killed, killedBy: "T.A");
+            var disabled = new Mutant
+            {
+                Id = 2,
+                DeclaringType = "Calc",
+                MethodName = "Add",
+                Operator = "Arithmetic",
+                Symbol = "+  ->  *",
+                Replacement = "a * b",
+                Disabled = "pool sizing: perf only",
+                Source = new SourceInfo(src, 1, 39, 1, 44, "class Calc { int Add(int a, int b) => a + b; }"),
+            };
+            var outcome = ledger.Snapshot([M(1, file: src)]) with { Disabled = [disabled] };
+
+            await Assert.That(outcome.Scored).IsEqualTo(1);
+            await Assert.That(outcome.Pending).IsEqualTo(0);
+            await Assert.That(outcome.Score).IsEqualTo(100);
+
+            var json = JsonNode.Parse(ReportSchema.BuildReport(outcome))!;
+            var byId = json["files"]!.AsObject()
+                .SelectMany(f => f.Value!["mutants"]!.AsArray())
+                .ToDictionary(m => m!["id"]!.GetValue<string>(), m => m!);
+            await Assert.That(byId["2"]["status"]!.GetValue<string>()).IsEqualTo("Ignored");
+            await Assert.That(byId["2"]["statusReason"]!.GetValue<string>()).IsEqualTo("pool sizing: perf only");
+            await Assert.That(byId["1"]["status"]!.GetValue<string>()).IsEqualTo("Killed");
+
+            var html = HtmlReport.Render(outcome, "Calc", TimeProvider.System);
+            int start = html.IndexOf("window.REPORT=", StringComparison.Ordinal) + "window.REPORT=".Length;
+            int end = html.IndexOf(";</script>", start, StringComparison.Ordinal);
+            var htmlById = JsonNode.Parse(html[start..end])!["files"]!.AsArray()
+                .SelectMany(f => f!["mutants"]!.AsArray())
+                .ToDictionary(m => m!["id"]!.GetValue<int>(), m => m!);
+            await Assert.That(htmlById[2]["ignored"]!.GetValue<string>()).IsEqualTo("pool sizing: perf only");
+            await Assert.That(htmlById[1]["ignored"]).IsNull();
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public async Task First_touch_mutants_left_warm_are_marked_in_both_reports()
     {
         // A run that says "N left in warm lanes … verdicts NOT reproducible" marks them, so a

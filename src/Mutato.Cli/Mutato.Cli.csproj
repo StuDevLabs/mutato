@@ -57,6 +57,7 @@
     <Compile Include="..\Shared\PackageSources.cs" Link="Shared\PackageSources.cs" />
     <Compile Include="..\Shared\GeneratedSources.cs" Link="Shared\GeneratedSources.cs" />
     <Compile Include="..\Shared\Exclusions.cs" Link="Shared\Exclusions.cs" />
+    <Compile Include="..\Shared\MutationOperators.cs" Link="Shared\MutationOperators.cs" />
   </ItemGroup>
 
   <ItemGroup>

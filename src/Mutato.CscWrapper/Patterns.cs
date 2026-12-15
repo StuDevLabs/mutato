@@ -224,25 +224,25 @@ sealed partial class SchemataRewriter
                 rw.ReplaceNode(rwLabels[i], mutated)));
         }
 
-        if (mutants.Count == 0)
-        {
-            return rw;
-        }
-
         // { if (IsActive(a)) { copy a } else if (IsActive(b)) { copy b } else { original } } —
         // StmtSwitch's shape with N arms, outer block for the same dangling-else reason.
         StatementSyntax chain = Block(rw.WithoutTrivia());
+        var woven = 0;
         for (int k = mutants.Count - 1; k >= 0; k--)
         {
             var (loc, category, symbol, repl, copy) = mutants[k];
-            var id = _nextId();
             var (type, method) = Describe(loc);
-            Record(id, loc, type, method, category, symbol, repl);
+            if (Admit(loc, type, method, category, symbol, repl) is not { } id)
+            {
+                continue;
+            }
+
+            woven++;
             chain = IfStatement(IsActive(id), Block(copy.WithoutTrivia()))
                 .WithElse(ElseClause(Token(SyntaxKind.ElseKeyword).WithTrailingTrivia(Space), chain));
         }
 
-        return Block(chain).WithTriviaFrom(node);
+        return woven == 0 ? rw : Block(chain).WithTriviaFrom(node);
     }
 
     // The mutants of one pattern root, in source order: the and/or flips, then the
@@ -369,17 +369,22 @@ sealed partial class SchemataRewriter
         List<(SyntaxNode Loc, string Category, string Symbol, string Repl, ExpressionSyntax Copy)> mutants)
     {
         ExpressionSyntax chain = ParenNoTrivia(original);
+        var woven = 0;
         for (int k = mutants.Count - 1; k >= 0; k--)
         {
             var (loc, category, symbol, repl, copy) = mutants[k];
-            var id = _nextId();
             var (type, method) = Describe(loc);
-            Record(id, loc, type, method, category, symbol, repl);
+            if (Admit(loc, type, method, category, symbol, repl) is not { } id)
+            {
+                continue;
+            }
+
+            woven++;
             chain = ConditionalExpression(IsActive(id), ParenNoTrivia(Deschema(copy)), chain)
                 .WithAdditionalAnnotations(SchemaArm);
         }
 
-        return ParenthesizedExpression(chain).WithTriviaFrom(original);
+        return woven == 0 ? original : ParenthesizedExpression(chain).WithTriviaFrom(original);
     }
 
     // The is-expression is the whole value a bool member returns, where the Return family

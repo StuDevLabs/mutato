@@ -55,11 +55,11 @@ A config that still uses one of these keys' old names (`project`,
 ignored.
 
 A key that takes a list (`projects`, `test-projects`, `files`, `exclude-files`,
-`test-classes`, `exclude-test-classes`, `operators`, `ignore-methods`) always takes
-a JSON array, even of one entry. On the command line, `--project` and
+`test-classes`, `exclude-test-classes`, `operators`, `ignore-methods`,
+`exclude-operators`) always takes a JSON array, even of one entry. On the command line, `--project` and
 `--test-project` repeat, and `--files`, `--exclude-files`, `--test-class` and
-`--exclude-test-class` take either repeats or a comma-separated list; `ignore-methods` has no flag, and the
-operators each have their own (below).
+`--exclude-test-class` take either repeats or a comma-separated list; `ignore-methods` and `exclude-operators` have
+no flag, and the opt-in operators each have their own (below).
 
 The opt-in mutation operators each have a flag (`--guard-removal`,
 `--numeric-literals`, …; `mutato --help` lists them with what each does and
@@ -148,9 +148,54 @@ resolved `Namespace.Type.Method`, so `MyLib.*.Throw*` also reaches an unqualifie
 `ThrowWildcard()`. No mutant is made anywhere inside a matched call, and the
 statement that only makes the call isn't removed either.
 
+To turn an operator off for the whole project, list it in `exclude-operators`
+(C# only; there is no CLI flag for it). It makes no mutants anywhere:
+
+```json
+"exclude-operators": ["block-removal", "string"]
+```
+
+An operator is named as the report's Mutator column names it, in kebab case
+(`block-removal`) or as shown (`BlockRemoval`), in any letter case.
+
+#### Disable comments
+
+For one place rather than the whole project, such as a change no test should
+notice, a comment takes the mutants out where they are (C# only):
+
+```csharp
+// mutation disable once : pool size is a tuning knob
+var pool = new Pool(size: 32);
+
+var full = count == capacity; // mutation disable equality : either way is correct
+
+// mutation disable string, string-method : log text
+Log($"retrying {name}");
+Log(name.ToUpperInvariant());
+// mutation restore
+```
+
+- `// mutation disable once` on its own line covers the statement or declaration
+  below it.
+- A `// mutation disable` at the end of a line of code covers the statement that
+  line ends, however many lines it spans.
+- A `// mutation disable` on its own line, without `once`, covers the rest of the
+  braces it is in: a block, `switch`, initializer, type or namespace (at the top
+  of a file, the rest of the file),
+  until a `// mutation restore`. Each `disable` adds to what is disabled.
+- After the verb, the operators to disable or restore, by the names
+  `exclude-operators` takes, separated by commas or spaces. None means all of them.
+- After a `:`, the reason the report gives. None reads "no reason given".
+
+A disabled mutant is never run and isn't in the score. The reports list it as
+Ignored, with the comment's reason as its `statusReason` in the JSON report.
+
 The build summary counts what these left out, for example `not mutated: 20 types
-excluded by [ExcludeFromCodeCoverage]; 47 files excluded by exclude-files`. When they leave no mutants at all, the
-run stops before the baseline and the same count says why.
+excluded by [ExcludeFromCodeCoverage]; 47 files excluded by exclude-files; 6 mutants disabled by comments`. When
+they leave no mutants to run at all, the run stops before the baseline and the same count says why; the reports are
+still written when comments disabled some of them, listing those as Ignored. It
+also warns about each comment that did nothing: a `disable` that left no mutant out, a `restore` with nothing to
+restore, an end-of-line comment that ends no statement, or an operator name mutato doesn't know.
 
 `//` comments and trailing commas are allowed, the same leniency as
 `appsettings.json` and `launchSettings.json`. The `$schema` line, which
@@ -194,24 +239,40 @@ What maps, and what doesn't:
 | `solution` | Not imported: mutato builds the target/test pair. |
 | `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of measured test time isn't mutato's per-mutant ceiling (`timeout`). |
 | `ignore-methods` | `ignore-methods`, as-is: the glob syntax is the same. |
-| `mutation-level`, `ignore-mutations`, `reporters`, `dashboard-*`, `baseline`, … | Not imported (no equivalent). |
+| `ignore-mutations` | `exclude-operators`: each mutator becomes the operators that make the same kind of change (the table below; `Equality` or `Logical` excludes all of `pattern`, which an operator list can't split). A finer entry such as `linq.Sum`, and a mutator mutato has no counterpart to, are listed as not imported. |
+| `mutation-level`, `reporters`, `dashboard-*`, `baseline`, … | Not imported (no equivalent). |
 
 Every key that isn't imported is listed in init's output with the reason. YAML
 configs are detected but not read — copy their settings by hand. An existing
 `.mutato/config.json` is never rewritten, so the import only happens on the run
 that creates it.
 
-mutato doesn't read `// Stryker disable` comments, and init doesn't edit your
-source. Instead it lists each comment it finds under the target project, with
-what to do about it:
+`// Stryker disable` comments carry over as they are: mutato reads them as
+Stryker.NET 5.2 does, so the same mutants stay out, now listed as Ignored, and
+init says how many it found. The rules are Stryker's, not those of the
+`// mutation` spelling above:
 
-- A region that covers whole declarations (`disable all` … `restore all` around
-  a method or constructor, or `disable once all` right above one): add
-  `[ExcludeFromCodeCoverage]` to them. init writes out the attribute with the
-  Stryker reason as its `Justification`.
-- Part of a method, `disable once` on a statement, or only some mutators: there
-  is no tool-neutral equivalent, and init says which case applies. To leave the
-  code out, extract it into a method and mark that.
+- A comment applies to the code after it, so one at the end of a line covers the
+  line below.
+- Without `once`, a region ends at a `// Stryker restore` or with the block or
+  member it is in.
+- Each `disable` replaces what the one before it disabled, rather than adding to it.
+- The names are Stryker's mutators, each standing for the operators that make the
+  same kind of change:
+
+| Stryker mutator | mutato operators |
+| --- | --- |
+| `Statement`, `Block` | `block-removal`, `call-removal`, `assignment-removal`, `guard-removal` |
+| `Equality` | `equality`, `comparison`, and the `pattern` mutants that don't swap `and` and `or` |
+| `Logical` | `logical`, and the `pattern` mutants that swap `and` and `or` |
+| `Linq` | `linq`, `linq-unwrap` |
+| `Conditional` | `forced-conditional` |
+| `Arithmetic`, `Boolean`, `Assignment`, `Unary`, `Update`, `String`, `Bitwise`, `Math`, `StringMethod` | the operator of the same name |
+| `Checked`, `Initializer`, `Regex`, `NullCoalescing`, `CollectionExpression` | none: mutato makes no such mutants |
+
+Rewriting a comment from `Stryker` to `mutation` means following the `mutation`
+rules: move an end-of-line comment to the end of the line it covers, and use
+mutato's operator names.
 
 ## Common flags
 

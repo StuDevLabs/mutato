@@ -16,10 +16,13 @@ namespace Mutato;
 /// <param name="Idiom">A recurring shape the reports group survivors by, such as "fluent-return"; null otherwise.</param>
 /// <param name="LazyInit">The mutant sits in a lazy initialization of a static field: only the first evaluation decides
 /// anything, and a warm worker has made it before the mutant is active, so it is routed cold.</param>
+/// <param name="Disabled">A disable comment took the mutant out (ADR 0004), with the reason the report gives: it has an
+/// id and a span but no arm in the schemata, so it is never run. Null for every mutant that is woven.</param>
 internal sealed record CatalogMutant(
     int Id, string DeclaringType, string MethodName, string Category, string Symbol, string Replacement,
     string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText,
-    bool Data = false, bool StaticInit = false, string? Member = null, string? Idiom = null, bool LazyInit = false);
+    bool Data = false, bool StaticInit = false, string? Member = null, string? Idiom = null, bool LazyInit = false,
+    string? Disabled = null);
 
 /// <summary>Reads and writes the catalog file. Both C# sides go through here; the F# writer is checked against
 /// <see cref="CatalogMutant"/> by a parity test.</summary>

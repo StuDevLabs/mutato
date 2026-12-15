@@ -23,6 +23,7 @@
          adapter) and Generators.cs (analyzer loading) stay out — the harness replaces them. -->
     <Compile Include="..\..\src\Shared\MutantCatalog.cs" Link="Shared\MutantCatalog.cs" />
     <Compile Include="..\..\src\Shared\Exclusions.cs" Link="Shared\Exclusions.cs" />
+    <Compile Include="..\..\src\Shared\MutationOperators.cs" Link="Shared\MutationOperators.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\SchemataRewriter.cs" Link="Rewrite\SchemataRewriter.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Binary.cs" Link="Rewrite\Binary.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Literals.cs" Link="Rewrite\Literals.cs" />
@@ -43,6 +44,7 @@
     <Compile Include="..\..\src\Mutato.CscWrapper\TypeInitBrackets.cs" Link="Rewrite\TypeInitBrackets.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\CarveOuts.cs" Link="Rewrite\CarveOuts.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\IgnoredMethods.cs" Link="Rewrite\IgnoredMethods.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\DisableComments.cs" Link="Rewrite\DisableComments.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Backstop.cs" Link="Rewrite\Backstop.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\CscRecovery.cs" Link="Rewrite\CscRecovery.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\AnalyzerConfigs.cs" Link="Rewrite\AnalyzerConfigs.cs" />

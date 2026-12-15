@@ -35,7 +35,8 @@ internal static class HtmlReport
         // gaps — same exclusion as the console report.
         // A run with several targets (ADR 0002) lists each target's files under it: a source file compiled into two
         // (a linked file) appears under each, with that target's own mutants.
-        var reportable = outcome.Catalog
+        // A mutant a disable comment took out is listed too, as ignored, with the comment's reason.
+        var reportable = outcome.Catalog.Concat(outcome.Disabled)
             .Where(m => m.Source is not null && outcome.StatusOf(m) != MutantStatus.CompileError)
             .GroupBy(m => (Target: targetOf?.Invoke(m), m.Source!.File))
             .OrderBy(g => g.Key.Target, StringComparer.Ordinal)
@@ -177,6 +178,10 @@ internal static class HtmlReport
             {
                 w.WriteBoolean("data", true);
             }
+            if (m.Disabled is { } reason)
+            {
+                w.WriteString("ignored", reason);
+            }
             // Left in a warm lane though it only runs on first touch: the app badges it.
             if (outcome.FirstTouchLeftWarm.Contains(m.Id))
             {
@@ -232,9 +237,11 @@ internal static class HtmlReport
     private static bool Unverified(RunOutcome outcome, Mutant m) =>
         !m.IsData && outcome.StatusOf(m) == MutantStatus.Survived && outcome.FirstTouchLeftWarm.Contains(m.Id);
 
-    /// <summary>A span's status class: the status, or Data / Unverified for the two kinds left out of the score.</summary>
+    /// <summary>A span's status class: the status, or Ignored / Data / Unverified for the kinds left out of the
+    /// score.</summary>
     private static string Css(MutSpan x) =>
-        x.M.IsData ? "Data" : x.Unverified ? "Unverified" : ReportSchema.Status(x.Status);
+        x.M.Disabled is not null ? "Ignored"
+            : x.M.IsData ? "Data" : x.Unverified ? "Unverified" : ReportSchema.Status(x.Status);
 
     /// <summary>
     /// Splice the mutant's replacement into the source and return the affected
@@ -426,7 +433,7 @@ internal static class HtmlReport
         }
     }
 
-    private static int Rank(MutSpan x) => x.M.IsData ? 5 : x.Status switch
+    private static int Rank(MutSpan x) => x.M.Disabled is not null ? 6 : x.M.IsData ? 5 : x.Status switch
     {
         MutantStatus.Survived => x.Unverified ? 1 : 0,
         MutantStatus.NoCoverage => 2,

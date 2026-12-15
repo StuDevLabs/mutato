@@ -78,6 +78,7 @@ public class StrykerImportTests
         await Assert.That(m.Config.Configuration).IsEqualTo("Release");
         await Assert.That(m.Config.TargetFramework).IsEqualTo("net8.0");
         await Assert.That(m.Config.IgnoreMethods).IsEquivalentTo(["*Log"]);
+        await Assert.That(m.Config.ExcludeOperators).IsEquivalentTo(["linq", "linq-unwrap"]);
         // additional-timeout is slack on top of the measured time — NOT mutato's ceiling.
         await Assert.That(m.Config.Timeout).IsNull();
         await Assert.That(DroppedKeys(m)).IsEquivalentTo(
@@ -85,7 +86,6 @@ public class StrykerImportTests
                 "additional-timeout",
                 "mutation-level",
                 "reporters",
-                "ignore-mutations",
                 "dashboard-url",
                 "some-future-key"
             ]);
@@ -111,6 +111,28 @@ public class StrykerImportTests
         await Assert.That(empty.Imported).IsEmpty();
         await Assert.That(DroppedKeys(Map("""{ "stryker-config": { "ignore-methods": "*Log" } }""")))
             .IsEquivalentTo(["ignore-methods"]);
+    }
+
+    [Test]
+    public async Task Ignore_mutations_become_the_operators_each_mutator_names()
+    {
+        var m = Map(
+            """
+            { "stryker-config": { "ignore-mutations": [
+                "Statement", "string", "Equality", "regex", "linq.Sum", "frobnicate", "", 3 ] } }
+            """);
+
+        await Assert.That(m.Config.ExcludeOperators).IsEquivalentTo([
+            "block-removal", "call-removal", "assignment-removal", "guard-removal", "string", "equality", "comparison",
+            "pattern",
+        ]);
+        await Assert.That(m.Imported.Any(i => i.StartsWith("exclude-operators ", StringComparison.Ordinal))).IsTrue();
+        // A mutator mutato has no counterpart to, a finer entry and an unknown name are each named, not lost.
+        await Assert.That(DroppedKeys(m)).IsEquivalentTo([
+            "ignore-mutations (regex)", "ignore-mutations (linq.Sum)", "ignore-mutations (frobnicate)",
+        ]);
+        await Assert.That(Map("""{ "stryker-config": { "ignore-mutations": [] } }""").Config.ExcludeOperators)
+            .IsNull();
     }
 
     [Test]
