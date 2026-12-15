@@ -132,9 +132,20 @@ internal static class HtmlReport
             <script>window.LOGO={logoJs};</script>
             <script>window.REPORT={payload};</script>
             <script>{SanitizeForInlineScript(Asset("report.js"))}</script>
+            <details open hidden ontoggle="{StartScripts}"></details>
             </body></html>
             """;
     }
+
+    /// <summary>
+    /// Runs the report's scripts where the page was put in place as markup, which leaves a script element unrun: a
+    /// pull request's Artifacts tab does that, though it runs event handlers and the scripts they create. An open
+    /// <c>details</c> fires its toggle event once parsed, and the handler swaps each script for a copy, which runs as
+    /// it goes in. Where the scripts ran, <c>window.REPORT</c> is set and the handler does nothing.
+    /// </summary>
+    internal const string StartScripts =
+        "if(!window.REPORT){document.querySelectorAll('script:not([type])').forEach(function(o){" +
+        "var s=document.createElement('script');s.textContent=o.textContent;o.replaceWith(s)})}";
 
     private static void WriteFile(
         Utf8JsonWriter w, string relPath, string text, List<Mutant> fileMutants,
