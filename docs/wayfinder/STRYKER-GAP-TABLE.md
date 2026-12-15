@@ -43,7 +43,8 @@ now records the return-value family shipped by #412/#427. Group 15's `Ceiling`/`
 opt-in behind `--math-methods` (#419). Group 14's shifts and group 5's `^=`/shift-assignments ship
 default-on as `Bitwise`, and group 8 ships opt-in (#417). **Updated 2026-11-16:** group 9 (Update)
 mutates every position, with the `for` incrementor opt-in (#527). The group counts above are left
-as measured on 2026-07-17.
+as measured on 2026-07-17. **Updated 2026-12-15:** group 2's relational quartet reaches every
+operand type whose swapped operator binds (#1000); relational-pattern bounds remain absent.
 
 Separately, mutato carries **2 principled within-group carve-outs** (not whole-group gaps):
 `ConfigureAwait(true/false)` flip suppression and the refusal of type-changing method swaps
@@ -60,6 +61,8 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | **2** | **Equality/Relational** `<`→`<=` (boundary) | ✅ | Comparison | `Support.cs:601`. |
 | 2 | `<`→`>=` (negation) | ✅ | Comparison | Identical. Stryker's `LessThanNegation` is `a >= b` (the logical complement), same as mutato's. **Corrected 2026-08-06 (#198):** this row previously claimed "Stryker uses `<`→`>`" and filed mutato as a divergent target — that was wrong, and `MUTATOR-SURVEY-ECOSYSTEMS.md` had it right all along. Source: the [supported-mutators table](https://stryker-mutator.io/docs/mutation-testing-elements/supported-mutators/), `LessThanBoundary` → `a <= b`, `LessThanNegation` → `a >= b`. `Support.cs:601-604`, and `RewriteCore.fs` `opSwap` for the F# side, which #198 narrowed to the same pair. |
 | 2 | `>`→`>=`, `>`→`<=`; `<=`→`<`, `<=`→`>`; `>=`→`>`, `>=`→`<` | ✅ | Comparison | Full boundary+negation quartet, numeric-gated. `Support.cs:601-604`. |
+| 2 | the same quartet on `DateTime`/`DateTimeOffset`/`TimeSpan`, enums, lifted (nullable) operands, user-defined operators | ✅ | Comparison | **Shipped default-on 2026-12-15 (#1000)**, [`WIDE-COMPARISONS.md`](./WIDE-COMPARISONS.md). Until then the numeric gate below held Comparison too, and these got no boundary mutant. G1 for a relational swap asks only that the replacement operator binds and keeps `bool`: built-in operators come in full sets, a user type may declare `<`/`>` without `<=`/`>=`. Dynamic is left alone. `Binary.cs` `WideComparisonBinds`. |
+| 2 | relational-pattern bound `is >= C`→`is > C`, `< C`→`<= C` (Stryker's relational-pattern mutator) | ❌ | — | Not emitted. Measured with #1000 and held for a decision (#1017): it survives at the binary spelling's own rate, above the whole shipped set's ([`WIDE-COMPARISONS.md`](./WIDE-COMPARISONS.md), last section). |
 | 2 | `==`→`!=`, `!=`→`==` | ✅ | Equality | Any type, safe at source. `Support.cs:571-574`. |
 | 2 | `is`→`is not`, `is not`→`is` | ✅ | Pattern | **Shipped default-on 2026-10-30 (#416)**, including the `o is T` type test. Refused where the is-expression declares a variable or is a returned bool (Return negates it). `Patterns.cs`, [`PATTERN-OPERATORS.md`](./PATTERN-OPERATORS.md). |
 | **3** | **Logical** `&&`→`||`, `||`→`&&` | ✅ | Logical | `Support.cs:575-578`. |
@@ -125,10 +128,12 @@ tool in the #57 survey applies the same two gates in its own vocabulary.
 | **`Count`→`LongCount`** (and any type-changing method swap) | Stryker's Linq group and mutmut/PIT analogs all preserve the static type; `Count`→`LongCount` changes `int`→`long`, which through a `var` local either breaks compilation elsewhere (positionally unattributable → whole-file revert) or compiles to an equivalent. mutato ships **no `Count` Linq swap** for this reason. | **G1 (type-validity)** + type-preservation sub-rule: reject a swap whose replacement changes the expression's static type. | `Support.cs:669-671` (comment) |
 | **`ConfigureAwait(true/false)` flip** | The boolean literal argument to `.ConfigureAwait(…)` — flipping `continueOnCapturedContext` has no observable behaviour in a test host (no captured `SynchronizationContext`), so it is an equivalent-mutant factory (53 of 96 survivors on EnumerableAsyncProcessor). The `true`/`false` flip is emitted everywhere *except* this argument. | **G2 (observability)**: suppress a mutant provably behaviour-equivalent in the test environment. | `Support.cs:138-143,701-703` |
 
-Note: mutato's numeric-operand gate on Arithmetic/Relational/Assignment (`Support.cs:585-591,615-624`)
+Note: mutato's numeric-operand gate on Arithmetic and Assignment (`Support.cs:585-591,615-624`)
 is a **G1** application too — it is *how* mutato covers those Stryker groups without emitting the
 CE-prone swaps a type-blind tool (universalmutator) would. It is not a rejection of a Stryker
-operator; it is the mechanism that keeps coverage valid.
+operator; it is the mechanism that keeps coverage valid. Relational operators left that gate on
+2026-12-15 (#1000): their swap keeps the expression's `bool` type, so G1 asks only that the
+replacement operator binds, which the semantic model answers per site.
 
 ## Genuine absences worth ranking for #60
 

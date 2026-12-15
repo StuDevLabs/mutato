@@ -1,0 +1,34 @@
+== polly
+   numeric boundary        0/9      0.0%
+   numeric negation        0/9      0.0%
+   wide boundary           0/9      0.0%
+   wide negation           0/9      0.0%
+== cake
+   numeric boundary       41/89    46.1%
+   numeric negation        6/89     6.7%
+   pattern bound           1/1    100.0%
+   wide boundary           0/9      0.0%
+   wide negation           0/9      0.0%
+== shouldly
+   numeric boundary       64/153   41.8%
+   numeric negation       14/153    9.2%
+   pattern bound          10/12    83.3%
+   wide boundary           0/3      0.0%
+   wide negation           0/3      0.0%
+== humanizer-bounds
+   numeric boundary       75/159   47.2%
+   numeric negation        8/159    5.0%
+   pattern bound          38/77    49.4%
+   wide boundary           6/10    60.0%
+   wide negation           0/10     0.0%
+== justsaying
+   numeric boundary       15/18    83.3%
+   numeric negation        4/18    22.2%
+   wide boundary           8/9     88.9%
+   wide negation           6/9     66.7%
+== pooled
+   numeric boundary      195/428   45.6%
+   numeric negation       32/428    7.5%
+   pattern bound          49/90    54.4%
+   wide boundary          14/40    35.0%
+   wide negation           6/40    15.0%

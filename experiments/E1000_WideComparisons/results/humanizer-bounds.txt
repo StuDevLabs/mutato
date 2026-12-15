@@ -1,0 +1,82 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=1641 mutants, B=1742, of which 101 new in B
+   PASS: 6 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   ByteSize.cs                              Comparison                  110    122      0     12
+   DateTimeHumanizeAlgorithms.cs            Comparison                   58     72      0     14
+   ProfiledFormatter.cs                     Comparison                    2     23      0     21
+   PhraseClockNotationConverter.cs          Comparison                   94    122      0     28
+   TimeSpanHumanizeExtensions.cs            Comparison                   22     36      0     14
+   ToTitleCase.cs                           Comparison                   34     46      0     12
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    1641   1603    245   15.3%     0
+   NEW                                       101     97     44   45.4%     0
+   -- new, by category --
+   Comparison                                101     97     44   45.4%     0
+   -- new, by symbol --
+   is <  ->  is <=                            25     25     10   40.0%     0
+   is >  ->  is >=                            20     20     11   55.0%     0
+   is >=  ->  is >                            20     18      6   33.3%     0
+   is <=  ->  is <                            16     14     11   78.6%     0
+   >  ->  <= [time]                            6      6      0    0.0%     0
+   >  ->  >= [time]                            6      6      6  100.0%     0
+   <  ->  <= [enum]                            1      1      0    0.0%     0
+   <  ->  >= [enum]                            1      1      0    0.0%     0
+   <=  ->  < [enum]                            1      1      0    0.0%     0
+   <=  ->  > [enum]                            1      1      0    0.0%     0
+   >  ->  <= [enum]                            1      1      0    0.0%     0
+   >  ->  >= [enum]                            1      1      0    0.0%     0
+   >=  ->  < [enum]                            1      1      0    0.0%     0
+   >=  ->  > [enum]                            1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   PhraseClockNotationConverter.cs             28 /    28 /    18
+   ProfiledFormatter.cs                        21 /    17 /     4
+   DateTimeHumanizeAlgorithms.cs               14 /    14 /     7
+   TimeSpanHumanizeExtensions.cs               14 /    14 /     3
+   ByteSize.cs                                 12 /    12 /     5
+   ToTitleCase.cs                              12 /    12 /     7
+
+== 3. survivors of the new set: 20 of 44 (seed 408)
+   #325   Survived   is >  ->  is >= · ByteSize.IsStandardNumericFormat · ByteSize.cs:990
+          if (format[index] is < '0' or > '9')  =>  >= '9'
+   #562   Survived   >  ->  >= [time] · DateTimeHumanizeAlgorithms.PrecisionHumanize · DateTimeHumanizeAlgorithms.cs:32
+          var tense = input > comparisonBase ? Tense.Future : Tense.Past;  =>  input >= comparisonBase
+   #642   Survived   >  ->  >= [time] · DateTimeHumanizeAlgorithms.DefaultHumanize · DateTimeHumanizeAlgorithms.cs:139
+          var tense = input > comparisonBase ? Tense.Future : Tense.Past;  =>  input >= comparisonBase
+   #785   Survived   is <=  ->  is < · ProfiledFormatter.DetectNumberForm · ProfiledFormatter.cs:430
+          _ when absoluteNumber % 100 is >= 11 and <= 99 => FormatterNumberForm.Many,  =>  < 99
+   #964   Survived   is <  ->  is <= · PhraseClockNotationConverter.ResolveMinuteExpression · PhraseClockNotationConverter.cs:201
+          return normalizedMinutes is > 0 and < 10 && profile.ZeroFiller.Length > 0  =>  <= 10
+   #1043  Survived   is <  ->  is <= · PhraseClockNotationConverter.ResolveMinuteSuffixForRange · PhraseClockNotationConverter.cs:320
+          if (normalizedMinutes is > 0 and < 25)  =>  <= 25
+   #1048  Survived   is >  ->  is >= · PhraseClockNotationConverter.ResolveMinuteSuffixForRange · PhraseClockNotationConverter.cs:324
+          else if (normalizedMinutes is > 25 and < 30)  =>  >= 25
+   #1047  Survived   is <  ->  is <= · PhraseClockNotationConverter.ResolveMinuteSuffixForRange · PhraseClockNotationConverter.cs:324
+          else if (normalizedMinutes is > 25 and < 30)  =>  <= 30
+   #1053  Survived   is >  ->  is >= · PhraseClockNotationConverter.ResolveMinuteSuffixForRange · PhraseClockNotationConverter.cs:328
+          else if (normalizedMinutes is > 30 and < 35)  =>  >= 30
+   #1080  Survived   is <  ->  is <= · PhraseClockNotationConverter.GetRangeTemplate · PhraseClockNotationConverter.cs:371
+          > 0 and < 25 when profile.PastHourTemplate.Length > 0 => profile.PastHourTemplate,  =>  <= 25
+   #1079  Survived   is >  ->  is >= · PhraseClockNotationConverter.GetRangeTemplate · PhraseClockNotationConverter.cs:372
+          > 25 and < 30 when profile.BeforeHalfTemplate.Length > 0 => profile.BeforeHalfTemplate,  =>  >= 25
+   #1076  Survived   is <  ->  is <= · PhraseClockNotationConverter.GetRangeTemplate · PhraseClockNotationConverter.cs:373
+          > 30 and < 35 when profile.AfterHalfTemplate.Length > 0 => profile.AfterHalfTemplate,  =>  <= 35
+   #1075  Survived   is >  ->  is >= · PhraseClockNotationConverter.GetRangeTemplate · PhraseClockNotationConverter.cs:374
+          > 35 and < 60 when profile.BeforeNextTemplate.Length > 0 => profile.BeforeNextTemplate,  =>  >= 35
+   #1074  Survived   is <  ->  is <= · PhraseClockNotationConverter.GetRangeTemplate · PhraseClockNotationConverter.cs:374
+          > 35 and < 60 when profile.BeforeNextTemplate.Length > 0 => profile.BeforeNextTemplate,  =>  <= 60
+   #1427  Survived   is >=  ->  is > · TimeSpanHumanizeExtensions.DefaultHumanizeWithFractionalSeconds · TimeSpanHumanizeExtensions.cs:419
+          part.Value is >= int.MinValue and <= int.MaxValue)  =>  > int.MinValue
+   #1426  Survived   is <=  ->  is < · TimeSpanHumanizeExtensions.DefaultHumanizeWithFractionalSeconds · TimeSpanHumanizeExtensions.cs:419
+          part.Value is >= int.MinValue and <= int.MaxValue)  =>  < int.MaxValue
+   #1662  Survived   is <=  ->  is < · ToTitleCase.IsAsciiWord · ToTitleCase.cs:124
+          c is >= 'A' and <= 'Z' ||  =>  < 'Z'
+   #1668  Survived   is >=  ->  is > · ToTitleCase.IsAsciiWord · ToTitleCase.cs:125
+          c is >= '0' and <= '9' ||  =>  > '0'
+   #1684  Survived   is >=  ->  is > · ToTitleCase.ToLowerAscii · ToTitleCase.cs:138
+          : c is >= 'A' and <= 'Z'  =>  > 'A'
+   #1734  Survived   is <=  ->  is < · ToTitleCase.AllAsciiCapitals · ToTitleCase.cs:223
+          if (input[i] is not (>= 'A' and <= 'Z'))  =>  < 'Z'
+   full listing: /home/stu/.cache/corpus-ab/e1000b/humanizer-bounds/survivors.tsv
