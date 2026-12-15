@@ -1,0 +1,2 @@
+id	status	category	symbol	file	line	method	source	replacement
+2489	Survived	Comparison	is >  ->  is >=	/home/stu/.cache/corpus-ab/e1000/clones/cake/src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	198	NullableAnnotationContext.HasNullableReference	if (type.IsGenericType && info.GenericTypeArguments is { Length: > 0 })	>= 0

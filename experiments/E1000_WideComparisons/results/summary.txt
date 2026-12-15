@@ -1,0 +1,6 @@
+target      result           A     B     new  revert  new surv/cov  shipped surv/cov
+justsaying  FAILED (exit 1)  -     -     -    -       -             -
+polly       REVERT FAIL      476   501   28   FAIL    0/18 0.0%     40/454 8.8%
+cake        REVERT FAIL      3210  3236  27   FAIL    1/19 5.3%     397/2549 15.6%
+shouldly    REVERT FAIL      2802  2817  18   FAIL    10/18 55.6%   355/2193 16.2%
+CLI: bba6f6fdc11a48c81550aa62b9502ba122736504  flags: --wide-comparisons --pattern-bounds  extra: 
