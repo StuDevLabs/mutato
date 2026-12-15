@@ -180,7 +180,8 @@ Log(name.ToUpperInvariant());
 - A `// mutation disable` at the end of a line of code covers the statement that
   line ends, however many lines it spans.
 - A `// mutation disable` on its own line, without `once`, covers the rest of the
-  block, type or namespace it is in (at the top of a file, the rest of the file),
+  braces it is in: a block, `switch`, initializer, type or namespace (at the top
+  of a file, the rest of the file),
   until a `// mutation restore`. Each `disable` adds to what is disabled.
 - After the verb, the operators to disable or restore, by the names
   `exclude-operators` takes, separated by commas or spaces. None means all of them.
@@ -191,7 +192,8 @@ Ignored, with the comment's reason as its `statusReason` in the JSON report.
 
 The build summary counts what these left out, for example `not mutated: 20 types
 excluded by [ExcludeFromCodeCoverage]; 47 files excluded by exclude-files; 6 mutants disabled by comments`. When
-they leave no mutants to run at all, the run stops before the baseline, with no report, and the same count says why. It
+they leave no mutants to run at all, the run stops before the baseline and the same count says why; the reports are
+still written when comments disabled some of them, listing those as Ignored. It
 also warns about each comment that did nothing: a `disable` that left no mutant out, a `restore` with nothing to
 restore, an end-of-line comment that ends no statement, or an operator name mutato doesn't know.
 

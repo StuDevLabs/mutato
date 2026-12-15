@@ -296,6 +296,59 @@ public partial class DisableCommentsTests
     }
 
     [Test]
+    public async Task A_mutation_region_in_a_switch_ends_with_its_braces()
+    {
+        var r = Snippets.Rewrite("""
+            namespace Probe
+            {
+                public static class Sw
+                {
+                    public static int Pick(int a, int b)
+                    {
+                        switch (a)
+                        {
+                            case 1:
+                                // mutation disable arithmetic
+                                b = b + 1;
+                                break;
+                            default:
+                                b = b - 1;
+                                break;
+                        }
+                        return b * 2;
+                    }
+                }
+            }
+            """);
+
+        await Assert.That(Disabled(r, "Pick")).IsEquivalentTo(["b = b + 1;", "b = b - 1;"]).Because(r.Dump());
+    }
+
+    [Test]
+    public async Task A_mutation_comment_that_cant_be_read_is_warned_about_and_disables_nothing()
+    {
+        var r = Snippets.Rewrite("""
+            namespace Probe
+            {
+                public static class Bad
+                {
+                    public static int Add(int a, int b)
+                    {
+                        // mutation disableonce arithmetic
+                        var x = a + b;
+                        // mutation testing finds weak assertions
+                        return x * 2;
+                    }
+                }
+            }
+            """);
+
+        await Assert.That(r.Catalog.Where(m => m.Disabled is not null)).IsEmpty().Because(r.Dump());
+        await Assert.That(r.Recovery.Warnings)
+            .IsEquivalentTo(["Snippet.cs:7: `// mutation disableonce arithmetic` can't be read"]);
+    }
+
+    [Test]
     public async Task A_disabled_mutant_has_an_id_but_no_arm()
     {
         var r = Snippets.Rewrite(Mutation);

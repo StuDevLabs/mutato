@@ -270,10 +270,13 @@ sealed partial class DisableComments
         return found;
     }
 
+    // Every node with braces of its own a comment can sit inside.
     private static bool IsScope(SyntaxNode n) =>
-        n is BlockSyntax or BaseTypeDeclarationSyntax or BaseNamespaceDeclarationSyntax or CompilationUnitSyntax;
+        n is BlockSyntax or SwitchStatementSyntax or SwitchExpressionSyntax or InitializerExpressionSyntax
+            or AnonymousObjectCreationExpressionSyntax or AccessorListSyntax or BaseTypeDeclarationSyntax
+            or BaseNamespaceDeclarationSyntax or CompilationUnitSyntax;
 
-    // The innermost block, type or namespace whose braces hold `position` (the file, for none).
+    // The innermost braces that hold `position` (the file, for none).
     private static SyntaxNode ScopeOf(SyntaxNode from, int position) =>
         from.AncestorsAndSelf().First(n => IsScope(n) && (n is CompilationUnitSyntax || n.Span.Contains(position)));
 
@@ -405,22 +408,27 @@ sealed partial class DisableComments
                 : ParseMutation(trivia, rest);
         }
 
+        // A comment that starts like a directive but doesn't parse, such as `disableonce`, is warned about; any other
+        // is prose.
+        private static Directive? Unreadable(SyntaxTrivia trivia, string rest, bool stryker) =>
+            rest.TrimStart().StartsWith("disable", StringComparison.OrdinalIgnoreCase)
+            || rest.TrimStart().StartsWith("restore", StringComparison.OrdinalIgnoreCase)
+                ? new Directive
+                {
+                    Trivia = trivia,
+                    Stryker = stryker,
+                    Disable = false,
+                    Error = "can't be read",
+                    Applies = false,
+                }
+                : null;
+
         private static Directive? ParseStryker(SyntaxTrivia trivia, string rest)
         {
             var m = StrykerCommand().Match(rest);
             if (!m.Success)
             {
-                return rest.TrimStart().StartsWith("disable", StringComparison.OrdinalIgnoreCase)
-                    || rest.TrimStart().StartsWith("restore", StringComparison.OrdinalIgnoreCase)
-                    ? new Directive
-                    {
-                        Trivia = trivia,
-                        Stryker = true,
-                        Disable = false,
-                        Error = "can't be read",
-                        Applies = false,
-                    }
-                    : null;
+                return Unreadable(trivia, rest, stryker: true);
             }
 
             var what = m.Groups["what"].Value.Trim();
@@ -465,7 +473,7 @@ sealed partial class DisableComments
             var m = MutationCommand().Match(rest);
             if (!m.Success)
             {
-                return null;
+                return Unreadable(trivia, rest, stryker: false);
             }
 
             var words = m.Groups["what"].Value.Split([',', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries);

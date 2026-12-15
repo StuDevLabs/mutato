@@ -122,7 +122,7 @@ naturally in C#. Where it differs from the `Stryker` spelling:
 | `restore` with no list | doesn't parse | restores everything |
 | Comment at the end of a line of code | applies to the *next* node | applies to the statement that line ends |
 | `once` on its own line | the node it leads, also reached from the previous line's end | the next statement or declaration |
-| Region with no `restore` | ends where Stryker ends it (see above) | ends at the closing brace of the innermost block, type or namespace around it; with none (top-level statements, a file-scoped namespace), at the end of the file |
+| Region with no `restore` | ends where Stryker ends it (see above) | ends at the closing brace of the innermost braces around it (a block, `switch`, initializer, type or namespace); with none (top-level statements, a file-scoped namespace), at the end of the file |
 | A second `disable` | replaces the disabled set | adds to it |
 | Names | Stryker's mutator names, mapped | mutato's operator names: the ones `exclude-operators` takes (`block-removal`, …) |
 
