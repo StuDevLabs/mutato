@@ -343,7 +343,7 @@ public partial class DisableCommentsTests
                     public static void If(bool flag, int a)
                     {
                         // Stryker disable once Boolean : no means to test this
-                        if (flag) _n = a; else _n = -a;
+                        if (flag) _n = a;
                         // Stryker disable once Boolean
                         _n = a + 1;
                     }

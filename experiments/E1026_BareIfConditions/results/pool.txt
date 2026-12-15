@@ -1,0 +1,128 @@
+set                                h2m              lunr          shouldly              cake             polly          otel-api            pooled
+shipped (same run)       18/396 (4.5%)    76/682 (11.1%)  355/2204 (16.1%)  397/2567 (15.5%)     40/472 (8.5%)   198/850 (23.3%) 1084/7171 (15.1%)
+bare if, all               0/12 (0.0%)     37/92 (40.2%)    19/115 (16.5%)    41/218 (18.8%)       4/48 (8.3%)     16/43 (37.2%)   117/528 (22.2%)
+if -> true                 0/10 (0.0%)     11/44 (25.0%)     10/71 (14.1%)    23/116 (19.8%)      4/25 (16.0%)      8/22 (36.4%)    56/288 (19.4%)
+if -> false                 0/2 (0.0%)     23/36 (63.9%)      5/22 (22.7%)     13/70 (18.6%)       0/11 (0.0%)      7/13 (53.8%)    48/154 (31.2%)
+if-else -> true                      -       1/6 (16.7%)      2/11 (18.2%)      2/16 (12.5%)        0/6 (0.0%)        0/4 (0.0%)      5/43 (11.6%)
+if-else -> false                     -       2/6 (33.3%)      2/11 (18.2%)      3/16 (18.8%)        0/6 (0.0%)       1/4 (25.0%)      8/43 (18.6%)
+
+new mutants: 607 (77 no coverage); shipped: 8759; +6.9% on the shipped count
+
+== every new survivor
+cake	src/Cake.Core/Extensions/TypeExtensions.cs:82	force if true (bare)	if (includeNamespace)
+cake	src/Cake.Core/IO/FileContentExtensions.cs:1321	force if true (bare)	if (stream.CanSeek)
+cake	src/Cake.Core/IO/FileContentExtensions.cs:1321	force if false (bare)	if (stream.CanSeek)
+cake	src/Cake.Core/IO/FileContentExtensions.cs:1343	force if true (bare)	if (stream.CanSeek)
+cake	src/Cake.Core/IO/FileContentExtensions.cs:1343	force if false (bare)	if (stream.CanSeek)
+cake	src/Cake.Core/IO/FilePath.cs:42	force if false (bare)	if (string.IsNullOrWhiteSpace(directory))
+cake	src/Cake.Core/IO/Globbing/GlobParser.cs:60	force if-else true (bare)	if (_environment.Platform.IsUnix())
+cake	src/Cake.Core/IO/Globbing/GlobParserContext.cs:48	force if true (bare)	if (kind.Any(k => k == CurrentToken.Kind))
+cake	src/Cake.Core/IO/Globbing/GlobVisitor.cs:32	force if true (bare)	if (context.FileSystem.Exist(path.Path))
+cake	src/Cake.Core/IO/Globbing/GlobVisitor.cs:135	force if true (bare)	if (path.Exists)
+cake	src/Cake.Core/IO/Globbing/GlobVisitor.cs:171	force if true (bare)	if (context.FileSystem.Exist(path.Path))
+cake	src/Cake.Core/IO/Globbing/GlobVisitor.cs:224	force if true (bare)	if (includeDirectories)
+cake	src/Cake.Core/IO/Globbing/GlobVisitorContext.cs:73	force if false (bare)	if (string.IsNullOrWhiteSpace(path))
+cake	src/Cake.Core/IO/NuGet/NuGetToolResolver.cs:63	force if true (bare)	if (toolsFile.Exists)
+cake	src/Cake.Core/IO/NuGet/NuGetToolResolver.cs:75	force if true (bare)	if (envFile.Exists)
+cake	src/Cake.Core/IO/NuGet/NuGetToolResolver.cs:83	force if true (bare)	if (_environment.Platform.IsUnix())
+cake	src/Cake.Core/IO/Path.cs:91	force if false (bare)	if (FullPath.EndsWith(":", StringComparison.OrdinalIgnoreCase))
+cake	src/Cake.Core/IO/Path.cs:111	force if true (bare)	if (FullPath.StartsWith(@"\\"))
+cake	src/Cake.Core/IO/PathCollapser.cs:30	force if-else true (bare)	else if (isWindowsPlatform)
+cake	src/Cake.Core/IO/PathCollapser.cs:30	force if-else false (bare)	else if (isWindowsPlatform)
+cake	src/Cake.Core/IO/PathExtensions.cs:74	force if true (bare)	if (path.FullPath.Contains('~'))
+cake	src/Cake.Core/IO/PathExtensions.cs:103	force if true (bare)	if (path.FullPath.Contains('~'))
+cake	src/Cake.Core/IO/PathHelper.cs:109	force if false (bare)	if (path.IsUNC)
+cake	src/Cake.Core/IO/PathHelper.cs:130	force if true (bare)	if (path.Segments[0].StartsWith("/"))
+cake	src/Cake.Core/IO/RelativePathResolver.cs:57	force if false (bare)	if (string.IsNullOrWhiteSpace(relativePath))
+cake	src/Cake.Core/IO/WindowsRegistryKey.cs:48	force if false (bare)	if (_key.IsValueCreated)
+cake	src/Cake.Core/Polyfill/EnvironmentHelper.cs:27	force if true (bare)	if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+cake	src/Cake.Core/Polyfill/EnvironmentHelper.cs:37	force if true (bare)	if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+cake	src/Cake.Core/Scripting/Analysis/ScriptAnalyzerContext.cs:69	force if false (bare)	if (_processedScripts.Contains(path))
+cake	src/Cake.Core/Scripting/CodeGen/MethodAliasGenerator.cs:66	force if true (bare)	if (method.IsGenericMethod)
+cake	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs:166	force if false (bare)	if (type.IsByRef)
+cake	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs:44	force if false (bare)	else if (parameter.ParameterType.IsByRef)
+cake	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs:66	force if true (bare)	if (item.AttributeType.Name.EndsWith("Attribute", StringComparison.OrdinalIgnoreCase))
+cake	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs:197	force if false (bare)	if (typeof(Enum).IsAssignableFrom(type))
+cake	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs:271	force if-else false (bare)	if (char.IsControl(c))
+cake	src/Cake.Core/Scripting/Processors/LoadDirectiveProcessor.cs:46	force if true (bare)	if (provider.CanLoad(context, reference))
+cake	src/Cake.Core/Scripting/Processors/Loading/LoadReference.cs:49	force if true (bare)	if (Uri.TryCreate(uri.AbsolutePath, UriKind.Absolute, out uri))
+cake	src/Cake.Core/Scripting/Processors/Loading/LoadReference.cs:49	force if false (bare)	if (Uri.TryCreate(uri.AbsolutePath, UriKind.Absolute, out uri))
+cake	src/Cake.Core/Scripting/ScriptConventions.cs:120	force if true (bare)	if (string.Equals(framework.Identifier, ".NETStandard", StringComparison.OrdinalIgnoreCase))
+cake	src/Cake.Core/Scripting/ScriptProcessor.cs:140	force if true (bare)	if (installer.CanInstall(package, type))
+cake	src/Cake.Core/Tooling/Tool.cs:73	force if-else false (bare)	if (settings.ToolTimeout.HasValue)
+lunr	LunrCore/AsyncEnumerableExtensions.cs:29	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/AsyncEnumerableExtensions.cs:46	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/EnglishStemmer.cs:96	force if-else false (bare)	if (re.IsMatch(w)) { w = re.Replace(w, "$1$2"); }
+lunr	LunrCore/EnglishStemmer.cs:97	force if true (bare)	else if (re2.IsMatch(w)) { w = re2.Replace(w, "$1$2"); }
+lunr	LunrCore/EnglishStemmer.cs:102	force if-else false (bare)	if (re.IsMatch(w))
+lunr	LunrCore/EnglishStemmer.cs:112	force if true (bare)	else if (re2.IsMatch(w))
+lunr	LunrCore/EnglishStemmer.cs:117	force if true (bare)	if (re2.IsMatch(stem))
+lunr	LunrCore/EnglishStemmer.cs:125	force if true (bare)	else if (re4.IsMatch(w)) { w += "e"; }
+lunr	LunrCore/EnglishStemmer.cs:125	force if false (bare)	else if (re4.IsMatch(w)) { w += "e"; }
+lunr	LunrCore/EnglishStemmer.cs:140	force if true (bare)	if (re.IsMatch(w))
+lunr	LunrCore/EnglishStemmer.cs:146	force if true (bare)	if (re.IsMatch(stem))
+lunr	LunrCore/EnglishStemmer.cs:154	force if true (bare)	if (re.IsMatch(w))
+lunr	LunrCore/EnglishStemmer.cs:154	force if false (bare)	if (re.IsMatch(w))
+lunr	LunrCore/EnglishStemmer.cs:169	force if-else true (bare)	if (re.IsMatch(w))
+lunr	LunrCore/EnglishStemmer.cs:179	force if true (bare)	else if (re2.IsMatch(w))
+lunr	LunrCore/EnglishStemmer.cs:179	force if false (bare)	else if (re2.IsMatch(w))
+lunr	LunrCore/EnglishStemmer.cs:192	force if true (bare)	if (re.IsMatch(w))
+lunr	LunrCore/Index.cs:172	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:195	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:278	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:300	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:322	force if true (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:322	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:335	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:343	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:404	force if false (bare)	if (termFieldCache.Contains(termField)) continue;
+lunr	LunrCore/Index.cs:408	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:442	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:457	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:488	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:498	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:528	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Index.cs:535	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Pipeline.cs:335	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/Pipeline.cs:338	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+lunr	LunrCore/QueryLexer.cs:63	force if true (bare)	if (lexer.HasMore) return LexText;
+lunr	LunrCore/Trimmer.cs:19	force if false (bare)	if (cancellationToken.IsCancellationRequested) yield break;
+otel-api	src/OpenTelemetry.Api/Baggage.cs:291	force if-else false (bare)	if (string.IsNullOrEmpty(item.Key))
+otel-api	src/OpenTelemetry.Api/Context/Propagation/BaggagePropagator.cs:130	force if true (bare)	if (e.MoveNext())
+otel-api	src/OpenTelemetry.Api/Context/Propagation/BaggagePropagator.cs:208	force if false (bare)	if (done)
+otel-api	src/OpenTelemetry.Api/Context/Propagation/BaggagePropagator.cs:213	force if false (bare)	if (string.IsNullOrEmpty(item))
+otel-api	src/OpenTelemetry.Api/Context/Propagation/TraceContextPropagator.cs:358	force if true (bare)	if (bestAttempt)
+otel-api	src/OpenTelemetry.Api/Context/Propagation/TraceContextPropagator.cs:358	force if false (bare)	if (bestAttempt)
+otel-api	src/OpenTelemetry.Api/Context/Propagation/TraceContextPropagator.cs:619	force if false (bare)	if (duplicateKey)
+otel-api	src/OpenTelemetry.Api/Context/Propagation/TraceContextPropagator.cs:727	force if true (bare)	if (char.IsAsciiDigit(c))
+otel-api	src/OpenTelemetry.Api/Internal/OpenTelemetryApiEventSource.cs:47	force if true (bare)	if (this.IsEnabled(EventLevel.Warning, EventKeywords.All))
+otel-api	src/OpenTelemetry.Api/Internal/OpenTelemetryApiEventSource.cs:47	force if false (bare)	if (this.IsEnabled(EventLevel.Warning, EventKeywords.All))
+otel-api	src/OpenTelemetry.Api/Internal/OpenTelemetryApiEventSource.cs:56	force if true (bare)	if (this.IsEnabled(EventLevel.Warning, EventKeywords.All))
+otel-api	src/OpenTelemetry.Api/Internal/OpenTelemetryApiEventSource.cs:56	force if false (bare)	if (this.IsEnabled(EventLevel.Warning, EventKeywords.All))
+otel-api	src/OpenTelemetry.Api/Trace/TelemetrySpan.cs:351	force if true (bare)	if (disposing)
+otel-api	src/OpenTelemetry.Api/Trace/TelemetrySpan.cs:368	force if true (bare)	if (this.IsRecording)
+otel-api	src/OpenTelemetry.Api/Trace/TracerProvider.cs:122	force if true (bare)	if (disposing)
+otel-api	src/OpenTelemetry.Api/Trace/TracerProvider.cs:122	force if false (bare)	if (disposing)
+polly	src/Polly.Core/Retry/RetryResilienceStrategy.cs:130	force if true (bare)	if (incrementAttempts)
+polly	src/Polly.Core/Simmy/Latency/ChaosLatencyStrategy.cs:37	force if true (bare)	if (await ShouldInjectAsync(context).ConfigureAwait(context.ContinueOnCapturedContext))
+polly	src/Polly.Core/Telemetry/TelemetryUtil.cs:52	force if true (bare)	if (telemetry.Enabled)
+polly	src/Polly.Core/Utils/TaskHelper.cs:15	force if true (bare)	if (task.IsCompleted)
+shouldly	src/Shouldly/App_Packages/ExpressionStringBuilder.0.10.0/ExpressionStringBuilder.cs:81	force if-else true (bare)	if (skipDot)
+shouldly	src/Shouldly/App_Packages/ExpressionStringBuilder.0.10.0/ExpressionStringBuilder.cs:102	force if false (bare)	if (CheckIfAnonymousType(node.Type))
+shouldly	src/Shouldly/DifferenceHighlighting/EnumerableDifferenceHighlighter.cs:22	force if true (bare)	if (CanProcess(context))
+shouldly	src/Shouldly/DifferenceHighlighting/FormattedDetailedDifferenceString.cs:169	force if-else true (bare)	if (c.NeedsEscaping())
+shouldly	src/Shouldly/DifferenceHighlighting/FormattedDetailedDifferenceString.cs:317	force if true (bare)	if (edits[i])
+shouldly	src/Shouldly/DifferenceHighlighting/GraphemeClusterHelper.cs:38	force if true (bare)	if (char.IsSurrogate(value[i]))
+shouldly	src/Shouldly/Equivalency/EquivalencyComparison.cs:76	force if true (bare)	if (tracked)
+shouldly	src/Shouldly/Equivalency/EquivalencyComparison.cs:120	force if true (bare)	if (tracked)
+shouldly	src/Shouldly/Equivalency/EquivalencyComparison.cs:120	force if false (bare)	if (tracked)
+shouldly	src/Shouldly/Internals/DeterministicBuildHelpers.cs:34	force if true (bare)	if (match.Success)
+shouldly	src/Shouldly/Internals/DeterministicBuildHelpers.cs:34	force if false (bare)	if (match.Success)
+shouldly	src/Shouldly/Internals/EqualityComparer.cs:41	force if true (bare)	if (typeof(IEnumerable).IsAssignableFrom(t)) return false;
+shouldly	src/Shouldly/MessageGenerators/DynamicShouldMessageGenerator.cs:17	force if false (bare)	if (string.IsNullOrEmpty(codePart))
+shouldly	src/Shouldly/MessageGenerators/ShouldBeEnumerableCaseSensitiveMessageGenerator.cs:21	force if-else false (bare)	if (context.IsNegatedAssertion)
+shouldly	src/Shouldly/MessageGenerators/ShouldBeEnumerableCaseSensitiveMessageGenerator.cs:44	force if true (bare)	if (DifferenceHighlighter.CanHighlightDifferences(context))
+shouldly	src/Shouldly/MessageGenerators/ShouldBeNullOrEmptyMessageGenerator.cs:28	force if true (bare)	if (isNegatedAssertion)
+shouldly	src/Shouldly/MessageGenerators/ShouldBeNullOrWhitespaceMessageGenerator.cs:28	force if true (bare)	if (isNegatedAssertion)
+shouldly	src/Shouldly/ShouldMatchApprovedException.cs:24	force if-else false (bare)	if (ShouldlyEnvironmentContext.IsWindows())
+shouldly	src/Shouldly/ShouldMatchApprovedException.cs:39	force if false (bare)	if (viewerNotPresent)

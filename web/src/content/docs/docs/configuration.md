@@ -249,6 +249,18 @@ configs are detected but not read — copy their settings by hand. An existing
 `.mutato/config.json` is never rewritten, so the import only happens on the run
 that creates it.
 
+Stryker negates every `if` and `while` condition by default. mutato reaches the
+same sites differently: a comparison, `!x`, pattern or `&&`/`||` condition gets
+its own operator's mutants, and a condition that is a bare bool (`if (got)`,
+`if (task.IsCompleted)`) is forced to `true` and to `false`. That is on by
+default for a ternary and an `if`/`else`. For an `if` with no `else` it is
+opt-in, because those survivors are often cancellation checks and logging
+guards that tests rarely observe. To keep Stryker's negate-condition sites on
+an `if` with no `else`, add `--bare-if-conditions`
+(`"operators": ["bare-if-conditions"]`). A bare-bool `while` is forced only
+under `--force-conditionals`, and only to `false`; that flag also turns on
+`--bare-if-conditions` and forcing for every other kind of condition.
+
 `// Stryker disable` comments carry over as they are: mutato reads them as
 Stryker.NET 5.2 does, so the same mutants stay out, now listed as Ignored, and
 init says how many it found. The rules are Stryker's, not those of the

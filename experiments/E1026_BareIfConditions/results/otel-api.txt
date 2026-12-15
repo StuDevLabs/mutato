@@ -1,0 +1,72 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=1074 mutants, B=1130, of which 56 new in B
+   PASS: 12 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   Baggage.cs                               ForcedConditional             6     12      0      6
+   B3Propagator.cs                          ForcedConditional             4      8      0      4
+   BaggagePropagator.cs                     ForcedConditional             2     10      0      8
+   EnvironmentVariableCarrier.cs            ForcedConditional             4      7      0      3
+   TraceContextPropagator.cs                ForcedConditional             2     11      0      9
+   TraceStateUtils.cs                       ForcedConditional             0      2      0      2
+   RuntimeContext.cs                        ForcedConditional             0      1      0      1
+   ThreadLocalRuntimeContextSlot.cs         ForcedConditional             0      2      0      2
+   OpenTelemetryApiEventSource.cs           ForcedConditional             0     10      0     10
+   SpanContext.cs                           ForcedConditional             0      1      0      1
+   TelemetrySpan.cs                         ForcedConditional             0      8      0      8
+   TracerProvider.cs                        ForcedConditional             0      2      0      2
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    1074    850    198   23.3%     0
+   NEW                                        56     43     16   37.2%     0
+   -- new, by category --
+   ForcedConditional                          56     43     16   37.2%     0
+   -- new, by symbol --
+   force if true (bare)                       29     22      8   36.4%     0
+   force if false (bare)                      19     13      7   53.8%     0
+   force if-else false (bare)                  4      4      1   25.0%     0
+   force if-else true (bare)                   4      4      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   OpenTelemetryApiEventSource.cs              10 /     4 /     4
+   TraceContextPropagator.cs                    9 /     7 /     4
+   BaggagePropagator.cs                         8 /     8 /     3
+   TelemetrySpan.cs                             8 /     6 /     2
+   Baggage.cs                                   6 /     6 /     1
+   B3Propagator.cs                              4 /     4 /     0
+   EnvironmentVariableCarrier.cs                3 /     3 /     0
+   TraceStateUtils.cs                           2 /     2 /     0
+
+== 3. survivors of the new set: all of 16 (seed 408)
+   #41    Survived   force if-else false (bare) · Baggage.SetBaggage · Baggage.cs:291
+          if (string.IsNullOrEmpty(item.Key))  =>  false
+   #217   Survived   force if true (bare) · BaggagePropagator.Inject · BaggagePropagator.cs:130
+          if (e.MoveNext())  =>  true
+   #221   Survived   force if false (bare) · BaggagePropagator.TryExtractBaggage · BaggagePropagator.cs:208
+          if (done)  =>  false
+   #223   Survived   force if false (bare) · BaggagePropagator.TryExtractBaggage · BaggagePropagator.cs:213
+          if (string.IsNullOrEmpty(item))  =>  false
+   #513   Survived   force if true (bare) · TraceContextPropagator.TryExtractTraceparent · TraceContextPropagator.cs:358
+          if (bestAttempt)  =>  true
+   #514   Survived   force if false (bare) · TraceContextPropagator.TryExtractTraceparent · TraceContextPropagator.cs:358
+          if (bestAttempt)  =>  false
+   #603   Survived   force if false (bare) · TraceContextPropagator.TryExtractSingleTracestate · TraceContextPropagator.cs:619
+          if (duplicateKey)  =>  false
+   #656   Survived   force if true (bare) · TraceContextPropagator.TryHexCharToByte · TraceContextPropagator.cs:727
+          if (char.IsAsciiDigit(c))  =>  true
+   #851   Survived   force if true (bare) · OpenTelemetryApiEventSource.TracestateKeyIsInvalid · OpenTelemetryApiEventSource.cs:47
+          if (this.IsEnabled(EventLevel.Warning, EventKeywords.All))  =>  true
+   #852   Survived   force if false (bare) · OpenTelemetryApiEventSource.TracestateKeyIsInvalid · OpenTelemetryApiEventSource.cs:47
+          if (this.IsEnabled(EventLevel.Warning, EventKeywords.All))  =>  false
+   #855   Survived   force if false (bare) · OpenTelemetryApiEventSource.TracestateValueIsInvalid · OpenTelemetryApiEventSource.cs:56
+          if (this.IsEnabled(EventLevel.Warning, EventKeywords.All))  =>  false
+   #854   Survived   force if true (bare) · OpenTelemetryApiEventSource.TracestateValueIsInvalid · OpenTelemetryApiEventSource.cs:56
+          if (this.IsEnabled(EventLevel.Warning, EventKeywords.All))  =>  true
+   #1008  Survived   force if true (bare) · TelemetrySpan.Dispose · TelemetrySpan.cs:351
+          if (disposing)  =>  true
+   #1012  Survived   force if true (bare) · TelemetrySpan.AddEventInternal · TelemetrySpan.cs:368
+          if (this.IsRecording)  =>  true
+   #1042  Survived   force if true (bare) · TracerProvider.Dispose · TracerProvider.cs:122
+          if (disposing)  =>  true
+   #1043  Survived   force if false (bare) · TracerProvider.Dispose · TracerProvider.cs:122
+          if (disposing)  =>  false
+   full listing: /home/stu/.cache/corpus-ab/e1026/otel-api/survivors.tsv

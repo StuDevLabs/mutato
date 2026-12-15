@@ -1,0 +1,61 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=501 mutants, B=549, of which 48 new in B
+   PASS: 25 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   CircuitBreakerManualControl.cs           ForcedConditional             0      2      0      2
+   CircuitBreakerResilienceStrategy.cs      ForcedConditional             0      2      0      2
+   ScheduledTaskExecutor.cs                 ForcedConditional             0      1      0      1
+   HedgingExecutionContext.cs               ForcedConditional             2      4      0      2
+   TaskExecution.cs                         ForcedConditional             2      3      0      1
+   HedgingResilienceStrategy.cs             ForcedConditional             0      1      0      1
+   HedgingStrategyOptions.TResult.cs        ForcedConditional             0      1      0      1
+   PredicateBuilder.TResult.cs              ForcedConditional             0      2      0      2
+   ResiliencePipelineRegistry.cs            ForcedConditional             0      2      0      2
+   ResiliencePipelineBuilderBase.cs         ForcedConditional             0      1      0      1
+   RetryHelper.cs                           ForcedConditional             0      3      0      3
+   RetryResilienceStrategy.cs               ForcedConditional             0      4      0      4
+   ChaosBehaviorStrategy.cs                 ForcedConditional             0      2      0      2
+   ChaosFaultStrategy.cs                    ForcedConditional             0      2      0      2
+   ChaosLatencyStrategy.cs                  ForcedConditional             0      2      0      2
+   TelemetryUtil.cs                         ForcedConditional             4      6      0      2
+   CancellationTokenSourcePool.Pooled.cs    ForcedConditional             0      4      0      4
+   DisposeHelper.cs                         ForcedConditional             0      2      0      2
+   ObjectPool.cs                            ForcedConditional             0      2      0      2
+   BridgeComponent.TResult.cs               ForcedConditional             0      1      0      1
+   ComponentDisposeHelper.cs                ForcedConditional             0      3      0      3
+   CompositeComponent.cs                    ForcedConditional             0      2      0      2
+   DelegatingComponent.cs                   ForcedConditional             0      1      0      1
+   TaskHelper.cs                            ForcedConditional             0      1      0      1
+   TimeProviderExtensions.cs                ForcedConditional             0      2      0      2
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     501    472     40    8.5%     0
+   NEW                                        48     48      4    8.3%     0
+   -- new, by category --
+   ForcedConditional                          48     48      4    8.3%     0
+   -- new, by symbol --
+   force if true (bare)                       25     25      4   16.0%     0
+   force if false (bare)                      11     11      0    0.0%     0
+   force if-else false (bare)                  6      6      0    0.0%     0
+   force if-else true (bare)                   6      6      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   RetryResilienceStrategy.cs                   4 /     4 /     1
+   CancellationTokenSourcePool.Pooled.cs        4 /     4 /     0
+   RetryHelper.cs                               3 /     3 /     0
+   ComponentDisposeHelper.cs                    3 /     3 /     0
+   CircuitBreakerManualControl.cs               2 /     2 /     0
+   CircuitBreakerResilienceStrategy.cs          2 /     2 /     0
+   HedgingExecutionContext.cs                   2 /     2 /     0
+   PredicateBuilder.TResult.cs                  2 /     2 /     0
+
+== 3. survivors of the new set: all of 4 (seed 408)
+   #358   Survived   force if true (bare) · RetryResilienceStrategy<T>.ExecuteCore · RetryResilienceStrategy.cs:130
+          if (incrementAttempts)  =>  true
+   #389   Survived   force if true (bare) · ChaosLatencyStrategy.ExecuteCore · ChaosLatencyStrategy.cs:37
+          if (await ShouldInjectAsync(context).ConfigureAwait(context.ContinueOnCapturedContext))  =>  true
+   #441   Survived   force if true (bare) · TelemetryUtil.ReportAttempt · TelemetryUtil.cs:52
+          if (telemetry.Enabled)  =>  true
+   #537   Survived   force if true (bare) · TaskHelper.GetResult · TaskHelper.cs:15
+          if (task.IsCompleted)  =>  true
+   full listing: /home/stu/.cache/corpus-ab/e1026/polly/survivors.tsv

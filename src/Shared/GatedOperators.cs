@@ -24,6 +24,7 @@ internal enum GatedOperator
     NumericUnary,
     ForIncrements,
     PatternBounds,
+    BareIfConditions,
 }
 
 internal static class GatedOperators
@@ -44,6 +45,7 @@ internal static class GatedOperators
     public const string NumericUnary = "numeric-unary";
     public const string ForIncrements = "for-increments";
     public const string PatternBounds = "pattern-bounds";
+    public const string BareIfConditions = "bare-if-conditions";
 
     /// <summary>Declaration order is the canonical CSV order — the order the CLI emitted
     /// before the set was typed, so <see cref="Csv"/> stays byte-stable against existing
@@ -66,6 +68,7 @@ internal static class GatedOperators
         GatedOperator.NumericUnary => NumericUnary,
         GatedOperator.ForIncrements => ForIncrements,
         GatedOperator.PatternBounds => PatternBounds,
+        GatedOperator.BareIfConditions => BareIfConditions,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -77,7 +80,7 @@ internal static class GatedOperators
         GatedOperator.PatternConstants =>
             "F# and C#: also mutate char/string constants in patterns (F#: | 'b' -> … becomes | '\\000' -> …; C#: is \"ul\" or \"ol\", { Name: \"b\" }, switch arms and case labels). Off by default: noise floor, and in a match or switch the site is the whole match, so each mutant duplicates it",
         GatedOperator.ForceConditionals =>
-            "Also force conditions to true and to false (F#: if-conditions; C#: if conditions, ternaries over a comparison, negation, pattern or compound condition, and loop conditions forced false; a C# ternary over a bare bool is forced by default). Off by default: survivors above the shipped rate or mostly message text, the kills coverage-shaped, and it adds about a third to the mutant count",
+            "Also force conditions to true and to false (F#: if-conditions; C#: if conditions, ternaries over a comparison, negation, pattern or compound condition, and loop conditions forced false; a C# ternary or if/else over a bare bool is forced by default). Off by default: survivors above the shipped rate or mostly message text, the kills coverage-shaped, and it adds about a third to the mutant count",
         GatedOperator.OptionDefaults =>
             "F#: also neutralize option fallbacks (Option.defaultValue d x -> d, defaultArg x d -> d). Off by default: observable only where the Some path is asserted",
         GatedOperator.BlankPredicates =>
@@ -100,6 +103,8 @@ internal static class GatedOperators
             "C#: also swap ++ and -- in a for loop's incrementor (for (...; ...; i++) -> i--). Off by default on the value floor: on six corpus targets none of 88 covered survived and four in five died of an index fault or the loop budget rather than a failed assertion, so a kill says the loop ran, which coverage already says. ++ and -- everywhere else (a statement, buf[pos++], if (--refs == 0)) are mutated by default",
         GatedOperator.PatternBounds =>
             "C#: also shift the bound of a relational pattern onto or off its constant (is >= 1000 and < 2000 -> is > 1000 and < 2000), wherever the shifted pattern binds; in a switch, a shift whose constant an earlier arm already takes is left alone. Off by default on the noise floor: on five corpus targets survivors ran at the binary boundary shift's own rate, but of 49, 19 were equivalent or showed only with other locale data and 22 were char or Unicode range edges",
+        GatedOperator.BareIfConditions =>
+            "C#: also force an else-less `if` whose condition is a bare bool (if (task.IsCompleted) …, if (got) …, if (options.Enabled) …) to true and to false — with the default-on `if`/`else` and ternary over a bare bool, the sites Stryker's negate-condition mutant reaches and no other operator does. A subset of --force-conditionals, which also forces comparison, negation, pattern and compound conditions. Off by default on the noise floor: on six corpus targets survivors ran at about one and a half times the shipped set's rate, a fifth of them one repeated idiom (a cancellation poll forced false), and two in five log or telemetry guards, platform checks, failure-message text, fast paths or bodies that change nothing when run twice. On a suite strong enough that the shipped set rarely survives, it rarely survives either",
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -114,7 +119,8 @@ internal static class GatedOperators
         GatedOperator.ForceConditionals or GatedOperator.PatternConstants => true,
         GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval or GatedOperator.CallRemoval
             or GatedOperator.LinqUnwrap or GatedOperator.MathMethods or GatedOperator.DateTimeUnits
-            or GatedOperator.NumericUnary or GatedOperator.ForIncrements or GatedOperator.PatternBounds => frontEnd == InstrumentationFrontEnd.Csc,
+            or GatedOperator.NumericUnary or GatedOperator.ForIncrements or GatedOperator.PatternBounds
+            or GatedOperator.BareIfConditions => frontEnd == InstrumentationFrontEnd.Csc,
         _ => frontEnd == InstrumentationFrontEnd.Fsc,
     };
 

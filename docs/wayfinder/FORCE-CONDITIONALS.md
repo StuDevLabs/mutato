@@ -11,6 +11,12 @@ gated commit). Run script, pooling script and raw output:
 > against another target. #355's rule applies: a score diff under ~1 point is noise, so
 > nothing here is argued from a delta.
 
+**Updated 2026-12-15 ([#1026](https://github.com/StuDevLabs/mutato/issues/1026)):** the bare-bool
+`if` sub-shapes, pooled into the `if` rows below in #453, were measured on their own on six
+targets. `if`/`else` over a bare bool is now default-on; the else-less `if` over a bare bool stays
+opt-in under a flag of its own, `--bare-if-conditions`
+([section](#bare-bool-if-and-ifelse-on-their-own)).
+
 **Disposition, per sub-shape:**
 
 | sub-shape | disposition | why, in one line |
@@ -18,13 +24,136 @@ gated commit). Run script, pooling script and raw output:
 | ternary, **bare-bool** condition (`ctx.IsInList ? a : b`) | **default-on** | no shipped mutant at the site; 19.5% survival against 17.4% shipped; 23 of 25 survivors are new signal, about half plain test gaps |
 | ternary, comparison / negation / pattern / compound condition | opt-in (`--force-conditionals`) | 26.7% survival, above shipped on 3 of 4 targets; 22 of 55 survivors repeat a shipped survivor at the site |
 | else-less `if`, forced true or false | opt-in | 20.0% pooled, but Lunr's bare force-false is 50% (cancellation polls), and Shouldly's survivors are mostly failure-message text |
-| `if`/`else`, forced true or false | opt-in | rate passes (14.6%), composition fails: 19 of Shouldly's 21 survivors are message text or vendored code |
+| `if`/`else` over a comparison, negation, pattern or compound condition, forced true or false | opt-in | rate passes (14.6% with bare conditions pooled in), composition fails: 19 of Shouldly's 21 survivors are message text or vendored code |
+| `if`/`else` over a **bare bool**, measured on its own | **default-on** | 15.1% survival against 15.1% shipped on six targets; half the survivors are plain gaps, the rest platform checks and message text: the bare-bool ternary's make-up. [Below](#bare-bool-if-and-ifelse-on-their-own) |
+| else-less `if` over a **bare bool**, measured on its own | opt-in, own flag (`--bare-if-conditions`) | 23.5% against 15.1%; a fifth of the survivors are one idiom (cancellation polls forced false), two in five guards, platform checks, message text, fast paths or idempotent bodies |
 | loop (`while` / `do` / `for`), forced false | opt-in | 8.7% survival, but the kill is coverage-shaped and only 3 of 11 survivors are new signal |
 | loop forced **true** | rejected, not offered | never exits on its own; the loop guard kills it, not an assertion |
 | force-false on an else-less jump-bodied `if` | already `--guard-removal` (#357) | never emitted by this row, flag on or off |
 
 Per-file counts of every shipped category were identical with the flag off and on, on all four
 targets. No file reverted.
+
+## Bare-bool `if` and `if`/`else` on their own
+
+Ticket [#1026](https://github.com/StuDevLabs/mutato/issues/1026). The rows above pooled the
+bare-bool `if` with comparison and compound conditions, so it was never decided on its own,
+although it is the `if` sub-shape no shipped operator mutates at all (the reason the bare-bool
+ternary went default-on). It is also the shape Stryker.NET's `NegateConditionMutator` (category
+`Boolean`, on by default) reaches: on Polly @ `f12ab7bf`, Stryker made 73 negate-condition mutants
+on bare-bool `if`/`while` conditions (64 killed) and mutato made none by default.
+
+Measured with the corpus A/B harness in batch mode, from commit `afd6925e` (the gated commit),
+with a flag that opened exactly these sub-shapes at that commit, `--bare-if-conditions`: an `if`
+or `if`/`else` whose condition is a bare bool (since the disposition below, the flag opens the
+else-less `if` only), forced true and forced false, with the same refusals and labels
+as `--force-conditionals` (force-false on a jump-bodied guard stays `--guard-removal`'s). Run
+script, pooling scripts and raw output:
+[`experiments/E1026_BareIfConditions`](../../experiments/E1026_BareIfConditions). Date:
+2026-12-15. Targets: #453's four (Html2Markdown, LunrCore, Shouldly, Cake.Core), Polly.Core (the
+motivating target, pinned at `289f2980` in `targets.tsv`) and OpenTelemetry.Api, held out: no
+forcing run had used it, and nothing was tuned on any target.
+
+**Revert check:** `PASS` on all six. The flag added 12 / 100 / 131 / 260 / 48 / 56 mutants
+(607, +6.9% on the shipped count) and removed none.
+
+**Survival of covered**, survivors / covered against the same run's shipped set:
+
+| sub-shape | H2M | Lunr | Shouldly | Cake | Polly | OTel.Api | **pooled** |
+|---|---|---|---|---|---|---|---|
+| *shipped* | *18/396 (4.5%)* | *76/682 (11.1%)* | *355/2204 (16.1%)* | *397/2567 (15.5%)* | *40/472 (8.5%)* | *198/850 (23.3%)* | ***1084/7171 (15.1%)*** |
+| **bare `if`, all** | 0/12 | 37/92 (40.2%) | 19/115 (16.5%) | 41/218 (18.8%) | 4/48 (8.3%) | 16/43 (37.2%) | **117/528 (22.2%)** |
+| `if` → true | 0/10 | 11/44 | 10/71 | 23/116 | 4/25 | 8/22 | 56/288 (19.4%) |
+| `if` → false | 0/2 | 23/36 | 5/22 | 13/70 | 0/11 | 7/13 | 48/154 (31.2%) |
+| `if`/`else` → true | – | 1/6 | 2/11 | 2/16 | 0/6 | 0/4 | 5/43 (11.6%) |
+| `if`/`else` → false | – | 2/6 | 2/11 | 3/16 | 0/6 | 1/4 | 8/43 (18.6%) |
+
+On the two suites whose shipped set rarely survives, it rarely survives either: Html2Markdown
+0 of 12, Polly.Core 4 of 48 against 8.5%. On Shouldly it matches the shipped rate. On Cake.Core it
+is three points above, and on LunrCore and OpenTelemetry.Api far above.
+
+**By condition class** (`results/classes.txt`), four idioms account for 35 of the 117 survivors:
+
+| class | forced true | forced false |
+|---|---|---|
+| cancellation poll (`if (ct.IsCancellationRequested) yield break;`) | 1/23 | **19/20** |
+| log or telemetry guard (`if (this.IsEnabled(…))`, `if (telemetry.Enabled)`) | 3/3 | 2/3 |
+| `Dispose(bool)`'s `if (disposing)` | 2/2 | 1/2 |
+| platform check (`IsUnix()`, `IsOSPlatform(…)`, `isWindowsPlatform`) | 5/6 | 2/4 |
+| everything else | 50/297 (16.8%) | 32/168 (19.0%) |
+
+**Lunr's 50% on bare force-false is specific to else-less force-false.** All 19 surviving polls
+are `if (cancellationToken.IsCancellationRequested) yield break;` forced false: `yield break` is
+not a `throw`/`return`, so the guard carve-out does not take it, and only a test that cancels
+mid-enumeration can kill it. The same polls forced **true** die 22 times in 23: any enumeration
+notices. Refusing all four classes would leave 82 of 465 (17.6%) against 15.1%, still above, and
+the platform checks are not equivalents (they are killable on another OS; #453 kept them).
+
+**Composition**, all 117 survivors read by hand from the source line and its neighbours:
+
+- **Plain test gaps: 48 (41%).** Cake.Core's file-system probes (`toolsFile.Exists`,
+  `context.FileSystem.Exist(path.Path)`), blank-input checks (`string.IsNullOrWhiteSpace(path)`
+  forced false ×3), UNC and `~` path handling, script code generation (`method.IsGenericMethod`,
+  `type.IsByRef`, `char.IsControl(c)`), `settings.ToolTimeout.HasValue`; OpenTelemetry.Api's
+  baggage and trace-context parsing (`if (duplicateKey)`, `if (bestAttempt)` both ways,
+  `char.IsAsciiDigit(c)`); LunrCore's stemmer rules forced off (a rule no test word reaches);
+  Polly's `if (incrementAttempts)` and `ChaosLatencyStrategy`'s `ShouldInjectAsync`.
+- **Cancellation polls: 20.** One gap, twenty copies, all on LunrCore, all else-less.
+- **Equivalent on the suite's inputs: 20.** Bodies that change nothing when the condition is
+  forced true (Lunr's stemmer `if (re.IsMatch(w)) w = re.Replace(w, …)` ×9, `~` expansion on a
+  path with no `~` ×2) and fast paths whose two branches agree (`stream.CanSeek` ×4 on seekable
+  test streams, `task.IsCompleted`, a `Lazy` `IsValueCreated`, two dedupe caches, `IsRecording`).
+- **Failure-message text and vendored code: 12**, all Shouldly (`MessageGenerators/`,
+  `DifferenceHighlighting/`, the vendored `ExpressionStringBuilder`), as in #453.
+- **Depends on the machine: 9.** Cake.Core's platform checks ×6, Shouldly's `IsWindows()` and
+  `DeterministicBuildHelpers` ×2.
+- **Log, telemetry and dispose guards: 8.** OpenTelemetry.Api's `EventSource.IsEnabled` ×4 and
+  `if (disposing)` ×3, Polly's `telemetry.Enabled`.
+
+The two `if` sub-shapes part here, which is why the ticket asked for them apart:
+
+| | covered | survived | plain gaps | the rest |
+|---|---|---|---|---|
+| `if`/`else` over a bare bool | 86 | 13 (15.1%) | 6 | 4 platform checks, 3 message text or vendored |
+| else-less `if` over a bare bool | 442 | 104 (23.5%) | 42 | 20 cancellation polls, 20 equivalent on the suite, 9 message text, 8 guards, 5 platform |
+
+### Disposition
+
+- **`if`/`else` over a bare bool → default-on, both directions.** The rate is the shipped set's
+  to the decimal (13 of 86, 15.1%; forced true 11.6%, forced false 18.6%), and the survivors have
+  the bare-bool ternary's make-up: half plain gaps (Lunr's stemmer rules ×3, `ToolTimeout.HasValue`,
+  `char.IsControl`, an empty baggage key), the rest machine-dependent (`IsUnix()`,
+  `isWindowsPlatform` ×2, `IsWindows()`) and message text (Shouldly ×3). It is that ternary's
+  statement spelling: `if (c) x = a; else x = b;` was unmutated while `x = c ? a : b` was not. It
+  is cheap, 86 covered mutants over six targets (+1%), and on Polly every one of its 22 was killed.
+  The sample is small (13 survivors), so this rests on the precedent as much as on the count.
+- **Else-less `if` over a bare bool → opt-in, own flag, N.** 104 of 442 (23.5%) against 15.1%,
+  above on four of six targets, and the composition fails: a fifth of the survivors are one
+  repeated idiom, and two in five are guards, platform checks, message text, fast paths or bodies
+  that change nothing. **Lunr's 50% from #453 is specific to else-less force-false** (above), and
+  this is where it lives. It ships as `--bare-if-conditions`
+  (`"operators": ["bare-if-conditions"]`), separate from `--force-conditionals`, so a suite that
+  wants all of Stryker's negate-condition sites takes them without the comparison, negation,
+  pattern and compound forcing and the loops the wider flag adds. On a strong suite it is cheap
+  and clean (Polly.Core at its corpus pin: 36 covered, 4 survived). `--force-conditionals` still includes it.
+
+**What flips the else-less `if`:** a refusal for force-false whose lone body is a loop exit
+(`yield break`, `break`, `continue`), which takes the cancellation polls out as the guard
+carve-out takes `throw`/`return`, together with a log-guard refusal in the carve-out registry
+(`EventSource.IsEnabled`, `ILogger.IsEnabled`), then a re-measure on fresh held-out targets. On
+this data that leaves the rate a little above the shipped set (about 18% against 15%) with the
+message-text, fast-path and platform survivors still in it, so it is not a foregone pass.
+
+### Polly, against Stryker
+
+A packed local build on Polly @ `f12ab7bf` (Core, Extensions, RateLimiting and Legacy, the
+mutato migration's `.mutato/config.json`), with `--bare-if-conditions`, reproduces the ticket's
+`--force-conditionals` table for these sub-shapes mutant for mutant: else-less `if` 55 killed,
+9 survived, 2 no coverage; `if`/`else` 22 killed, none survived. By default it now makes the 22
+`if`/`else` mutants. Stryker's negate-condition made 73 on bare-bool `if`/`while` conditions there;
+mutato's default covers the `if`/`else` ones, and `--bare-if-conditions` the else-less rest.
+Mutants on these sites carry the `ForcedConditional` category, which a `// Stryker disable Boolean`
+comment does not reach yet ([#1027](https://github.com/StuDevLabs/mutato/issues/1027)).
 
 ## The transform
 
@@ -195,9 +324,11 @@ sub-shape back even when its rate passes.
   Cake.Core. Two in five survivors repeat a shipped survivor at the site.
 - **Else-less `if` → opt-in, N.** About 20% pooled. Composition is dominated by repeats of one
   gap (cancellation polls), idempotent bodies and message text, and it adds 1730 mutants: the
-  value-per-mutant objection, measured.
+  value-per-mutant objection, measured. *(Since #1026, its bare-bool part also has a flag of its
+  own, `--bare-if-conditions`; measured apart, it still fails.)*
 - **`if`/`else` → opt-in, composition.** The rate passes (14.6%), but the survivors are mostly
-  message text and vendored code. **What flips it:** survivors reading predominantly genuine on
+  message text and vendored code. *(Since #1026, the bare-bool `if`/`else` is decided apart and
+  ships default-on: see the section above.)* **What flips it:** survivors reading predominantly genuine on
   targets whose `if`/`else` is not mostly message rendering.
 - **Loop forced false → opt-in, V.** It is rarely survived, and when it is, the shipped
   boundary mutant usually already says so (8 of 11). It asks the coverage question the

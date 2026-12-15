@@ -42,7 +42,8 @@ public class InstrumentationRequestTests
             GatedOperator.DateTimeUnits,
             GatedOperator.NumericUnary,
             GatedOperator.ForIncrements,
-            GatedOperator.PatternBounds
+            GatedOperator.PatternBounds,
+            GatedOperator.BareIfConditions
         },
         IncludeGenerated = true,
         IgnoreMethods = ["*Exception.ctor", "Lib.*.Throw*"],
@@ -317,7 +318,8 @@ public class InstrumentationRequestTests
                 "--date-time-units",
                 "--numeric-unary",
                 "--for-increments",
-                "--pattern-bounds"
+                "--pattern-bounds",
+                "--bare-if-conditions"
             ])).IsTrue()
             .Because(string.Join(" ", req.UnhonouredBy(InstrumentationFrontEnd.Fsc)));
 
@@ -349,10 +351,10 @@ public class InstrumentationRequestTests
         // Each csc row is appended LAST in the enum, so adding one can't shift any existing name's
         // position in the CSV and every cache stamp written before it still matches.
         var parsed = GatedOperators.Parse(
-            "pattern-bounds,for-increments,numeric-unary,date-time-units,math-methods,linq-unwrap,call-removal,assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
+            "bare-if-conditions,pattern-bounds,for-increments,numeric-unary,date-time-units,math-methods,linq-unwrap,call-removal,assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
 
         await Assert.That(GatedOperators.Csv(parsed)).IsEqualTo(
-            "collection-literals,blank-predicates,guard-removal,assignment-removal,call-removal,linq-unwrap,math-methods,date-time-units,numeric-unary,for-increments,pattern-bounds");
+            "collection-literals,blank-predicates,guard-removal,assignment-removal,call-removal,linq-unwrap,math-methods,date-time-units,numeric-unary,for-increments,pattern-bounds,bare-if-conditions");
         await Assert.That(GatedOperators.Csv(GatedOperators.Parse(null))).IsEqualTo("");
     }
 }
