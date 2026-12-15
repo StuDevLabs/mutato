@@ -4146,7 +4146,7 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
 // this row's site IS the statement. `do (…)` is legal in all four positions a
 // sequential head can occupy — plain body, match arm, `seq`/`task` CE, loop body —
 // so the prefix is unconditional rather than CE-detected.
-let private statementRemovalRows (cx: FileScan) (head: SynExpr) =
+let private statementRemovalRows (cx: FileScan) (head: SynExpr) (tail: SynExpr) =
     let ft, printers, isInvariant, comprehensions, ceConstructs, whole =
         cx.Ft, cx.Printers, cx.IsInvariant, cx.Comprehensions, cx.CeConstructs, whole cx
 
@@ -4162,6 +4162,9 @@ let private statementRemovalRows (cx: FileScan) (head: SynExpr) =
         // one no assertion inspects, so removing it manufactures a survivor.
         | _ when isDiagnosticStatement printers isInvariant head -> ()
         | _ when hs < 0 || he <= hs -> ()
+        // `do` takes the rest of its line as its body, so `do (…); b` makes `b` part of the
+        // `do`: the sequence turns `unit` and its value is lost with no mutant active.
+        | _ when tail.Range.StartLine = head.Range.EndLine -> ()
         // `[ a; b ]` is a Sequential whose parts are ELEMENTS, not statements.
         | _ when comprehensions |> List.exists (fun (s, e2) -> hs >= s && he <= e2) -> ()
         // …and the head must CONTAIN no CE keyword construct, not merely fail to be one.
@@ -4332,7 +4335,8 @@ let private candidatesInFile
                 | Some sibling -> yield! mk mFull fnId.idRange [ sibling ] "ModuleFn"
                 | None -> ()
             // Row 14 — unit-expression removal: see `statementRemovalRows`.
-            | SynExpr.Sequential(isTrueSeq = true; expr1 = head) -> yield! statementRemovalRows cx head
+            | SynExpr.Sequential(isTrueSeq = true; expr1 = head; expr2 = tail) ->
+                yield! statementRemovalRows cx head tail
             // Row 2 — boolean literal. Row 3 — char literal to the null char. Both are
             // single-token, so neither carries any layout risk.
             | SynExpr.Const(SynConst.Bool b, mLit) when sourceAt ft mLit = (if b then "true" else "false") ->
