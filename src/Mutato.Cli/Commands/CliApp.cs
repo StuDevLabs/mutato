@@ -162,9 +162,13 @@ internal static class CliApp
         };
         var noHistory = new Option<bool>("--no-history")
         { Description = "neither read nor write the run history" };
+        var reuse = new Option<bool>("--reuse")
+        {
+            Description = "take steady verdicts from the run history instead of re-running them: a survivor, a mutant a named test killed two runs running, or one that hung three runs running (two, if each ran five times its tests' own time or more, or crashed the test process) is not run again when its source lines, the rest of its member, the names and code of its covering tests, mutato's verdict epoch and the host are all unchanged and its verdict has never flipped. A change elsewhere in the code under test, a file a test reads or a package version is not seen; the report says which verdicts were reused. Default: every verdict is observed in the run that reports it"
+        };
         var noReuse = new Option<bool>("--no-reuse")
         {
-            Description = "re-run every mutant instead of taking steady verdicts from the run history. By default a survivor, a mutant a named test killed two runs running, or one that hung three runs running (two, if each ran five times its tests' own time or more, or crashed the test process) is not run again when its source lines, the names and code of its covering tests, mutato's verdict epoch and the host are all unchanged and its verdict has never flipped; the report says which verdicts were reused"
+            Description = "take nothing from the run history but which test runs first: no reused verdicts (overrides --reuse and reuse: true), and the second unmutated pass and repeat kills are read again rather than remembered"
         };
         var noAwaitGuard = new Option<bool>("--no-await-guard")
         {
@@ -234,6 +238,7 @@ internal static class CliApp
             thresholdBreak,
             history,
             noHistory,
+            reuse,
             noReuse,
             noAwaitGuard,
             noPrecompile,
@@ -307,6 +312,7 @@ internal static class CliApp
                 ThresholdBreak: pr.GetValue(thresholdBreak),
                 History: pr.GetValue(history),
                 NoHistory: pr.GetValue(noHistory),
+                Reuse: pr.GetValue(reuse),
                 NoReuse: pr.GetValue(noReuse),
                 NoAwaitGuard: pr.GetValue(noAwaitGuard),
                 NoPrecompile: pr.GetValue(noPrecompile),

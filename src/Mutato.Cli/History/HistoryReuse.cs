@@ -184,12 +184,12 @@ internal static class HistoryReuse
         if (reused.Count > 0)
         {
             ui.Note($"  history   : {survivors} survivor(s), {kills} kill(s) and {hangs} hang(s) reused, not re-run: same code in "
-                + $"their members and same covering tests as before; {rechecked.Count} more re-checked this run · --no-reuse re-scores them all");
+                + $"their members and same covering tests as before; {rechecked.Count} more re-checked this run · without --reuse they're all re-run");
         }
         if (due > 0)
         {
             ui.Note($"  history   : {due} reused verdict(s) last ran over {RunHistory.RefreshDays} days ago (oldest {oldest} days). "
-                + "Reuse can't see package versions or files the tests read; a periodic run with --no-reuse refreshes them all");
+                + "Reuse can't see package versions or files the tests read; a periodic run without --reuse refreshes them all");
         }
         return new ReuseOutcome(reused, survivors, kills, hangs, rechecked);
     }

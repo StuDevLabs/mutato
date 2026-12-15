@@ -85,7 +85,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         // Every warm mutant in a source file, reused or not, lends its covering tests to that file's first-touch
         // reads.
         var fileSiblings = warmCovered.ToList();
-        var reuse = history is not null && plan.Reuse
+        var reuse = history is not null && plan.Reuse == ReuseMode.Verdicts
             ? HistoryReuse.Reuse(history, warmCovered, cold,
                 (m, e) => e.Verdict == HistoryVerdict.Survived ? survivorDecision(m) : suiteHistory.DecisionOf(m), plan.TimeoutSec,
                 ledger, ui, RunHistory.Today(plan.Time))
