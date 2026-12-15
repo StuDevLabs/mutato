@@ -196,15 +196,19 @@ internal static class Snippets
     /// The opt-in typed tier (what <c>MUTATO_FSHARP_TYPES=1</c> turns on in the wrapper). A
     /// parameter, not the env var, so a typed test cannot leak the tier into a concurrent one.
     /// </param>
+    /// <param name="debugInfo">
+    /// Compile every step as a Debug build does (<c>--debug:portable --optimize-</c>) instead of
+    /// without debug info.
+    /// </param>
     internal static Rewritten Rewrite(string source, string typeFilter = "", string? signature = null,
         string gatedOps = "", string fileGlobs = "", bool typedTier = false, string excludeFileGlobs = "",
-        bool includeGenerated = false, params (string Name, string Source)[] extraSources)
+        bool includeGenerated = false, bool debugInfo = false, params (string Name, string Source)[] extraSources)
     {
         // The prefix carries a SPACE on purpose: every snippet then compiles, probes and
         // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
         // `C:\Program Files\…` look like on Windows. Locks the rsp contract in place.
         var dir = TempDirs.Create("fsrw tests ");
-        var baseArgs = BaseArgs(dir, source, signature, extraSources);
+        var baseArgs = BaseArgs(dir, source, signature, extraSources, debugInfo);
         var (dotnet, fscDll) = Fsc.Value;
 
         var pristineDll = Path.Combine(dir, "pristine.dll");
@@ -286,7 +290,7 @@ internal static class Snippets
     /// F# compile order, and returns the argv every compile of them shares (no <c>-o:</c>).
     /// </summary>
     private static List<string> BaseArgs(string dir, string source, string? signature,
-        (string Name, string Source)[] extraSources)
+        (string Name, string Source)[] extraSources, bool debugInfo = false)
     {
         // Forward slashes because the substitution lands inside an F# string literal, where a
         // Windows separator would read as an escape. Both compilers normalise them back.
@@ -311,7 +315,10 @@ internal static class Snippets
 
         sources.Add(src);
 
-        var baseArgs = new List<string> { "--target:library", "--targetprofile:netcore", "--noframework", "--debug-" };
+        // Debug info is what a Debug or Release build asks for, and it changes the IL fsc emits around a schema.
+        List<string> baseArgs = debugInfo
+            ? ["--target:library", "--targetprofile:netcore", "--noframework", "--debug:portable", "--optimize-"]
+            : ["--target:library", "--targetprofile:netcore", "--noframework", "--debug-"];
         baseArgs.AddRange(sources);
         baseArgs.AddRange(Tpa.Select(r => "-r:" + r));
         return baseArgs;
