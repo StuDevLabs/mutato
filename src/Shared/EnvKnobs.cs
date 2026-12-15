@@ -199,16 +199,6 @@ internal static class EnvKnobs
         KnobKind.KillSwitch,
         "=1 turns off the wrappers' compile backstop",
         new(2027, 3, 31));
-    public static readonly Knob Screen = new(
-        "MUTATO_SCREEN",
-        KnobKind.KillSwitch,
-        "Spike: =1 weaves the infection screen and records it in the coverage pass; =skip also skips mutants it never saw infected",
-        new(2027, 3, 31));
-    public static readonly Knob ScreenDump = new(
-        "MUTATO_SCREEN_DUMP",
-        KnobKind.Diagnostic,
-        "Spike: a folder each suite's coverage map and infection screen are copied to",
-        new(2027, 3, 31));
     public static readonly Knob NoGuards = new(
         "MUTATO_NO_GUARDS",
         KnobKind.KillSwitch,

@@ -20,8 +20,7 @@ sealed record RewriteOptions(
     string? FaultFile = null,
     IReadOnlyList<string>? IgnoreMethods = null,
     bool AwaitGuard = true,
-    bool TypeInitBrackets = true,
-    bool Screen = false);
+    bool TypeInitBrackets = true);
 
 static class RewriteCore
 {

@@ -444,9 +444,7 @@ internal sealed record InstrumentationRequest
         $"exclude-files: {ExcludeFileGlobs}",
         $"since: {SinceDigest()}",
         $"ignore-methods: {string.Join(IgnoreMethodsSeparator, IgnoreMethods)}",
-        $"flags: numeric={NumericLiterals} data={DataDetail} gated={GatedOperators.Csv(Gated)} generated={IncludeGenerated} await-guard={AwaitGuard} optimize={Optimize}",
-        // SPIKE: a screened build weaves different code.
-        $"screen: {EnvKnobs.Screen.Value is { Length: > 0 }}");
+        $"flags: numeric={NumericLiterals} data={DataDetail} gated={GatedOperators.Csv(Gated)} generated={IncludeGenerated} await-guard={AwaitGuard} optimize={Optimize}");
 
     string SinceDigest()
     {

@@ -25,7 +25,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly StaticInitReach _staticInit;
     private readonly IReadOnlyList<SiblingTable> _siblingTables;
     private readonly IgnoredMethods _ignoredMethods;
-    private readonly bool _screen;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -54,7 +53,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             _gated.Contains(GatedOperator.MathMethods), _gated.Contains(GatedOperator.DateTimeUnits));
         _ignoredMethods = ignoredMethods;
         _awaitGuard = options.AwaitGuard;
-        _screen = options.Screen;
     }
 
     // A declaration marked [ExcludeFromCodeCoverage] is returned untouched: no mutant inside
@@ -296,9 +294,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private sealed class SchemaStripper : CSharpSyntaxRewriter
     {
         public static readonly SchemaStripper Instance = new();
-
-        public override SyntaxNode? Visit(SyntaxNode? node) =>
-            node is not null && IsScreenedArm(node, out var plain) ? Visit(plain) : base.Visit(node);
 
         public override SyntaxNode? VisitConditionalExpression(ConditionalExpressionSyntax node) =>
             node.HasAnnotation(SchemaArm) ? Visit(node.WhenFalse) : base.VisitConditionalExpression(node);

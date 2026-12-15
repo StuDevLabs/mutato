@@ -1,7 +1,7 @@
 # E980: infection screen in the coverage pass
 
-Issue #980. The write-up is `docs/SPIKE-INFECTION-SCREEN.md`. The prototype is the spike branch's
-`MUTATO_SCREEN` (`=1` records, `=skip` also skips never-infected mutants; `MUTATO_SCREEN_DUMP=<dir>`
+Issue #980. The write-up is `docs/SPIKE-INFECTION-SCREEN.md`. The prototype, removed before merge, is
+commit `734650b0`'s `MUTATO_SCREEN` (`=1` records, `=skip` also skips never-infected mutants; `MUTATO_SCREEN_DUMP=<dir>`
 copies each suite's `.cov` and `.infect` there).
 
 Everything runs from `~/.cache/infection-screen-spike/`:

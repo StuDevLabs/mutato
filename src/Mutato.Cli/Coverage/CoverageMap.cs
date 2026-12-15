@@ -39,14 +39,6 @@ internal sealed record CoverageData(
         get; init;
     } = new();
 
-    /// <summary>SPIKE: the infection screen, from the <c>.infect</c> sidecar: each screened mutant the pass reached, with the
-    /// tests it was infected in (<see cref="MutantContext.Assumed"/> where infection was assumed). Null when the build wove
-    /// no screen.</summary>
-    public Dictionary<int, string[]>? Infection
-    {
-        get; init;
-    }
-
     /// <summary>Test uid → display name, from the <c>.names</c> sidecar. Empty when the host named nothing.
     /// </summary>
     public TestNames Names
@@ -201,23 +193,8 @@ internal static class CoverageMap
             skipped.UnionWith(File.ReadLines(covFile + ".skip").Where(l => l.Length > 0));
         }
 
-        Dictionary<int, string[]>? infection = null;
-        if (File.Exists(covFile + ".infect"))
-        {
-            infection = new Dictionary<int, string[]>();
-            foreach (var l in File.ReadLines(covFile + ".infect"))
-            {
-                var sp = l.Split('\t');
-                if (int.TryParse(sp[0], out var id))
-                {
-                    infection[id] = sp.Skip(1).Where(s => s.Length > 0).ToArray();
-                }
-            }
-        }
-
         return new CoverageData(map, caseMs, caseEnvelope)
         {
-            Infection = infection,
             OffFlow = offFlow,
             TypeInit = typeInit,
             Names = new TestNames(names),

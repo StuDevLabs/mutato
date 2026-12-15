@@ -136,27 +136,6 @@ internal sealed class SuiteRoutes
             warm.AddRange(unrunHelpers);
         }
 
-        // SPIKE: the infection screen. A mutant whose value the coverage pass never saw differ from the original's left
-        // every execution as it was, so no test can kill it: with MUTATO_SCREEN=skip it survives without a run.
-        var neverInfected = new List<Mutant>();
-        if (EnvKnobs.Screen.Value == "skip" && coverage.Infection is { } infection)
-        {
-            neverInfected = warm.Concat(cold)
-                .Where(m => coverage.Map.TryGetValue(m.Id, out var u) && u.Length > 0
-                    && infection.TryGetValue(m.Id, out var t) && t.Length == 0)
-                .ToList();
-            var skip = neverInfected.ToHashSet();
-            warm.RemoveAll(skip.Contains);
-            cold.RemoveAll(skip.Contains);
-            foreach (var m in neverInfected)
-            {
-                ledger.Record(m.Id, MutantStatus.Survived,
-                    reason: "never infected: no test made this expression's value differ, so a new test input is needed");
-            }
-
-            ui.Note($"  {neverInfected.Count} mutant(s) never infected in the coverage pass → survived without a run");
-        }
-
         // "*" is the runtime's process sentinel: the mutant executed where no test was
         // attributable — fixture construction, ASP.NET host startup, TestServer request
         // threads (the ambient test context doesn't flow there). No uid list can re-run
@@ -232,10 +211,6 @@ internal sealed class SuiteRoutes
         foreach (var m in cold)
         {
             routeOf[m.Id] = HistoryRoute.Cold;
-        }
-        foreach (var m in neverInfected)
-        {
-            routeOf[m.Id] = HistoryRoute.Warm;
         }
         return new SuiteRoutes
         {

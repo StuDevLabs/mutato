@@ -1,7 +1,8 @@
 # Spike: an infection screen in the coverage pass
 
-**Status: no-go (2026-12-15).** The prototype is on the spike branch (draft PR, not for merge),
-behind `MUTATO_SCREEN`. Its scripts are in `experiments/E980_InfectionScreen/`.
+**Status: no-go (2026-12-15).** Only this write-up and the scripts in `experiments/E980_InfectionScreen/`
+are kept. The prototype, behind `MUTATO_SCREEN`, was removed before merge; it is in commit `734650b0`
+on PR #991.
 
 **The question.** Major-style conditional mutation: during the coverage pass, work out the
 original's and each mutant's value at every operator site, and record per (mutant, test) whether
@@ -237,7 +238,7 @@ Two plain runs differ by 3–13% on wall and up to 14% on CPU. The predicted sav
 
 ## Reproduce
 
-The prototype is on branch `issue-980-own-runtime-spike` (draft PR, not for merge):
+The prototype is in commit `734650b0` (PR #991, branch `issue-980-own-runtime-spike`):
 
 - `src/Mutato.CscWrapper/Screen.cs`: the screened weave; `Binary.cs` calls it.
 - `src/Mutato.Runtime/MutantContext.cs`, section "Infection screen": `Screening`, `Screen`,
