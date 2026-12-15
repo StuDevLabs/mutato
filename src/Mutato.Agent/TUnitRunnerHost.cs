@@ -13,17 +13,19 @@ namespace Mutato.Cli;
 /// whose TUnit or MTP has moved them falls back to the MTP host.
 ///
 /// Tests run one at a time, in mutato's fastest-first order kept across sessions whose measured
-/// cost doubles, so a kill is found early and the running test is known for the whole process (see RunningTestSink).
+/// cost doubles, so a kill is found early and the running test is known for the whole process.
 /// </summary>
 internal sealed class TUnitRunnerHost : ITestHost
 {
     private readonly IMutatoTUnitDriver driver;
-    private readonly Func<string?> runningTest;
 
     private TUnitRunnerHost(IMutatoTUnitDriver driver)
     {
         this.driver = driver;
-        runningTest = driver.BuildRunningTestResolver();
+        // Names the running test for the whole process while TUnit reports exactly one test in progress, so a hit on
+        // code the test's async flow doesn't reach (a pool thread under ExecutionContext.SuppressFlow) is attributed to
+        // it as an off-flow hit, as on the direct host.
+        driver.PublishRunningTest(id => MutantContext.RunningTest = id);
     }
 
     public static async Task<TUnitRunnerHost> CreateAsync(string testDll, TestSelection? selection)
@@ -80,63 +82,13 @@ internal sealed class TUnitRunnerHost : ITestHost
     public async Task RunAllAsync(RunSink sink, CancellationToken ct)
     {
         PrepareRun();
-        try
-        {
-            await driver.RunTestsAsync(
-                [],
-                failFast: false,
-                new RunningTestSink(sink, runningTest),
-                ct);
-        }
-        finally
-        {
-            MutantContext.RunningTest = null;
-        }
+        await driver.RunTestsAsync([], failFast: false, sink, ct);
     }
 
     public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
         RunSink sink, CancellationToken ct)
     {
-        try
-        {
-            var (cancelled, sawFailure) = await driver.RunTestsAsync(
-                uids,
-                failFast,
-                new RunningTestSink(sink, runningTest),
-                ct);
-            return new HostRunOutcome(CancelledOverride: cancelled ? true : null, FrameworkSawFailure: sawFailure);
-        }
-        finally
-        {
-            MutantContext.RunningTest = null;
-        }
-    }
-
-    /// <summary>
-    /// Names the running test for the whole process while TUnit reports exactly one test in progress, so a hit
-    /// on code the test's async flow doesn't reach (a pool thread under <c>ExecutionContext.SuppressFlow</c>)
-    /// is attributed to it as an off-flow hit, as on the direct host. Null between tests and whenever
-    /// several run at once.
-    /// </summary>
-    private sealed class RunningTestSink(IMutatoRunSink inner, Func<string?> runningTest) : IMutatoRunSink
-    {
-        public void CaseStarting(string uid, string displayName) => CaseStarting(uid, displayName, null);
-
-        public void CaseStarting(string uid, string displayName, string? className)
-        {
-            MutantContext.RunningTest = runningTest();
-            inner.CaseStarting(uid, displayName, className);
-        }
-
-        public void CaseFinished(string uid)
-        {
-            MutantContext.RunningTest = runningTest();
-            inner.CaseFinished(uid);
-        }
-
-        public void Result(string uid, bool passed, double millis, string? failDetail)
-            => inner.Result(uid, passed, millis, failDetail);
-
-        public void NonVerdict(string? uid, double millis) => inner.NonVerdict(uid, millis);
+        var (cancelled, sawFailure) = await driver.RunTestsAsync(uids, failFast, sink, ct);
+        return new HostRunOutcome(CancelledOverride: cancelled ? true : null, FrameworkSawFailure: sawFailure);
     }
 }

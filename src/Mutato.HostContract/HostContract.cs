@@ -116,9 +116,10 @@ public interface IMutatoTUnitDriver
     /// context, for coverage attribution.</summary>
     Func<string?> BuildCurrentTestResolver();
 
-    /// <summary>A delegate answering "the one test running now" from any thread, or null when none or
-    /// several are running: the fallback for code off the test's execution context.</summary>
-    Func<string?> BuildRunningTestResolver();
+    /// <summary>Where each run publishes "the one test running now", or null when none or several are running: the
+    /// fallback for code off the test's execution context. Called as the running set changes, under the driver's lock
+    /// (see <see cref="RunningTests"/>), and with null once the run is over.</summary>
+    void PublishRunningTest(Action<string?> publish);
 
     /// <summary>A discovered test's display name; null for an id discovery did not see.</summary>
     string? DisplayName(string uid);
