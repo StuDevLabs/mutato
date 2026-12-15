@@ -73,8 +73,8 @@ The semantics are Stryker.NET's, taken from its `CommentParser` and `MutationCon
 - `once` covers that node and everything inside it. A `disable once` above an `if` covers the whole `if`, body
   included.
 - Without `once`, the comment applies from there until a `restore` takes its operators back off, or else to the
-  end of the scope Stryker gives it. Our `init` scan assumes the end of the file. **To check against Stryker.NET
-  before building:** whether its context ends the region at the enclosing member instead.
+  end of the block or member it sits in: Stryker gives each block and member a context of its own before it reads
+  the comments there, so a region never outlives it. A region at the top of a file runs to its end.
 - `disable` *replaces* the set of disabled operators; it doesn't add to it. `restore` removes operators from the set.
 - Names are Stryker's mutator names (its `Mutator` enum), mapped to mutato operators by the table below. `all` means
   every mutato operator, including the families Stryker doesn't have (return value, initializer value), so a
@@ -82,18 +82,17 @@ The semantics are Stryker.NET's, taken from its `CommentParser` and `MutationCon
 - One difference from Stryker: an unknown name disables nothing and gets a warning naming the file and line. Stryker
   logs an error and, through an unset array slot, disables `Statement` instead.
 
-The same table maps `ignore-mutations` in `init --from-stryker` (§3), and a test pins it. A first cut:
+The same table maps `ignore-mutations` in `init --from-stryker` (§3), and a test pins it:
 
 | Stryker | mutato |
 |---|---|
 | `Statement`, `Block` | `BlockRemoval`, and the opt-in `CallRemoval`, `AssignmentRemoval`, `GuardRemoval` |
-| `Equality` | `Equality`, `Comparison` (Stryker's covers `<` `<=` `>` `>=` too) |
+| `Equality` | `Equality`, `Comparison` (Stryker's covers `<` `<=` `>` `>=` too), and `Pattern` for relational and `not` patterns |
 | `Conditional` | `ForcedConditional` |
 | `Logical` | `Logical`, and `Pattern` for `and`/`or` patterns |
 | `Linq` | `Linq`, `LinqUnwrap` |
 | `Arithmetic`, `Boolean`, `Unary`, `Update`, `Assignment`, `String`, `StringMethod`, `Bitwise`, `Math` | the operator of the same name |
-| `Initializer`, `CollectionExpression`, `NullCoalescing` | to settle when built |
-| `Checked`, `Regex` | none: mutato has no such operators, so the name is valid and disables nothing |
+| `Checked`, `Regex`, `Initializer`, `CollectionExpression`, `NullCoalescing` | none: mutato has no such operators (its `InitializerValue` changes a value, not the collection's shape), so the name is valid and disables nothing |
 
 #### The `mutation` spelling: the extended grammar
 
@@ -142,16 +141,19 @@ naturally in C#. Where it differs from the `Stryker` spelling:
 reason, but it isn't compiled into the schemata and it is never run. The report lists it as `Ignored`, with the
 comment's reason as `statusReason`. A `Stryker` comment with no reason gets Stryker's own wording, "Ignored via code
 comment.". Like every `Ignored` mutant, it is out of the score. The build summary counts it beside the other
-exclusions ("12 disabled by comment"). Unlike an `[ExcludeFromCodeCoverage]` exclusion, it is listed rather than
+exclusions ("12 mutants disabled by comments, reported as ignored"). Unlike an `[ExcludeFromCodeCoverage]` exclusion, it is listed rather than
 only counted: the comment is about particular mutants, and the reader should be able to see which ones.
 
 **Warnings.** mutato knows which mutants each comment took out, so it says when the answer is none:
 
 - a `disable` that leaves no mutant out (the code under it changed, or the operator never applied there), with its
   file and line, the way IDE0079 reports a suppression that suppresses nothing;
-- a `restore` with nothing to restore;
+- a `mutation restore` with nothing to restore (a `Stryker restore` that restores nothing is common, a
+  `restore all` closing a `disable once` habit, so it stays quiet);
 - a comment that begins `Stryker disable`, `mutation disable` or either word's `restore`, but doesn't parse;
-- an end-of-line `mutation disable` that ends no statement.
+- an end-of-line `mutation disable` that ends no statement, and a `mutation disable once` with nothing after it.
+
+A run narrowed by `--filter` leaves out the first warning: it may not have reached the mutants a comment covers.
 
 A missing reason isn't a warning; the report says "no reason given".
 
@@ -204,7 +206,8 @@ a before-and-after edit:
 `exclude-operators` in `.mutato/config.json` takes operator names. Today `operators` only names the opt-in
 operators, so every default operator family first gets a config name (`block-removal`, …). `init --from-stryker`
 maps `ignore-mutations` through the table in §1 and lists anything it can't map. Excluded operators make no mutants,
-and the build summary counts them like the other exclusions.
+and the build summary counts them like the other exclusions. csc-mutato honours it in slice 1; fsc-mutato comes with
+the F# comments, and until then an F# target is told the key does nothing there, as with `ignore-methods`.
 
 ## Considered and rejected
 
@@ -234,8 +237,8 @@ and the build summary counts them like the other exclusions.
   remaining equivalent and debt survivors go in the list (§2). A 100% gate then gates only on new survivors.
 - `Ignored` already covers data-table mutants and unverified survivors (#769). It gains disable comments and
   accepted mutants, and each one's `statusReason` says which.
-- Adding or removing a comment changes the member's code. That invalidates its reused verdicts in the run history,
-  as any edit there does.
+- A disabled mutant keeps its id and its key, so adding or removing a comment renumbers nothing, and the run
+  history's member hash skips comments: a mutant whose comment is removed may reuse the verdict it had before.
 - Two grammars, both supported for good. The `Stryker` one is frozen at Stryker.NET's behaviour; the `mutation` one
   can grow without asking anyone.
 - The README's and the configuration page's "Coming from Stryker.NET" sections change once §1 ships: the comments
