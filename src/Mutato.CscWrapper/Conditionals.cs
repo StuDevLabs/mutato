@@ -14,7 +14,9 @@ sealed partial class SchemataRewriter
     // mutant there, its survivors run at the shipped set's rate and half are plain test gaps.
     // Every other sub-shape stays behind --force-conditionals: a comparison, negation,
     // pattern or compound condition already has its own mutants at the site, and the `if`
-    // and loop sub-shapes failed on rate or composition.
+    // and loop sub-shapes failed on rate or composition. The bare-bool `if` and `if`/`else`
+    // also have a flag of their own (--bare-if-conditions): they are the sites Stryker's
+    // negate-condition reaches, and they need not bring the noisier kinds along.
     //
     // Loops are forced FALSE only. A loop forced true never exits on its own; the loop guard
     // the second pass weaves in is what ends it, so its kill says nothing about any assertion
