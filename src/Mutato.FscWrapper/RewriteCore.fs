@@ -1869,6 +1869,88 @@ let private queryBodySpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int *
             | _ -> ()
     ]
 
+/// The builders known to have no `Yield`, so a line of theirs is never an implicit yield. They
+/// are FSharp.Core's, which is what makes the names evidence; any other builder may have one.
+let private yieldlessBuilders =
+    HashSet<string>([ "async"; "task"; "backgroundTask" ], StringComparer.Ordinal)
+
+/// A statement that is `unit` by its syntax alone: an assignment, `ignore`, or `assert`. Only a
+/// non-unit line can be an implicit yield, so such a head stays a statement in any builder.
+let private isUnitStatement (e: SynExpr) =
+    match e with
+    | SynExpr.LongIdentSet _
+    | SynExpr.Set _
+    | SynExpr.DotSet _
+    | SynExpr.DotIndexedSet _
+    | SynExpr.NamedIndexedPropertySet _
+    | SynExpr.DotNamedIndexedPropertySet _
+    | SynExpr.Assert _ -> true
+    | SynExpr.App(_, false, SynExpr.Ident f, _, _) when f.idText = "ignore" -> true
+    | SynExpr.App(_, false, SynExpr.App(_, true, opExpr, _, _), SynExpr.Ident f, _) when f.idText = "ignore" ->
+        match opIdent opExpr with
+        | Some("op_PipeRight", _) -> true
+        | _ -> false
+    | _ -> false
+
+/// Spans of the sequential heads that may be IMPLICIT YIELDS rather than statements. In a
+/// `seq { }`, or in any builder with a `Yield` whose body has no explicit `yield`, each non-unit
+/// line is yielded: `seq { 1 ⏎ 2 ⏎ 3 }` is three elements. The parser spells that exactly as it
+/// spells `f (); g ()`, and only the checker decides between them. Row 14's schema is `unit`
+/// whichever way it goes, so on a yield it silently drops the element with no mutant active.
+///
+/// The walk follows only the positions the builder translates: the branches of `if` and
+/// `match`, loop bodies, `try` bodies and handlers, and the body after a `let`. A lambda or a
+/// nested expression inside a line is ordinary code again and is left alone. Without types the
+/// builder's `Yield` is unknown, so every builder but `yieldlessBuilders` is taken to have one.
+let private implicitYieldHeadSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<int * int> =
+    let acc = HashSet<int * int>()
+
+    let add (e: SynExpr) =
+        let s = offsetAt ft e.Range.StartLine e.Range.StartColumn
+        let en = offsetAt ft e.Range.EndLine e.Range.EndColumn
+
+        if s >= 0 && en > s then
+            acc.Add(s, en) |> ignore
+
+    let rec walk (e: SynExpr) =
+        match e with
+        | SynExpr.Sequential(expr1 = h; expr2 = t) ->
+            if not (isUnitStatement h) then
+                add h
+
+            walk h
+            walk t
+        | SynExpr.IfThenElse(thenExpr = t; elseExpr = el) ->
+            walk t
+            Option.iter walk el
+        | SynExpr.Match(clauses = cs)
+        | SynExpr.MatchBang(clauses = cs) ->
+            for SynMatchClause(resultExpr = r) in cs do
+                walk r
+        | SynExpr.TryWith(tryExpr = t; withCases = cs) ->
+            walk t
+
+            for SynMatchClause(resultExpr = r) in cs do
+                walk r
+        | SynExpr.TryFinally(tryExpr = t) -> walk t
+        | SynExpr.For(doBody = b)
+        | SynExpr.ForEach(bodyExpr = b)
+        | SynExpr.While(doExpr = b)
+        | SynExpr.WhileBang(doExpr = b) -> walk b
+        | SynExpr.LetOrUse lu -> walk lu.Body
+        | _ -> ()
+
+    for e in exprs do
+        match e with
+        | SynExpr.App(_, false, SynExpr.Ident builder, SynExpr.ComputationExpr _, _) when
+            yieldlessBuilders.Contains builder.idText
+            ->
+            ()
+        | SynExpr.App(_, false, _, SynExpr.ComputationExpr(expr = body), _) -> walk body
+        | _ -> ()
+
+    acc
+
 /// Spans of a query join's relation, the `a = b` of `join x in xs on (a = b)`: the builder
 /// accepts only `=`, `=?`, `?=` and `?=?` there (FS3125), so its operator takes no swap.
 let private joinRelationSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<int * int> =
@@ -3097,6 +3179,7 @@ type private FileScan =
         NamedArgEqs: HashSet<int * int>
         Comprehensions: (int * int) list
         CeConstructs: (int * int) list
+        ImplicitYieldHeads: HashSet<int * int>
         QueryBodies: (int * int) list
         ShorthandBodies: Dictionary<int, int * Range>
         JoinRelations: HashSet<int * int>
@@ -4063,7 +4146,7 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
 // this row's site IS the statement. `do (…)` is legal in all four positions a
 // sequential head can occupy — plain body, match arm, `seq`/`task` CE, loop body —
 // so the prefix is unconditional rather than CE-detected.
-let private statementRemovalRows (cx: FileScan) (head: SynExpr) =
+let private statementRemovalRows (cx: FileScan) (head: SynExpr) (tail: SynExpr) =
     let ft, printers, isInvariant, comprehensions, ceConstructs, whole =
         cx.Ft, cx.Printers, cx.IsInvariant, cx.Comprehensions, cx.CeConstructs, whole cx
 
@@ -4079,11 +4162,16 @@ let private statementRemovalRows (cx: FileScan) (head: SynExpr) =
         // one no assertion inspects, so removing it manufactures a survivor.
         | _ when isDiagnosticStatement printers isInvariant head -> ()
         | _ when hs < 0 || he <= hs -> ()
+        // `do` takes the rest of its line as its body, so `do (…); b` makes `b` part of the
+        // `do`: the sequence turns `unit` and its value is lost with no mutant active.
+        | _ when tail.Range.StartLine = head.Range.EndLine -> ()
         // `[ a; b ]` is a Sequential whose parts are ELEMENTS, not statements.
         | _ when comprehensions |> List.exists (fun (s, e2) -> hs >= s && he <= e2) -> ()
         // …and the head must CONTAIN no CE keyword construct, not merely fail to be one.
         | _ when ceConstructs |> List.exists (fun (s, e2) -> s >= hs && e2 <= he) -> ()
         | _ when cx.QueryBodies |> List.exists (fun (s, e2) -> hs >= s && he <= e2) -> ()
+        // A builder's non-unit line may be a yield, which the `unit` schema would drop.
+        | _ when cx.ImplicitYieldHeads.Contains(hs, he) -> ()
         | _ ->
             yield!
                 (whole head.Range [ "()" ] "BlockRemoval"
@@ -4183,6 +4271,7 @@ let private candidatesInFile
             NamedArgEqs = namedArgEqs
             Comprehensions = comprehensions
             CeConstructs = ceConstructs
+            ImplicitYieldHeads = implicitYieldHeadSpans ft exprs
             QueryBodies = queryBodySpans ft exprs
             ShorthandBodies = shorthandBodies ft exprs
             JoinRelations = joinRelationSpans ft exprs
@@ -4246,7 +4335,8 @@ let private candidatesInFile
                 | Some sibling -> yield! mk mFull fnId.idRange [ sibling ] "ModuleFn"
                 | None -> ()
             // Row 14 — unit-expression removal: see `statementRemovalRows`.
-            | SynExpr.Sequential(isTrueSeq = true; expr1 = head) -> yield! statementRemovalRows cx head
+            | SynExpr.Sequential(isTrueSeq = true; expr1 = head; expr2 = tail) ->
+                yield! statementRemovalRows cx head tail
             // Row 2 — boolean literal. Row 3 — char literal to the null char. Both are
             // single-token, so neither carries any layout risk.
             | SynExpr.Const(SynConst.Bool b, mLit) when sourceAt ft mLit = (if b then "true" else "false") ->
