@@ -1,0 +1,111 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2805 mutants, B=2936, of which 131 new in B
+   PASS: 45 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   ExpressionStringBuilder.cs               ForcedConditional             0      6      0      6
+   EnumerableDifferenceHighlighter.cs       ForcedConditional             0      3      0      3
+   FormattedDetailedDifferenceString.cs     ForcedConditional             2     16      0     14
+   GraphemeClusterHelper.cs                 ForcedConditional             0      2      0      2
+   StringDifferenceHighlighter.cs           ForcedConditional             0      3      0      3
+   UnicodeWidth.cs                          ForcedConditional             2      4      0      2
+   EquivalencyComparison.cs                 ForcedConditional             0     11      0     11
+   ReflectionShapeProvider.cs               ForcedConditional             4      7      0      3
+   AssertionErrorFormatter.cs               ForcedConditional             2      3      0      1
+   StringShouldBeAssertion.cs               ForcedConditional             2      3      0      1
+   DeterministicBuildHelpers.cs             ForcedConditional             2      8      0      6
+   EqualityComparer.cs                      ForcedConditional             0      3      0      3
+   Is.cs                                    ForcedConditional             0      2      0      2
+   ShouldlyAssertionContext.cs              ForcedConditional             0      1      0      1
+   ShouldlyCoreExtensions.cs                ForcedConditional             0      5      0      5
+   SourceCodeTextGetter.cs                  ForcedConditional             2      6      0      4
+   StringHelpers.cs                         ForcedConditional             0      1      0      1
+   TypeExtensions.cs                        ForcedConditional             0      2      0      2
+   DictionaryShouldContainKeyAndValueMessageGenerator.cs ForcedConditional             0      2      0      2
+   DictionaryShouldNotContainValueForKeyMessageGenerator.cs ForcedConditional             0      1      0      1
+   DictionaryShouldOrNotContainKeyMessageGenerator.cs ForcedConditional             0      1      0      1
+   DynamicShouldMessageGenerator.cs         ForcedConditional             0      2      0      2
+   ShouldBeEmptyMessageGenerator.cs         ForcedConditional             0      2      0      2
+   ShouldBeEnumerableCaseSensitiveMessageGenerator.cs ForcedConditional             0      4      0      4
+   ShouldBeMessageGenerator.cs              ForcedConditional             0      4      0      4
+   ShouldBeNullOrEmptyMessageGenerator.cs   ForcedConditional             2      3      0      1
+   ShouldBeNullOrWhitespaceMessageGenerator.cs ForcedConditional             2      3      0      1
+   ShouldBeWithinRangeMessageGenerator.cs   ForcedConditional             2      4      0      2
+   ShouldBeginEndWithMessageGenerator.cs    ForcedConditional             0      2      0      2
+   ShouldContainPredicateMessageGenerator.cs ForcedConditional             2      3      0      1
+   ShouldNotThrowMessageGenerator.cs        ForcedConditional             4      6      0      2
+   ShouldThrowMessageGenerator.cs           ForcedConditional             2      6      0      4
+   ShouldMatchApprovedException.cs          ForcedConditional             0      4      0      4
+   ShouldMatchApprovedTestExtensions.cs     ForcedConditional             0      1      0      1
+   ShouldlyConfiguration.TripWire.cs        ForcedConditional             0      1      0      1
+   GenericShouldBeTestExtensions.cs         ForcedConditional             0      4      0      4
+   StringNullOrEmptyTestExtensions.cs       ForcedConditional             0      1      0      1
+   StringNullOrWhitespaceTestExtensions.cs  ForcedConditional             0      1      0      1
+   StringShouldBeTestExtensions.cs          ForcedConditional             0      1      0      1
+   ShouldBeBooleanExtensions.cs             ForcedConditional             0      1      0      1
+   ShouldBeDictionaryTestExtensions.cs      ForcedConditional             0      3      0      3
+   ShouldBeEnumExtensions.cs                ForcedConditional             0      1      0      1
+   ShouldBeEnumerableTestExtensions.cs      ForcedConditional             0      9      0      9
+   ShouldBeRangeTestExtensions.cs           ForcedConditional             0      2      0      2
+   ShouldlyMessage.cs                       ForcedConditional             4      7      0      3
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2805   2204    355   16.1%     0
+   NEW                                       131    115     19   16.5%     0
+   -- new, by category --
+   ForcedConditional                         131    115     19   16.5%     0
+   -- new, by symbol --
+   force if true (bare)                       79     71     10   14.1%     0
+   force if false (bare)                      26     22      5   22.7%     0
+   force if-else false (bare)                 13     11      2   18.2%     0
+   force if-else true (bare)                  13     11      2   18.2%     0
+   -- new, top files (total / covered / survived) --
+   FormattedDetailedDifferenceString.cs        14 /    14 /     2
+   EquivalencyComparison.cs                    11 /    11 /     3
+   ShouldBeEnumerableTestExtensions.cs          9 /     9 /     0
+   ExpressionStringBuilder.cs                   6 /     4 /     2
+   DeterministicBuildHelpers.cs                 6 /     2 /     2
+   ShouldlyCoreExtensions.cs                    5 /     5 /     0
+   SourceCodeTextGetter.cs                      4 /     0 /     0
+   ShouldBeEnumerableCaseSensitiveMessageGenerator.cs     4 /     4 /     2
+
+== 3. survivors of the new set: all of 19 (seed 408)
+   #29    Survived   force if-else true (bare) · ExpressionStringBuilder.VisitMember · ExpressionStringBuilder.cs:81
+          if (skipDot)  =>  true
+   #35    Survived   force if false (bare) · ExpressionStringBuilder.VisitConstant · ExpressionStringBuilder.cs:102
+          if (CheckIfAnonymousType(node.Type))  =>  false
+   #214   Survived   force if true (bare) · EnumerableDifferenceHighlighter.HighlightDifferences · EnumerableDifferenceHighlighter.cs:22
+          if (CanProcess(context))  =>  true
+   #299   Survived   force if-else true (bare) · FormattedDetailedDifferenceString.BuildDisplayString · FormattedDetailedDifferenceString.cs:169
+          if (c.NeedsEscaping())  =>  true
+   #381   Survived   force if true (bare) · FormattedDetailedDifferenceString.GetEditedClusters · FormattedDetailedDifferenceString.cs:317
+          if (edits[i])  =>  true
+   #388   Survived   force if true (bare) · GraphemeClusterHelper.ContainsAnySurrogatePairs · GraphemeClusterHelper.cs:38
+          if (char.IsSurrogate(value[i]))  =>  true
+   #892   Survived   force if true (bare) · EquivalencyComparison.CompareNodes · EquivalencyComparison.cs:76
+          if (tracked)  =>  true
+   #901   Survived   force if false (bare) · EquivalencyComparison.CompareNodes · EquivalencyComparison.cs:120
+          if (tracked)  =>  false
+   #900   Survived   force if true (bare) · EquivalencyComparison.CompareNodes · EquivalencyComparison.cs:120
+          if (tracked)  =>  true
+   #1185  Survived   force if false (bare) · DeterministicBuildHelpers.ResolveDeterministicPaths · DeterministicBuildHelpers.cs:34
+          if (match.Success)  =>  false
+   #1184  Survived   force if true (bare) · DeterministicBuildHelpers.ResolveDeterministicPaths · DeterministicBuildHelpers.cs:34
+          if (match.Success)  =>  true
+   #1243  Survived   force if true (bare) · EqualityComparer<T>.ShouldUseTypedEquatableFastPath · EqualityComparer.cs:41
+          if (typeof(IEnumerable).IsAssignableFrom(t)) return false;  =>  true
+   #1995  Survived   force if false (bare) · DynamicShouldMessageGenerator.GenerateErrorMessage · DynamicShouldMessageGenerator.cs:17
+          if (string.IsNullOrEmpty(codePart))  =>  false
+   #2047  Survived   force if-else false (bare) · ShouldBeEnumerableCaseSensitiveMessageGenerator.GenerateErrorMessage · ShouldBeEnumerableCaseSensitiveMessageGenerator.cs:21
+          if (context.IsNegatedAssertion)  =>  false
+   #2049  Survived   force if true (bare) · ShouldBeEnumerableCaseSensitiveMessageGenerator.GenerateErrorMessage · ShouldBeEnumerableCaseSensitiveMessageGenerator.cs:44
+          if (DifferenceHighlighter.CanHighlightDifferences(context))  =>  true
+   #2153  Survived   force if true (bare) · ShouldBeNullOrEmptyMessageGenerator.GenerateErrorMessage · ShouldBeNullOrEmptyMessageGenerator.cs:28
+          if (isNegatedAssertion)  =>  true
+   #2168  Survived   force if true (bare) · ShouldBeNullOrWhiteSpaceMessageGenerator.GenerateErrorMessage · ShouldBeNullOrWhitespaceMessageGenerator.cs:28
+          if (isNegatedAssertion)  =>  true
+   #2820  Survived   force if-else false (bare) · ShouldMatchApprovedException.GenerateMessage · ShouldMatchApprovedException.cs:24
+          if (ShouldlyEnvironmentContext.IsWindows())  =>  false
+   #2823  Survived   force if false (bare) · ShouldMatchApprovedException.GenerateMessage · ShouldMatchApprovedException.cs:39
+          if (viewerNotPresent)  =>  false
+   full listing: /home/stu/.cache/corpus-ab/e1026/shouldly/survivors.tsv

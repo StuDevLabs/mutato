@@ -1,0 +1,26 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=407 mutants, B=419, of which 12 new in B
+   PASS: 4 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   Converter.cs                             ForcedConditional             0      2      0      2
+   MarkdownFormatting.cs                    ForcedConditional             4      7      0      3
+   MarkdownRenderer.cs                      ForcedConditional             2      5      0      3
+   MarkdownTableTagRenderer.cs              ForcedConditional             0      4      0      4
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     407    396     18    4.5%     0
+   NEW                                        12     12      0    0.0%     0
+   -- new, by category --
+   ForcedConditional                          12     12      0    0.0%     0
+   -- new, by symbol --
+   force if true (bare)                       10     10      0    0.0%     0
+   force if false (bare)                       2      2      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   MarkdownTableTagRenderer.cs                  4 /     4 /     0
+   MarkdownFormatting.cs                        3 /     3 /     0
+   MarkdownRenderer.cs                          3 /     3 /     0
+   Converter.cs                                 2 /     2 /     0
+
+== 3. survivors of the new set: all of 0 (seed 408)
+   full listing: /home/stu/.cache/corpus-ab/e1026/h2m/survivors.tsv

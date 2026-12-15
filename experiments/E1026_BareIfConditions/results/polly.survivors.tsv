@@ -1,0 +1,5 @@
+id	status	category	symbol	file	line	method	source	replacement
+358	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/polly/src/Polly.Core/Retry/RetryResilienceStrategy.cs	130	RetryResilienceStrategy<T>.ExecuteCore	if (incrementAttempts)	true
+389	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/polly/src/Polly.Core/Simmy/Latency/ChaosLatencyStrategy.cs	37	ChaosLatencyStrategy.ExecuteCore	if (await ShouldInjectAsync(context).ConfigureAwait(context.ContinueOnCapturedContext))	true
+441	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/polly/src/Polly.Core/Telemetry/TelemetryUtil.cs	52	TelemetryUtil.ReportAttempt	if (telemetry.Enabled)	true
+537	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/polly/src/Polly.Core/Utils/TaskHelper.cs	15	TaskHelper.GetResult	if (task.IsCompleted)	true

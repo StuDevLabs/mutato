@@ -1,0 +1,131 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=3235 mutants, B=3495, of which 260 new in B
+   PASS: 63 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   CakeDataService.cs                       ForcedConditional             0      2      0      2
+   CakeEngine.cs                            ForcedConditional             2     14      0     12
+   CakeEngineActions.cs                     ForcedConditional             0      2      0      2
+   CakeEnvironment.cs                       ForcedConditional             0      1      0      1
+   CakeReportPrinter.cs                     ForcedConditional             0      2      0      2
+   CakeTask.cs                              ForcedConditional             0      3      0      3
+   CakeTaskExtensions.cs                    ForcedConditional             0      4      0      4
+   CakeConfigurationProvider.cs             ForcedConditional             0      4      0      4
+   ConfigurationParser.cs                   ForcedConditional             0      4      0      4
+   CakeBuildLog.cs                          ForcedConditional             0      2      0      2
+   AnsiDetector.cs                          ForcedConditional             0      1      0      1
+   FormatParser.cs                          ForcedConditional             0      1      0      1
+   CakeConfigurationExtensions.cs           ForcedConditional             0      1      0      1
+   StringExtensions.cs                      ForcedConditional             0      1      0      1
+   TypeExtensions.cs                        ForcedConditional             6     10      0      4
+   CakeGraph.cs                             ForcedConditional             0      9      0      9
+   CakeGraphBuilder.cs                      ForcedConditional             0      4      0      4
+   DirectoryPath.cs                         ForcedConditional             6      8      0      2
+   FileContentExtensions.cs                 ForcedConditional             0      4      0      4
+   FilePath.cs                              ForcedConditional             4      7      0      3
+   Globber.cs                               ForcedConditional             0      1      0      1
+   GlobNodeValidator.cs                     ForcedConditional             0      1      0      1
+   GlobParser.cs                            ForcedConditional             0      2      0      2
+   GlobParserContext.cs                     ForcedConditional             0      2      0      2
+   GlobVisitor.cs                           ForcedConditional             0     16      0     16
+   GlobVisitorContext.cs                    ForcedConditional             0      2      0      2
+   BracketWildcardSegment.cs                ForcedConditional             0      2      0      2
+   NuGetToolResolver.cs                     ForcedConditional             0      8      0      8
+   Path.cs                                  ForcedConditional             2     10      0      8
+   PathCollapser.cs                         ForcedConditional             2      8      0      6
+   PathExtensions.cs                        ForcedConditional             0      2      0      2
+   PathHelper.cs                            ForcedConditional             2      8      0      6
+   ProcessArgumentBuilder.cs                ForcedConditional             0      1      0      1
+   ProcessArgumentEscaper.cs                ForcedConditional             0      3      0      3
+   ProcessRunner.cs                         ForcedConditional             4      8      0      4
+   ProcessWrapper.cs                        ForcedConditional             0      1      0      1
+   RelativePathResolver.cs                  ForcedConditional             0      4      0      4
+   WindowsRegistryKey.cs                    ForcedConditional             0      2      0      2
+   PackageReference.cs                      ForcedConditional             0      2      0      2
+   AssemblyHelper.cs                        ForcedConditional             0     11      0     11
+   EnvironmentHelper.cs                     ForcedConditional             0     10      0     10
+   SpecialPathHelper.cs                     ForcedConditional             0      2      0      2
+   AssemblyVerifier.cs                      ForcedConditional             4      8      0      4
+   ScriptAnalyzerContext.cs                 ForcedConditional             2      4      0      2
+   GenericParameterConstraintEmitter.cs     ForcedConditional             0      6      0      6
+   MethodAliasGenerator.cs                  ForcedConditional             0     14      0     14
+   NullableAnnotationContext.cs             ForcedConditional             4     17      0     13
+   ParameterEmitter.cs                      ForcedConditional             0     17      0     17
+   ParameterFormatter.cs                    ForcedConditional             2      3      0      1
+   PropertyAliasGenerator.cs                ForcedConditional             4      8      0      4
+   LoadDirectiveProcessor.cs                ForcedConditional             0      2      0      2
+   FileLoadDirectiveProvider.cs             ForcedConditional             2      4      0      2
+   LoadReference.cs                         ForcedConditional             0      2      0      2
+   UriDirectiveProcessor.cs                 ForcedConditional             0      4      0      4
+   UsingStatementProcessor.cs               ForcedConditional             0      3      0      3
+   ScriptAliasFinder.cs                     ForcedConditional             0      4      0      4
+   ScriptConventions.cs                     ForcedConditional             2      4      0      2
+   ScriptProcessor.cs                       ForcedConditional             0      1      0      1
+   ScriptRunner.cs                          ForcedConditional             0      2      0      2
+   TextTransformationTemplate.cs            ForcedConditional             0      5      0      5
+   Tool.cs                                  ForcedConditional             0      5      0      5
+   ToolLocator.cs                           ForcedConditional             0      1      0      1
+   ToolResolutionStrategy.cs                ForcedConditional             2      6      0      4
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    3235   2567    397   15.5%     0
+   NEW                                       260    218     41   18.8%     0
+   -- new, by category --
+   ForcedConditional                         260    218     41   18.8%     0
+   -- new, by symbol --
+   force if true (bare)                      135    116     23   19.8%     0
+   force if false (bare)                      77     70     13   18.6%     0
+   force if-else false (bare)                 24     16      3   18.8%     0
+   force if-else true (bare)                  24     16      2   12.5%     0
+   -- new, top files (total / covered / survived) --
+   ParameterEmitter.cs                         17 /    17 /     4
+   GlobVisitor.cs                              16 /    16 /     4
+   MethodAliasGenerator.cs                     14 /    14 /     1
+   NullableAnnotationContext.cs                13 /    13 /     1
+   CakeEngine.cs                               12 /    12 /     0
+   AssemblyHelper.cs                           11 /     0 /     0
+   EnvironmentHelper.cs                        10 /     2 /     2
+   CakeGraph.cs                                 9 /     9 /     0
+
+== 3. survivors of the new set: 20 of 41 (seed 408)
+   #1391  Survived   force if false (bare) · FileContentExtensions.ReadAllBytesAsyncCore · FileContentExtensions.cs:1343
+          if (stream.CanSeek)  =>  false
+   #1390  Survived   force if true (bare) · FileContentExtensions.ReadAllBytesAsyncCore · FileContentExtensions.cs:1343
+          if (stream.CanSeek)  =>  true
+   #1585  Survived   force if-else true (bare) · GlobParser.ParseRoot · GlobParser.cs:60
+          if (_environment.Platform.IsUnix())  =>  true
+   #1693  Survived   force if true (bare) · GlobVisitor.VisitRecursiveWildcardSegment · GlobVisitor.cs:32
+          if (context.FileSystem.Exist(path.Path))  =>  true
+   #1870  Survived   force if true (bare) · NuGetToolResolver.ResolvePath · NuGetToolResolver.cs:75
+          if (envFile.Exists)  =>  true
+   #1875  Survived   force if true (bare) · NuGetToolResolver.ResolvePath · NuGetToolResolver.cs:83
+          if (_environment.Platform.IsUnix())  =>  true
+   #1900  Survived   force if false (bare) · Path..ctor · Path.cs:91
+          if (FullPath.EndsWith(":", StringComparison.OrdinalIgnoreCase))  =>  false
+   #1917  Survived   force if true (bare) · Path..ctor · Path.cs:111
+          if (FullPath.StartsWith(@"\\"))  =>  true
+   #1923  Survived   force if-else true (bare) · PathCollapser.Collapse · PathCollapser.cs:30
+          else if (isWindowsPlatform)  =>  true
+   #1974  Survived   force if true (bare) · PathExtensions.ExpandShortPath · PathExtensions.cs:74
+          if (path.FullPath.Contains('~'))  =>  true
+   #1978  Survived   force if true (bare) · PathExtensions.ExpandShortPath · PathExtensions.cs:103
+          if (path.FullPath.Contains('~'))  =>  true
+   #2298  Survived   force if false (bare) · RelativePathResolver.Resolve · RelativePathResolver.cs:57
+          if (string.IsNullOrWhiteSpace(relativePath))  =>  false
+   #2384  Survived   force if true (bare) · EnvironmentHelper.GetPlatformFamily · EnvironmentHelper.cs:37
+          if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))  =>  true
+   #2531  Survived   force if false (bare) · ScriptAnalyzerContext.Analyze · ScriptAnalyzerContext.cs:69
+          if (_processedScripts.Contains(path))  =>  false
+   #2671  Survived   force if false (bare) · NullableAnnotationContext.HasNullableReferenceAnnotation · NullableAnnotationContext.cs:166
+          if (type.IsByRef)  =>  false
+   #2791  Survived   force if true (bare) · ParameterEmitter.BuildParameterTokens · ParameterEmitter.cs:66
+          if (item.AttributeType.Name.EndsWith("Attribute", StringComparison.OrdinalIgnoreCase))  =>  true
+   #2842  Survived   force if false (bare) · ParameterEmitter.BuildDefaultParameterValueToken · ParameterEmitter.cs:197
+          if (typeof(Enum).IsAssignableFrom(type))  =>  false
+   #3034  Survived   force if true (bare) · LoadDirectiveProcessor.AddToContext · LoadDirectiveProcessor.cs:46
+          if (provider.CanLoad(context, reference))  =>  true
+   #3064  Survived   force if true (bare) · LoadReference..ctor · LoadReference.cs:49
+          if (Uri.TryCreate(uri.AbsolutePath, UriKind.Absolute, out uri))  =>  true
+   #3273  Survived   force if true (bare) · ScriptProcessor.GetInstaller · ScriptProcessor.cs:140
+          if (installer.CanInstall(package, type))  =>  true
+   full listing: /home/stu/.cache/corpus-ab/e1026/cake/survivors.tsv

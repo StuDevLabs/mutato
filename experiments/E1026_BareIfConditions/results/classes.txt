@@ -1,0 +1,13 @@
+Dispose(bool) disposing        false  1/2
+Dispose(bool) disposing        true   2/2
+cancellation poll              false  19/20
+cancellation poll              true   1/23
+log/telemetry enabled guard    false  2/3
+log/telemetry enabled guard    true   3/3
+other                          false  32/168
+other                          true   50/297
+platform check                 false  2/4
+platform check                 true   5/6
+forced true   all 61/331  other-only 50/297
+forced false  all 56/197  other-only 32/168
+forced both   all 117/528  other-only 82/465

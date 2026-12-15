@@ -1,0 +1,38 @@
+id	status	category	symbol	file	line	method	source	replacement
+2	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/AsyncEnumerableExtensions.cs	29	AsyncEnumerableExtensions.Select	if (cancellationToken.IsCancellationRequested) yield break;	false
+4	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/AsyncEnumerableExtensions.cs	46	AsyncEnumerableExtensions.ToAsyncEnumerable	if (cancellationToken.IsCancellationRequested) yield break;	false
+157	Survived	ForcedConditional	force if-else false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	96	EnglishStemmer.Stem	"if (re.IsMatch(w)) { w = re.Replace(w, ""$1$2""); }"	false
+154	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	97	EnglishStemmer.Stem	"else if (re2.IsMatch(w)) { w = re2.Replace(w, ""$1$2""); }"	true
+176	Survived	ForcedConditional	force if-else false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	102	EnglishStemmer.Stem	if (re.IsMatch(w))	false
+173	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	112	EnglishStemmer.Stem	else if (re2.IsMatch(w))	true
+171	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	117	EnglishStemmer.Stem	if (re2.IsMatch(stem))	true
+165	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	125	EnglishStemmer.Stem	"else if (re4.IsMatch(w)) { w += ""e""; }"	true
+166	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	125	EnglishStemmer.Stem	"else if (re4.IsMatch(w)) { w += ""e""; }"	false
+185	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	140	EnglishStemmer.Stem	if (re.IsMatch(w))	true
+183	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	146	EnglishStemmer.Stem	if (re.IsMatch(stem))	true
+191	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	154	EnglishStemmer.Stem	if (re.IsMatch(w))	true
+192	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	154	EnglishStemmer.Stem	if (re.IsMatch(w))	false
+201	Survived	ForcedConditional	force if-else true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	169	EnglishStemmer.Stem	if (re.IsMatch(w))	true
+199	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	179	EnglishStemmer.Stem	else if (re2.IsMatch(w))	true
+200	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	179	EnglishStemmer.Stem	else if (re2.IsMatch(w))	false
+207	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/EnglishStemmer.cs	192	EnglishStemmer.Stem	if (re.IsMatch(w))	true
+235	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	172	Index.Search	if (cancellationToken.IsCancellationRequested) yield break;	false
+237	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	195	Index.Search	if (cancellationToken.IsCancellationRequested) yield break;	false
+242	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	278	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+247	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	300	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+251	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	322	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	true
+252	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	322	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+256	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	335	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+259	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	343	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+270	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	404	Index.Query	if (termFieldCache.Contains(termField)) continue;	false
+272	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	408	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+277	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	442	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+279	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	457	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+285	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	488	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+290	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	498	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+300	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	528	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+304	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Index.cs	535	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+356	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Pipeline.cs	335	Pipeline.RunStep	if (cancellationToken.IsCancellationRequested) yield break;	false
+360	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Pipeline.cs	338	Pipeline.RunStep	if (cancellationToken.IsCancellationRequested) yield break;	false
+381	Survived	ForcedConditional	force if true (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/QueryLexer.cs	63	QueryLexer.LexTerm	if (lexer.HasMore) return LexText;	true
+744	Survived	ForcedConditional	force if false (bare)	/home/stu/.cache/corpus-ab/e1026/clones/lunr/LunrCore/Trimmer.cs	19	TrimmerBase.TrimImplementation	if (cancellationToken.IsCancellationRequested) yield break;	false

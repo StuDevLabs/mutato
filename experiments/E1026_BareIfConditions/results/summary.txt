@@ -1,0 +1,8 @@
+target    result  A     B     new  revert  new surv/cov  shipped surv/cov
+h2m       ok      407   419   12   PASS    0/12 0.0%     18/396 4.5%
+lunr      ok      737   837   100  PASS    37/92 40.2%   76/682 11.1%
+shouldly  ok      2805  2936  131  PASS    19/115 16.5%  355/2204 16.1%
+cake      ok      3235  3495  260  PASS    41/218 18.8%  397/2567 15.5%
+polly     ok      501   549   48   PASS    4/48 8.3%     40/472 8.5%
+otel-api  ok      1074  1130  56   PASS    16/43 37.2%   198/850 23.3%
+CLI: afd6925e26765686e1dfa4989a175175d128a69f  flags: --bare-if-conditions  extra: 

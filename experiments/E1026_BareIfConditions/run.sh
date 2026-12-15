@@ -10,3 +10,7 @@
 job run e1026-measure --mem 9G -- flock -o $HOME/.cache/perf-timing.lock \
   scripts/corpus-ab/batch.sh ~/.cache/corpus-ab/e1026 h2m,lunr,shouldly,cake,polly,otel-api \
   --at afd6925e --bare-if-conditions
+# The split by sub-shape with every new survivor listed (results/pool.txt), and by condition class
+# (results/classes.txt):
+python3 -I experiments/E1026_BareIfConditions/pool.py ~/.cache/corpus-ab/e1026 h2m lunr shouldly cake polly otel-api
+python3 -I experiments/E1026_BareIfConditions/classes.py ~/.cache/corpus-ab/e1026 h2m lunr shouldly cake polly otel-api

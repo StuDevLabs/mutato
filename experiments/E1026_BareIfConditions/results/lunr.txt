@@ -1,0 +1,77 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=737 mutants, B=837, of which 100 new in B
+   PASS: 9 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   AsyncEnumerableExtensions.cs             ForcedConditional             0      5      0      5
+   EnglishStemmer.cs                        ForcedConditional             0     38      0     38
+   Index.cs                                 ForcedConditional             2     40      0     38
+   MatchData.cs                             ForcedConditional             0      2      0      2
+   Pipeline.cs                              ForcedConditional             0      6      0      6
+   QueryLexer.cs                            ForcedConditional             0      3      0      3
+   QueryParser.cs                           ForcedConditional             0      1      0      1
+   TokenSet.cs                              ForcedConditional             2      7      0      5
+   Trimmer.cs                               ForcedConditional             0      2      0      2
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     737    682     76   11.1%     0
+   NEW                                       100     92     37   40.2%     0
+   -- new, by category --
+   ForcedConditional                         100     92     37   40.2%     0
+   -- new, by symbol --
+   force if true (bare)                       47     44     11   25.0%     0
+   force if false (bare)                      39     36     23   63.9%     0
+   force if-else false (bare)                  7      6      2   33.3%     0
+   force if-else true (bare)                   7      6      1   16.7%     0
+   -- new, top files (total / covered / survived) --
+   EnglishStemmer.cs                           38 /    32 /    15
+   Index.cs                                    38 /    38 /    16
+   Pipeline.cs                                  6 /     6 /     2
+   AsyncEnumerableExtensions.cs                 5 /     5 /     2
+   TokenSet.cs                                  5 /     5 /     0
+   QueryLexer.cs                                3 /     3 /     1
+   MatchData.cs                                 2 /     0 /     0
+   Trimmer.cs                                   2 /     2 /     1
+
+== 3. survivors of the new set: 20 of 37 (seed 408)
+   #157   Survived   force if-else false (bare) · EnglishStemmer.Stem · EnglishStemmer.cs:96
+          if (re.IsMatch(w)) { w = re.Replace(w, "$1$2"); }  =>  false
+   #154   Survived   force if true (bare) · EnglishStemmer.Stem · EnglishStemmer.cs:97
+          else if (re2.IsMatch(w)) { w = re2.Replace(w, "$1$2"); }  =>  true
+   #176   Survived   force if-else false (bare) · EnglishStemmer.Stem · EnglishStemmer.cs:102
+          if (re.IsMatch(w))  =>  false
+   #171   Survived   force if true (bare) · EnglishStemmer.Stem · EnglishStemmer.cs:117
+          if (re2.IsMatch(stem))  =>  true
+   #165   Survived   force if true (bare) · EnglishStemmer.Stem · EnglishStemmer.cs:125
+          else if (re4.IsMatch(w)) { w += "e"; }  =>  true
+   #201   Survived   force if-else true (bare) · EnglishStemmer.Stem · EnglishStemmer.cs:169
+          if (re.IsMatch(w))  =>  true
+   #200   Survived   force if false (bare) · EnglishStemmer.Stem · EnglishStemmer.cs:179
+          else if (re2.IsMatch(w))  =>  false
+   #207   Survived   force if true (bare) · EnglishStemmer.Stem · EnglishStemmer.cs:192
+          if (re.IsMatch(w))  =>  true
+   #235   Survived   force if false (bare) · Index.Search · Index.cs:172
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #237   Survived   force if false (bare) · Index.Search · Index.cs:195
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #247   Survived   force if false (bare) · Index.Query · Index.cs:300
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #252   Survived   force if false (bare) · Index.Query · Index.cs:322
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #256   Survived   force if false (bare) · Index.Query · Index.cs:335
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #259   Survived   force if false (bare) · Index.Query · Index.cs:343
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #277   Survived   force if false (bare) · Index.Query · Index.cs:442
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #279   Survived   force if false (bare) · Index.Query · Index.cs:457
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #290   Survived   force if false (bare) · Index.Query · Index.cs:498
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #300   Survived   force if false (bare) · Index.Query · Index.cs:528
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #381   Survived   force if true (bare) · QueryLexer.LexTerm · QueryLexer.cs:63
+          if (lexer.HasMore) return LexText;  =>  true
+   #744   Survived   force if false (bare) · TrimmerBase.TrimImplementation · Trimmer.cs:19
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   full listing: /home/stu/.cache/corpus-ab/e1026/lunr/survivors.tsv
