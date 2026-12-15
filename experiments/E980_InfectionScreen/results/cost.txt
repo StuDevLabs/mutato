@@ -1,0 +1,41 @@
+polly-plain-1          wall   40.2s cpu    85.9s  cov.first    4.5s  cov-cpu    1.9s  suite-wall    4.3s  build   9.8s (rewrite 0.8 backstop 0.3 csc 1.2)  lane-s   108.8
+polly-skip-n1          wall   41.3s cpu    98.1s  cov.first    4.5s  cov-cpu    2.0s  suite-wall    4.3s  build   9.1s (rewrite 0.7 backstop 0.3 csc 1.2)  lane-s   115.5
+polly-screen-2         wall   34.4s cpu    78.4s  cov.first    4.4s  cov-cpu    1.7s  suite-wall    4.3s  build   3.2s (rewrite 0.0 backstop 0.0 csc 0.0)  lane-s   128.8
+polly-plain-2          wall   38.8s cpu    83.2s  cov.first    4.5s  cov-cpu    2.0s  suite-wall    4.3s  build   9.0s (rewrite 0.7 backstop 0.3 csc 1.3)  lane-s   103.8
+
+shouldly-plain-1       wall  101.5s cpu   652.7s  cov.first    3.1s  cov-cpu    4.8s  suite-wall    3.0s  build   9.7s (rewrite 1.1 backstop 0.4 csc 1.3)  lane-s  1953.2
+shouldly-skip-n1       wall  114.5s cpu   682.7s  cov.first    4.0s  cov-cpu    6.1s  suite-wall    3.8s  build   9.4s (rewrite 1.1 backstop 0.6 csc 1.4)  lane-s  1904.6
+shouldly-screen-2      wall  113.1s cpu   711.5s  cov.first    4.2s  cov-cpu    6.4s  suite-wall    4.0s  build   3.7s (rewrite 0.0 backstop 0.0 csc 0.0)  lane-s  2121.3
+shouldly-plain-2       wall  114.5s cpu   704.5s  cov.first    3.0s  cov-cpu    4.7s  suite-wall    2.8s  build   8.9s (rewrite 1.0 backstop 0.4 csc 1.3)  lane-s  2001.9
+
+kevlar-plain-1         wall  344.3s cpu   902.4s  cov.first   19.9s  cov-cpu    7.1s  suite-wall   19.7s  build  14.3s (rewrite 1.1 backstop 0.4 csc 1.3)  lane-s  3024.1
+kevlar-skip-n1         wall  305.8s cpu   858.9s  cov.first   20.0s  cov-cpu    7.8s  suite-wall   19.8s  build  14.3s (rewrite 1.3 backstop 0.6 csc 1.5)  lane-s  2740.9
+kevlar-screen-2        wall  363.0s cpu   813.0s  cov.first   20.5s  cov-cpu    8.0s  suite-wall   20.1s  build   2.4s (rewrite 0.0 backstop 0.0 csc 0.0)  lane-s  2660.9
+kevlar-plain-2         wall  335.2s cpu   779.8s  cov.first   19.7s  cov-cpu    7.0s  suite-wall   19.5s  build  12.3s (rewrite 1.1 backstop 0.4 csc 1.4)  lane-s  2722.7
+
+humanizer-plain-1      wall  383.2s cpu  3896.3s  cov.first   43.4s  cov-cpu   45.4s  suite-wall   43.2s  build   3.0s (rewrite 0.0 backstop 0.0 csc 0.0)  lane-s 28155.1
+humanizer-skip-n1      wall  365.0s cpu  3765.1s  cov.first   63.4s  cov-cpu   65.7s  suite-wall   63.2s  build  19.9s (rewrite 4.1 backstop 3.3 csc 4.9)  lane-s 27863.7
+humanizer-screen-2     wall  361.3s cpu  3963.7s  cov.first   64.3s  cov-cpu   66.4s  suite-wall   64.0s  build   2.1s (rewrite 0.0 backstop 0.0 csc 0.0)  lane-s 27911.7
+humanizer-plain-2      wall  353.3s cpu  3797.4s  cov.first   43.6s  cov-cpu   45.5s  suite-wall   43.3s  build  16.8s (rewrite 3.8 backstop 2.1 csc 3.7)  lane-s 28682.1
+
+ab-fluid-main-1        wall  617.9s cpu  7672.2s  cov.first    4.8s  cov-cpu   21.0s  suite-wall    4.2s  build  30.9s (rewrite 11.5 backstop 1.5 csc 1.5)  lane-s 72383.8
+ab-fluid-main-2        wall  675.8s cpu  8185.2s  cov.first    4.3s  cov-cpu   20.2s  suite-wall    4.0s  build  25.7s (rewrite 11.1 backstop 1.4 csc 1.5)  lane-s 92387.9
+fluid-screen-1         wall  504.1s cpu  5786.5s  cov.first    7.3s  cov-cpu   30.1s  suite-wall    6.6s  build  21.3s (rewrite 3.8 backstop 1.7 csc 2.4)  lane-s 48188.2
+ab-dtp-main-1          wall   40.1s cpu    95.0s  cov.first    3.3s  cov-cpu    0.5s  suite-wall    3.2s  build   5.8s (rewrite 0.7 backstop 0.2 csc 0.8)  lane-s   308.0
+ab-dtp-main-2          wall   35.0s cpu    60.5s  cov.first    3.3s  cov-cpu    0.5s  suite-wall    3.2s  build   4.9s (rewrite 0.8 backstop 0.2 csc 0.8)  lane-s   235.4
+dtp-screen-1           wall   71.0s cpu    60.9s  cov.first    3.4s  cov-cpu    0.7s  suite-wall    3.3s  build   5.5s (rewrite 0.8 backstop 0.2 csc 0.8)  lane-s   257.7
+
+kevlar-off-1           lane-s   2595.1  never-infected   22 mutants  their lane-s    10.4 (0.4%)  run wall  294.7s cpu   831.8s
+kevlar-off-2           lane-s   2958.9  never-infected   22 mutants  their lane-s    10.6 (0.4%)  run wall  332.7s cpu   938.4s
+kevlar-plain-1         lane-s   3024.1  never-infected   22 mutants  their lane-s    12.8 (0.4%)  run wall  344.3s cpu   902.4s
+kevlar-plain-2         lane-s   2722.7  never-infected   22 mutants  their lane-s    11.6 (0.4%)  run wall  335.2s cpu   779.8s
+shouldly-off-1         lane-s   2036.4  never-infected   63 mutants  their lane-s    19.7 (1.0%)  run wall  101.7s cpu   669.8s
+shouldly-off-2         lane-s   2070.1  never-infected   63 mutants  their lane-s    17.7 (0.9%)  run wall  106.9s cpu   680.1s
+shouldly-plain-1       lane-s   1953.2  never-infected   63 mutants  their lane-s    18.6 (1.0%)  run wall  101.5s cpu   652.7s
+shouldly-plain-2       lane-s   2001.9  never-infected   63 mutants  their lane-s    18.4 (0.9%)  run wall  114.5s cpu   704.5s
+humanizer-plain-1      lane-s  28155.1  never-infected  369 mutants  their lane-s   458.6 (1.6%)  run wall  383.2s cpu  3896.3s
+humanizer-plain-2      lane-s  28682.1  never-infected  369 mutants  their lane-s   527.3 (1.8%)  run wall  353.3s cpu  3797.4s
+ab-fluid-main-1        lane-s  72383.8  never-infected  275 mutants  their lane-s   140.0 (0.2%)  run wall  617.9s cpu  7672.2s
+ab-fluid-main-2        lane-s  92387.9  never-infected  275 mutants  their lane-s  2098.4 (2.3%)  run wall  675.8s cpu  8185.2s
+ab-dtp-main-1          lane-s    308.0  never-infected    6 mutants  their lane-s    14.9 (4.8%)  run wall   40.1s cpu    95.0s
+ab-dtp-main-2          lane-s    235.4  never-infected    6 mutants  their lane-s    11.3 (4.8%)  run wall   35.0s cpu    60.5s

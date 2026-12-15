@@ -1,0 +1,194 @@
+polly-screen-2  (verdicts from ['polly-plain-1', 'polly-plain-2', 'polly-screen-2'])
+category           covered screened  never never%cov  nev+K   inf  inf+S assumed
+Arithmetic              28       28      0      0.0%      0    28      0       0
+Assignment               4        0      0      0.0%      0     0      0       0
+Bitwise                  1        1      0      0.0%      0     1      0       0
+BlockRemoval           145        0      0      0.0%      0     0      0       0
+Boolean                 67        0      0      0.0%      0     0      0       0
+Comparison              24       24      0      0.0%      0    24      3       0
+Equality                47       39      0      0.0%      0    39      0       0
+ForcedConditional       10        0      0      0.0%      0     0      0       0
+InitializerValue        27        0      0      0.0%      0     0      0       0
+Linq                     2        0      0      0.0%      0     0      0       0
+Logical                 17        6      0      0.0%      0     6      0       0
+Pattern                 33        0      0      0.0%      0     0      0       0
+Return                  37        0      0      0.0%      0     0      0       0
+String                   6        0      0      0.0%      0     0      0       0
+Unary                   22        0      0      0.0%      0     0      0       0
+Update                   6        0      0      0.0%      0     0      0       0
+TOTAL                  476       98      0      0.0%      0    98      3       0
+
+never infected but killed (soundness):
+
+infecting/covering tests, infected mutants: n=88 mean=0.89 median=1.00 share<1: 19%
+killed by a test outside its infecting tests: 0 of 84
+
+survivors: never infected (needs input) 0, infected (needs assertion) 3
+kevlar-screen-2  (verdicts from ['kevlar-plain-1', 'kevlar-plain-2', 'kevlar-screen-2'])
+category           covered screened  never never%cov  nev+K   inf  inf+S assumed
+Arithmetic             126      123      2      1.6%      0   121     12       0
+Assignment              13        0      0      0.0%      0     0      0       0
+Bitwise                 23       22      0      0.0%      0    22      7       0
+BlockRemoval           827        0      0      0.0%      0     0      0       0
+Boolean                211        0      0      0.0%      0     0      0       0
+Comparison             220      220     18      8.2%      3   202     24       0
+Equality               150      122      0      0.0%      0   122     25       0
+ForcedConditional       94        0      0      0.0%      0     0      0       0
+InitializerValue       142        0      0      0.0%      0     0      0       0
+Linq                     3        0      0      0.0%      0     0      0       0
+Logical                171       72      2      1.2%      0    70     18       0
+Pattern                240        0      0      0.0%      0     0      0       0
+Return                 203        0      0      0.0%      0     0      0       0
+String                 270        0      0      0.0%      0     0      0       0
+StringMethod             2        0      0      0.0%      0     0      0       0
+Unary                  144        0      0      0.0%      0     0      0       0
+Update                  49        0      0      0.0%      0     0      0       0
+TOTAL                 2888      559     22      0.8%      3   537     86       0
+
+never infected but killed (soundness):
+  #103 Comparison `<=  ->  <` DelayHelper.cs:11 ['Survived', 'Killed', 'Survived'] :: warm lane: all 20 covering test(s) passed
+  #106 Comparison `>=  ->  >` DelayHelper.cs:16 ['Killed', 'Survived', 'Survived'] :: warm lane: all 20 covering test(s) passed
+  #2854 Comparison `<=  ->  <` RateLimitStrategy.cs:386 ['Killed', 'Survived', 'Survived'] :: warm lane: all 32 covering test(s) passed
+
+infecting/covering tests, infected mutants: n=456 mean=0.88 median=1.00 share<1: 21%
+killed by a test outside its infecting tests: 3 of 381
+  #212 Arithmetic `-  ->  +` KevlarMetricEnrichment.cs:174 killers=['Kevlar.Tests.MetricsTests.1.1.Metric_Enricher_Tags_Executions_Retries_And_Rejections.1.1.0', 'Kevlar.Tests.MetricsTests.1.1.Metric_Enricher_Tags_Executions_Retries_And_Rejections.1.1.0', 'Kevlar.Tests.MetricsTests.1.1.Metric_Enricher_Tags_Executions_Retries_And_Rejections.1.1.0']
+  #635 Logical `&&  ->  ||` OutcomeJudge.cs:194 killers=['Kevlar.Tests.ContextAwarePredicateTests.1.1.Predicate_Attempt_Is_Zero_For_Non_Attempting_Strategies.1.1.0', 'Kevlar.Tests.ContextAwarePredicateTests.1.1.Predicate_Attempt_Is_Zero_For_Non_Attempting_Strategies.1.1.0', 'Kevlar.Tests.ContextAwarePredicateTests.1.1.Predicate_Attempt_Is_Zero_For_Non_Attempting_Strategies.1.1.0']
+  #2808 Comparison `>  ->  >=` RateLimitStrategy.cs:257 killers=['Kevlar.Tests.RateLimitEdgeCaseTests.1.1.Queued_Reservations_Are_Scheduled_In_Order.1.1.0']
+
+survivors: never infected (needs input) 19, infected (needs assertion) 86
+shouldly-screen-2  (verdicts from ['shouldly-plain-1', 'shouldly-plain-2', 'shouldly-screen-2'])
+category           covered screened  never never%cov  nev+K   inf  inf+S assumed
+Arithmetic             103      103      0      0.0%      0   103      8       0
+Assignment               8        0      0      0.0%      0     0      0       0
+Bitwise                  5        4      0      0.0%      0     4      2       0
+BlockRemoval           179        0      0      0.0%      0     0      0       0
+Boolean                106        0      0      0.0%      0     0      0       0
+Comparison             308      308     48     15.6%      0   260     32       0
+DataTable                3        0      0      0.0%      0     0      0       0
+Equality               282      238      0      0.0%      0   238     16       0
+ForcedConditional       48        0      0      0.0%      0     0      0       0
+InitializerValue       284        0      0      0.0%      0     0      0       0
+Linq                    19        0      0      0.0%      0     0      0       0
+Logical                204       80     15      7.4%      0    65     25       0
+Pattern                 65        0      0      0.0%      0     0      0       0
+Return                 249        0      0      0.0%      0     0      0       0
+String                 221        0      0      0.0%      0     0      0       0
+StringMethod            21        0      0      0.0%      0     0      0       0
+Unary                  115        0      0      0.0%      0     0      0       0
+Update                  18        0      0      0.0%      0     0      0       0
+TOTAL                 2238      733     63      2.8%      0   670     83       0
+
+never infected but killed (soundness):
+
+infecting/covering tests, infected mutants: n=609 mean=0.92 median=1.00 share<1: 15%
+killed by a test outside its infecting tests: 2 of 551
+  #1058 Equality `==  ->  !=` ReflectionShapeProvider.cs:153 killers=['0039dc9392a304123eae165ed18de79d', '8ef0f409da056e620e5f6ad3c12834b1', '8ef0f409da056e620e5f6ad3c12834b1']
+  #1143 Equality `!=  ->  ==` DeterministicBuildHelpers.cs:56 killers=['dca12986b8b41e12d84de8d963bc86ce', 'da6c5d8508429411815189a1b687a421', 'eeffeaf0bd72bcd1247c3324e7f0b99a']
+
+survivors: never infected (needs input) 63, infected (needs assertion) 83
+humanizer-screen-2  (verdicts from ['humanizer-plain-1', 'humanizer-plain-2', 'humanizer-screen-2'])
+category           covered screened  never never%cov  nev+K   inf  inf+S assumed
+Arithmetic            1198     1164      4      0.3%      0  1160    112       0
+Assignment             159        0      0      0.0%      0     0      0       0
+Bitwise                 78       75      0      0.0%      0    75     10       0
+BlockRemoval           376        0      0      0.0%      0     0      0       0
+Boolean                817        0      0      0.0%      0     0      0       0
+Comparison            2180     2180    353     16.2%      1  1827    200       0
+DataTable               22        0      0      0.0%      0     0      0       0
+Equality              1160     1090      0      0.0%      0  1090     82       0
+ForcedConditional      325        0      0      0.0%      0     0      0       0
+InitializerValue       814        0      0      0.0%      0     0      0       0
+Linq                    24        0      0      0.0%      0     0      0       0
+Logical                765      133      3      0.4%      0   130     21       0
+Pattern                265        0      0      0.0%      0     0      0       0
+Return                1399        0      0      0.0%      0     0      0       0
+String                 802        0      0      0.0%      0     0      0       0
+StringMethod           103        0      0      0.0%      0     0      0       0
+Unary                  306        0      0      0.0%      0     0      0       0
+Update                 145        0      0      0.0%      0     0      0       0
+TOTAL                10938     4642    360      3.3%      1  4282    425       0
+
+never infected but killed (soundness):
+  #10739 Comparison `>  ->  >=` StringHumanizeExtensions.cs:97 ['Survived', 'Survived', 'Killed'] :: cold one-shot (survived its tests, but ran under a type initializer): SingularizeSpandicesPreservesMatchedCapitalization — Xunit.Sdk.EqualException: Assert.Equal() Failure: Strings differ ¶           
+
+infecting/covering tests, infected mutants: n=3956 mean=0.90 median=1.00 share<1: 16%
+killed by a test outside its infecting tests: 7 of 3564
+  #4960 Comparison `>=  ->  >` GenderedScaleOrdinalNumberToWordsConverter.cs:292 killers=['cc8fc7bf5eb9d3e1c22b70aa586f7c42', '800696fa6d766862e4db1fc4127235bb']
+  #8440 Equality `==  ->  !=` EastAsianPositionalWordsToNumberConverter.cs:311 killers=['d0c2a3c10aa37c31e30c0f1b84d9a271', 'd0c2a3c10aa37c31e30c0f1b84d9a271']
+  #8441 Equality `==  ->  !=` EastAsianPositionalWordsToNumberConverter.cs:312 killers=['d0c2a3c10aa37c31e30c0f1b84d9a271', 'd0c2a3c10aa37c31e30c0f1b84d9a271']
+  #8443 Equality `==  ->  !=` EastAsianPositionalWordsToNumberConverter.cs:313 killers=['d0c2a3c10aa37c31e30c0f1b84d9a271', 'd0c2a3c10aa37c31e30c0f1b84d9a271']
+  #9078 Comparison `>  ->  <=` LocalizedWordsToDecimalNumberConverter.cs:381 killers=['5ca60a36a1ae803ceac384a8491aa1dc']
+  #9425 Comparison `<  ->  >=` StemmedScaleWordsToNumberConverter.cs:128 killers=['2ef00ce4c325353cb91023257d6e91e4', '2ef00ce4c325353cb91023257d6e91e4']
+  #9429 Arithmetic `*  ->  /` StemmedScaleWordsToNumberConverter.cs:137 killers=['2ef00ce4c325353cb91023257d6e91e4', '2ef00ce4c325353cb91023257d6e91e4']
+
+survivors: never infected (needs input) 359, infected (needs assertion) 425
+fluid-screen-1  (verdicts from ['fluid-screen-1'])
+category           covered screened  never never%cov  nev+K   inf  inf+S assumed
+Arithmetic             704      691     15      2.1%      0   676    105       0
+Assignment              90        0      0      0.0%      0     0      0       0
+Bitwise                 81       74      0      0.0%      0    74      7       0
+BlockRemoval           600        0      0      0.0%      0     0      0       0
+Boolean                436        0      0      0.0%      0     0      0       0
+Comparison            1234     1234    242     19.6%      9   992    156       0
+DataTable                5        0      0      0.0%      0     0      0       0
+Equality               706      686      0      0.0%      0   686     69       0
+ForcedConditional      222        0      0      0.0%      0     0      0       0
+InitializerValue       425        0      0      0.0%      0     0      0       0
+Linq                    12        0      0      0.0%      0     0      0       0
+Logical                505       88     18      3.6%      1    70     11       0
+Pattern                206        0      0      0.0%      0     0      0       0
+Return                 726        0      0      0.0%      0     0      0       0
+String                 666        0      0      0.0%      0     0      0       0
+StringMethod            41        0      0      0.0%      0     0      0       0
+Unary                  193        0      0      0.0%      0     0      0       0
+Update                 113        0      0      0.0%      0     0      0       0
+TOTAL                 6965     2773    275      3.9%     10  2498    348       0
+
+never infected but killed (soundness):
+  #5529 Comparison `<=  ->  <` FluidTemplateExtensions.String.cs:62 ['Killed'] :: fresh worker, a warm-first kill read a second time: Fluid.Tests.FromStatementTests.FromStatement_WithoutImportList_ShouldOnlyImportAllMacros — System.OperationCanceledException: The operation was canc
+  #5867 Comparison `<=  ->  <` IdentifierParser.cs:108 ['Killed'] :: fresh worker, re-decided after a failure carried over from an earlier run of mutant #6117: Fluid.Tests.ArrayFiltersTests.ArrayFiltersFlattenNestedArraysLikeLiquid(source: "{{ nested | sort | join: ','
+  #6007 Comparison `<  ->  <=` StringLiteralParser.cs:37 ['Killed'] :: warm lane, re-scored alone after a timeout kill beside other lanes or before any test started: Fluid.Tests.RecursionDepthTests.ShouldNotOverflowTheStackWithRecursiveIncludes — Xunit.Sdk.ThrowsExceptio
+  #6604 Comparison `>  ->  >=` TemplateContext.cs:509 ['Killed'] :: fresh worker, re-decided after a failure carried over from an earlier run of mutant #6150: hard-killed — the worker returned no verdict: a test overstayed its own budget, and the worker ended itself (
+  #6625 Logical `&&  ->  ||` TemplateLoader.cs:19 ['Killed'] :: warm lane: Fluid.Tests.RecursionDepthTests.ShouldNotOverflowTheStackWithRecursiveIncludes — Xunit.Sdk.ThrowsException|Mutato.MutationStackException: Assert.Throws() Failure: Exception type was not an 
+  #6747 Comparison `<  ->  <=` BufferFluidOutput.cs:17 ['Killed'] :: fresh worker, a warm-first kill read a second time: Fluid.Tests.GoldenLiquidTests.GoldenTestShouldPass(test: filters_ceil_unexpected_argument) — System.OperationCanceledException: The operation was ca
+  #6771 Comparison `<  ->  <=` BufferFluidOutput.cs:96 ['Killed'] :: fresh worker, a warm-first kill read a second time: hard-killed — the worker returned no verdict: a test overstayed its own budget, and the worker ended itself (exit code 87)
+  #6777 Comparison `<  ->  <=` BufferFluidOutput.cs:106 ['Killed'] :: fresh worker, re-decided after a failure carried over from an earlier run of mutant #5436: hard-killed — the worker returned no verdict: a test overstayed its own budget, and the worker ended itself (
+  #7554 Comparison `<  ->  <=` TimeZoneAbbreviations.cs:356 ['Killed'] :: cold one-shot (first-touch only): Fluid.Tests.RecursionDepthTests.ShouldNotOverflowTheStackWithRecursiveIncludes — Xunit.Sdk.ThrowsException|Mutato.MutationStackException: Assert.Throws() Failure: Exc
+  #7561 Comparison `>  ->  >=` TimeZoneAbbreviations.cs:363 ['Killed'] :: cold one-shot (first-touch only): Fluid.Tests.RecursionDepthTests.ShouldNotOverflowTheStackWithRecursiveIncludes — Xunit.Sdk.ThrowsException|Mutato.MutationStackException: Assert.Throws() Failure: Exc
+
+infecting/covering tests, infected mutants: n=2341 mean=0.90 median=1.00 share<1: 20%
+killed by a test outside its infecting tests: 7 of 1997
+  #7425 Arithmetic `+  ->  -` TimeZoneAbbreviations.cs:224 killers=['18af53612be3c75f324cbe1cf1f7c991']
+  #7555 Comparison `<  ->  >=` TimeZoneAbbreviations.cs:356 killers=['18af53612be3c75f324cbe1cf1f7c991']
+  #7557 Arithmetic `+  ->  -` TimeZoneAbbreviations.cs:361 killers=['18af53612be3c75f324cbe1cf1f7c991']
+  #7562 Comparison `>  ->  <=` TimeZoneAbbreviations.cs:363 killers=['18af53612be3c75f324cbe1cf1f7c991']
+  #7605 Equality `==  ->  !=` TimeZoneAbbreviations.cs:414 killers=['18af53612be3c75f324cbe1cf1f7c991']
+  #8631 Comparison `>=  ->  >` NumberValue.cs:352 killers=['c69d930d0dc7e1656013cacd2776b079']
+  #8657 Arithmetic `+  ->  -` ObjectValueBase.cs:142 killers=['18af53612be3c75f324cbe1cf1f7c991']
+
+survivors: never infected (needs input) 265, infected (needs assertion) 348
+dtp-screen-1  (verdicts from ['dtp-screen-1'])
+category           covered screened  never never%cov  nev+K   inf  inf+S assumed
+Arithmetic               7        7      1     14.3%      1     6      4       0
+Assignment               6        0      0      0.0%      0     0      0       0
+Bitwise                  1        1      0      0.0%      0     1      0       0
+BlockRemoval            15        0      0      0.0%      0     0      0       0
+Boolean                  7        0      0      0.0%      0     0      0       0
+Comparison              20       20      5     25.0%      0    15      5       0
+Equality                12       12      0      0.0%      0    12      7       0
+InitializerValue        15        0      0      0.0%      0     0      0       0
+Logical                  1        0      0      0.0%      0     0      0       0
+Return                   3        0      0      0.0%      0     0      0       0
+String                   9        0      0      0.0%      0     0      0       0
+Update                   8        0      0      0.0%      0     0      0       0
+TOTAL                  104       40      6      5.8%      1    34     16       0
+
+never infected but killed (soundness):
+  #58 Arithmetic `-  ->  +` Helios.Concurrency.DedicatedThreadPool.cs:445 ['Killed'] :: warm lane: hard-killed — the worker returned no verdict: the worker crashed (SIGABRT, exit code 134)
+
+infecting/covering tests, infected mutants: n=34 mean=0.96 median=1.00 share<1: 12%
+killed by a test outside its infecting tests: 1 of 8
+  #108 Comparison `>  ->  >=` Helios.Concurrency.DedicatedThreadPool.cs:694 killers=['9c26d34fdbce1c66fb6f85cd55481317']
+
+survivors: never infected (needs input) 5, infected (needs assertion) 16
