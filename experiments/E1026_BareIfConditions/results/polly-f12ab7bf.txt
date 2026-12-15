@@ -1,0 +1,25 @@
+# Polly @ f12ab7bf, Core + Extensions + RateLimiting + Legacy, packed local builds (polly-run.sh, polly-tab.py).
+# 1. Build 90bbe4e8 with --bare-if-conditions (then: bare if and if/else both behind the flag). Wall: Core rc=0 seconds=65 Extensions rc=0 seconds=19 RateLimiting rc=0 seconds=13 Legacy rc=0 seconds=107 
+force if false (bare)              killed   20 survived   1 timeout  0 nocov  1  surv/cov 1/21
+force if true (bare)               killed   35 survived   8 timeout  0 nocov  1  surv/cov 8/43
+force if-else false (bare)         killed   11 survived   0 timeout  0 nocov  0  surv/cov 0/11
+force if-else true (bare)          killed   11 survived   0 timeout  0 nocov  0  surv/cov 0/11
+force ternary false (bare)         killed    9 survived   0 timeout  0 nocov  0  surv/cov 0/9
+force ternary true (bare)          killed    9 survived   0 timeout  0 nocov  0  surv/cov 0/9
+shipped                            killed 1539 survived  58 timeout  0 nocov  5  surv/cov 58/1597
+# 2. Build 245e7430, default (bare if/else default-on, else-less opt-in). Wall: Core rc=0 seconds=49 Extensions rc=0 seconds=16 RateLimiting rc=0 seconds=7 Legacy rc=0 seconds=86 
+force if-else false (bare)         killed   11 survived   0 timeout  0 nocov  0  surv/cov 0/11
+force if-else true (bare)          killed   11 survived   0 timeout  0 nocov  0  surv/cov 0/11
+force ternary false (bare)         killed    9 survived   0 timeout  0 nocov  0  surv/cov 0/9
+force ternary true (bare)          killed    9 survived   0 timeout  0 nocov  0  surv/cov 0/9
+shipped                            killed 1539 survived  58 timeout  0 nocov  5  surv/cov 58/1597
+# Reference: ~/.cache/polly-mutato/sweep4-fc (--force-conditionals, main 85a16038), bare rows only
+force do false (bare)              killed    2 survived   0 timeout  0 nocov  0  surv/cov 0/2
+force if false (bare)              killed   20 survived   1 timeout  0 nocov  1  surv/cov 1/21
+force if true (bare)               killed   35 survived   8 timeout  0 nocov  1  surv/cov 8/43
+force if-else false (bare)         killed   11 survived   0 timeout  0 nocov  0  surv/cov 0/11
+force if-else true (bare)          killed   11 survived   0 timeout  0 nocov  0  surv/cov 0/11
+force ternary false (bare)         killed    9 survived   0 timeout  0 nocov  0  surv/cov 0/9
+force ternary true (bare)          killed    9 survived   0 timeout  0 nocov  0  surv/cov 0/9
+force while false (bare)           killed    1 survived   0 timeout  0 nocov  0  surv/cov 0/1
+shipped                            killed 1538 survived  59 timeout  0 nocov  5  surv/cov 59/1597
