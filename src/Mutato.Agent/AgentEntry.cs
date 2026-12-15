@@ -45,6 +45,9 @@ internal static class AgentEntry
                 case "--mstest-filter":
                     mstestArgs.AddRange(["--filter", args[++i]]);
                     break;
+                case "--mstest-minimum":
+                    mstestArgs.AddRange([MtpHost.MinimumExpectedTests, args[++i]]);
+                    break;
                 case "--cold-run":
                     cold = true;
                     break;

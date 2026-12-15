@@ -83,6 +83,22 @@ internal static class HostGate
             return default;
         }
 
+        if (TestHostRegistry.IsCustomMSTestRegistration(tests))
+        {
+            const string why = "registers MSTest by calling AddMSTest itself, and the assemblies it names are known only "
+                + "to the app's own code, which mutato's hosts don't run";
+            if (host != "vstest")
+            {
+                err.WriteLine($"unsupported: {Path.GetFileName(tests)} {why}: mutato would score a different set of tests "
+                    + "than the app runs.");
+                err.WriteLine("  Fix: use the entry point MSTest generates (EnableMSTestRunner, no custom Main), or, if "
+                    + "every test is in this assembly, --host vstest.");
+                return default;
+            }
+
+            SetupLog.Host($"  {Path.GetFileName(tests)} {why}: --host vstest runs this assembly's tests only.");
+        }
+
         var effHost = TestHostRegistry.Resolve(testDir, host, tests);
         var info = TestHostRegistry.Info(effHost);
         var isNativeMSTest = (effHost == "mstest" || (host is null && effHost == "vstest"))

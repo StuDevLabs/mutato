@@ -222,6 +222,17 @@ internal sealed class Suite : IDisposable
                     }
                 }
                 MSTestSettings = MSTestConfiguration.Prepare(Tests, settings, Plan.Selection);
+                if (MSTestSettings.DroppedOptions.Count > 0)
+                {
+                    SetupLog.Line($"  ! MSTest settings: not applying {string.Join(", ", MSTestSettings.DroppedOptions)} "
+                        + "from testconfig.json: mutato runs MSTest without the app's reporting, coverage, dump or "
+                        + "retry extensions.");
+                }
+                if (MSTestSettings.MinimumExpectedTests is { } minimum && Plan.Selection is not null)
+                {
+                    SetupLog.Line($"  ! MSTest settings: minimum-expected-tests {minimum} not checked: the test-class "
+                        + "selection runs part of the suite.");
+                }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Xml.XmlException
                 or FormatException or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)

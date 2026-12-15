@@ -18,22 +18,32 @@ namespace Mutato.Cli;
 /// </summary>
 internal sealed class MtpHost : ITestHost
 {
+    /// <summary>The platform option for a floor on the tests a run executes, which only the whole-suite pass gets.
+    /// </summary>
+    public const string MinimumExpectedTests = "--minimum-expected-tests";
+
     private const int TestsFailed = 2;
     private const int TestSessionAborted = 3;
+    private const int InvalidCommandLine = 5;
     private const int ZeroTests = 8;
+    private const int MinimumExpectedTestsNotMet = 9;
 
     private readonly IMutatoDriver driver;
     private readonly bool mstest;
     private readonly string[] settingsArgs;
+    /// <summary>The suite's minimum-expected-tests, for the whole-suite pass only; empty when it has none.</summary>
+    private readonly string[] wholeSuiteArgs;
     /// <summary>The selection's class filter for a full pass; empty for the whole suite.</summary>
     private readonly string[] filterArgs;
 
-    private MtpHost(IMutatoDriver driver, string[] filterArgs, bool mstest, string[] settingsArgs)
+    private MtpHost(IMutatoDriver driver, string[] filterArgs, bool mstest, string[] settingsArgs,
+        string[] wholeSuiteArgs)
     {
         this.driver = driver;
         this.filterArgs = filterArgs;
         this.mstest = mstest;
         this.settingsArgs = settingsArgs;
+        this.wholeSuiteArgs = wholeSuiteArgs;
     }
 
     public static MtpHost Create(string testDll, TestSelection? selection, string[]? mstestArgs = null)
@@ -51,7 +61,12 @@ internal sealed class MtpHost : ITestHost
         var driver = IsolatedMtpHost.CreateDriver(testDll, mstest);
         driver.Prime();
         MutantContext.CurrentTestResolver = mstest ? VsTestHost.CurrentUidResolver : driver.BuildCurrentTestResolver();
-        return new MtpHost(driver, filterArgs, mstest, mstestArgs ?? []);
+        var settings = mstestArgs ?? [];
+        var minimumAt = Array.IndexOf(settings, MinimumExpectedTests);
+        return minimumAt < 0
+            ? new MtpHost(driver, filterArgs, mstest, settings, [])
+            : new MtpHost(driver, filterArgs, mstest, [.. settings[..minimumAt], .. settings[(minimumAt + 2)..]],
+                settings[minimumAt..(minimumAt + 2)]);
     }
 
     public static async Task<int> RunColdMSTest(string testDll, string[] mstestArgs, TimeProvider time)
@@ -62,7 +77,8 @@ internal sealed class MtpHost : ITestHost
         var deadlineMs = ColdOneShot.DeadlineMs;
         var verdict = await ColdOneShot.RunAsync(_ => null, time, async (sink, cts) =>
         {
-            var rc = await host.RunMSTestAsync(deadlineMs > 0 ? ["--timeout", TimeoutArgument(deadlineMs)] : [], sink);
+            var rc = await host.RunMSTestOrFailAsync(deadlineMs > 0 ? ["--timeout", TimeoutArgument(deadlineMs)] : [],
+                sink);
             noTests = rc == ZeroTests;
             return rc == TestSessionAborted || cts.IsCancellationRequested;
         });
@@ -79,10 +95,17 @@ internal sealed class MtpHost : ITestHost
     {
         if (mstest)
         {
-            var rc = await RunMSTestAsync(filterArgs, sink);
+            var rc = await RunMSTestAsync([.. filterArgs, .. wholeSuiteArgs], sink, wholeSuite: true);
             if (rc == TestSessionAborted)
             {
                 throw new InvalidOperationException("The MSTest MTP baseline was aborted.");
+            }
+
+            if (rc == MinimumExpectedTestsNotMet)
+            {
+                throw new InvalidOperationException(
+                    $"The suite ran {sink.AccountedTests} tests, fewer than the {wholeSuiteArgs[1]} its testconfig.json "
+                    + "sets as minimum-expected-tests.");
             }
         }
         else
@@ -115,7 +138,7 @@ internal sealed class MtpHost : ITestHost
             int exitCode;
             using (ct.Register(driver.RequestStop))
             {
-                exitCode = await RunMSTestAsync(runArgs.ToArray(), sink);
+                exitCode = await RunMSTestOrFailAsync(runArgs.ToArray(), sink);
             }
 
             return new HostRunOutcome(
@@ -137,13 +160,47 @@ internal sealed class MtpHost : ITestHost
     private static string TimeoutArgument(int milliseconds) =>
         (milliseconds / 1000.0).ToString("0.###", CultureInfo.InvariantCulture) + "s";
 
-    private async Task<int> RunMSTestAsync(string[] args, RunSink sink)
+    /// <summary>A mutant's run, or a cold one-shot: a runner that can't give a usable result says nothing about the
+    /// mutant, so the worker exits <see cref="WorkerExit.HostError"/> with the reason, and the run stops, instead of
+    /// scoring the mutant on a worker that died.</summary>
+    private async Task<int> RunMSTestOrFailAsync(string[] args, RunSink sink)
+    {
+        try
+        {
+            return await RunMSTestAsync(args, sink);
+        }
+        catch (InvalidOperationException e)
+        {
+            try
+            {
+                using var stderr = new StreamWriter(Console.OpenStandardError(), WorkerProtocol.Utf8);
+                stderr.WriteLine($"{WorkerExit.HostErrorLine}{e.Message}");
+            }
+            catch (IOException)
+            {
+                // The exit code still says it.
+            }
+
+            Environment.Exit(WorkerExit.HostError);
+            throw;
+        }
+    }
+
+    private async Task<int> RunMSTestAsync(string[] args, RunSink sink, bool wholeSuite = false)
     {
         VsTestHost.SetCurrentUid(null);
         try
         {
-            var rc = await driver.RunAsync([.. settingsArgs, .. args], failFast: false, new VsTestHost.Bracket(sink));
+            string[] runArgs = [.. settingsArgs, .. args];
+            var rc = await driver.RunAsync(runArgs, failFast: false, new VsTestHost.Bracket(sink));
+            if (rc == InvalidCommandLine)
+            {
+                throw new InvalidOperationException("The MSTest runner refused its arguments (MTP exit code 5): "
+                    + string.Join(' ', runArgs));
+            }
+
             if (rc is not (0 or TestsFailed or TestSessionAborted or ZeroTests)
+                && !(wholeSuite && rc == MinimumExpectedTestsNotMet)
                 || (rc == TestsFailed && sink.Failed == 0))
             {
                 throw new InvalidOperationException(

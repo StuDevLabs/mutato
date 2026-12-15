@@ -69,3 +69,11 @@ public class OtherTests
     [TestMethod]
     public void Other() => Assert.AreEqual(12, Calc.Twice(6));
 }
+
+// Half(0) is 0 under "n * 2" too: a mutant only a whole-suite count could kill.
+[TestClass]
+public class HalfTests
+{
+    [TestMethod]
+    public void HalfZero() => Assert.AreEqual(0, Calc.Half(0));
+}

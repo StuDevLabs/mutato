@@ -117,8 +117,9 @@ in-process framework hosts when available and uses native MTP for MSTest test ap
 on supported MTP versions to preserve their runner settings. MSTest runs serially within each
 mutation worker for coverage attribution, while workers run different mutants
 concurrently. Mutato ignores MTP's `maximum-failed-tests` setting so a failure
-cannot stop subsequent runs in the same worker. Use MTP 2.x for suites that
-require Mutato's MTP host; it does not bind MTP 1.x.
+cannot stop subsequent runs in the same worker. Mutato's MTP host needs MTP 2.x;
+native MSTest needs MTP 2.3.1 or later in the 2.x series. An MSTest app on MTP
+2.0 to 2.3.0 runs on the VSTest adapter instead, and `--host mstest` refuses it.
 
 Each native MSTest run builds a fresh test application and discovers the suite
 again, then stops at the first failing test, like the in-process hosts do. That

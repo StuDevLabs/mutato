@@ -524,6 +524,13 @@ internal sealed class WorkerPool : IDisposable
             {
                 args.AddRange(["--mstest-filter", filter]);
             }
+            if (settings.MinimumExpectedTests is { } minimum && selection is null)
+            {
+                args.AddRange([
+                    "--mstest-minimum",
+                    minimum.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                ]);
+            }
             foreach (var (name, value) in settings.EnvironmentVariables)
             {
                 psi.Environment[name] = value;

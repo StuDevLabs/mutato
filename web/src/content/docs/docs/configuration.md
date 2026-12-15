@@ -611,7 +611,11 @@ The native host uses the built `<test-assembly>.testconfig.json` and the test pr
 MSTest settings in both formats. Mutato passes test parameters and environment variables
 to all workers, intersects a configured filter with Mutato's class selection, and runs tests
 serially within a worker. It ignores `maximum-failed-tests` to keep warm workers usable
-after a failure and does not load optional test app extensions for retry, coverage or reporting.
+after a failure, and checks `minimum-expected-tests` on the baseline only, when no `--test-class`
+selection narrows it. It does not load optional test app extensions for retry, coverage or
+reporting, so their `commandLineOptions` (such as `report-trx`) are left out, and setup names them.
+An app that registers MSTest by calling `AddMSTest` itself is refused: the assemblies it names are
+known only to its own code, so Mutato would score a different set of tests.
 
 ## TUnit host
 

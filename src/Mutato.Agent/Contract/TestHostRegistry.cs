@@ -106,7 +106,12 @@ internal static class TestHostRegistry
     }
 
     internal static bool IsNativeMSTest(string? testDll) =>
-        testDll is not null && AssemblyAttributes.ReferencesMSTestRegistration(testDll);
+        testDll is not null && AssemblyAttributes.MSTestRegistrationOf(testDll) == MSTestRegistration.Hook;
+
+    /// <summary>The app calls <c>AddMSTest</c> itself: its assembly list is the app's own code, which no host here
+    /// runs, so any of them would score a different set of tests than the app's own runner does.</summary>
+    internal static bool IsCustomMSTestRegistration(string? testDll) =>
+        testDll is not null && AssemblyAttributes.MSTestRegistrationOf(testDll) == MSTestRegistration.Custom;
 
     internal static Version? DeployedMtp(string testDir) => ReadVersion(testDir, "Microsoft.Testing.Platform");
 

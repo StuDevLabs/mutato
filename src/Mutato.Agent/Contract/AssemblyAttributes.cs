@@ -5,38 +5,55 @@ namespace Mutato.Cli;
 
 internal static class AssemblyAttributes
 {
-    public static bool ReferencesMSTestRegistration(string dll)
+    /// <summary>How an executable test app registers MSTest with Microsoft.Testing.Platform, read from its metadata:
+    /// through the adapter's hook, as the generated entry point does, or by calling <c>AddMSTest</c> itself, which can
+    /// name more assemblies than the app's own. <see cref="MSTestRegistration.None"/> for a library or classic suite.
+    /// </summary>
+    public static MSTestRegistration MSTestRegistrationOf(string dll)
     {
         try
         {
             using var pe = new PEReader(File.OpenRead(dll));
             if (pe.PEHeaders.CorHeader is not { EntryPointTokenOrRelativeVirtualAddress: not 0 })
             {
-                return false;
+                return MSTestRegistration.None;
             }
 
             var md = pe.GetMetadataReader();
-            return md.MemberReferences.Any(h =>
+            var found = MSTestRegistration.None;
+            foreach (var h in md.MemberReferences)
             {
                 var member = md.GetMemberReference(h);
                 if (member.Parent.Kind != HandleKind.TypeReference)
                 {
-                    return false;
+                    continue;
                 }
 
                 var type = md.GetTypeReference((TypeReferenceHandle)member.Parent);
-                return type.ResolutionScope.Kind == HandleKind.AssemblyReference
-                    && md.GetString(md.GetAssemblyReference((AssemblyReferenceHandle)type.ResolutionScope).Name)
-                        is "MSTest.TestAdapter" or "Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter"
-                    && md.GetString(type.Namespace) == "Microsoft.VisualStudio.TestTools.UnitTesting"
-                    && (md.GetString(type.Name), md.GetString(member.Name))
-                        is ("TestingPlatformBuilderHook", "AddExtensions") or ("TestApplicationBuilderExtensions", "AddMSTest");
-            });
+                if (type.ResolutionScope.Kind != HandleKind.AssemblyReference
+                    || md.GetString(md.GetAssemblyReference((AssemblyReferenceHandle)type.ResolutionScope).Name)
+                        is not ("MSTest.TestAdapter" or "Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter")
+                    || md.GetString(type.Namespace) != "Microsoft.VisualStudio.TestTools.UnitTesting")
+                {
+                    continue;
+                }
+
+                switch ((md.GetString(type.Name), md.GetString(member.Name)))
+                {
+                    case ("TestApplicationBuilderExtensions", "AddMSTest"):
+                        return MSTestRegistration.Custom;
+                    case ("TestingPlatformBuilderHook", "AddExtensions"):
+                        found = MSTestRegistration.Hook;
+                        break;
+                }
+            }
+
+            return found;
         }
         catch (Exception e) when (e is IOException or BadImageFormatException or InvalidOperationException
             or UnauthorizedAccessException)
         {
-            return false;
+            return MSTestRegistration.None;
         }
     }
 
@@ -70,4 +87,13 @@ internal static class AssemblyAttributes
 
         return values;
     }
+}
+
+internal enum MSTestRegistration
+{
+    None,
+    /// <summary>The adapter's own hook, which registers the app's assembly.</summary>
+    Hook,
+    /// <summary>A direct <c>AddMSTest</c> call, whose assembly list only the app's own code knows.</summary>
+    Custom
 }

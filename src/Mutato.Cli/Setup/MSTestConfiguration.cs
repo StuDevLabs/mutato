@@ -9,8 +9,25 @@ namespace Mutato.Cli.Setup;
 
 internal sealed record MSTestConfiguration(
     string TestConfig, string? RunSettings, string? SourceRunSettings, string? InlineSettingsHash, string? Filter,
-    IReadOnlyDictionary<string, string> EnvironmentVariables)
+    IReadOnlyDictionary<string, string> EnvironmentVariables, int? MinimumExpectedTests,
+    IReadOnlyList<string> DroppedOptions)
 {
+    /// <summary>The testconfig.json command-line options a worker keeps: the platform's own that change neither which
+    /// tests run nor what an exit code means, and MSTest's. Every other one belongs to an extension the worker doesn't
+    /// load (TRX, coverage, dumps, retry), and MTP would refuse it; filter, settings and the test-count limits are
+    /// taken out and handled apart.</summary>
+    private static readonly HashSet<string> KeptOptions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "test-parameter",
+        "results-directory",
+        "no-banner",
+        "diagnostic",
+        "diagnostic-file-prefix",
+        "diagnostic-output-directory",
+        "diagnostic-verbosity",
+        "diagnostic-synchronous-write"
+    };
+
     private const string InlineSettingsVariable = "TESTINGPLATFORM_EXPERIMENTAL_VSTEST_RUNSETTINGS";
     private const string SettingsFileVariable = "TESTINGPLATFORM_VSTESTBRIDGE_RUNSETTINGS_FILE";
 
@@ -92,16 +109,28 @@ internal sealed record MSTestConfiguration(
             filter = string.IsNullOrEmpty(filter) ? classes : $"({filter})&({classes})";
         }
 
+        // A floor on the tests a run executes holds for the whole suite, never for a rerun of a few: the baseline
+        // checks it (when it runs the whole suite), the workers' runs don't.
+        var minimum = options?["minimum-expected-tests"] is { } floor
+            ? int.Parse(OptionValue(floor)!, System.Globalization.CultureInfo.InvariantCulture)
+            : (int?)null;
         options?.Remove("filter");
         options?.Remove("settings");
+        options?.Remove("minimum-expected-tests");
         // The native failure limit sets process-wide adapter state that would stop later warm runs.
         options?.Remove("maximum-failed-tests");
+        var dropped = new List<string>();
+        foreach (var name in options?.Select(o => o.Key).Where(k => !KeptOptions.Contains(k)).ToList() ?? [])
+        {
+            dropped.Add(name);
+            options!.Remove(name);
+        }
 
         var stagedConfig = RunTemp.Current.NewFile("mstest-testconfig");
         File.WriteAllText(stagedConfig, config.ToJsonString());
         return new MSTestConfiguration(stagedConfig, stagedSettings, settings,
             string.IsNullOrEmpty(inline) ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(inline))),
-            filter, environment);
+            filter, environment, minimum, dropped);
 
         void AddVariable(string name, string value)
         {
@@ -127,5 +156,11 @@ internal sealed record MSTestConfiguration(
     }
 
     private static string? OptionValue(JsonNode? node) =>
-        (node is JsonArray { Count: 1 } values ? values[0] : node)?.GetValue<string>();
+        (node is JsonArray { Count: 1 } values ? values[0] : node) switch
+        {
+            null => null,
+            JsonValue value when value.TryGetValue<string>(out var text) => text,
+            JsonValue value => value.ToJsonString(),
+            var other => other.GetValue<string>(),
+        };
 }

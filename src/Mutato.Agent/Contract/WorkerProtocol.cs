@@ -641,4 +641,17 @@ internal static class WorkerExit
     /// <summary>The worker's last words when discovery came back empty, which the parent reads to say so plainly
     /// instead of "worker failed to start".</summary>
     public const string DiscoveredNoTests = "discovered 0 tests in ";
+
+    /// <summary>The test runner gave no usable result for a reason that isn't the mutant's (it refused its arguments,
+    /// or exited with a code the host can't read): the parent stops the run and says why instead of scoring a kill.
+    /// </summary>
+    public const int HostError = 86;
+
+    /// <summary>What precedes the reason on the worker's stderr when it exits <see cref="HostError"/>.</summary>
+    public const string HostErrorLine = "mutato-host-error: ";
+
+    /// <summary>What the parent says when a worker exits <see cref="HostError"/>, with the reason it gave.</summary>
+    public static string HostErrorRefusal(string? reason) =>
+        "the test runner gave no usable result for a reason that isn't the mutant's, so the run stopped: "
+        + (reason ?? "the worker gave no reason");
 }

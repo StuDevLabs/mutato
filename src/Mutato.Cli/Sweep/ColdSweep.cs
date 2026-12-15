@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Threading.Channels;
 using Mutato.Cli.History;
+using Mutato.Cli.Infra;
 using Mutato.Cli.Model;
 using Mutato.Cli.Presentation;
 using Mutato.Cli.Tracing;
@@ -244,6 +245,7 @@ internal static class ColdSweep
                     var suiteFinished = false;
                     (int Passed, int Failed)? testsRun = null;
                     string? stallLine = null;
+                    string? hostError = null;
                     var se = Task.Run(async () =>
                     {
                         try
@@ -281,6 +283,13 @@ internal static class ColdSweep
                                     lock (killerGate)
                                     {
                                         stallLine = line;
+                                    }
+                                }
+                                else if (line.StartsWith(WorkerExit.HostErrorLine, StringComparison.Ordinal))
+                                {
+                                    lock (killerGate)
+                                    {
+                                        hostError = line[WorkerExit.HostErrorLine.Length..];
                                     }
                                 }
                             }
@@ -353,6 +362,17 @@ internal static class ColdSweep
                             ? new SnapshotKill(m, snapshotFailures.ToList(), suiteFinished)
                             : null;
                     }
+                    if (viaWorker && reading.ExitCode == WorkerExit.HostError && !abort.IsCancellationRequested)
+                    {
+                        string? reason;
+                        lock (killerGate)
+                        {
+                            reason = hostError;
+                        }
+
+                        throw ExitException.Refused(WorkerExit.HostErrorRefusal(reason));
+                    }
+
                     var verdict = ColdDecision.Settle(
                         reading with { Killer = named is { } k ? (k.Uid, k.Detail) : null },
                         budget);

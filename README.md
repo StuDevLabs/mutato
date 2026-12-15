@@ -307,8 +307,11 @@ variables. MSTest itself rejects configuring its settings in both formats at onc
 combines `--test-class` with a configured MSTest filter and runs tests serially *within* each
 worker for coverage attribution; `--workers` still controls concurrency across mutants.
 It ignores MTP's `maximum-failed-tests` setting because MSTest's native stop would also
-stop subsequent runs in the same worker. Cold one-shots use Mutato's existing first-failure
-handling. Mutato registers MSTest, not the test app's optional retry, coverage or reporting extensions.
+stop subsequent runs in the same worker, and checks `minimum-expected-tests` only on the
+baseline, and only when no `--test-class` selection narrows it. Cold one-shots use Mutato's existing first-failure
+handling. Mutato registers MSTest, not the test app's optional retry, coverage or reporting extensions, so it
+leaves out their `commandLineOptions` (such as `report-trx`) and names them at setup. An app that calls
+`AddMSTest` itself is refused: its assembly list is the app's own code, which Mutato doesn't run.
 
 ### Run history
 

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Mutato.Cli.Infra;
 using Mutato.Cli.Model;
 using Mutato.Cli.Tracing;
 using Mutato.Cli.Verdicts;
@@ -936,6 +937,14 @@ internal sealed partial class WarmSweep
                 span?.Stop();
                 lane.Worker.Kill("abort");
                 return AfterRead.EndLane;
+            }
+
+            if (lane.Worker.ExitCodeWithin(WarmKills.CrashExitWaitMs) == WorkerExit.HostError)
+            {
+                var stderr = await lane.Worker.StderrTailAsync();
+                var reason = stderr?.Split('\n').Select(l => l.Trim())
+                    .FirstOrDefault(l => l.StartsWith(WorkerExit.HostErrorLine, StringComparison.Ordinal))?[WorkerExit.HostErrorLine.Length..];
+                throw ExitException.Refused(WorkerExit.HostErrorRefusal(reason));
             }
 
             var unanswered = MutantDecision.SettleUnanswered(
