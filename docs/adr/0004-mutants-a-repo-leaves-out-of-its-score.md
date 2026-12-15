@@ -130,6 +130,9 @@ naturally in C#. Where it differs from the `Stryker` spelling:
 - **End-of-line comments.** The comment covers the innermost statement or member declaration that ends on its
   line, and everything inside it. If no statement ends there (the comment follows an opening `{`), it disables
   nothing and gets a warning that suggests `once` on the line above.
+- **Switching a comment from `Stryker` to `mutation` is a rewrite, not a rename.** The names change (Stryker's
+  `Equality` becomes `equality, comparison`), and an end-of-line `Stryker` comment that was aimed at the next line
+  moves onto that line. mutato doesn't translate comments; a repo switches when it wants the new grammar.
 - **One vocabulary per spelling.** The two tools use the same names for different sets: Stryker's `Equality`
   includes `<` and `>=`, and mutato's doesn't. So each spelling takes one tool's names, with no guessing. The
   `mutation` spelling uses mutato's, because those are the names its config and report already use.
