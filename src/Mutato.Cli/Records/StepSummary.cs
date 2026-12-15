@@ -1,0 +1,292 @@
+using System.Globalization;
+using System.Text;
+using Mutato.Cli.Model;
+using Mutato.Cli.Presentation;
+using Mutato.Cli.Verdicts;
+
+namespace Mutato.Cli.Records;
+
+/// <summary>
+/// The run's section of a GitHub Actions job summary, in GitHub-flavoured Markdown: the score as the console grades
+/// it, the verdict counts, then the surviving mutants with links to their lines and a score per file, both folded.
+/// GitHub refuses a step's summary over 1 MiB, so a section that would push the file past it drops its tables, then
+/// everything but the headline.
+/// </summary>
+internal static class StepSummary
+{
+    public const long MaxBytes = 1024 * 1024;
+
+    /// <summary>Where the summary's tip sends a reader whose workflow doesn't let the report be uploaded.</summary>
+    public const string UploadDocsUrl = "https://mutato.dev/docs/ci/#the-report-as-an-artifact";
+
+    private const int SurvivorRows = 100;
+    private const int FewSurvivorRows = 20;
+    private const int OpenSurvivors = 10;
+    private const int FileRows = 200;
+    private const int CodeChars = 80;
+
+    private enum Detail
+    {
+        Full,
+        Brief,
+        Headline,
+    }
+
+    /// <param name="room">The bytes the summary file has left before GitHub's limit.</param>
+    /// <param name="reportUrl">The uploaded HTML report, linked from the heading.</param>
+    /// <param name="uploadTip">Whether to say how to have the report uploaded.</param>
+    /// <returns>The section, or null when not even its headline fits.</returns>
+    public static string? Render(RunOutcome outcome, RunSummary summary, string target, Func<Mutant, string>? targetOf,
+        GitHubActionsRun gh, string? reportUrl, bool uploadTip, long room)
+    {
+        foreach (var detail in new[] { Detail.Full, Detail.Brief, Detail.Headline })
+        {
+            var text = Render(outcome, summary, target, targetOf, gh, reportUrl, uploadTip, detail);
+            if (Encoding.UTF8.GetByteCount(text) <= room)
+            {
+                return text;
+            }
+        }
+
+        return null;
+    }
+
+    private static string Render(RunOutcome outcome, RunSummary s, string target, Func<Mutant, string>? targetOf,
+        GitHubActionsRun gh, string? reportUrl, bool uploadTip, Detail detail)
+    {
+        var md = new StringBuilder();
+        var (color, verdict) = SummaryRenderer.ScoreStyle(s);
+        var (score, measured) = SummaryRenderer.MeasuredScore(s);
+        var scoreText = measured ? $"{Pct(score)}{(verdict.Length > 0 ? $" · {verdict}" : "")}" : verdict;
+        var link = reportUrl is null ? "" : $" · [View report]({reportUrl})";
+        md.Append($"### {Dot(color)} Mutato: {Cell(scoreText)} — {Cell(target)}{link}")
+            .AppendLine()
+            .AppendLine();
+
+        var counts = new List<string>
+        {
+            $"**{N(s.Killed)}** killed{Timeouts(s)}",
+            $"**{N(s.Survived)}** survived",
+            $"**{N(s.NoCoverage)}** no coverage",
+        };
+        if (s.Unverified > 0)
+        {
+            counts.Add($"{N(s.Unverified)} unverified (not in the score)");
+        }
+        md.Append($"**{N(outcome.Scored)}** mutants in **{Duration(s.TotalS)}**: {string.Join(" · ", counts)}")
+            .AppendLine();
+        if (s.Aborted)
+        {
+            md.AppendLine()
+                .Append(
+                    $"> [!WARNING]\n> The run was aborted: {N(outcome.Pending)} of {N(outcome.Scored)} mutants were never scored.")
+                .AppendLine();
+        }
+
+        if (detail != Detail.Headline)
+        {
+            if (targetOf is not null)
+            {
+                AppendTargets(md, outcome, targetOf, scored: s.SystemicHardKills == 0);
+            }
+            AppendSurvivors(md, outcome, gh, detail == Detail.Full ? SurvivorRows : FewSurvivorRows, reportUrl);
+            if (detail == Detail.Full)
+            {
+                AppendFiles(md, outcome, gh, scored: s.SystemicHardKills == 0);
+            }
+        }
+
+        if (uploadTip)
+        {
+            md.AppendLine()
+                .Append(
+                    $"> [!TIP]\n> Add one step to the workflow to have the HTML report uploaded as an artifact and linked here: [how]({UploadDocsUrl}).")
+                .AppendLine();
+        }
+
+        return md.AppendLine().ToString();
+    }
+
+    private static void AppendTargets(StringBuilder md, RunOutcome outcome, Func<Mutant, string> targetOf,
+        bool scored)
+    {
+        md.AppendLine()
+            .AppendLine("| Target | Score | Killed | Survived | No coverage |")
+            .AppendLine("| --- | ---: | ---: | ---: | ---: |");
+        foreach (var group in outcome.Catalog.GroupBy(targetOf).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var o = RunOutcome.From(group.ToList(), outcome.Verdicts, outcome.FirstTouchLeftWarm);
+            md.Append(
+                    $"| {Cell(group.Key)} | {Score(o.Killed, o.Survived, o.NoCoverage, scored)} | {N(o.Killed)} | {N(o.Survived)} | {N(o.NoCoverage)} |")
+                .AppendLine();
+        }
+    }
+
+    private static void AppendSurvivors(StringBuilder md, RunOutcome outcome, GitHubActionsRun gh, int rows,
+        string? reportUrl)
+    {
+        var survivors = outcome.Survivors
+            .OrderBy(m => m.Source?.File ?? m.DeclaringType, StringComparer.Ordinal)
+            .ThenBy(m => m.Source?.StartLine ?? 0)
+            .ThenBy(m => m.Id)
+            .ToList();
+        if (survivors.Count == 0)
+        {
+            return;
+        }
+
+        md.AppendLine()
+            .AppendLine(survivors.Count <= OpenSurvivors ? "<details open>" : "<details>")
+            .Append(
+                $"<summary>{N(survivors.Count)} surviving mutant{(survivors.Count == 1 ? "" : "s")}: changes no test noticed</summary>")
+            .AppendLine()
+            .AppendLine()
+            .AppendLine("| Where | Change | Operator |")
+            .AppendLine("| --- | --- | --- |");
+        foreach (var m in survivors.Take(rows))
+        {
+            md.Append($"| {Where(m, gh)} | {Change(m)} | {Cell(m.Operator)} |")
+                .AppendLine();
+        }
+        if (survivors.Count > rows)
+        {
+            var report = reportUrl is null ? "the HTML report" : $"[the report]({reportUrl})";
+            md.AppendLine()
+                .Append($"…and {N(survivors.Count - rows)} more in {report}.")
+                .AppendLine();
+        }
+        md.AppendLine()
+            .AppendLine("</details>");
+    }
+
+    private static void AppendFiles(StringBuilder md, RunOutcome outcome, GitHubActionsRun gh, bool scored)
+    {
+        var files = outcome.Catalog
+            .Where(m => !m.IsData && m.Source is not null)
+            .GroupBy(m => m.Source!.File)
+            .Select(g =>
+            {
+                var o = RunOutcome.From(g.ToList(), outcome.Verdicts, outcome.FirstTouchLeftWarm);
+                return (File: g.Key, o.Killed, o.Survived, o.NoCoverage);
+            })
+            .Where(f => f.Killed + f.Survived + f.NoCoverage > 0)
+            .OrderBy(f => (double)f.Killed / (f.Killed + f.Survived + f.NoCoverage))
+            .ThenBy(f => f.File, StringComparer.Ordinal)
+            .ToList();
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        md.AppendLine()
+            .AppendLine("<details>")
+            .AppendLine("<summary>Score by file, lowest first</summary>")
+            .AppendLine()
+            .AppendLine("| File | Score | Killed | Survived | No coverage |")
+            .AppendLine("| --- | ---: | ---: | ---: | ---: |");
+        foreach (var f in files.Take(FileRows))
+        {
+            md.Append(
+                    $"| {Cell(Relative(f.File, gh))} | {Score(f.Killed, f.Survived, f.NoCoverage, scored)} | {N(f.Killed)} | {N(f.Survived)} | {N(f.NoCoverage)} |")
+                .AppendLine();
+        }
+        if (files.Count > FileRows)
+        {
+            md.AppendLine()
+                .Append($"…and {N(files.Count - FileRows)} more files.")
+                .AppendLine();
+        }
+        md.AppendLine()
+            .AppendLine("</details>");
+    }
+
+    private static string Where(Mutant m, GitHubActionsRun gh)
+    {
+        if (m.Source is not { } src)
+        {
+            return Cell(m.Location);
+        }
+
+        var text = Cell($"{Relative(src.File, gh)}:{src.StartLine}");
+        return gh.SourceUrl(src.File, src.StartLine) is { } url ? $"[{text}]({url})" : text;
+    }
+
+    /// <summary>The mutated code as the rewriter replaced it, or the operator's symbol where the span runs over a line.
+    /// </summary>
+    private static string Change(Mutant m)
+    {
+        if (m.Source is { StartLine: var start, EndLine: var end } src && start == end && m.Replacement is { } after)
+        {
+            var before = src.SpanText.Trim();
+            return after.Length == 0
+                ? $"{Code(before)} removed"
+                : $"{Code(before)} → {Code(after.Trim())}";
+        }
+
+        return Code(m.Symbol);
+    }
+
+    private static string Relative(string file, GitHubActionsRun gh)
+    {
+        var relative = Path.GetRelativePath(gh.Workspace ?? Directory.GetCurrentDirectory(), file);
+        return relative.StartsWith("..", StringComparison.Ordinal) ? file : relative.Replace('\\', '/');
+    }
+
+    private static string Code(string text)
+    {
+        var flat = string.Join(' ', text.Split((char[])['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries));
+        if (flat.Length > CodeChars)
+        {
+            flat = flat[..(CodeChars - 1)] + "…";
+        }
+
+        return $"<code>{Cell(flat)}</code>";
+    }
+
+    /// <summary>Text made safe for a Markdown table cell and link text: the characters HTML reads as markup, and the
+    /// pipes, brackets and line breaks that would end the cell or the link, spelt as entities. Everything else, accented
+    /// identifiers included, stays as it is.</summary>
+    internal static string Cell(string text) => text
+        .Replace("&", "&amp;", StringComparison.Ordinal)
+        .Replace("<", "&lt;", StringComparison.Ordinal)
+        .Replace(">", "&gt;", StringComparison.Ordinal)
+        .Replace("|", "&#124;", StringComparison.Ordinal)
+        .Replace("[", "&#91;", StringComparison.Ordinal)
+        .Replace("]", "&#93;", StringComparison.Ordinal)
+        .Replace("\r", "", StringComparison.Ordinal)
+        .Replace("\n", " ", StringComparison.Ordinal);
+
+    /// <summary>A row's score, or a dash where there is none: no mutants, or a run whose kills measure nothing
+    /// (every warm run hard-killed with no test running).</summary>
+    private static string Score(int killed, int survived, int noCoverage, bool scored)
+    {
+        var denom = killed + survived + noCoverage;
+        return denom == 0 || !scored ? "—" : Pct(100.0 * killed / denom);
+    }
+
+    private static string Pct(double score) => score.ToString("F1", CultureInfo.InvariantCulture) + "%";
+
+    private static string Timeouts(RunSummary s) =>
+        s.TimeoutCoop + s.TimeoutHard is > 0 and var n ? $" ({N(n)} by timeout)" : "";
+
+    private static string N(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
+
+    /// <summary>The console's grade colour as a coloured circle.</summary>
+    private static string Dot(string color) => color switch
+    {
+        "green" => "🟢",
+        "red" => "🔴",
+        "dim" => "⚪",
+        _ => "🟡",
+    };
+
+    internal static string Duration(double seconds)
+    {
+        var t = TimeSpan.FromSeconds(Math.Max(0, Math.Round(seconds)));
+        return t.TotalHours >= 1
+            ? string.Create(CultureInfo.InvariantCulture, $"{(int)t.TotalHours}h {t.Minutes}m")
+            : t.TotalMinutes >= 1
+                ? string.Create(CultureInfo.InvariantCulture, $"{t.Minutes}m {t.Seconds}s")
+                : string.Create(CultureInfo.InvariantCulture, $"{t.Seconds}s");
+    }
+}

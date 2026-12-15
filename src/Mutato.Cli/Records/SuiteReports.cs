@@ -104,7 +104,8 @@ internal static class SuiteReports
             Tests: new ReportTests(scored.ToDictionary(s => s.Name, s => (IReadOnlyList<ReportTest>)s.Coverage.Data
                 .TestsForReport(
                     catalog.Where(s.Suite.Considers).Select(m => s.Suite.Ledger[m.Id].KilledBy).OfType<string>(),
-                    several ? s.Name : null)))));
+                    several ? s.Name : null))),
+            GitHub: GitHubActionsRun.Current()));
         if (targets.Count > 1)
         {
             ReportTargets(ui, targets, outcome, scored: stats.Runs.SystemicHardKills == 0);

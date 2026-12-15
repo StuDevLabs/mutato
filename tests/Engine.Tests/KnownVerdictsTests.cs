@@ -27,7 +27,7 @@ public class KnownVerdictsTests
         var report = Path.Combine(scratch, "report.json");
         var fx = Harness.Fixture("KnownVerdicts");
 
-        // Pose as a GitHub Actions job (see the job-summary assertion at the end). mutato's own
+        // Pose as a GitHub Actions job (see the job-summary assertion at the end). mutato's console
         // output is unaffected: it reads CI, not GITHUB_ACTIONS, and the harness forces --plain.
         var stepSummary = Path.Combine(scratch, "gh-step-summary.md");
         File.WriteAllText(stepSummary, "");
@@ -109,13 +109,14 @@ public class KnownVerdictsTests
             .Because("expectation file lost its survivors — fixture degenerate");
         await Assert.That(r.ExitCode).IsEqualTo(0);
 
-        // Piggybacked: no test host may write to the GitHub Actions job summary. TUnit's
+        // Piggybacked: the job summary holds mutato's one section and nothing a test host wrote. TUnit's
         // GitHubReporter appends a section per run and this fixture kills mutants by design, so
         // an unscrubbed GITHUB_STEP_SUMMARY turns a green job into a wall of red "❌ 1 failed"
         // — the mutants doing their job, misread as a broken build. See TestHostEnv.Scrub.
         var summaryText = File.ReadAllText(stepSummary);
-        await Assert.That(summaryText).IsEmpty().Because(
-            "a test host wrote to $GITHUB_STEP_SUMMARY:\n" + summaryText);
+        var headings = summaryText.Split('\n').Where(l => l.StartsWith('#')).ToList();
+        await Assert.That(headings.Count == 1 && headings[0].Contains(" Mutato: ", StringComparison.Ordinal))
+            .IsTrue().Because("$GITHUB_STEP_SUMMARY should hold only mutato's section:\n" + summaryText);
 
         // Same again for the report aggregate: a sidecar dropped here by a spawned host is a
         // fixture suite (killed mutants and all) folded into CI's merged HTML report.

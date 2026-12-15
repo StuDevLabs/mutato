@@ -47,6 +47,9 @@ internal static class TestHostEnv
         // we want, renders as a red "❌ <suite> — 1 failed". The job passes and its summary reads
         // like a failure. Drop the sink: the run's own report is mutato's summary.
         psi.Environment.Remove("GITHUB_STEP_SUMMARY");
+        // The token a workflow exports so mutato can upload its report would let a framework upload one per mutant.
+        psi.Environment.Remove("ACTIONS_RUNTIME_TOKEN");
+        psi.Environment.Remove("ACTIONS_RESULTS_URL");
 
         // The same misread, one layer down. TUnit writes a JSON sidecar next to its HTML report
         // and — when pointed at a directory shared by sibling test processes — merges every

@@ -352,6 +352,13 @@ Each run saves under a unique key (GitHub caches are immutable) and the next res
 cache from its own branch, falling back to the default branch. See
 [mutato.dev/docs/configuration#run-history](https://mutato.dev/docs/configuration#run-history).
 
+### GitHub Actions job summary
+
+In GitHub Actions a run writes its score, its counts, the surviving mutants (linked to their lines) and a score per
+file into the job summary, with nothing to configure. One `actions/github-script` step before it also has the HTML
+report uploaded as an artifact and linked from there. See
+[mutato.dev/docs/ci](https://mutato.dev/docs/ci/).
+
 ### Exit codes
 
 Survivors are normal mutation-testing output, not a failure: a completed run exits `0` regardless

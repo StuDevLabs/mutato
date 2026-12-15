@@ -42,7 +42,7 @@ internal static class RunReport
             ?? scans.FirstOrDefault(f => f.Remembered is not null)
             ?? scans[0];
         ui.Verdicts(outcome);
-        ui.Summary(new RunSummary(
+        var summary = new RunSummary(
             Scored: outcome.Scored, Killed: outcome.Killed, TimeoutCoop: sweep.Runs.TimeoutKilled, TimeoutHard: sweep.Runs.CrashKilled,
             Survived: outcome.Survived, NoCoverage: outcome.NoCoverage,
             Score: outcome.Score, ThresholdBreak: plan.ThresholdBreak, ThresholdHigh: plan.Config.Thresholds?.High,
@@ -75,7 +75,8 @@ internal static class RunReport
             Unverified: outcome.Unverified,
             Leak: failing is [{ Leak: { } leak }] ? leak : null,
             SystemicHardKills: sweep.Runs.SystemicHardKills,
-            Alone: sweep.Alone));
+            Alone: sweep.Alone);
+        ui.Summary(summary);
         if (ctx.Audit is { Clean: false } bad)
         {
             // Name the mutants. "Some verdicts are unreliable" is not actionable; "these ones flipped,
@@ -294,6 +295,10 @@ internal static class RunReport
                     : null));
             RunReporter.Current?.ReportWritten(hf);
         }
+        if (ctx.GitHub is { } gh)
+        {
+            WriteGitHub(ui, gh, outcome, summary, ctx, htmlPath);
+        }
         // A detached run also keeps every mutant in a form its queries read: handle, change, verdict, tests.
         if (RunReporter.Current is { } reporter)
         {
@@ -321,6 +326,51 @@ internal static class RunReport
             : ExitCodes.IsBelowBreak(outcome.Killed, outcome.Survived, outcome.NoCoverage, thresholdBreak,
                 outcome.Unverified) ? ExitCodes.BelowBreak
                 : ExitCodes.Completed;
+
+    /// <summary>The HTML report as an artifact of the workflow run, when the workflow lets the step upload one, and
+    /// the run's section of the job summary, linking it.</summary>
+    private static void WriteGitHub(RunUi ui, GitHubActionsRun gh, RunOutcome outcome, RunSummary summary,
+        ReportContext ctx, string? htmlPath)
+    {
+        string? reportUrl = null;
+        if (htmlPath is not null && gh.CanUpload)
+        {
+            var uploaded = ArtifactUpload.Upload(htmlPath, gh.RuntimeToken!, gh.ResultsUrl!, ctx.Plan.Time);
+            if (uploaded.ArtifactId is { } id)
+            {
+                reportUrl = gh.ArtifactUrl(id);
+                ui.Report($"  artifact  : {reportUrl ?? $"the HTML report, artifact {id}"}");
+            }
+            else
+            {
+                ui.Report($"  note      : the HTML report wasn't uploaded as an artifact: {uploaded.Failure}");
+            }
+        }
+
+        if (!gh.WritesSummary)
+        {
+            return;
+        }
+
+        var file = gh.StepSummary!;
+        var room = StepSummary.MaxBytes - (File.Exists(file) ? new FileInfo(file).Length : 0);
+        var section = StepSummary.Render(outcome, summary, ctx.TargetFileName, ctx.TargetOf, gh, reportUrl,
+            uploadTip: htmlPath is not null && !gh.UploadOff && !gh.CanUpload, room);
+        if (section is null)
+        {
+            ui.Report("  note      : no room left in the GitHub job summary (1 MiB a step) for the run's section");
+            return;
+        }
+
+        try
+        {
+            File.AppendAllText(file, section);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            ui.Report($"  note      : couldn't write the GitHub job summary: {e.Message}");
+        }
+    }
 
     private static void WriteArtifact(string path, string content)
     {

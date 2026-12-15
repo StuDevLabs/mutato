@@ -287,4 +287,12 @@ internal static class EnvKnobs
         "MUTATO_MASCOT",
         KnobKind.UserOption,
         "--mascot's default: auto, always or never");
+    public static readonly Knob NoGitHubSummary = new(
+        "MUTATO_NO_GITHUB_SUMMARY",
+        KnobKind.UserOption,
+        "Set, a run in GitHub Actions writes no section to the job summary");
+    public static readonly Knob NoArtifactUpload = new(
+        "MUTATO_NO_ARTIFACT_UPLOAD",
+        KnobKind.UserOption,
+        "Set, a run in GitHub Actions doesn't upload the HTML report as an artifact");
 }
