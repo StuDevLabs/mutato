@@ -9,14 +9,16 @@ sealed partial class SchemataRewriter
     // Conditional forcing — replace a condition with `true` and with `false`, the C#
     // half of fsc-mutato's gated row and the same category name. Every site carries its
     // sub-shape in the symbol (`force ternary false (bare)`), because each sub-shape is
-    // decided on its own (docs/wayfinder/FORCE-CONDITIONALS.md). ONE sub-shape is default-on: a ternary whose
-    // condition is a bare bool (`ctx.IsInList ? a : b`). No shipped operator offers any
-    // mutant there, its survivors run at the shipped set's rate and half are plain test gaps.
+    // decided on its own (docs/wayfinder/FORCE-CONDITIONALS.md). TWO sub-shapes are default-on,
+    // both over a bare bool: a ternary (`ctx.IsInList ? a : b`) and an `if`/`else`, its
+    // statement spelling. No shipped operator offers any mutant there, their survivors run at
+    // the shipped set's rate and about half are plain test gaps.
+    // The else-less `if` over a bare bool has a flag of its own (--bare-if-conditions): it is
+    // where Stryker's negate-condition reaches most often, but forced false it skips a lone body
+    // (a cancellation poll's `yield break`, a log call) that suites rarely observe.
     // Every other sub-shape stays behind --force-conditionals: a comparison, negation,
-    // pattern or compound condition already has its own mutants at the site, and the `if`
-    // and loop sub-shapes failed on rate or composition. The bare-bool `if` and `if`/`else`
-    // also have a flag of their own (--bare-if-conditions): they are the sites Stryker's
-    // negate-condition reaches, and they need not bring the noisier kinds along.
+    // pattern or compound condition already has its own mutants at the site, and the loop
+    // sub-shapes failed on rate or composition.
     //
     // Loops are forced FALSE only. A loop forced true never exits on its own; the loop guard
     // the second pass weaves in is what ends it, so its kill says nothing about any assertion
@@ -70,8 +72,8 @@ sealed partial class SchemataRewriter
     {
         var kind = ConditionKind(Unparenthesize(cond));
         var on = _gated.Contains(GatedOperator.ForceConditionals)
-            || kind == "bare" && (site == "ternary"
-                || site is "if" or "if-else" && _gated.Contains(GatedOperator.BareIfConditions));
+            || kind == "bare" && (site is "ternary" or "if-else"
+                || site == "if" && _gated.Contains(GatedOperator.BareIfConditions));
         if (!on || !ExprMutable(cond)
             || _model.GetTypeInfo(cond).Type?.SpecialType != SpecialType.System_Boolean
             || _model.GetConstantValue(cond).HasValue

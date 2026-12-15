@@ -10,8 +10,8 @@ namespace Rewriter.Tests;
 /// <c>if</c>/<c>else</c>, loop) and WHAT it is (bare bool, comparison, pattern, negation,
 /// compound). Three properties are pinned:
 ///
-/// 1. <b>It is closed by default</b>, except for the one sub-shape measured
-///    default-on: a ternary whose condition is a bare bool.
+/// 1. <b>It is closed by default</b>, except for the two sub-shapes measured
+///    default-on: a ternary and an <c>if</c>/<c>else</c> whose condition is a bare bool.
 /// 2. <b>One site, one operator.</b> Force-false on an else-less jump-bodied <c>if</c> is
 ///    guard removal and is never offered here; loops are forced false only.
 /// 3. <b>Refusals are compiled.</b> A constant condition (reachability), a declaring
@@ -100,9 +100,9 @@ public class ForceConditionalsTests
         r.In(method).Where(m => m.Category == "ForcedConditional").Select(m => m.Symbol).Order().ToArray();
 
     [Test]
-    public async Task Only_the_bare_bool_ternary_is_forced_with_the_gate_closed()
+    public async Task Only_the_bare_bool_ternary_and_if_else_are_forced_with_the_gate_closed()
     {
-        // The one default-on sub-shape (docs/wayfinder/FORCE-CONDITIONALS.md): every other
+        // The default-on sub-shapes (docs/wayfinder/FORCE-CONDITIONALS.md): every other
         // site is gated, and a gated row must never turn itself on.
         var closed = Snippets.Rewrite(Shapes);
         await Snippets.AssertMutatedCompiles(closed);
@@ -110,6 +110,8 @@ public class ForceConditionalsTests
             .Select(m => $"{m.MethodName}: {m.Symbol}").Order().ToArray();
         await Assert.That(rows).IsEquivalentTo(new[]
         {
+            "Either: force if-else false (bare)",
+            "Either: force if-else true (bare)",
             "Para: force ternary false (bare)",
             "Para: force ternary true (bare)",
         }).Because(closed.Dump());
@@ -121,9 +123,9 @@ public class ForceConditionalsTests
     [Test]
     public async Task The_bare_if_gate_opens_only_bare_bool_if_conditions()
     {
-        // --bare-if-conditions is the bare-bool slice of --force-conditionals: an `if` or
-        // `if`/`else` whose condition no shipped operator mutates. Comparison, negation,
-        // pattern and compound conditions and loops stay behind the wider flag.
+        // --bare-if-conditions opens the else-less `if` over a bare bool, the bare-bool site the
+        // default leaves closed. Comparison, negation, pattern and compound conditions and
+        // loops stay behind --force-conditionals.
         var r = Snippets.Rewrite(Shapes, gated: [GatedOperator.BareIfConditions]);
         await Snippets.AssertMutatedCompiles(r);
         var rows = r.Catalog.Where(m => m.Category == "ForcedConditional")
