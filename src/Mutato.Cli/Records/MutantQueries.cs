@@ -1,7 +1,6 @@
 using System.Text.Json.Serialization;
 using Mutato.Cli.Model;
 using Mutato.Cli.Scope;
-using Mutato.Cli.Setup;
 
 namespace Mutato.Cli.Records;
 
@@ -292,7 +291,8 @@ internal static class MutantQueries
                 + "handles on their own, naming the run");
         }
         var source = hits[0].Status;
-        var files = RecheckFiles(source.Args, hits.Select(h => h.Mutant.File), repoDir);
+        var files = RecheckFiles(source.Files ?? string.Join(',', FilesFlags(source.Args)),
+            hits.Select(h => h.Mutant.File), repoDir);
         var target = new RecheckTarget
         {
             OfRun = source.Id,
@@ -328,20 +328,12 @@ internal static class MutantQueries
     }
 
     /// <summary>The <c>--files</c> a recheck of mutants in <paramref name="mutantFiles"/> (paths from
-    /// <paramref name="repoDir"/>) takes: each file by its path, narrowed to the line range of each of the run's
-    /// <c>--files</c> entries that matches it, so the recheck keeps the run's selectors. The run's entries are its
-    /// flags', or with none its config's, which the recheck's own <c>--files</c> would otherwise replace.</summary>
-    internal static string RecheckFiles(IReadOnlyList<string> args, IEnumerable<string> mutantFiles, string repoDir)
+    /// <paramref name="repoDir"/>) takes: each file by its path, narrowed to the line range of each entry of the run's
+    /// own <c>--files</c> (<paramref name="runFiles"/>, from its flags or its config) that matches it, so the recheck
+    /// keeps the run's selectors.</summary>
+    internal static string RecheckFiles(string? runFiles, IEnumerable<string> mutantFiles, string repoDir)
     {
-        var flags = string.Join(',', FilesFlags(args));
-        if (flags.Length == 0 && MutationConfig.Peek(ConfigFlag(args), repoDir).Config?.Files is
-            {
-                Length: > 0
-            } inConfig)
-        {
-            flags = string.Join(',', inConfig);
-        }
-        var selectors = FileSelector.Split(flags);
+        var selectors = FileSelector.Split(runFiles);
         var entries = new List<string>();
         foreach (var file in mutantFiles.Distinct(StringComparer.Ordinal))
         {
@@ -353,23 +345,6 @@ internal static class MutantQueries
                 : matching.Select(s => s.For(file)));
         }
         return string.Join(',', entries.Distinct(StringComparer.Ordinal));
-    }
-
-    /// <summary>The value of a run's <c>--config</c>, or null.</summary>
-    static string? ConfigFlag(IReadOnlyList<string> args)
-    {
-        for (var i = 0; i < args.Count; i++)
-        {
-            if (args[i] == "--config" && i + 1 < args.Count)
-            {
-                return args[i + 1];
-            }
-            if (args[i].StartsWith("--config=", StringComparison.Ordinal))
-            {
-                return args[i]["--config=".Length..];
-            }
-        }
-        return null;
     }
 
     /// <summary>The values of every <c>--files</c> in a run's flags.</summary>

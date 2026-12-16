@@ -174,31 +174,14 @@ public class ScopeSelectorTests
     public async Task A_recheck_keeps_the_runs_file_entries_that_match_its_mutants_ranges_and_all()
     {
         var repo = Path.Combine(Path.GetTempPath(), "mutato-recheck-" + Guid.NewGuid().ToString("N"));
-        string[] args = ["run", "--files", $"{repo}/src/Foo.cs:10-20,Bar.cs", "--files=*.cs:5"];
+        // The run's own --files, as it went by them (from its flags or its config).
+        var runFiles = $"{repo}/src/Foo.cs:10-20,Bar.cs,*.cs:5";
 
         // Each file by its own path, with each range an entry of the run names it under, absolute or a glob.
-        await Assert.That(MutantQueries.RecheckFiles(args, ["src/Foo.cs", "src/Qux.cs"], repo))
+        await Assert.That(MutantQueries.RecheckFiles(runFiles, ["src/Foo.cs", "src/Qux.cs"], repo))
             .IsEqualTo("src/Foo.cs:10-20,src/Foo.cs:5-5,src/Qux.cs:5-5");
         // An entry without a range takes the whole file.
-        await Assert.That(MutantQueries.RecheckFiles(args, ["src/Bar.cs"], repo)).IsEqualTo("src/Bar.cs");
-        await Assert.That(MutantQueries.RecheckFiles(["run", "--since", "main"], ["src/Foo.cs", "src/Foo.cs"], repo))
-            .IsEqualTo("src/Foo.cs");
-    }
-
-    [Test]
-    public async Task A_recheck_keeps_the_ranges_the_config_named()
-    {
-        var repo = Path.Combine(Path.GetTempPath(), "mutato-recheck-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(repo, ".mutato"));
-        try
-        {
-            File.WriteAllText(Path.Combine(repo, ".mutato", "config.json"), """{ "files": ["Foo.cs:10-20"] }""");
-
-            await Assert.That(MutantQueries.RecheckFiles(["run"], ["src/Foo.cs"], repo)).IsEqualTo("src/Foo.cs:10-20");
-        }
-        finally
-        {
-            Directory.Delete(repo, recursive: true);
-        }
+        await Assert.That(MutantQueries.RecheckFiles(runFiles, ["src/Bar.cs"], repo)).IsEqualTo("src/Bar.cs");
+        await Assert.That(MutantQueries.RecheckFiles(null, ["src/Foo.cs", "src/Foo.cs"], repo)).IsEqualTo("src/Foo.cs");
     }
 }

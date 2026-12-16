@@ -142,6 +142,12 @@ internal sealed record RunStatus
     {
         get; init;
     }
+    /// <summary>The <c>--files</c> the run went by, from its flags or its config, as it read them when it checked its
+    /// selectors: what a recheck of it replays.</summary>
+    public string? Files
+    {
+        get; init;
+    }
     /// <summary>Why the run ended with nothing to mutate, when it did: "no .cs changes since main
     /// (merge-base 1a2b3c4d5e6f)". The outcome carries it, since the log is the only other place that says.</summary>
     public string? NothingToMutate

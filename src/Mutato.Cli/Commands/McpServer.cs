@@ -879,9 +879,10 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
             {
                 return status;
             }
+            // Past the build, the selectors were checked.
             if (status.Phase is not (RunPhase.Starting or RunPhase.Setup or RunPhase.Build))
             {
-                return null;
+                return status;
             }
             await Task.Delay(TimeSpan.FromMilliseconds(250), time, ct);
         }
