@@ -43,6 +43,17 @@ internal sealed partial record RunPlan
             return null;
         }
 
+        // A line range that can't name a line is refused before anything is built, as a bad flag is.
+        if (FileSelector
+                .Split(opts.Files ?? Joined(config.Files))
+                .Select(f => f.Problem())
+                .FirstOrDefault(p => p is not null)
+            is { } rangeProblem)
+        {
+            SetupLog.Refuse($"mutato: {rangeProblem}");
+            return null;
+        }
+
         // A flag replaces the config's list, as a flag replaces any config value (ADR 0002).
         var projects = opts.Project ?? config.Projects;
         var project = projects?.FirstOrDefault();

@@ -571,6 +571,18 @@ internal sealed class BuildTooling
         return generated;
     }
 
+    /// <summary>What the compile beside <paramref name="catFile"/> declared; deleted once read when the catalog is a
+    /// per-run temp file (<paramref name="persisted"/> false), like the other records beside it.</summary>
+    internal static DeclaredCode? ReadDeclared(string catFile, bool persisted)
+    {
+        var declared = DeclaredCode.Read(catFile);
+        if (!persisted)
+        {
+            TryDelete(DeclaredCode.PathFor(catFile));
+        }
+        return declared;
+    }
+
     /// <summary>Read back the instrumentation's own ledger and print what it lost.
     /// Null when no record is on disk. On a bail it is returned without printing: the caller
     /// reports the verdict instead of a per-file breakdown.
@@ -727,7 +739,7 @@ internal sealed class BuildTooling
     // type-aware Roslyn schemata rewrite and emits a mutant catalog. The produced
     // assembly references the real Mutato.Runtime (shared ActiveId/Hit state), so the
     // coverage / warm / cold / report pipeline all key off the same mutant ids.
-    internal (IReadOnlyList<Mutant> Catalog, InstrumentationRecovery? Recovery, GeneratedSkip Generated)? InstrumentFromSource(
+    internal (IReadOnlyList<Mutant> Catalog, InstrumentationRecovery? Recovery, GeneratedSkip Generated, DeclaredCode? Declared)? InstrumentFromSource(
         string proj, string projTf, InstrumentationRequest request, string outTarget)
     {
         var cache = CreateCache(proj, projTf, request);
@@ -755,6 +767,7 @@ internal sealed class BuildTooling
             return null;
         }
         var generated = ReportSkippedSources(catFile, request.OnlyAssembly ?? Path.GetFileName(proj), cache.Persisted);
+        var declared = ReadDeclared(catFile, cache.Persisted);
         var recovery = ReportRecovery(catFile, cache.Persisted, RecoverySaid, (proj, projTf));
         if (recovery is { Bailed: true } bailed)
         {
@@ -783,7 +796,7 @@ internal sealed class BuildTooling
                 ? $"up to date · reused instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} and its mutant catalog [{RunCards.Faint}]· {time.GetElapsedTime(began).TotalSeconds:F1}s[/]"
                 : $"instrumented {RunCards.Esc(request.OnlyAssembly ?? "")} via {WrapperNameFor(proj)} [{RunCards.Faint}]· {time.GetElapsedTime(began).TotalSeconds:F1}s[/]");
 
-        return (catalog, recovery, generated);
+        return (catalog, recovery, generated, declared);
     }
 
     public static IReadOnlyList<Mutant> LoadCatalog(string catFile)
@@ -794,6 +807,7 @@ internal sealed class BuildTooling
             DeclaringType = w.DeclaringType,
             MethodName = w.MethodName,
             Operator = w.Category,
+            Owner = w.Owner,
             Symbol = w.Symbol,
             Replacement = w.Replacement,
             IsData = w.Data,

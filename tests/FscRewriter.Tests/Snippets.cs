@@ -257,14 +257,14 @@ internal static class Snippets
     /// caught, and does not matter to untyped collection, which reads syntax only.</para>
     /// </remarks>
     internal static Catalogued Collect(string source, string typeFilter = "", string gatedOps = "",
-        string fileGlobs = "", string excludeFileGlobs = "", bool includeGenerated = false,
+        string fileGlobs = "", string excludeFileGlobs = "", bool includeGenerated = false, string? signature = null,
         params (string Name, string Source)[] extraSources)
     {
         var dir = TempDirs.Create("fsrw collect ");
         var log = new List<string>();
         var catalogPath = Path.Combine(dir, "catalog.json");
         global::Mutato.FscWrapper.RewriteCore.Run(
-            [$"-o:{Path.Combine(dir, "collected.dll")}", .. BaseArgs(dir, source, null, extraSources)],
+            [$"-o:{Path.Combine(dir, "collected.dll")}", .. BaseArgs(dir, source, signature, extraSources)],
             Directory.CreateDirectory(Path.Combine(dir, "rw")).FullName,
             catalogPath, hostExe: "", realFscDll: "",
             onlyFileName: "", typeFilter: typeFilter, fileGlobs: fileGlobs, excludeFileGlobs: excludeFileGlobs,

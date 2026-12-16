@@ -126,6 +126,8 @@ internal sealed class InstrumentCache
             File.Delete(InstrumentationRecovery.PathFor(CatalogPath));
             // And the framework the catalog was written for, which goes with the catalog.
             File.Delete(TargetCompiles.FrameworkPathFor(CatalogPath));
+            // And what the compile declared, which the selectors of a run reusing the catalog are checked against.
+            File.Delete(DeclaredCode.PathFor(CatalogPath));
         }
         catch (IOException) { /* best-effort: a leftover catalog without a stamp is inert */ }
 

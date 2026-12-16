@@ -72,9 +72,19 @@ try
         catch { }
     }
 
-    var (allSources, userSources) = SourcesInScope(parsed, request, baseDir, ledger);
+    var (allSources, declaredSources, userSources) = SourcesInScope(parsed, request, baseDir, ledger);
     if (userSources.Count == 0)
     {
+        if (request.CatalogPath.Length > 0)
+        {
+            // The compile, its references and the SDK's global usings included, so a member is named as it is when
+            // the scope holds code: an explicit implementation's interface in full, a parameter's type resolved.
+            WriteDeclared(request, declaredSources,
+                string.IsNullOrEmpty(request.TypeFilter)
+                    ? null
+                    : LoadCompilation(parsed, allSources, baseDir, null, runGenerators: false).Comp);
+        }
+
         // "Nothing in scope" is a legitimate outcome of EVERY narrowing input — a --files
         // glob matching no file, a --since diff touching none, a project whose only sources
         // are generated — and the CLI must be able to tell it apart from "the compile never
@@ -100,6 +110,10 @@ try
         Log);
     var (comp, compOptions, refs, pathToTree, generatorRun) =
         LoadCompilation(parsed, allSources, baseDir, analyzerOptions);
+    if (request.CatalogPath.Length > 0)
+    {
+        WriteDeclared(request, declaredSources, string.IsNullOrEmpty(request.TypeFilter) ? null : comp);
+    }
 
     // Where the rewritten sources (plus the injected runtime, the analyzer config and the
     // rewritten rsp) land: a `mutants/` folder inside csc's OWN intermediate output directory
@@ -362,8 +376,16 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
     return request;
 }
 
-// The user sources this compile mutates, narrowed by every scoping input; allSources is everything csc compiles.
-(List<string> AllSources, HashSet<string> UserSources) SourcesInScope(
+// What the compile declares, for the CLI to check the run's selectors against: its types and the members of those the
+// filter reaches only when there is a filter, read from comp.
+void WriteDeclared(InstrumentationRequest request, IReadOnlyList<string> declaredSources, Compilation? comp) =>
+    DeclaredCode.Write(request.CatalogPath, declaredSources,
+        comp is null ? null : Declarations.TypesIn(comp, declaredSources),
+        comp is null ? null : Declarations.MembersIn(comp, declaredSources, TypeFilter.For(request.TypeFilter)));
+
+// The user sources this compile mutates, narrowed by every scoping input; allSources is everything csc compiles, and
+// declaredSources the user sources before any scope narrowed them, which every selector is checked against.
+(List<string> AllSources, IReadOnlyList<string> DeclaredSources, HashSet<string> UserSources) SourcesInScope(
     CSharpCommandLineArguments parsed, InstrumentationRequest request, string baseDir, RecoveryLedger ledger)
 {
     // Which source files are real user code we should mutate? Skip anything the
@@ -381,6 +403,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
 
     var allSources = parsed.SourceFiles.Select(sf => Path.GetFullPath(sf.Path, baseDir)).ToList();
     var userSources = allSources.Where(IsUserSource).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var declaredSources = userSources.ToList();
 
     // Files from NuGet packages (a source-only package's contentFiles) are compiled but never mutated: the code
     // is the package's, nobody in the repo can act on its survivors. Recorded beside the catalog for the CLI's one-line
@@ -454,7 +477,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
         Log($"[csc-mutato] left out {excluded.Count} source file(s) matching --exclude-files");
     }
 
-    return (allSources, userSources);
+    return (allSources, declaredSources, userSources);
 }
 
 // Build a real compilation so the rewriter has a semantic model — that is the
@@ -462,7 +485,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
 // `x < 0`, and string `+` is not mutated as arithmetic.
 (CSharpCompilation Comp, CSharpCompilationOptions Options, List<MetadataReference> Refs, Dictionary<string, SyntaxTree> PathToTree, GeneratorRun? GeneratorRun) LoadCompilation(
     CSharpCommandLineArguments parsed, List<string> allSources, string baseDir,
-    Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider? analyzerOptions)
+    Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider? analyzerOptions, bool runGenerators = true)
 {
     var parseOptions = parsed.ParseOptions;
     var phase = Stopwatch.StartNew();
@@ -520,6 +543,10 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
         .WithStrongNameProvider(new DesktopStrongNameProvider());
     var comp = CSharpCompilation.Create(asmName, trees, refs, compOptions);
     Log($"[csc-mutato] phase parse+refs {phase.ElapsedMilliseconds}ms ({trees.Count} trees)");
+    if (!runGenerators)
+    {
+        return (comp, compOptions, refs, pathToTree, null);
+    }
     trace["parse_ms"] = phase.ElapsedMilliseconds;
     phase.Restart();
     // Add generator output (LoggerMessage partials etc.) so the semantic model and the

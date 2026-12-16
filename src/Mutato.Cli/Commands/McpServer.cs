@@ -5,6 +5,8 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Mutato.Cli.Records;
+using Mutato.Cli.Scope;
+using Mutato.Cli.Setup;
 
 namespace Mutato.Cli.Commands;
 
@@ -453,19 +455,26 @@ internal sealed class McpServer
         Mutato runs mutation testing on .NET code: it changes the code under test in one small way at a time (a mutant)
         and reruns the tests that cover it. A mutant no test notices (a survivor) points at behaviour no test pins.
 
-        The workflow:
+        The loop, once you have changed code or been asked about some:
         1. describe_setup shows what a run would use (targets, test projects, config) and any run in progress.
-        2. start_run starts a run in the background and returns its id at once; a run takes minutes or longer, and one
-           runs at a time per clone. Start narrow: with no scope it mutates only the working tree's changes against the
-           default branch. Widen it (since, files, filter, or scope "all") only when asked.
+        2. start_run starts a run in the background and returns its id; one runs at a time per clone. Scope it to the
+           code in question. With no scope it mutates only the working tree's changes against the default branch, which
+           fits code you just changed. To look at less, or at code that hasn't changed, name it: files with a line range,
+           as your editor numbers the lines ("src/Parser.cs:120-180"), or filter with a member, type or namespace
+           ("MyLib.Parsing.Lexer.Next", "MyLib.Parsing.Lexer").
+           An entry that names nothing in the code comes back as start_run's error with the nearest names, never as a
+           run with nothing in it. Widen the scope (scope "all") only when asked.
         3. run_status with waitSeconds (up to 50) waits for the run to end, so there is no need to poll quickly. A
            failed run's outcome says what to fix: a red baseline means the tests fail without any mutation, so fix that
-           first.
-        4. list_survivors lists the run's survivors a page at a time, each with a handle, its place, the change and the
-           tests that cover it.
+           first. "completed — no mutants in scope" means the code named has nothing to mutate (declarations only, say),
+           not that its tests are good.
+        4. list_survivors lists the run's survivors a page at a time, each with a handle, its place, the change, its
+           member and the tests that cover it; files (with line ranges, as for start_run) narrows the list. A member
+           (or its signature, to name one overload) goes back into start_run's filter as it is.
         5. get_mutant shows one mutant in full: the diff with context, why it was judged so, and the covering tests.
         6. Write the tests yourself (this server only reads and runs; it never edits code), then recheck the handles
-           you aimed at rather than starting a fresh run: run_status on the recheck gives each one's verdict now.
+           you aimed at rather than starting a fresh run: it keeps the run's scope, narrowed to the files those mutants
+           are in, and run_status on the recheck gives each one's verdict now.
 
         A survivor is a signal, not a hard rule. Some mutants change the code without changing what it does
         (equivalent mutants), and no test can kill them: leave those alone. A test that exists only to pin an
@@ -601,7 +610,10 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
         Description = "Start a mutation run in the background and return its id at once (a run takes minutes or "
             + "longer). With no scope it mutates only the working tree's changes against the default branch; since, "
             + "files and filter narrow or move it, and scope \"all\" drops that default (a scope set in the repo's "
-            + ".mutato/ config still applies, as it does to every run). Refused, naming the run, "
+            + ".mutato/ config still applies, as it does to every run). With files or filter (here or in the config), "
+            + "the call waits for the build (up to 50 s) to check that each entry names something in the code, and an "
+            + "entry that names nothing comes back as this call's error with the nearest names; a longer build leaves "
+            + "the check to run_status, as the result's next step says. Refused, naming the run, "
             + "while another run is going in this clone. Never edits code.",
         InputSchema = new InputSchema
         {
@@ -609,11 +621,19 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
             {
                 ["path"] = PathArg,
                 ["since"] = Str("mutate only code changed since this git ref (merge-base, working tree included)"),
-                ["files"] = StrArray("mutate only source files matching these globs (Parser*.cs, **/Retry/*.cs)"),
+                ["files"] = StrArray(
+                    "mutate only source files matching these globs, each optionally narrowed to lines: "
+                    + "\"src/Parser.cs:120-180\", \"Parser.cs:57\", \"**/Retry/*.cs\". A mutant whose span overlaps "
+                    + "the lines is in"),
                 ["excludeFiles"] = StrArray(
                     "never mutate source files matching these globs, whatever files says (checked-in generator "
                     + "output: **/*DbGen.fs); not a scope, so the default narrowing still applies"),
-                ["filter"] = Str("mutate only types whose full name starts with this prefix"),
+                ["filter"] = Str("mutate only these members, types or namespaces, by full name, comma-separated. A "
+                    + "member takes every overload (\"MyLib.Parsing.Lexer.Next\"), or one by its parameter types "
+                    + "(\"MyLib.Parsing.Lexer.Next(string, int)\") or signature (\"M:MyLib.Parsing.Lexer.Next(System.String)\"); "
+                    + "its lambdas and local functions come with it. A type takes its nested types "
+                    + "(\"MyLib.Parsing.Lexer\"), a namespace its types (\"MyLib.Retry\"). list_survivors' member and "
+                    + "signature paste back here"),
                 ["scope"] = Str(
                     "\"all\": no default narrowing to the branch's changes (a scope the repo's own config sets still applies)",
                     ["all"]),
@@ -648,14 +668,17 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
         Description = "A finished run's survivors, a page at a time, in three groups: survived (a gap a test could "
             + "close), untrusted (never scored or timed out: don't write tests for these) and noCoverage (no test runs "
             + "the code). Each entry has a handle that stays the same across runs, file:line, operator, the change, "
-            + "the containing member and the covering tests. Totals and the score come first.",
+            + "its member (and, for C#, the member's signature, which names one overload), both as start_run's filter "
+            + "takes them, and the covering tests. Totals and the score come first.",
         InputSchema = new InputSchema
         {
             Properties = new()
             {
                 ["path"] = PathArg,
                 ["runId"] = RunIdArg,
-                ["files"] = StrArray("only mutants in source files matching these globs"),
+                ["files"] = StrArray(
+                    "only mutants in source files matching these globs, each optionally narrowed to lines "
+                    + "(\"Parser.cs:120-180\")"),
                 ["group"] = Str("one group only (default: a page of each)", RunQueries.Groups.All),
                 ["offset"] = Int("skip this many in each group", 0, int.MaxValue),
                 ["limit"] = Int(
@@ -682,8 +705,9 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
     public static readonly McpTool GetMutant = new()
     {
         Name = "get_mutant",
-        Description = "One mutant in full: the change as a diff with a few lines of context, the verdict and why, any "
-            + "trust note, and the covering tests with their unmutated durations. Read-only.",
+        Description = "One mutant in full: the change as a diff with a few lines of context, its member and signature "
+            + "(as start_run's filter takes them), the verdict and why, any trust note, and the covering tests with "
+            + "their unmutated durations. Read-only.",
         InputSchema = new InputSchema
         {
             Properties = new()
@@ -701,7 +725,8 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
     {
         Name = "recheck",
         Description = "After writing tests, look at the mutants you aimed at again: a background run over the files they "
-            + "are in, with the flags and scope of the run they came from (only those files, so quicker than a full run). Returns its "
+            + "are in, with the flags and scope of the run they came from, line ranges included (only those files, so "
+            + "quicker than a full run). Returns its "
             + "run id at once; once it ends, run_status gives each handle's verdict before and now. One run at a time "
             + "per clone. Never edits code.",
         InputSchema = new InputSchema
@@ -734,7 +759,7 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
         return name switch
         {
             "describe_setup" => Json(RunQueries.DescribeSetup(repoDir, time), Compact.SetupDescription),
-            "start_run" => await StartAsync(repoDir, args),
+            "start_run" => await StartAsync(repoDir, args, ct),
             "run_status" => await StatusAsync(repoDir, args, ct),
             "list_survivors" => Survivors(repoDir, args),
             "cancel_run" => await CancelAsync(repoDir, args, ct),
@@ -764,7 +789,7 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
         return Directory.Exists(dir) ? dir : throw new ToolArgumentException($"no such directory: {dir}");
     }
 
-    private async Task<ToolResult> StartAsync(string repoDir, ToolArgs args)
+    private async Task<ToolResult> StartAsync(string repoDir, ToolArgs args, CancellationToken ct)
     {
         var since = args.String("since");
         var files = args.Strings("files");
@@ -778,6 +803,11 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
         if (all && (since ?? filter ?? (object?)files) is not null)
         {
             throw new ToolArgumentException("scope \"all\" can't be combined with since, files or filter");
+        }
+        if (FileSelector.Split(files is null ? null : string.Join(',', files)).Select(f => f.Problem())
+                .FirstOrDefault(p => p is not null) is { } rangeProblem)
+        {
+            throw new ToolArgumentException(rangeProblem);
         }
 
         List<string> cli = ["run"];
@@ -811,14 +841,67 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
             return ToolResult.Error(why);
         }
 
+        // A selector is checked once the build has said what the code declares: waited for here, so one that names
+        // nothing comes back as this call's error rather than as a run that seemed to start.
+        // The config's selectors are checked as the call's are.
+        var config = MutationConfig.Peek(null, repoDir).Config;
+        var selectors = filter is not null || files is not null || config?.Filter is not null
+            || config?.Files is { Length: > 0 };
+        var ended = selectors ? await PastScopeCheckAsync(result.RunDir!, ct) : null;
+        if (ended is { Problem: RunProblem.SelectorMiss })
+        {
+            return ToolResult.Error($"run {result.Id} stopped before running anything: {ended.SelectorMiss} "
+                + "Fix it and call start_run again.");
+        }
+        // A run that ended otherwise before its baseline (a build error, a config the run refused) is this call's
+        // error too, not a run to wait for.
+        if (ended is { Phase: RunPhase.Failed or RunPhase.Cancelled })
+        {
+            return ToolResult.Error($"run {result.Id} {ended.Phase} before running anything: "
+                + $"{ended.Outcome ?? "see its log"} (log: {RunStore.LogPath(result.RunDir!)})");
+        }
+
         return Json(new StartRunResult
         {
             RunId = result.Id!,
             Scope = label,
             RunDir = result.RunDir!,
             Log = RunStore.LogPath(result.RunDir!),
-            Next = $"run_status with runId \"{result.Id}\" and waitSeconds {McpServer.MaxWaitSeconds} to wait for it",
+            Outcome = ended?.Outcome,
+            Next = ended is { Phase: RunPhase.Done, Totals: null }
+                ? "nothing in this scope has a mutant to run: widen it if that is unexpected"
+                : selectors && ended is null
+                    ? $"the build outlasted this call, so the selectors are not checked yet: run_status with runId "
+                        + $"\"{result.Id}\" and waitSeconds {McpServer.MaxWaitSeconds} to wait for it; its outcome says "
+                        + "if one names nothing"
+                    : $"run_status with runId \"{result.Id}\" and waitSeconds {McpServer.MaxWaitSeconds} to wait for it",
         }, Compact.StartRunResult);
+    }
+
+    /// <summary>The run's status once it has checked its selectors (it is past the build, or has ended), or null when
+    /// that takes longer than a call should wait: the check then still ends the run, and its status says why.</summary>
+    private async Task<RunStatus?> PastScopeCheckAsync(string runDir, CancellationToken ct)
+    {
+        var began = time.GetTimestamp();
+        while (time.GetElapsedTime(began) < TimeSpan.FromSeconds(McpServer.MaxWaitSeconds))
+        {
+            if (RunStore.Read(runDir) is not { } read)
+            {
+                return null;
+            }
+            var status = RunStore.Live(read, time);
+            if (RunPhase.IsFinal(status.Phase) || status.SelectorsChecked)
+            {
+                return status;
+            }
+            // Past the build, the selectors were checked.
+            if (status.Phase is not (RunPhase.Starting or RunPhase.Setup or RunPhase.Build))
+            {
+                return status;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(250), time, ct);
+        }
+        return null;
     }
 
     private async Task<ToolResult> StatusAsync(string repoDir, ToolArgs args, CancellationToken ct)
@@ -1176,6 +1259,11 @@ internal sealed record StartRunResult
         get; init;
     }
     public required string Log
+    {
+        get; init;
+    }
+    /// <summary>The outcome in words, when the run ended before this call returned.</summary>
+    public string? Outcome
     {
         get; init;
     }

@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
+using Mutato.Cli.Scope;
 using Mutato.Cli.Setup;
 using Mutato.Cli.Verdicts;
 
@@ -120,7 +121,13 @@ internal sealed record SurvivorItem
     {
         get; init;
     }
+    /// <summary><see cref="ResultMutant.Member"/>: pastes back into <c>--filter</c>.</summary>
     public required string Member
+    {
+        get; init;
+    }
+    /// <summary><see cref="ResultMutant.Signature"/>.</summary>
+    public string? Signature
     {
         get; init;
     }
@@ -375,6 +382,10 @@ internal static class RunQueries
         {
             return (null, $"unknown group '{group}': one of {string.Join(", ", Groups.All)}");
         }
+        if (FileSelector.ProblemIn(files) is { } problem)
+        {
+            return (null, problem);
+        }
         if (RunStore.Find(repoDir, id) is not var (dir, status))
         {
             return (null, id is null ? "no detached runs here: start one first" : $"no run {id} here");
@@ -390,8 +401,10 @@ internal static class RunQueries
 
         offset = Math.Max(0, offset);
         limit = Math.Clamp(limit, 1, MaxLimit);
-        var globs = FileGlob.Split(files);
-        var mutants = results.Mutants.Where(m => globs.Length == 0 || globs.Any(g => FileGlob.Matches(g, m.File)))
+        var selectors = FileSelector.Split(files);
+        var mutants = results.Mutants
+            .Where(m => FileSelector.InScope(selectors, Path.GetFullPath(m.File, repoDir), m.Line,
+                Math.Max(m.Line, m.EndLine)))
             .ToList();
         var groups = (group is null ? Groups.All : [group])
             .Select(name =>
@@ -435,6 +448,7 @@ internal static class RunQueries
         Operator = m.Operator,
         Change = Change(m),
         Member = m.Member,
+        Signature = m.Signature,
         Tests = m.Tests.Count == 0 ? null : [.. m.Tests.Take(TestsShown).Select(i => results.Tests[i].Name)],
         TestGroups = m.Tests.Count == 0
             ? null
@@ -479,6 +493,10 @@ internal static class RunQueries
             {
                 yield return $"  {i.Handle}  {i.Where}  {i.Operator}  {i.Change}";
                 yield return $"      in {i.Member}";
+                if (i.Signature is { } signature)
+                {
+                    yield return $"      signature: {signature}";
+                }
                 if (i.TestGroups is { Count: > 0 } groups)
                 {
                     // One line, each class said once by its bare name, qualified only where two would read alike.

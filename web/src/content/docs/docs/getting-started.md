@@ -197,7 +197,7 @@ mutato \
   --html report.html
 ```
 
-- `--filter` scopes mutation to a type or namespace prefix — start narrow.
+- `--filter` scopes mutation to a namespace, type or member — start narrow.
 - `--test-project` builds the test project and locates its assembly; pass a
   prebuilt `--test-assembly <tests.dll>` to skip the build.
 - `--json` / `--html` emit a Stryker-schema report you can open in the standard

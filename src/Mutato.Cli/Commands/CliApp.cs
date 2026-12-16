@@ -68,10 +68,12 @@ internal static class CliApp
             Description = "MSBuild configuration to build and mutate (default: Debug). Use the one the suite's own CI runs: a suite that is only green in Release (allocation, GC-lifetime or timing assertions) needs Release, which also stops #if DEBUG code that never ships from being mutated and scored"
         };
         var filter = new Option<string?>("--filter")
-        { Description = "restrict mutation to this type / namespace prefix" };
+        {
+            Description = "restrict mutation to these namespaces, types or members, by full name (comma-separated, e.g. \"MyLib.Retry,MyLib.Parsing.Lexer.Next\"; one overload as \"MyLib.Parsing.Lexer.Next(string, int)\" or its signature, as survivors prints it). An entry that names nothing stops the run with exit 1 and suggests the nearest names"
+        };
         var files = new Option<string[]>("--files")
         {
-            Description = "restrict mutation to source files matching these globs (repeatable or comma-separated, e.g. \"Window*.cs,**/Retry/*.cs\"); scopes single-partial-type libraries a type --filter can't"
+            Description = "restrict mutation to source files matching these globs (repeatable or comma-separated, e.g. \"Window*.cs,**/Retry/*.cs\"), each optionally narrowed to a line range: \"src/Parser.cs:400-420\" or \"Parser.cs:57\" takes the mutants whose span overlaps those lines. An entry that matches no source file, or whose range starts past the end of every file it matches, stops the run with exit 1"
         };
         var excludeFiles = new Option<string[]>("--exclude-files")
         {

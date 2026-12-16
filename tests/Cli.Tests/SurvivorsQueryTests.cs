@@ -37,6 +37,7 @@ public class SurvivorsQueryTests
         Id = id,
         DeclaringType = "Calc",
         MethodName = method,
+        Owner = method == "Add" ? "M:Calc.Add(System.Int32,System.Int32)" : null,
         Operator = op,
         Symbol = $"{original}  ->  {replacement}",
         Replacement = replacement,
@@ -232,6 +233,11 @@ public class SurvivorsQueryTests
 
         var add = results.Mutants.Single(m => m.Member == "Calc.Add");
         await Assert.That(add.File).IsEqualTo("src/Calc.cs");
+        // Its member pastes back into --filter, and its signature names the overload.
+        await Assert.That(add.Signature).IsEqualTo("M:Calc.Add(System.Int32,System.Int32)");
+        // A mutant whose catalog names no owner is shown by its type, which a filter takes too.
+        await Assert.That(results.Mutants.Where(m => m.Line != add.Line).Select(m => m.Member).Distinct())
+            .IsEquivalentTo(new[] { "Calc" });
         await Assert.That(add.Original).IsEqualTo("a + b");
         await Assert.That(add.Replacement).IsEqualTo("a - b");
         await Assert.That(add.Status).IsEqualTo("survived");
@@ -281,6 +287,9 @@ public class SurvivorsQueryTests
         await Assert.That(error).IsNull();
         await Assert.That(RunQueries.Describe(page!).First())
             .Contains("1 survived").And.Contains("1 survivor not verified: first touch, over the reroute budget");
+        // A C# survivor's signature, to scope a rerun to its overload.
+        await Assert.That(RunQueries.Describe(page!)).Contains(
+            "      signature: M:Calc.Add(System.Int32,System.Int32)");
     }
 
     [Test]

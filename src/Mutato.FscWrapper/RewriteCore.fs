@@ -393,6 +393,9 @@ type CatalogMutant =
         /// A hash of the code of the binding the mutant sits in (see `memberHash`): the run history reuses a
         /// verdict only while it is unchanged. Matches the C# front-end's catalog `Member`.
         Member: string
+        /// The binding the mutant belongs to as a reader sees it, by name (`Ns.Module.parse`): the outermost named
+        /// binding around it. Untyped collection has no signature to give, which the C# front-end's `Owner` carries.
+        Owner: string
     }
 
 // ---------- recovery record — the catalog's missing denominator ----------
@@ -527,6 +530,8 @@ type private Cand =
         MethodName: string
         /// See `CatalogMutant.Member`.
         Member: string
+        /// See `CatalogMutant.Owner`; null for a site in no named binding.
+        Owner: string
         Line: int
         Col: int
         EndLine: int
@@ -2322,6 +2327,93 @@ let private bindingName (b: SynBinding) =
     | SynPat.Named(ident = SynIdent(id, _)) -> Some id.idText
     | _ -> None
 
+/// A member a file declares at the top of its modules and types, named as a mutant's `Owner` names it
+/// (`Ns.Module.parse`, `Ns.Type.Member`), with the type or module it is in and the stretch of text it owns.
+type private MemberScope =
+    {
+        Path: string
+        Name: string
+        Start: int
+        End: int
+    }
+
+/// The members a file declares: its modules' and types' `let`s, members, auto-properties and the members of the
+/// interfaces they implement, and abstract members, which own no code. A mutant belongs to the outermost one around it,
+/// and the CLI's member selectors are checked against the same list, so the two can't disagree.
+let private memberScopes (ft: FileText) (input: ParsedInput) : MemberScope list =
+    let acc = ResizeArray<MemberScope>()
+
+    let join (path: string) (name: string) =
+        if path = "" then name else path + "." + name
+
+    let addAt (path: string) (name: string) (m: Range) =
+        let s = offsetAt ft m.StartLine m.StartColumn
+        let e = offsetAt ft m.EndLine m.EndColumn
+
+        acc.Add
+            {
+                Path = path
+                Name = join path name
+                Start = s
+                End = (if s >= 0 && e > s then e else s)
+            }
+
+    let add (path: string) (b: SynBinding) =
+        match bindingName b with
+        | Some n -> addAt path n b.RangeOfBindingWithRhs
+        | None -> ()
+
+    let rec decls (path: string) (ds: SynModuleDecl list) =
+        for d in ds do
+            match d with
+            | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(longId = ids); decls = sub) ->
+                decls (join path (identPath ids)) sub
+            | SynModuleDecl.Let(bindings = bs) ->
+                for b in bs do
+                    add path b
+            | SynModuleDecl.Types(defns, _) ->
+                for SynTypeDefn(typeInfo = SynComponentInfo(longId = ids); typeRepr = repr; members = ms) in defns do
+                    let p = join path (identPath ids)
+
+                    let inRepr =
+                        match repr with
+                        | SynTypeDefnRepr.ObjectModel(members = om) -> om
+                        | _ -> []
+
+                    let rec members (mds: SynMemberDefn list) =
+                        for md in mds do
+                            match md with
+                            | SynMemberDefn.Member(memberDefn = b) -> add p b
+                            | SynMemberDefn.LetBindings(bindings = bs) ->
+                                for b in bs do
+                                    add p b
+                            | SynMemberDefn.AutoProperty(ident = id) -> addAt p id.idText md.Range
+                            | SynMemberDefn.GetSetMember(memberDefnForGet = g; memberDefnForSet = s) ->
+                                Option.iter (add p) g
+                                Option.iter (add p) s
+                            | SynMemberDefn.AbstractSlot(slotSig = SynValSig(ident = SynIdent(id, _))) ->
+                                addAt p id.idText md.Range
+                            | SynMemberDefn.Interface(members = Some ims) -> members ims
+                            | _ -> ()
+
+                    members (inRepr @ ms)
+            | _ -> ()
+
+    match input with
+    | ParsedInput.ImplFile(ParsedImplFileInput(contents = mods)) ->
+        for SynModuleOrNamespace(longId = ids; decls = ds) in mods do
+            decls (identPath ids) ds
+    | _ -> ()
+
+    List.ofSeq acc
+
+/// The members a file declares in the scopes `reached` takes, for the CLI to tell a member selector that names nothing
+/// from one that names a member with nothing to mutate.
+let private declaredBindings (reached: string -> bool) (ft: FileText) (input: ParsedInput) : string list =
+    memberScopes ft input
+    |> List.filter (fun m -> reached m.Path)
+    |> List.map (fun m -> m.Name)
+
 /// How far an annotated name reaches: a pattern's name through the binding it is a parameter
 /// of, a value's through the binding that holds it, a record field's through the file.
 type private AnnotationReach =
@@ -3201,6 +3293,8 @@ type private FileScan =
         TypeScopes: Scope list
         AllBindings: Scope list
         Bindings: Scope list
+        /// The members the file declares, each owning the mutants inside it (`CatalogMutant.Owner`).
+        Members: MemberScope list
         Tokens: (int * int * int * int * string)[] option
         MemberHashes: Dictionary<int * int, string>
         GuardSpans: HashSet<int * int>
@@ -3312,6 +3406,13 @@ let private mkAt (cx: FileScan) (mFull: Range) (repls: (Range * string) list) (c
                             |> Option.map (fun sc -> sc.Name)
                             |> Option.defaultValue "<module>"
                         Member = memberHash ft tokens memberHashes allBindings types s
+                        Owner =
+                            cx.Members
+                            |> List.filter (fun b -> s >= b.Start && s < b.End)
+                            |> List.sortByDescending (fun b -> b.End - b.Start)
+                            |> List.tryHead
+                            |> Option.map (fun b -> b.Name)
+                            |> Option.toObj
                         Line = mFull.StartLine
                         Col = mFull.StartColumn
                         EndLine = mFull.EndLine
@@ -4501,6 +4602,7 @@ let private candidatesInFile
             Say = say
             TypeScopes = types
             AllBindings = allBindings
+            Members = memberScopes ft parsed
             Bindings = bindings
             Tokens = tokens
             MemberHashes = memberHashes
@@ -5461,6 +5563,7 @@ type private Rewrite =
 let private collectFiles
     (cx: Rewrite)
     (typeMatches: string -> bool)
+    (declareTypes: bool)
     (fileInScope: string -> bool)
     (fileExcluded: string -> bool)
     (includeGenerated: bool)
@@ -5548,14 +5651,52 @@ let private collectFiles
         )
 
     // Every source declares types for the others, whether it is mutated or not.
+    let declaredTypes = ResizeArray<string>()
+    let declaredMembers = ResizeArray<string>()
+    // A source that didn't parse declares types no one can list, so the lists are left out rather than short.
+    let mutable typesComplete = true
+
     for _, full in userSources do
         try
-            let parsed = parse full (File.ReadAllText full)
+            let text = File.ReadAllText full
+            let parsed = parse full text
 
             if not parsed.ParseHadErrors then
                 addProjectDecls decls parsed.ParseTree
+
+                if declareTypes then
+                    let ft = mkFileText text
+
+                    for scope in typeScopes ft parsed.ParseTree do
+                        declaredTypes.Add scope.Name
+
+                    declaredMembers.AddRange(declaredBindings typeMatches ft parsed.ParseTree)
+            else
+                typesComplete <- false
         with _ ->
-            ()
+            typesComplete <- false
+
+    // What a selector is checked against: every source and type, before any scope narrows them (DeclaredCode). A
+    // signature file is a source a --files entry may name, though it has nothing to mutate.
+    if cx.CatalogPath <> "" then
+        let signatures =
+            argv
+            |> Array.filter (fun a -> isSourceArg a && a.EndsWith ".fsi")
+            |> Array.map Path.GetFullPath
+            |> Array.filter (fun full -> not (isGenerated full))
+
+        DeclaredCode.Write(
+            cx.CatalogPath,
+            Array.append (userSources |> Array.map snd) signatures,
+            (if declareTypes && typesComplete then
+                 declaredTypes :> seq<string>
+             else
+                 null),
+            (if declareTypes && typesComplete then
+                 declaredMembers :> seq<string>
+             else
+                 null)
+        )
 
     for a, full in userSources do
         if headerGenerated.Contains full then
@@ -5722,6 +5863,7 @@ let private writeCatalog (cx: Rewrite) =
                                 LineText = lineTextAt mf.Ft c.Line
                                 Data = false
                                 Member = c.Member
+                                Owner = c.Owner
                             }
             |]
 
@@ -6910,7 +7052,17 @@ let Run
                 DerivedProbeBoundMs = 0
             }
 
-        collectFiles cx typeMatches fileInScope fileExcluded includeGenerated mutateGenerated typedIndexFor gated newId
+        collectFiles
+            cx
+            typeMatches
+            (typeFilter <> "")
+            fileInScope
+            fileExcluded
+            includeGenerated
+            mutateGenerated
+            typedIndexFor
+            gated
+            newId
         // ---------- recovery record ----------
         // Collected is snapshotted HERE, before the first gate: `mf.Cands` is mutable and
         // every recovery path narrows it, so after the fact there is nothing left to count.

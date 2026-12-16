@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Mutato.Cli.Model;
+using Mutato.Cli.Scope;
 
 namespace Mutato.Cli.Records;
 
@@ -27,7 +28,13 @@ internal sealed record MutantDetail
     {
         get; init;
     }
+    /// <summary><see cref="ResultMutant.Member"/>: pastes back into <c>--filter</c>.</summary>
     public required string Member
+    {
+        get; init;
+    }
+    /// <summary><see cref="ResultMutant.Signature"/>.</summary>
+    public string? Signature
     {
         get; init;
     }
@@ -198,6 +205,7 @@ internal static class MutantQueries
             Operator = m.Operator,
             Description = m.Description,
             Member = m.Member,
+            Signature = m.Signature,
             Status = m.Status,
             Reason = m.Reason,
             TrustNote = m.TrustNote,
@@ -290,7 +298,8 @@ internal static class MutantQueries
                 + "handles on their own, naming the run");
         }
         var source = hits[0].Status;
-        var files = string.Join(',', hits.Select(h => h.Mutant.File).Distinct(StringComparer.Ordinal));
+        var files = RecheckFiles(source.Files ?? string.Join(',', FilesFlags(source.Args)),
+            hits.Select(h => (h.Mutant.File, h.Mutant.Line, h.Mutant.EndLine)), repoDir);
         var target = new RecheckTarget
         {
             OfRun = source.Id,
@@ -323,6 +332,47 @@ internal static class MutantQueries
             Next = $"run_status with runId \"{result.Id}\" and waitSeconds to wait: once it ends it gives each handle's "
                 + "verdict now",
         }, null);
+    }
+
+    /// <summary>The <c>--files</c> a recheck of <paramref name="mutants"/> (their files by paths from
+    /// <paramref name="repoDir"/>, and their lines) takes: each file by its path, narrowed to the line range of each
+    /// entry of the run's own <c>--files</c> (<paramref name="runFiles"/>, from its flags or its config) that matches
+    /// it and holds one of them, so the recheck keeps the run's selectors. A range that holds none may run past the
+    /// file's end, which the run's guard allowed for another file the entry matched.</summary>
+    internal static string RecheckFiles(string? runFiles, IEnumerable<(string File, int Line, int EndLine)> mutants,
+        string repoDir)
+    {
+        var selectors = FileSelector.Split(runFiles);
+        var entries = new List<string>();
+        foreach (var group in mutants.GroupBy(m => m.File, StringComparer.Ordinal))
+        {
+            var file = group.Key;
+            var full = Path.GetFullPath(file, repoDir);
+            var matching = selectors.Where(s => s.Matches(full)).ToList();
+            var holding = matching.Where(s => s.HasRange && group.Any(m => m.Line <= s.To && m.EndLine >= s.From))
+                .ToList();
+            // An entry without a range takes the whole file, and so does the recheck.
+            entries.AddRange(matching.Count == 0 || matching.Any(s => !s.HasRange) || holding.Count == 0
+                ? [file]
+                : holding.Select(s => s.For(file)));
+        }
+        return string.Join(',', entries.Distinct(StringComparer.Ordinal));
+    }
+
+    /// <summary>The values of every <c>--files</c> in a run's flags.</summary>
+    static IEnumerable<string> FilesFlags(IReadOnlyList<string> args)
+    {
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (args[i] == "--files" && i + 1 < args.Count)
+            {
+                yield return args[++i];
+            }
+            else if (args[i].StartsWith("--files=", StringComparison.Ordinal))
+            {
+                yield return args[i]["--files=".Length..];
+            }
+        }
     }
 
     /// <summary>A run's mutate flags without its file scope (each <c>--files</c> with its value), which a recheck
@@ -487,6 +537,10 @@ internal static class MutantQueries
     internal static IEnumerable<string> Describe(MutantDetail d)
     {
         yield return $"mutant {d.Handle} (run {d.RunId}): {d.Status} — {d.Operator} at {d.Where} in {d.Member}";
+        if (d.Signature is { } signature)
+        {
+            yield return $"  signature: {signature}";
+        }
         if (d.Reason is { } reason)
         {
             yield return $"  reason   : {reason}";

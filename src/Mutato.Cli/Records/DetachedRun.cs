@@ -606,6 +606,8 @@ internal static class DetachedRun
                     "baseline red: the tests fail with no mutation at all, so no verdict could be trusted. Fix the failing tests first (the log names them)",
                 RunProblem.BaselineEmpty =>
                     "the baseline ran no tests: check the test project and any --test-class selection",
+                RunProblem.SelectorMiss =>
+                    $"no result: a selector names nothing in the code, so nothing was run: {last.SelectorMiss} Fix it and start the run again",
                 RunProblem.BaselineReachedNothing =>
                     "the baseline was green but no test reached any mutant: check that the test adapter runs the tests in process, and that the tests call into the target",
                 _ => last.Phase switch
