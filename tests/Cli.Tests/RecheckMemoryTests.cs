@@ -201,8 +201,8 @@ public class RecheckMemoryTests
         await Assert.That(scan.Answer).IsNull();
 
         // Apply never ran here, so the banner also says mutant 1 was left warm.
-        var note = TrustNotes.For(null, scan).Single(n => n.Contains("second unmutated pass wasn't run"));
-        await Assert.That(note).Contains("last 2 passes");
+        var note = TrustNotes.For(null, scan).Single(n => n.Title == "Second unmutated pass skipped");
+        await Assert.That(note.Facts.Single()).IsEqualTo(new TrustFact("Clean in", "the last 2 passes"));
     }
 
     [Test]
