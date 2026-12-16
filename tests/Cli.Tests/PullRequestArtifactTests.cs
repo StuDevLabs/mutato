@@ -247,8 +247,8 @@ public class PullRequestArtifactTests
     [Test]
     public async Task A_fork_pull_request_neither_publishes_nor_asks_for_the_token()
     {
-        // GitHub hands a fork's pull_request run a read-only token, so publishing can't work and a tip to add the
-        // token would ask for something that doesn't help.
+        // GitHub hands a fork's pull_request run a read-only token by default, so mutato never publishes there, and a
+        // tip to add the token would ask for something that doesn't help.
         var fork = Gh with { PullRequest = new PullRequestRef(7, HeadSha, FromFork: true), EventName = "pull_request" };
         await Assert.That(fork.PublishesToPullRequest).IsFalse();
         await Assert.That((fork with { Token = null }).CouldPublishToPullRequest).IsFalse();

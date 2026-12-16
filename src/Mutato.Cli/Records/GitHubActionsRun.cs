@@ -65,9 +65,9 @@ internal sealed record GitHubActionsRun(
     /// <summary>Whether the workflow handed this step what an artifact upload needs.</summary>
     public bool CanUpload => !UploadOff && RuntimeToken is not null && ResultsUrl is not null;
 
-    /// <summary>Whether the job is on a pull request from a fork, where GitHub gives it a token that can't write to the
-    /// pull request whatever the workflow asks for. Only <c>pull_request_target</c> runs with the base repository's
-    /// token.</summary>
+    /// <summary>Whether the job is on a pull request from a fork, where mutato never publishes: GitHub gives such a run a
+    /// read-only token by default, and code from the fork runs in the same job. Only <c>pull_request_target</c> runs
+    /// with the base repository's token.</summary>
     public bool ForkPullRequest => PullRequest is { FromFork: true } && EventName != "pull_request_target";
 
     /// <summary>Whether the run publishes its reports to the pull request's Artifacts tab.</summary>

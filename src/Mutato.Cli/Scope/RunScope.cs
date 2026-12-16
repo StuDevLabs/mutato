@@ -148,7 +148,8 @@ internal static class RunScope
         var outcome = RunOutcome.Empty with { Disabled = disabled };
         if (plan.Json is { } jf)
         {
-            RunReport.WriteArtifact(jf, ReportSchema.BuildReport(outcome));
+            RunReport.WriteArtifact(jf,
+                ReportSchema.BuildReport(outcome, high: plan.Config.Thresholds?.High, low: plan.ThresholdBreak));
             Out.Say($"  Stryker JSON: {jf}");
         }
 

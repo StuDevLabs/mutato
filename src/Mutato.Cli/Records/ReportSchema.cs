@@ -38,12 +38,14 @@ internal static class ReportSchema
     }
 
     /// <summary>The grades a viewer colours scores by, as the run summary does: the run's thresholds.high and break are
-    /// the schema's high and low. Unset, they are the schema's own defaults (80 / 60), with low clamped so a viewer
-    /// never reads high below it. A break with no high is both, so the one grade the run was given is the only one
-    /// shown: a score below it never reads green, and one that clears it never reads as a warning.</summary>
+    /// the schema's high and low. Unset, they are the schema's own defaults (80 / 60), with the default low clamped so
+    /// a viewer never reads high below it. High is never below the break (a <c>--threshold-break</c> can override the
+    /// config's break past its high), so a score that fails the run never reads green. A break with no high is both,
+    /// so the one grade the run was given is the only one shown: a score that clears it never reads as a
+    /// warning.</summary>
     public static (int High, int Low) Thresholds(int? high, int? low)
     {
-        var reportHigh = high ?? low ?? 80;
+        var reportHigh = Math.Max(high ?? low ?? 80, low ?? 0);
         return (reportHigh, Math.Min(low ?? 60, reportHigh));
     }
 

@@ -43,4 +43,12 @@ public class ReportThresholdsTests
         // has it, rather than as a warning below a default high of 80.
         await Assert.That(Thresholds(ReportSchema.BuildReport(RunOutcome.Empty, low: 50))).IsEqualTo((50, 50));
     }
+
+    [Test]
+    public async Task A_break_above_high_raises_high_to_it()
+    {
+        // high 60 in the config, --threshold-break 80: 70% fails the run, so no viewer may read it green.
+        await Assert.That(Thresholds(ReportSchema.BuildReport(RunOutcome.Empty, high: 60, low: 80))).IsEqualTo(
+            (80, 80));
+    }
 }

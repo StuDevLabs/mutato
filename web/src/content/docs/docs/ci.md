@@ -104,9 +104,10 @@ sees it, as it sees every variable of the step.
 
 When the job is on a pull request but the step has no token, the summary says
 how to add it. A pull request from a fork is the exception: GitHub gives its
-`pull_request` runs a token that can't write to the pull request, whatever the
-workflow asks for, so mutato doesn't try to publish there, doesn't suggest the
-token, and the summary links the report uploaded to the run, if there is one.
+`pull_request` runs a read-only token by default, so mutato never publishes
+there (even where a private repository sends write tokens to fork workflows),
+doesn't suggest the token, and the summary links the report uploaded to the run,
+if there is one.
 (A `pull_request_target` run has the base repository's token, so it publishes
 as any other.) A pull request is from a fork when its head is in another
 repository than its base. GitHub Enterprise Server has no pull request artifacts. Set

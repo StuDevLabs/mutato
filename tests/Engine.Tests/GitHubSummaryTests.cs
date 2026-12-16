@@ -38,6 +38,7 @@ public class GitHubSummaryTests
             .IsTrue().Because(md);
         await Assert.That(md).Contains("https://github.com/acme/fixture/blob/abc123/KnownVerdicts/Verdicts.cs#L");
         await Assert.That(md).Contains("| KnownVerdicts/Verdicts.cs | ");
-        await Assert.That(md).Contains("https://mutato.dev/docs/ci/#the-report-as-an-artifact");
+        await Assert.That(md).DoesNotContain("https://mutato.dev/docs/")
+            .Because("off a pull request and with no report uploaded, the summary has no tip");
     }
 }
