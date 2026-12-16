@@ -22,6 +22,14 @@ internal static class TestHostEnv
         "TUNIT_SHARED_PARALLEL_BUDGET",
     ];
 
+    /// <summary>Where a GitHub Actions step writes its job summary, and what it needs to upload an artifact: mutato's
+    /// own, which a test framework would otherwise write to once per mutant.</summary>
+    public static readonly string[] JobOutputVariables = [
+        "GITHUB_STEP_SUMMARY",
+        "ACTIONS_RUNTIME_TOKEN",
+        "ACTIONS_RESULTS_URL"
+    ];
+
     /// <summary>The names CI systems give the credentials they issue a job (some always, some once the workflow or
     /// project enables them): each can act as the repository or its pipeline (GitHub's OIDC token can sign in to a cloud
     /// the repository trusts). A test has no use for them, and the code it runs here is mutated. They are removed
@@ -75,11 +83,12 @@ internal static class TestHostEnv
         // is on by default) APPEND a results section to $GITHUB_STEP_SUMMARY at end of run, so a
         // mutation run posts one section per mutant — and every KILLED mutant, i.e. the outcome
         // we want, renders as a red "❌ <suite> — 1 failed". The job passes and its summary reads
-        // like a failure. Drop the sink: the run's own report is mutato's summary.
-        psi.Environment.Remove("GITHUB_STEP_SUMMARY");
-        // The token a workflow exports so mutato can upload its report would let a framework upload one per mutant.
-        psi.Environment.Remove("ACTIONS_RUNTIME_TOKEN");
-        psi.Environment.Remove("ACTIONS_RESULTS_URL");
+        // like a failure. Drop the sink: the run's own report is mutato's summary. The token a workflow exports so
+        // mutato can upload its report would let a framework upload one per mutant.
+        foreach (var name in JobOutputVariables)
+        {
+            psi.Environment.Remove(name);
+        }
         // The token a workflow hands mutato's step to publish to the pull request can write to the repository, and the
         // other credentials a CI system hands a job act as the repository or pipeline too.
         foreach (var name in CiCredentialVariables)

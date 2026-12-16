@@ -55,7 +55,8 @@ internal static class ServerModeProbe
         File.Exists(Path.Combine(testDir, "Microsoft.Testing.Platform.dll"));
 
     /// <summary>How the probe launches the test app: its name, a dial-back deadline inside the probe's own budget, and
-    /// the environment a test process gets, without the credentials CI hands the job.</summary>
+    /// the environment a test process gets, without the credentials CI hands the job or the job's summary and upload
+    /// token.</summary>
     internal static MtpServerClientOptions Options(TimeSpan budget)
     {
         var options = new MtpServerClientOptions
@@ -67,7 +68,7 @@ internal static class ServerModeProbe
             ConnectionTimeout = budget,
         };
         // The client adds these to the inherited environment; a null value leaves the variable out.
-        foreach (var name in TestHostEnv.CiCredentialVariables)
+        foreach (var name in TestHostEnv.CiCredentialVariables.Concat(TestHostEnv.JobOutputVariables))
         {
             options.EnvironmentVariables[name] = null;
         }

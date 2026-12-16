@@ -76,7 +76,14 @@ public class TestHostEnvTests
     public async Task The_server_mode_probe_launches_the_test_app_without_CI_credentials()
     {
         var env = ServerModeProbe.Options(TimeSpan.FromSeconds(5)).EnvironmentVariables;
-        foreach (var name in TestHostEnv.CiCredentialVariables)
+        foreach (var name in new[]
+        {
+            "GITHUB_TOKEN",
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+            "ACTIONS_RUNTIME_TOKEN",
+            "ACTIONS_RESULTS_URL",
+            "GITHUB_STEP_SUMMARY"
+        })
         {
             await Assert.That(env.TryGetValue(name, out var value) && value is null).IsTrue().Because(name);
         }
