@@ -230,7 +230,7 @@ names, plural for a list) and a `.gitignore` to keep report output out of source
 
 Key options at a glance:
 
-- **Scoping:** `filter` matches by type/namespace prefix, `files` matches by source-file glob, and
+- **Scoping:** `filter` names namespaces, types or members, `files` matches by source-file glob (optionally to lines), and
   `since` mutates only code changed since a git ref.
 - **Limits & thresholds:** `timeout` sets the per-mutant ceiling in seconds. `thresholds` colours
   the summary score, and `break` gates the exit code (see [Exit codes](#exit-codes);
@@ -280,7 +280,7 @@ See the full mapping table at
 
 | Flag | What it does |
 | --- | --- |
-| `--filter <prefix>` / `--files <glob>` | Scope by type/namespace, or by source file, optionally to a line range (`--files "src/Parser.cs:120-180"`). An entry that names nothing stops the run with the nearest names. |
+| `--filter <selectors>` / `--files <glob>` | Scope by namespace, type or member (`--filter "MyLib.Parser.Parse(string)"`), or by source file, optionally to a line range (`--files "src/Parser.cs:120-180"`). An entry that names nothing stops the run with the nearest names. |
 | `--exclude-files <glob>` | Never mutate matching source files (checked-in generator output); not a scope, so it applies under any `--files`. |
 | `--since <git-ref>` | Mutate only code changed since a git ref (merge-base semantics, uncommitted edits included) — ideal for PR gates. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
 | `--host <xunit\|mtp\|tunit\|nunit\|mstest\|vstest>` | Override auto-detected test host (see note below). |

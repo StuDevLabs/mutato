@@ -430,7 +430,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
             span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable,
             _staticInit.Covers(loc, _model), MemberHash(loc), Idiom(loc, category, replacement),
-            LazyStaticInit.Covers(loc, _model, _staticInit), disabled));
+            LazyStaticInit.Covers(loc, _model, _staticInit), disabled,
+            Declarations.OwnerId(_model.GetEnclosingSymbol(loc.SpanStart))));
     }
 
     // The report groups a fluent overload's Return survivors: `return this;`, or an extension method handing

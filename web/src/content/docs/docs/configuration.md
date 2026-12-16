@@ -27,7 +27,7 @@ resolve against the folder holding `.mutato/`.
 }
 ```
 
-`filter` is a type or namespace prefix to mutate, `files` the source files, each
+`filter` names the members, types or namespaces to mutate, `files` the source files, each
 glob optionally narrowed to a line range (`"src/Parser.cs:120-180"`, see
 [Scope a run](#scope-a-run)), and `timeout` is the per-mutant
 timeout in seconds (at least 2). `thresholds` colour the score in the run summary, the
@@ -337,14 +337,34 @@ mutato's operator names.
 
 A run mutates what its **selectors** name, narrowed further by `--since`:
 
-- `--filter` (config `filter`) takes type and namespace prefixes, comma-separated:
+- `--filter` (config `filter`) takes namespaces, types and members, comma-separated:
   `MyLib.Parsing` takes every type in the namespace, `MyLib.Parsing.Lexer` the type
-  and the types nested in it.
+  and the types nested in it, and `MyLib.Parsing.Lexer.Next` every overload of
+  `Next`, with the lambdas and local functions written in it. Case is ignored.
 - `--files` (config `files`) takes globs, each optionally narrowed to a line range:
   `"src/Parser.cs:120-180"` or `"Parser.cs:57"` takes the mutants whose span
   overlaps those lines, in every file the glob matches. Only a trailing `:LINE` or
   `:START-END` is a range. The lines are the ones an editor, a compiler or `grep -n`
   shows.
+
+A member selector is the type's full name, then the member as C# names it:
+
+| Selector | Selects |
+| --- | --- |
+| `MyLib.Lexer.Next(string, int)` | one overload, by parameter type: a keyword, simple or full name |
+| `M:MyLib.Lexer.Next(System.String)` | one overload, by its documentation id |
+| `MyLib.Lexer.Position`, `MyLib.Lexer.get_Position` | the property: its accessors and its initializer |
+| `MyLib.Lexer..ctor`, `MyLib.Lexer.ctor` | the instance constructors (`.cctor` or `cctor` the static one) |
+| `MyLib.Lexer.this[]` | the indexer |
+| `MyLib.Span.op_Addition`, `MyLib.Span.operator +`, `MyLib.Span.+` | the `+` operator |
+| `MyLib.Lexer.System.IDisposable.Dispose` | the explicit implementation of `IDisposable.Dispose` |
+| `MyLib.Lexer.Sort<T>`, ``MyLib.Lexer.Sort`1`` | the generic overloads with one type parameter |
+
+`mutato survivors`, `mutato mutant`, `results.json` and the MCP server print each
+mutant's `member` in this form, and all but the survivor list give, for C#, its
+`signature` (the documentation id) too: either pastes back into `--filter`. An F# member is named by its binding alone
+(`MyLib.Parse.token`): F# selectors take no parameter types, and code in a class's
+`let` belongs to that `let`.
 
 Scopes intersect: `--since main --files "Parser.cs:120-180"` takes what changed in
 those lines. A survivor list narrows the same way: `mutato survivors --files
@@ -354,7 +374,7 @@ those lines. A survivor list narrows the same way: `mutato survivors --files
 the nearest names:
 
 ```text
-mutato: --filter entry 'MyLib.Parsing.Lexr' names no type or namespace in MyLib. Did you mean MyLib.Parsing.Lexer?
+mutato: --filter entry 'MyLib.Parsing.Lexer.Nxet' names no type, namespace or member in MyLib. Did you mean MyLib.Parsing.Lexer.Next?
 ```
 
 Each entry is checked on its own, so one that matches can't hide one that doesn't,
@@ -362,7 +382,7 @@ and against the code the targets declare, before `--since` or the other scope
 narrows it. A glob that matches no source file is a miss, as is a range that
 starts past the end of every file the glob matches. An entry that names real code
 with no mutants left in it (a range over comments, a type with nothing but
-declarations, code `--since` didn't change) is an empty scope instead: the run
+declarations, a member whose code has no mutants, code `--since` didn't change) is an empty scope instead: the run
 says what matched and ends with exit 0, as a run with nothing to mutate always has.
 A stale entry in a checked-in config stops every run until it is fixed.
 `--exclude-files` is not a selector, and an exclusion that matches nothing is fine.
@@ -374,7 +394,7 @@ A stale entry in a checked-in config stops every run until it is fixed.
 | `--project <csproj>` | The project to mutate (code under test). |
 | `--test-project <csproj>` | The test project to build and run. Repeat it to run several against one project, in that order. |
 | `--test-assembly <dll>` | Use a prebuilt test assembly and skip the build. |
-| `--filter <prefix>` | Restrict mutation to a type or namespace prefix. |
+| `--filter <selectors>` | Restrict mutation to these members, types or namespaces. See [Scope a run](#scope-a-run). |
 | `--files <globs>` | Restrict mutation to source files matching these globs, each optionally to a line range (`Parser.cs:120-180`). |
 | `--exclude-files <globs>` | Never mutate source files matching these globs. See [Leaving code out](#leaving-code-out). |
 | `--test-class <classes>` | Run only these test classes. See [Choosing the tests](#choosing-the-tests). |

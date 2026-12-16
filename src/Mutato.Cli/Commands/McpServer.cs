@@ -460,15 +460,17 @@ internal sealed class McpServer
         2. start_run starts a run in the background and returns its id; one runs at a time per clone. Scope it to the
            code in question. With no scope it mutates only the working tree's changes against the default branch, which
            fits code you just changed. To look at less, or at code that hasn't changed, name it: files with a line range,
-           as your editor numbers the lines ("src/Parser.cs:120-180"), or filter with a type or namespace
-           ("MyLib.Parsing.Lexer"). An entry that names nothing in the code comes back as start_run's error with the
-           nearest names, never as a run with nothing in it. Widen the scope (scope "all") only when asked.
+           as your editor numbers the lines ("src/Parser.cs:120-180"), or filter with a member, type or namespace
+           ("MyLib.Parsing.Lexer.Next", "MyLib.Parsing.Lexer").
+           An entry that names nothing in the code comes back as start_run's error with the nearest names, never as a
+           run with nothing in it. Widen the scope (scope "all") only when asked.
         3. run_status with waitSeconds (up to 50) waits for the run to end, so there is no need to poll quickly. A
            failed run's outcome says what to fix: a red baseline means the tests fail without any mutation, so fix that
            first. "completed — no mutants in scope" means the code named has nothing to mutate (declarations only, say),
            not that its tests are good.
-        4. list_survivors lists the run's survivors a page at a time, each with a handle, its place, the change and the
-           tests that cover it; files (with line ranges, as for start_run) narrows the list.
+        4. list_survivors lists the run's survivors a page at a time, each with a handle, its place, the change, its
+           member and the tests that cover it; files (with line ranges, as for start_run) narrows the list. A member
+           (or its signature, to name one overload) goes back into start_run's filter as it is.
         5. get_mutant shows one mutant in full: the diff with context, why it was judged so, and the covering tests.
         6. Write the tests yourself (this server only reads and runs; it never edits code), then recheck the handles
            you aimed at rather than starting a fresh run: it keeps the run's scope, narrowed to the files those mutants
@@ -626,8 +628,12 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
                 ["excludeFiles"] = StrArray(
                     "never mutate source files matching these globs, whatever files says (checked-in generator "
                     + "output: **/*DbGen.fs); not a scope, so the default narrowing still applies"),
-                ["filter"] = Str("mutate only these types or namespaces, by full name, comma-separated "
-                    + "(\"MyLib.Parsing.Lexer\", \"MyLib.Retry\"); nested types come with their type"),
+                ["filter"] = Str("mutate only these members, types or namespaces, by full name, comma-separated. A "
+                    + "member takes every overload (\"MyLib.Parsing.Lexer.Next\"), or one by its parameter types "
+                    + "(\"MyLib.Parsing.Lexer.Next(string, int)\") or signature (\"M:MyLib.Parsing.Lexer.Next(System.String)\"); "
+                    + "its lambdas and local functions come with it. A type takes its nested types "
+                    + "(\"MyLib.Parsing.Lexer\"), a namespace its types (\"MyLib.Retry\"). list_survivors' member and "
+                    + "signature paste back here"),
                 ["scope"] = Str(
                     "\"all\": no default narrowing to the branch's changes (a scope the repo's own config sets still applies)",
                     ["all"]),
@@ -662,7 +668,8 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
         Description = "A finished run's survivors, a page at a time, in three groups: survived (a gap a test could "
             + "close), untrusted (never scored or timed out: don't write tests for these) and noCoverage (no test runs "
             + "the code). Each entry has a handle that stays the same across runs, file:line, operator, the change, "
-            + "the containing member and the covering tests. Totals and the score come first.",
+            + "its member (and, for C#, the member's signature, which names one overload), both as start_run's filter "
+            + "takes them, and the covering tests. Totals and the score come first.",
         InputSchema = new InputSchema
         {
             Properties = new()
@@ -698,8 +705,9 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
     public static readonly McpTool GetMutant = new()
     {
         Name = "get_mutant",
-        Description = "One mutant in full: the change as a diff with a few lines of context, the verdict and why, any "
-            + "trust note, and the covering tests with their unmutated durations. Read-only.",
+        Description = "One mutant in full: the change as a diff with a few lines of context, its member and signature "
+            + "(as start_run's filter takes them), the verdict and why, any trust note, and the covering tests with "
+            + "their unmutated durations. Read-only.",
         InputSchema = new InputSchema
         {
             Properties = new()

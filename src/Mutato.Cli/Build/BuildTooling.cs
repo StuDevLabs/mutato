@@ -807,6 +807,7 @@ internal sealed class BuildTooling
             DeclaringType = w.DeclaringType,
             MethodName = w.MethodName,
             Operator = w.Category,
+            Owner = w.Owner,
             Symbol = w.Symbol,
             Replacement = w.Replacement,
             IsData = w.Data,

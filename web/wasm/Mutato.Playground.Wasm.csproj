@@ -40,6 +40,7 @@
     <Compile Include="..\..\src\Shared\EnvKnobs.cs" Link="Shared\EnvKnobs.cs" />
     <Compile Include="..\..\src\Shared\TypeFilter.cs" Link="Shared\TypeFilter.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\SchemataRewriter.cs" Link="Rewrite\SchemataRewriter.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Declarations.cs" Link="Rewrite\Declarations.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Binary.cs" Link="Rewrite\Binary.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Literals.cs" Link="Rewrite\Literals.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\DataTables.cs" Link="Rewrite\DataTables.cs" />

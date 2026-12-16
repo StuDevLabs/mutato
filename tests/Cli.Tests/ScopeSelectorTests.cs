@@ -12,13 +12,19 @@ public class ScopeSelectorTests
 {
     private static readonly SelectorGuard.Origin Flags = new(false, false);
 
-    private static SelectorGuard.Declared Target(string name, string[] files, string[]? types = null) =>
-        new(name, new DeclaredCode(files, types));
+    private static SelectorGuard.Declared Target(string name, string[] files, string[]? types = null,
+        string[]? members = null) =>
+        new(name, new DeclaredCode(files, types, types is null ? null : members ?? []));
 
     private static readonly SelectorGuard.Declared ByteSizeLib = Target("ByteSizeLib",
         ["/repo/src/ByteSizeLib/ByteSize.cs", "/repo/src/ByteSizeLib/BinaryByteSize.cs"],
         ["ByteSizeLib.ByteSize", "ByteSizeLib.ByteSize.Units", "ByteSizeLib.ByteSizeTypeConverter",
-            "ByteSizeLib.EnumerableExtensions<T>"]);
+            "ByteSizeLib.EnumerableExtensions<T>"],
+        ["M:ByteSizeLib.ByteSize.Clamp(System.Double,System.Double,System.Double)",
+            "M:ByteSizeLib.ByteSize.Parse(System.String)",
+            "M:ByteSizeLib.ByteSize.Parse(System.String,System.IFormatProvider)",
+            "M:ByteSizeLib.ByteSize.#ctor(System.Double)", "P:ByteSizeLib.ByteSize.Bytes",
+            "M:ByteSizeLib.ByteSize.ToString(System.String,System.IFormatProvider,System.Boolean)"]);
 
     [Test]
     [Arguments("src/Foo.cs:400-420", "src/Foo.cs", 400, 420)]
@@ -74,12 +80,12 @@ public class ScopeSelectorTests
     [Test]
     public async Task Each_filter_entry_must_name_a_type_or_namespace_on_its_own()
     {
-        var misses = SelectorGuard.Misses("ByteSizeLib.ByteSize,ByteSizeLib.Bytesize", null, [ByteSizeLib], Flags);
+        var misses = SelectorGuard.Misses("ByteSizeLib.ByteSize,ByteSizeLib.BiteSize", null, [ByteSizeLib], Flags);
 
         // The entry that matches doesn't hide the one that doesn't.
         await Assert.That(misses).Count().IsEqualTo(1);
         await Assert.That(misses[0]).IsEqualTo(
-            "--filter entry 'ByteSizeLib.Bytesize' names no type or namespace in ByteSizeLib. "
+            "--filter entry 'ByteSizeLib.BiteSize' names no type, namespace or member in ByteSizeLib. "
             + "Did you mean ByteSizeLib.ByteSize?");
     }
 
@@ -101,11 +107,128 @@ public class ScopeSelectorTests
     }
 
     [Test]
-    public async Task A_member_shaped_entry_points_at_its_type()
+    public async Task A_member_counts_as_named_and_a_misspelt_one_suggests_its_neighbour()
     {
-        var misses = SelectorGuard.Misses("ByteSizeLib.ByteSize.Clamp", null, [ByteSizeLib], Flags);
+        await Assert.That(SelectorGuard.Misses("ByteSizeLib.ByteSize.Clamp,ByteSizeLib.ByteSize.ctor", null,
+            [ByteSizeLib], Flags)).IsEmpty();
+        var misses = SelectorGuard.Misses("ByteSizeLib.ByteSize.Clmap", null, [ByteSizeLib], Flags);
+
+        await Assert.That(misses.Single()).EndsWith("Did you mean ByteSizeLib.ByteSize.Clamp?");
+    }
+
+    [Test]
+    public async Task A_comma_inside_a_member_selector_is_not_an_entry_separator()
+    {
+        await Assert.That(
+                TypeFilter.Split("Ns.T.Parse(string, int), Ns.U ,Ns.V.Get(Dictionary<string, int>),,Ns.T.<,Ns.W"))
+            .IsEquivalentTo(new[]
+            {
+                "Ns.T.Parse(string, int)",
+                "Ns.U",
+                "Ns.V.Get(Dictionary<string, int>)",
+                "Ns.T.<",
+                "Ns.W",
+            });
+    }
+
+    [Test]
+    public async Task An_overload_that_does_not_exist_suggests_the_ones_that_do()
+    {
+        var misses = SelectorGuard.Misses("ByteSizeLib.ByteSize.Parse(int)", null, [ByteSizeLib], Flags);
+
+        await Assert.That(misses.Single()).EndsWith("Did you mean M:ByteSizeLib.ByteSize.Parse(System.String) or "
+            + "M:ByteSizeLib.ByteSize.Parse(System.String,System.IFormatProvider)?");
+    }
+
+    [Test]
+    public async Task A_member_of_no_declared_type_points_at_the_type()
+    {
+        var misses = SelectorGuard.Misses("ByteSizeLib.ByteSize.Nothing.Near", null, [ByteSizeLib], Flags);
 
         await Assert.That(misses.Single()).EndsWith("Did you mean ByteSizeLib.ByteSize?");
+    }
+
+    [Test]
+    // Every overload, by name, case ignored.
+    [Arguments("ByteSizeLib.ByteSize.Parse", "M:ByteSizeLib.ByteSize.Parse(System.String)", true)]
+    [Arguments("bytesizelib.bytesize.parse", "M:ByteSizeLib.ByteSize.Parse(System.String,System.IFormatProvider)", true)]
+    [Arguments("ByteSizeLib.ByteSize.Parse", "M:ByteSizeLib.ByteSize.ParseExact(System.String)", false)]
+    [Arguments("ByteSizeLib.ByteSize", "M:ByteSizeLib.ByteSize.Parse(System.String)", false)]
+    [Arguments("ByteSizeLib.Parse", "M:ByteSizeLib.ByteSize.Parse(System.String)", false)]
+    // One overload, by the short form: keywords, simple or full names, parameter names and modifiers dropped.
+    [Arguments("ByteSizeLib.ByteSize.Parse(string)", "M:ByteSizeLib.ByteSize.Parse(System.String)", true)]
+    [Arguments("ByteSizeLib.ByteSize.Parse(String)", "M:ByteSizeLib.ByteSize.Parse(System.String,System.IFormatProvider)", false)]
+    [Arguments("ByteSizeLib.ByteSize.Parse(string s, IFormatProvider? p)", "M:ByteSizeLib.ByteSize.Parse(System.String,System.IFormatProvider)", true)]
+    [Arguments("Ns.T.Try(string, out int)", "M:Ns.T.Try(System.String,System.Int32@)", true)]
+    [Arguments("Ns.T.Try(string, int)", "M:Ns.T.Try(System.String,System.Int32@)", false)]
+    [Arguments("Ns.T.Get(int?)", "M:Ns.T.Get(System.Nullable{System.Int32})", true)]
+    [Arguments("Ns.T.Sum(List<int>, int[,])", "M:Ns.T.Sum(System.Collections.Generic.List{System.Int32},System.Int32[0:,0:])", true)]
+    [Arguments("Ns.T.Sum(List<long>)", "M:Ns.T.Sum(System.Collections.Generic.List{System.Int32})", false)]
+    [Arguments("Ns.T.Run()", "M:Ns.T.Run", true)]
+    [Arguments("Ns.T.Run()", "M:Ns.T.Run(System.Int32)", false)]
+    [Arguments("Ns.T.Pair((int, string))", "M:Ns.T.Pair(System.ValueTuple{System.Int32,System.String})", true)]
+    // Generic methods and types: arity by <T> or `N, type parameters stand for any type.
+    [Arguments("Ns.T.Sort<T>", "M:Ns.T.Sort``1(``0[])", true)]
+    [Arguments("Ns.T.Sort`1(T[])", "M:Ns.T.Sort``1(``0[])", true)]
+    [Arguments("Ns.T.Sort<T>", "M:Ns.T.Sort(System.Int32[])", false)]
+    [Arguments("Ns.Box<T>.Get", "M:Ns.Box`1.Get(`0)", true)]
+    [Arguments("Ns.Box.Get(T)", "M:Ns.Box`1.Get(`0)", true)]
+    // Constructors, properties by accessor, indexers, operators, explicit implementations, nested types.
+    [Arguments("Ns.T..ctor", "M:Ns.T.#ctor(System.Int64)", true)]
+    [Arguments("Ns.T.ctor", "M:Ns.T.#ctor", true)]
+    [Arguments("Ns.T.cctor", "M:Ns.T.#cctor", true)]
+    [Arguments("Ns.T.ctor", "M:Ns.T.#cctor", false)]
+    [Arguments("Ns.T.get_Bytes", "P:Ns.T.Bytes", true)]
+    [Arguments("Ns.T.Bytes", "P:Ns.T.Bytes", true)]
+    [Arguments("Ns.T.this[]", "P:Ns.T.Item(System.Int32)", true)]
+    [Arguments("Ns.T.this[int]", "P:Ns.T.Item(System.Int32)", true)]
+    [Arguments("Ns.T.Item", "P:Ns.T.Item(System.Int32)", true)]
+    [Arguments("Ns.T.op_Addition", "M:Ns.T.op_Addition(Ns.T,Ns.T)", true)]
+    [Arguments("Ns.T.operator +", "M:Ns.T.op_Addition(Ns.T,Ns.T)", true)]
+    [Arguments("Ns.T.+", "M:Ns.T.op_Addition(Ns.T,Ns.T)", true)]
+    [Arguments("Ns.T.<", "M:Ns.T.op_LessThan(Ns.T,Ns.T)", true)]
+    [Arguments("Ns.T.==", "M:Ns.T.op_Addition(Ns.T,Ns.T)", false)]
+    [Arguments("Ns.T.System.IConvertible.ToBoolean", "M:Ns.T.System#IConvertible#ToBoolean(System.IFormatProvider)", true)]
+    [Arguments("Ns.T.IConvertible.ToBoolean", "M:Ns.T.System#IConvertible#ToBoolean(System.IFormatProvider)", true)]
+    [Arguments("Ns.T.ToBoolean", "M:Ns.T.System#IConvertible#ToBoolean(System.IFormatProvider)", false)]
+    [Arguments("Ns.T.IEnumerable`1.GetEnumerator", "M:Ns.T.System#Collections#Generic#IEnumerable{System#Int32}#GetEnumerator", true)]
+    [Arguments("Ns.Outer.Inner.Run", "M:Ns.Outer.Inner.Run", true)]
+    [Arguments("Ns.Outer+Inner.Run", "M:Ns.Outer.Inner.Run", true)]
+    [Arguments("Ns.Outer.Run", "M:Ns.Outer.Inner.Run", false)]
+    // A signature, compared part by part; dotnet-inspect's spelling of the parameters too.
+    [Arguments("M:ByteSizeLib.ByteSize.Parse(System.String)", "M:ByteSizeLib.ByteSize.Parse(System.String)", true)]
+    [Arguments("M:ByteSizeLib.ByteSize.Parse(string)", "M:ByteSizeLib.ByteSize.Parse(System.String)", true)]
+    [Arguments("M:ByteSizeLib.ByteSize.Parse", "M:ByteSizeLib.ByteSize.Parse(System.String)", false)]
+    [Arguments("M:ByteSizeLib.ByteSize.get_Bytes", "P:ByteSizeLib.ByteSize.Bytes", true)]
+    [Arguments("P:ByteSizeLib.ByteSize.Parse(System.String)", "M:ByteSizeLib.ByteSize.Parse(System.String)", false)]
+    [Arguments("M:Ns.T.Sort``1(``0[])", "M:Ns.T.Sort``1(``0[])", true)]
+    // F# owners are by name: parameters are never compared.
+    [Arguments("Ns.Module.parse", "Ns.Module.parse", true)]
+    [Arguments("Ns.Module.parse(string)", "Ns.Module.parse", true)]
+    [Arguments("Ns.Module.par", "Ns.Module.parse", false)]
+    public async Task A_member_entry_names_its_owners(string entry, string owner, bool named)
+    {
+        await Assert.That(MemberSelector.Matches(entry, owner)).IsEqualTo(named);
+    }
+
+    [Test]
+    [Arguments("M:ByteSizeLib.ByteSize.Clamp(System.Double)", "ByteSizeLib.ByteSize.Clamp")]
+    [Arguments("P:ByteSizeLib.ByteSize.Bytes", "ByteSizeLib.ByteSize.Bytes")]
+    [Arguments("M:Ns.T.#ctor(System.Int64)", "Ns.T..ctor")]
+    [Arguments("M:Ns.T.#cctor", "Ns.T..cctor")]
+    [Arguments("P:Ns.T.Item(System.Int32)", "Ns.T.this[]")]
+    [Arguments("M:Ns.T.op_Addition(Ns.T,Ns.T)", "Ns.T.op_Addition")]
+    [Arguments("M:Ns.T.Sort``1(``0[])", "Ns.T.Sort`1")]
+    [Arguments("M:Ns.Box`1.Get(`0)", "Ns.Box`1.Get")]
+    [Arguments("M:Ns.T.System#IConvertible#ToBoolean(System.IFormatProvider)", "Ns.T.System.IConvertible.ToBoolean")]
+    [Arguments("M:Ns.T.System#Collections#Generic#IEnumerable{System#Int32}#GetEnumerator",
+        "Ns.T.System.Collections.Generic.IEnumerable.GetEnumerator")]
+    [Arguments("Ns.Module.parse", "Ns.Module.parse")]
+    public async Task A_member_is_shown_as_an_entry_that_names_it_again(string owner, string shown)
+    {
+        await Assert.That(MemberSelector.Display(owner)).IsEqualTo(shown);
+        await Assert.That(MemberSelector.Matches(shown, owner)).IsTrue();
+        await Assert.That(MemberSelector.Matches(MemberSelector.Signature(owner) ?? shown, owner)).IsTrue();
     }
 
     [Test]

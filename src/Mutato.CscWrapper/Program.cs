@@ -77,10 +77,10 @@ try
     {
         if (request.CatalogPath.Length > 0)
         {
-            DeclaredCode.Write(request.CatalogPath, declaredSources,
+            WriteDeclared(request, declaredSources,
                 string.IsNullOrEmpty(request.TypeFilter)
                     ? null
-                    : Declarations.TypesIn(declaredSources, parsed.ParseOptions));
+                    : Declarations.DeclarationsOnly(declaredSources, parsed.ParseOptions));
         }
 
         // "Nothing in scope" is a legitimate outcome of EVERY narrowing input — a --files
@@ -110,8 +110,7 @@ try
         LoadCompilation(parsed, allSources, baseDir, analyzerOptions);
     if (request.CatalogPath.Length > 0)
     {
-        DeclaredCode.Write(request.CatalogPath, declaredSources,
-            string.IsNullOrEmpty(request.TypeFilter) ? null : Declarations.TypesIn(comp, declaredSources));
+        WriteDeclared(request, declaredSources, string.IsNullOrEmpty(request.TypeFilter) ? null : comp);
     }
 
     // Where the rewritten sources (plus the injected runtime, the analyzer config and the
@@ -374,6 +373,13 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
 
     return request;
 }
+
+// What the compile declares, for the CLI to check the run's selectors against: its types and the members of those the
+// filter reaches only when there is a filter, read from comp.
+void WriteDeclared(InstrumentationRequest request, IReadOnlyList<string> declaredSources, Compilation? comp) =>
+    DeclaredCode.Write(request.CatalogPath, declaredSources,
+        comp is null ? null : Declarations.TypesIn(comp, declaredSources),
+        comp is null ? null : Declarations.MembersIn(comp, declaredSources, TypeFilter.For(request.TypeFilter)));
 
 // The user sources this compile mutates, narrowed by every scoping input; allSources is everything csc compiles, and
 // declaredSources the user sources before any scope narrowed them, which every selector is checked against.

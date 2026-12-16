@@ -28,7 +28,13 @@ internal sealed record MutantDetail
     {
         get; init;
     }
+    /// <summary><see cref="ResultMutant.Member"/>: pastes back into <c>--filter</c>.</summary>
     public required string Member
+    {
+        get; init;
+    }
+    /// <summary><see cref="ResultMutant.Signature"/>.</summary>
+    public string? Signature
     {
         get; init;
     }
@@ -199,6 +205,7 @@ internal static class MutantQueries
             Operator = m.Operator,
             Description = m.Description,
             Member = m.Member,
+            Signature = m.Signature,
             Status = m.Status,
             Reason = m.Reason,
             TrustNote = m.TrustNote,
@@ -525,6 +532,10 @@ internal static class MutantQueries
     internal static IEnumerable<string> Describe(MutantDetail d)
     {
         yield return $"mutant {d.Handle} (run {d.RunId}): {d.Status} — {d.Operator} at {d.Where} in {d.Member}";
+        if (d.Signature is { } signature)
+        {
+            yield return $"  signature: {signature}";
+        }
         if (d.Reason is { } reason)
         {
             yield return $"  reason   : {reason}";

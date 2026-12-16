@@ -121,7 +121,13 @@ internal sealed record SurvivorItem
     {
         get; init;
     }
+    /// <summary><see cref="ResultMutant.Member"/>: pastes back into <c>--filter</c>.</summary>
     public required string Member
+    {
+        get; init;
+    }
+    /// <summary><see cref="ResultMutant.Signature"/>.</summary>
+    public string? Signature
     {
         get; init;
     }
@@ -442,6 +448,7 @@ internal static class RunQueries
         Operator = m.Operator,
         Change = Change(m),
         Member = m.Member,
+        Signature = m.Signature,
         Tests = m.Tests.Count == 0 ? null : [.. m.Tests.Take(TestsShown).Select(i => results.Tests[i].Name)],
         TestGroups = m.Tests.Count == 0
             ? null

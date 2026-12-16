@@ -42,7 +42,7 @@ public class ScopeSelectorTests
         await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
         await Assert.That(mutate.ExitCode).IsEqualTo(1).Because(mutate.Merged);
         await Assert.That(mutate.Merged).Contains(
-            "--filter entry 'GeneratedCodeExclusion.Clac' names no type or namespace in GeneratedCodeExclusion. "
+            "--filter entry 'GeneratedCodeExclusion.Clac' names no type, namespace or member in GeneratedCodeExclusion. "
             + "Did you mean GeneratedCodeExclusion.Calc?");
         await Assert.That(mutate.Merged).DoesNotContain("baseline green");
         await Assert.That(rows).IsEmpty();

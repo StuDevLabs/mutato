@@ -135,6 +135,29 @@ public class SelectionSentinelTests
         await AssertScopedToAlpha(Run("--filter", "SelectionScope.Alpha"));
     }
 
+    /// <summary>A member selector takes its member's mutants and none of its neighbours': the front-end compiles the
+    /// whole type in, so a member part that never bound reports Add's rows too.</summary>
+    [Test]
+    [Arguments("SelectionScope.Alpha.Clamp", "Alpha.cs:20 Comparison", 17, 29)]
+    [Arguments("SelectionScope.Alpha.Add(int, int)", "Alpha.cs:11 Arithmetic", 9, 12)]
+    public async Task Filter_naming_a_member_excludes_its_neighbours(string member, string expected, int from, int to)
+    {
+        var sel = Run("--filter", member);
+
+        await Assert.That(sel.Mutate.ExitCode).IsEqualTo(0).Because(sel.Mutate.Merged);
+        await Assert.That(sel.Rows).Contains(r => $"{r.File}:{r.Line} {r.Mutato}" == expected)
+            .Because("over-filtered: " + string.Join("; ", sel.Rows));
+        await Assert.That(sel.Rows.All(r => r.File == "Alpha.cs" && r.Line >= from && r.Line <= to)).IsTrue()
+            .Because("rows outside the member leaked: " + string.Join("; ", sel.Rows));
+    }
+
+    [Test]
+    public async Task Filter_naming_no_member_stops_the_run_and_suggests_the_nearest()
+    {
+        await AssertNamedNothing(Run("--filter", "SelectionScope.Alpha.Clmap"),
+            "names no type, namespace or member in SelectionScope. Did you mean SelectionScope.Alpha.Clamp?");
+    }
+
     [Test]
     public async Task Files_matching_no_file_stops_the_run()
     {

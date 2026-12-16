@@ -12,23 +12,25 @@ internal static class SelectorGuard
     internal sealed record Origin(bool FilterFromConfig, bool FilesFromConfig);
 
     /// <summary>One line per selector that names nothing in <paramref name="declared"/> (one record per target), with
-    /// what it might have meant; empty when each names something. A record without types can't check a filter, so a
-    /// filter is checked only when every target recorded its types.</summary>
+    /// what it might have meant; empty when each names something. A record without types and members can't check a
+    /// filter, so a filter is checked only when every target recorded both.</summary>
     public static IReadOnlyList<string> Misses(string? filter, string? files, IReadOnlyList<Declared> declared,
         Origin origin, Func<string, int?>? lineCount = null)
     {
         lineCount ??= LineCount;
         var misses = new List<string>();
         var where = Targets(declared.Select(d => d.Target).ToList());
-        if (declared.Count > 0 && declared.All(d => d.Code.Types is not null))
+        if (declared.Count > 0 && declared.All(d => d.Code is { Types: not null, Members: not null }))
         {
             var types = declared.SelectMany(d => d.Code.Types!).Distinct(StringComparer.Ordinal).ToList();
+            var members = declared.SelectMany(d => d.Code.Members!).Distinct(StringComparer.Ordinal).ToList();
             foreach (var entry in TypeFilter.Split(filter))
             {
-                if (!types.Any(t => TypeFilter.Selects(entry, t)))
+                if (!types.Any(t => TypeFilter.Selects(entry, t))
+                    && !members.Any(m => MemberSelector.Matches(entry, m)))
                 {
-                    misses.Add($"{Name(origin.FilterFromConfig, "filter")} entry '{entry}' names no type or namespace "
-                        + $"in {where}.{Suggest(TypeSuggestions(entry, types))}");
+                    misses.Add($"{Name(origin.FilterFromConfig, "filter")} entry '{entry}' names no type, namespace "
+                        + $"or member in {where}.{Suggest(MemberSuggestions(entry, members) ?? TypeSuggestions(entry, types))}");
                 }
             }
         }
@@ -69,6 +71,41 @@ internal static class SelectorGuard
 
     static string Suggest(IReadOnlyList<string> candidates) =>
         candidates.Count == 0 ? "" : $" Did you mean {string.Join(" or ", candidates)}?";
+
+    /// <summary>For an entry that starts with a declared type, that type's members it may have meant: the overloads
+    /// of the member it names, by signature, when only its parameters are wrong; else the members nearest it by edit
+    /// distance. Null when it starts with no declared type, or no member is near.</summary>
+    internal static IReadOnlyList<string>? MemberSuggestions(string entry, IReadOnlyList<string> members)
+    {
+        var open = entry.IndexOf('(');
+        var head = open > 0 ? entry[..open].Trim() : entry;
+        var ofType = MemberSelector.OfTypeNamed(head, members).ToList();
+        if (ofType.Count == 0)
+        {
+            return null;
+        }
+        if (open > 0 && ofType.Where(o => MemberSelector.Matches(head, o.Owner)).ToList() is { Count: > 0 } overloads)
+        {
+            return [
+                .. overloads.Select(o => MemberSelector.Signature(o.Owner) ?? o.Owner).Order(StringComparer.Ordinal)
+                    .Take(3)
+            ];
+        }
+        var scored = ofType
+            .Select(o => (Shown: MemberSelector.Display(o.Owner)!, o.Wanted,
+                Distance: Distance(o.Wanted.ToLowerInvariant(), o.Member.ToLowerInvariant())))
+            .Where(x => x.Distance <= Math.Max(2, x.Wanted.Length / 4))
+            .ToList();
+        if (scored.Count == 0)
+        {
+            return null;
+        }
+        var best = scored.Min(x => x.Distance);
+        return [
+            .. scored.Where(x => x.Distance == best).Select(x => x.Shown).Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal).Take(3)
+        ];
+    }
 
     /// <summary>A declared type the entry names part of: the type a member-shaped entry starts with, the full name of
     /// a type the entry ends with, or the types and namespaces nearest it by edit distance.</summary>

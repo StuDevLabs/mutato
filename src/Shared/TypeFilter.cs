@@ -1,24 +1,29 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Mutato;
 
 /// <summary>
-/// The <c>--filter</c> rule, shared by both wrappers: comma-separated declaring-type prefixes, empty = every type. Both
-/// sides are compared with type-parameter lists stripped, so a bare filter ("Ns.Chunk") matches a generic type
-/// ("Ns.Chunk&lt;TEnumerator, TSource&gt;"); otherwise whole libraries of generic structs (LINQ operators, etc.) are
-/// unfilterable.
+/// The <c>--filter</c> rule, shared by both wrappers and the CLI (ADR 0005): comma-separated selectors, empty = every
+/// type. A selector names a namespace, a type (and the types nested in it), or a member of a type. Both sides are
+/// compared without type-parameter lists or arities, so a bare filter ("Ns.Chunk") matches a generic type
+/// ("Ns.Chunk&lt;TEnumerator, TSource&gt;"), with nested types spelled <c>Outer.Inner</c> or <c>Outer+Inner</c>, and
+/// ignoring case. The front-ends instrument every type a selector reaches; which members of it a member selector takes
+/// is the CLI's to say, from each mutant's owner.
 /// </summary>
-internal static class TypeFilter
+internal static partial class TypeFilter
 {
+    /// <summary>The front-ends' rule: does some entry reach a type, by naming it, a namespace or type around it, or a
+    /// member of it?</summary>
     public static Func<string, bool> For(string? csv)
     {
-        var filters = Split(csv).Select(StripGenerics).ToArray();
+        var filters = Split(csv).Select(Normalize).ToArray();
         return filters.Length == 0
             ? _ => true
             : t =>
             {
-                var b = StripGenerics(t);
-                return filters.Any(f => Reaches(f, b));
+                var b = Normalize(t);
+                return filters.Any(f => Names(f, b) || f.StartsWith(b + ".", StringComparison.OrdinalIgnoreCase));
             };
     }
 
@@ -56,12 +61,24 @@ internal static class TypeFilter
         return [.. entries];
     }
 
-    /// <summary>Does the <c>--filter</c> entry <paramref name="entry"/> take in the type named <paramref name="type"/>
-    /// (as the catalog's <c>DeclaringType</c> names it)?</summary>
-    public static bool Selects(string entry, string type) => Reaches(StripGenerics(entry), StripGenerics(type));
+    /// <summary>Does the <c>--filter</c> entry <paramref name="entry"/> name the type <paramref name="type"/> (as the
+    /// catalog's <c>DeclaringType</c> names it), or a namespace or type it is in?</summary>
+    public static bool Selects(string entry, string type) => Names(Normalize(entry), Normalize(type));
 
-    static bool Reaches(string filter, string type) =>
-        type == filter || type.StartsWith(filter + ".", StringComparison.Ordinal);
+    static bool Names(string filter, string type) =>
+        type.Equals(filter, StringComparison.OrdinalIgnoreCase)
+        || type.StartsWith(filter + ".", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A type name, or a selector's, as the rule compares it: no <c>T:</c> prefix, no type-parameter lists or
+    /// arities, and nested types joined by dots.</summary>
+    internal static string Normalize(string s)
+    {
+        if (s.Length > 2 && s[1] == ':' && "TMPFE".Contains(s[0]))
+        {
+            s = s[2..];
+        }
+        return NestedPlus().Replace(Arity().Replace(StripGenerics(s), ""), ".");
+    }
 
     // Remove every angle-bracket type-parameter/argument group from a type display string:
     // "Ns.Chunk<TEnumerator, TSource>" -> "Ns.Chunk", "Outer<T>.Inner<U>" -> "Outer.Inner".
@@ -94,4 +111,10 @@ internal static class TypeFilter
         }
         return sb.ToString();
     }
+
+    [GeneratedRegex(@"`+\d+")]
+    private static partial Regex Arity();
+
+    [GeneratedRegex(@"(?<=\w)\+(?=\w)")]
+    private static partial Regex NestedPlus();
 }

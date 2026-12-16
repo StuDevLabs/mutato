@@ -50,6 +50,14 @@ internal sealed class Mutant
     {
         get; init;
     } // e.g. "Arithmetic"
+
+    /// <summary>The member the mutant belongs to as a selector names it: a C# documentation id
+    /// (<c>M:Ns.Type.Parse(System.String)</c>), or for F# the binding's name alone (<c>Ns.Module.parse</c>). A lambda
+    /// counts as the member around it. Null when the code sits in no member, or the catalog predates it.</summary>
+    public string? Owner
+    {
+        get; init;
+    }
     public required string Symbol
     {
         get; init;
@@ -133,6 +141,7 @@ internal sealed class Mutant
         DeclaringType = DeclaringType,
         MethodName = MethodName,
         Operator = Operator,
+        Owner = Owner,
         Symbol = Symbol,
         Replacement = Replacement,
         IsData = IsData,

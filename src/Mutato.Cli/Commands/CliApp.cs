@@ -69,7 +69,7 @@ internal static class CliApp
         };
         var filter = new Option<string?>("--filter")
         {
-            Description = "restrict mutation to these types or namespaces, by full-name prefix (comma-separated, e.g. \"MyLib.Retry,MyLib.Parsing.Lexer\"). An entry that names no type or namespace stops the run with exit 1 and suggests the nearest names"
+            Description = "restrict mutation to these namespaces, types or members, by full name (comma-separated, e.g. \"MyLib.Retry,MyLib.Parsing.Lexer.Next\"; one overload as \"MyLib.Parsing.Lexer.Next(string, int)\" or its signature, as survivors prints it). An entry that names nothing stops the run with exit 1 and suggests the nearest names"
         };
         var files = new Option<string[]>("--files")
         {

@@ -1,7 +1,7 @@
 # Scope selectors name members and lines, and a selector that names nothing stops the run
 
-**Status:** accepted, Dec 16 2026. Slices 1 and 3 (the zero-match guard for type and namespace prefixes and
-`--files` globs, and line ranges) are built; slice 2 (members) is not yet. Vocabulary borrowed from dotnet-inspect
+**Status:** accepted, Dec 16 2026; all three slices built. F# owners are named without a signature, see **F# owners**
+below. Vocabulary borrowed from dotnet-inspect
 ([richlander/dotnet-inspect](https://github.com/richlander/dotnet-inspect), `docs/design/type-member-api-representation.md`,
 `member-target-resolution.md`, `member-index.md`), which this ADR treats as the reference for how .NET code is named.
 Only the vocabulary and the resolution rules are borrowed: the selector grammar and the signature encoding below are
@@ -153,6 +153,18 @@ A `--files` entry may end in a line range, `glob:START-END` or `glob:LINE`:
   empty scope.
 - `glob:LINE` is `glob:LINE-LINE`.
 - Only a trailing `:digits` or `:digits-digits` is a range, so a glob never needs escaping for it.
+
+### F# owners
+
+fsc-mutato reads untyped syntax unless its typed tier is on, so it has no `XmlDocSig` to give. An F# owner is the
+outermost named binding around the mutant, by name alone: `Ns.Module.parse`, `Ns.Type.Member`, with no kind prefix
+and no parameters. So for F#:
+
+- a selector's parameter list or kind prefix is not compared: `Ns.Module.parse(string)` selects every `parse`;
+- code in a class's `let` belongs to that `let` (`Ns.Type.twice`), not to the primary constructor;
+- `member` is printed and `signature` is left out.
+
+C# owners and selectors are as §2 and §3 say.
 
 ### Combining
 

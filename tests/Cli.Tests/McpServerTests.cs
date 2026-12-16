@@ -88,6 +88,7 @@ public class McpServerTests
         var instructions = discover.GetProperty("instructions").GetString()!;
         await Assert.That(instructions).Contains(
             "An entry that names nothing in the code comes back as start_run's error");
+        await Assert.That(instructions).Contains("filter with a member, type or namespace");
         await Assert.That(instructions).Contains("equivalent mutants");
         await Assert.That(instructions).Contains("never edits code");
         await Assert.That(discover.GetProperty("_meta").GetProperty("io.modelcontextprotocol/serverInfo")

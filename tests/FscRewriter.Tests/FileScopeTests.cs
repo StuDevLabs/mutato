@@ -82,6 +82,54 @@ public class FileScopeTests
             .Because(string.Join(", ", declared.Types!));
     }
 
+    private const string Owners = """
+        namespace Probe
+
+        module Calc =
+            let scale (x: int) =
+                let inner y = y + 1
+                if x > 3 then inner x else x - 1
+
+        type Box(n: int) =
+            let twice = n * 2
+            member _.Add(m: int) = n + m + twice
+            member val Size = n - 1 with get, set
+        """;
+
+    [Test]
+    public async Task A_mutant_belongs_to_the_outermost_binding_around_it()
+    {
+        var r = Snippets.Collect(Owners);
+
+        var owners = r.Catalog.Select(m => (m.StartLine, m.Owner)).Distinct().ToList();
+        // inner is scale's: a selector names the binding a reader sees, as C# names a lambda's member.
+        await Assert.That(r.Catalog.Where(m => m.StartLine is 5 or 6).Select(m => m.Owner).Distinct())
+            .IsEquivalentTo(new[] { "Probe.Calc.scale" }).Because(string.Join("; ", owners));
+        await Assert.That(r.Catalog.Where(m => m.StartLine == 10).Select(m => m.Owner).Distinct())
+            .IsEquivalentTo(new[] { "Probe.Box.Add" }).Because(string.Join("; ", owners));
+        await Assert.That(r.Catalog.Where(m => m.StartLine == 9).Select(m => m.Owner).Distinct())
+            .IsEquivalentTo(new[] { "Probe.Box.twice" }).Because(string.Join("; ", owners));
+        // MethodName keeps its own attribution: the mutant handle and the run history key on it.
+        await Assert.That(r.Catalog.Where(m => m.StartLine == 5).Select(m => m.MethodName).Distinct())
+            .IsEquivalentTo(new[] { "inner" }).Because(
+                string.Join("; ", r.Catalog.Select(m => $"{m.StartLine} {m.MethodName}")));
+    }
+
+    [Test]
+    public async Task Under_a_filter_the_members_of_the_types_it_reaches_are_declared()
+    {
+        var r = Snippets.Collect(Owners, typeFilter: "Probe.Box.Add");
+
+        var declared = DeclaredCode.Read(Path.Combine(r.Dir, "catalog.json")) ?? throw new InvalidOperationException(
+            r.Dump());
+        await Assert.That(declared.Members!.Order().SequenceEqual([
+                "Probe.Box.Add",
+                "Probe.Box.Size",
+                "Probe.Box.twice"
+            ]))
+            .IsTrue().Because(string.Join(", ", declared.Members!));
+    }
+
     [Test]
     public async Task A_signature_file_is_a_declared_source()
     {

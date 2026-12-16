@@ -4,6 +4,7 @@ using Mutato.Cli.Coverage;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Model;
+using Mutato.Cli.Scope;
 using Mutato.Cli.Verdicts;
 
 namespace Mutato.Cli.Records;
@@ -87,8 +88,15 @@ internal sealed record ResultMutant
     {
         get; init;
     }
-    /// <summary>The containing member, <c>Type.Member</c>.</summary>
+    /// <summary>The member the mutant belongs to, <c>Type.Member</c>, as <c>--filter</c> takes it back: a lambda's
+    /// member, a property by its own name.</summary>
     public required string Member
+    {
+        get; init;
+    }
+    /// <summary>The member's documentation id (<c>M:Ns.Type.Parse(System.String)</c>), which <c>--filter</c> also
+    /// takes, to name one overload. Null for F#, whose members are named by <see cref="Member"/> alone.</summary>
+    public string? Signature
     {
         get; init;
     }
@@ -287,7 +295,8 @@ internal sealed record RunResults
                     ? LinesHash(string.Join('\n', text[(s.StartLine - 1)..s.EndLine]))
                     : null,
                 Replacement = m.Replacement is { } r ? Cap(r) : null,
-                Member = $"{m.DeclaringType}.{m.MethodName}",
+                Member = MemberSelector.Display(m.Owner) ?? m.DeclaringType,
+                Signature = MemberSelector.Signature(m.Owner),
                 Status = Status(verdict.Status),
                 Reason = verdict.Reason ?? verdict.InferredReason,
                 TrustNote = TrustNoteOf(verdict, outcome.FirstTouchLeftWarm.Contains(m.Id), aborted,

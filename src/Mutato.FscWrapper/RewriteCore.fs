@@ -393,6 +393,9 @@ type CatalogMutant =
         /// A hash of the code of the binding the mutant sits in (see `memberHash`): the run history reuses a
         /// verdict only while it is unchanged. Matches the C# front-end's catalog `Member`.
         Member: string
+        /// The binding the mutant belongs to as a reader sees it, by name (`Ns.Module.parse`): the outermost named
+        /// binding around it. Untyped collection has no signature to give, which the C# front-end's `Owner` carries.
+        Owner: string
     }
 
 // ---------- recovery record — the catalog's missing denominator ----------
@@ -527,6 +530,8 @@ type private Cand =
         MethodName: string
         /// See `CatalogMutant.Member`.
         Member: string
+        /// See `CatalogMutant.Owner`; null for a site in no named binding.
+        Owner: string
         Line: int
         Col: int
         EndLine: int
@@ -2322,6 +2327,58 @@ let private bindingName (b: SynBinding) =
     | SynPat.Named(ident = SynIdent(id, _)) -> Some id.idText
     | _ -> None
 
+/// The bindings a file declares at the top of its modules and types, each as a mutant's `Owner` names it
+/// (`Ns.Module.parse`, `Ns.Type.Member`), for the CLI to tell a member selector that names nothing from one that names
+/// a binding with nothing to mutate. Only those in a scope `reached` takes.
+let private declaredBindings (reached: string -> bool) (input: ParsedInput) : string list =
+    let acc = ResizeArray<string>()
+
+    let join (path: string) (name: string) =
+        if path = "" then name else path + "." + name
+
+    let add (path: string) (b: SynBinding) =
+        match bindingName b with
+        | Some n when reached path -> acc.Add(join path n)
+        | _ -> ()
+
+    let rec decls (path: string) (ds: SynModuleDecl list) =
+        for d in ds do
+            match d with
+            | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(longId = ids); decls = sub) ->
+                decls (join path (identPath ids)) sub
+            | SynModuleDecl.Let(bindings = bs) ->
+                for b in bs do
+                    add path b
+            | SynModuleDecl.Types(defns, _) ->
+                for SynTypeDefn(typeInfo = SynComponentInfo(longId = ids); typeRepr = repr; members = ms) in defns do
+                    let p = join path (identPath ids)
+
+                    let inRepr =
+                        match repr with
+                        | SynTypeDefnRepr.ObjectModel(members = om) -> om
+                        | _ -> []
+
+                    for md in inRepr @ ms do
+                        match md with
+                        | SynMemberDefn.Member(memberDefn = b) -> add p b
+                        | SynMemberDefn.LetBindings(bindings = bs) ->
+                            for b in bs do
+                                add p b
+                        | SynMemberDefn.AutoProperty(ident = id) when reached p -> acc.Add(join p id.idText)
+                        | SynMemberDefn.GetSetMember(memberDefnForGet = g; memberDefnForSet = s) ->
+                            Option.iter (add p) g
+                            Option.iter (add p) s
+                        | _ -> ()
+            | _ -> ()
+
+    match input with
+    | ParsedInput.ImplFile(ParsedImplFileInput(contents = mods)) ->
+        for SynModuleOrNamespace(longId = ids; decls = ds) in mods do
+            decls (identPath ids) ds
+    | _ -> ()
+
+    List.ofSeq acc
+
 /// How far an annotated name reaches: a pattern's name through the binding it is a parameter
 /// of, a value's through the binding that holds it, a record field's through the file.
 type private AnnotationReach =
@@ -3312,6 +3369,13 @@ let private mkAt (cx: FileScan) (mFull: Range) (repls: (Range * string) list) (c
                             |> Option.map (fun sc -> sc.Name)
                             |> Option.defaultValue "<module>"
                         Member = memberHash ft tokens memberHashes allBindings types s
+                        Owner =
+                            bindings
+                            |> List.filter (fun b -> s >= b.Start && s < b.End)
+                            |> List.sortByDescending (fun b -> b.End - b.Start)
+                            |> List.tryHead
+                            |> Option.map (fun b -> if declType = "" then b.Name else declType + "." + b.Name)
+                            |> Option.toObj
                         Line = mFull.StartLine
                         Col = mFull.StartColumn
                         EndLine = mFull.EndLine
@@ -5550,7 +5614,8 @@ let private collectFiles
 
     // Every source declares types for the others, whether it is mutated or not.
     let declaredTypes = ResizeArray<string>()
-    // A source that didn't parse declares types no one can list, so the list is left out rather than short.
+    let declaredMembers = ResizeArray<string>()
+    // A source that didn't parse declares types no one can list, so the lists are left out rather than short.
     let mutable typesComplete = true
 
     for _, full in userSources do
@@ -5564,6 +5629,8 @@ let private collectFiles
                 if declareTypes then
                     for scope in typeScopes (mkFileText text) parsed.ParseTree do
                         declaredTypes.Add scope.Name
+
+                    declaredMembers.AddRange(declaredBindings typeMatches parsed.ParseTree)
             else
                 typesComplete <- false
         with _ ->
@@ -5583,6 +5650,10 @@ let private collectFiles
             Array.append (userSources |> Array.map snd) signatures,
             (if declareTypes && typesComplete then
                  declaredTypes :> seq<string>
+             else
+                 null),
+            (if declareTypes && typesComplete then
+                 declaredMembers :> seq<string>
              else
                  null)
         )
@@ -5752,6 +5823,7 @@ let private writeCatalog (cx: Rewrite) =
                                 LineText = lineTextAt mf.Ft c.Line
                                 Data = false
                                 Member = c.Member
+                                Owner = c.Owner
                             }
             |]
 

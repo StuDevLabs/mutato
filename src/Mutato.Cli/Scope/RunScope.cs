@@ -24,6 +24,22 @@ internal static class RunScope
         CheckSelectors(plan, builds);
         RunReporter.Current?.SelectorsChecked(plan.Files);
         var built = catalog.Count;
+        if (TypeFilter.Split(plan.Filter) is { Length: > 0 } entries)
+        {
+            var named = catalog.Where(m => Named(entries, m)).ToList();
+            if (named.Count < catalog.Count)
+            {
+                SetupLog.Line(
+                    $"  --filter {plan.Filter}: {named.Count} of {catalog.Count} mutants in the members named");
+                catalog = named;
+                if (catalog.Count == 0 && !plan.BaselineOnly)
+                {
+                    // The guard has seen each entry name code: what it names has nothing to mutate.
+                    stop = NothingToMutate(plan, $"{plan.Filter} matched, but has no mutants", []);
+                    return [];
+                }
+            }
+        }
         var files = FileSelector.Split(plan.Files);
         if (files.Any(f => f.HasRange))
         {
@@ -83,6 +99,16 @@ internal static class RunScope
                 disabled);
         }
         return catalog;
+    }
+
+    /// <summary>Is the mutant in code a <c>--filter</c> entry names? The front-ends compiled in every type an entry
+    /// reaches, so of the entries that reach the mutant's type, one has to name the type, or the member that owns the
+    /// mutant. A mutant no entry reaches was the front-end's to keep, and stays.</summary>
+    private static bool Named(string[] entries, Mutant m)
+    {
+        var reaching = entries.Where(e => TypeFilter.For(e)(m.DeclaringType)).ToList();
+        return reaching.Count == 0
+            || reaching.Any(e => TypeFilter.Selects(e, m.DeclaringType) || MemberSelector.Matches(e, m.Owner));
     }
 
     /// <summary>Stops the run, before the baseline, when a selector names nothing in the code its targets declare

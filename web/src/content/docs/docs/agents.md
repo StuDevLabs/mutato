@@ -55,7 +55,9 @@ whole-repo run by accident. `--all` widens it to the whole repo.
 
 To look at less than the change, or at code that hasn't changed, name it:
 `--files "src/Parser.cs:120-180"` takes the mutants on those lines, `--filter
-MyLib.Parsing.Lexer` a type (see [Scope a run](/docs/configuration/#scope-a-run)).
+MyLib.Parsing.Lexer.Next` a member and `--filter MyLib.Parsing.Lexer` a type (see
+[Scope a run](/docs/configuration/#scope-a-run)). Each survivor's `member` (and,
+for C#, its `signature`) pastes back into `--filter`.
 An entry that names nothing stops the run with the nearest names, so a typo never
 reads as code with no survivors.
 
