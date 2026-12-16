@@ -4,6 +4,70 @@ All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.6 (2026-12)
+
+```bash
+dotnet tool update -g mutato
+```
+
+- **Verdict reuse is now opt-in (`--reuse`, or `"reuse": true`).** A reused verdict is scored and
+  gated on as if the run had observed it, but its key can't see a change to a helper or caller, a
+  file a test reads, or a package version. By default, repeat runs now observe every verdict again
+  and keep only the history shortcuts (the remembered unmutated pass, known killers first, a repeat
+  kill read once). `--no-reuse` turns those off too and beats `--reuse`. (#1020)
+- **Leave mutants out of the score with comments.** C# code can use Stryker.NET's
+  `// Stryker disable [once] all|<mutator> [: reason]` / `restore` as Stryker 5.2 reads them, or
+  mutato's own `// mutation disable [once] [<op>…] [: reason]` / `restore`. Covered mutants are never
+  run or scored; the Stryker JSON reports them as `Ignored` with the reason, the HTML report shows an
+  `ignored` badge, and the build summary counts them and warns about comments that did nothing. A
+  Stryker `Boolean` covers the `if`/`while` conditions Stryker would negate; `Conditional` covers
+  only ternary conditions. A new `"exclude-operators"` config key (C# only) makes no mutants of the
+  operators it names, and `mutato init` imports Stryker's `ignore-mutations` into it. (#1001, #1028)
+- **Results in GitHub Actions.** A run in Actions appends a job summary (score, counts, surviving
+  mutants linked to their lines with the code before and after, score per target and per file),
+  writes a `::warning` annotation on each line with surviving mutants (at most ten), and, given an
+  `actions/github-script` step that exports the runtime token, uploads the HTML report as a
+  browsable artifact linked from the summary. On a pull request with `pull-requests: write` and
+  `GITHUB_TOKEN`, the report and summary also go to the PR's **Artifacts** tab. Opt out with
+  `MUTATO_NO_GITHUB_SUMMARY`, `MUTATO_NO_GITHUB_ANNOTATIONS`, `MUTATO_NO_ARTIFACT_UPLOAD` or
+  `MUTATO_NO_PR_ARTIFACTS`. Test processes no longer inherit `GITHUB_TOKEN` or `GH_TOKEN`. (#994,
+  #1021, #1022)
+- **Native MSTest host.** MSTest apps on Microsoft.Testing.Platform 2.x (2.3.1+) now run on an
+  `mstest` host, so their `testconfig.json` and `.runsettings` apply in every pass, and a kill run
+  stops at its first failure. Classic MSTest and `--host vstest` keep the in-process VSTest adapter.
+  Thanks to Amaury Levé for the host. (#986, #1023)
+- **Comparison mutants beyond plain numbers.** `<`/`<=`/`>`/`>=` boundary swaps are now offered on
+  `DateTime`, `DateTimeOffset`, `TimeSpan`, enums, lifted (`int?`) operands and user-defined
+  comparison operators, and a returned comparison over a lifted or user type keeps its negation
+  mutant. New opt-in `--pattern-bounds` (`"pattern-bounds"`) shifts relational-pattern bounds
+  (`is >= 1000` → `is > 1000`), refusing shifts that don't compile or that an earlier switch arm
+  already covers. (#1018, #1019)
+- **A bare-bool `if`/`else` is forced to `true` and `false` by default**, like the bare-bool ternary.
+  An else-less bare-bool `if` gets its own opt-in, `--bare-if-conditions`, so Stryker's
+  negate-condition sites can be taken without the rest of `--force-conditionals` (which still
+  includes it). (#1026)
+- **F#: fewer lost and wrong mutants.**
+  - Statement removal no longer turns implicit yields in `seq { }` and other builders into
+    statements, or a same-line `a; b` sequence into `unit`. Both made the instrumented code compute
+    a different result with no mutant active. (#996, #742)
+  - Large list and array literals whose mutants would make fsc's debug stack spills overflow a
+    method (`InvalidProgramException`, or a stack overflow forcing a `lazy` table) have their
+    mutants declined and logged. (#997)
+  - Arithmetic and `>>`/`<<` swaps are offered only where the operand types allow them (strings,
+    `TimeSpan`, dates, units of measure, types declaring only some operators, function
+    compositions). `let!`/`use!` loops are screened from statement removal, shorthand `_.` lambdas
+    swap whole, and four more uncompilable shapes from #998 are no longer collected. (#974, #975,
+    #977, #998)
+  - The instrument cache now notices `MUTATO_FSHARP_TYPES` and the other wrapper environment knobs,
+    so switching them no longer reuses the previous run's instrumented build. (#998)
+- **Race fixes in the worker and the injected runtime**, found by fuzzing with
+  WoofWare.PawPrint: a deadline swap that could hang a guarded await, lose a timeout count or throw
+  `ObjectDisposedException` in the target's code; a straggler of one mutant marking the next as
+  reached; F# runtime cell setup that could fail every test; TUnit's running test published outside
+  the driver's lock; and a timeout requeued after the lanes ended leaving its mutant unscored.
+  Reports now say when a run that wasn't aborted leaves mutants unscored. (#976, #1002, #1003,
+  #1004, #1005, #1006, #1007)
+
 ## 0.9.5 (2026-12)
 
 ```bash
