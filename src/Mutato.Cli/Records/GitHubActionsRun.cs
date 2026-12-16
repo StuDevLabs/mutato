@@ -3,8 +3,9 @@ using System.Text.Json;
 namespace Mutato.Cli.Records;
 
 /// <summary>The pull request a job runs for, and the commit at its head: on a <c>pull_request</c> event the job checks
-/// out a merge commit that is neither.</summary>
-internal sealed record PullRequestRef(int Number, string HeadSha);
+/// out a merge commit that is neither. <paramref name="FromFork"/>: its head is in another repository (or in one since
+/// deleted).</summary>
+internal sealed record PullRequestRef(int Number, string HeadSha, bool FromFork = false);
 
 /// <summary>
 /// The GitHub Actions job a run is in, from the variables the runner sets. Null outside Actions. The job summary file
@@ -27,7 +28,8 @@ internal sealed record GitHubActionsRun(
     string? ApiUrl = null,
     PullRequestRef? PullRequest = null,
     bool PullRequestOff = false,
-    bool AnnotationsOff = false)
+    bool AnnotationsOff = false,
+    string? EventName = null)
 {
     public static GitHubActionsRun? Current()
     {
@@ -51,7 +53,8 @@ internal sealed record GitHubActionsRun(
             ApiUrl: Var("GITHUB_API_URL"),
             PullRequest: Var("GITHUB_EVENT_PATH") is { } eventPath ? PullRequestOf(eventPath) : null,
             PullRequestOff: EnvKnobs.NoPullRequestArtifacts.Value is { Length: > 0 },
-            AnnotationsOff: EnvKnobs.NoGitHubAnnotations.Value is { Length: > 0 });
+            AnnotationsOff: EnvKnobs.NoGitHubAnnotations.Value is { Length: > 0 },
+            EventName: Var("GITHUB_EVENT_NAME"));
 
         static string? Var(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? v : null;
     }
@@ -62,13 +65,20 @@ internal sealed record GitHubActionsRun(
     /// <summary>Whether the workflow handed this step what an artifact upload needs.</summary>
     public bool CanUpload => !UploadOff && RuntimeToken is not null && ResultsUrl is not null;
 
+    /// <summary>Whether the job is on a pull request from a fork, where GitHub gives it a token that can't write to the
+    /// pull request whatever the workflow asks for. Only <c>pull_request_target</c> runs with the base repository's
+    /// token.</summary>
+    public bool ForkPullRequest => PullRequest is { FromFork: true } && EventName != "pull_request_target";
+
     /// <summary>Whether the run publishes its reports to the pull request's Artifacts tab.</summary>
     public bool PublishesToPullRequest =>
-        !PullRequestOff && PullRequest is not null && Token is not null && ApiUrl is not null && Repository is not null;
+        !PullRequestOff && PullRequest is not null && !ForkPullRequest && Token is not null && ApiUrl is not null
+        && Repository is not null;
 
-    /// <summary>Whether the job is on a pull request whose Artifacts tab the workflow hasn't let the run publish to.
-    /// </summary>
-    public bool CouldPublishToPullRequest => !PullRequestOff && PullRequest is not null && !PublishesToPullRequest;
+    /// <summary>Whether the job is on a pull request whose Artifacts tab the workflow hasn't let the run publish to,
+    /// and could.</summary>
+    public bool CouldPublishToPullRequest =>
+        !PullRequestOff && PullRequest is not null && !ForkPullRequest && !PublishesToPullRequest;
 
     public string? PullRequestUrl => ServerUrl is null || Repository is null || PullRequest is null
         ? null
@@ -92,7 +102,7 @@ internal sealed record GitHubActionsRun(
                 && pr.TryGetProperty("number", out var number) && number.TryGetInt32(out var n) && n > 0
                 && pr.TryGetProperty("head", out var head) && head.ValueKind == JsonValueKind.Object
                 && head.TryGetProperty("sha", out var sha) && sha.GetString() is { Length: > 0 } headSha
-                ? new PullRequestRef(n, headSha)
+                ? new PullRequestRef(n, headSha, FromFork(head, pr))
                 : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException
@@ -100,6 +110,27 @@ internal sealed record GitHubActionsRun(
         {
             return null;
         }
+    }
+
+    /// <summary>Whether the pull request's head is in another repository than its base: by name, since a branch in a
+    /// repository that is itself a fork has <c>fork</c> set too. A head repository that is gone (null) was a fork that
+    /// has since been deleted.</summary>
+    static bool FromFork(JsonElement head, JsonElement pr)
+    {
+        if (!pr.TryGetProperty("base", out var @base) || @base.ValueKind != JsonValueKind.Object
+            || !@base.TryGetProperty("repo", out var baseRepo) || FullName(baseRepo) is not { } baseName)
+        {
+            return false;
+        }
+
+        return !head.TryGetProperty("repo", out var headRepo) || FullName(headRepo) is not { } headName
+            || !string.Equals(headName, baseName, StringComparison.OrdinalIgnoreCase);
+
+        static string? FullName(JsonElement repo) =>
+            repo.ValueKind == JsonValueKind.Object && repo.TryGetProperty("full_name", out var name)
+                && name.ValueKind == JsonValueKind.String
+                ? name.GetString()
+                : null;
     }
 
     /// <summary>The page of an artifact this run uploaded.</summary>
