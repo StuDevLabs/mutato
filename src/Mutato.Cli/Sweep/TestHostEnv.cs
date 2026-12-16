@@ -22,6 +22,25 @@ internal static class TestHostEnv
         "TUNIT_SHARED_PARALLEL_BUDGET",
     ];
 
+    /// <summary>Credentials a CI system hands every job on its own, whatever the workflow asks for: each can act as the
+    /// repository or its pipeline (GitHub's OIDC token can sign in to a cloud the repository trusts). A test has no use
+    /// for them, and the code it runs here is mutated.</summary>
+    public static readonly string[] CiCredentialVariables =
+    [
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "SYSTEM_ACCESSTOKEN",
+        "CI_JOB_TOKEN",
+        "CI_JOB_JWT",
+        "CI_JOB_JWT_V2",
+        "BITBUCKET_STEP_OAUTH_ACCESS_TOKEN",
+        "CIRCLE_OIDC_TOKEN",
+        "CIRCLE_OIDC_TOKEN_V2",
+        "BUILDKITE_AGENT_ACCESS_TOKEN",
+    ];
+
     public static void Scrub(ProcessStartInfo psi)
     {
         // Verify-based snapshot tests pop a diff tool and write the clipboard on failure.
@@ -50,10 +69,12 @@ internal static class TestHostEnv
         // The token a workflow exports so mutato can upload its report would let a framework upload one per mutant.
         psi.Environment.Remove("ACTIONS_RUNTIME_TOKEN");
         psi.Environment.Remove("ACTIONS_RESULTS_URL");
-        // The token a workflow hands mutato's step to publish to the pull request can write to the repository: the
-        // code under test, mutated or not, has no use for it.
-        psi.Environment.Remove("GITHUB_TOKEN");
-        psi.Environment.Remove("GH_TOKEN");
+        // The token a workflow hands mutato's step to publish to the pull request can write to the repository, and the
+        // other credentials a CI system hands a job act as the repository or pipeline too.
+        foreach (var name in CiCredentialVariables)
+        {
+            psi.Environment.Remove(name);
+        }
 
         // The same misread, one layer down. TUnit writes a JSON sidecar next to its HTML report
         // and — when pointed at a directory shared by sibling test processes — merges every

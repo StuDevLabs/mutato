@@ -42,6 +42,23 @@ public class TestHostEnvTests
     }
 
     [Test]
+    public async Task A_test_host_does_not_inherit_the_credentials_CI_hands_the_job()
+    {
+        var psi = new ProcessStartInfo("dotnet");
+        foreach (var name in TestHostEnv.CiCredentialVariables)
+        {
+            psi.Environment[name] = "secret";
+        }
+        psi.Environment["MY_APP_SETTING"] = "kept";
+
+        TestHostEnv.Scrub(psi);
+
+        await Assert.That(TestHostEnv.CiCredentialVariables.Where(psi.Environment.ContainsKey)).IsEmpty();
+        await Assert.That(TestHostEnv.CiCredentialVariables).Contains("ACTIONS_ID_TOKEN_REQUEST_TOKEN");
+        await Assert.That(psi.Environment["MY_APP_SETTING"]).IsEqualTo("kept");
+    }
+
+    [Test]
     [Arguments("DOTNET_TieredPGO")]
     [Arguments("COMPlus_TieredPGO")]
     public async Task A_tiered_PGO_setting_the_user_made_is_kept(string name)

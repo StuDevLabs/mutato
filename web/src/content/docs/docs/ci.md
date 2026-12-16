@@ -100,7 +100,11 @@ The run needs two things from the workflow:
 
 Set the token on mutato's step rather than the whole job, so other steps don't
 see it. Mutato doesn't pass it on to the test processes it starts; the build
-sees it, as it sees every variable of the step.
+sees it, as it sees every variable of the step. Nor do the test processes get
+the other credentials a CI system hands a job: GitHub's OIDC request token
+(`ACTIONS_ID_TOKEN_REQUEST_TOKEN`), Azure Pipelines' `SYSTEM_ACCESSTOKEN`,
+GitLab's `CI_JOB_TOKEN`, and the like. Secrets your workflow sets itself are
+passed on as usual, since your tests may need them.
 
 When the job is on a pull request but the step has no token, the summary says
 how to add it. GitHub gives a workflow run for a pull request from a fork a
