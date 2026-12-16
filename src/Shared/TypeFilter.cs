@@ -78,9 +78,16 @@ internal static partial class TypeFilter
     /// arities, and nested types joined by dots.</summary>
     internal static string Normalize(string s)
     {
-        if (Kind(s) is not null)
+        if (Kind(s) is { } kind)
         {
             s = s[2..];
+            // A signature's name has no spaces in it (M:Ns.T .Run is M:Ns.T.Run); its parameters may.
+            if (kind != 'T')
+            {
+                var open = s.IndexOf('(');
+                var name = open < 0 ? s : s[..open];
+                s = string.Concat(name.Where(c => !char.IsWhiteSpace(c))) + (open < 0 ? "" : s[open..]);
+            }
         }
         return NestedPlus().Replace(Arity().Replace(StripGenerics(s), ""), ".");
     }

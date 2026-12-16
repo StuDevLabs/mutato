@@ -238,6 +238,9 @@ public class ScopeSelectorTests
     [Arguments("M:Ns.C.Ns#IFoo{System#Int32}#Run", "M:Ns.C.Ns#IFoo{System#String}#Run", false)]
     [Arguments("M:Ns.T.F``1(``0)", "M:Ns.T.F``1(``0[])", false)]
     [Arguments("M:Ns.T.F(A.Token)", "M:Ns.T.F(B.Token)", false)]
+    [Arguments("M:Ns.T.F(A.Token)", "M:Ns.T.F(Ns.A.Token)", false)]
+    [Arguments("M:Ns.T.Ns#IFoo#get_Bytes", "P:Ns.T.Ns#IFoo#Bytes", true)]
+    [Arguments("Ns.T.F(string sep = \",\", char c = ',')", "M:Ns.T.F(System.String,System.Char)", true)]
     // A parameter type: a type parameter's marks, a nullable value type, a qualified name, an outer type's arguments.
     [Arguments("Ns.Box<T,U>.Get", "M:Ns.Box`1.Get", false)]
     [Arguments("Ns.T.F(T[])", "M:Ns.T.F``1(``0)", false)]
@@ -300,6 +303,8 @@ public class ScopeSelectorTests
         await Assert.That(TypeFilter.Selects("M:ByteSizeLib.ByteSize", "ByteSizeLib.ByteSize")).IsFalse();
         await Assert.That(TypeFilter.Selects("t:ByteSizeLib.ByteSize", "ByteSizeLib.ByteSize")).IsTrue();
         await Assert.That(TypeFilter.For("m:ByteSizeLib.ByteSize.Clamp")("ByteSizeLib.ByteSize")).IsTrue();
+        await Assert.That(TypeFilter.For("M:ByteSizeLib.ByteSize .Clamp(System.Double)")("ByteSizeLib.ByteSize"))
+            .IsTrue();
         await Assert.That(SelectorGuard.Misses("M:ByteSizeLib.ByteSize", null, [ByteSizeLib], Flags)).Count()
             .IsEqualTo(1);
         await Assert.That(SelectorGuard.Misses("m:ByteSizeLib.ByteSize.Parse(System.String)", null, [ByteSizeLib],

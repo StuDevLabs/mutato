@@ -340,7 +340,8 @@ internal static partial class MemberSelector
         /// accessor without its handler. Null for a method that is no accessor.</summary>
         DocId? AsAccessed()
         {
-            var dot = Name.LastIndexOf('.');
+            // An explicit implementation's accessor follows its interface: Ns.T.Ns#IFoo#get_X.
+            var dot = Name.LastIndexOfAny(['.', '#']);
             var member = Name[(dot + 1)..];
             var parameters = Parameters ?? [];
             return AccessorKind(member) is not { } kind ? null
@@ -494,8 +495,9 @@ internal static partial class MemberSelector
                     || !ValueTypes.Contains(Name) && plain.Matches(signature, strict);
             }
             return Same(Name, signature.Name) && Marks == signature.Marks
-                && (Qualified is null || signature.Qualified is null || EndsWithName(signature.Qualified, Qualified)
-                    || EndsWithName(Qualified, signature.Qualified))
+                && (Qualified is null || signature.Qualified is null || (strict
+                    ? Qualified == signature.Qualified
+                    : EndsWithName(signature.Qualified, Qualified) || EndsWithName(Qualified, signature.Qualified)))
                 && (Outer.Count == 0 || Outer.Count == signature.Outer.Count
                     && Outer.Zip(signature.Outer).All(p => p.First.Matches(p.Second, strict)))
                 && Arguments.Count == signature.Arguments.Count
@@ -748,8 +750,27 @@ internal static partial class MemberSelector
     {
         var depth = 0;
         var start = 0;
+        char? quote = null;
         for (var i = 0; i < s.Length; i++)
         {
+            // A default value's string or character literal separates nothing: (string sep = ",").
+            if (quote is { } q)
+            {
+                if (s[i] == '\\')
+                {
+                    i++;
+                }
+                else if (s[i] == q)
+                {
+                    quote = null;
+                }
+                continue;
+            }
+            if (s[i] is '"' or '\'')
+            {
+                quote = s[i];
+                continue;
+            }
             var b = Array.IndexOf(brackets, s[i]);
             if (b >= 0)
             {
