@@ -10,7 +10,9 @@ namespace Engine.Tests;
 /// that MUST produce no mutants, and a positive companion that must produce a known
 /// non-empty subset — the pair pins both directions, because an unbound input reports too
 /// many and an over-eager one reports none, and either alone is satisfiable by a broken
-/// engine. Every case asserts on the JSON report, never on console text.</para>
+/// engine. Every case asserts on the JSON report, never on console text. A selector that
+/// names nothing in the code stops the run instead (ADR 0005): its refusal, which quotes the
+/// entry and where it came from, is the receipt that the value was carried.</para>
 ///
 /// <para>The <c>SelectionScope</c> fixture is built for this: two files, two types, and one
 /// operator each side, so a single leaked row names which side leaked. <c>--since</c>'s own
@@ -108,10 +110,23 @@ public class SelectionSentinelTests
         }
     }
 
-    [Test]
-    public async Task Filter_matching_no_symbol_selects_nothing()
+    /// <summary>A selector that names nothing stops the run before the baseline with exit 1, naming the entry and
+    /// where it came from: never a report that reads as a clean, empty run.</summary>
+    static async Task AssertNamedNothing(Selection sel, string said)
     {
-        await AssertSelectedNothing(Run("--filter", NoType), NoType);
+        var mutate = sel.Mutate;
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.ExitCode).IsEqualTo(1).Because(
+            "a selector that names nothing is a mistake, not an empty scope:\n" + mutate.Merged);
+        await Assert.That(mutate.Merged).Contains(said);
+        await Assert.That(sel.Rows).IsEmpty().Because("selected: " + string.Join("; ", sel.Rows));
+        await Assert.That(mutate.Merged).DoesNotContain("baseline green");
+    }
+
+    [Test]
+    public async Task Filter_matching_no_symbol_stops_the_run()
+    {
+        await AssertNamedNothing(Run("--filter", NoType), $"--filter entry '{NoType}' names no");
     }
 
     [Test]
@@ -121,13 +136,19 @@ public class SelectionSentinelTests
     }
 
     [Test]
-    public async Task Files_matching_no_file_selects_nothing()
+    public async Task Files_matching_no_file_stops_the_run()
     {
-        // An empty --files scope must not exit 1 under "single-pass build produced no mutant
-        // catalog — the target's compile was skipped as up-to-date": the wrapper writes an empty
-        // catalog for any empty scope, not only --since's. That message's advice (rerun, or pass
-        // --tests) can't fix it, and it never names the glob.
-        await AssertSelectedNothing(Run("--files", NoFile), NoFile);
+        // Not under "single-pass build produced no mutant catalog — the target's compile was skipped as up-to-date":
+        // the wrapper writes an empty catalog for any empty scope, and that message's advice (rerun, or pass --tests)
+        // can't fix a glob that matches nothing.
+        await AssertNamedNothing(Run("--files", NoFile), $"--files entry '{NoFile}' matches no source file");
+    }
+
+    [Test]
+    public async Task A_line_range_with_no_mutant_on_it_selects_nothing()
+    {
+        // The range names lines that exist, so it is an empty scope, not a miss.
+        await AssertSelectedNothing(Run("--files", "**/Alpha.cs:1"), "**/Alpha.cs:1");
     }
 
     [Test]
@@ -208,13 +229,13 @@ public class SelectionSentinelTests
         await AssertScopedToAlpha(RunConfigured(dir));
 
         Config($"""  "files": ["{NoFile}"] """);
-        await AssertSelectedNothing(RunConfigured(dir), NoFile);
+        await AssertNamedNothing(RunConfigured(dir), $"the config's files entry '{NoFile}' matches no source file");
 
         Config("""  "filter": "SelectionScope.Alpha" """);
         await AssertScopedToAlpha(RunConfigured(dir));
 
         Config($"""  "filter": "{NoType}" """);
-        await AssertSelectedNothing(RunConfigured(dir), NoType);
+        await AssertNamedNothing(RunConfigured(dir), $"the config's filter entry '{NoType}' names no");
 
         Config("\"operators\": [\"guard-removal\"]");
         await AssertOpensOnly(RunConfigured(dir), "the guard-removal operator", "GuardRemoval", "AssignmentRemoval",
