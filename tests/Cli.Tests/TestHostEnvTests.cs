@@ -42,20 +42,38 @@ public class TestHostEnvTests
     }
 
     [Test]
-    public async Task A_test_host_does_not_inherit_the_credentials_CI_hands_the_job()
+    [Arguments("GITHUB_TOKEN")]
+    [Arguments("GH_TOKEN")]
+    [Arguments("ACTIONS_ID_TOKEN_REQUEST_TOKEN")]
+    [Arguments("ACTIONS_ID_TOKEN_REQUEST_URL")]
+    [Arguments("SYSTEM_ACCESSTOKEN")]
+    [Arguments("CI_JOB_TOKEN")]
+    [Arguments("CI_JOB_JWT")]
+    [Arguments("CI_JOB_JWT_V2")]
+    [Arguments("CI_REPOSITORY_URL")]
+    [Arguments("CI_REGISTRY_PASSWORD")]
+    [Arguments("CI_DEPENDENCY_PROXY_PASSWORD")]
+    [Arguments("BITBUCKET_STEP_OAUTH_ACCESS_TOKEN")]
+    [Arguments("BITBUCKET_STEP_OIDC_TOKEN")]
+    [Arguments("BITBUCKET_PACKAGES_TOKEN")]
+    [Arguments("CIRCLE_OIDC_TOKEN")]
+    [Arguments("CIRCLE_OIDC_TOKEN_V2")]
+    [Arguments("BUILDKITE_AGENT_ACCESS_TOKEN")]
+    public async Task A_test_host_does_not_inherit_a_credential_CI_hands_the_job(string name)
     {
         var psi = new ProcessStartInfo("dotnet");
-        foreach (var name in TestHostEnv.CiCredentialVariables)
-        {
-            psi.Environment[name] = "secret";
-        }
-        psi.Environment["MY_APP_SETTING"] = "kept";
-
+        psi.Environment[name] = "secret";
         TestHostEnv.Scrub(psi);
+        await Assert.That(psi.Environment.ContainsKey(name)).IsFalse();
+    }
 
-        await Assert.That(TestHostEnv.CiCredentialVariables.Where(psi.Environment.ContainsKey)).IsEmpty();
-        await Assert.That(TestHostEnv.CiCredentialVariables).Contains("ACTIONS_ID_TOKEN_REQUEST_TOKEN");
-        await Assert.That(psi.Environment["MY_APP_SETTING"]).IsEqualTo("kept");
+    [Test]
+    public async Task A_secret_the_workflow_sets_itself_reaches_the_test_host()
+    {
+        var psi = new ProcessStartInfo("dotnet");
+        psi.Environment["MY_APP_SECRET"] = "kept";
+        TestHostEnv.Scrub(psi);
+        await Assert.That(psi.Environment["MY_APP_SECRET"]).IsEqualTo("kept");
     }
 
     [Test]

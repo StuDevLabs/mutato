@@ -103,7 +103,8 @@ see it. Mutato doesn't pass it on to the test processes it starts; the build
 sees it, as it sees every variable of the step. Nor do the test processes get
 the other credentials a CI system hands a job: GitHub's OIDC request token
 (`ACTIONS_ID_TOKEN_REQUEST_TOKEN`), Azure Pipelines' `SYSTEM_ACCESSTOKEN`,
-GitLab's `CI_JOB_TOKEN`, and the like. Secrets your workflow sets itself are
+GitLab's `CI_JOB_TOKEN` (and the repository URL and registry passwords that
+carry it), and the like. Secrets your workflow sets itself are
 passed on as usual, since your tests may need them.
 
 When the job is on a pull request but the step has no token, the summary says
