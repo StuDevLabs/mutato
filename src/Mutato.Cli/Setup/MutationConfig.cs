@@ -401,12 +401,19 @@ internal sealed class MutationConfig
         {
             dir = Path.GetDirectoryName(dir) is { Length: > 0 } parent ? parent : dir;
         }
-        cfg.Projects = cfg.Projects?.Select(p => Abs(p, dir)).OfType<string>().ToArray();
-        cfg.TestProjects = cfg.TestProjects?.Select(p => Abs(p, dir)).OfType<string>().ToArray();
-        cfg.TestAssembly = Abs(cfg.TestAssembly, dir);
-        cfg.JsonReport = Abs(cfg.JsonReport, dir);
-        cfg.HtmlReport = Abs(cfg.HtmlReport, dir);
-        cfg.History = Abs(cfg.History, dir);
+        try
+        {
+            cfg.Projects = cfg.Projects?.Select(p => Abs(p, dir)).OfType<string>().ToArray();
+            cfg.TestProjects = cfg.TestProjects?.Select(p => Abs(p, dir)).OfType<string>().ToArray();
+            cfg.TestAssembly = Abs(cfg.TestAssembly, dir);
+            cfg.JsonReport = Abs(cfg.JsonReport, dir);
+            cfg.HtmlReport = Abs(cfg.HtmlReport, dir);
+            cfg.History = Abs(cfg.History, dir);
+        }
+        catch (ArgumentException e)
+        {
+            throw ExitException.Refused($"invalid config {path}: a path in it isn't usable: {e.Message}");
+        }
         return cfg;
     }
 

@@ -509,6 +509,18 @@ public class MutationConfigTests : IDisposable
     }
 
     [Test]
+    public async Task A_path_key_that_isnt_a_path_is_refused_naming_its_file()
+    {
+        var parent = Write(".mutato/base.json", """{ "json-report": "bad\u0000.json" }""");
+        var child = Write(".mutato/config.json", """{ "extends": "base.json" }""");
+
+        await Assert.That(() => MutationConfig.Load(null, _root, out _, new StringWriter()))
+            .Throws<ExitException>()
+            .WithMessageContaining($"invalid config {parent}: a path in it isn't usable");
+        await Assert.That(MutationConfig.Peek(child, _root).Problem!).Contains($"invalid config {parent}");
+    }
+
+    [Test]
     public async Task No_config_anywhere_is_a_valid_empty_config()
     {
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
